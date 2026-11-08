@@ -342,6 +342,26 @@ test('machine-local state and credentials never travel', () => {
     `excluded file reached the package: ${packed.join(', ')}`);
 });
 
+// Independent audit 2026-11-04, KO-15 (B-3): a repository, a dependency tree or a vendor
+// cache is not evidence and the producer leaves it out at any depth, by the same list the
+// validator refuses by (`forbiddenSegment`). The near misses beside it still travel.
+test('a .git, node_modules or .firecrawl segment never travels', () => {
+  const root = collectedProject();
+  const left = ['docs/a/.git/config', 'docs/b/.GIT/config', 'docs/c/node_modules/left-pad/index.js', 'research/.firecrawl/scrape.md'];
+  const travels = ['docs/d/.gitignore', 'docs/e/.github/workflows/ci.yml'];
+  for (const rel of [...left, ...travels]) {
+    fs.mkdirSync(path.dirname(resolve(root, rel)), { recursive: true });
+    writeText(resolve(root, rel), 'x\n');
+  }
+  const names = collectProjectFiles(root);
+  for (const rel of left) assert.ok(!names.includes(rel), `${rel} must not be packaged`);
+  for (const rel of travels) assert.ok(names.includes(rel), `${rel} should travel`);
+
+  const packed = build(root).manifest.files.map((f) => f.path);
+  assert.ok(!packed.some((p) => /(^|\/)(\.git|node_modules|\.firecrawl)(\/|$)/i.test(p)),
+    `a forbidden segment reached the package: ${packed.join(', ')}`);
+});
+
 test('the ledger always travels, dotfile and all', () => {
   const built = build(collectedProject());
   const ledger = built.manifest.files.filter((f) => f.role === 'PROVENANCE_LEDGER');

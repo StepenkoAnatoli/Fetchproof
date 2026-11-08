@@ -5,6 +5,16 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a package may not carry a `.git`, `node_modules` or `.firecrawl` segment** (a candidate finding of
+  #441; ADR-0205, the freeze lifted per the owner's 2026-11-06 instruction and 2026-11-08
+  decision D4). The producer always left these three directories out, but the validator had no matching
+  rule, so a crafted package carrying `project/.git/config` validated PASS with `buildAuthorized: true` -
+  and README-FIRST tells a consumer to unzip and work in `project/`, where a `.git` makes the folder a git
+  working tree whose `config` can name a `hooksPath` or `fsmonitor` the next git command run there executes.
+  Now one shared list (`FORBIDDEN_SEGMENTS`, compared by `pathKey`) refuses any entry - file, folder entry
+  or folder prefix - that carries one of the three segments, as `FILE-UNDECLARED` "must never be packaged",
+  and the producer skips it through the same function. A `.gitignore`, `.gitattributes`, `.gitkeep` or
+  `.github/` name still travels.
 - **Fixed: an `https` proxy written without its slashes is refused too, and the refusal says what to change**
   (review of #441, finding 2 and notes 5a, 5b; ADR-0198, amended). `HTTPS_PROXY=https:user:pw@proxy:8443` has
   no `://`, so the browser route put `http://` in front of it, read user `https` and password `user:pw`, and

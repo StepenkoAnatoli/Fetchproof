@@ -29,7 +29,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sha256, tempBase, looksBinary, HEADERS } from './core.mjs';
-import { openZip, pathKey, ZipError, ZIP_LIMITS } from './artifact-zip.mjs';
+import { openZip, pathKey, forbiddenSegment, ZipError, ZIP_LIMITS } from './artifact-zip.mjs';
 import { parseJsonNoDuplicates } from './release/json.mjs';
 import { validateJsonSchema } from './release/schema.mjs';
 import { readCorpus, parseTable } from './corpus.mjs';
@@ -300,6 +300,20 @@ export function validateArtifact({
       if (!FORBIDDEN_NAME.test(name)) continue;
       reject('FAIL', 'SECRET-DETECTED', `${name} is a credential file by name and must never be packaged`,
         { path: name, remedy: 'rotate anything this package may have exposed, then regenerate the artifact' });
+    }
+
+    // A repository, a dependency tree or a vendor cache - a `.git`, `node_modules` or
+    // `.firecrawl` segment at any depth (a candidate finding of #441, while fixing F03). The
+    // producer never packages one, but a hostile package can carry `project/.git/config`,
+    // which the extracted `project/` would hand to the next git command run there. Checked
+    // as a file, a folder entry and a folder prefix, by `pathKey` as the never-packaged
+    // paths above are (ADR-0205).
+    for (const name of [...zip.names, ...zip.directories]) {
+      const hit = forbiddenSegment(name);
+      if (hit === null) continue;
+      reject('FAIL', 'FILE-UNDECLARED',
+        `${name} carries a ${hit} segment and must never be packaged - a package is a research corpus, not a repository, dependency tree or vendor cache`,
+        { path: name, remedy: 'regenerate the artifact with a producer that excludes it' });
     }
 
     // ---- bytes ---------------------------------------------------------------------

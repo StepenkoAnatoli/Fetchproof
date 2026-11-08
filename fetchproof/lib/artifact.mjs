@@ -32,7 +32,7 @@ import {
   PATHS, resolve, relative, exists, isDirectory, isRegularFile, readText, sha256, canonicalJson, nowIso, listFiles, homeCommand, realInside, writeBytes, projectFile,
 } from './core.mjs';
 import { buildZip } from './archive.mjs';
-import { checkEntryName, pathKey } from './artifact-zip.mjs';
+import { checkEntryName, pathKey, forbiddenSegment } from './artifact-zip.mjs';
 import { readCorpus } from './corpus.mjs';
 import { deriveState, findingsReviewState } from './artifact-state.mjs';
 export { deriveState, findingsReviewState };
@@ -119,7 +119,9 @@ export const EXCLUDED = Object.freeze([
   PATHS.usage, PATHS.diagnostics, PATHS.failures, PATHS.lock, PATHS.overrides, PATHS.gateOff,
 ]);
 
-const EXCLUDED_NAME = /(^|\/)(\.env(\..*)?|\.git|node_modules|\.firecrawl)(\/|$)|\.pem$|\.key$/i;
+// Credential files by name; the repository, dependency and vendor-cache segments a package
+// must never carry are `forbiddenSegment`'s one list, shared with the validator (ADR-0205).
+const EXCLUDED_NAME = /(^|\/)\.env(\..*)?(\/|$)|\.pem$|\.key$/i;
 
 /** The project files that travel, as POSIX-relative paths, deterministically ordered. */
 export function collectProjectFiles(root) {
@@ -153,6 +155,7 @@ export function collectProjectFiles(root) {
       const abs = path.join(dir, name);
       if (EXCLUDED.includes(childRel)) continue;
       if (EXCLUDED_NAME.test(childRel)) continue;
+      if (forbiddenSegment(childRel)) continue;
       if (name === '.gitkeep') continue;
       const verdict = checkEntryName(`project/${childRel}`);
       if (!verdict.ok) { refused.push({ rel: childRel, detail: verdict.detail }); continue; }

@@ -170,6 +170,31 @@ export function pathKey(name) {
   return String(name).normalize('NFC').toUpperCase().toLowerCase();
 }
 
+/**
+ * Path segments a research package may never carry, at any depth: a repository, a
+ * dependency tree, a vendor cache (a candidate finding of #441, while fixing F03). None is
+ * evidence, and a `.git` segment in particular makes the extracted `project/` a working
+ * tree a later git command would obey (its `config` can route a hook), so a package is
+ * data, not a repository. The producer skips these during the walk and the validator
+ * refuses them in an archive someone else wrote: one list, so the two cannot drift.
+ */
+export const FORBIDDEN_SEGMENTS = Object.freeze(['.git', 'node_modules', '.firecrawl']);
+const FORBIDDEN_SEGMENT_BY_KEY = new Map(FORBIDDEN_SEGMENTS.map((segment) => [pathKey(segment), segment]));
+
+/**
+ * The forbidden segment `name` carries - in its canonical spelling, so a message names
+ * `.git` however the entry spelled it - or null. Compared by `pathKey`, the one identity
+ * (ADR-0197): a case or Unicode-form variant of a forbidden segment folds onto it.
+ */
+export function forbiddenSegment(name) {
+  for (const segment of String(name).split('/')) {
+    if (segment === '') continue;
+    const hit = FORBIDDEN_SEGMENT_BY_KEY.get(pathKey(segment));
+    if (hit !== undefined) return hit;
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------- central directory
 
 function findEocd(buf) {

@@ -926,6 +926,44 @@ test('an approved package carrying another spelling of a packaged or forbidden p
   }
 });
 
+// Independent audit 2026-11-04, KO-15 (B-3): the producer never packages a `.git`,
+// `node_modules` or `.firecrawl` segment, but a hostile package could carry
+// `project/.git/config` - which the extracted `project/` would hand to the next git command
+// run there - and the validator had no rule against it. Each spelling is refused, authorizes
+// nothing, and the two near misses beside it (`.gitignore`, `.github`) still travel.
+test('an approved package carrying a .git, node_modules or .firecrawl segment is refused and authorizes nothing', () => {
+  const run = (label, entry, options) => {
+    const file = writeFixture(scratch, `ko15-${label.replace(/\W+/g, '-')}`, seal([...copyPayload(approved.payload), entry], clone(approved.manifest), options));
+    return validateArtifact({ file, tempRoot: scratch });
+  };
+  const config = text('[core]\n\thooksPath = .git/hooks\n');
+  const refused = [
+    ['a .git directory', { name: 'project/.git/config', data: config }, /\.git segment and must never be packaged/],
+    ['a .git directory spelled .GIT', { name: 'project/.GIT/config', data: config }, /\.git segment and must never be packaged/],
+    ['a .git directory below the project', { name: 'project/docs/.git/config', data: config }, /\.git segment and must never be packaged/],
+    ['a .git gitfile', { name: 'project/docs/.git', data: text('gitdir: /elsewhere\n') }, /\.git segment and must never be packaged/],
+    // A directory entry is no file, so the manifest never lists one: keep the approved manifest.
+    ['an empty .git folder entry', { name: 'project/.git/', data: Buffer.alloc(0) }, /must never be packaged/, { recomputeFiles: false }],
+    ['a node_modules tree', { name: 'project/node_modules/left-pad/index.js', data: text('module.exports = 0;\n') }, /node_modules segment and must never be packaged/],
+    ['a .firecrawl cache', { name: 'project/research/.firecrawl/scrape.md', data: text('# vendor cache\n') }, /\.firecrawl segment and must never be packaged/],
+  ];
+  for (const [label, entry, expected, options] of refused) {
+    const result = run(label, entry, options);
+    const said = result.errors.map((e) => `${e.code}: ${e.message}`).join('\n');
+    assert.equal(result.status, 'FAIL', `${label}: expected FAIL, got ${result.status}\n${said}`);
+    assert.equal(result.buildAuthorized, false, `${label}: must not authorize a build`);
+    assert.ok(result.errors.some((e) => e.code === 'FILE-UNDECLARED'), `${label}: expected FILE-UNDECLARED\n${said}`);
+    assert.match(said, expected, `${label}: refused for the wrong reason\n${said}`);
+  }
+
+  // The near misses: a package naming a .gitignore or a .github workflow is ordinary and PASSes.
+  for (const name of ['project/docs/sub/.gitignore', 'project/docs/.github/workflows/ci.yml']) {
+    const result = run(`allowed ${name}`, { name, data: text('ok\n') });
+    assert.equal(result.status, 'PASS', `${name} should travel: ${result.errors.map((e) => `${e.code}: ${e.message}`).join('\n')}`);
+    assert.equal(result.buildAuthorized, true, `${name} should still authorize`);
+  }
+});
+
 test('the fixture scratch directory is removed', () => {
   cleanup(scratch);
   assert.ok(!fs.existsSync(scratch));
