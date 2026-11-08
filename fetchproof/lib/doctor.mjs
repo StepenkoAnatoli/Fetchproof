@@ -20,7 +20,7 @@ import { recordOverride } from './provenance.mjs';
 import { probeFirecrawl, selectTransport, TRANSPORT_NAMES, SEARCH_PROVIDER_NAMES } from './transport.mjs';
 import { loadConfig, configPath, CONFIG_KEY_HOLDS } from './machine.mjs';
 import { cliInstallSpec, cliCompatibility } from './firecrawl.mjs';
-import { nodeLine, nodeHonoursEnvProxy, proxyVariable, unusableProxy, proxySpelling, envProxyChoice, internalRedirectsSetting, INTERNAL_REDIRECTS_VARIABLE } from './runtime.mjs';
+import { nodeLine, nodeHonoursEnvProxy, proxyFor, unusableProxy, proxySpelling, envProxyChoice, internalRedirectsSetting, INTERNAL_REDIRECTS_VARIABLE } from './runtime.mjs';
 import { verifyBundle, bundleSummary } from './bundle.mjs';
 import {
   posture, machineRole, collectionPolicy, readMachineConfig, retiredEnvNotes,
@@ -38,6 +38,19 @@ function f(severity, name, detail, fix = '') {
 function samePath(a, b) {
   const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
   return real(a) === real(b);
+}
+
+/**
+ * Which variable carries which of the kit's requests, as Node's fetch picks them (`proxyFor`,
+ * ADR-0213): one for both, the https one alone - http:// requests then go direct - or one each.
+ */
+function proxyRoutes(viaHttps, viaHttp, nodeVersion) {
+  if (!viaHttp) {
+    return `${viaHttps.name} is set, and node ${nodeVersion} sends the kit's https requests through it; `
+      + 'its http:// requests go direct, as neither http_proxy nor HTTP_PROXY is set';
+  }
+  if (viaHttp.name === viaHttps.name) return `${viaHttps.name} is set, and node ${nodeVersion} sends the kit's requests through it`;
+  return `${viaHttps.name} is set for https requests and ${viaHttp.name} for http:// ones, and node ${nodeVersion} sends the kit's requests through them`;
 }
 
 // ---------------------------------------------------------------- machine
@@ -113,21 +126,27 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
   // Every request the kit makes on Node's fetch depends on it: keyless pages, a keyed search
   // provider's requests, and remote collection (dispatch, the MCP server, disclosure). The
   // Firecrawl CLI has its own proxy handling. No vendor is named here (NFR-3).
-  const proxy = proxyVariable(env);
+  // The variable named is the one Node's fetch reads for each kind of request, which the browser
+  // route's guard reads too (`proxyFor`, ADR-0213): the first set of HTTPS_PROXY, https_proxy,
+  // HTTP_PROXY, http_proxy had been named, so `HTTPS_PROXY=" "` beside a working `https_proxy`
+  // was reported as the proxy in use, and HTTPS_PROXY alone as carrying http:// requests too
+  // (independent audit 2026-11-04, U02).
+  const viaHttps = proxyFor('https:', env);
+  const viaHttp = proxyFor('http:', env);
   const unusable = unusableProxy(env);
   if (unusable) {
     out.push(f('warn', 'proxy',
       `${unusable} is set to a value Node cannot use as a proxy (it takes an http:// or https:// URL) - the kit's requests go direct`,
       `write it as ${proxySpelling(env[unusable])}`));
-  } else if (proxy && envProxyChoice({ env, execArgv }) === false) {
+  } else if (viaHttps && envProxyChoice({ env, execArgv }) === false) {
     out.push(f('warn', 'proxy',
       'NODE_USE_ENV_PROXY is set to a value other than 1, or --no-use-env-proxy was selected; the kit leaves the proxy off and requests go direct',
       'unset NODE_USE_ENV_PROXY or set it to 1, and remove --no-use-env-proxy from Node startup options'));
-  } else if (proxy) {
+  } else if (viaHttps) {
     out.push(nodeHonoursEnvProxy(nodeVersion)
-      ? f('pass', 'proxy', `${proxy} is set, and node ${nodeVersion} sends the kit's requests through it`)
+      ? f('pass', 'proxy', proxyRoutes(viaHttps, viaHttp, nodeVersion))
       : f('warn', 'proxy',
-        `${proxy} is set, but node ${nodeVersion} cannot send requests through it - keyless pages, search requests and remote collection go around the proxy, and fail with an error that names no proxy`,
+        `${viaHttps.name} is set, but node ${nodeVersion} cannot send requests through it - keyless pages, search requests and remote collection go around the proxy, and fail with an error that names no proxy`,
         'upgrade to Node 22.21 or later on the 22 line, or to 24 or 26'));
   }
 

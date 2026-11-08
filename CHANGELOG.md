@@ -5,6 +5,20 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: the browser route sends each request to the proxy Node's fetch would use, and doctor names it**
+  (independent audit 2026-11-04, U02 and its remaining unknown 7; the review of #441, its F02 check;
+  ADR-0213). The browser route took the first set of `HTTPS_PROXY`, `https_proxy`, `HTTP_PROXY`,
+  `http_proxy` for every request, where the keyless route - Node's fetch - reads the lower-case name first
+  and picks the proxy per scheme. With `HTTPS_PROXY=" "` beside `https_proxy=http://proxy:8080` a render
+  went direct, around the proxy keyless pages used, and doctor said the masked `HTTPS_PROXY` carried the
+  kit's requests; with `HTTPS_PROXY` alone a render sent its http:// requests to it, which Node sends
+  direct. Now both routes read one rule: an https request takes `https_proxy`, then `HTTPS_PROXY`, then
+  the http pair; an http request takes `http_proxy`, then `HTTP_PROXY`, and goes direct when neither is
+  set. Each proxy gets only its own credential. Doctor names the variable for each kind of request and
+  says when http:// requests go direct. An http variable the guard cannot speak to (`https:`, SOCKS) now
+  refuses the render beside a plain-HTTP https one, naming it, and the refusal states the order for its
+  kind. A variable is named as the operator wrote it: on Windows the warning for a value Node cannot use
+  had named `https_proxy` for `HTTPS_PROXY`.
 - **Fixed: an internal address written inside NAT64, 6to4 or IPv4-compatible IPv6 is internal; the keyless child
   fetches only http and https; the Firecrawl CLI is given no URL or query that begins with `-`** (independent audit
   2026-11-04, FP-070 (D-6), FP-045 (D-5) and FP-046 (D-7); ADR-0211, two new refusals under the owner's lift of the

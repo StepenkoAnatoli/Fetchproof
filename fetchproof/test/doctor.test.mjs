@@ -1299,6 +1299,27 @@ test('behind a proxy, a Node that cannot use it is named, with the version to mo
   }
 });
 
+// Independent audit 2026-11-04, U02: doctor named the first set of HTTPS_PROXY, https_proxy,
+// HTTP_PROXY, http_proxy as the proxy carrying every request. HTTPS_PROXY=" " beside a working
+// https_proxy was named as the proxy in use, and HTTPS_PROXY alone as carrying http:// requests,
+// which Node's fetch sends direct. It now names what Node's fetch reads for each kind of request,
+// which the browser route reads too (ADR-0213).
+test('doctor names the proxy variable Node reads for each kind of request', () => {
+  const finding = (env) => find(nodeFindings('24.21.0', env), 'proxy');
+  const masked = finding({ HTTPS_PROXY: ' ', https_proxy: 'http://proxy.example:8080' });
+  assert.equal(masked.severity, 'pass');
+  assert.ok(masked.detail.startsWith('https_proxy is set'), `doctor named a variable Node never reads: ${masked.detail}`);
+  assert.ok(!masked.detail.includes('HTTPS_PROXY'), masked.detail);
+  const httpsOnly = finding({ HTTPS_PROXY: 'http://proxy.example:8080' }).detail;
+  assert.ok(httpsOnly.includes('https requests through it') && httpsOnly.includes('http:// requests go direct'),
+    `HTTPS_PROXY alone was reported as carrying http:// requests: ${httpsOnly}`);
+  const split = finding({ HTTPS_PROXY: 'http://a.example:8080', HTTP_PROXY: 'http://b.example:3128' }).detail;
+  assert.ok(split.startsWith('HTTPS_PROXY is set for https requests and HTTP_PROXY for http:// ones'), split);
+  assert.equal(finding({ HTTP_PROXY: 'http://b.example:3128' }).detail, "HTTP_PROXY is set, and node 24.21.0 sends the kit's requests through it");
+  const old = find(nodeFindings('22.20.0', { HTTPS_PROXY: ' ', https_proxy: 'http://proxy.example:8080' }), 'proxy');
+  assert.ok(old.detail.startsWith('https_proxy is set, but'), `an old Node's warning named a variable Node would not read: ${old.detail}`);
+});
+
 test('doctor reports the Node line: supported, odd and short-lived, or below the floor', () => {
   assert.equal(find(nodeFindings('24.21.0'), 'node').severity, 'pass');
   const odd = find(nodeFindings('25.9.0'), 'node');

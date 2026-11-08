@@ -18,6 +18,7 @@ import { EventEmitter } from 'node:events';
 import { test, describe, assert, tempDir, fs, path, KIT_ROOT } from './harness.mjs';
 import * as serpapi from '../lib/serpapi.mjs';
 import { nodeHonoursEnvProxy, envProxyPlan, envProxyChoice, honourEnvProxy, fetchEnv, PROXY_VARIABLES } from '../lib/runtime.mjs';
+import * as runtime from '../lib/runtime.mjs';
 
 describe('proxy');
 
@@ -416,5 +417,100 @@ test('LIVE: an unusable proxy value does not break a search that would have gone
     }
   } finally {
     vendor.close();
+  }
+});
+
+// ---------------------------------------------------------------- the proxy each request goes through
+//
+// Independent audit 2026-11-04, U02 (and its remaining unknown 7), and the review of #441, its F02
+// check: the browser route took the first set of HTTPS_PROXY, https_proxy, HTTP_PROXY, http_proxy
+// for every request, where Node's fetch - the keyless route - reads the lower-case name first and
+// picks the proxy per scheme. With HTTPS_PROXY=" " beside https_proxy=http://proxy:8080 the guard
+// went direct while the keyless route used the proxy, and doctor named HTTPS_PROXY as the one in
+// use. `proxyFor` is now the one reading, undici's, for both routes and for doctor (ADR-0213).
+
+test('the proxy a request goes through is read as Node\'s fetch reads it: lower case first, and per scheme', () => {
+  const via = (protocol, env) => runtime.proxyFor(protocol, env)?.name ?? null;
+  assert.deepEqual(runtime.proxyFor('https:', { HTTPS_PROXY: ' ', https_proxy: 'http://proxy.example:8080' }),
+    { name: 'https_proxy', value: 'http://proxy.example:8080' }, 'the upper-case name was read first');
+  assert.equal(via('https:', { HTTPS_PROXY: 'http://a.example:1', https_proxy: 'http://b.example:2' }), 'https_proxy');
+  assert.equal(via('http:', { HTTP_PROXY: 'http://a.example:1', http_proxy: 'http://b.example:2' }), 'http_proxy');
+  // Per scheme: an https request takes the http pair when the https pair is empty; HTTPS_PROXY
+  // never carries an http:// request.
+  assert.equal(via('https:', { HTTPS_PROXY: 'http://a.example:1' }), 'HTTPS_PROXY');
+  assert.equal(via('http:', { HTTPS_PROXY: 'http://a.example:1' }), null, 'HTTPS_PROXY alone carried an http:// request');
+  assert.equal(via('https:', { HTTP_PROXY: 'http://c.example:3' }), 'HTTP_PROXY');
+  assert.equal(via('http:', { HTTP_PROXY: 'http://c.example:3' }), 'HTTP_PROXY');
+  const split = { HTTPS_PROXY: 'http://a.example:1', HTTP_PROXY: 'http://c.example:3' };
+  assert.equal(via('https:', split), 'HTTPS_PROXY');
+  assert.equal(via('http:', split), 'HTTP_PROXY', 'an http:// request went to the https proxy');
+  // undici reads `https_proxy ?? HTTPS_PROXY`: a lower-case name set to nothing hides the
+  // upper-case one, so the https pair is empty and the http pair is next.
+  assert.equal(via('https:', { https_proxy: '', HTTPS_PROXY: 'http://a.example:1' }), null);
+  assert.equal(via('https:', { https_proxy: '', HTTPS_PROXY: 'http://a.example:1', http_proxy: 'http://c.example:3' }), 'http_proxy');
+  assert.equal(via('https:', {}), null);
+  assert.equal(via('http:', { NO_PROXY: '*' }), null, 'NO_PROXY names no proxy');
+  // The order the refusal states (browser-guard.mjs).
+  assert.deepEqual(runtime.PROXY_ORDER['https:'], ['https_proxy', 'HTTPS_PROXY', 'http_proxy', 'HTTP_PROXY']);
+  assert.deepEqual(runtime.PROXY_ORDER['http:'], ['http_proxy', 'HTTP_PROXY']);
+});
+
+// Windows keeps one variable whatever the case of its name, and its process.env finds it by any
+// spelling, so a lookup of https_proxy there reads HTTPS_PROXY. A message names what the operator
+// wrote, not the spelling the kit looked it up by.
+test('a proxy variable is named as the environment spells it, also where names are case-blind', () => {
+  const caseBlind = (stored) => new Proxy(stored, {
+    get: (target, key) => (typeof key === 'string' ? target[Object.keys(target).find((k) => k.toLowerCase() === key.toLowerCase())] : target[key]),
+  });
+  const env = caseBlind({ HTTPS_PROXY: 'http://a.example:1', Http_Proxy: 'proxy.example:8080' });
+  assert.equal(runtime.proxyFor('https:', env).name, 'HTTPS_PROXY', 'looked up as https_proxy, written HTTPS_PROXY');
+  assert.equal(runtime.proxyFor('http:', env).name, 'Http_Proxy');
+  assert.equal(runtime.unusableProxy(env), 'Http_Proxy', 'the unusable value was named by the spelling the kit looked up');
+  assert.equal(runtime.proxyVariable(env), 'HTTPS_PROXY');
+  assert.equal(runtime.proxyFor('https:', { https_proxy: 'http://b.example:2', HTTPS_PROXY: 'http://a.example:1' }).name, 'https_proxy',
+    'where the two spellings are two variables, each is its own');
+});
+
+// The reading above is undici's, which Node's fetch runs under the startup flag the kit starts its
+// fetching children with (`fetchEnv`). Measured here on the Node running the suite, so a Node that
+// changes its rule is named by this test rather than by a render that went to another proxy than
+// the keyless fetch. Two stand-ins answer every request themselves; each target is a closed
+// loopback port, so a request that goes direct is refused by this machine and reaches neither.
+// Windows keeps one of two spellings in a child's environment, so the cases with both run elsewhere.
+test('LIVE: a fetching child sends each request to the proxy proxyFor names for it', async () => {
+  if (!CAPABLE) { onlyWarns(); return; }
+  const [a, b] = [await standInProxy(), await standInProxy()];
+  try {
+    const root = tempDir('fp-proxy-per-target-');
+    const cases = [
+      ['HTTPS_PROXY alone', { HTTPS_PROXY: a.url }],
+      ['HTTP_PROXY alone', { HTTP_PROXY: b.url }],
+      ['one of each', { HTTPS_PROXY: a.url, HTTP_PROXY: b.url }],
+      ...(process.platform === 'win32' ? [] : [
+        ['both spellings', { HTTPS_PROXY: b.url, https_proxy: a.url, HTTP_PROXY: a.url, http_proxy: b.url }],
+        ['a lower-case name set to nothing', { https_proxy: '', HTTPS_PROXY: a.url, http_proxy: b.url }],
+      ]),
+    ];
+    for (const [label, vars] of cases) {
+      const ports = { 'https:': await closedPort(), 'http:': await closedPort() };
+      while (ports['http:'] === ports['https:']) ports['http:'] = await closedPort();
+      const urls = [`http://127.0.0.1:${ports['http:']}/plain`, `https://127.0.0.1:${ports['https:']}/tls`];
+      const script = `(async () => { for (const u of ${JSON.stringify(urls)}) { try { await fetch(u, { signal: AbortSignal.timeout(10000) }); } catch {} } })();`;
+      // Only what reached a stand-in during this case counts: a port can be handed out again.
+      const before = new Map([[a, a.seen().length], [b, b.seen().length]]);
+      const run = spawnSync(process.execPath, ['--disable-warning=UNDICI-EHPA', '-e', script], {
+        env: fetchEnv({ ...hostEnv(root), ...vars }), encoding: 'utf8', timeout: 30_000, windowsHide: true,
+      });
+      assert.equal(run.status, 0, `${label}: the fetching child failed: ${run.stderr}`);
+      const reached = (proxy, port) => proxy.seen().slice(before.get(proxy))
+        .some((e) => `${e.authority ?? ''} ${e.host ?? ''}`.includes(`127.0.0.1:${port}`));
+      const got = (protocol) => (reached(a, ports[protocol]) ? 'A' : reached(b, ports[protocol]) ? 'B' : 'direct');
+      const named = (protocol) => ({ [a.url]: 'A', [b.url]: 'B' })[runtime.proxyFor(protocol, vars)?.value] ?? 'direct';
+      assert.deepEqual({ https: got('https:'), http: got('http:') }, { https: named('https:'), http: named('http:') },
+        `${label}: Node's fetch and proxyFor chose differently`);
+    }
+  } finally {
+    a.close();
+    b.close();
   }
 });

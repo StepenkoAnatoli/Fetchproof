@@ -222,13 +222,170 @@ test('an https or SOCKS proxy written without its slashes is refused too, and a 
 // Review of #441, 5a and 5b: the refusal names the variable it was read from and the order the
 // variables are read in - an operator who had set HTTP_PROXY to the http:// address was told only
 // to name one - and says that a NO_PROXY host list does not exempt a render (ADR-0198, amended
-// 2026-11-08). Nothing is listened on either way.
+// 2026-11-08). Nothing is listened on either way. The order is the one Node's fetch reads for that
+// kind of request, lower case first (independent audit 2026-11-04, U02; ADR-0213).
 test('the proxy refusal names the variable it read, and what NO_PROXY exempts', async () => {
-  await assert.rejects(startGuard({ upstream: 'https://proxy.corp:8443', upstreamFrom: 'HTTPS_PROXY', lookup: fakeLookup({}) }),
-    (err) => err.message.includes('read from HTTPS_PROXY, the first of HTTPS_PROXY, https_proxy, HTTP_PROXY, http_proxy that is set')
+  await assert.rejects(startGuard({ proxies: { https: { name: 'HTTPS_PROXY', value: 'https://proxy.corp:8443' }, http: null }, lookup: fakeLookup({}) }),
+    (err) => err.message.includes('read from HTTPS_PROXY, the first of https_proxy, HTTPS_PROXY, http_proxy, HTTP_PROXY that is set: the order Node\'s fetch reads them in for an https request')
       && !err.message.includes('NO_PROXY lists'));
   await assert.rejects(startGuard({ upstream: 'https:proxy.corp:8443', bypass: 'intranet.corp,localhost', lookup: fakeLookup({}) }),
     (err) => err.message.includes('Only NO_PROXY=* sends every request direct') && !err.message.includes('read from'));
+});
+
+const CRLF = String.fromCharCode(13, 10);
+
+/**
+ * A stand-in proxy on loopback that answers every request itself, and records what reached it as
+ * [its name, 'http' or 'connect', the URL or host:port, the Proxy-Authorization it carried].
+ */
+async function recordingProxy(name, seen) {
+  const server = http.createServer((req, res) => {
+    seen.push([name, 'http', req.url, req.headers['proxy-authorization'] ?? null]);
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end(`<html><body>VIA-${name}</body></html>`);
+  });
+  server.on('connect', (req, socket) => {
+    seen.push([name, 'connect', req.url, req.headers['proxy-authorization'] ?? null]);
+    socket.end(`HTTP/1.1 200 Connection Established${CRLF}${CRLF}`);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return { url: `http://127.0.0.1:${server.address().port}`, close: () => new Promise((r) => { server.closeAllConnections?.(); server.close(r); }) };
+}
+
+// Independent audit 2026-11-04, U02, and the review of #441, its F02 check: the guard took one
+// upstream - the first set of HTTPS_PROXY, https_proxy, HTTP_PROXY, http_proxy - for every request,
+// where Node's fetch picks per request (ADR-0213). A plain request now goes to the proxy for its
+// URL's scheme and a CONNECT to the one for https, each with its own credential; with no http proxy
+// named, as with HTTPS_PROXY alone, a plain request goes direct, as the keyless fetch's does.
+test('behind two proxies, a plain request goes to the http one and a CONNECT to the https one, each with its own credential', async () => {
+  const seen = [];
+  const secure = await recordingProxy('https-proxy', seen);
+  const plain = await recordingProxy('http-proxy', seen);
+  const pages = await site({ '/ok': '<html><body>THE-PAGE</body></html>' });
+  const lookup = fakeLookup({});    // nothing resolves here: behind a proxy, the proxy resolves
+  const withAuth = (url, pair) => url.replace('http://', `http://${pair}@`);
+  const basic = (pair) => `Basic ${Buffer.from(pair).toString('base64')}`;
+  try {
+    const both = await startGuard({ lookup, proxies: {
+      https: { name: 'https_proxy', value: withAuth(secure.url, 'tls:one') },
+      http: { name: 'HTTP_PROXY', value: withAuth(plain.url, 'web:two') },
+    } });
+    try {
+      const page = await viaProxy(both.port, 'http://public.example/page');
+      assert.ok(page.body.includes('VIA-http-proxy'), `the plain request did not reach the http proxy: ${page.body}`);
+      const tunnel = await connectVia(both.port, 'public.example:443');
+      assert.ok(tunnel.line.startsWith('HTTP/1.1 200'), tunnel.line);
+      tunnel.socket.destroy();
+      assert.deepEqual(seen, [
+        ['http-proxy', 'http', 'http://public.example/page', basic('web:two')],
+        ['https-proxy', 'connect', 'public.example:443', basic('tls:one')],
+      ], 'a request went to the other kind\'s proxy, or with its credential');
+    } finally { await both.close(); }
+
+    seen.length = 0;
+    const httpsOnly = await startGuard({ allowInternal: true, lookup, proxies: { https: { name: 'HTTPS_PROXY', value: secure.url }, http: null } });
+    try {
+      const page = await viaProxy(httpsOnly.port, `${pages.base}/ok`);
+      assert.ok(page.body.includes('THE-PAGE'), `an http:// request went to the https proxy: ${page.body}`);
+      const tunnel = await connectVia(httpsOnly.port, 'public.example:443');
+      tunnel.socket.destroy();
+      assert.deepEqual(seen.map(([who, kind]) => [who, kind]), [['https-proxy', 'connect']]);
+    } finally { await httpsOnly.close(); }
+  } finally { await pages.close(); await secure.close(); await plain.close(); }
+});
+
+// ADR-0198, decision 2, per kind of request (ADR-0213): every upstream the guard would use is read
+// before it listens, so an http proxy it cannot speak to refuses the render even beside a plain-HTTP
+// https one - the http requests are never sent direct instead (decision 3) - and the refusal names
+// that variable and the http order. Under NO_PROXY=* neither is read.
+test('an http proxy the guard cannot speak to refuses the render beside a plain-HTTP https one', async () => {
+  const accepted = [];
+  const upstream = net.createServer((socket) => { accepted.push(socket); socket.destroy(); });
+  await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
+  const proxies = {
+    https: { name: 'HTTPS_PROXY', value: `http://127.0.0.1:${upstream.address().port}` },
+    http: { name: 'http_proxy', value: 'socks5://user:s3cret@proxy.corp:1080' },
+  };
+  try {
+    await assert.rejects(startGuard({ proxies, lookup: fakeLookup({}) }),
+      (err) => err.message.includes('socks5://proxy.corp:1080 is not a plain-HTTP proxy')
+        && err.message.includes('read from http_proxy, the first of http_proxy, HTTP_PROXY that is set: the order Node\'s fetch reads them in for an http request')
+        && !err.message.includes('s3cret'));
+    assert.equal(accepted.length, 0, 'the guard connected to an upstream before refusing');
+    const direct = await startGuard({ proxies, bypass: '*', lookup: fakeLookup({}) });
+    await direct.close();
+  } finally { await new Promise((r) => upstream.close(r)); }
+});
+
+/**
+ * A stand-in browser that asks the guard for the page - a plain request for the URL it was given -
+ * then opens a tunnel to the host:port its `--fp-tunnel=` flag names - a CONNECT - and prints the
+ * page and the tunnel's answer line.
+ */
+function tunnellingBrowser() {
+  const file = path.join(tempDir('fp-tunnel-browser-'), 'browser.mjs');
+  fs.writeFileSync(file, `
+import http from 'node:http';
+import net from 'node:net';
+const CRLF = String.fromCharCode(13, 10);
+const args = process.argv.slice(2);
+const proxy = Number(args.find((a) => a.startsWith('--proxy-server=')).split(':').pop());
+const to = args.find((a) => a.startsWith('--fp-tunnel=')).split('=')[1];
+const url = args.at(-1);
+const page = await new Promise((resolve) => {
+  const req = http.request({ host: '127.0.0.1', port: proxy, path: url, headers: { host: new URL(url).host } }, (res) => { let b = ''; res.on('data', (d) => { b += d; }); res.on('end', () => resolve(b)); });
+  req.on('error', (e) => resolve('ERR ' + e.message));
+  req.end();
+});
+const line = await new Promise((resolve) => {
+  const s = net.connect(proxy, '127.0.0.1', () => s.write('CONNECT ' + to + ' HTTP/1.1' + CRLF + 'Host: ' + to + CRLF + CRLF));
+  let head = '';
+  s.on('data', (d) => { head += d; const end = head.indexOf(CRLF); if (end >= 0) { s.destroy(); resolve(head.slice(0, end)); } });
+  s.on('error', (e) => resolve('ERR ' + e.message));
+  s.on('close', () => resolve(head || 'closed'));
+});
+process.stdout.write(page + ' | ' + line);
+`);
+  return file;
+}
+
+// The same, end to end: the guard child reads the environment itself, as the transport starts it.
+// The stand-in browser asks for the page (a plain request) and opens a tunnel (a CONNECT); with
+// HTTPS_PROXY and HTTP_PROXY naming two stand-in proxies, each reaches its own, as the keyless
+// fetch's requests would. Where the two spellings are two variables - not on Windows, whose spawn
+// keeps one of them - the lower-case one wins: HTTPS_PROXY=" " beside https_proxy had sent the
+// whole render direct, around the proxy (independent audit 2026-11-04, U02).
+test('through the child, each request goes to the proxy Node\'s fetch would send it to', async () => {
+  const seen = [];
+  const secure = await recordingProxy('https-proxy', seen);
+  const plain = await recordingProxy('http-proxy', seen);
+  const browserFile = tunnellingBrowser();
+  // Nothing listens there: only a proxy can answer for it.
+  const port = await new Promise((r) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
+  const nowhere = `127.0.0.1:${port}`;
+  const url = `http://${nowhere}/page`;
+  const render = (vars) => new Promise((resolve) => {
+    const env = { PATH: process.env.PATH ?? '', SystemRoot: process.env.SystemRoot ?? '', ...vars };
+    const child = spawn(process.execPath, [path.join(KIT_ROOT, 'lib', 'browser-guard.mjs')], { stdio: ['pipe', 'pipe', 'pipe'], env, windowsHide: true });
+    let out = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.on('close', () => resolve(JSON.parse(out || '{}')));
+    child.stdin.end(JSON.stringify({ binary: process.execPath, args: [browserFile, `--fp-tunnel=${nowhere}`, '--dump-dom', url], url, allowInternalRedirects: true, timeout: 20_000 }));
+  });
+  const routes = () => seen.map(([who, kind, target]) => [who, kind, target]);
+  try {
+    const both = await render({ HTTPS_PROXY: secure.url, HTTP_PROXY: plain.url });
+    assert.equal(both.errorCode ?? null, null, JSON.stringify(both));
+    assert.ok(String(both.stdout).includes('VIA-http-proxy') && String(both.stdout).includes('200 Connection Established'), both.stdout);
+    assert.deepEqual(routes(), [['http-proxy', 'http', url], ['https-proxy', 'connect', nowhere]],
+      'the render did not send each request to the proxy for its kind');
+    if (process.platform !== 'win32') {
+      seen.length = 0;
+      const lower = await render({ HTTPS_PROXY: ' ', https_proxy: secure.url, HTTP_PROXY: 'http://127.0.0.1:1', http_proxy: plain.url });
+      assert.equal(lower.errorCode ?? null, null, JSON.stringify(lower));
+      assert.deepEqual(routes(), [['http-proxy', 'http', url], ['https-proxy', 'connect', nowhere]], 'an upper-case name was read first');
+    }
+  } finally { await secure.close(); await plain.close(); }
 });
 
 test('through the child, an https:// HTTPS_PROXY is the render\'s error before any launch, and the proxy receives nothing', async () => {

@@ -1,7 +1,10 @@
 # ADR-0198 — The browser route refuses an upstream proxy that is not plain HTTP
 
 - **Date:** 2026-11-06
-- **Status:** accepted
+- **Status:** accepted; superseded in part by ADR-0213 (the variables are read for each kind of
+  request, the lower-case name first, as Node's fetch reads them, where this decision and its
+  amendment describe the first set of `HTTPS_PROXY`, `https_proxy`, `HTTP_PROXY`, `http_proxy` read
+  for every request; every upstream the guard would use is refused before it listens; the rest stands)
 - **Area:** `fetchproof/lib/browser-guard.mjs` (`parseUpstream`, `startGuard`)
 - **Prompted by:** the independent audit of `532c696` (Codex, 2026-11-04), finding F02 (High)
 - **Extends:** ADR-0118 (a configured proxy is the guard's upstream), ADR-0047 (every request

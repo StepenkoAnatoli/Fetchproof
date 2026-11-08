@@ -1,0 +1,156 @@
+# ADR-0213 — The browser route picks each request's proxy as Node's fetch does
+
+- **Date:** 2026-11-08
+- **Status:** accepted
+- **Area:** `fetchproof/lib/runtime.mjs` (the new `proxyFor` and `PROXY_ORDER`; `proxyVariable`
+  and `unusableProxy` name a variable as the environment spells it), `fetchproof/lib/browser-guard.mjs`
+  (`startGuard`'s `proxies`, `readUpstreams`, the order in `readUpstream`'s refusal, the child),
+  `fetchproof/lib/doctor.mjs` (the `proxy` finding)
+- **Prompted by:** the independent audit of `532c696` (Codex, 2026-11-04), open question U02 (section
+  6.3) and remaining unknown 7; the review of #441 (2026-11-06), its F02 check ("The two routes read
+  the variables differently")
+- **Extends:** ADR-0118 (a configured proxy is the guard's upstream), ADR-0198 (the upstream must be
+  plain HTTP, and is refused before anything is launched) and ADR-0047 (every request the kit makes
+  uses a configured proxy). Supersedes in part ADR-0198's reading of the variables: the first set of
+  `HTTPS_PROXY`, `https_proxy`, `HTTP_PROXY`, `http_proxy`, for every request.
+- **Freeze (ADR-0117):** a bug fix: the two routes read one configuration two ways, and doctor
+  described a third. No new command, flag, configuration key, check name or format; the refusal is
+  ADR-0198's, applied to each upstream the guard now reads. Read as new behaviour, the refusal of an
+  http upstream beside a plain-HTTP https one is lifted for this one item by the owner's instruction
+  of 2026-11-06 to apply the audits' fixes and improvements (the brief
+  `fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words") and the owner's decisions of
+  2026-11-08 (`fetchproof-audit-rest-owner-decisions.md`, D4: keep the freeze, record the lift per
+  item). Unrelated work stays frozen.
+
+## Context
+
+ADR-0118 made a configured proxy the guard's upstream, and the guard child read it as the first set
+of `HTTPS_PROXY`, `https_proxy`, `HTTP_PROXY`, `http_proxy`, for every request it carried. The
+keyless route is Node's fetch, which the kit starts with `NODE_USE_ENV_PROXY=1` (`fetchEnv`,
+ADR-0047); under that flag Node builds undici's `EnvHttpProxyAgent` from the environment, and that
+agent reads another rule:
+
+- the lower-case name first - `https_proxy ?? HTTPS_PROXY`, `http_proxy ?? HTTP_PROXY` - so a
+  lower-case name that is set hides its upper-case twin, even when it is empty. Node's HTTP reference
+  says the same for its own agent ("If both are set, `https_proxy` takes precedence"; E-03 of
+  `docs/decisions/2026-09-27-node-support`);
+- per request: an https request takes the https pair, and the http pair when the https pair is
+  empty; any other request takes the http pair alone.
+
+Read on 2026-11-08 in the undici 7.29.0 that Node 24.20.0 bundles (its source, embedded in the
+`node` binary), and measured on that Node with two loopback stand-in proxies and a closed loopback
+port for each target: `HTTPS_PROXY` alone carried the https request and the http one went direct;
+`HTTP_PROXY` alone carried both; with both set, each carried its own.
+
+So the routes disagreed. Reproduced on 8cb1f37 with the guard's reading and doctor's `proxy` finding:
+
+- `HTTPS_PROXY=" "` beside `https_proxy=http://proxy:8080`: the guard read the space, found no host
+  in it, and went direct, around the proxy; the keyless route used the proxy; doctor said `pass`,
+  "HTTPS_PROXY is set, and node ... sends the kit's requests through it";
+- `HTTPS_PROXY=http://a:1` beside `https_proxy=http://b:2`: the guard used a, the keyless route b;
+- `HTTPS_PROXY` alone: the guard sent http:// requests to it, which Node sends direct;
+- `HTTPS_PROXY=a` with `HTTP_PROXY=c`: the guard sent http:// requests to a, Node to c.
+
+Windows keeps one variable whatever the case of its name, so the precedence cases arise on Linux and
+macOS only; the per-scheme ones arise everywhere. On Windows `process.env` also finds a variable by
+any spelling, so a lookup of `https_proxy` there reads `HTTPS_PROXY`, and doctor's warning for a
+value Node cannot use named `https_proxy` where the operator had written `HTTPS_PROXY`.
+
+Node itself has a second reading. `http.setGlobalProxyFromEnv`, which `honourEnvProxy` calls for
+collect-remote, disclosure and the MCP server on Node 24.14+ and 25.4+, takes
+`env.https_proxy || env.HTTPS_PROXY`: an empty lower-case value is skipped there. The two differ only
+for a lower-case name set to nothing beside a set upper-case one.
+
+## Decision
+
+1. **One reading of the proxy a request goes through: `proxyFor(protocol, env)` in `runtime.mjs`,
+   undici's.** The lower-case name first, and one that is set hides its upper-case twin even when it
+   is empty; an `https:` request takes the https pair, then the http pair; any other takes the http
+   pair alone. It returns `{ name, value }` - the name as the environment spells it - or null for
+   direct. `PROXY_ORDER` states the order for each kind of request.
+2. **The guard has an upstream for each kind of request.** The child reads `proxyFor('https:')` and
+   `proxyFor('http:')` from its environment and hands them to `startGuard` as `proxies`. A plain
+   request goes to the upstream for its URL's scheme; a CONNECT goes to the one for https: Chromium
+   opens a CONNECT for an https:// page and for a WebSocket, and a CONNECT does not say which, so it
+   is read as the common case. With no http upstream - `HTTPS_PROXY` alone - a plain request goes
+   direct, judged and pinned as with no upstream (ADR-0110, ADR-0114), as the keyless route's does.
+   Each upstream carries its own credential. NO_PROXY is read and applied as before (#314).
+3. **Every upstream is read, and refused, before the guard listens** (ADR-0198, decision 2): an http
+   upstream the guard cannot speak to (`https:`, SOCKS) refuses the render even beside a plain-HTTP
+   https one, and its requests are never sent direct instead (decision 3). A variable read for both
+   kinds is read once. Under `NO_PROXY=*` neither is read (decision 4).
+4. **The refusal states the order for its kind:** "It was read from HTTPS_PROXY, the first of
+   https_proxy, HTTPS_PROXY, http_proxy, HTTP_PROXY that is set: the order Node's fetch reads them in
+   for an https request", and for http "the first of http_proxy, HTTP_PROXY". It replaces ADR-0198's
+   amended sentence, which gave one order for every request. `startGuard`'s `upstream` stays as one
+   value for every request, with no variable named; `upstreamFrom` is gone.
+5. **Doctor's `proxy` finding names what Node reads for each kind of request:** one variable for
+   both; the https one alone, saying that http:// requests go direct; or one for each. Its other
+   branches are unchanged, and the browser route now reads what the finding names.
+6. **A variable is named as the environment spells it** - by `proxyFor`, `proxyVariable` and
+   `unusableProxy` - so on Windows a message names `HTTPS_PROXY` when that is what the operator
+   wrote.
+
+## Not changed, and why
+
+- **`unusableProxy` still passes over an empty lower-case value**, as `http.setGlobalProxyFromEnv`
+  does before building the upper-case one, where undici under the flag takes the empty one and builds
+  nothing: it judges every value either of Node's readings builds, so a value that would crash a
+  fetch is still never turned on (ADR-0047).
+- **`fetchEnv` and `envProxyPlan` still ask `proxyVariable` whether any proxy is set:** the flag
+  costs nothing where no request ends up proxied.
+- **How a value is read is not this decision's.** A value with no readable host is still no proxy for
+  its kind (ADR-0198, consequences), and a bare host:port is still `http://` to the guard where Node
+  cannot use it (ADR-0198, decision 1; ADR-0047): which variable is read is now the same on both
+  routes, and what it holds is read as before.
+- **`ALL_PROXY`**, which curl reads and Node does not, is read by neither route.
+- **The keyless child's guarded lookup** still exempts the hosts of all four variables
+  (`proxyHosts` in `http-transport.mjs`, ADR-0114), a superset of the proxies Node uses.
+
+## Rejected alternatives
+
+- **Keep the first set of the four for every request, and document the difference** (the second
+  remedy the review of #441 offered). The routes would still disagree on one configuration, and the
+  case the audit names - a value Node never reads hiding the one it does - sends the browser route
+  around the operator's proxy, which ADR-0198 decision 3 refuses. A document does not route a request.
+- **Let `HTTPS_PROXY` carry http:// requests when no http proxy is set** (the old behaviour for that
+  configuration, and more requests through a proxy). Node does not, nor does curl: a page would be
+  collected on one route and fail on the other, the class of defect #314 closed for NO_PROXY, and
+  doctor would have two rules to describe. An operator who wants http:// requests proxied sets
+  `HTTP_PROXY`, and doctor now says so.
+- **Skip an empty lower-case value, as `http.setGlobalProxyFromEnv` and curl do.** The keyless route
+  runs under the startup flag, undici's reading, and the guard is aligned with that route; the guard
+  already read NO_PROXY so (`noProxyOf`). Node's two readings differ only for a lower-case name set to
+  nothing beside a set upper-case one, on Linux and macOS.
+- **Choose a CONNECT's upstream by its port** (80 as http). A port does not name a scheme - https on
+  8443, a WebSocket on 443 - and Chromium opens a CONNECT for https above all.
+- **Refuse at the first request routed to an upstream the guard cannot speak to.** ADR-0198's
+  amendment rejected it for NO_PROXY host lists, and the reason holds here: a page loads from hosts
+  and schemes it does not name, so whether a capture was whole would rest on which it happened to use.
+- **Give the guard one upstream, chosen by the scheme of the URL asked for.** A page loads resources
+  of both schemes, so the other kind would still go to the wrong proxy.
+
+## Consequences
+
+- A configuration that names `HTTPS_PROXY` alone now sends a render's http:// requests direct, as the
+  keyless route does. On a network that allows traffic only through the proxy they now fail, where
+  they used to go through it; doctor says that http:// requests go direct.
+- A render behind a plain-HTTP https proxy, with an http variable the guard cannot speak to, is now
+  refused at its start, naming that variable and its order; it used to render, every request sent
+  through the first variable set.
+- On Linux and macOS, a lower-case `https_proxy` beside `HTTPS_PROXY` is the one used, by both routes.
+- On Linux and macOS, with a lower-case name set to nothing beside a set upper-case one, the browser
+  and keyless routes go without that pair, while collect-remote, disclosure and the MCP server on
+  Node 24.14+ and 25.4+ use the upper-case one. Doctor reports the first reading.
+- `test/proxy.test.mjs` measures, on the Node running the suite, that a child started with `fetchEnv`
+  sends each request where `proxyFor` says: a Node that changes its rule fails a named test rather
+  than sending a render to another proxy than the keyless fetch.
+
+## Trigger to revisit
+
+- A Node or undici release changes `EnvHttpProxyAgent`'s rule, or Node's two readings converge (the
+  LIVE test above names the first).
+- An operator needs http:// requests sent through the https proxy with no http proxy set, or a
+  WebSocket through the http proxy.
+- The guard speaks TLS to an `https:` proxy (ADR-0198's first trigger): an `https:` upstream for one
+  kind of request then stops refusing the render.

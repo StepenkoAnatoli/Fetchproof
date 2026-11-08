@@ -78,9 +78,60 @@ export function nodeHonoursEnvProxy(version = process.versions.node) {
 /** The variables Node's proxy support reads, both cases (E-03). */
 export const PROXY_VARIABLES = Object.freeze(['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy']);
 
-/** The first proxy variable set in `env`, or null. */
+/**
+ * `name` as `env` spells it. Windows keeps one variable whatever the case of its name, and its
+ * process.env finds it by any spelling, so `env.https_proxy` there reads HTTPS_PROXY: a message
+ * names the variable the operator wrote, not the spelling the kit looked it up by.
+ */
+function spelledAs(env, name) {
+  const keys = Object.keys(env);
+  return keys.find((key) => key === name) ?? keys.find((key) => key.toLowerCase() === name.toLowerCase()) ?? name;
+}
+
+/**
+ * Whether any proxy variable is set in `env`: the first one found, or null. Not the proxy a
+ * request goes through - `proxyFor` is that.
+ */
 export function proxyVariable(env = process.env) {
-  return PROXY_VARIABLES.find((key) => env[key]) ?? null;
+  const name = PROXY_VARIABLES.find((key) => env[key]);
+  return name ? spelledAs(env, name) : null;
+}
+
+/** The order Node's fetch reads the proxy variables in, for each kind of request (`proxyFor`). */
+export const PROXY_ORDER = Object.freeze({
+  'https:': Object.freeze(['https_proxy', 'HTTPS_PROXY', 'http_proxy', 'HTTP_PROXY']),
+  'http:': Object.freeze(['http_proxy', 'HTTP_PROXY']),
+});
+
+/**
+ * The proxy Node's fetch sends a request for `protocol` ('https:' or 'http:', a URL's protocol)
+ * through: `{ name, value }`, the name spelled as `env` holds it, or null when the request goes
+ * direct. Read as undici's EnvHttpProxyAgent reads the environment, which is how every child the
+ * kit starts to fetch reads it (`fetchEnv` starts them with NODE_USE_ENV_PROXY=1):
+ *  - the lower-case name first, and one that is set hides its upper-case twin even when it is
+ *    empty (`process.env.https_proxy ?? process.env.HTTPS_PROXY`);
+ *  - an https request takes the https pair, and the http pair when the https pair is empty;
+ *  - any other request takes the http pair alone: HTTPS_PROXY never carries an http:// request.
+ * Read 2026-11-08 in the undici 7.29.0 that Node 24.20.0 bundles, and measured on that Node with
+ * two loopback stand-in proxies: HTTPS_PROXY alone carried the https request and the http one
+ * went direct; HTTP_PROXY alone carried both; with both set, each carried its own (ADR-0213).
+ *
+ * The browser route's guard picks the upstream for each request with this: it had taken the first
+ * set of HTTPS_PROXY, https_proxy, HTTP_PROXY, http_proxy for every request, so with
+ * `HTTPS_PROXY=" "` beside `https_proxy=http://proxy:8080` it went direct while the keyless route
+ * used the proxy (independent audit 2026-11-04, U02; the review of #441, its F02 check).
+ * `http.setGlobalProxyFromEnv`, which a command uses in its own process on Node 24.14+ and 25.4+
+ * (`honourEnvProxy`), skips an empty lower-case value instead: the two readings differ only where
+ * the two spellings are two variables - not on Windows - and only for a lower-case name set to
+ * nothing.
+ */
+export function proxyFor(protocol, env = process.env) {
+  const pair = (lower, upper) => {
+    const name = env[lower] === undefined || env[lower] === null ? upper : lower;
+    return env[name] ? { name: spelledAs(env, name), value: String(env[name]) } : null;
+  };
+  const http = pair('http_proxy', 'HTTP_PROXY');
+  return protocol === 'https:' ? (pair('https_proxy', 'HTTPS_PROXY') ?? http) : http;
 }
 
 // Node takes an http(s) origin: Undici's parseOrigin refuses paths, queries and fragments.
@@ -103,11 +154,15 @@ function usableProxyUrl(value) {
  * fetch error, even for a request the other proxy would carry. HTTPS_PROXY=proxy.example:8080
  * is enough, and curl accepts that form. Without the flag the value is ignored and requests
  * go direct, so for such a value the flag stays off.
+ *
+ * An empty lower-case value is passed over here, as `http.setGlobalProxyFromEnv` passes it over
+ * and builds the one beside it; undici, reading the environment under the startup flag, takes it
+ * and builds nothing (`proxyFor`). So every value either reading builds is judged.
  */
 export function unusableProxy(env = process.env) {
   for (const [lower, upper] of [['https_proxy', 'HTTPS_PROXY'], ['http_proxy', 'HTTP_PROXY']]) {
     const name = env[lower] ? lower : env[upper] ? upper : null;
-    if (name && !usableProxyUrl(env[name])) return name;
+    if (name && !usableProxyUrl(env[name])) return spelledAs(env, name);
   }
   return null;
 }
