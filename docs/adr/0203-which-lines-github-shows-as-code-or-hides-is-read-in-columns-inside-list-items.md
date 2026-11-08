@@ -565,3 +565,89 @@ the one that renders a repository's file is known - then read it as that one doe
 `<textarea` before a vertical tab and `<title` before one in an HTML block; or a project meets a
 table GitHub shows refused past raw text closed in its span or by a later block - then follow the
 raw text to its end tag.
+
+## Amendment, 2026-11-08 - GitHub's markdown rendering is read beside the browser's
+
+The re-review of 934a194 (2026-11-08) found the amendment above short of its own claim that the
+reader refuses wherever either rendering may hide the table (C37-F1, medium), a remedy that does not
+work (C37-F2) and words in the CHANGELOG that name the wrong shape (C37-F3). Every shape below was
+rendered in both of `gh api markdown`'s modes on 2026-11-08. A bug fix under ADR-0117: no new check,
+flag, error code or format; the refusal is decision 8's (`table-split`, and `TABLE_HIDDEN` from the
+writers), in words of its own.
+
+- **Where markdown mode reads the HTML otherwise.** The amendment above read a tag's name as either
+  rendering reads it, but where a tag starts as the browser reads it only. Markdown mode reads the HTML
+  GitHub writes as libxml2's HTML parser did before HTML5. It drops a `<?` that starts no name - PHP's
+  `<?=` and `<? ` - and a `</` that starts no end tag's, and reads what follows as HTML. It ends an
+  end tag at its first `>`, quoted or not. It takes a start tag's attribute only from a letter, `_`,
+  `:` or `.`, and skips anything else up to a space or a `>`, quote marks too. It ends a `<!DOCTYPE`
+  past a quoted identifier after SYSTEM or PUBLIC, `>` and all. It opens a processing instruction at
+  a `<?` before a letter past ASCII (`<?é`), as at one before an ASCII letter, by libxml2's own tables
+  of letters. Where the browser reads a bogus comment, a tag or a declaration, markdown mode opened a
+  `<title>` there, or was left in a quoted value or a comment, and hid the tables after it: the
+  re-review's eight shapes, and an attribute it skips (`<br "x='> <title> '">`, `<b x"=" y="`), a
+  DOCTYPE identifier holding a `>`, a value or a comment left open past a `<?=`, a `</ ` or an end
+  tag's first `>`, in paragraphs, list items, footnotes and HTML blocks, and a `<? <title>` past the
+  `>` of a `<?é` instruction. The reader judged each table, and the writers wrote into it. A `<`
+  before a digit, an underscore or a letter past ASCII is text to markdown mode too, and it ends a
+  comment at `--!>`, `<!-->` and `<!--->` as the browser does.
+- **The second reading.** `feedMarkdown` reads raw HTML as markdown mode does, beside `feedHtml`:
+  from the first markup on a line the two may read apart (`mdAlike` passes over a tag, an end tag, a
+  `<?`, a `</` or a `<!DOCTYPE` both read alike), over that line and every line its owner reads after
+  it, until both are back in text. A raw-text tag it reads is refused as the browser's is (`why`
+  'raw'). A tag, a quoted value or a comment it is left in where the browser is out of all of them -
+  after a span, at the end of a paragraph's text, or where an HTML block ends - is refused in the raw
+  HTML's words (`why` 'inline'), with `&lt;` as the remedy in a block. A `<?` before a character
+  past ASCII it reads both ways, as an instruction and as dropped, up to its `>`: they agree where no
+  `<` comes first, and where one does it is refused as raw text is, in words of its own (`pi`). The
+  words name "GitHub's markdown rendering" for what only its reading puts in doubt.
+- **Read more strictly than GitHub, and named here** (decision 8's "errs to a refusal"): markdown
+  mode's `<title>` hides the tables after it only where libxml2's element tree leaves it open over
+  them. Inside an element a later end tag closes - `<a>`, `<b>`, a `<div>`, a table cell - it hid
+  nothing (`<a "x='> <title> '">`, `<b x="> <i y="> <title> ">`, `<div>` over `</a b=">" <title/x>`,
+  a cell holding `<? <title> ?>`). No check follows that tree, so these are refused. So is a `<?`
+  before a letter past ASCII with a `<` before its `>` (`<?é <title> ?>`), which markdown mode reads
+  as an instruction: no check follows libxml2's tables of letters. Every other body the tests read is
+  judged where both modes show the table and refused where either hides it. The 1,888 pages earlier
+  rounds rendered read as before but for the ten of this class among them, and so do the repository's
+  772 Markdown files outside `research/raw/`.
+- **The inline remedy names the `<` the span starts with, and its line** (C37-F2). GitHub writes a
+  backslash inside a raw HTML span as it stands. So "escape its `<`" after a named tag, read as that
+  tag's `<`, left the tag raw and the table hidden in both modes; so did it for a comment or a quoted
+  value named at a line its span does not start on. Escaping the span's first `<` takes the span out
+  of raw HTML, and the tagfilter then weighs an inner tag at its own first `<`. The remedy now reads
+  "write that HTML in a code span, or escape the `<` it starts with at line N", N the line of the
+  span's first `<`; decision 8's, ADR-0204's and ADR-0207's "escape its `<`" read so.
+- **The CHANGELOG's words** (C37-F3). Its example of the fixed shape, `<?php echo "<title>"; ?>`, is
+  one both modes show and the reader judges: the bogus comment ends at the title's `>`. The shape that
+  was broken needs a `>` before the name, `<?php if ($a > 1) echo "<title>"; ?>`. Its list of
+  deliberate over-refusals also left out a span's `<style>` that a later block's `</style/x>` closes.
+  Both are corrected in place.
+
+Rejected alternatives:
+
+- **The re-review's smallest fix: look for `<` and a raw-text name inside the bogus comment a `<?` or
+  a `</` with no name opens, and inside an end tag past its first `>`.** It closes the three shapes
+  and leaves the class. Markdown mode left in a quoted value or a comment there - `<?= <b x="?>`,
+  `<?= <!-- ?>` - hid the table with no raw-text name in sight, and so did an attribute it skips and
+  a DOCTYPE identifier holding a `>`.
+- **Refuse any `<?` or `</` with no name, or end tag with a quote mark, that holds another `<`.** A
+  PHP short echo holding HTML, `<?= "<b>bold</b>" ?>`, which both modes show, would be refused, and
+  the attribute and DOCTYPE shapes would still be read.
+- **Model libxml2's element tree as well, to judge a `<title>` inside an element that closes it.**
+  Which element a `<title>` closes or opens in, and which end tag ends it, is libxml2's auto-close
+  tables and element stack; a mistake there reads a table markdown mode hides. The shapes are
+  refused instead.
+- **Read a `<?` before a letter past ASCII as an instruction, by a table of letters of the reader's
+  own.** Which characters markdown mode takes for letters is libxml2's tables, which the reader does
+  not have. Where its own differed from them, a `<?` markdown mode drops would be read as an
+  instruction, and a `<title>` after it, which hides the table there, judged.
+- **A second reading over every line, from its start.** Most markup both read alike, and reading it
+  twice took the reader's timed bodies from 0.7 and 0.9 s to 1.2 and 1.4 s against the tests' 2 s
+  bound on a loaded machine; started at the first markup they may read apart, it costs no more than
+  before there.
+
+Trigger to revisit: as the amendment above - GitHub's two renderings come to read raw HTML alike, or
+the one that renders a repository's file is known: read it as that one does, and drop the other
+reading; or a project meets a table GitHub shows refused past a `<title>` inside an element that
+closes it, or a libxml2 or GitHub change makes markdown mode read a shape above as the browser does.

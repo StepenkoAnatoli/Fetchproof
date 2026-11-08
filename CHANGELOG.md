@@ -5,6 +5,22 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a table GitHub's markdown rendering hides past raw HTML it reads otherwise than the browser is no longer
+  read as shown** (the re-review of 934a194, C37-F1 to C37-F3; ADR-0203, amended). The tagfilter fix further down
+  (I-F1, I-F2) weighs a `<title>`, `<style>` or `<script>` where the browser reads one, but GitHub's markdown
+  rendering - `gh api markdown`'s default mode - reads raw HTML as libxml2's parser did before HTML5: it drops a
+  `<?` that starts no name, as in PHP's `<?= <title> ?>`, and a `</` that starts none, ends an end tag at its first
+  `>` though a quote holds it, skips an attribute that starts with a quote mark or a digit up to a space or a `>`,
+  ends a `<!DOCTYPE` past a quoted identifier, and opens a processing instruction at a `<?` before a letter past
+  ASCII. There it opened a `<title>`, or was left in a quoted value or a comment, and hid the tables after it,
+  which the kit judged and wrote into. Now the kit reads raw HTML that way too, beside the browser's reading, and
+  a table either may hide cannot be judged: `hygiene` fails it with the remedy, and the writers refuse with
+  `TABLE_HIDDEN`. A `<title>` that rendering reads inside `<a>`, `<b>`, a `<div>` or a table cell is refused too,
+  though GitHub shows the table, and so is a `<?` before a letter past ASCII with a `<` before its `>`, as no
+  check knows which characters that rendering takes for letters. The remedy for raw HTML in a paragraph
+  said "escape its `<`" after naming a tag, and a backslash before that tag is written as it stands: it now names
+  the `<` the HTML starts with, and its line. The tagfilter fix's entry gave a shape GitHub shows as its example,
+  and left one deliberate refusal out of its list; both are corrected.
 - **Fixed: the gate's warnings in the brief, the audits and a package's README-FIRST.md and collection
   summary, a prior of several paragraphs and a known unknown's split Evidence cell no longer hide what
   follows them on GitHub; a page fetched from a URL holding a `<` is no longer warned as never reached
@@ -183,19 +199,19 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   `authored (gate FAIL, 2 blocking)` and each section as `answered`, `still TODO` or `empty`. The drafted
   brief is unchanged, and no committed corpus reads differently.
 - **Fixed: a `<title>`, `<style>` or `<script>` GitHub writes as it stands no longer leaves the table below it read
-  as shown** (the fresh-eyes review of #441 and #442, I-F1 and I-F2, the first partly a regression of #441's
-  reader; ADR-0203, amended). GitHub's tagfilter writes nine tag names out as text - `title`, `textarea`, `style`,
-  `xmp`, `iframe`, `noembed`, `noframes`, `script`, `plaintext` - but weighs raw HTML in a paragraph only at its
-  first `<`, and takes no vertical tab or form feed after the name. The reader weighed every `<` and took both,
-  so a `<title>` inside a PHP-like `<?php echo "<title>"; ?>`, `<style` before a form feed, or `<title/x>` in an
-  HTML block read as text, where GitHub writes it as it stands and the browser's raw text takes in the rest of
-  the page: the table GitHub hides was read and written to, and an archived CLOSED copy above the live table
-  passed as the contract. Now the tagfilter is weighed where GitHub weighs it, and such a tag - its name read as
-  either of GitHub's renderings reads one - makes every table after it one that cannot be judged: `hygiene`
-  fails it with the remedy, and the writers refuse with `TABLE_HIDDEN`, writing nothing. A raw-text element
-  closed in the same span, `<textarea` before a vertical tab and `<title` before one in an HTML block are
-  refused too, though GitHub shows the table. The comments and the ADR's words that said the tagfilter writes a
-  filtered name out as text before any line end are corrected.
+  as shown** (the fresh-eyes review of #441 and #442, I-F1 and I-F2, the first partly a regression of #441's reader;
+  ADR-0203, amended). GitHub's tagfilter writes nine tag names out as text - `title`, `textarea`, `style`, `xmp`,
+  `iframe`, `noembed`, `noframes`, `script`, `plaintext` - but weighs raw HTML in a paragraph only at its first `<`,
+  and takes no vertical tab or form feed after the name. The reader weighed every `<` and took both, so a `<title>`
+  inside a PHP-like `<?php if ($a > 1) echo "<title>"; ?>`, `<style` before a form feed, or `<title/x>` in an HTML
+  block read as text, where GitHub writes it as it stands and the browser's raw text takes in the rest of the page:
+  the table GitHub hides was read and written to, and an archived CLOSED copy above the live table passed as the
+  contract. Now the tagfilter is weighed where GitHub weighs it, and such a tag - its name read as either of GitHub's
+  renderings reads one - makes every table after it one that cannot be judged: `hygiene` fails it with the remedy,
+  and the writers refuse with `TABLE_HIDDEN`, writing nothing. A raw-text element closed in the same span or by a
+  later block's `</style/x>`, `<textarea` before a vertical tab and `<title` before one in an HTML block are refused
+  too, though GitHub shows the table. The comments and the ADR's words that said the tagfilter writes a filtered name
+  out as text before any line end are corrected.
 - **Fixed: a page that shows HTML in its text no longer puts its own evidence table in doubt** (the fresh-eyes
   review of #441 and #442, M-H1, a regression of #441; ADR-0207). The keyless converter decodes `&lt;` in a
   page's prose, and the collector wrote the sentence into the Finding cell, and the page's title into the

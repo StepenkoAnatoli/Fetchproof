@@ -1091,17 +1091,22 @@ const tagName = (text, p) => {
  * back in text, `owner.record` is cleared. `owner.select` is the 1-based line of a `<select>` the
  * browser is in, which drops the tags GitHub writes after it, a table's too, until `</select>`,
  * another `<select>`, an `<input>` or a `<keygen>` closes it (G-5) - or 0. `owner.raw` is the first
- * start tag that opens raw text (`RAW_TEXT`) read in text, `{ line, name }`, its 1-based line and its
- * name, or null: what the browser reads after it no check follows (I-F1, I-F2). Each marker's next
- * place is kept, so a line is read in linear time.
+ * start tag that opens raw text (`RAW_TEXT`) read in text, `{ line, name, start }`, its 1-based line,
+ * its name and the line of the span it is in (`owner.span`, set by the inline scan), or null: what the
+ * browser reads after it no check follows (I-F1, I-F2); `owner.sinceSpan` is the span's line when it
+ * left text. From the first markup GitHub's markdown rendering may read otherwise (`mdAlike`), `owner.md`
+ * reads the line as that rendering does (`feedMarkdown`), and every line its owner reads after it, until
+ * both are back in text; a raw-text tag it reads is `owner.raw` too, with `markdown` (the re-review of
+ * 934a194, C37-F1). Each marker's next place is kept, so a line is read in linear time.
  */
 function feedHtml(owner, text, line, filter = true) {
   let { state } = owner;
   const leave = (next) => {
-    if (state === 0 && next !== 0) owner.since = line + 1;
+    if (state === 0 && next !== 0) { owner.since = line + 1; owner.sinceSpan = owner.span; }
     if (next === 0) owner.record = null;
     state = next;
   };
+  let mdAt = owner.md ? 0 : -1;
   const found = new Map();
   const next = (marker, from) => {
     let place = found.get(marker);
@@ -1126,6 +1131,7 @@ function feedHtml(owner, text, line, filter = true) {
       i = k;
       if (filter && sticky(FILTERED, text, k)) continue;
       const c = text[k + 1] ?? '';
+      if (mdAt < 0 && !mdAlike(text, k)) mdAt = k;
       if (text.startsWith('<!--', k)) {
         if (text[k + 4] === '>') i = k + 4;
         else if (text.startsWith('->', k + 4)) i = k + 5;
@@ -1146,7 +1152,7 @@ function feedHtml(owner, text, line, filter = true) {
         if (name === 'select') owner.select = owner.select ? 0 : line + 1;
         else if (name === 'input' || name === 'keygen') owner.select = 0;
         const raw = owner.raw ? null : sticky(RAW_TEXT, text, k + 1);
-        if (raw) owner.raw = { line: line + 1, name: raw[0].toLowerCase() };
+        if (raw) owner.raw = { line: line + 1, name: raw[0].toLowerCase(), start: owner.span };
         leave(3);
         i = k + 1;
       }
@@ -1164,6 +1170,154 @@ function feedHtml(owner, text, line, filter = true) {
     }
   }
   owner.state = state;
+  if (mdAt < 0) return;
+  const md = (owner.md ??= { state: 0, since: 0, sinceSpan: 0, raw: null });
+  md.span = owner.span;
+  feedMarkdown(md, mdAt ? text.slice(mdAt) : text, line, filter);
+  if (md.raw && !owner.raw) owner.raw = { ...md.raw, markdown: true };
+  if (!md.state && !state) owner.md = null;
+}
+
+// GitHub's markdown rendering (`gh api markdown`'s mode markdown, the API's default) reads the HTML
+// GitHub writes as libxml2's HTML parser did before HTML5, and parts from the browser's reading (each
+// shape rendered in both modes, 2026-11-08; the re-review of 934a194, C37-F1): a `<?` that starts no
+// name, and a `</` that starts no end tag's, it drops and reads what follows as HTML; an end tag it
+// ends at its first `>`, quoted or not; a start tag's attribute it takes only from a letter, `_`, `:`
+// or `.`, and anything else it skips up to a space or a `>`, quote marks too; a `<!DOCTYPE` it ends
+// past a quoted identifier after SYSTEM or PUBLIC, `>` and all. A `<?` before a letter past ASCII
+// opens a processing instruction, as one before an ASCII letter does (rendered, 2026-11-08), and which
+// characters past ASCII libxml2 takes for letters is its name tables, which no check follows. A `<`
+// before anything but a letter, `!`, `?` or `/` is text to it, and a comment ends as in the browser.
+// `md.state` is 0 text; 1 a comment; 2 up to the next `>`; 3 a tag's name; 7 before an attribute; 8
+// its name; 11 past it; 6 before its value; 4 and 5 a value quoted with `"` or `'`; 9 one unquoted; 10
+// what it skips; 12 past a `<?` before a character past ASCII, up to its `>`; 30 to 36 a
+// `<!DOCTYPE` - before its name, in it, before SYSTEM or PUBLIC, in the word (`word`, `at`), before an
+// identifier, in one (`quote`, `lit`), past the public one - and 39 its rest, to the next `>`. `since`,
+// `sinceSpan` and `raw` are `feedHtml`'s.
+const MD_BLANK = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\r';
+const MD_NAME = (c) => /[A-Za-z0-9._:-]/.test(c);
+// The markup both read alike, whole on its line: a start tag of names it takes, each with a value in
+// quotes or of characters neither ends early at; an end tag of a name alone; a `<?` or a `</` with no
+// `<` before its `>`; a comment, any other `<!` but a `<!DOCTYPE` with a quote mark before its `>`, and a
+// `<` before anything but a letter, `!`, `?` or `/`. From any other markup, the line is read both ways.
+const MD_TAG = /<[A-Za-z][A-Za-z0-9._:-]*(?:[ \t\n\r]+[A-Za-z_:.][A-Za-z0-9._:-]*(?:[ \t\n\r]*=[ \t\n\r]*(?:"[^"]*"|'[^']*'|[^ \t\n\r\f"'=<>`]+))?)*[ \t\n\r]*\/?>/y;
+const MD_END = /<\/[A-Za-z][A-Za-z0-9._:-]*[ \t\n\r]*>/y;
+const MD_DROPPED = /<[/?][^<>]*>/y;
+const MD_DOCTYPE = /<![^"'>]*>/y;
+function mdAlike(text, k) {
+  const c = text[k + 1] ?? '';
+  const d = text[k + 2] ?? '';
+  if (/[A-Za-z]/.test(c)) return sticky(MD_TAG, text, k) !== null;
+  if (c === '/') return /[A-Za-z]/.test(d) ? sticky(MD_END, text, k) !== null : /[_:.]/.test(d) || sticky(MD_DROPPED, text, k) !== null;
+  if (c === '?') return /[A-Za-z_:]/.test(d) || sticky(MD_DROPPED, text, k) !== null;
+  return c !== '!' || !/^doctype$/i.test(text.slice(k + 2, k + 9)) || sticky(MD_DOCTYPE, text, k) !== null;
+}
+// The states that leave it in a quoted value, which it ends at the next quote mark.
+const MD_QUOTED = (state) => state === 4 || state === 5 || state === 35;
+function feedMarkdown(md, text, line, filter) {
+  let { state } = md;
+  const leave = (next) => {
+    if (state === 0 && next !== 0) { md.since = line + 1; md.sinceSpan = md.span; }
+    state = next;
+  };
+  const found = new Map();
+  const next = (marker, from) => {
+    let place = found.get(marker);
+    if (place === undefined || (place >= 0 && place < from)) found.set(marker, (place = text.indexOf(marker, from)));
+    return place;
+  };
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i];
+    if (state === 1) {
+      const a = next('-->', i);
+      const b = next('--!>', i);
+      if (a < 0 && b < 0) break;
+      i = a >= 0 && (b < 0 || a < b) ? a + 2 : b + 3;
+      leave(0);
+    } else if (state === 2 || state === 39) {
+      const k = text.indexOf('>', i);
+      if (k < 0) break;
+      i = k;
+      leave(0);
+    } else if (state === 12) {
+      // Read both ways, the two agree up to a `>` before any `<`: a `<` before it is part of the
+      // instruction or HTML, so what follows may be read apart, and it is refused as raw text is.
+      const g = text.indexOf('>', i);
+      const l = text.indexOf('<', i);
+      if (l >= 0 && (g < 0 || l < g)) {
+        md.raw ??= { line: md.since, name: '?', start: md.sinceSpan, pi: true };
+        state = 0;
+        i = l - 1;
+      } else if (g < 0) break;
+      else { i = g; state = 0; }
+    } else if (MD_QUOTED(state)) {
+      const k = text.indexOf(state === 4 ? '"' : state === 5 ? "'" : md.quote, i);
+      if (k < 0) break;
+      i = k;
+      state = state !== 35 ? 7 : md.lit === 'public' ? 36 : 39;
+    } else if (state === 0) {
+      const k = text.indexOf('<', i);
+      if (k < 0) break;
+      i = k;
+      if (filter && sticky(FILTERED, text, k)) continue;
+      const d = text[k + 1] ?? '';
+      if (text.startsWith('<!--', k)) {
+        if (text[k + 4] === '>') i = k + 4;
+        else if (text.startsWith('->', k + 4)) i = k + 5;
+        else { leave(1); i = k + 3; }
+      } else if (d === '!') {
+        const doctype = /^doctype$/i.test(text.slice(k + 2, k + 9));
+        leave(doctype ? 30 : 2);
+        i = doctype ? k + 8 : k + 1;
+      } else if (d === '?' || d === '/') {
+        // A `<?` before a name opens a processing instruction, a `</` before one an end tag, each to the
+        // next `>`; before anything else either is dropped. A `<?` before a character past ASCII opens
+        // one where libxml2 takes that character for a letter, which no check follows (12).
+        const e = text[k + 2] ?? '';
+        if ((d === '?' ? /[A-Za-z_:]/ : /[A-Za-z_:.]/).test(e)) { leave(2); i = k + 2; }
+        else if (d === '?' && e.charCodeAt(0) > 0x7f) { leave(12); i = k + 1; }
+        else i = k + 1;
+      } else if (/[A-Za-z]/.test(d)) {
+        const raw = md.raw ? null : sticky(RAW_TEXT, text, k + 1);
+        if (raw) md.raw = { line: line + 1, name: raw[0].toLowerCase(), start: md.span };
+        leave(3);
+        i = k + 1;
+      }
+    } else if (state >= 30) {
+      const up = c.toUpperCase();
+      if (state === 30 || state === 31) {
+        if (state === 30 && MD_BLANK(c)) continue;
+        if (/[A-Za-z_:]/.test(c) || (state === 31 && MD_NAME(c)) || c.charCodeAt(0) > 0x7f) state = 31;
+        else { state = 32; i -= 1; }
+      } else if (state === 32) {
+        if (up === 'S' || up === 'P') { md.word = up === 'S' ? 'SYSTEM' : 'PUBLIC'; md.at = 1; state = 33; }
+        else if (!MD_BLANK(c)) { state = 39; i -= 1; }
+      } else if (state === 33) {
+        if (up !== md.word[md.at]) { state = 39; i -= 1; }
+        else if ((md.at += 1) === 6) { md.lit = md.word === 'PUBLIC' ? 'public' : 'system'; state = 34; }
+      } else if (c === '"' || c === "'") {
+        md.quote = c;
+        if (state === 36) md.lit = 'system';
+        state = 35;
+      } else if (!MD_BLANK(c)) { state = 39; i -= 1; }
+    } else if (state === 3) {
+      if (!MD_NAME(c)) { state = 7; i -= 1; }
+    } else if (state === 7) {
+      if (c === '>') leave(0);
+      else if (!MD_BLANK(c)) state = /[A-Za-z_:.]/.test(c) ? 8 : 10;
+    } else if (state === 8 || state === 11) {
+      if (c === '=') state = 6;
+      else if (MD_BLANK(c)) state = 11;
+      else if (state === 11 || !MD_NAME(c)) { state = 7; i -= 1; }
+    } else if (state === 6) {
+      if (c === '"') state = 4;
+      else if (c === "'") state = 5;
+      else if (c === '>') leave(0);
+      else if (!MD_BLANK(c)) state = 9;
+    } else if (c === '>') leave(0);
+    else if (MD_BLANK(c)) state = 7;
+  }
+  md.state = state;
 }
 
 /**
@@ -1232,7 +1386,12 @@ function feedHtml(owner, text, line, filter = true) {
  *   opens raw text, there or in an HTML block (`why` 'raw'), and in the table that cell is in:
  *   `record` is then `{ kind, line, inline }`, `{ kind: 'tag', line, select }` or `{ kind: 'tag', line,
  *   raw, inline }` (`raw` the tag's name, `inline` unless in a block), and `after` its line (G-1, G-5;
- *   the fresh-eyes review of #441 and #442, I-F1 and I-F2).
+ *   the fresh-eyes review of #441 and #442, I-F1 and I-F2). So too where GitHub's markdown rendering,
+ *   read beside the browser (`feedMarkdown`), opens raw text, or is left in a tag, a quoted value or a
+ *   comment the browser is out of, in a span or where an HTML block ends (`why` 'raw' or 'inline', with
+ *   `markdown` and, for a value, `quoted`; the re-review of 934a194, C37-F1), or holds a `<?` before a
+ *   character past ASCII with a `<` before its `>` (`why` 'raw', with `pi`). An inline record carries
+ *   `start`, the line of its span's first `<` (C37-F2).
  * - `endUnsure` the first of those that leaves the body in doubt, `{ record, line, why }`, so the end
  *   of the file and a table written there too - or null.
  */
@@ -1308,13 +1467,21 @@ export function hiddenLines(lines) {
     // So does a start tag GitHub writes as it stands that opens raw text, which takes in what GitHub
     // writes after it up to an end tag of its name written so, which no check follows (I-F2).
     if (owner.raw) {
-      owner.unsure ??= { record: { kind: 'tag', line: owner.raw.line, raw: owner.raw.name }, line: owner.raw.line, why: 'raw' };
+      const { line: at, name, markdown, pi } = owner.raw;
+      owner.unsure ??= { record: { kind: 'tag', line: at, raw: name, ...(markdown ? { markdown } : {}), ...(pi ? { pi } : {}) }, line: at, why: 'raw' };
       owner.raw = null;
     }
-    const { alt } = owner;
+    // So does a tag, a quoted value or a comment GitHub's markdown rendering is left in where the
+    // browser is out of all of them: it ends it at a `>`, a quote mark or a `-->` GitHub writes later,
+    // which no check follows (the re-review of 934a194, C37-F1).
+    const { md, alt } = owner;
+    if (md?.state && !owner.state) {
+      owner.unsure ??= { record: { kind: md.state === 1 ? 'comment' : 'tag', line: md.since, inline: false, markdown: true, quoted: MD_QUOTED(md.state) }, line: md.since, why: 'inline' };
+      owner.md = null;
+    }
     if (alt) {
       owner.alt = null;
-      if (alt.state || owner.state || alt.select || alt.raw) owner.unsure ??= { record: alt.left, line: alt.line };
+      if (alt.state || owner.state || alt.select || alt.raw || alt.md) owner.unsure ??= { record: alt.left, line: alt.line };
     }
     if (owner.state === 0) owner.record = null;
     else if (owner.since < tip.record.line && owner.record) return;
@@ -1808,8 +1975,9 @@ export function hiddenLines(lines) {
   // GitHub writes the raw HTML of a paragraph, a heading or a cell as it stands (`spans`), and the
   // browser reads it as it reads an HTML block: what leaves it in a comment or a quoted value, in raw
   // text, or in a `<select>` outside a cell, whose end closes one, leaves the owner `unsure` from that
-  // line on, and the table the cell is in (G-1, G-5, I-F1). Each text is read from text: a line hidden
-  // reads none.
+  // line on, and the table the cell is in (G-1, G-5, I-F1), and so does what leaves GitHub's markdown
+  // rendering, read beside it, in raw text, a quoted value or a comment (C37-F1). Each text is read from
+  // text: a line hidden reads none.
   const earliest = new Map();
   const rowMarks = [];
   for (const { text, lines: where, spans, cell } of pending) {
@@ -1824,16 +1992,24 @@ export function hiddenLines(lines) {
       // The tagfilter weighs a span at its first `<` only and writes the rest as it stands, so a filtered
       // name further in is a tag to the browser (cmark-gfm's html.c; the fresh-eyes review of #441 and
       // #442, I-F1). A span's lines are read with their line ends, which the browser reads as white
-      // space: one ends a tag's name or an unquoted value (the re-review of 50c0afd, A).
+      // space: one ends a tag's name or an unquoted value (the re-review of 50c0afd, A). The line of the
+      // span's first `<` is the one a backslash before it takes the span out of raw HTML at (`span`), as
+      // one further in is written as it stands (the re-review of 934a194, C37-F2).
+      scratch.span = where[row] + 1;
       const pieces = text.slice(sticky(FILTERED, text, start) ? start + 1 : start, end).split('\n');
       pieces.forEach((piece, j) => feedHtml(scratch, j < pieces.length - 1 ? `${piece}\n` : piece, where[row + j], false));
-      if (scratch.raw) { u = { kind: 'tag', line: scratch.raw.line, why: 'raw', raw: scratch.raw.name }; break; }
-      if (scratch.state === 4 || scratch.state === 5) { u = { kind: 'tag', line: scratch.since, why: 'inline' }; break; }
+      const { raw, md } = scratch;
+      if (raw) { u = { kind: 'tag', line: raw.line, why: 'raw', raw: raw.name, start: raw.start, markdown: raw.markdown, pi: raw.pi }; break; }
+      if (scratch.state === 4 || scratch.state === 5) { u = { kind: 'tag', line: scratch.since, why: 'inline', start: scratch.sinceSpan }; break; }
+      // GitHub's markdown rendering left in a tag or a quoted value the browser is out of (C37-F1).
+      if (md?.state > 1 && !scratch.state) { u = { kind: 'tag', line: md.since, why: 'inline', start: md.sinceSpan, markdown: true, quoted: MD_QUOTED(md.state) }; break; }
     }
-    if (!u && scratch.state === 1) u = { kind: 'comment', line: scratch.since, why: 'inline' };
+    if (!u && scratch.state === 1) u = { kind: 'comment', line: scratch.since, why: 'inline', start: scratch.sinceSpan };
+    if (!u && scratch.md?.state === 1 && !scratch.state) u = { kind: 'comment', line: scratch.md.since, why: 'inline', start: scratch.md.sinceSpan, markdown: true };
     if (!u && scratch.select && !cell) u = { kind: 'tag', line: scratch.select, why: 'select' };
     if (!u) continue;
-    const mark = { record: { kind: u.kind, line: u.line, inline: true, ...(u.raw ? { raw: u.raw } : {}) }, line: u.line, why: u.why };
+    const { raw, start, markdown, quoted, pi } = u;
+    const mark = { record: { kind: u.kind, line: u.line, inline: true, start, ...(raw ? { raw } : {}), ...(markdown ? { markdown, quoted } : {}), ...(pi ? { pi } : {}) }, line: u.line, why: u.why };
     const key = holder || null;
     if (!earliest.has(key) || u.line < earliest.get(key).line) earliest.set(key, mark);
     if (wasRowOf[where[0]] >= 0) rowMarks.push([wasRowOf[where[0]], mark]);
@@ -3041,12 +3217,22 @@ function blockNamed(record) {
 // Why GitHub may show a table that a tag or a comment an HTML block left open hides in the kit, or
 // hide one the kit shows (`doubtOf`): the reason, then the remedy. Past raw HTML in a paragraph, a
 // heading or a cell (`why` 'inline'), a `<select>` left open (`why` 'select'), or a start tag that
-// opens raw text (`why` 'raw', inline or in an HTML block), its own (G-1, G-5, I-F1, I-F2).
+// opens raw text (`why` 'raw', inline or in an HTML block), its own (G-1, G-5, I-F1, I-F2) - and in
+// the words of GitHub's markdown rendering where only its reading is in doubt (`markdown`, and `pi`
+// for a `<?` it may read two ways; the re-review of 934a194, C37-F1). Inside a raw HTML span a
+// backslash is written as it stands, so the remedy names the `<` the span starts with, and its line
+// (`start`; C37-F2).
 function doubtWords({ record, closer, after, why }) {
+  const reader = record.markdown ? "GitHub's markdown rendering" : 'the browser';
+  const escape = `write that HTML in a code span, or escape the \`<\` it starts with at line ${record.start ?? record.line}`;
   if (why === 'raw') {
     const where = record.inline ? `the raw HTML at line ${record.line} holds` : `an HTML block holds, at line ${record.line},`;
-    return [`${where} a \`<${record.raw}>\` start tag that GitHub writes as it stands, and the browser reads what GitHub writes `
-      + 'after it as that element\'s text', record.inline ? 'write that HTML in a code span or escape its `<`' : 'write its `<` as `&lt;`'];
+    if (record.pi) {
+      return [`${where} a \`<?\` before a character past ASCII, and a \`<\` before its \`>\` that ${reader} reads as part of a `
+        + 'processing instruction if it takes that character for a letter, and as HTML if not', record.inline ? escape : 'write the `<` of that `<?` as `&lt;`'];
+    }
+    return [`${where} a \`<${record.raw}>\` start tag that GitHub writes as it stands, and ${reader} reads what GitHub writes `
+      + 'after it as that element\'s text', record.inline ? escape : 'write its `<` as `&lt;`'];
   }
   if (why === 'select') {
     return [`a \`<select>\` at line ${record.line} is left open where its block ends, and the browser drops the tables GitHub `
@@ -3054,9 +3240,11 @@ function doubtWords({ record, closer, after, why }) {
   }
   if (why === 'inline') {
     const reason = record.kind === 'comment'
-      ? 'leaves an HTML comment open in the browser, which hides what GitHub writes after it up to the next `-->`'
-      : 'leaves a quoted attribute value open, and the browser ends it at the next quote mark GitHub writes, which can come before the table';
-    return [`the raw HTML at line ${record.line} ${reason}`, 'write that HTML in a code span or escape its `<`'];
+      ? `leaves an HTML comment open in ${reader}, which hides what GitHub writes after it up to the next \`-->\``
+      : !record.markdown ? 'leaves a quoted attribute value open, and the browser ends it at the next quote mark GitHub writes, which can come before the table'
+        : record.quoted ? `leaves a quoted value open in ${reader}, which ends it at the next quote mark GitHub writes, which can come before the table`
+          : `leaves a tag open in ${reader}, which ends it at the next \`>\` GitHub writes, which can come before the table`;
+    return [`the raw HTML at line ${record.line} ${reason}`, record.inline ? escape : `write the \`<\` at line ${record.line} that opens it as \`&lt;\``];
   }
   if (after) {
     return [`${blockNamed(record)} is left open where its HTML block ends, and GitHub may close it before the HTML block at `
