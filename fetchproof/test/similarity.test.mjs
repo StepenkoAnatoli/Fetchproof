@@ -101,9 +101,18 @@ test('documentGroups collapses a mirrored pair and keeps a third document apart'
   assert.deepEqual(pair, [0, 1]);
 });
 
-test('unjudgeable rows each stand alone rather than merging', () => {
-  // Two nulls must not become one group: "I cannot tell" is not "they are the same".
-  assert.equal(documentGroups([null, null]).length, 2);
+// Independent audit 2026-11-04, FP-010 (B-1). Two nulls stood alone as two groups, and a group is
+// what `corroboration` counts as a distinct document - so two pages too short to fingerprint were
+// "2 distinct documents across 2 hosts", the "different" this module says null never means. A row
+// whose sketch is null is now in no group (ADR-0210): "I cannot tell" is neither "they are the same"
+// (merged into an invented mirror) nor "they are two" (counted). checks.test.mjs has the grade.
+test('an unjudgeable row is in no group: neither merged into a mirror nor counted as a document', () => {
+  assert.deepEqual(documentGroups([null, null]), [], 'two rows nothing compared are not two documents');
+  const canonical = sketch(body(seaRaw, '-nodejs-'));
+  const mirrored = sketch(body(seaRaw, 'epac'));
+  const other = sketch(body(seaRaw, 'bundling'));
+  assert.deepEqual(documentGroups([canonical, null, other]), [[0], [2]], 'the compared rows keep their indices, and the null one is left out');
+  assert.deepEqual(documentGroups([canonical, null, mirrored]), [[0, 2]], 'a mirror is still found around a row nothing compared');
 });
 
 // ---------------------------------------------------------------- closestPair

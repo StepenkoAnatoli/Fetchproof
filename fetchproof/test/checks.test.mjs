@@ -642,6 +642,25 @@ ${rows.join('\n')}
   return dir;
 }
 
+/**
+ * A page of `words` different words. Under 44 it holds fewer than MIN_SHINGLES (40) different
+ * 5-word runs, so `sketch` returns null for it; two pages of different stems share no run.
+ */
+const wordsPage = (words, stem = 'word') => Array.from({ length: words }, (_, i) => `${stem}${i}`).join(' ');
+
+/**
+ * Two different pages on two sites, each long enough to be compared, cited as `cites`: the
+ * corroborated case. Rows that name a capture the fixture does not have carry no sketch, and
+ * since 2026-11-08 they are `unjudged` (ADR-0210), so they cannot stand for it.
+ */
+const twoDocuments = (cites = 'E-01 and E-02') => withRealPages([
+  { url: 'https://example.invalid/a', markdown: wordsPage(60, 'alpha') },
+  { url: 'https://other.invalid/b', markdown: wordsPage(60, 'beta') },
+], cites);
+
+/** The sketch the snapshot holds for the capture an evidence row names. */
+const citedSketch = (corpus, id) => corpus.captures.sketches.get(captureOf(corpus, corpus.evidence.find((row) => row.id === id))?.file);
+
 test('corroboration: one row is reported, because one reading proves one reading', () => {
   // The hole this check was added for. Before it, a corpus in which every unknown rested
   // on a single page passed preflight AND --strict with nothing to say - and from inside
@@ -667,17 +686,104 @@ test('corroboration: two rows from ONE host is a second reading, not a second wi
 });
 
 test('corroboration: two hosts is independent support, and passes', () => {
+  // Two different pages, long enough to be compared. Until 2026-11-08 both rows named a
+  // capture the fixture does not have, so neither had a sketch, and the pass this asserts
+  // was given for two pages nothing compared - the independent audit's FP-010. That case is
+  // `unjudged` now, below (ADR-0210).
+  const findings = runCheck('corroboration', snapshot(twoDocuments()));
+  assert.equal(findings[0].severity, 'pass');
+  assert.equal(findings[0].rule, 'independent');
+  assert.match(findings[0].detail, /2 distinct documents across 2 hosts; closest pair 0\.00$/);
+});
+
+// Independent audit 2026-11-04, FP-010 (B-1). `sketch` returns null for a page with too little
+// text to fingerprint, `documentGroups` made each such row a document of its own, and two
+// byte-identical captures of 19 to 43 words on two registrable domains graded `independent` -
+// the best grade, for a pair nothing compared - while the same text at 44 words graded
+// `mirror`. Under evidencePolicy=strict the short pair therefore passed and the longer one failed.
+test('corroboration: two identical pages too short to compare are unjudged, never independent (FP-010)', () => {
+  const pair = (words) => withRealPages([
+    { url: 'https://a.example.com/limits', markdown: wordsPage(words) },
+    { url: 'https://b.example.net/limits', markdown: wordsPage(words) },
+  ]);
+  for (const words of [20, 43]) {
+    const corpus = snapshot(pair(words));
+    assert.deepEqual(['E-01', 'E-02'].map((id) => citedSketch(corpus, id)), [null, null],
+      `${words} words were fingerprinted, so this proves nothing`);
+    const findings = runCheck('corroboration', corpus);
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0].rule, 'unjudged', `${words} words: ${findings[0].rule}: ${findings[0].detail}`);
+    assert.equal(findings[0].severity, 'warn', 'it reports, and never fails on its own');
+    assert.equal(findings[0].detail, 'U-1 cites 2 rows across 2 hosts, but E-01 and E-02 hold too little text to compare '
+      + '(fewer than 40 different 5-word runs), so whether they are independent witnesses or one republished copy was not measured');
+  }
+  // The word threshold: at 44 the pair is fingerprinted, and the same text is one document.
+  const long = runCheck('corroboration', snapshot(pair(44)))[0];
+  assert.equal(long.rule, 'mirror', long.detail);
+
+  // The verdict it decided. Under evidencePolicy=strict the short pair passed.
+  const home = tempDir('fp-unjudged-policy-');
+  const config = path.join(home, 'config.json');
+  fs.writeFileSync(config, JSON.stringify({ evidencePolicy: 'strict' }));
+  const env = { ...process.env, HOME: home, USERPROFILE: home, APPDATA: home, FETCHPROOF_CONFIG: config };
+  const verdict = runPreflight(pair(20), { env, only: ['corroboration'] });
+  assert.equal(verdict.evidencePolicy, 'strict', 'the config did not select the policy, so this proves nothing');
+  assert.equal(verdict.pass, false, 'evidencePolicy=strict passed a pair nothing compared');
+  assert.deepEqual(verdict.failures.map((f) => [f.rule, f.promoted]), [['unjudged', 'evidencePolicy=strict']]);
+});
+
+// Independent audit 2026-11-04, FP-010 (B-1), the other half. Two different pages on two sites
+// are two witnesses whatever else is cited, so a short third citation - an API answer, a
+// changelog line - does not take the grade away: it is named, and not counted. It was counted,
+// as a document of its own: "3 distinct documents across 3 hosts" for a page nothing compared.
+test('corroboration: a page too short to compare does not spoil two compared documents, and is not counted (FP-010)', () => {
+  const dir = withRealPages([
+    { url: 'https://vendor.example.com/limits', markdown: wordsPage(60, 'alpha') },
+    { url: 'https://other.example.net/limits', markdown: wordsPage(60, 'beta') },
+    { url: 'https://third.example.org/limits', markdown: wordsPage(20, 'gamma') },
+  ]);
+  const findings = runCheck('corroboration', snapshot(dir));
+  assert.equal(findings[0].severity, 'pass');
+  assert.equal(findings[0].rule, 'independent');
+  assert.equal(findings[0].detail, 'U-1 rests on 2 distinct documents across 2 hosts; closest pair 0.00; E-03 holds too little '
+    + 'text to compare (fewer than 40 different 5-word runs), so it is not counted');
+});
+
+// Independent audit 2026-11-04, FP-010 (B-1): the fixture ADR-0036 named the regression test of
+// its null rule. Two rows whose Raw cells name a capture that is not on disk have no sketch
+// either, and they graded `independent` - two distinct documents that nothing compared.
+// `citations` fails the missing captures; this check no longer counts them as documents.
+test('corroboration: a row with no capture, or one never fingerprinted, is not counted as a document (FP-010)', () => {
   const dir = withEvidence(makePassingProject(), [
     '| E-01 | 2026-09-14 | P | https://example.invalid/docs/limits | ten a minute | research/raw/x.md |',
     '| E-02 | 2026-09-14 | P | https://other.invalid/reference | ten a minute | research/raw/x.md |',
   ], 'E-01 and E-02 agree');
+  const missing = runCheck('corroboration', snapshot(dir))[0];
+  assert.equal(missing.rule, 'unjudged', missing.detail);
+  assert.match(missing.detail, /, but E-01 and E-02 have no capture to compare, so whether/);
+
+  // A snapshot that holds no sketch for a capture - read as the collector reads its own,
+  // without them - says that, not "too little text".
+  const corpus = snapshot(twoDocuments());
+  assert.equal(runCheck('corroboration', corpus)[0].rule, 'independent', 'the pages were not compared, so this proves nothing');
+  corpus.captures.sketches.clear();
+  const unsketched = runCheck('corroboration', corpus)[0];
+  assert.equal(unsketched.rule, 'unjudged', unsketched.detail);
+  assert.match(unsketched.detail, /, but E-01 and E-02 were not fingerprinted, so whether/);
+});
+
+// FP-010's escape (ADR-0210). With no compared second witness the unknown is not corroborated,
+// so a reviewer's reasoned [single-witness: ...] note settles it on the record. It was reported
+// `single-witness-stale` - the note called false - because the pair nothing compared counted.
+test('corroboration: a reasoned single-witness note settles an unjudged pair, and is not called stale (FP-010)', () => {
+  const dir = withRealPages([
+    { url: 'https://a.example.com/limits', markdown: wordsPage(20) },
+    { url: 'https://b.example.net/limits', markdown: wordsPage(20) },
+  ], 'E-01 and E-02 [single-witness: both pages print the vendor one-line notice word for word, so they are one witness]');
   const findings = runCheck('corroboration', snapshot(dir));
   assert.equal(findings[0].severity, 'pass');
-  assert.equal(findings[0].rule, 'independent');
-  // Both rows name a raw file the fixture does not have, so neither has a sketch. An
-  // unjudgeable pair must stay two documents: "I cannot fingerprint these" is not
-  // "these are the same page", and the wrong choice here would invent a mirror.
-  assert.match(findings[0].detail, /2 distinct documents across 2 hosts/);
+  assert.equal(findings[0].rule, 'single-witness', findings[0].detail);
+  assert.match(findings[0].detail, /was not measured - accepted on the record: both pages print the vendor/);
 });
 
 // The mirror regression. `lira.epac.to` republishes Node's single-executable
@@ -698,8 +804,8 @@ function realCapture(needle) {
   return text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
 }
 
-/** Put real page bodies into the fixture under chosen URLs, and cite them all. */
-function withRealPages(pages) {
+/** Put real page bodies into the fixture under chosen URLs, and cite them all (or as `cites` says). */
+function withRealPages(pages, cites = pages.map((_, i) => `E-0${i + 1}`).join(' and ')) {
   const dir = makePassingProject();
   const rows = [];
   pages.forEach((page, i) => {
@@ -714,7 +820,7 @@ function withRealPages(pages) {
     }, { date: '2026-09-21' });
     rows.push(`| E-0${i + 1} | 2026-09-21 | P | ${page.url} | finding ${i + 1} | ${entry.file} |`);
   });
-  return withEvidence(dir, rows, pages.map((_, i) => `E-0${i + 1}`).join(' and '));
+  return withEvidence(dir, rows, cites);
 }
 
 test('corroboration: a row named twice in the prose is one source, not a mirror of itself', () => {
@@ -880,11 +986,9 @@ test('corroboration: a note without a real reason is NOT a mute button', () => {
 test('corroboration: a note left on an unknown that HAS been corroborated is reported', () => {
   // The annotation must not rot. Once a second document arrives, a note claiming none can
   // exist is a false statement sitting in the contract, and this is the only moment
-  // anything can notice.
-  const dir = withEvidence(makePassingProject(), [
-    '| E-01 | 2026-09-14 | P | https://example.invalid/a | x | research/raw/x.md |',
-    '| E-02 | 2026-09-14 | P | https://other.invalid/b | x | research/raw/y.md |',
-  ], 'E-01 and E-02 [single-witness: this reason is long enough to clear the floor but is now false]');
+  // anything can notice. Two pages that were compared (ADR-0210: a pair nothing compared is
+  // not corroboration, and its note stands).
+  const dir = twoDocuments('E-01 and E-02 [single-witness: this reason is long enough to clear the floor but is now false]');
 
   const findings = runCheck('corroboration', snapshot(dir));
   assert.equal(findings[0].severity, 'warn');
@@ -896,10 +1000,7 @@ test('corroboration: the stale-note warning says it counts sites, not authors', 
   // Found 2026-09-29: a paper on arxiv.org and its authors' repository on github.com are two
   // sites and one voice. The note saying so was right, and the warning called it false - a
   // claim the check cannot make, because it sees hosts, never who wrote the pages.
-  const dir = withEvidence(makePassingProject(), [
-    '| E-01 | 2026-09-14 | P | https://example.invalid/a | x | research/raw/x.md |',
-    '| E-02 | 2026-09-14 | P | https://other.invalid/b | x | research/raw/y.md |',
-  ], 'E-01 and E-02 [single-witness: the authors describing their own system, in the paper and in its repository]');
+  const dir = twoDocuments('E-01 and E-02 [single-witness: the authors describing their own system, in the paper and in its repository]');
 
   const findings = runCheck('corroboration', snapshot(dir));
   assert.equal(findings[0].rule, 'single-witness-stale');
@@ -985,25 +1086,22 @@ test('a row named INSIDE a single-witness note is not thereby cited', () => {
   // exists, by pointing at a row that demonstrates it, turned that row into a citation.
   // The unknown read as corroborated while its own note denied it, and
   // `single-witness-stale` fired on a corpus that was correct. It caught its author three
-  // times in two days before the mechanism was changed rather than the prose.
-  const dir = withEvidence(makePassingProject(), [
-    '| E-01 | 2026-09-14 | P | https://example.invalid/docs/limits | ten a minute | research/raw/x.md |',
-    '| E-02 | 2026-09-14 | P | https://other.invalid/blog | a blog agreeing | research/raw/y.md |',
-  ], 'E-01 [single-witness: the vendor is the authority on its own limits, and E-02 shows what a third party repeating it is worth]');
+  // times in two days before the mechanism was changed rather than the prose. The two pages
+  // are compared ones (ADR-0210): cited, the pair would be corroboration and the note stale;
+  // a pair nothing compared would be `unjudged`, which a note settles, and prove nothing here.
+  const dir = twoDocuments('E-01 [single-witness: the vendor is the authority on its own limits, and E-02 shows what a third party repeating it is worth]');
 
   const findings = runCheck('corroboration', snapshot(dir));
   assert.equal(findings[0].severity, 'pass');
   assert.equal(findings[0].rule, 'single-witness',
     'the note mentioned E-02; mentioning is not citing');
+  assert.match(findings[0].detail, /^U-1 rests on E-01 alone/);
   assert.doesNotMatch(findings[0].detail, /stale/);
 });
 
 test('a row cited OUTSIDE the note still counts', () => {
   // The other half: stripping must not swallow real citations that happen to sit near one.
-  const dir = withEvidence(makePassingProject(), [
-    '| E-01 | 2026-09-14 | P | https://example.invalid/a | x | research/raw/x.md |',
-    '| E-02 | 2026-09-14 | P | https://other.invalid/b | x | research/raw/y.md |',
-  ], 'E-01 and E-02 both say so');
+  const dir = twoDocuments('E-01 and E-02 both say so');
 
   const findings = runCheck('corroboration', snapshot(dir));
   assert.equal(findings[0].severity, 'pass');

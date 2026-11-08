@@ -5,6 +5,18 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: two pages too short to compare are no longer called independent witnesses** (independent
+  audit 2026-11-04, FP-010; ADR-0210). The similarity sketch is null for a capture with too little text
+  to fingerprint, and the kit says null means "cannot tell" - but each such row was counted as a document
+  of its own, so two byte-identical 20-word captures on two sites, cited by one closed unknown, graded
+  `corroboration/independent`, the check's best grade, while the same text at 44 words graded `mirror`.
+  Under `evidencePolicy=strict` or `--strict` the short pair passed and the longer one failed. A row whose
+  capture was missing was counted the same way. Now a row with no sketch is counted as no document. When
+  the rows that were compared show distinct documents on two sites, the unknown is `independent` as
+  before, and the finding counts only those and names the others as not counted; otherwise it is the new
+  `corroboration/unjudged` warning, which says which rows could not be compared and why (too little text,
+  no capture, or not fingerprinted), and which a reasoned `[single-witness: ...]` note settles. No
+  corpus in this repository changes grade; one finding's wording does.
 - **Fixed: a full stop does not rewrite a Finding, deleting the TODO markers does not answer the brief, and
   `brief.mjs --state` names the gate's verdict** (independent audit 2026-11-04, FP-021 (F-2), FP-022 (F-3)
   and FP-057 (F-10); ADR-0208). Two of the four approval conditions rested on an edit that does nothing. A

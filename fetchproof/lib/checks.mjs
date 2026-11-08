@@ -9,7 +9,7 @@
 
 import { hostOf, siteOf, PATHS, HEADERS, resolve, exists, ageInDays, urlKey, readText, kitCommand, compareText } from './core.mjs';
 import { captureOf, traceOf, citedIds, parseCapture, ledgerRank, requestedUrl } from './corpus.mjs';
-import { documentGroups, closestPair } from './similarity.mjs';
+import { documentGroups, closestPair, MIN_SHINGLES, SHINGLE_WORDS } from './similarity.mjs';
 import { coverageOfUniversals } from './dimensions.mjs';
 import { verifyLedger } from './provenance.mjs';
 import { readPrior, onDiskOf, unrecordedDetail, PRIOR_PATH } from './prior.mjs';
@@ -1395,6 +1395,33 @@ function singleWitnessNote(unknown) {
   return { reason: match[1].trim() };
 }
 
+/**
+ * Why each of these rows has no sketch, as one clause: "E-01 and E-02 hold too little text to
+ * compare (...)". The rows `documentGroups` leaves out of every group (ADR-0210): a capture with
+ * too little text to fingerprint, a row whose capture is not on disk (`citations` fails that
+ * one), or a capture the snapshot holds no sketch for - one read without sketches, as the
+ * collector reads its own - each said as what it is.
+ */
+function unmeasuredClause(corpus, rows) {
+  const SAYS = {
+    thin: ['holds', 'hold', `too little text to compare (fewer than ${MIN_SHINGLES} different ${SHINGLE_WORDS}-word runs)`],
+    missing: ['has', 'have', 'no capture to compare'],
+    unsketched: ['was', 'were', 'not fingerprinted'],
+  };
+  const byReason = new Map();
+  for (const row of rows) {
+    const capture = captureOf(corpus, row);
+    const reason = !capture ? 'missing' : corpus.captures.sketches?.has(capture.file) ? 'thin' : 'unsketched';
+    if (!byReason.has(reason)) byReason.set(reason, []);
+    byReason.get(reason).push(row.id);
+  }
+  const listed = (ids) => (ids.length < 3 ? ids.join(' and ') : `${ids.slice(0, -1).join(', ')} and ${ids[ids.length - 1]}`);
+  return [...byReason].map(([reason, ids]) => {
+    const [one, many, rest] = SAYS[reason];
+    return `${listed(ids)} ${ids.length === 1 ? one : many} ${rest}`;
+  }).join(', and ');
+}
+
 function corroboration(corpus) {
   const out = [];
   const byId = new Map(corpus.evidence.map((row) => [row.id.toUpperCase(), row]));
@@ -1437,30 +1464,39 @@ function corroboration(corpus) {
         // are grouped into distinct DOCUMENTS before the hosts are counted again.
         const sketches = rows.map((row) => corpus.captures.sketches?.get(captureOf(corpus, row)?.file) ?? null);
         const groups = documentGroups(sketches);
-        if (groups.length === 1) {
+        // The rows with no sketch are in no group (ADR-0210): each could be a copy of a document
+        // here or one of its own, so none is counted as either. Counted as a document of its
+        // own, two short copies of one page on two hosts graded `independent` - the best grade,
+        // for a pair nothing compared (independent audit 2026-11-04, FP-010).
+        const unmeasured = rows.filter((_, i) => !sketches[i]);
+        // Hosts that survive as DISTINCT documents. A three-row unknown where two rows
+        // mirror each other still counts the third, so this reports what is independent.
+        const distinctHosts = new Set(groups.map((g) => siteOf(rows[g[0]].url)).filter(Boolean));
+        if (unmeasured.length && distinctHosts.size < 2) {
+          // What was compared shows no second site, and what was not could hold one, or be a
+          // republished copy: neither can be said. The compared rows alone decide when they DO
+          // show two sites (below), so a short extra citation never takes the grade away.
+          shape = { rule: 'unjudged', detail: `cites ${rows.length} rows across ${hosts.size} hosts, but ${unmeasuredClause(corpus, unmeasured)}, so whether they are independent witnesses or one republished copy was not measured` };
+        } else if (groups.length === 1) {
           shape = { rule: 'mirror', detail: `cites ${rows.length} rows across ${hosts.size} hosts but they are the same document - a republished copy is one witness, and the copy may be the stale one` };
+        } else if (distinctHosts.size === 1) {
+          shape = { rule: 'one-voice', detail: `cites ${rows.length} rows across ${hosts.size} hosts, but after grouping republished copies only ${[...distinctHosts][0]} remains - one voice` };
         } else {
-          // Hosts that survive as DISTINCT documents. A three-row unknown where two rows
-          // mirror each other still counts the third, so this reports what is independent.
-          const distinctHosts = new Set(groups.map((g) => siteOf(rows[g[0]].url)).filter(Boolean));
-          if (distinctHosts.size === 1) {
-            shape = { rule: 'one-voice', detail: `cites ${rows.length} rows across ${hosts.size} hosts, but after grouping republished copies only ${[...distinctHosts][0]} remains - one voice` };
-          } else {
-            const mirrored = rows.length - groups.length;
-            const closest = closestPair(sketches);
-            shape = {
-              corroborated: true,
-              rule: 'independent',
-              // The closest pair is REPORTED, never acted on. The threshold has two measured
-              // blind spots and containment - the obvious repair - ranks a genuinely
-              // different pair above a real mirror, so trying harder would report second
-              // sources as copies. A number a reviewer can act on beats a verdict that
-              // pretends to more certainty than the measurement supports.
-              detail: `rests on ${groups.length} distinct documents across ${distinctHosts.size} hosts`
-                + (mirrored ? ` (${mirrored} of ${rows.length} rows are republished copies and were not counted twice)` : '')
-                + (closest === null ? '' : `; closest pair ${closest.toFixed(2)}`),
-            };
-          }
+          const mirrored = rows.length - unmeasured.length - groups.length;
+          const closest = closestPair(sketches);
+          shape = {
+            corroborated: true,
+            rule: 'independent',
+            // The closest pair is REPORTED, never acted on. The threshold has two measured
+            // blind spots and containment - the obvious repair - ranks a genuinely
+            // different pair above a real mirror, so trying harder would report second
+            // sources as copies. A number a reviewer can act on beats a verdict that
+            // pretends to more certainty than the measurement supports.
+            detail: `rests on ${groups.length} distinct documents across ${distinctHosts.size} hosts`
+              + (mirrored ? ` (${mirrored} of ${rows.length} rows are republished copies and were not counted twice)` : '')
+              + (closest === null ? '' : `; closest pair ${closest.toFixed(2)}`)
+              + (unmeasured.length ? `; ${unmeasuredClause(corpus, unmeasured)}, so ${unmeasured.length === 1 ? 'it is' : 'they are'} not counted` : ''),
+          };
         }
       }
     }

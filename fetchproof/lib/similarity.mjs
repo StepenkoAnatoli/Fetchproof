@@ -131,7 +131,7 @@ function hash32(str, seed) {
 /**
  * A MinHash sketch: the smallest hash under each of SKETCH_SIZE independent functions.
  * `null` for a document with too little text to judge - callers must treat that as
- * "unknown", never as "different".
+ * "unknown", never as "different", and `documentGroups` puts such a row in no group.
  */
 export function sketch(text) {
   const set = shingles(text);
@@ -220,6 +220,13 @@ export function closestPair(sketches) {
  * Single-link clustering: A mirrors B and B mirrors C puts all three together even if A
  * and C fall below the threshold. That is the conservative direction for this check - it
  * errs towards reporting less corroboration than the host count suggests, never more.
+ *
+ * A row whose sketch is null is in NO group (independent audit 2026-11-04, FP-010; ADR-0210).
+ * It could be a copy of any document here or a document of its own, and a group is a document
+ * the sketches showed. Before 2026-11-08 such a row stood alone as a group of its own, the
+ * caller counted the groups as distinct documents, and two short copies of one page on two
+ * hosts graded `independent` - "different", which null never means. Naming the rows left out
+ * is the caller's: they are the ones whose sketch is null.
  */
 export function documentGroups(sketches) {
   const parent = sketches.map((_, i) => i);
@@ -231,6 +238,9 @@ export function documentGroups(sketches) {
   }
   const groups = new Map();
   for (let i = 0; i < sketches.length; i += 1) {
+    // `isMirror` never joins a null to anything, so a null row is always its own root: leaving
+    // it out here leaves it out of every group.
+    if (!sketches[i]) continue;
     const root = find(i);
     if (!groups.has(root)) groups.set(root, []);
     groups.get(root).push(i);
