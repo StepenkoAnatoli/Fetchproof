@@ -622,3 +622,62 @@ test('the timeline writes a failed fetch\'s error with no raw HTML, and its tabl
   assert.equal(tableHidden(text, ['When', 'What', 'Detail']), null, 'the timeline table is in doubt');
   assert.ok(text.includes(`https://docs.example.com/down - HTTP 503 ${BS}<?x > ${BS}<!-- ?> maintenance page |`), text);
 });
+
+// The re-review of c0bdbbf (2026-11-08), C36b-F1: the brief prints the gate's warnings above its verified table,
+// and a warning copies text from outside into its list: a server's `Content-Type` charset, which the keyless
+// transport names in a capture's `omitted` when it cannot decode it; a short quote it moves out of the brackets
+// of its cell, where GitHub links nothing. Printed as given, `<?x > <!-- ?>` there hid the verified table and the
+// judged sections in both of GitHub's modes, while the kit read them answered. Each warning's text is now printed
+// with no raw HTML in a list item (`renderGateWarnings`). On the code before, the reader put the verified table in
+// doubt.
+test('the brief prints gate warnings carrying raw HTML from outside with its verified table judged', async () => {
+  const { makeProject } = await import('./harness.mjs');
+  const { collectOne } = await import('../lib/collect.mjs');
+  const { appendRow, upsertRow, tableHidden } = await import('../lib/corpus.mjs');
+  const { HEADERS } = await import('../lib/core.mjs');
+  const BS = String.fromCharCode(92);
+  const url = 'https://docs.example.com/limits';
+  const markdown = '# Limits\n\nThe free tier allows 10 requests per minute for each key, and the paid tier allows 100.\n';
+  const cases = [
+    { omitted: 'the page declares charset "<?x > <!-- ?>", which TextDecoder does not know - decoded as UTF-8',
+      finding: 'The free tier allows 10 requests a minute for each key.', shown: `charset "${BS}<?x > ${BS}<!-- ?>"` },
+    { omitted: '', finding: 'The free tier allows 10 requests a minute, at the endpoint [quote: https://x.example/<?x><!--?>]',
+      shown: `quotes "https${BS}://x.example/${BS}<?x>${BS}<!--?>"` },
+  ];
+  for (const { omitted, finding, shown } of cases) {
+    const dir = makeProject();
+    const runScrape = (u) => ({ ok: true, url: u, title: 'Limits', markdown, statusCode: 200, transport: 'stub-transport',
+      completeness: omitted ? 'partial' : 'full', omitted, cmd: `stub scrape ${u}` });
+    assert.equal(collectOne(dir, url, { runScrape, corpus: readCorpus(dir) }).status, 'collected');
+    const row = readCorpus(dir).evidence[0];
+    upsertRow(dir, PATHS.evidence, HEADERS.evidence, ['E-01', row.retrieved, 'P', url, finding, row.raw]);
+    appendRow(dir, PATHS.discovery, HEADERS.unknowns, ['U-1', 'What is the free tier rate limit?', 'It sizes the client queue', 'CLOSED', 'E-01']);
+    const verdict = runPreflight(dir, { corpus: readCorpus(dir), env: {} });
+    renderBrief(dir, { verdict, force: true });
+    const brief = readText(resolve(dir, PATHS.brief));
+    assert.equal(tableHidden(brief, ['Claim', 'Source', 'Type']), null, `the verified table is in doubt under ${shown}`);
+    const warnings = brief.slice(brief.indexOf('Gate warnings from'), brief.indexOf('## Intent'));
+    assert.ok(warnings.includes(shown), warnings);
+  }
+});
+
+// The same class, found fixing it: the brief writes a KNOWN-UNKNOWN's Evidence cell as two list items, split at
+// its `day one:` label, and GitHub reads each part apart from the brackets of the cell. A cell the contract holds
+// judged - `[the sales page; day one: ask at http://x.example/<?x > <!-- ?> ]`, its URL inside the bracket - put
+// that URL, glued to raw HTML, into the day-one item, where GitHub linked it and hid the rest of the brief, its
+// Decision section with it (rendered in both modes, 2026-11-08). Each part is written as text read anywhere
+// (`escapeAnywhere`). On the code before, the URL was left glued.
+test('the brief writes each part of a known unknown\'s Evidence cell with no URL glued to raw HTML', async () => {
+  const { makeProject } = await import('./harness.mjs');
+  const { appendRow } = await import('../lib/corpus.mjs');
+  const { HEADERS } = await import('../lib/core.mjs');
+  const BS = String.fromCharCode(92);
+  const dir = makeProject();
+  appendRow(dir, PATHS.discovery, HEADERS.unknowns, ['U-1', 'What does the paid tier allow?', 'It sizes the paid queue', 'KNOWN-UNKNOWN',
+    'nothing public [the sales page; day one: ask at http://x.example/<?x > <!-- ?> ]']);
+  renderBrief(dir, { force: true });
+  const brief = readText(resolve(dir, PATHS.brief));
+  const known = briefSection(brief, 'unknowns');
+  assert.ok(known.includes('  - Known so far: nothing public [the sales page;'), known);
+  assert.ok(known.includes(`  - Day-one verification: ask at http${BS}://x.example/${BS}<?x > ${BS}<!-- ?> ]`), known);
+});

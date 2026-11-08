@@ -1,6 +1,6 @@
 // Shared approval derivation: producer policy and portable package baseline (ADR-0160).
 import { PATHS, resolve, relative, projectFile, readText, sha256 } from './core.mjs';
-import { readCorpus, captureOf, parseCapture } from './corpus.mjs';
+import { readCorpus, captureOf, parseCapture, requestedUrl } from './corpus.mjs';
 import { verifyLedger } from './provenance.mjs';
 import { verifyHandoff } from './handoff.mjs';
 import { runPreflight } from './preflight.mjs';
@@ -138,13 +138,23 @@ const LONE_URL = /^https?:\/\/\S+$/i;
  * Over a page with no title from which the extractor takes no sentence, the collector drafted the URL
  * it ASKED for, and the capture records the URL it got: behind a redirect the two differ, and an
  * untouched row read as rewritten (the fresh-eyes re-review of ab08129, a lead it found outside its
- * task; ADR-0212). There, a Finding that is one http(s) URL and nothing else is the collector's draft.
+ * task; ADR-0212). There, a Finding that is one http(s) URL and nothing else is the collector's draft,
+ * and so is one the same as a URL the capture's fetches asked for, which the ledger's command records
+ * (`requestedUrl`): an asked URL holding a space is no lone URL, and its untouched row read as
+ * rewritten (the re-review of c0bdbbf, C36b-F5; ADR-0212, amended).
  */
 export function findingsReviewState(root, corpus) {
   const rows = corpus.evidence ?? [];
   if (!rows.length) return { reviewed: false, unrewritten: [], unresolved: [] };
   const unrewritten = [];
   const unresolved = [];
+  // The URLs the fetches that wrote each capture asked for, read once.
+  const asked = new Map();
+  for (const entry of corpus.ledger?.entries ?? []) {
+    if (entry?.op !== 'scrape' || !entry.raw) continue;
+    const url = requestedUrl(entry.cmd);
+    if (url) asked.set(entry.raw, [...(asked.get(entry.raw) ?? []), url]);
+  }
   for (const row of rows) {
     const capture = captureOf(corpus, row);
     if (!capture?.file) { unresolved.push(row.id); continue; }
@@ -165,7 +175,9 @@ export function findingsReviewState(root, corpus) {
     // A backslash a writer put before `<` (ADR-0207) is neither a letter nor a digit, so a row the
     // collector wrote escaped still compares as drafted (the fresh-eyes review of #441 and #442, M-H1).
     if (sameAsDrafted(row.finding, extracted)) unrewritten.push(row.id);
-    else if (!front.title && !firstFinding(body, '') && LONE_URL.test(String(row.finding ?? '').split(BACKSLASH).join('').trim())) unrewritten.push(row.id);
+    else if (!front.title && !firstFinding(body, '')
+      && (LONE_URL.test(String(row.finding ?? '').split(BACKSLASH).join('').trim())
+        || (asked.get(capture.file) ?? []).some((url) => sameAsDrafted(row.finding, url)))) unrewritten.push(row.id);
   }
   return { reviewed: unrewritten.length === 0 && unresolved.length === 0, unrewritten, unresolved };
 }

@@ -2015,3 +2015,24 @@ test('an untouched row over a title-less page behind a redirect is unrewritten',
   writeText(file, readText(file).replace('| http://api.example.invalid/v1/limits |', '| The API allows 60 requests a minute. |'));
   assert.deepEqual(findingsReviewState(dir, readCorpus(dir)).unrewritten, ['E-02'], 'a claim written over the draft did not count as a rewrite');
 });
+
+// The re-review of c0bdbbf (2026-11-08), C36b-F5: the URL asked for may hold a space - a request's and a plan's rule
+// ask only that `new URL()` parse it - and the collector drafts it as asked, so behind a redirect an untouched row
+// over a page with no title and no sentence held no lone URL and read as rewritten, the fail-open the test above
+// closes. The Finding is compared with the URL the fetch asked for, which the ledger's command records: the
+// transports write a part holding a space as a JSON string (`command`), which `requestedUrl` reads whole. On the
+// code before, the row read as reviewed.
+test('an untouched row over a title-less page behind a redirect is unrewritten when the URL asked for holds a space', () => {
+  const dir = makeProject(undefined, { content: true });
+  const asked = 'http://api.example.invalid/v1/a b';
+  const runScrape = () => ({ ok: true, url: 'https://api.example.invalid/v1/a%20b', title: '', markdown: '{"rpm": 60}', statusCode: 200,
+    transport: 'stub-transport', completeness: 'full', omitted: '', cmd: `stub scrape ${JSON.stringify(asked)}` });
+  assert.equal(collectOne(dir, asked, { runScrape, corpus: readCorpus(dir) }).status, 'collected');
+  assert.deepEqual(readCorpus(dir).evidence.map((e) => e.finding), [asked], 'the row is not the collector\'s draft');
+  const state = findingsReviewState(dir, readCorpus(dir));
+  assert.deepEqual(state.unrewritten, ['E-01']);
+  assert.equal(state.reviewed, false, 'a corpus nobody reviewed was judged reviewed');
+  const file = resolve(dir, PATHS.evidence);
+  writeText(file, readText(file).replace(`| ${asked} |`, '| The API allows 60 requests a minute. |'));
+  assert.deepEqual(findingsReviewState(dir, readCorpus(dir)).unrewritten, [], 'a claim written over the draft did not count as a rewrite');
+});

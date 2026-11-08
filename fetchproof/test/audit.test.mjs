@@ -662,3 +662,33 @@ test('an audit allocates its version and writes its manifest under the project l
   const unlocked = seen.filter((w) => !w.locked).map((w) => w.file);
   assert.deepEqual(unlocked, [], `written without the lock: ${unlocked.join(', ')}`);
 });
+
+// The re-review of c0bdbbf (2026-11-08), C36b-F1, in the audit: it prints the gate's warnings above its three
+// tables, and a partial capture's `omitted` - here a server's charset holding `<?x > <!-- ?>`, as the keyless
+// transport names one it cannot decode - put raw HTML there that hid all three on GitHub, in both modes, in a file
+// that is never rewritten. The warnings are printed with no raw HTML (`renderGateWarnings`), and the fingerprint
+// takes them as printed. On the code before, the reader put the evidence table in doubt.
+test('the audit prints a gate warning carrying raw HTML from outside with its three tables judged', async () => {
+  const { makeProject } = await import('./harness.mjs');
+  const { collectOne } = await import('../lib/collect.mjs');
+  const { appendRow, upsertRow, tableHidden } = await import('../lib/corpus.mjs');
+  const { HEADERS } = await import('../lib/core.mjs');
+  const BS = String.fromCharCode(92);
+  const dir = makeProject();
+  const url = 'https://docs.example.com/limits';
+  const omitted = 'the page declares charset "<?x > <!-- ?>", which TextDecoder does not know - decoded as UTF-8';
+  const runScrape = (u) => ({ ok: true, url: u, title: '', markdown: '# Limits\n\nThe free tier allows 10 requests per minute for each key, and the paid tier allows 100.\n',
+    statusCode: 200, transport: 'stub-transport', completeness: 'partial', omitted, cmd: `stub scrape ${u}` });
+  assert.equal(collectOne(dir, url, { runScrape, corpus: readCorpus(dir) }).status, 'collected');
+  const row = readCorpus(dir).evidence[0];
+  upsertRow(dir, PATHS.evidence, HEADERS.evidence, ['E-01', row.retrieved, 'P', url, 'The free tier allows 10 requests a minute for each key.', row.raw]);
+  appendRow(dir, PATHS.discovery, HEADERS.unknowns, ['U-1', 'What is the free tier rate limit?', 'It sizes the client queue', 'CLOSED', 'E-01']);
+  const out = writeAudit(dir, { force: true, env: {} });
+  assert.equal(out.written, true, out.reason);
+  const text = readText(resolve(dir, out.main));
+  for (const header of [['ID', 'Unknown', 'Status', 'Claim it rests on'], ['ID', 'Retrieved', 'Type', 'URL', 'Finding', 'Transport', 'Completeness'],
+    ['ID', 'Subtopic', 'Status', 'Covered by']]) {
+    assert.equal(tableHidden(text, header), null, `the audit's table of ${header[1]} is in doubt`);
+  }
+  assert.ok(text.includes(`charset "${BS}<?x > ${BS}<!-- ?>"`), text.slice(0, 1500));
+});

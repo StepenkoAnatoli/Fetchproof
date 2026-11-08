@@ -83,6 +83,38 @@ test('package handoff prose retains gate warnings without changing build authori
   }
 });
 
+// The re-review of c0bdbbf (2026-11-08), C36b-F1, in the package: README-FIRST.md and the collection summary
+// print the gate's warnings, and a warning copies text from outside - here a server's charset holding
+// `<?x > <!-- ?>`, which the keyless transport names in a capture's `omitted` when it cannot decode it. Printed
+// as given, it hid all that follows the list on GitHub, in both modes: README-FIRST's review steps and the
+// command that packages the reviewed project, the summary's review state. The warnings are printed with no raw
+// HTML (`renderGateWarnings`). On the code before, the reader put the rest of both files in doubt.
+test('the package prints a gate warning carrying raw HTML from outside with nothing after it in doubt', async () => {
+  const { makeProject } = await import('./harness.mjs');
+  const { collectOne } = await import('../lib/collect.mjs');
+  const { upsertRow, hiddenLines } = await import('../lib/corpus.mjs');
+  const BS = String.fromCharCode(92);
+  const dir = makeProject();
+  const url = 'https://docs.example.com/limits';
+  const omitted = 'the page declares charset "<?x > <!-- ?>", which TextDecoder does not know - decoded as UTF-8';
+  const runScrape = (u) => ({ ok: true, url: u, title: 'Limits', markdown: '# Limits\n\nThe free tier allows 10 requests per minute for each key, and the paid tier allows 100.\n',
+    statusCode: 200, transport: 'stub-transport', completeness: 'partial', omitted, cmd: `stub scrape ${u}` });
+  assert.equal(collectOne(dir, url, { runScrape, corpus: readCorpus(dir) }).status, 'collected');
+  const row = readCorpus(dir).evidence[0];
+  upsertRow(dir, PATHS.evidence, HEADERS.evidence, ['E-01', row.retrieved, 'P', url, 'The free tier allows 10 requests a minute for each key.', row.raw]);
+  appendRow(dir, PATHS.discovery, HEADERS.unknowns, ['U-1', 'What is the free tier rate limit?', 'It sizes the client queue', 'CLOSED', 'E-01']);
+  const built = build(dir);
+  assert.ok(built.derived.verdict.warnings.some((f) => f.check === 'capture-completeness' && f.rule === 'partial-only'), 'no partial-only warning');
+  for (const name of ['README-FIRST.md', 'reports/collection-summary.md']) {
+    const text = built.entries.find((e) => e.name === name).data.toString('utf8');
+    const lines = text.split('\n');
+    const read = hiddenLines(lines);
+    assert.equal(read.endUnsure, null, `${name}: what follows the gate's warnings is in doubt`);
+    assert.deepEqual(lines.filter((_, i) => read.doubtOf(i)), [], `${name}: lines in doubt`);
+    assert.ok(text.includes(`charset "${BS}<?x > ${BS}<!-- ?>"`), `${name}: ${text.slice(0, 600)}`);
+  }
+});
+
 // Found 2026-09-28 (break-test): a file named `a\b.md` in the packaged tree travelled into
 // the archive as `a/b.md` - a directory invented from a name - while the manifest kept
 // declaring `a\b.md`. The package contradicted itself, was written anyway, and was then

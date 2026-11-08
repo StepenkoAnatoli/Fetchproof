@@ -5,7 +5,7 @@
 // sections through it, so the writer and its readers cannot drift.
 
 import { PATHS, resolve, readText, writeText, today, documentCommand, sha256, foldLineEndings, keepBackup } from './core.mjs';
-import { readCorpus, sectionOf, claimOf, captureOf, escapeRawHtml, escapeLine } from './corpus.mjs';
+import { readCorpus, sectionOf, claimOf, captureOf, escapeAnywhere, escapeLine } from './corpus.mjs';
 import { readPrior, onDiskOf, unrecordedDetail } from './prior.mjs';
 import { renderGateWarnings } from './render.mjs';
 
@@ -274,8 +274,12 @@ function knownUnknowns(corpus) {
     const at = text.search(LABEL);
     if (at < 0) return [`Day-one verification: ${text || '_not stated_'}`];
     // The author may have written the cell as the brief prints it: its own label is not doubled.
-    const known = text.slice(0, at).trim().replace(/^known so far\s*[:-]\s*/i, '');
-    const stepText = text.slice(at).replace(LABEL, '').trim();
+    // The two parts of the cell are each a list item of their own, read by GitHub apart from the
+    // brackets and backticks of the cell, so they are escaped as text read anywhere (`escapeAnywhere`;
+    // a part of a cell moved out of its brackets, as the re-review of c0bdbbf, C36b-F1, found a gate
+    // warning moving a quote).
+    const known = escapeAnywhere(text.slice(0, at).trim().replace(/^known so far\s*[:-]\s*/i, ''));
+    const stepText = escapeAnywhere(text.slice(at).replace(LABEL, '').trim());
     return [...(known ? [`Known so far: ${known}`] : []), `Day-one verification: ${stepText || '_not stated_'}`];
   };
   return rows.map((u) => `- **${u.id}** - ${u.text}\n${lines(u.evidence).map((l) => `  - ${l}`).join('\n')}`).join('\n');
@@ -306,7 +310,11 @@ function priorBlock(root, snapshot) {
   // registers one - and raw HTML in it that leaves the browser in a comment, `<?x > <!-- ?>`, hid the
   // rest of the brief on GitHub, its judged sections with it, while the kit read them answered (the
   // class of the fresh-eyes re-review of ab08129, F1-F3). research/PRIOR.md is evidence and keeps its bytes.
-  const quoted = `> ${escapeRawHtml(prior.text.trim()).split('\n').join('\n> ')}`;
+  // GitHub reads each paragraph, list item and quote of the prior on its own, so it is escaped as text
+  // read in any of them (`escapeAnywhere`): read as one run, a `[` left open or a backtick in one
+  // paragraph hid a bare URL of the next glued to raw HTML, which GitHub linked (the re-review of
+  // c0bdbbf, C36b-F2). Each line, a carriage return's too, is quoted: a line after a lone one left the quote.
+  const quoted = `> ${foldLineEndings(escapeAnywhere(prior.text.trim())).split('\n').join('\n> ')}`;
   // The heading and its italic line claim the order, so a prior the gate fails for its order
   // gets neither - a lost ledger's prior read "registered before anything was collected"
   // until 2026-10-18 (review of #353), as a late one still did under its own warning.

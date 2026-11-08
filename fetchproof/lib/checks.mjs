@@ -1131,17 +1131,23 @@ function evidenceSupersession(corpus) {
 
 function collectionAttempts(corpus) {
   const out = [];
+  let reached = null;
   for (const unknown of corpus.unknowns) {
     if (unknown.status !== 'KNOWN-UNKNOWN') continue;
     // An attempt counts when the ledger holds any entry for a URL the row names - directly,
     // or through an E-row it cites. The citation is the stronger proof: an E-row is a
     // CAPTURE of its URL. Until 2026-09-26 only a literal URL counted, so a KNOWN-UNKNOWN
     // citing the page it reached for was warned as never attempted.
+    // The E-row's URL is compared with the ledger's as a URL (`urlKey`), as this check's
+    // neighbours compare it: the writers write the cell with its `<` as `%3C` (ADR-0207), and the
+    // ledger keeps the URL as fetched, so compared as strings a page the kit fetched read as
+    // never reached for, and failed the gate under --strict (the re-review of c0bdbbf, C36b-F3).
     const citedUrls = unknown.cites
       .map((id) => corpus.evidence.find((row) => row.id.toUpperCase() === id.toUpperCase())?.url)
       .filter(Boolean);
-    const attempted = corpus.ledger.entries.some((entry) => entry.url
-      && (unknown.evidence.includes(entry.url) || citedUrls.includes(entry.url)));
+    reached ??= new Set(corpus.ledger.entries.filter((entry) => entry.url).map((entry) => urlKey(entry.url)));
+    const attempted = citedUrls.some((url) => reached.has(urlKey(url)))
+      || corpus.ledger.entries.some((entry) => entry.url && unknown.evidence.includes(entry.url));
     if (attempted) continue;
     out.push(finding('warn', 'collection-attempts', 'unknown-attempted',
       `${unknown.id} is KNOWN-UNKNOWN with no recorded fetch attempt - an unreachable fact should have been reached for`,

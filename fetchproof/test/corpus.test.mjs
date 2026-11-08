@@ -2897,3 +2897,90 @@ test('codeSpan holds any text whole', () => {
   assert.equal(codeSpan(`a ${BT}b${BT} <!-- c`), `${BT}${BT}a ${BT}b${BT} <!-- c${BT}${BT}`);
   assert.equal(codeSpan(`${BT}${BT}${BT}x`), `${BT.repeat(4)} ${BT.repeat(3)}x ${BT.repeat(4)}`);
 });
+
+// The re-review of c0bdbbf (2026-11-08), C36b-F4: `unglued` read the whole text again for each bare URL glued to
+// an escaped `<` that it undid, so its time grew with the square of the text - 8 s for a 21 KB title holding
+// 1,000 of them, inside the corpus lock, against 60 ms before. One reading now undoes every such link it can,
+// and past four readings the rest is undone out of context in one pass. The time is compared with a control's,
+// a text of about the same size whose URLs a space ends, which the escape reads once: an absolute bound flakes
+// on a loaded machine, and a ratio far from the bound is no accident, so only a near one is measured again.
+// Measured on this machine (2026-11-08): 1.1 to 5.3 times the control; on the code before, 213 to 507 times for
+// the glued text and 148 times for the nested one.
+test('escapeRawHtml takes time in proportion to the text, however many glued URLs it undoes', () => {
+  const BS = String.fromCharCode(92);
+  const { escapeRawHtml } = corpusLib;
+  const ms = (text) => {
+    const start = process.hrtime.bigint();
+    escapeRawHtml(text);
+    return Number(process.hrtime.bigint() - start) / 1e6;
+  };
+  const n = 1000;
+  for (const [shape, make, control] of [
+    ['glued', (k) => 'http://a.example/<b> '.repeat(k), (k) => 'http://a.example/ <b> '.repeat(k)],
+    ['nested', (k) => `${'http://a.example/'.repeat(k)}<b>`, (k) => `${'http://a.example/ '.repeat(k)}<b>`],
+  ]) {
+    ms(make(50));
+    ms(control(50));
+    const base = Math.min(ms(control(n)), ms(control(n)), ms(control(n)));
+    let took = Infinity;
+    for (let attempt = 0; attempt < 3 && took > 25 * base; attempt += 1) {
+      took = ms(make(n));
+      if (took > 250 * base) break;
+    }
+    assert.ok(took <= 25 * base, `${shape}: ${took.toFixed(1)} ms, against ${base.toFixed(1)} ms for a control of about the same size`);
+    const out = escapeRawHtml(make(n));
+    assert.equal(out.split(`http${BS}://`).length - 1, n, `${shape}: not every glued URL was undone`);
+    assert.equal(escapeRawHtml(out), out, `${shape}: written again, it changed`);
+  }
+});
+
+// Found fixing the same re-review's C36b-F4: the reader's `urlMatch` and `wwwMatch` end a bare link at a vertical
+// tab or a form feed, as at a space, but GitHub's runs on over both (`cmark_isspace` holds neither), so it took in
+// the backslash before a `<` after them and the `<` opened raw HTML again: `a http://x.example/a<VT>b<?x > <!-- ?>`
+// in a cell hid the rest of its page in both of GitHub's modes (rendered 2026-11-08), while the kit judged the
+// table. A link is judged by where GitHub's stops. On the code before, the URL was left glued.
+test('escapeRawHtml keeps a bare URL from taking in the backslash past a vertical tab or a form feed', () => {
+  const BS = String.fromCharCode(92);
+  const { escapeRawHtml } = corpusLib;
+  const pi = `${BS}<?x > ${BS}<!-- ?>`;
+  for (const space of [String.fromCharCode(11), String.fromCharCode(12)]) {
+    for (const [value, written] of [
+      [`a http://x.example/a${space}b<?x > <!-- ?> b`, `a http${BS}://x.example/a${space}b${pi} b`],
+      [`a www.x.example/a${space}b<?x > <!-- ?> b`, `a www${BS}.x.example/a${space}b${pi} b`],
+      [`a http://x.example/a${space}b <b> c`, `a http://x.example/a${space}b ${BS}<b> c`],
+    ]) {
+      assert.equal(escapeRawHtml(value), written, JSON.stringify(value));
+      assert.equal(escapeRawHtml(written), written, `${JSON.stringify(value)}: written again, it changed`);
+    }
+  }
+});
+
+// The same re-review, C36b-F1 and C36b-F2: `escapeRawHtml` reads a text as one run of inline text, as GitHub reads
+// a cell, and the brief placed text where GitHub reads it otherwise: the paragraphs of a prior, each read on its
+// own, so a `[` left open or a backtick in one hid a bare URL of the next from the escape; a quote a gate warning
+// moves out of the brackets of its cell; a line GitHub reads as a quote, a cell or a footnote, whose text starts
+// after its marker. `escapeAnywhere` puts the backslash before every bare link whose run reaches an escaped `<`,
+// read at every place, and leaves an autolink as it stands. On the code before, there was no such function.
+test('escapeAnywhere leaves no bare URL glued to an escaped `<`, however GitHub splits the text', () => {
+  const BS = String.fromCharCode(92);
+  const BT = String.fromCharCode(96);
+  const { escapeAnywhere } = corpusLib;
+  const pi = `${BS}<?x > ${BS}<!-- ?>`;
+  const url = `http${BS}://x.example/${pi}`;
+  const cases = [
+    ['I expect 10 a minute [perhaps more.\n\nSee http://x.example/<?x > <!-- ?> now.', `I expect 10 a minute [perhaps more.\n\nSee ${url} now.`],
+    [`A ${BT}cap.\n\nSee http://x.example/<?x > <!-- ?> now.\n\nAn x${BT} header.`, `A ${BT}cap.\n\nSee ${url} now.\n\nAn x${BT} header.`],
+    ['- 10 a minute [perhaps more\n- See http://x.example/<?x > <!-- ?> now.', `- 10 a minute [perhaps more\n- See ${url} now.`],
+    [`E-01 quotes "https://x.example/${BS}<?x>${BS}<!--?>" here`, `E-01 quotes "https${BS}://x.example/${BS}<?x>${BS}<!--?>" here`],
+    ['>www.x.example/<?x > <!-- ?>', `>www${BS}.x.example/${pi}`],
+    ['|www.x.example/<?x > <!-- ?>|', `|www${BS}.x.example/${pi}|`],
+    ['[^1]:www.x.example/<?x > <!-- ?>', `[^1]:www${BS}.x.example/${pi}`],
+    ['see <https://x.example/a><?x > <!-- ?>', `see <https://x.example/a>${pi}`],
+    ['see http://x.example/ <b> and <a@b.co>', `see http://x.example/ ${BS}<b> and <a@b.co>`],
+    ['no angle at all http://x.example/', 'no angle at all http://x.example/'],
+  ];
+  for (const [value, written] of cases) {
+    assert.equal(escapeAnywhere(value), written, JSON.stringify(value));
+    assert.equal(escapeAnywhere(written), written, `${JSON.stringify(value)}: written again, it changed`);
+  }
+});

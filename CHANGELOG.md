@@ -5,6 +5,31 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: the gate's warnings in the brief, the audits and a package's README-FIRST.md and collection
+  summary, a prior of several paragraphs and a known unknown's split Evidence cell no longer hide what
+  follows them on GitHub; a page fetched from a URL holding a `<` is no longer warned as never reached
+  for; the escape's time no longer grows with the square of the text** (the re-review of c0bdbbf, C36b-F1
+  to C36b-F6; ADR-0207 and ADR-0212, amended). The brief, the audits and the package's two files printed
+  the gate's warnings as given, and a warning copies text from outside: a server's `Content-Type` charset,
+  which the keyless transport names in a capture's `omitted`, and a short quote it moves out of the
+  brackets of its cell, where GitHub links nothing. `<?x > <!-- ?>` there hid the brief's verified table
+  and judged sections, all three tables of the audit, which is never rewritten, the package's review steps
+  and the summary's review state, in both of GitHub's modes, while the kit read them answered (C36b-F1).
+  The prior was escaped as one run of text, and GitHub reads each of its paragraphs on its own, so a `[`
+  left open or a backtick in one paragraph kept the escape from a URL glued to raw HTML in the next, and
+  GitHub hid the rest of the brief (C36b-F2); a carriage return alone in a prior let a fence after it take
+  the rest of the brief in. These, and the two parts of a known unknown's Evidence cell, which the brief
+  prints apart, are now written so that no bare link takes in the backslash before a `<`, wherever GitHub
+  reads them (`escapeAnywhere`; the warnings where they are rendered, `renderGateWarnings`); an audit
+  whose warnings held such text earns a new version when it is printed again. `collection-attempts`
+  compared a cited row's URL, which the writers write with its `<` as `%3C`, with the ledger's as a string,
+  and warned that a page the kit had fetched was never reached for, a failure under `--strict` (C36b-F3); it
+  compares them as URLs. The escape read the whole text again for each URL it undid - 8 s for a 21 KB title
+  holding 1,000 of them, inside the corpus lock (C36b-F4) - and now reads it a few times at most, then
+  once more. A URL whose run holds a vertical tab or a form feed, which GitHub's link runs over, was left
+  glued to the `<` after it (found while fixing C36b-F4). Behind a redirect, an untouched row over a page
+  with no title and no sentence whose URL asked for held a space read as rewritten (C36b-F5): it reads as the
+  collector's draft, as the ledger's command names that URL.
 - **Fixed: what the network or a package wrote is escaped in a command's JSON and in every line it prints,
   redacted in its JSON, and the `--out` folder a refusal names is the one typed** (two residuals of #442,
   named in ADR-0200's consequences; the fresh-eyes review of #441 and #442, C5-F1 and C5-F2; ADR-0218, and
@@ -93,7 +118,9 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   failed the gate after the paid collection (F1): it is now written as one line of Markdown that shows it, and
   `plan.json` keeps it as given. The rest of what the kit writes from outside is written so too: the map's rows,
   a search's titles, a page's headings and a vendor's errors, the brief's quote of a prior and the timeline's
-  details carry no raw HTML, and a host, a query or an owner is written in a code span that holds it whole.
+  details carry no raw HTML (a prior of more than one paragraph, the gate's warnings and a known unknown's
+  split Evidence cell only by the entry above), and a host, a query or an owner is written in a code span
+  that holds it whole.
   Behind a redirect, an untouched Finding over a page with no title and no sentence read as rewritten, a
   fail-open toward approval: it now reads as the collector's draft. A topic holding a `<` shows its backslash in the
   manifests and in `new-project`'s "already a project about" line. A machine that derives approval over a

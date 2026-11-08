@@ -4,10 +4,10 @@
 
 import path from 'node:path';
 import { test, describe, assert, makeProject, makePassingProject, corrupt, fs, tempDir } from './harness.mjs';
-import { PATHS, resolve, writeText, readText, today, sha256File } from '../lib/core.mjs';
+import { PATHS, HEADERS, resolve, writeText, readText, today, sha256File } from '../lib/core.mjs';
 import { KIT_ROOT } from '../lib/scaffold.mjs';
 import { writeRaw, collectOne } from '../lib/collect.mjs';
-import { readCorpus, captureOf } from '../lib/corpus.mjs';
+import { readCorpus, captureOf, appendRow } from '../lib/corpus.mjs';
 import { CHECKS, CHECK_NAMES, runCheck, runChecks, supersededRows } from '../lib/checks.mjs';
 import { verifyLedger, rebuildLedger, appendFetch } from '../lib/provenance.mjs';
 import { renderBrief } from '../lib/brief.mjs';
@@ -927,6 +927,24 @@ test('collection-attempts: citing an E-row that does not exist is not an attempt
   corrupt(dir, PATHS.discovery, (text) => text.replace('| CLOSED | E-01: 10 requests per minute, 1,000 credits |',
     '| KNOWN-UNKNOWN | E-09 would say; verify on day one |'));
   assert.equal(warnings(runCheck('collection-attempts', snapshot(dir))).length, 1);
+});
+
+// The re-review of c0bdbbf (2026-11-08), C36b-F3: the writers write a URL cell with its `<` as `%3C` (ADR-0207), and
+// the ledger keeps the URL as fetched; collection-attempts compared the cited row's cell with the ledger's URL as
+// strings, so a KNOWN-UNKNOWN resting on the page the kit fetched from `.../users/<id>` was warned as never reached
+// for, and failed the gate under --strict. The two are compared as URLs, as the check's neighbours compare them. On
+// the code before, it warned.
+test('collection-attempts: a KNOWN-UNKNOWN citing an E-row fetched from a URL holding a `<` was reached for', () => {
+  const dir = makeProject();
+  const url = 'https://docs.example.com/v1/users/<id>';
+  const runScrape = (u) => ({ ok: true, url: u, title: 'Users endpoint', statusCode: 200, transport: 'stub-transport', completeness: 'full', omitted: '',
+    markdown: '# Users\n\nThe users endpoint returns one user by its id, and this page says nothing about rate limits at all.\n', cmd: `stub scrape ${u}` });
+  assert.equal(collectOne(dir, url, { runScrape, corpus: readCorpus(dir) }).status, 'collected');
+  assert.equal(readCorpus(dir).evidence[0].url, 'https://docs.example.com/v1/users/%3Cid>');
+  appendRow(dir, PATHS.discovery, HEADERS.unknowns, ['U-1', 'What is the rate limit of the users endpoint?', 'It sizes the client queue', 'KNOWN-UNKNOWN',
+    'E-01 is the page reached for, and it does not state one; day one: ask the vendor']);
+  const findings = runCheck('collection-attempts', snapshot(dir));
+  assert.deepEqual(findings.filter((f) => f.severity !== 'pass').map((f) => f.detail), []);
 });
 
 test('corroboration: a KNOWN-UNKNOWN is not asked for sources it was never going to have', () => {

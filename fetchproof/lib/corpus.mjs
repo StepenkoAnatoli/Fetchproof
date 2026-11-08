@@ -59,11 +59,36 @@ const BACKSLASH = String.fromCharCode(92);
  * the `<`, and the backslash only inside a code span. A bare URL that would run up to such a `<`
  * and take its backslash in is kept from being a link (`unglued`). A quote of the text still
  * matches its capture, as the comparison drops backslashes on both sides (`normalizeForMatch`). The
- * writers write a cell so (`escapedCells`, ADR-0207).
+ * writers write a cell so (`escapedCells`, ADR-0207). It reads `text` as one run of inline text - a
+ * cell, a heading, a line - as GitHub reads a cell; text placed otherwise goes through `escapeAnywhere`.
  */
 export function escapeRawHtml(text) {
   const s = String(text ?? '');
   if (!s.includes('<')) return s;
+  const out = escapedAngles(s);
+  return out.includes('://') || out.includes('www.') ? unglued(out) : out;
+}
+
+/**
+ * `text` with no raw HTML that GitHub reads in it wherever the writer places it: in a paragraph of
+ * its own or among others, in a list item or a quote, or after other text in the same paragraph.
+ * `escapeRawHtml` reads the text as one run of inline text, as GitHub reads a cell, and where GitHub
+ * reads it otherwise a bare link it did not see took in the backslash before a `<`: the paragraphs of
+ * a prior, which GitHub reads each on its own, so a `[` left open or a backtick in one hid a URL of
+ * the next (the re-review of c0bdbbf, C36b-F2); and a quote a gate warning copies out of the brackets
+ * of its cell, which GitHub does not link inside (C36b-F1). Here each `<` is escaped as there, and
+ * the backslash goes before the `:` or the dot of every bare link whose run reaches an escaped `<`,
+ * read at every place with nothing open around it (`unlinked`): more than GitHub would link, which
+ * shows no change outside a code span. Written again, it is unchanged.
+ */
+export function escapeAnywhere(text) {
+  const s = String(text ?? '');
+  if (!s.includes('<')) return s;
+  return unlinked(escapedAngles(s));
+}
+
+// The `<` escape both share: a backslash before each `<` no backslash escapes yet, but an autolink's.
+function escapedAngles(s) {
   let out = '';
   let run = 0;
   for (let i = 0; i < s.length; i += 1) {
@@ -72,10 +97,40 @@ export function escapeRawHtml(text) {
     out += ch;
     run = ch === BACKSLASH ? run + 1 : 0;
   }
-  return out.includes('://') || out.includes('www.') ? unglued(out) : out;
+  return out;
 }
 
 const NO_LABELS = new Map();
+// How many of the reader's readings may undo links in `unglued` before the rest is read out of context.
+const UNGLUE_READINGS = 4;
+
+/**
+ * Where GitHub's bare link from `from` stops running: the first space, tab, line feed, carriage
+ * return or `<` (`url_match` and `www_match` run to `cmark_isspace`, which holds no vertical tab and
+ * no form feed, and `autolink_delim` cuts at a `<`), or the end of `text`.
+ */
+function linkStop(text, from) {
+  let i = from;
+  for (; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === 32 || code === 9 || code === 10 || code === 13 || code === 60) break;
+  }
+  return i;
+}
+
+// A bare link that stops at `stop` takes in the backslash before the `<` there.
+const gluedAt = (text, stop) => text[stop] === '<' && text[stop - 1] === BACKSLASH;
+
+// `text` with a backslash before each of the positions `at`, written in one pass.
+function withBackslashes(text, at) {
+  let out = '';
+  let from = 0;
+  for (const p of [...at].sort((a, b) => a - b)) {
+    out += `${text.slice(from, p)}${BACKSLASH}`;
+    from = p;
+  }
+  return `${out}${text.slice(from)}`;
+}
 
 /**
  * `text` with no bare link that takes in the backslash before a `<`. GitHub's autolink extension
@@ -87,19 +142,74 @@ const NO_LABELS = new Map();
  * reader's own reading of `text` makes such a link, a backslash goes before the `:` after its scheme,
  * or before the dot after its `www`: GitHub shows that character alone and makes no link there, so
  * the text reads as before, without the link, and the `<` stays escaped (rendered in both of
- * GitHub's modes on 2026-11-08). Done until no link is left so, as one removed may uncover another
- * that it ran over.
+ * GitHub's modes on 2026-11-08).
+ *
+ * One reading undoes such links in order, every one whose context the ones undone before it leave as
+ * it was: what a link undone ran over, and the raw HTML the reader read after it, is read as text
+ * from then on, so a backtick or a bracket there may open a code span or a link text around what
+ * follows, and the reading stops after the link that exposes one. What an undone link uncovers - a
+ * link it ran over, one that raw HTML took in - and what follows such a stop, the next reading finds.
+ * A reading per link, over the whole text each time, took 8 s for a 21 KB title holding 1,000 of
+ * them, inside the corpus lock (the re-review of c0bdbbf, C36b-F4); here one reading undoes them all.
+ * Past `UNGLUE_READINGS` readings that undid something - a text built to uncover one link per
+ * reading - the rest is undone out of context, in one pass (`unlinked`), so the work grows with the
+ * text alone. The reader's link stops at a vertical tab or a form feed, and GitHub's runs on over
+ * them to the `<` (rendered in both modes, 2026-11-08), so a link is judged by where GitHub's stops
+ * (`linkStop`).
  */
 function unglued(text) {
   let out = text;
-  for (;;) {
+  for (let reading = 0; ; reading += 1) {
     const links = [];
     footnoteRefs(out, NO_LABELS, [], links);
-    const glued = links.find(({ end }) => out[end] === '<' && out[end - 1] === BACKSLASH);
-    if (!glued) return out;
-    const at = out[glued.at] === ':' ? glued.at : glued.at + 3;
-    out = `${out.slice(0, at)}${BACKSLASH}${out.slice(at)}`;
+    const at = [];
+    let stop = -1;
+    for (let k = 0; k < links.length; k += 1) {
+      const link = links[k];
+      // The links come in order, and one that starts before the last stop runs to it too.
+      if (link.end >= stop) stop = linkStop(out, link.end);
+      if (!gluedAt(out, stop)) continue;
+      at.push(out[link.at] === ':' ? link.at : link.at + 3);
+      const exposed = out.slice(link.at, links[k + 1]?.at ?? out.length);
+      if (exposed.includes('`') || exposed.includes('[') || exposed.includes(']')) break;
+    }
+    if (!at.length) return out;
+    if (reading === UNGLUE_READINGS) return unlinked(out);
+    out = withBackslashes(out, at);
   }
+}
+
+// What ends the scheme of a bare URL whose `:` comes next: http, https or ftp, in any case.
+const SCHEME_END = /(?:https?|ftp)$/i;
+
+/**
+ * `text`, whose `<` are escaped as `escapedAngles` escapes them, with a backslash before the `:` after
+ * the scheme of each bare http, https or ftp URL, and before the dot after each `www.`, whose run
+ * GitHub ends at an escaped `<` (`linkStop`, `gluedAt`) - read at every place, whatever bracket,
+ * backtick or block is around it, and wherever the text starts. GitHub links no more than that, and a
+ * backslash before a `:` or a dot shows nothing outside a code span. An autolink `escapedAngles` left
+ * as it stands is passed over: GitHub starts no bare link inside one, and one undone there would be
+ * no autolink, so its `<` would be escaped when the text is written again. One pass.
+ */
+function unlinked(text) {
+  const at = [];
+  let stop = -1;
+  let skip = 0;
+  let run = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i];
+    if (c === '<' && run % 2 === 0 && i >= skip) {
+      for (const autolink of [AUTOLINK_URI, AUTOLINK_EMAIL]) if (sticky(autolink, text, i)) skip = Math.max(skip, autolink.lastIndex);
+    }
+    run = c === BACKSLASH ? run + 1 : 0;
+    if (i < skip) continue;
+    const target = c === ':' && text[i + 1] === '/' && text[i + 2] === '/' && SCHEME_END.test(text.slice(Math.max(0, i - 5), i)) ? i
+      : c === 'w' && text.startsWith('www.', i) ? i + 3 : -1;
+    if (target < 0) continue;
+    if (i >= stop) stop = linkStop(text, i);
+    if (gluedAt(text, stop)) at.push(target);
+  }
+  return at.length ? withBackslashes(text, at) : text;
 }
 
 /**

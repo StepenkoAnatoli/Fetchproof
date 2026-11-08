@@ -1,6 +1,7 @@
 // render.mjs - terminal tables and Markdown findings. Presentation only (ADR-0143).
 
 import path from 'node:path';
+import { escapeAnywhere } from './corpus.mjs';
 
 const SEVERITY_ORDER = { fail: 0, warn: 1, info: 2, pass: 3 };
 
@@ -33,11 +34,22 @@ export function renderFindings(findings, { showPass = false } = {}) {
   ]);
 }
 
-/** Preserve the supplied evaluation's warnings without re-running or interpreting it. */
+/**
+ * Preserve the supplied evaluation's warnings without re-running or interpreting it, as Markdown that
+ * shows them. The brief, the audits and the package's README-FIRST.md and collection summary print
+ * this list, and a warning copies text from outside into it: a server's `Content-Type` charset, which
+ * the keyless transport names in a capture's `omitted`, or a short quote moved out of the brackets of
+ * its cell, where GitHub links nothing. Printed as given, `<?x > <!-- ?>` there hid all that followed
+ * the list on GitHub - the brief's verified table, the audit's three tables, the package's review
+ * steps (the re-review of c0bdbbf, C36b-F1; ADR-0207, amended). So a warning's detail, fix and
+ * targets are written as text read anywhere (`escapeAnywhere`), their line ends as spaces so that
+ * each stays one list item; one with no `<` and no line end prints as given.
+ */
 export function renderGateWarnings(verdict) {
   if (!verdict) return '**Gate warnings: not evaluated in this run.**';
   if (!Array.isArray(verdict.warnings)) return '**Gate warnings: not supplied with this evaluation.**';
   const warnings = verdict.warnings;
+  const shown = (value) => escapeAnywhere(String(value).replace(/\r\n?|\n/g, ' '));
   const lines = [
     `**Gate warnings from this evaluation: ${warnings.length}.**`,
     '',
@@ -51,9 +63,9 @@ export function renderGateWarnings(verdict) {
         ? `${finding.check}/${finding.rule}` : finding.check;
       const targets = [finding.row, finding.unknown]
         .filter((value) => value !== undefined && value !== null && String(value) !== '')
-        .map(String);
-      lines.push(`- **${code}**${targets.length ? ` (${targets.join(', ')})` : ''}: ${finding.detail}`);
-      if (finding.fix) lines.push(`  Fix: ${finding.fix}`);
+        .map(shown);
+      lines.push(`- **${code}**${targets.length ? ` (${targets.join(', ')})` : ''}: ${shown(finding.detail)}`);
+      if (finding.fix) lines.push(`  Fix: ${shown(finding.fix)}`);
     }
   }
   return lines.join('\n');

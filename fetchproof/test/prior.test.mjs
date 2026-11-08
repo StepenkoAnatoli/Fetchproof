@@ -376,3 +376,43 @@ test('the drafted brief quotes a prior holding raw HTML with its `<` escaped, an
     brief.slice(brief.indexOf('## The prior'), brief.indexOf('## Intent')));
   assert.equal(readText(resolve(dir, PRIOR_PATH)), `${text}\n`, 'the registered prior was rewritten');
 });
+
+// The re-review of c0bdbbf (2026-11-08), C36b-F2: the brief escaped the prior as one run of inline text, and
+// GitHub reads each paragraph, list item and quote of it on its own. A `[` left open or a backtick in one
+// paragraph kept the escape from seeing a bare URL glued to raw HTML in the next, which GitHub linked, taking in
+// the backslash before its `<`, so the rest of the brief - the verified table and the judged sections - was
+// hidden in both modes; a remote agent's `collect` can register such a prior. A line GitHub reads as a quote
+// starts its text after the `>`, where a `www.` link starts; and a carriage return alone ends a line on GitHub,
+// so the line after it left the quote, and a fence there took the rest of the brief in. On the code before, the
+// reader put the verified table in doubt, or in a fence, for each.
+test('the drafted brief quotes a prior of several paragraphs, list items or quotes with its verified table judged', async () => {
+  const { collectOne } = await import('../lib/collect.mjs');
+  const { appendRow, upsertRow, tableHidden } = await import('../lib/corpus.mjs');
+  const { HEADERS } = await import('../lib/core.mjs');
+  const BT = String.fromCharCode(96);
+  const CR = String.fromCharCode(13);
+  const pi = '<?x > <!-- ?>';
+  const priors = {
+    'a bracket left open': `${GOOD} [Perhaps more on a paid plan.\n\nThe template page http://x.example/${pi} shows the markup it renders.`,
+    'backticks across paragraphs': `${GOOD} It is set by a ${BT}per-minute cap.\n\nThe template page http://x.example/${pi} shows the markup.\n\nI also expect the x${BT} header to name the window.`,
+    'list items': `- ${GOOD} [Perhaps more\n- The template page http://x.example/${pi} shows the markup.`,
+    'a quote in it': `${GOOD}\n\n>www.x.example/${pi} is the template.`,
+    'a carriage return alone': `${GOOD}${CR}${BT.repeat(3)}${CR}The rest of the prior, after a fence.`,
+  };
+  const url = 'https://docs.example.com/limits';
+  const runScrape = (u) => ({ ok: true, url: u, title: 'Limits', markdown: '# Limits\n\nThe free tier allows 10 requests per minute for each key, and the paid tier allows 100.\n',
+    statusCode: 200, transport: 'stub-transport', completeness: 'full', omitted: '', cmd: `stub scrape ${u}` });
+  for (const [name, prior] of Object.entries(priors)) {
+    const dir = makeProject();
+    registerPrior(dir, prior);
+    assert.equal(collectOne(dir, url, { runScrape, corpus: readCorpus(dir) }).status, 'collected', name);
+    const row = readCorpus(dir).evidence[0];
+    upsertRow(dir, PATHS.evidence, HEADERS.evidence, ['E-01', row.retrieved, 'P', url, 'The free tier allows 10 requests a minute for each key.', row.raw]);
+    appendRow(dir, PATHS.discovery, HEADERS.unknowns, ['U-1', 'What is the free tier rate limit?', 'It sizes the client queue', 'CLOSED', 'E-01']);
+    renderBrief(dir, { force: true });
+    const brief = readText(resolve(dir, PATHS.brief));
+    assert.ok(brief.includes('## The prior'), `${name}: the brief quotes no prior`);
+    assert.equal(tableHidden(brief, ['Claim', 'Source', 'Type']), null, `${name}: the verified table is hidden`);
+    assert.equal(readText(resolve(dir, PRIOR_PATH)), `${prior}\n`, `${name}: the registered prior was rewritten`);
+  }
+});

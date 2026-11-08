@@ -1,6 +1,6 @@
 # ADR-0212 — A Finding that is a web address alone, over a page with no title and no sentence, is the collector's draft
 
-- **Date:** 2026-11-08
+- **Date:** 2026-11-08 (amended the same day, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/artifact-state.mjs` (`findingsReviewState`)
 - **Prompted by:** the fresh-eyes re-review of ab08129 (2026-11-08), a lead its breaker found
@@ -35,7 +35,8 @@ Where the capture has no title and the extractor takes no sentence from its body
 one `http` or `https` URL and nothing else - read without the backslashes a writer puts in one
 (ADR-0207) - is the collector's draft, and its row is unrewritten. A claim written over it, which
 holds a space, still counts as a rewrite; where the page has a title or a sentence, the comparison
-is ADR-0208's alone.
+is ADR-0208's alone. (A URL asked for may hold a space too, and its draft then read as a claim: the
+amendment below.)
 
 ## Rejected alternatives
 
@@ -44,7 +45,7 @@ is ADR-0208's alone.
   judges the corpora already collected; the state's reading covers both.
 - **Record the URL asked for, in the capture's front matter or the ledger, and draft from it.** A
   new key is a format change under ADR-0117, and the captures and entries already written hold
-  none.
+  none. (They hold the command, which names it: the amendment below reads it there.)
 - **Compare the URLs as `urlKey` reads them.** A redirect can go anywhere - a moved path, another
   host - and `urlKey` does not make those the same URL.
 
@@ -62,3 +63,36 @@ is ADR-0208's alone.
 - The collector records the URL it asked for beside the one it got (an ADR lifting the freeze for
   that key): draft from it, and compare as the collector drafted.
 - The extractor's fallback for a page with no title and no sentence changes.
+
+## Amendment, 2026-11-08 - a URL asked for that holds a space
+
+The re-review of c0bdbbf (2026-11-08), C36b-F5, low: the decision rests on a URL that holds no
+space - "a claim written over it, which holds a space, still counts as a rewrite" - and a URL asked
+for may hold one: a request's and a plan's rules ask only that `new URL()` parse it. The collector
+drafts the URL as asked, so behind a redirect an untouched row over a page with no title and no
+sentence held no lone URL and read as rewritten, the fail-open this ADR closes. Its breaker found
+every other shape of the asked URL closed. A bug fix under ADR-0117, done under the instruction and
+decisions this ADR cites; no key or format is added.
+
+Decision: there, a Finding the same as a URL the capture's fetches asked for, compared as ADR-0208
+compares a draft (`sameAsDrafted`), is the collector's draft too. The URL asked for is read from the
+ledger's command (`requestedUrl`), as the checks read it for a redirect: the transports write a
+part of the command that holds a space as a JSON string (`command`), which `requestedUrl` reads
+whole. The lone-URL rule stays, for an entry whose command names no URL and for a reviewer who writes
+another lone URL.
+
+Rejected alternatives:
+
+- **Let the lone URL hold a space** (`^https?://.+$`). A claim that opens with a URL and goes on in
+  words would read as the collector's draft, and its reviewer would have to reword a true claim.
+- **This ADR's second rejected alternative, a new key for the URL asked for.** Not needed: the
+  ledger's command already records it, and reading it adds nothing to any file.
+
+Consequences: such a row reads as unrewritten where the ledger's command names the URL asked for -
+every entry a transport wrote does. An entry whose command names no URL leaves the space case to the
+lone-URL rule, which misses it; and one whose command does not quote the URL - none a transport
+writes - is read up to its space. The repository's corpora with evidence read as before (44, read
+2026-11-08).
+
+Trigger to revisit: as above; and a transport writes its command otherwise than `command()` does -
+read the URL asked for as it writes it.
