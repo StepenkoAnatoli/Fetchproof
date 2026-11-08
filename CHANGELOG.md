@@ -5,6 +5,20 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a `<title>`, `<style>` or `<script>` GitHub writes as it stands no longer leaves the table below it read
+  as shown** (the fresh-eyes review of #441 and #442, I-F1 and I-F2, the first partly a regression of #441's
+  reader; ADR-0203, amended). GitHub's tagfilter writes nine tag names out as text - `title`, `textarea`, `style`,
+  `xmp`, `iframe`, `noembed`, `noframes`, `script`, `plaintext` - but weighs raw HTML in a paragraph only at its
+  first `<`, and takes no vertical tab or form feed after the name. The reader weighed every `<` and took both,
+  so a `<title>` inside a PHP-like `<?php echo "<title>"; ?>`, `<style` before a form feed, or `<title/x>` in an
+  HTML block read as text, where GitHub writes it as it stands and the browser's raw text takes in the rest of
+  the page: the table GitHub hides was read and written to, and an archived CLOSED copy above the live table
+  passed as the contract. Now the tagfilter is weighed where GitHub weighs it, and such a tag - its name read as
+  either of GitHub's renderings reads one - makes every table after it one that cannot be judged: `hygiene`
+  fails it with the remedy, and the writers refuse with `TABLE_HIDDEN`, writing nothing. A raw-text element
+  closed in the same span, `<textarea` before a vertical tab and `<title` before one in an HTML block are
+  refused too, though GitHub shows the table. The comments and the ADR's words that said the tagfilter writes a
+  filtered name out as text before any line end are corrected.
 - **Fixed: a page that shows HTML in its text no longer puts its own evidence table in doubt** (the fresh-eyes
   review of #441 and #442, M-H1, a regression of #441; ADR-0207). The keyless converter decodes `&lt;` in a
   page's prose, and the collector wrote the sentence into the Finding cell, and the page's title into the
@@ -211,7 +225,8 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   file they leave in doubt, now cannot be judged, and the writers refuse there. The re-review of that fix found
   raw HTML over a line end read without it, where the browser takes a line end for white space: a quoted value
   or a comment opened on the next line still hid the table below, and a CLOSED copy was read; and the texts in
-  doubt marked the lines in time quadratic in the file. Both are fixed. Three rules of the inline parse
+  doubt marked the lines in time quadratic in the file. Both are fixed, but for a filtered tag's name further
+  into the raw HTML, which read as text until the tagfilter fix above. Three rules of the inline parse
   differed from cmark-gfm's: a link deactivated the brackets around it for good, where a later bracket opens them
   again; a label was case-folded by Node's Unicode, newer than GitHub's fold tables; and an inline link whose
   destination leaves a `(` open was taken for none. `upsertRow` of a new key reads the file once. Sixty-eight tests.

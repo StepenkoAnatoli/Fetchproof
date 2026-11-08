@@ -2298,13 +2298,17 @@ test('a select left open where its block ends makes the tables after it doubt', 
 
 // The re-review of H: the inline scan read each line of a span without its line end, which the
 // browser reads as white space - it ends a tag's name and an unquoted value, and the tagfilter writes
-// a filtered tag out as text before one. So a quoted value or a comment the browser opens after a
-// line end was missed, and a `>` in a value over a line end was taken for the tag's end (finding A;
-// each body rendered by GitHub, 2026-11-08).
+// a filtered tag out as text before one, at the span's first `<`. So a quoted value or a comment the
+// browser opens after a line end was missed, and a `>` in a value over a line end was taken for the
+// tag's end (finding A; each body rendered by GitHub, 2026-11-08). The fix read a filtered name at a
+// line end further in the span as text too, where GitHub writes it as it stands: RGa to RGd, which the
+// reader refused before, were read (the fresh-eyes review of #441 and #442, I-F1; rendered again in
+// both of GitHub's modes, 2026-11-08).
 test('raw HTML over a line end is read with its line end, as the browser reads it', () => {
   const T = liveTable('OPEN');
   const comment = (at) => `the raw HTML at line ${at} leaves an HTML comment open in the browser, which hides what GitHub writes after it up to the next \`-->\``;
   const quoted = (at) => `the raw HTML at line ${at} leaves a quoted attribute value open, and the browser ends it at the next quote mark GitHub writes, which can come before the table`;
+  const raw = (at, name) => `the raw HTML at line ${at} holds a \`<${name}>\` start tag that GitHub writes as it stands, and the browser reads what GitHub writes after it as that element's text`;
   const remedy = 'write that HTML in a code span or escape its `<`';
   // [id, lines, the header in doubt, which the checks read, why]
   const doubted = [
@@ -2318,6 +2322,10 @@ test('raw HTML over a line end is read with its line end, as the browser reads i
     ['MLh', ['Note <?x > <b', 'title=" ?> end.', '===', '', T], 9, quoted(5)],
     ['MLi', ['> Text <?x > <b', 'title=" ?> end.', '', T], 8, quoted(5)],
     ['MLj', ['See[^n].', '', '[^n]: Note <?x > <b', '    title=" ?> end.', '', padBy(4, T)], 10, quoted(7)],
+    ['RGa', ['Text <?x > <title', 'x a=" ?> end.', '', T], 8, raw(5, 'title')],
+    ['RGb', ['Text <?x > <textarea', "x a=' ?> end.", '', T], 8, raw(5, 'textarea')],
+    ['RGc', ['> Text <?x > <title', ' x=" ?> end.', '', T], 8, raw(5, 'title')],
+    ['RGd', ['- Text <?x > <title', ' x=" ?> end.', '', T], 8, raw(5, 'title')],
   ];
   for (const [id, body, line, why] of doubted) {
     const text = page(body.join('\n'));
@@ -2343,6 +2351,155 @@ test('raw HTML over a line end is read with its line end, as the browser reads i
   const end = page('Text <?x > <b\ntitle=" ?> end.');
   assert.deepEqual([parseTable(end, HEADERS.unknowns).found, tableHidden(end, HEADERS.unknowns)?.kind, tableHidden(end, HEADERS.unknowns)?.line], [false, 'doubt', 5]);
   assert.equal(refusal(end), `refusing to write to research/DISCOVERY.md: the end of the file cannot be judged: ${quoted(5)}, so no check can tell whether GitHub shows a table written there. Write that HTML in a code span or escape its \`<\`, then run again.`);
+});
+
+// I-F1: GitHub's tagfilter weighs a raw HTML span once, at its first `<` (cmark-gfm's html.c), and writes
+// the rest as it stands. One of its nine names further in - after a processing instruction or CDATA,
+// which the browser ends at its first `>`, after a comment it ends at `--!>`, or in a filtered tag's
+// quoted value - is a start tag to the browser, and the raw text it opens (RCDATA, RAWTEXT, script data,
+// PLAINTEXT) takes in what GitHub writes after it, tables too. The reader read that tag as text and the
+// table below as shown (the fresh-eyes review of #441 and #442, I-F1; each body rendered by GitHub,
+// modes gfm and markdown, 2026-11-08).
+test('a filtered name inside raw HTML, past its first `<`, opens raw text and makes the tables after it doubt', () => {
+  const T = liveTable('OPEN');
+  const raw = (at, name) => `the raw HTML at line ${at} holds a \`<${name}>\` start tag that GitHub writes as it stands, and the browser reads what GitHub writes after it as that element's text`;
+  const remedy = 'write that HTML in a code span or escape its `<`';
+  const inner = (name) => [`Text <?x > <${name}> ?> end.`, '', T];
+  // [id, lines, the header in doubt, which the checks read, why]
+  const doubted = [
+    ['RG3', ['Text <?x > <title', '?> end.', '', T], 8, raw(5, 'title')],
+    ['RG4', ['Text <!-- a --!><title> --> end.', '', T], 7, raw(5, 'title')],
+    ['RG5', ['Text <![CDATA[ > <textarea> ]]> end.', '', T], 7, raw(5, 'textarea')],
+    ['RG6', ['Use <?php if ($a > 1) echo "<title>"; ?> here.', '', T], 7, raw(5, 'title')],
+    ...['iframe', 'noembed', 'noframes', 'xmp', 'script', 'style', 'plaintext'].map((name) => [`N-${name}`, inner(name), 7, raw(5, name)]),
+    ['N-TITLE', inner('TITLE'), 7, raw(5, 'title')],
+    ['K1', ['Text <title x="<style>"> end.', '', T], 7, raw(5, 'style')],
+    ['K2', ['Text <textarea x="<title>"> end.', '', T], 7, raw(5, 'title')],
+    ['HD', ['### Note <?x > <title> ?>', '', T], 7, raw(5, 'title')],
+    ['LI', ['- Text <?x > <title> ?> end.', '', T], 7, raw(5, 'title')],
+    ['BQ', ['> Text <?x > <title> ?> end.', '', T], 7, raw(5, 'title')],
+    ['FN', ['See[^n] and[^a].', '', '[^n]: Note <?x > <title> ?> end.', '', '[^a]: Live.', '', padBy(4, T)], 11, raw(7, 'title')],
+    // GitHub shows the live table alone, past a `</style/x>` the tagfilter leaves as it stands: the
+    // archived copy is not read as the contract (RG7).
+    ['RG7', ['Superseded <?x > <style> ?> kept below.', '', ARCHIVED, '', '<div>', '</style/x>', '</div>', '', T], 7, raw(5, 'style')],
+    // In a cell, the raw text takes in the rest of its table and what follows (RG8).
+    ['RG8', [U_TABLE, '| U-1 | a <?x > <script> ?> b | w | OPEN |  |', '', 'Later:', '', T], 5, raw(7, 'script')],
+    // GitHub shows these two, the raw text ended inside the span or by a later block's end tag, which no
+    // check follows: refused (ADR-0203, decision 8).
+    ['OR1', ['Text <?x > <title>a</title> ?> end.', '', T], 7, raw(5, 'title')],
+    ['OR2', ['Text <?x > <style> ?> end.', '', '<div>', '</style/x>', '</div>', '', T], 11, raw(5, 'style')],
+  ];
+  for (const [id, body, line, why] of doubted) {
+    const text = page(body.join('\n'));
+    const table = parseTable(text, HEADERS.unknowns);
+    assert.deepEqual([table.found, table.line, splits(table).map((p) => p.line)], [true, line, [line]], id);
+    assert.ok(splits(table)[0].detail.endsWith(` cannot be judged: ${why}, so no check can tell whether GitHub shows it - ${remedy}`), `${id}: ${splits(table)[0].detail}`);
+    assert.deepEqual([tableHidden(text, HEADERS.unknowns)?.kind, tableHidden(text, HEADERS.unknowns)?.line], ['doubt', line], id);
+    assert.equal(refusal(text), `refusing to write to research/DISCOVERY.md: the table at line ${line} cannot be judged: ${why}, so no check can tell whether GitHub shows it. A row written now could go to a table GitHub hides. Write that HTML in a code span or escape its \`<\`, then run again.`, id);
+  }
+  // The tagfilter writes the tag out as text, or no tag that opens raw text is read: judged.
+  for (const [id, body, line] of [
+    ['RG9', ['Text <title> end.', '', T], 7],
+    ['RG9b', ['Text <title', 'x="y"> end.', '', T], 8],
+    ['N6', ['Text <?x > </title> ?> end.', '', T], 7],
+    ['N8', ['Text <?x > <noscript> ?> end.', '', T], 7],
+    ['CS', ['Text `<?x > <title> ?>` end.', '', T], 7],
+    ['CM', ['Text <!-- <title> --> end.', '', T], 7],
+    ['QV', ['Text <a title="<script>"> end.', '', T], 7],
+    ['BD', [T, '', 'Text <?x > <title> ?> end.'], 5],
+    ['FB', [T, '', 'See[^n].', '', '[^n]: Note <?x > <title> ?> end.'], 5],
+  ]) {
+    const text = page(body.join('\n'));
+    const table = parseTable(text, HEADERS.unknowns);
+    assert.deepEqual([table.found, table.line, statuses(text), splits(table)], [true, line, [['U-1', 'OPEN']], []], id);
+    assert.equal(tableHidden(text, HEADERS.unknowns), null, id);
+  }
+  // With no table, a table written at the end of the file could be hidden as well (E1).
+  const end = page('Text <?x > <title\n?> end.');
+  assert.deepEqual([parseTable(end, HEADERS.unknowns).found, tableHidden(end, HEADERS.unknowns)?.kind, tableHidden(end, HEADERS.unknowns)?.line], [false, 'doubt', 5]);
+  assert.equal(refusal(end), `refusing to write to research/DISCOVERY.md: the end of the file cannot be judged: ${raw(5, 'title')}, so no check can tell whether GitHub shows a table written there. Write that HTML in a code span or escape its \`<\`, then run again.`);
+});
+
+// I-F2: the tagfilter's `is_tag` takes a space, a tab, a line end or `>` after one of its nine names, or
+// `/>` (tagfilter.c), and `cmark_isspace` holds no vertical tab and no form feed. FILTERED took both, so
+// such a tag was read as text where GitHub writes it as it stands, as it writes `<title/x>` in an HTML
+// block. The browser takes a form feed for white space and a `/` for the name's end, and opens the raw
+// text; GitHub's markdown mode ends the name at a vertical tab, a quote mark or `=` as well, and hid the
+// table below where the reader read it (the fresh-eyes review of #441 and #442, I-F2; each body rendered
+// by GitHub, modes gfm and markdown, 2026-11-08).
+test('a filtered name before a form feed, a vertical tab or a slash is written as it stands, and its raw text makes the tables after it doubt', () => {
+  const T = liveTable('OPEN');
+  const VT = String.fromCharCode(11);
+  const FF = String.fromCharCode(12);
+  const inline = (at, name) => `the raw HTML at line ${at} holds a \`<${name}>\` start tag that GitHub writes as it stands, and the browser reads what GitHub writes after it as that element's text`;
+  const block = (at, name) => `an HTML block holds, at line ${at}, a \`<${name}>\` start tag that GitHub writes as it stands, and the browser reads what GitHub writes after it as that element's text`;
+  const INLINE = 'write that HTML in a code span or escape its `<`';
+  const BLOCK = 'write its `<` as `&lt;`';
+  // [id, lines, the header in doubt, which the checks read, why, remedy]
+  const doubted = [
+    ['FF1', [`Text <title${FF}x="y"> end.`, '', T], 7, inline(5, 'title'), INLINE],
+    ['FF2', [`- Item <style${FF}media="x"> end.`, '', T], 7, inline(5, 'style'), INLINE],
+    ['FF3', [`Text <plaintext${FF}x="y"> end.`, '', T], 7, inline(5, 'plaintext'), INLINE],
+    ['FF4', ['<div>', `<textarea${FF}>`, '</div>', '', T], 9, block(6, 'textarea'), BLOCK],
+    ['K3', [`<style${FF}>`, '.a { color: red }', '</style>', '', T], 9, block(5, 'style'), BLOCK],
+    ['FF5', [`Superseded <style${FF}media="x"> kept below.`, '', ARCHIVED, '', '<div>', '</style/x>', '</div>', '', T], 7, inline(5, 'style'), INLINE],
+    ['V1', [`Text <title${VT}x=' a="b' c> end.`, '', T], 7, inline(5, 'title'), INLINE],
+    ['V2', [`Superseded <title${VT}x=' a="b' c> kept below.`, '', ARCHIVED, '', '<div class="x">', '</div>', '', T], 7, inline(5, 'title'), INLINE],
+    ['V4', [`Text <style${VT}media=' a="b' c> end.`, '', T], 7, inline(5, 'style'), INLINE],
+    ['V5', [`- Item <script${VT}src=' a="b' c> end.`, '', T], 7, inline(5, 'script'), INLINE],
+    ['V7', [`Text <title${VT}x=' <!-- ' c> end.`, '', T], 7, inline(5, 'title'), INLINE],
+    ['V9', [`Text <title${VT}> end.`, '', T], 7, inline(5, 'title'), INLINE],
+    ['R2', ['<div>', '<title/x>', '</div>', '', T], 9, block(6, 'title'), BLOCK],
+    ['R6', ['<div>', '<script/x>', '</div>', '', T], 9, block(6, 'script'), BLOCK],
+    ['R7', ['<div>', '<title/ >', '</div>', '', T], 9, block(6, 'title'), BLOCK],
+    ['B1', ['<div>', `<script${VT}>`, '</div>', '', T], 9, block(6, 'script'), BLOCK],
+    ['B5', ['<div>', '<script"x>', '</div>', '', T], 9, block(6, 'script'), BLOCK],
+    ['I1', [`Text <?x > <script${VT}x> ?> end.`, '', T], 7, inline(5, 'script'), INLINE],
+    ['I2', ['Text <?x > <title"x> ?> end.', '', T], 7, inline(5, 'title'), INLINE],
+    ['I3', ['Text <?x > <title=x> ?> end.', '', T], 7, inline(5, 'title'), INLINE],
+    // Read from text as well, as GitHub may have closed the comment above it, the block opens raw text
+    // where the kit's own reading, still in the comment, opens none: the two readings part (`alt`).
+    ['AL', ['<div>', '<!-- hidden', '</div>', '', 'Text <!-- x --> more.', '', '<div>', '<title/x>', '-->', '</div>', '', T], 16,
+      'an HTML comment that starts at line 6 is left open where its HTML block ends, and GitHub may close it before the HTML block at line 11, which the browser would then read otherwise',
+      'close the comment inside its block'],
+    // GitHub shows these two in both modes - a `<textarea>` its markdown mode takes for no raw text, a
+    // `<title>` it does not end in an HTML block there - and no check tells the modes' readings apart:
+    // refused (ADR-0203, decision 8).
+    ['V0b', [`Text <textarea${VT}x="<!--"> end.`, '', T], 7, inline(5, 'textarea'), INLINE],
+    ['V8', ['<div>', `<title${VT}>`, '</div>', '', T], 9, block(6, 'title'), BLOCK],
+  ];
+  for (const [id, body, line, why, remedy] of doubted) {
+    const text = page(body.join('\n'));
+    const table = parseTable(text, HEADERS.unknowns);
+    assert.deepEqual([table.found, table.line, splits(table).map((p) => p.line)], [true, line, [line]], id);
+    assert.ok(splits(table)[0].detail.endsWith(` cannot be judged: ${why}, so no check can tell whether GitHub shows it - ${remedy}`), `${id}: ${splits(table)[0].detail}`);
+    assert.deepEqual([tableHidden(text, HEADERS.unknowns)?.kind, tableHidden(text, HEADERS.unknowns)?.line], ['doubt', line], id);
+    assert.equal(refusal(text), `refusing to write to research/DISCOVERY.md: the table at line ${line} cannot be judged: ${why}, so no check can tell whether GitHub shows it. A row written now could go to a table GitHub hides. ${remedy[0].toUpperCase()}${remedy.slice(1)}, then run again.`, id);
+  }
+  // In an HTML block, the tag is left open in a quoted value where the block ends, which hides the table
+  // GitHub writes first after it: none is read, and that one cannot be judged for the raw text (V3).
+  const v3 = page(['<div>', `<title${VT}x=' a="b' c>`, '</div>', '', T].join('\n'));
+  const held = parseTable(v3, HEADERS.unknowns);
+  assert.deepEqual([held.found, splits(held).map((p) => p.line)], [false, [9]], 'V3');
+  assert.ok(splits(held)[0].detail.endsWith(` cannot be judged: ${block(6, 'title')}, so no check can tell whether GitHub shows it - ${BLOCK}`), `V3: ${splits(held)[0].detail}`);
+  assert.equal(refusal(v3), `refusing to write to research/DISCOVERY.md: the table at line 9 cannot be judged: ${block(6, 'title')}, so no check can tell whether GitHub shows it. A new table could stand beside it and number its own rows from the first id again. Write its \`<\` as \`&lt;\`, then run again.`);
+  // `/>`, a space or `>` after the name is written out as text, and a name that goes on is another element: judged.
+  for (const [id, body, line] of [
+    ['R8', ['<div>', '<title/>', '</div>', '', T], 9],
+    ['R9', ['<div>', '<title x>', '</div>', '', T], 9],
+    ...['.', '_', ':', '-'].map((c, i) => [`I${4 + i}`, [`Text <?x > <title${c}x> ?> end.`, '', T], 7]),
+  ]) {
+    const text = page(body.join('\n'));
+    const table = parseTable(text, HEADERS.unknowns);
+    assert.deepEqual([table.found, table.line, statuses(text), splits(table)], [true, line, [['U-1', 'OPEN']], []], id);
+    assert.equal(tableHidden(text, HEADERS.unknowns), null, id);
+  }
+  // With no table, the end of the file cannot be judged either (E2, E3).
+  for (const [id, body, why, remedy] of [['E2', `Text <title${FF}x="y"> end.`, inline(5, 'title'), INLINE], ['E3', '<div>\n<title/x>\n</div>', block(6, 'title'), BLOCK]]) {
+    const end = page(body);
+    assert.deepEqual([parseTable(end, HEADERS.unknowns).found, tableHidden(end, HEADERS.unknowns)?.kind], [false, 'doubt'], id);
+    assert.equal(refusal(end), `refusing to write to research/DISCOVERY.md: the end of the file cannot be judged: ${why}, so no check can tell whether GitHub shows a table written there. ${remedy[0].toUpperCase()}${remedy.slice(1)}, then run again.`, id);
+  }
 });
 
 // The re-review of H: each text in doubt marked its owner's lines from its own line to the file's

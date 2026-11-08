@@ -270,6 +270,26 @@ test('a request is refused, writing nothing, below raw HTML that opens a quoted 
   assertEqual(fs.existsSync(path.join(project, 'research', 'requests', 'quoted.plan.json')), false);
 });
 
+// The fresh-eyes review of #441 and #442, I-F1: GitHub's tagfilter weighs a processing instruction at its
+// first `<` only, so the `<title>` a PHP-like line holds reaches the page as it stands, and its raw text
+// takes in the contract below. The reader read the table as shown, and the request's row and plan were
+// written for an unknown GitHub hides (rendered in both of GitHub's modes, 2026-11-08).
+test('a request is refused, writing nothing, below raw HTML holding a filtered tag GitHub writes as it stands', () => {
+  const head = '| ID | Unknown | Why it blocks the build | Status | Evidence |\n|---|---|---|---|---|';
+  const project = makeProject(undefined, { topic: 'Inline raw text', content: true });
+  const discovery = path.join(project, 'research', 'DISCOVERY.md');
+  const planPath = path.join(project, 'research', 'plan.json');
+  writeText(discovery, readText(discovery).replace(head, `Use <?php if ($a > 1) echo "<title>"; ?> here.\n\n${head}\n| U-1 | Burst limit | the retry design | OPEN | |`));
+  const before = { discovery: readText(discovery), plan: readText(planPath) };
+  let threw = null;
+  try { applyRequest(project, 'raw', GOOD, 1); } catch (err) { threw = err; }
+  assertEqual(threw?.code, 'TABLE_HIDDEN', threw?.message ?? 'applied');
+  assert(/: the table at line \d+ cannot be judged: the raw HTML at line \d+ holds a `<title>` start tag that GitHub writes as it stands/.test(threw.message), threw.message);
+  assertEqual(readText(discovery), before.discovery);
+  assertEqual(readText(planPath), before.plan);
+  assertEqual(fs.existsSync(path.join(project, 'research', 'requests', 'raw.plan.json')), false);
+});
+
 test('a request cannot add searches to a closed unknown', () => {
   const project = makeProject(undefined, { topic: 'Closed unknown', content: true });
   appendRow(project, 'research/DISCOVERY.md', HEADERS.unknowns, ['U-1', 'Answered fact', 'the implementation', 'CLOSED', '']);

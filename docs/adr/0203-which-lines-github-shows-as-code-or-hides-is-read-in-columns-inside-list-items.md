@@ -194,8 +194,10 @@ found two defects in that reading.
      (`feedHtml`): a comment from `<!--` to `-->` or `--!>` (`<!-->` and `<!--->` close at once);
      a bogus comment from `<!`, `<?`, or `</` followed by neither a letter nor `>`, to the first
      `>`; a tag, its attributes and their quoted values, to its `>`; and the nine tags GitHub's
-     tagfilter writes out as text (`<script`, `<style` and `<textarea` among them) as text. A
-     comment or a tag a block ends inside - a `<!--` after the `-->` that ended a comment's block,
+     tagfilter writes out as text (`<script`, `<style` and `<textarea` among them, before a space,
+     a tab, a line end, `>` or `/>`) as text, and one it writes as it stands as the raw text it
+     opens (amended below, I-F2). A comment or a tag a block ends inside - a `<!--` after the
+     `-->` that ended a comment's block,
      a `<div title="` - stays open in the page and hides what follows, to where the raw lines of a
      later HTML block close it, unless GitHub may close it earlier (decision 8). A `-->` in text
      or in code is written escaped (F3); the inline HTML of a paragraph, a heading or a cell - a
@@ -304,9 +306,11 @@ found two defects in that reading.
      image's alt text, which GitHub writes escaped, or a footnote reference's brackets, which it
      drops (`footnoteRefs`' `spans`) - is read from text with a tokenizer of its own, each line
      with its line end, which the browser reads as white space: one ends a tag's name or an
-     unquoted value, and the tagfilter writes a filtered tag out as text before one. The browser
-     may end what cmark-gfm takes whole earlier - a processing instruction or CDATA at a `>` in
-     it, a comment at `--!>` - and be left in a comment or a quoted value; and a `<select>` left
+     unquoted value, and the tagfilter writes a filtered tag out as text before one at the span's
+     first `<`, the only one it weighs (amended below, I-F1). The browser may end what cmark-gfm
+     takes whole earlier - a processing instruction or CDATA at a `>` in it, a comment at `--!>` -
+     and be left in a comment or a quoted value, or in the raw text of a filtered name GitHub
+     writes as it stands (amended below); and a `<select>` left
      open where its block ends, an HTML block's too, drops the tables GitHub writes after it until
      `</select>`, another `<select>`, an `<input>` or a `<keygen>`, or the end of the cell it is
      in. Either leaves its owner `unsure` from that line on, with the table that cell is in (G-1,
@@ -332,7 +336,8 @@ found two defects in that reading.
    left open at the end of a list item or a block quote, which GitHub shows (2026-11-08), another;
    so are a table below inline HTML that leaves a comment open, which a later HTML block's `-->`
    closes, below a `<select>` a later block or line closes, and below a `<select>` in a cell of a
-   raw `<table>`, all of which GitHub shows (G-1, G-5).
+   raw `<table>`, all of which GitHub shows (G-1, G-5), and the raw text the amendment below
+   names.
 
 ## Rejected alternatives
 
@@ -483,3 +488,80 @@ ADR-0206 lifts the freeze for one refusal (F01's second-table residual) and sett
   text, but took a `# ` line among them for a heading of the table's section, so an OPEN row below
   a `<div>` holding `# not a heading` was dropped with no problem named. GitHub writes the block
   out as it stands, and the browser shows that line as text (rendered 2026-11-08).
+
+## Amendment, 2026-11-08 - a filtered tag is weighed where GitHub's tagfilter weighs it, and the raw text it opens is refused
+
+The fresh-eyes review of #441 and #442 (2026-11-08) found two false passes in decision 2's and
+decision 8's model of GitHub's tagfilter (I-F1, I-F2). cmark-gfm's `html.c`, `tagfilter.c` and
+`cmark_ctype.c` were read on 2026-11-08. A bug fix under ADR-0117: no new check, flag, error code
+or format; the refusal is decision 8's (`table-split`, and `TABLE_HIDDEN` from the writers).
+
+- **Where the tagfilter weighs a `<`.** It writes out as text (`&lt;`) one of nine names -
+  `title`, `textarea`, `style`, `xmp`, `iframe`, `noembed`, `noframes`, `script`, `plaintext` -
+  followed by a space, a tab, a line end or `>`, or by `/>` (`is_tag` asks `cmark_isspace`,
+  which holds no vertical tab and no form feed, and takes a `/` only before `>`). It weighs
+  every `<` of an HTML block's lines, and a raw HTML span of a paragraph, a heading or a cell
+  once, at its first `<`, writing the rest of the span as it stands. The reader weighed every
+  `<` it met in both, and took a vertical tab and a form feed after the name. So a filtered name
+  further into a span - after a processing instruction or CDATA the browser ends at its first
+  `>`, after a comment it ends at `--!>`, or in a filtered tag's quoted value - was read as text,
+  and so was `<title` before a form feed or a vertical tab anywhere, and `<title/x>` in an HTML
+  block, where GitHub writes each as it stands. The line ends of the re-review of 50c0afd (A) made
+  it worse: a filtered name at a line end further into a span read as text, and four shapes the
+  reader had refused were read (I-F1). `FILTERED` now takes the tagfilter's characters, and a
+  span's first `<` alone is weighed (`feedHtml`'s `filter`).
+- **The raw text such a tag opens is refused.** The browser reads a start tag of the nine as one,
+  and the raw text it opens - RCDATA for `title` and `textarea`, RAWTEXT for `style`, `xmp`,
+  `iframe`, `noembed` and `noframes`, script data, PLAINTEXT - takes in what GitHub writes after
+  it, tables too, up to an end tag of its name that GitHub writes as it stands; only a span past
+  an early end, or a spelling the tagfilter misses such as `</style/x>`, holds one. GitHub then
+  showed no table where the reader read one, or the live table alone where it read an archived
+  CLOSED copy above it, and the writers wrote into a table GitHub hides. Now such a start tag,
+  read in text, leaves its owner `unsure` from its line on, as a `<select>` left open does, with
+  the table a cell is in, which the cell's end does not save; decision 8 refuses what follows,
+  in the raw HTML's words (`why` 'raw'), or an HTML block's, whose remedy is `&lt;`.
+- **The name is read as either of GitHub's renderings reads it.** The renders for this amendment
+  were made in both of `gh api markdown`'s modes, gfm (the rounds before used it) and markdown
+  (the API's default), and the two part on raw text. Gfm reads a tag's name as the browser does,
+  to a space, a `/` or a `>`, and takes all nine for raw text. Markdown mode ends the name at any
+  character but a letter, a digit, `.`, `_`, `:` and `-` - a vertical tab, a quote mark, `=` -
+  and hid the tables gfm shows past `<title` and a vertical tab; it took no raw text from
+  `textarea`, `iframe`, `noembed`, `noframes` or `xmp`, and a `title` in an HTML block, a list
+  item, a block quote, a heading or a footnote hid nothing past its container, where gfm hid the
+  rest. The API does not say which one renders a repository's file, and the file view's own
+  markup is neither's: its tables carry gfm's wrapper, its headings markdown mode's anchors (the
+  contents API's HTML of a README, read 2026-11-08). So a name opens raw text where either may
+  read one: one of the nine with none of those name characters after it (`RAW_TEXT`).
+- **Read more strictly than GitHub, and named here** (decision 8's "errs to a refusal"): raw text
+  that ends inside its span or at a later block's end tag GitHub writes as it stands -
+  `<?x > <title>a</title> ?>`, or `<style>` in a span and `</style/x>` in a block below - which
+  no check follows; and a name one rendering takes for raw text and the other does not, where
+  both show the table - `<textarea` before a vertical tab, which the reader refused before as a
+  comment, and `<title` before one in an HTML block. Every body the tests read was rendered in
+  both modes: no other is refused that both show, and none is judged that either hides. The real
+  Markdown files of the rounds before and of this repository that hold one of the nine names
+  after a `<`, 21 of them, read as they did.
+
+Rejected alternatives:
+
+- **The review's fix as written: the browser's reading of the name, alone.** In markdown mode,
+  `<title` before a vertical tab hides the tables after it, which gfm shows: read as the browser
+  reads the name, the review's V7, which the reader refused, would have been judged, and its V9
+  left judged - two false passes in the API's default rendering.
+- **Follow the raw text to its end tag.** Which end tag reaches the page as it stands depends on
+  the inline parse - in a span past an early end, or a block's spelling the tagfilter misses - and
+  the two renderings end a `title` apart: markdown mode at its container's end and not at
+  `</title/x>` in a later block, gfm the other way; script data has escapes of its own. Followed,
+  a table one of them hides could be read; refused, the cost is the shapes named above.
+- **Markdown mode's narrower set of raw-text names** (`title`, `script`, `style`, `plaintext`) for
+  its reading of the name. It would judge `<textarea` before a vertical tab, which both show and
+  which was refused before, on a handful of renders: a page where that rendering takes another
+  of the nine for raw text would be a false pass.
+- **One rendering taken as GitHub's.** The rounds before took gfm, and this one's brief markdown;
+  the file view matches neither's markup, and GitHub may move a page from one to the other.
+
+Trigger to revisit: GitHub's two renderings come to read a tag's name and its raw text alike, or
+the one that renders a repository's file is known - then read it as that one does, and judge
+`<textarea` before a vertical tab and `<title` before one in an HTML block; or a project meets a
+table GitHub shows refused past raw text closed in its span or by a later block - then follow the
+raw text to its end tag.

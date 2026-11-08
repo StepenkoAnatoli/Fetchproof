@@ -258,7 +258,9 @@ const LIST_SPACE = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\f' ||
 // What cmark-gfm reads in a paragraph's, a heading's or a cell's text, as far as a footnote reference
 // depends on it (inlines.c, houdini_html_u.c, references.c and the autolink extension), checked
 // against `gh api markdown` on 2026-11-07 (re-review of dde656a, F-2 and F-3). A space here is one of
-// the six of `cmark_isspace`, the characters of HTML_SPACE.
+// the six of HTML_SPACE, the scanners' `spacechar`. Where cmark-gfm asks `cmark_isspace` instead - to
+// trim a text, to end an autolink - it holds four of them, with no vertical tab and no form feed
+// (cmark_ctype.c, read 2026-11-08); the kit reads the six there as well.
 
 const trimSpace = (s) => {
   let a = 0;
@@ -875,8 +877,21 @@ function breakTest(s) {
   return (p) => s[p] === ch && p > bad && p <= third;
 }
 
-// The tags GitHub's tagfilter writes out as text (`&lt;`), as GFM names them.
-const FILTERED = /<\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?:[ \t\n\v\f\r>]|\/>)/iy;
+// The tags GitHub's tagfilter writes out as text (`&lt;`) where it weighs a `<`, as cmark-gfm's
+// `is_tag` (tagfilter.c) reads them: one of nine names, then a space, a tab, a line end or `>`, or
+// `/>`. `cmark_isspace` holds no vertical tab and no form feed, so a name before either is written as
+// it stands, and so is one before a `/` not followed by `>` (the fresh-eyes review of #441 and #442,
+// I-F2). The tagfilter weighs every `<` of an HTML block, and only the first of a raw HTML span in a
+// paragraph, a heading or a cell (html.c): the rest of the span is written as it stands (I-F1).
+const FILTERED = /<\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?:[ \t\n\r>]|\/>)/iy;
+// A start tag of those names that GitHub writes as it stands opens raw text in the browser - RCDATA,
+// RAWTEXT, script data or PLAINTEXT - which takes in what GitHub writes after it, tables too, up to an
+// end tag of its name that GitHub writes as it stands, if any. GitHub's two renderings read the name
+// apart (`gh api markdown`, 2026-11-08): mode gfm, like the browser, up to a space, a `/` or a `>`;
+// mode markdown up to the first character not a letter, a digit or one of `.`, `_`, `:`, `-`, so a
+// `"`, an `=` or a vertical tab after it ends it too. The name is read here as either may read it:
+// one of the nine with none of those after it (ADR-0203, amended 2026-11-08).
+const RAW_TEXT = /(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?![A-Za-z0-9._:-])/iy;
 const HTML_WHITE = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\f' || c === '\r';
 
 // The name of the tag that starts at `p`, as the browser reads one: up to a space, a `/` or a `>`.
@@ -893,13 +908,17 @@ const tagName = (text, p) => {
  * whatever CommonMark ended. State 0 is text; 1 a comment, closed by `-->` or `--!>`; 2 a bogus
  * comment (`<!`, `<?`, `</` and no letter), closed by `>`; 3 a tag name; 7 before an attribute; 8 an
  * attribute's name; 6 before its value; 4 and 5 a value quoted with `"` or `'`; 9 one unquoted.
- * `<!-->` and `<!--->` close as they open; a tag the tagfilter writes out as text opens nothing.
- * `owner.since` is the 1-based line of the `<` that left text; back in text, `owner.record` is
- * cleared. `owner.select` is the 1-based line of a `<select>` the browser is in, which drops the tags
- * GitHub writes after it, a table's too, until `</select>`, another `<select>`, an `<input>` or a
- * `<keygen>` closes it (G-5) - or 0. Each marker's next place is kept, so a line is read in linear time.
+ * `<!-->` and `<!--->` close as they open; a tag the tagfilter writes out as text opens nothing - in
+ * an HTML block's line, where it weighs every `<` (`filter`); in a span, which it weighs at its first
+ * `<` only, the caller weighs that one. `owner.since` is the 1-based line of the `<` that left text;
+ * back in text, `owner.record` is cleared. `owner.select` is the 1-based line of a `<select>` the
+ * browser is in, which drops the tags GitHub writes after it, a table's too, until `</select>`,
+ * another `<select>`, an `<input>` or a `<keygen>` closes it (G-5) - or 0. `owner.raw` is the first
+ * start tag that opens raw text (`RAW_TEXT`) read in text, `{ line, name }`, its 1-based line and its
+ * name, or null: what the browser reads after it no check follows (I-F1, I-F2). Each marker's next
+ * place is kept, so a line is read in linear time.
  */
-function feedHtml(owner, text, line) {
+function feedHtml(owner, text, line, filter = true) {
   let { state } = owner;
   const leave = (next) => {
     if (state === 0 && next !== 0) owner.since = line + 1;
@@ -928,7 +947,7 @@ function feedHtml(owner, text, line) {
       const k = text.indexOf('<', i);
       if (k < 0) break;
       i = k;
-      if (sticky(FILTERED, text, k)) continue;
+      if (filter && sticky(FILTERED, text, k)) continue;
       const c = text[k + 1] ?? '';
       if (text.startsWith('<!--', k)) {
         if (text[k + 4] === '>') i = k + 4;
@@ -949,6 +968,8 @@ function feedHtml(owner, text, line) {
         const name = tagName(text, k + 1);
         if (name === 'select') owner.select = owner.select ? 0 : line + 1;
         else if (name === 'input' || name === 'keygen') owner.select = 0;
+        const raw = owner.raw ? null : sticky(RAW_TEXT, text, k + 1);
+        if (raw) owner.raw = { line: line + 1, name: raw[0].toLowerCase() };
         leave(3);
         i = k + 1;
       }
@@ -1029,9 +1050,12 @@ function feedHtml(owner, text, line) {
  *   (`record`), and that the browser, reading it from text, leaves otherwise than the kit - later in
  *   its owner, or in a footnote GitHub shows after it - `{ record, closer: -1, after }`, `after` the
  *   block's 1-based line. So too after raw HTML GitHub writes as it stands in a paragraph, a heading
- *   or a cell that leaves the browser in a comment or a quoted value (`why` 'inline'), or a `<select>`
- *   left open where its block ends (`why` 'select'), and in the table that cell is in: `record` is
- *   then `{ kind, line, inline }` or `{ kind: 'tag', line, select }`, and `after` its line (G-1, G-5).
+ *   or a cell that leaves the browser in a comment or a quoted value (`why` 'inline'), a `<select>`
+ *   left open where its block ends (`why` 'select'), or a start tag GitHub writes as it stands that
+ *   opens raw text, there or in an HTML block (`why` 'raw'), and in the table that cell is in:
+ *   `record` is then `{ kind, line, inline }`, `{ kind: 'tag', line, select }` or `{ kind: 'tag', line,
+ *   raw, inline }` (`raw` the tag's name, `inline` unless in a block), and `after` its line (G-1, G-5;
+ *   the fresh-eyes review of #441 and #442, I-F1 and I-F2).
  * - `endUnsure` the first of those that leaves the body in doubt, `{ record, line, why }`, so the end
  *   of the file and a table written there too - or null.
  */
@@ -1104,10 +1128,16 @@ export function hiddenLines(lines) {
       owner.unsure ??= { record: { kind: 'tag', line: owner.select, select: true }, line: owner.select, why: 'select' };
       owner.select = 0;
     }
+    // So does a start tag GitHub writes as it stands that opens raw text, which takes in what GitHub
+    // writes after it up to an end tag of its name written so, which no check follows (I-F2).
+    if (owner.raw) {
+      owner.unsure ??= { record: { kind: 'tag', line: owner.raw.line, raw: owner.raw.name }, line: owner.raw.line, why: 'raw' };
+      owner.raw = null;
+    }
     const { alt } = owner;
     if (alt) {
       owner.alt = null;
-      if (alt.state || owner.state || alt.select) owner.unsure ??= { record: alt.left, line: alt.line };
+      if (alt.state || owner.state || alt.select || alt.raw) owner.unsure ??= { record: alt.left, line: alt.line };
     }
     if (owner.state === 0) owner.record = null;
     else if (owner.since < tip.record.line && owner.record) return;
@@ -1599,31 +1629,34 @@ export function hiddenLines(lines) {
     if (holder && (holder.order > first.owner.order || (holder === first.owner && k >= first.from))) at[k] ??= first.record;
   }
   // GitHub writes the raw HTML of a paragraph, a heading or a cell as it stands (`spans`), and the
-  // browser reads it as it reads an HTML block: what leaves it in a comment or a quoted value, or in a
-  // `<select>` outside a cell, whose end closes one, leaves the owner `unsure` from that line on, and
-  // the table the cell is in (G-1, G-5). Each text is read from text: a line hidden reads none.
+  // browser reads it as it reads an HTML block: what leaves it in a comment or a quoted value, in raw
+  // text, or in a `<select>` outside a cell, whose end closes one, leaves the owner `unsure` from that
+  // line on, and the table the cell is in (G-1, G-5, I-F1). Each text is read from text: a line hidden
+  // reads none.
   const earliest = new Map();
   const rowMarks = [];
   for (const { text, lines: where, spans, cell } of pending) {
     if (!spans?.length || at[where[0]]) continue;
     const holder = note[where[0]];
-    const scratch = { state: 0, since: 0, record: null, select: 0 };
+    const scratch = { state: 0, since: 0, record: null, select: 0, raw: null };
     let u = null;
     let row = 0;
     let nl = text.indexOf('\n');
     for (const { start, end } of spans) {
       while (nl >= 0 && nl < start) { row += 1; nl = text.indexOf('\n', nl + 1); }
-      // A span's lines are read with their line ends, which the browser reads as white space: one ends
-      // a tag's name or an unquoted value, and the tagfilter writes a filtered tag out as text before
-      // one (the re-review of 50c0afd, A).
-      const pieces = text.slice(start, end).split('\n');
-      pieces.forEach((piece, j) => feedHtml(scratch, j < pieces.length - 1 ? `${piece}\n` : piece, where[row + j]));
+      // The tagfilter weighs a span at its first `<` only and writes the rest as it stands, so a filtered
+      // name further in is a tag to the browser (cmark-gfm's html.c; the fresh-eyes review of #441 and
+      // #442, I-F1). A span's lines are read with their line ends, which the browser reads as white
+      // space: one ends a tag's name or an unquoted value (the re-review of 50c0afd, A).
+      const pieces = text.slice(sticky(FILTERED, text, start) ? start + 1 : start, end).split('\n');
+      pieces.forEach((piece, j) => feedHtml(scratch, j < pieces.length - 1 ? `${piece}\n` : piece, where[row + j], false));
+      if (scratch.raw) { u = { kind: 'tag', line: scratch.raw.line, why: 'raw', raw: scratch.raw.name }; break; }
       if (scratch.state === 4 || scratch.state === 5) { u = { kind: 'tag', line: scratch.since, why: 'inline' }; break; }
     }
     if (!u && scratch.state === 1) u = { kind: 'comment', line: scratch.since, why: 'inline' };
     if (!u && scratch.select && !cell) u = { kind: 'tag', line: scratch.select, why: 'select' };
     if (!u) continue;
-    const mark = { record: { kind: u.kind, line: u.line, inline: true }, line: u.line, why: u.why };
+    const mark = { record: { kind: u.kind, line: u.line, inline: true, ...(u.raw ? { raw: u.raw } : {}) }, line: u.line, why: u.why };
     const key = holder || null;
     if (!earliest.has(key) || u.line < earliest.get(key).line) earliest.set(key, mark);
     if (wasRowOf[where[0]] >= 0) rowMarks.push([wasRowOf[where[0]], mark]);
@@ -2830,8 +2863,14 @@ function blockNamed(record) {
 
 // Why GitHub may show a table that a tag or a comment an HTML block left open hides in the kit, or
 // hide one the kit shows (`doubtOf`): the reason, then the remedy. Past raw HTML in a paragraph, a
-// heading or a cell (`why` 'inline'), or a `<select>` left open (`why` 'select'), its own (G-1, G-5).
+// heading or a cell (`why` 'inline'), a `<select>` left open (`why` 'select'), or a start tag that
+// opens raw text (`why` 'raw', inline or in an HTML block), its own (G-1, G-5, I-F1, I-F2).
 function doubtWords({ record, closer, after, why }) {
+  if (why === 'raw') {
+    const where = record.inline ? `the raw HTML at line ${record.line} holds` : `an HTML block holds, at line ${record.line},`;
+    return [`${where} a \`<${record.raw}>\` start tag that GitHub writes as it stands, and the browser reads what GitHub writes `
+      + 'after it as that element\'s text', record.inline ? 'write that HTML in a code span or escape its `<`' : 'write its `<` as `&lt;`'];
+  }
   if (why === 'select') {
     return [`a \`<select>\` at line ${record.line} is left open where its block ends, and the browser drops the tables GitHub `
       + 'writes after it until the select is closed', 'close the select inside its block'];
