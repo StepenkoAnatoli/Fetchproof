@@ -988,8 +988,9 @@ function feedHtml(owner, text, line) {
  *   to, with `order`, its place among the footnotes GitHub shows below the body - or null.
  * - `tables` every table GitHub makes, in file order: `line`, the 0-based line of its header;
  *   `gline`, the 1-based line of it as GitHub counts them, a carriage return alone ending one too;
- *   `text`, the header as GitHub read it, past the markers of the blocks holding it; and `cr`,
- *   whether a carriage return alone ends a line in its header or delimiter row.
+ *   `text`, the header as GitHub read it, past the markers of the blocks holding it; `cr`,
+ *   whether a carriage return alone ends a line in its header or delimiter row; and `rows`, how
+ *   many lines GitHub reads as its rows below the delimiter row (F01's second-table residual).
  * - `uncertain` the first footnote reference whose label holds an entity name the kit cannot decode
  *   (`ENTITY`) - its 1-based `line`, the `ref` as written and the entity's `name` - or null.
  * - `doubtOf(i)` for a line i that a tag or a comment hides, `{ record, closer }` if GitHub may show
@@ -1256,8 +1257,9 @@ export function hiddenLines(lines) {
       pending.push({ text: trimSpace(above), lines: tip.lines.slice(shift, -1) });
     }
     for (const text of rowCellTexts(tip.last, delimiter)) pending.push({ text, lines: [tip.lastLine], cell: true });
-    tables.push({ line: tip.lastLine, gline: tip.lastSeg + 1, text: tip.last, cr: segs[tip.lastLine] > 1 || segs[line] > 1 });
-    tip = { type: 'table', line: tip.lastLine, cols: delimiter, rows: 1, nonEmpty: delimiter };
+    const made = { line: tip.lastLine, gline: tip.lastSeg + 1, text: tip.last, cr: segs[tip.lastLine] > 1 || segs[line] > 1, rows: 0 };
+    tables.push(made);
+    tip = { type: 'table', line: tip.lastLine, cols: delimiter, rows: 1, nonEmpty: delimiter, made };
     return true;
   };
   let stopped = false;
@@ -1415,6 +1417,7 @@ export function hiddenLines(lines) {
         // cells it would have to fill in, GitHub ends it.
         if (blank || tip.cols * tip.rows - tip.nonEmpty > 0x80000) break;
         tip.rows += 1;
+        tip.made.rows += 1;
         tip.nonEmpty += Math.min(rowCells(s.slice(fns, -1)), tip.cols);
         wasRowOf[line] = tip.line;
         if (segs[line] === 1) rowOf[line] = tip.line;
@@ -1744,8 +1747,9 @@ function notATable(why) {
  * Parse the first markdown table whose header starts with `header[0]`, or holds exactly its
  * columns, that GitHub shows as a table: outside the blocks `hiddenLines` finds hiding it, over a
  * delimiter row GitHub reads, and with the rows GitHub gives it. Where no such table is found, a
- * header GitHub makes none of is named, once, with the reason. Returns `{ header, rows, problems,
- * found, line }`; `line` is the header's 1-based line, and every row carries its own.
+ * header GitHub makes none of is named, once, with the reason; where one is, a second table with
+ * its columns and rows that GitHub shows after it is named, once (F01's second-table residual). Returns `{ header, rows,
+ * problems, found, line }`; `line` is the header's 1-based line, and every row carries its own.
  */
 export function parseTable(text, header) {
   return readTable(text, header).out;
@@ -1869,6 +1873,42 @@ function readTable(text, header) {
       });
       done.unread = { line, shape, before: start + 1 };
     }
+    // A second table with this one's columns that GitHub shows after it - the body by line, then the
+    // footnotes in their order - holds rows no check reads: the gate judged the first only, and a row
+    // written to it could repeat an id the second holds (F01's second-table residual). The columns are
+    // compared, not the first one: the header search takes any table led by `ID`, and a contract or an
+    // evidence file may hold others. One with no row holds nothing unread; one a tag or a comment hides
+    // that GitHub may show cannot be judged, unless a table before it is named so already: decision 8
+    // names the first in doubt, and its remedy settles the rest (ADR-0203; ADR-0206).
+    const columns = new Set(out.header.map((name) => name.trim().toLowerCase()));
+    const sameColumns = (cells) => {
+      const names = cells.map((name) => name.trim().toLowerCase());
+      return names.length === out.header.length && new Set(names).size === names.length && names.every((name) => columns.has(name));
+    };
+    let second = null;
+    for (const t of read.tables) {
+      if (t.cr || !t.rows || t.line === start || earlier(place(t.line), place(start)) <= 0) continue;
+      if (second && earlier(place(t.line), place(second.line)) > 0) continue;
+      const maybe = read.doubtOf(t.line);
+      if (maybe ? done.doubt : hidden[t.line]) continue;
+      if (sameColumns(splitRow(t.text.trim()))) second = { line: t.line, maybe };
+    }
+    if (second) {
+      const at = second.line + 1;
+      const head = `\`${lines[second.line].trim().slice(0, 40)}\` heads a second table with the columns of the table at line `
+        + `${start + 1} that the checks read`;
+      let detail;
+      if (second.maybe) {
+        const [reason, remedy] = doubtWords(second.maybe);
+        detail = `${head}, and cannot be judged: ${reason}, so no check can tell whether GitHub shows it - ${remedy}`;
+        done.second = { line: at, table: start + 1, reason, remedy };
+      } else {
+        detail = `${head}, and GitHub shows both, but no check reads this one - move its rows into the table at line `
+          + `${start + 1} and remove this header, or put the table in an HTML comment if it is a copy kept for the record`;
+        done.second = { line: at, table: start + 1 };
+      }
+      out.problems.push({ kind: 'table-split', line: at, detail, text: lines[second.line].trim() });
+    }
   } else {
     // No table is read, so no check reads a row: the header that is not one is named, with why.
     const named = refused >= 0 ? refused : cut;
@@ -1968,10 +2008,12 @@ function readTable(text, header) {
   // a higher level than the one above the table (a deeper `###` note does not end the section,
   // and `#tag` prose is not a heading). A code block or an HTML comment is skipped, as GitHub
   // renders a row there as code or hides it (`hiddenLines`); a lone separator is not a row; a header
-  // followed by its separator starts another table and is not a stray row, and a header whose
-  // separator is malformed is named as that, once (breaker review, 2026-10-04).
+  // followed by its separator starts another table and is not a stray row - one with this table's
+  // columns and rows is named above, as a second table (F01's second-table residual) - and a header whose separator is
+  // malformed is named as that, once (breaker review, 2026-10-04).
   // A heading in a code block or a comment heads no section: taken as one, `# example` in a fence
-  // above the table ran the scan past the table's own section (2026-11-06).
+  // above the table ran the scan past the table's own section (2026-11-06); nor does a line of an
+  // HTML block, which GitHub writes out as text (the reader residual).
   let level = 7;
   for (let k = start - 1; k >= 0; k -= 1) {
     if (hidden[k]) continue;
@@ -1989,9 +2031,12 @@ function readTable(text, header) {
   for (; i < lines.length; i += 1) {
     const line = lines[i];
     const text = line.trim();
-    // An HTML block of type 6 or 7 hides nothing: the browser shows its text, a row's with it.
-    if (hidden[i] && !(hidden[i].kind === 'html' && hidden[i].type >= 6)) continue;
-    const heading = /^(#{1,6})\s/.exec(line);
+    // An HTML block of type 6 or 7 hides nothing: the browser shows its text, a row's with it. Nor is
+    // a line of it a heading: GitHub writes the block out as it stands, so `# x` there is text, and
+    // taken as a heading it ended the scan above a stray OPEN row, which no check read (the reader residual).
+    const html = hidden[i]?.kind === 'html';
+    if (hidden[i] && !(html && hidden[i].type >= 6)) continue;
+    const heading = !html && /^(#{1,6})\s/.exec(line);
     if (heading && heading[1].length <= level) break;
     // A row without its leading pipe is row-shaped here too: below a blank line it was dropped
     // in silence, and a blocking unknown with it (review of #331).
@@ -2809,6 +2854,10 @@ function doubtWords({ record, closer, after, why }) {
  *   it GitHub may close earlier, or one an HTML block above it may leave open on GitHub alone - before
  *   the one read, that one itself (`same`), or with none read (`kind` 'doubt', with its `line`, the
  *   `reason` and `remedy` of `doubtWords`, and `before`).
+ * - a second table with rows and with the columns of the one read, which GitHub shows after it, or
+ *   may - one a tag or a comment hides that GitHub may close earlier, with the `reason` and `remedy`
+ *   of `doubtWords` - as no check reads its rows and a row written to the first could repeat an id it
+ *   holds (`kind` 'second', with its `line` and the `table` read; F01's second-table residual, ADR-0206).
  *
  * Nor is a row written to a table the reader stops in above rows GitHub still shows (`kind` 'split',
  * the `line` it names, the `table` header's line and the reader's `detail`): it was numbered from the
@@ -2823,10 +2872,11 @@ export function tableHidden(text, header) {
 // `tableHidden` with the table the reader found, which the writers then write into. The file is
 // read once: the reader's lines and blocks are judged here too.
 function writeCheck(text, header) {
-  const { out: table, lines, read, uncertain, unread, doubt } = readTable(text, header);
+  const { out: table, lines, read, uncertain, unread, doubt, second } = readTable(text, header);
   if (uncertain) return { table, hidden: { kind: 'uncertain', line: uncertain.line, ref: uncertain.ref, name: uncertain.name, open: false } };
   if (unread) return { table, hidden: { kind: 'unread', ...unread, open: false } };
   if (doubt) return { table, hidden: { kind: 'doubt', ...doubt, open: false } };
+  if (second) return { table, hidden: { kind: 'second', ...second, open: false } };
   if (table.found) {
     const split = table.problems.find((problem) => problem.kind === 'table-split');
     return { table, hidden: split ? { kind: 'split', line: split.line, table: table.line, detail: split.detail, open: false } : null };
@@ -2887,6 +2937,17 @@ function tableHiddenError(rel, hidden) {
         : hidden.same ? 'A row written now could go to a table GitHub hides. '
           : 'A new table could stand beside it and number its own rows from the first id again. ')
       + `${hidden.remedy[0].toUpperCase()}${hidden.remedy.slice(1)}, then run again.`;
+  } else if (hidden.kind === 'second') {
+    // A second table with the columns of the one read, which GitHub shows after it, or may (F01's second-table residual).
+    const then = `A row written now would go to the table at line ${hidden.table}, and could repeat an id the second one holds. `;
+    detail = hidden.reason
+      ? `the table at line ${hidden.line}, a second table with the columns of the table at line ${hidden.table} that the checks `
+        + `read, cannot be judged: ${hidden.reason}, so no check can tell whether GitHub shows it. ${then}`
+        + `${hidden.remedy[0].toUpperCase()}${hidden.remedy.slice(1)}, then run again.`
+      : `the table at line ${hidden.line} is a second table with the columns of the table at line ${hidden.table} that the `
+        + `checks read, and GitHub shows both, but no check reads the second one. ${then}Move its rows into the table at `
+        + `line ${hidden.table} and remove its header, or put it in an HTML comment if it is a copy kept for the record, then `
+        + 'run again.';
   } else if (hidden.kind === 'split') {
     detail = `the table at line ${hidden.table} is not read whole - at line ${hidden.line}, ${hidden.detail}. A row written `
       + 'now would be numbered and placed as if the rows no check reads were not there. Fix that line, then run again.';

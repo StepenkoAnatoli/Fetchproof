@@ -5,6 +5,20 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a second table GitHub shows with a corpus table's columns is named, and no row is written beside it**
+  (independent audit 2026-11-04, F01's residual, and a residual of #441's reader; ADR-0206, a new
+  refusal under the owner's lift of the freeze). The reader stopped at the first table GitHub shows with the
+  header, so a second one below it - after a heading or a blank line, in a footnote, a list item or a block
+  quote, without outer pipes, its columns reordered - was never read and nothing was named: its OPEN unknown
+  passed the gate, and the collector numbered its next row from the first table's ids, which could repeat one
+  the second holds. Now the first such table after the one read, with exactly its columns and a row, is a
+  `table-split` problem naming both header lines, which `hygiene` fails, and every writer refuses beside it
+  (`TABLE_HIDDEN`), before a collection spends, with the remedy: move its rows into the first table, or put a
+  copy kept for the record in an HTML comment. One a tag or a comment hides that GitHub may show cannot be
+  judged; a table of other columns, one with no row and one GitHub hides are left alone. A copy of the contract
+  kept in a footnote GitHub shows below the body is refused too. And the stray-row scan no longer takes a `# `
+  line in a `<div>` - an HTML block, which GitHub writes out as text - for a heading: it ended the section above
+  an OPEN row written below the block, which was dropped with no problem named.
 - **Fixed: a package may not carry a `.git`, `node_modules` or `.firecrawl` segment** (a candidate finding of
   #441; ADR-0205, the freeze lifted per the owner's 2026-11-06 instruction and 2026-11-08
   decision D4). The producer always left these three directories out, but the validator had no matching

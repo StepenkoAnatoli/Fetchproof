@@ -650,6 +650,28 @@ test('a heading in a code block or a comment does not set the section the stray-
   }
 });
 
+// A residual of #441's reader, recorded when it merged (probe 2026-11-08): the stray-row scan reads the lines of an HTML block of type 6 or 7, whose text the
+// browser shows, but took a `# ` line among them for a heading, which ended the table's section: an
+// OPEN row below the block, which GitHub shows as text, was dropped with no problem named, as it is
+// not below a fence. GitHub writes the block out as it stands, so that line is text, not a heading
+// (each block rendered by GitHub, 2026-11-08); one GitHub does make a heading of still ends the section.
+test('a `#` line in an HTML block heads no section: the stray row below the block is named', () => {
+  const table = [tableRow(HEADERS.unknowns), '|---|---|---|---|---|', '| U-1 | q | w | CLOSED | E-01 |'].join('\n');
+  const stray = '| U-2 | q | w | OPEN | |';
+  for (const block of ['<div>\n# not a heading\n</div>', '<custom-note>\n# not a heading\n</custom-note>', '<details>\n## not a heading either\n</details>']) {
+    const text = `# Discovery\n\n## Unknowns\n\n${table}\n\n${block}\n\n${stray}\n`;
+    const got = parseTable(text, HEADERS.unknowns);
+    assert.deepEqual(got.rows.map((r) => r.ID), ['U-1'], block);
+    assert.deepEqual(got.problems.map((p) => [p.kind, p.line, p.detail]), [['table-split', 13, 'row `U-2` stands after a blank line ended the '
+      + 'table above it, so no check reads it - remove the blank line (or the row), because the table ends where the blank line is']], block);
+    assert.deepEqual([tableHidden(text, HEADERS.unknowns)?.kind, tableHidden(text, HEADERS.unknowns)?.line], ['split', 13], block);
+  }
+  // Below a blank line the `<div>` block has ended, and GitHub makes a heading of `# ...`: the row
+  // below it stands in another section.
+  const real = `# Discovery\n\n## Unknowns\n\n${table}\n\n<div>\n\n# A heading GitHub makes\n\n</div>\n\n${stray}\n`;
+  assert.deepEqual(parseTable(real, HEADERS.unknowns).problems, []);
+});
+
 // The writers ask the reader where the table is, so they must write where it reads (F01): a row
 // appended below an archived copy in a comment is hidden, and a row for an empty live table went
 // below the first header led by the same column - which was the commented one.
@@ -884,13 +906,17 @@ test("a table below a list item's paragraph at less than its content is that par
   assert.deepEqual(after.problems, []);
 
   const outside = `- Superseded on 2026-10-01:\n${padBy(2, U_TABLE)}\n${uRow('U-1', 'CLOSED')}`;
-  for (const text of [`# Discovery\n\n## Unknowns\n\n${outside}\n`, contract(outside)]) {
+  // contract() puts the live table below the item, at line 10: GitHub shows it too, so it is also
+  // named, as a second table with the columns of the one read (ADR-0206).
+  for (const [text, tables] of [[`# Discovery\n\n## Unknowns\n\n${outside}\n`, []], [contract(outside), [10]]]) {
     const table = parseTable(text, HEADERS.unknowns);
     assert.deepEqual([table.found, table.line, table.rows], [true, 6, []]);
     const named = splits(table);
-    assert.equal(named.length, 1, JSON.stringify(table.problems));
-    assert.equal(named[0].line, 8);
-    assert.match(named[0].detail, /stands at a column where the list item or footnote holding the table ends/, named[0].detail);
+    const outsideRow = named.filter((p) => /stands at a column where the list item or footnote holding the table ends/.test(p.detail));
+    assert.deepEqual(outsideRow.map((p) => p.line), [8], JSON.stringify(table.problems));
+    const second = named.filter((p) => /heads a second table with the columns of the table at line 6/.test(p.detail));
+    assert.deepEqual(second.map((p) => p.line), tables, JSON.stringify(table.problems));
+    assert.equal(named.length, 1 + tables.length, JSON.stringify(table.problems));
   }
   const rows = makePassingProject();
   corrupt(rows, PATHS.discovery, (text) => text.replace(/^(\| ID .*)\n(\|---.*)$/m, '- Superseded on 2026-10-01:\n  $1\n  $2'));
@@ -1118,13 +1144,22 @@ test("a table in a footnote is read only when the body holds none, as GitHub sho
   const nested = `# Discovery\n\n## Unknowns\n\nThe contract was narrowed on 2026-11-01.[^old]\n\n${note}\n\n${padBy(4, ARCHIVED)}\n\n    [^old]: Narrowed to one unknown.\n`;
   assert.deepEqual(statuses(nested), [], 'the table in the definition holding the kept one was read');
 
+  // The writer writes into the body's table, not the footnote's: here an empty copy of the header,
+  // which holds no row no check reads. With its row, GitHub shows the footnote's copy below the body
+  // as a second table no check reads, and the writers refuse beside it (F01's second-table residual, ADR-0206; rendered
+  // 2026-11-08).
   const dir = makeProject();
   const file = resolve(dir, PATHS.discovery);
-  writeText(file, contract(cases[0][1]));
+  writeText(file, contract(`The contract was narrowed on 2026-11-01.[^old]\n\n${note}\n\n${padBy(4, U_TABLE)}`));
   appendRow(dir, PATHS.discovery, HEADERS.unknowns, ['U-2', 'q', 'w', 'OPEN', '']);
   const text = readText(file);
-  assert(text.includes(padBy(4, ARCHIVED)), `the footnote's table was written into:\n${text}`);
+  assert(text.includes(`${padBy(4, U_TABLE)}\n\n`), `the footnote's table was written into:\n${text}`);
   assert.deepEqual(statuses(text), [['U-1', 'OPEN'], ['U-2', 'OPEN']]);
+  writeText(file, contract(cases[0][1]));
+  const kept = readText(file);
+  assert.throws(() => appendRow(dir, PATHS.discovery, HEADERS.unknowns, ['U-2', 'q', 'w', 'OPEN', '']), (err) => err.code === 'TABLE_HIDDEN'
+    && err.message.includes(': the table at line 9 is a second table with the columns of the table at line 13 that the checks read'));
+  assert.equal(readText(file), kept, 'the file was written');
 
   const pass = makePassingProject();
   corrupt(pass, PATHS.discovery, hideAbove((table) => `The contract was narrowed on 2026-11-01.[^old]\n\n${note}\n\n${padBy(4, table)}`));
@@ -1264,7 +1299,9 @@ test('a comment a footnote leaves open hides only what GitHub shows after it, ne
   const read = parseTable(both, HEADERS.unknowns);
   assert.equal(read.line, 17);
   assert.deepEqual(read.rows.map((r) => [r.ID, r.Status]), [['U-1', 'OPEN']]);
-  assert.equal(tableHidden(both, HEADERS.unknowns), null);
+  // GitHub shows the first footnote's copy below the body's table, a second table no check reads: the
+  // writers refuse beside it (F01's second-table residual, ADR-0206; rendered 2026-11-08). They wrote beside it before.
+  assert.deepEqual([tableHidden(both, HEADERS.unknowns)?.kind, tableHidden(both, HEADERS.unknowns)?.line], ['second', 9]);
   const body = parseTable(page(`See also.[^x]\n\n[^x]: <!-- a --> <!-- b\n\n${liveTable('OPEN')}`), HEADERS.unknowns);
   assert.equal(body.line, 9);
   assert.deepEqual(body.problems, []);
@@ -1954,6 +1991,110 @@ test('a refusal over carriage returns alone says the table cannot be judged, not
   }
 });
 
+// Independent audit 2026-11-04, F01's residual (ADR-0206): the reader stopped at the first table
+// GitHub shows with the header, so a second one GitHub shows after it - below a heading or a blank line,
+// in a footnote, a list item or a block quote, without outer pipes, its columns lower-cased or reordered
+// - was never read, and nothing was named: its OPEN unknown passed the gate, and the writers numbered past
+// the first table's rows, so an id could repeat one the second holds. Each body rendered by GitHub
+// (2026-11-08) shows both tables. Of the shapes at the end it shows the empty header and the table of
+// other columns, which hold no row no check reads or are another table, hides the two copies, and
+// reads a header straight below the rows as more rows of the first table.
+test('a second table GitHub shows with the columns of the one read is named, and the writers refuse beside it', () => {
+  const live = `${U_TABLE}\n${uRow('U-1', 'CLOSED')}`;
+  const later = `${U_TABLE}\n${uRow('U-2', 'OPEN')}`;
+  const bare = (text) => text.split('\n').map((l) => l.replace(/^[|] ?/, '').replace(/ ?[|]$/, '')).join('\n');
+  const head = tableRow(HEADERS.unknowns);
+  // [shape, body, the second table's header line, the line of the table the checks read]
+  const shapes = [
+    ['below a heading', `${live}\n\n## Found later\n\n${later}`, 11, 5],
+    ['below a blank line', `${live}\n\n${later}`, 9, 5],
+    ['in a footnote', `See the note.[^later]\n\n${live}\n\n[^later]: Found later.\n\n${padBy(4, later)}`, 13, 7],
+    ['in a list item', `${live}\n\n- Found later:\n\n${padBy(2, later)}`, 11, 5],
+    ['in a block quote', `${live}\n\n${later.split('\n').map((l) => `> ${l}`).join('\n')}`, 9, 5],
+    ['without outer pipes', `${live}\n\n## Found later\n\n${bare(later)}`, 11, 5],
+    ['lower-cased', `${live}\n\n## Found later\n\n${later.replace(head, head.toLowerCase())}`, 11, 5],
+    ['reordered', `${live}\n\n## Found later\n\n| Unknown | ID | Why it blocks the build | Status | Evidence |\n|---|---|---|---|---|\n| q | U-2 | w | OPEN | |`, 11, 5],
+  ];
+  for (const [shape, body, line, read] of shapes) {
+    const text = page(body);
+    const table = parseTable(text, HEADERS.unknowns);
+    assert.deepEqual([table.line, statuses(text)], [read, [['U-1', 'CLOSED']]], shape);
+    assert.deepEqual(splits(table).map((p) => p.line), [line], `${shape}: ${JSON.stringify(table.problems)}`);
+    assert.ok(splits(table)[0].detail.endsWith(` heads a second table with the columns of the table at line ${read} that the checks read, and `
+      + `GitHub shows both, but no check reads this one - move its rows into the table at line ${read} and remove this header, or put the `
+      + 'table in an HTML comment if it is a copy kept for the record'), splits(table)[0].detail);
+    assert.deepEqual(tableHidden(text, HEADERS.unknowns), { kind: 'second', line, table: read, open: false }, shape);
+    assert.equal(refusal(text), `refusing to write to research/DISCOVERY.md: the table at line ${line} is a second table with the columns of `
+      + `the table at line ${read} that the checks read, and GitHub shows both, but no check reads the second one. A row written now would `
+      + `go to the table at line ${read}, and could repeat an id the second one holds. Move its rows into the table at line ${read} and `
+      + 'remove its header, or put it in an HTML comment if it is a copy kept for the record, then run again.', shape);
+  }
+
+  // In every table the reader reads: a second evidence table holding another page's E-01, a second
+  // sources table, a second map holding a GAP. Every writer refuses, and writes nothing.
+  const dir = makePassingProject();
+  const sHead = `${tableRow(HEADERS.sources)}\n|${HEADERS.sources.map(() => '---').join('|')}|`;
+  const mHead = `${tableRow(HEADERS.subtopics)}\n|${HEADERS.subtopics.map(() => '---').join('|')}|`;
+  corrupt(dir, PATHS.evidence, (text) => `${text}\n## Found later\n\n${EVIDENCE_HEAD}\n${eRow('E-01', 'https://example.invalid/other')}\n`);
+  corrupt(dir, PATHS.sources, (text) => `${text}\n## Found later\n\n${sHead}\n${tableRow(['https://example.invalid/other', 'P', 'Other', '2026-11-08', 'U-1'])}\n`);
+  corrupt(dir, PATHS.map, (text) => `${text}\n## Found later\n\n${mHead}\n| D-99 | Another dimension | It matters | GAP | |\n`);
+  const named = readCorpus(dir).problems.filter((p) => p.kind === 'table-split');
+  assert.deepEqual(named.map((p) => p.artifact).sort(), [PATHS.evidence, PATHS.map, PATHS.sources].sort(), JSON.stringify(named));
+  for (const p of named) assert.ok(p.detail.includes(' heads a second table with the columns of the table at line '), p.detail);
+  const files = [PATHS.evidence, PATHS.sources, PATHS.map].map((rel) => [rel, readText(resolve(dir, rel))]);
+  const second = (rel) => (err) => err.code === 'TABLE_HIDDEN' && err.message.startsWith(`refusing to write to ${rel}: the table at line `)
+    && err.message.includes(' is a second table with the columns of the table at line ');
+  assert.throws(() => assertTablesWritable(dir), second(PATHS.evidence));
+  assert.throws(() => appendRow(dir, PATHS.evidence, HEADERS.evidence, eCells('E-02')), second(PATHS.evidence));
+  assert.throws(() => upsertRow(dir, PATHS.sources, HEADERS.sources, ['https://example.invalid/docs/limits', 'P', 'Limits', '2026-11-08', 'U-1']), second(PATHS.sources));
+  assert.throws(() => appendRow(dir, PATHS.map, HEADERS.subtopics, ['D-10', 'x', 'y', 'GAP', '']), second(PATHS.map));
+  for (const [rel, text] of files) assert.equal(readText(resolve(dir, rel)), text, `${rel} was written`);
+
+  // No wider than the harm: an empty second table holds no row no check reads, a table of other columns
+  // led by ID is another table, a copy GitHub hides is hidden, and a header straight below the rows is
+  // one more row of the first table on GitHub. The row goes to the table the checks read.
+  for (const [shape, body] of [
+    ['an empty second table', `${live}\n\n## Example\n\n${U_TABLE}`],
+    ['a table of other columns', `${live}\n\n## Decisions\n\n| ID | Decision | Status |\n|---|---|---|\n| D-1 | x | OPEN |`],
+    ['a copy in a comment', `${live}\n\n<!-- the first contract\n${later}\n-->`],
+    ['a footnote nothing refers to', `${live}\n\n[^old]: Superseded.\n\n${padBy(4, later)}`],
+    ['a header straight below the rows', `${live}\n${later}`],
+  ]) {
+    const text = page(body);
+    assert.deepEqual(splits(parseTable(text, HEADERS.unknowns)), [], shape);
+    assert.equal(tableHidden(text, HEADERS.unknowns), null, shape);
+    const project = makeProject();
+    writeText(resolve(project, PATHS.discovery), text);
+    appendRow(project, PATHS.discovery, HEADERS.unknowns, ['U-9', 'q', 'w', 'OPEN', '']);
+    const after = statuses(readText(resolve(project, PATHS.discovery)));
+    assert.deepEqual([after[0], after[after.length - 1]], [['U-1', 'CLOSED'], ['U-9', 'OPEN']], shape);
+  }
+});
+
+// F01's second-table residual with ADR-0203, decision 8: a second table a tag left open hides, which GitHub may show - the
+// browser ends the tag at the first `>` GitHub writes after it, here the paragraph's, and GitHub showed
+// the table (rendered 2026-11-08) - cannot be judged, and the writers refuse. The table GitHub writes
+// first after the tag is taken into it, and GitHub makes no table of it: that one is left alone.
+test('a second table GitHub may show past a tag left open cannot be judged, and the writers refuse', () => {
+  const live = `${U_TABLE}\n${uRow('U-1', 'CLOSED')}`;
+  const later = `${U_TABLE}\n${uRow('U-2', 'OPEN')}`;
+  const why = 'an HTML tag that starts at line 9 is left open where its HTML block ends, and the browser ends it at the next `>` or quote '
+    + 'mark GitHub writes, which can come before the table';
+  const text = page(`${live}\n\n<div\n\nPara.\n\n${later}`);
+  const table = parseTable(text, HEADERS.unknowns);
+  assert.deepEqual(statuses(text), [['U-1', 'CLOSED']]);
+  assert.deepEqual(splits(table).map((p) => [p.line, p.detail]), [[13, `\`${tableRow(HEADERS.unknowns).slice(0, 40)}\` heads a second table with `
+    + `the columns of the table at line 5 that the checks read, and cannot be judged: ${why}, so no check can tell whether GitHub shows it - `
+    + 'close the tag inside its block']]);
+  assert.deepEqual([tableHidden(text, HEADERS.unknowns)?.kind, tableHidden(text, HEADERS.unknowns)?.line], ['second', 13]);
+  assert.equal(refusal(text), 'refusing to write to research/DISCOVERY.md: the table at line 13, a second table with the columns of the table '
+    + `at line 5 that the checks read, cannot be judged: ${why}, so no check can tell whether GitHub shows it. A row written now would go to `
+    + 'the table at line 5, and could repeat an id the second one holds. Close the tag inside its block, then run again.');
+  const first = page(`${live}\n\n<div\n\n${later}`);
+  assert.deepEqual(splits(parseTable(first, HEADERS.unknowns)), []);
+  assert.equal(tableHidden(first, HEADERS.unknowns), null);
+});
+
 // G-4: a link destination with a `(` left open was read as no link, where cmark-gfm ends it at a space
 // or a line end whatever its depth: GitHub reads a link there, and its brackets as no footnote reference
 // (re-review of 50b18d1, 2026-11-08, G-4; each body rendered by GitHub).
@@ -2000,8 +2141,10 @@ test('a bracket below a link is text only until the next bracket opens, as cmark
     padBy(4, liveTable('OPEN')), '', '[^b]: Archive.', '', padBy(4, ARCHIVED)].join('\n'));
   const table = parseTable(text, HEADERS.unknowns);
   assert.deepEqual([table.found, table.line, statuses(text)], [true, 9, [['U-1', 'OPEN']]]);
-  assert.deepEqual(splits(table), []);
-  assert.equal(tableHidden(text, HEADERS.unknowns), null);
+  // GitHub shows the old copy in the second footnote after it, a second table no check reads, which the
+  // writers refuse beside (F01's second-table residual, ADR-0206; rendered 2026-11-08).
+  assert.deepEqual(splits(table).map((p) => p.line), [15]);
+  assert.equal(tableHidden(text, HEADERS.unknowns)?.kind, 'second');
 });
 
 // G-3: a footnote label was case-folded by the Unicode tables Node carries, and GitHub's are older

@@ -207,3 +207,14 @@ A row written then may go to a table GitHub hides, or beside one it shows.
 
 - A legitimate document is refused: a hidden table with rows that is meant to stay hidden while a
   new visible one is started.
+
+## Amendment, 2026-11-08 - nor beside a second table GitHub shows with the columns of the one read
+
+ADR-0206 (F01's second-table residual): the consequence "A second, visible table with the same header is still not read"
+no longer stands as written. Where the reader names a second table with the columns of the one it
+reads and a row - shown by GitHub after it, or one it may show past a tag or a comment -
+`appendRow`, `upsertRow` and `assertTablesWritable` refuse with `TABLE_HIDDEN` (`kind` 'second',
+its `line`, the `table` read, and for the second shape the `reason` and `remedy` of ADR-0203's
+decision 8), after decision 8's `uncertain`, `unread` and `doubt` here and before `split`: a row
+written to the first table could repeat an id the second holds. The second table's rows are still not read; the remedy moves them into the
+first table, or hides a copy kept for the record in an HTML comment.

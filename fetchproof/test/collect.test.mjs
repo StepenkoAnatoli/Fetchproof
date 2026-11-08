@@ -1874,3 +1874,30 @@ test('fresh search hits leave selection room while same-run and plan aliases sta
     assert.equal(fixture.run.overBudget, 0, 'a duplicate must not consume another budget slot');
   }
 });
+
+// Independent audit 2026-11-04, F01's residual (ADR-0206): with a second evidence table GitHub
+// shows below the one the reader reads, a collection appended its row to the first and numbered it from
+// the first's rows, so the new id could repeat one the second holds and a citation of it resolve to
+// another page. The collection is refused before it searches or fetches, dry runs too, and under the
+// lock before the fetch; nothing is written.
+test('a collection refuses before it spends when GitHub shows a second evidence table', () => {
+  const dir = makePassingProject();
+  const evidence = resolve(dir, PATHS.evidence);
+  const head = `| ${HEADERS.evidence.join(' | ')} |\n|${HEADERS.evidence.map(() => '---').join('|')}|`;
+  writeText(evidence, `${readText(evidence)}\n## Collected later\n\n${head}\n| E-02 | 2026-11-08 | P | https://example.invalid/other | Another page. | research/raw/other.md |\n`);
+  const files = [PATHS.evidence, PATHS.sources, PATHS.ledger];
+  const before = files.map((rel) => readText(resolve(dir, rel)));
+  let spent = 0;
+  const adapter = {
+    ...stubAdapter(),
+    search: (query) => { spent += 1; return stubAdapter({ results: [{ url: 'https://a.invalid/1' }] }).search(query); },
+    runScrape: (url) => { spent += 1; return stubAdapter().runScrape(url); },
+  };
+  const second = (err) => err.code === 'TABLE_HIDDEN' && err.message.startsWith('refusing to write to research/EVIDENCE.md: the table at line 9 '
+    + 'is a second table with the columns of the table at line 3 that the checks read, and GitHub shows both');
+  assert.throws(() => collectOne(dir, 'https://a.invalid/new', { corpus: readCorpus(dir), runScrape: adapter.runScrape }), second);
+  assert.throws(() => runResearch(dir, { adapter, force: true }), second);
+  assert.throws(() => runResearch(dir, { adapter, dryRun: true }), second);
+  assert.equal(spent, 0, 'the collection spent before it learned its row would be numbered past a table no check reads');
+  assert.deepEqual(files.map((rel) => readText(resolve(dir, rel))), before, 'the collection wrote');
+});

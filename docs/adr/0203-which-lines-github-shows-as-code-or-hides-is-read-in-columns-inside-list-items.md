@@ -466,3 +466,20 @@ found two defects in that reading.
 - GitHub changes how it renders a comment left open.
 - GitHub's fold tables move to a newer Unicode (G-3), or browsers change what a `<select>` keeps
   of the tags written inside it (G-5).
+
+## Amendment, 2026-11-08 - a second table is named, and no line of an HTML block heads a section
+
+ADR-0206 lifts the freeze for one refusal (F01's second-table residual) and settles two shapes recorded here.
+
+- **Decision 6.** Of the two shapes named as not modelled, the second - a table with the header
+  after the one read, also shown - is now named where it has exactly the read table's columns and
+  a row GitHub reads: a `table-split` problem at its header's line that names the table read, and,
+  where a tag or a comment hides it that GitHub may close earlier, one that cannot be judged, as
+  decision 8 has it, unless a table before it is in doubt already. The writers refuse beside it
+  (ADR-0204, `second`). Decision 1's `tables` carries each table's `rows` for it. The rows of an
+  HTML block of type 1 remain the one shape not modelled.
+- **Decision 4.** No line of an HTML block heads a section either (the stray-scan residual, a bug fix). The
+  stray-row scan reads the lines of a block of type 6 or 7 for rows, as the browser shows their
+  text, but took a `# ` line among them for a heading of the table's section, so an OPEN row below
+  a `<div>` holding `# not a heading` was dropped with no problem named. GitHub writes the block
+  out as it stands, and the browser shows that line as text (rendered 2026-11-08).
