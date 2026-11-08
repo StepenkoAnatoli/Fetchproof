@@ -201,3 +201,39 @@ test('the fetch child guards its lookups, and names the refusal', () => {
   const child = src.slice(src.indexOf('async function child()'));
   assert.match(child, /dns\.lookup = guardedLookup\(/, 'the child does not guard the lookups its fetch makes');
 });
+
+// Independent audit 2026-11-04, FP-070 (D-6): `isInternal` decoded IPv4 written as IPv6 only in
+// its mapped form, `::ffff:`, so an internal IPv4 address in another form that carries one - the
+// NAT64 prefixes 64:ff9b::/96 and 64:ff9b:1::/48, 6to4's 2002::/16, IPv4-compatible ::/96 - was
+// the public web, and a redirect to [64:ff9b::7f00:1] was attempted. Each form is judged as the
+// IPv4 it carries, however it is spelled (ADR-0211), so a public address inside one stays public:
+// on an IPv6-only network DNS64 answers every IPv4-only site with 64:ff9b::<its IPv4>.
+test('IPv4 inside a NAT64, 6to4 or IPv4-compatible address is judged as that IPv4, however it is spelled', async () => {
+  const { isInternal, internalTarget, guardedLookup } = httpKeyless;
+  const internal = [
+    '64:ff9b::7f00:1', '64:ff9b::127.0.0.1', '64:ff9b::a9fe:a9fe', '64:FF9B::A00:1', '0064:ff9b:0000:0000:0000:0000:7f00:0001',
+    '64:ff9b:1::a00:1', '64:ff9b:1:fffe::c0a8:101',
+    '2002:7f00:1::1', '2002:a9fe:a9fe::1', '2002:c0a8:101:1::1', '2002:a00:1:0:0:0:0:1',
+    '::7f00:1', '::127.0.0.1', '::a00:5', '0:0:0:0:0:0:a9fe:a9fe', '64:ff9b::7f00:1%eth0',
+    // Unchanged: the mapped form, and the unspecified and loopback addresses ::/127 holds.
+    '::ffff:7f00:1', '::ffff:127.0.0.1', '::1', '::',
+  ];
+  const external = ['64:ff9b::808:808', '64:ff9b::93.184.216.34', '64:ff9b:1::808:808', '2002:808:808::1', '::808:808', '::ffff:808:808',
+    // The low 32 bits of any other prefix are not an IPv4 address.
+    '2606:4700::7f00:1', '2001:db8::a00:1', '64:ff9b:2::7f00:1'];
+  for (const address of internal) assert.equal(isInternal(address), true, `${address} was taken for the public web`);
+  for (const address of external) assert.equal(isInternal(address), false, `${address} was taken for internal`);
+  // As a redirect names it: the URL parser writes the IPv4 in hex.
+  for (const literal of ['[64:ff9b::127.0.0.1]', '[2002:7f00:1::1]', '[::127.0.0.1]']) {
+    const host = new URL(`http://${literal}/`).hostname;
+    assert.match(await internalTarget(host) ?? '', /is an internal address$/, `${host} was followed as the public web`);
+  }
+  assert.equal(await internalTarget(new URL('http://[64:ff9b::8.8.8.8]/').hostname), null);
+  // At connection time, a name's answer is judged the same way (ADR-0114).
+  const answers = { 'nat64.example': '64:ff9b::a9fe:a9fe', 'sixtofour.example': '2002:7f00:1::1', 'dns64.example': '64:ff9b::5db8:d822' };
+  const guard = guardedLookup(fakeLookup(answers), { allowInternal: () => false, exempt: [] });
+  for (const host of ['nat64.example', 'sixtofour.example']) {
+    assert.equal((await ask(guard, host)).err?.code, 'EINTERNAL', `${host} (${answers[host]}) was connected to`);
+  }
+  assert.equal((await ask(guard, 'dns64.example')).err, null, 'a DNS64 answer for a public address was refused');
+});

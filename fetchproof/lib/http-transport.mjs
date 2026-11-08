@@ -928,7 +928,8 @@ export default { name, scrape, search, map, command, status, runScrape };
 /**
  * Where a page on the web may not send the collector (ADR-0110): loopback, the private ranges,
  * link-local (the cloud metadata endpoint, 169.254.169.254), carrier-grade NAT, unspecified,
- * multicast and reserved space, their IPv6 counterparts, and IPv4 written as IPv6.
+ * multicast and reserved space, their IPv6 counterparts, and IPv4 written as IPv6 - which
+ * `isInternal` judges as the IPv4 it carries (`embeddedIPv4`, ADR-0211).
  */
 const INTERNAL = (() => {
   const list = new net.BlockList();
@@ -942,17 +943,56 @@ const INTERNAL = (() => {
   return list;
 })();
 
-export const isInternal = (address) => {
-  // IPv4 written as IPv6 (`::ffff:127.0.0.1`, which the URL parser spells `::ffff:7f00:1`) is
-  // judged as the IPv4 it is. A ::ffff:0:0/96 rule would not do: BlockList applies it to every
-  // IPv4 address, which made 8.8.8.8 internal.
-  const mapped = /^::ffff:(?:(\d+\.\d+\.\d+\.\d+)|([0-9a-f]{1,4}):([0-9a-f]{1,4}))$/i.exec(address);
-  if (mapped) {
-    const v4 = mapped[1] ?? [parseInt(mapped[2], 16) >> 8, parseInt(mapped[2], 16) & 255, parseInt(mapped[3], 16) >> 8, parseInt(mapped[3], 16) & 255].join('.');
-    return INTERNAL.check(v4, 'ipv4');
+/**
+ * The eight 16-bit words of an IPv6 address `net.isIP` accepts, however it is spelled: `::`
+ * compressed or not, any case, a dotted IPv4 tail (`::ffff:127.0.0.1`, as `dns.lookup` may
+ * answer), a zone id (`%eth0`, which names an interface, not an address).
+ */
+function ipv6Words(address) {
+  let text = String(address).replace(/%.*$/, '').toLowerCase();
+  const dotted = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(text);
+  if (dotted) {
+    const [a, b, c, d] = dotted.slice(1).map(Number);
+    text = `${text.slice(0, dotted.index)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
   }
+  const words = (part) => (part ? part.split(':').map((word) => parseInt(word, 16)) : []);
+  const [head, tail] = text.split('::');
+  if (tail === undefined) return words(head);
+  const left = words(head);
+  const right = words(tail);
+  return [...left, ...new Array(8 - left.length - right.length).fill(0), ...right];
+}
+
+/**
+ * The IPv4 address an IPv6 address carries, in the forms that carry one, or null (ADR-0211):
+ * IPv4-mapped `::ffff:0:0/96` and IPv4-compatible `::/96` (RFC 4291, 2.5.5), the NAT64
+ * well-known prefix `64:ff9b::/96` (RFC 6052), all in the last 32 bits; the local-use NAT64
+ * prefix `64:ff9b:1::/48` (RFC 8215), read in its /96 form, the last 32 bits too; and 6to4's
+ * `2002::/16` (RFC 3056), bits 16-47. The low 32 bits of any other prefix are not an IPv4
+ * address, and are not read as one.
+ */
+function embeddedIPv4(words) {
+  const zero = (from, to) => words.slice(from, to).every((word) => word === 0);
+  const v4 = (high, low) => `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
+  if (zero(0, 5) && (words[5] === 0 || words[5] === 0xffff)) return v4(words[6], words[7]);
+  if (words[0] === 0x64 && words[1] === 0xff9b && (zero(2, 6) || words[2] === 1)) return v4(words[6], words[7]);
+  if (words[0] === 0x2002) return v4(words[1], words[2]);
+  return null;
+}
+
+export const isInternal = (address) => {
   const family = net.isIP(address);
-  return family !== 0 && INTERNAL.check(address, family === 6 ? 'ipv6' : 'ipv4');
+  if (family === 0) return false;
+  if (family === 4) return INTERNAL.check(address, 'ipv4');
+  // IPv4 written as IPv6 is judged as the IPv4 it carries, so a public address inside one stays
+  // public: on an IPv6-only network DNS64 answers every IPv4-only site with 64:ff9b::<its IPv4>.
+  // A rule for the prefix would not do: BlockList applied a ::ffff:0:0/96 rule to every IPv4
+  // address, which made 8.8.8.8 internal, and a 64:ff9b::/96 rule would refuse every DNS64
+  // answer. Only `::ffff:` was decoded until 2026-11-08, so 64:ff9b::7f00:1 (NAT64),
+  // 2002:7f00:1::1 (6to4) and ::7f00:1 (IPv4-compatible) were the public web, and a redirect to
+  // [64:ff9b::7f00:1] was attempted (independent audit 2026-11-04, FP-070 (D-6)).
+  const v4 = embeddedIPv4(ipv6Words(address));
+  return (v4 !== null && INTERNAL.check(v4, 'ipv4')) || INTERNAL.check(address, 'ipv6');
 };
 
 /**
@@ -1024,6 +1064,14 @@ async function child() {
     return;
   }
   try {
+    // The URL asked for is held to the rule its redirects are: http and https, nothing else
+    // (ADR-0211). Only a redirect's scheme was judged, so a `data:` job came back `ok: true`,
+    // HTTP 200, with the body the job itself carried - a capture nobody fetched, stamped
+    // http-keyless - and `file:` was refused only because undici does not implement it
+    // (independent audit 2026-11-04, FP-045 (D-5)). Every shipped caller filters ^https?://
+    // first; this is the one process that fetches, and it reads its job off a pipe.
+    const first = new URL(job.url);
+    if (!/^https?:$/.test(first.protocol)) throw new Error(`a ${first.protocol} URL is not fetched - the keyless transport fetches only http and https pages`);
     // Redirects are followed here, one hop at a time, so each hop's destination can be judged
     // (ADR-0110): a page on the web redirecting to 127.0.0.1 or 169.254.169.254 was captured,
     // with whatever that internal page held (found 2026-09-30, break-test). An internal URL

@@ -5,6 +5,21 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: an internal address written inside NAT64, 6to4 or IPv4-compatible IPv6 is internal; the keyless child
+  fetches only http and https; the Firecrawl CLI is given no URL or query that begins with `-`** (independent audit
+  2026-11-04, FP-070 (D-6), FP-045 (D-5) and FP-046 (D-7); ADR-0211, two new refusals under the owner's lift of the
+  freeze). The internal-address guard decoded IPv4 written as IPv6 only as `::ffff:`, so `64:ff9b::7f00:1` (NAT64),
+  `2002:7f00:1::1` (6to4) and `::7f00:1` (IPv4-compatible) were the public web to the keyless redirect check, the
+  guarded lookup, the browser guard and a builder request's URL check, and a redirect to `[64:ff9b::7f00:1]` was
+  attempted. Now the IPv4 each of those forms carries - and the local-use prefix `64:ff9b:1::/48`'s, read in its /96
+  form - is judged as IPv4, however the address is spelled, and a public one stays public, so a DNS64 answer for a
+  public site still connects. The keyless child judged only a redirect's scheme: a `data:` job came back `ok: true`,
+  HTTP 200, with the body the job carried, which `scrape` kept as a capture graded `full`. Any first URL but http or
+  https is now refused - `a data: URL is not fetched` - as a redirect to one is. The Firecrawl adapter gave the URL
+  or query to the CLI as its positional with no `--` before it, so `scrape('--help')`, a query `-o out.json` or a
+  `- ` list item pasted into a dispatch reached the CLI's option parser. `scrape`, `map` and `search` refuse such a
+  value before the spawn, with the remedy (begin the query with a word); a `-` after the first character is still
+  sent.
 - **Fixed: two pages too short to compare are no longer called independent witnesses** (independent
   audit 2026-11-04, FP-010; ADR-0210). The similarity sketch is null for a capture with too little text
   to fingerprint, and the kit says null means "cannot tell" - but each such row was counted as a document

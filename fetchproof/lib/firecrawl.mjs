@@ -355,12 +355,33 @@ export function parseStatus(stdout) {
 
 // ---------------------------------------------------------------- the adapter
 
+/**
+ * Why a URL or query cannot be the CLI's positional, or '' when it can (ADR-0211).
+ *
+ * The value is the argv's one positional, with no `--` before it, so a value that begins with
+ * "-" reaches the CLI's option parser as an option: `scrape('--help')`, a query `-o out.json`
+ * or `--api-url=...`, a "- " list item pasted as a query (independent audit 2026-11-04, FP-046
+ * (D-7)). `CMD_UNSAFE_CHARS` cannot cover it - a "-" is harmless to cmd.exe - and the
+ * shell-free route validates no argument at all. Refused before the spawn, never rewritten
+ * (ADR-0020); a "-" after the first character is the value's.
+ */
+function optionShaped(value, what) {
+  if (!String(value).startsWith('-')) return '';
+  return what === 'query'
+    ? 'refusing to give the Firecrawl CLI a search query that begins with "-": it would read the query as an option. '
+      + 'Begin the query with a word (drop a "- " list marker); a "-" after the first word is part of the query.'
+    : 'refusing to give the Firecrawl CLI a URL that begins with "-": it would read the URL as an option. '
+      + 'A page\'s URL begins with http:// or https://.';
+}
+
 export function scrape(url, { execFn = exec, ...opts } = {}) {
   // `--max-age 0`: a scrape is a live fetch. Without it the vendor serves a cached copy up to
   // two days old, and a capture stamped with today's date could be yesterday's page (ADR-0139).
   // `--format markdown,rawHtml`: the page's HTML comes back beside the Markdown, at no extra
   // credit, and is kept beside the capture as its source (ADR-0140).
   const argv = ['scrape', String(url), '--only-main-content', '--max-age', '0', '--format', 'markdown,rawHtml', '--json'];
+  const refused = optionShaped(url, 'URL');
+  if (refused) return { ok: false, url, error: refused, cmd: command(argv), transport: name };
   const result = execFn(argv, opts);
   if (!result.ok) {
     return { ok: false, url, error: result.stderr || `firecrawl exited ${result.status}`, cmd: command(argv), transport: name };
@@ -395,6 +416,8 @@ export function scrape(url, { execFn = exec, ...opts } = {}) {
 
 export function search(query, { limit = 8, execFn = exec, ...opts } = {}) {
   const argv = ['search', String(query), '--limit', String(limit), '--json'];
+  const refused = optionShaped(query, 'query');
+  if (refused) return { ok: false, query, error: refused, cmd: command(argv), results: [] };
   const result = execFn(argv, opts);
   if (!result.ok) return { ok: false, query, error: result.stderr || `firecrawl exited ${result.status}`, cmd: command(argv), results: [] };
   const results = normalizeSearch(result.stdout);
@@ -411,6 +434,8 @@ export function search(query, { limit = 8, execFn = exec, ...opts } = {}) {
 
 export function map(url, { limit = 50, execFn = exec, ...opts } = {}) {
   const argv = ['map', String(url), '--limit', String(limit), '--json'];
+  const refused = optionShaped(url, 'URL');
+  if (refused) return { ok: false, url, error: refused, cmd: command(argv), links: [] };
   const result = execFn(argv, opts);
   if (!result.ok) return { ok: false, url, error: result.stderr || `firecrawl exited ${result.status}`, cmd: command(argv), links: [] };
   return { ok: true, url, cmd: command(argv), links: normalizeMap(result.stdout) };

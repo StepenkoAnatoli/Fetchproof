@@ -23,7 +23,7 @@
 
 import { test, describe, assert, assertEqual } from './harness.mjs';
 import {
-  CMD_UNSAFE_CHARS, cmdSafeArg, unsafeCmdArgs, resolveInvocation, exec, PROGRAM,
+  CMD_UNSAFE_CHARS, cmdSafeArg, unsafeCmdArgs, resolveInvocation, exec, PROGRAM, scrape, search, map,
 } from '../lib/firecrawl.mjs';
 
 describe('hostile-argv');
@@ -167,4 +167,44 @@ test('exec never reaches a shell, and passes arguments through untouched', () =>
     assertEqual(result.ok, false);
     assertEqual(result.invocation.reason, 'not-installed');
   }
+});
+
+// ---------------------------------------------------------------- the positional
+
+// Independent audit 2026-11-04, FP-046 (D-7): the URL or query is the one positional of the
+// Firecrawl argv, with no `--` before it, and the denylist above does not cover a leading "-" -
+// it cannot, a "-" being harmless to cmd.exe - so `scrape('--help')`, a query such as
+// `-o out.json` or `--api-url=...`, and a "- " list item pasted as a query reached the CLI as
+// options. Each is refused before anything is spawned, with the remedy (ADR-0211); a "-"
+// anywhere else is the value's, and is still sent.
+test('a URL or query that begins with "-" is refused before the Firecrawl CLI is spawned', () => {
+  const spawned = [];
+  const payloads = {
+    scrape: '{"success":true,"data":{"markdown":"a page"}}',
+    map: '{"success":true,"links":["https://example.com/a"]}',
+    search: '{"success":true,"data":{"web":[{"url":"https://example.com/r"}]}}',
+  };
+  const execFn = (argv) => { spawned.push(argv); return { ok: true, status: 0, stdout: payloads[argv[0]], stderr: '' }; };
+  for (const url of ['--help', '-o', '--api-url=http://127.0.0.1:9/', '-']) {
+    for (const [what, result] of [['scrape', scrape(url, { execFn })], ['map', map(url, { execFn })]]) {
+      assertEqual(result.ok, false, `${what}(${JSON.stringify(url)}) was not refused`);
+      assert(/^refusing to give the Firecrawl CLI a URL that begins with "-"/.test(result.error), result.error);
+      assert(result.error.includes('http:// or https://'), `${what}: the refusal names no remedy`);
+    }
+  }
+  for (const query of ['-o out.json', '--output=fetchproof-x.json', '--limit 0 --api-key x', '- firecrawl rate limits']) {
+    const result = search(query, { execFn });
+    assertEqual(result.ok, false, `search(${JSON.stringify(query)}) was not refused`);
+    assertEqual(result.query, query);
+    assertEqual(JSON.stringify(result.results), '[]');
+    assert(/^refusing to give the Firecrawl CLI a search query that begins with "-"/.test(result.error), result.error);
+    assert(result.error.includes('Begin the query with a word'), 'the refusal names no remedy');
+  }
+  assertEqual(JSON.stringify(spawned), '[]', 'an option-shaped value reached the CLI');
+  // Only the first character is the parser's question: a "-" anywhere else is part of the value.
+  search('firecrawl limits -site:example.com', { execFn });
+  scrape('https://example.com/-/x', { execFn });
+  assertEqual(JSON.stringify(spawned.map((argv) => argv.slice(0, 2))),
+    JSON.stringify([['search', 'firecrawl limits -site:example.com'], ['scrape', 'https://example.com/-/x']]),
+    'a value with a "-" after its first character was refused');
 });

@@ -888,6 +888,29 @@ test('the keyless adapter runs as its own child: node <file> answers a job on st
   assert.deepEqual(JSON.parse(result.stdout), { ok: false, error: 'unknown job kind "unknown-job"' });
 });
 
+// Independent audit 2026-11-04, FP-045 (D-5): the keyless child judged only a redirect's scheme,
+// so the URL a job asked for could be any scheme fetch knows. A `data:` job came back `ok: true`,
+// HTTP 200, with the body the job itself carried - through `scrape`, a capture graded full that
+// nobody fetched, stamped http-keyless - and `file:` was refused only because undici does not
+// implement it. The first URL is held to the redirects' rule, in the kit's words (ADR-0211).
+test('the keyless child fetches only an http or https URL, the one asked for as well as a redirect', () => {
+  const file = fileURLToPath(new URL('../lib/http-transport.mjs', import.meta.url));
+  const env = { PATH: process.env.PATH ?? '', SystemRoot: process.env.SystemRoot ?? '' };
+  for (const url of ['data:text/plain;base64,U0VDUkVUCg==', 'DATA:text/html,<h1>hello</h1>', 'file:///etc/passwd', 'ftp://127.0.0.1/x', 'blob:http://127.0.0.1/x']) {
+    const result = spawnSync(process.execPath, [file], { input: JSON.stringify({ kind: 'fetch', url }), encoding: 'utf8', timeout: 20_000, env });
+    const answer = JSON.parse(result.stdout);
+    const scheme = new URL(url).protocol;
+    assert.equal(answer.ok, false, `${url} was fetched: ${result.stdout}`);
+    assert.equal(answer.error, `a ${scheme} URL is not fetched - the keyless transport fetches only http and https pages`, `${url}: ${answer.error}`);
+    assert.equal(answer.body, undefined, `${url}: a body came back`);
+    assert.equal(answer.url, url, 'the refusal is recorded against the URL asked for');
+  }
+  const capture = httpKeyless.scrape('data:text/plain,a page nobody fetched', { env, timeout: 20_000 });
+  assert.equal(capture.ok, false, 'a data: URL became a capture');
+  assert.match(capture.error, /^a data: URL is not fetched/);
+  assert.equal(capture.markdown, undefined);
+});
+
 // --- an anonymous CLI is a different guarantee, and is recorded as one -------------
 
 test('D2: an UNAUTHENTICATED CLI is labelled anonymous, not metered', () => {
