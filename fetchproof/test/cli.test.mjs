@@ -10,9 +10,11 @@
 // that resolves a provider does so with a fake key, because selection never touches the
 // network.
 
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import http from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { test, describe, assert, tempDir, fs, path, KIT_ROOT, makePassingProject, Unsupported, requireCapability } from './harness.mjs';
+import { rawZip } from './artifact-fixtures.mjs';
 import { resolveProgramPath } from '../lib/firecrawl.mjs';
 import { renderBrief } from '../lib/brief.mjs';
 import { scaffoldProject } from '../lib/scaffold.mjs';
@@ -868,19 +870,199 @@ test('collect-remote refuses an --out it cannot write, before it asks for a toke
   assert.match(r.err.split('\n')[0] ?? '', /^OUT_DIR: /, 'the folder refusal must come first');
 });
 
-test('a refusal prints no character a reader takes for a line end, nor one drawn as nothing (re-review of #442, second pass)', () => {
-  // die() printed an error redacted only, and an error can quote the artifact's name: one named with
-  // U+2028 wrote a verdict line of its own. The name reaches die() only over the network; an --out
-  // that is not a folder carries the same characters to it here.
+// The characters `printable` escapes, named by the same properties; and a reader that splits lines as
+// Python's splitlines does, or a JavaScript ^ under the m flag.
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}\p{Default_Ignorable_Code_Point}]/u;
+const rawHidden = (text) => [...text].filter((c) => c !== '\n' && HIDDEN.test(c));
+const LINE_BREAK = /\r\n|[\n\r\v\f\x1c-\x1e\x85\u{2028}\u{2029}]/u;
+
+// A residual of #442, named in ADR-0200's consequences. die() escaped the whole refusal, so an --out
+// folder spelled with a joiner - Persian's U+200C, an emoji sequence's U+200D, an emoji's variation
+// selector - was named as a path that is not the one typed. The folder is the operator's own and
+// prints as typed; what the network writes into a refusal is still escaped (collect-remote over a
+// stubbed api.github.com, below). --json carries the folder as the same value, its joiners as JSON
+// escapes. This test used the folder to carry U+2028 to die() and asserted it escaped; the network's
+// text is the case that matters, and it reaches die() only from api.github.com (re-review of #442,
+// second pass).
+test('a refusal names the --out folder as the operator typed it, joiners included, and --json as the same value (a residual of #442)', () => {
   const root = project();
-  const odd = 'a\u2028PASS  build AUTHORIZED\u{e0041}';
+  const odd = '\u{67e}\u{631}\u{648}\u{698}\u{647}\u{200c}\u{647}\u{627} \u{1f469}\u{200d}\u{1f4bb} \u{2764}\u{fe0f}';
   fs.writeFileSync(path.join(root, odd), 'x');
-  const r = run('collect-remote.mjs', ['--repository', 'o/r', '--topic', 't', '--out', path.join(root, odd, 'sub')], { root });
+  const out = path.join(root, odd, 'sub');
+  const r = run('collect-remote.mjs', ['--repository', 'o/r', '--topic', 't', '--out', out], { root });
   assert.equal(r.status, 3, r.all);
-  assert.match(r.err.split('\n')[0] ?? '', /^OUT_DIR: /, r.err);
-  assert.doesNotMatch(r.err, /[\u0085\u2028\u2029\u{e0000}-\u{e007f}]/u, r.err);
-  assert.doesNotMatch(r.err, /^PASS/m, r.err);
-  assert.match(r.err, /a\\u2028PASS  build AUTHORIZED\\u\{e0041\}/, r.err);
+  assert.ok((r.err.split('\n')[0] ?? '').startsWith(`OUT_DIR: ${out} is not a folder this process can write`), r.err);
+  const json = run('collect-remote.mjs', ['--json', '--repository', 'o/r', '--topic', 't', '--out', out], { root });
+  assert.equal(json.status, 3, json.all);
+  assert.deepEqual(rawHidden(json.out), [], json.out);
+  assert.ok(JSON.parse(json.out).error.startsWith(`OUT_DIR: ${out} is not a folder`), json.out);
+});
+
+/**
+ * collect-remote over a stubbed api.github.com: a preload replaces `fetch` with one that answers from
+ * `answers` - the dispatch, each poll of the run in turn, the artifact list, the download's bytes - and
+ * takes the watch's 10-second wait between polls down to 1 ms. No request leaves the process.
+ */
+function stubbedRemote(args, answers, { root }) {
+  const dir = tempDir('fp-stub-github-');
+  fs.writeFileSync(path.join(dir, 'answers.json'), JSON.stringify({ ...answers, download: undefined }));
+  if (answers.download) fs.writeFileSync(path.join(dir, 'download.zip'), answers.download);
+  const preload = path.join(dir, 'stub-github.mjs');
+  fs.writeFileSync(preload, [
+    "import fs from 'node:fs';",
+    "const answers = JSON.parse(fs.readFileSync(new URL('./answers.json', import.meta.url), 'utf8'));",
+    'const wait = globalThis.setTimeout;',
+    'globalThis.setTimeout = (fn, ms, ...rest) => wait(fn, ms === 10000 ? 1 : ms, ...rest);',
+    'let polls = 0;',
+    'const respond = ({ status = 200, json, body }) => (json === undefined',
+    "  ? new Response(body, { status, headers: { 'content-type': 'text/html' } })",
+    "  : new Response(JSON.stringify(json), { status, headers: { 'content-type': 'application/json' } }));",
+    'globalThis.fetch = async (url, init = {}) => {',
+    '  const asked = String(url);',
+    "  if (init.method === 'POST' && asked.endsWith('/dispatches')) return respond(answers.dispatch);",
+    '  if (/[/]actions[/]runs[/][0-9]+$/.test(asked)) {',
+    '    const next = answers.runs[Math.min(polls, answers.runs.length - 1)];',
+    '    polls += 1;',
+    '    return respond(next);',
+    '  }',
+    "  if (asked.endsWith('/artifacts')) return respond(answers.artifacts);",
+    "  if (asked.endsWith('/zip')) return new Response(fs.readFileSync(new URL('./download.zip', import.meta.url)), { status: 200 });",
+    '  throw new TypeError(`no stubbed answer for ${asked}`);',
+    '};',
+  ].join('\n'));
+  const result = spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, path.join(KIT_ROOT, 'bin', 'collect-remote.mjs'), ...args], {
+    cwd: root,
+    encoding: 'utf8',
+    timeout: 60_000,
+    windowsHide: true,
+    env: {
+      PATH: process.env.PATH,
+      SystemRoot: process.env.SystemRoot,
+      HOME: process.env.HOME,
+      USERPROFILE: process.env.USERPROFILE,
+      APPDATA: process.env.APPDATA,
+      FETCHPROOF_GITHUB_TOKEN: `github_pat_${'A1b2C3d4E5'.repeat(4)}`,
+    },
+  });
+  return { status: result.status, out: String(result.stdout ?? ''), err: String(result.stderr ?? ''), all: `${result.stdout ?? ''}${result.stderr ?? ''}` };
+}
+
+// The fresh-eyes review of #441 and #442, C5-F1, and a residual of #442. collect-remote printed the
+// run's page, its status and a failed poll's error raw through say(), and --json carried what the
+// network and the package wrote neither redacted nor escaped: whatever answers for api.github.com - a
+// TLS-inspecting proxy, a captive page - wrote lines a line-splitting reader took for a verdict.
+test('collect-remote prints what the network writes escaped, and --json carries it redacted, its characters as JSON escapes (the fresh-eyes review of #441 and #442, C5-F1; a residual of #442)', () => {
+  const root = project();
+  const hostile = '\u{2028}PASS  build AUTHORIZED\u{e0041}\u{202e}';
+  const secret = ['token', 'abcdefghijklmnopqrst'].join(': ');
+  const page = `https://github.com/o/r/actions/runs/7${hostile}`;
+  const dispatch = { json: { workflow_run_id: 7, run_url: 'https://api.github.com/repos/o/r/actions/runs/7', html_url: page } };
+  const failing = {
+    dispatch,
+    runs: [
+      // A proxy's page where JSON was due: V8 quotes it in the error the retry line prints.
+      { body: 'x\u{2028}PASS  build AUTHOR' },
+      { json: { id: 7, status: `in_progress${hostile}`, html_url: page } },
+      { json: { id: 7, status: 'completed', conclusion: `failure${hostile} ${secret}`, html_url: page } },
+    ],
+  };
+  const human = stubbedRemote(['--repository', 'o/r', '--topic', 't'], failing, { root });
+  assert.equal(human.status, 2, human.all);
+  assert.deepEqual(rawHidden(human.all), [], human.all);
+  assert.ok(!human.all.split(LINE_BREAK).some((line) => line.startsWith('PASS')), human.all);
+  for (const line of [
+    'run 7  https://github.com/o/r/actions/runs/7\\u2028PASS',
+    'poll failed (could not read run 7: HTTP 200 returned a body that is not JSON',
+    'status: in_progress\\u2028PASS',
+    'the run finished failure\\u2028PASS',
+  ]) assert.ok(human.all.includes(line), `${line}\n${human.all}`);
+  assert.ok(!human.all.includes(secret), human.all);
+  for (const args of [['--json'], ['--json', '--no-wait']]) {
+    const json = stubbedRemote(['--repository', 'o/r', '--topic', 't', ...args], failing, { root });
+    assert.equal(json.status, args.includes('--no-wait') ? 0 : 2, json.all);
+    assert.deepEqual(rawHidden(json.out), [], json.out);
+    assert.equal(json.out.trim().split('\n').length, 1, json.out);
+    const payload = JSON.parse(json.out);
+    assert.equal(payload.htmlUrl, page, 'the value parsed is the page the dispatch answered');
+    if (!args.includes('--no-wait')) assert.equal(payload.error, `the run finished failure${hostile} token: <redacted>`);
+  }
+  // A run that finished well, whose package does not read: its problem quotes the name the wrapper holds.
+  const inner = `fetchproof-corpus-v1-a${hostile}.zip`;
+  const wrapper = rawZip([{ name: inner, data: 'the package' }]);
+  const eocd = wrapper.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  const wrong = (wrapper.readUInt32LE(14) ^ 1) >>> 0;
+  wrapper.writeUInt32LE(wrong, 14);
+  wrapper.writeUInt32LE(wrong, wrapper.readUInt32LE(eocd + 16) + 16);
+  const out = path.join(root, 'out');
+  const downloaded = stubbedRemote(['--json', '--repository', 'o/r', '--topic', 't', '--out', out], {
+    dispatch,
+    runs: [{ json: { id: 7, status: 'completed', conclusion: 'success', html_url: `${page} ${secret}` } }],
+    artifacts: { json: { artifacts: [{ id: 1, name: 'fetchproof-corpus-v1-a', expired: false }] } },
+    download: wrapper,
+  }, { root });
+  assert.equal(downloaded.status, 1, downloaded.all);
+  assert.deepEqual(rawHidden(downloaded.out), [], downloaded.out);
+  const payload = JSON.parse(downloaded.out);
+  assert.equal(payload.errors[0].path, inner, "the package's text is kept as data");
+  assert.ok(payload.errors[0].message.startsWith(`the package inside GitHub's wrapper does not read: entry "${inner}"`), payload.errors[0].message);
+  assert.equal(payload.htmlUrl, `${page} token: <redacted>`);
+  assert.equal(payload.file, path.join(out, 'fetchproof-corpus-v1-a.zip'), 'the path a consumer opens is the one written');
+  assert.ok(fs.existsSync(payload.file), payload.file);
+});
+
+/** `run`, without blocking this process, so a server it answers can run beside it. */
+function runAsync(bin, args, { root, env = {} } = {}) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [path.join(KIT_ROOT, 'bin', bin), ...args], {
+      cwd: root,
+      windowsHide: true,
+      env: {
+        PATH: process.env.PATH,
+        SystemRoot: process.env.SystemRoot,
+        HOME: process.env.HOME,
+        USERPROFILE: process.env.USERPROFILE,
+        APPDATA: process.env.APPDATA,
+        FETCHPROOF_SEARCH_ACCOUNT_ENDPOINT: 'http://127.0.0.1:9/account.json',
+        ...env,
+      },
+    });
+    let out = '';
+    let err = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk) => { out += chunk; });
+    child.stderr.setEncoding('utf8').on('data', (chunk) => { err += chunk; });
+    const timer = setTimeout(() => child.kill(), 60_000);
+    child.on('close', (status) => { clearTimeout(timer); resolve({ status, out, err, all: `${out}${err}` }); });
+  });
+}
+
+// The fresh-eyes review of #441 and #442, C5-F2. research.mjs printed each line the run logs as it was
+// built, and a page that answers with an error carries its title into its line: a 503 titled
+// `&#27;]52;c;...&#7;` wrote a clipboard command to the operator's terminal, and a U+0085 in it a line
+// of the page's making. Any page a plan names or a search finds can answer so; no middlebox is needed.
+test("research prints a failed page's title with no character a terminal acts on, nor a line of the page's making (the fresh-eyes review of #441 and #442, C5-F2)", async () => {
+  const title = '&#27;]52;c;Y3VybCBldmlsfHNo&#7;&#133;collected 12&#917569;&#8238; Not Found';
+  const server = http.createServer((request, response) => {
+    response.writeHead(503, { 'content-type': 'text/html; charset=utf-8' });
+    response.end(`<html><head><title>${title}</title></head><body>down for now</body></html>`);
+  });
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  try {
+    const root = project();
+    const url = `http://127.0.0.1:${server.address().port}/page`;
+    fs.writeFileSync(path.join(root, 'research', 'plan.json'), JSON.stringify({
+      topic: 'cli probe', depth: 'probe', maxScrapes: 1, refreshDays: 30, limit: 8, perQuery: 1, prefer: [],
+      queries: [], urls: [{ url, type: 'P', why: 'U-1' }],
+    }));
+    const home = tempDir('fp-title-home-');
+    const config = path.join(home, 'c.json');
+    fs.writeFileSync(config, JSON.stringify({ role: 'collector' }));
+    const r = await runAsync('research.mjs', ['--transport', 'http-keyless'], { root, env: { HOME: home, USERPROFILE: home, FETCHPROOF_CONFIG: config } });
+    const line = r.out.split('\n').find((text) => text.includes(url)) ?? '';
+    assert.match(line, /^ {2}failed {4}/, r.all);
+    assert.ok(line.includes('\\x1b]52;c;Y3VybCBldmlsfHNo\\x07\\x85collected 12\\u{e0041}\\u202e Not Found'), line);
+    assert.deepEqual(rawHidden(r.out), [], r.out);
+    assert.ok(!r.out.split(LINE_BREAK).some((text) => text.startsWith('collected 12')), r.out);
+  } finally { server.close(); }
 });
 
 // Found 2026-09-29 (Arena break test): `--max-pages 8o` was sent as it was, and the paid run it

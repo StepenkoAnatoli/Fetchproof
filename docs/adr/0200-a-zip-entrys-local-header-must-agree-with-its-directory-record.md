@@ -186,3 +186,18 @@ every read, a manifest with a wrong one would have been that case.
   refused for a disagreement no extractor acts on: narrow the agreed fields, with the archive in hand.
 - An extractor in use is found to act on a field not compared here (the data descriptor, a flag bit):
   add it, with the probe that shows it.
+
+## Amendment, 2026-11-08 - the JSON escaped and redacted, the network's fields in every line, the operator's folder as typed (ADR-0218)
+
+Decision 7's "`structuredContent` and `--json` carry the text as it came" and the two consequences
+it left - those outputs neither escaped nor redacted, and a refusal that quotes the operator's own
+path showing a joiner in it as an escape - are superseded by ADR-0218. A JSON text the kit writes
+(`collect-remote --json`, `artifact validate --json`, every line of the MCP server's stdio stream)
+carries each character `printable` escapes as JSON's own escape, so the value a parser reads is
+still the text as it came; `collect-remote --json` and `structuredContent` are redacted string by
+string, but the path of the file collect-remote wrote. A refusal about the output folder prints the
+folder as the operator gave it, as the saved line does. And the rejected alternative's "escaped
+where it is printed, all of it passes one function" was untrue of collect-remote's run, status and
+retry lines, the MCP server's run-state texts and `research.mjs`'s run lines, which printed what the
+network wrote raw (the fresh-eyes review of #441 and #442, C5-F1 and C5-F2): each now escapes it.
+The choice stands - every change is at a printer.

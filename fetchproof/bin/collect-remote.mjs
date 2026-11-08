@@ -27,7 +27,7 @@ import path from 'node:path';
 import { parseFlags, flagList, canonicalJson, checkFlagValues, refuseUnknownFlags } from '../lib/core.mjs';
 import { requireRuntime, honourEnvProxy } from '../lib/runtime.mjs';
 import { checkClientRef } from '../lib/artifact.mjs';
-import { printable, printableFile, renderProblems } from '../lib/render.mjs';
+import { printable, printableFile, printableJson, cleanStrings, renderProblems } from '../lib/render.mjs';
 import {
   dispatchCollection, waitForRun, MAX_POLL_RETRIES, fetchCorpus, downloadRemedy, queriesInput, usableOutDir,
   tokenFromEnv, redact, DispatchError, API_VERSION, TOKEN_VARS,
@@ -86,16 +86,27 @@ requireRuntime({ node: true });
 const EXIT = Object.freeze({ VALID: 0, INVALID: 1, RUN_FAILED: 2, CANNOT_START: 3, STILL_RUNNING: 4 });
 const json = Boolean(flags.json);
 
+// say() prints the kit's own lines, whose line feeds are meant, so a field the network wrote is
+// escaped where its line is built - the run's page, its status, a failed poll's error: through say()
+// alone they printed raw, and a TLS-inspecting proxy or a captive page answering for api.github.com
+// wrote lines that read as a verdict (the fresh-eyes review of #441 and #442, C5-F1; ADR-0218).
 function say(text) { if (!json) process.stdout.write(`${redact(text)}\n`); }
+// What --json writes is read by a JSON parser, through terminals and logs: each string in it is
+// redacted first, as every line a person reads here is, and each character `printable` escapes is
+// written as JSON's own escape, so the value parsed is the value sent. It went out as it came,
+// neither redacted nor escaped (a residual of #442; ADR-0218).
+const machine = (payload) => `${printableJson(canonicalJson(payload))}\n`;
 // A refusal's error and its remedy are one line each, printed redacted, then escaped: an error can
 // quote what the network sent - the artifact's name, a server's message - and printed redacted only,
 // an artifact named with U+2028 wrote a verdict line of its own (re-review of #442, second pass,
-// 2026-11-06).
-function die(code, payload) {
-  if (json) process.stdout.write(`${canonicalJson(payload)}\n`);
+// 2026-11-06). `asGiven` is the operator's own text it quotes - the --out folder - which prints as
+// typed: escaped, a folder spelled with a joiner was printed as one that does not exist (ADR-0218).
+function die(code, payload, { asGiven = [] } = {}) {
+  if (json) process.stdout.write(machine(cleanStrings(payload, redact)));
   else {
-    process.stderr.write(`${printable(redact(payload.error ?? 'failed'))}\n`);
-    if (payload.remedy) process.stderr.write(`  fix: ${printable(redact(payload.remedy))}\n`);
+    const kept = asGiven.map(redact);
+    process.stderr.write(`${printable(redact(payload.error ?? 'failed'), { asGiven: kept })}\n`);
+    if (payload.remedy) process.stderr.write(`  fix: ${printable(redact(payload.remedy), { asGiven: kept })}\n`);
   }
   process.exit(code);
 }
@@ -186,7 +197,7 @@ if (queriesValue.error) {
 const outDir = path.resolve(String(flags.out ?? '.'));
 if (!flags['no-wait']) {
   try { usableOutDir(outDir, { create: false }); } catch (e) {
-    die(EXIT.CANNOT_START, { error: `${e.code}: ${e.message}`, code: e.code, remedy: e.remedy });
+    die(EXIT.CANNOT_START, { error: `${e.code}: ${e.message}`, code: e.code, remedy: e.remedy }, { asGiven: [outDir] });
   }
 }
 
@@ -237,11 +248,11 @@ if (pickUp) {
 // Printed BEFORE the wait. A caller that dies here can still find its run, and a caller
 // that never sees this line knows the dispatch itself did not land.
 say(`token from ${from}, API version ${API_VERSION}`);
-say(`run ${started.workflowRunId}  ${started.htmlUrl ?? ''}`);
+say(`run ${started.workflowRunId}  ${printable(redact(started.htmlUrl ?? ''))}`);
 
 if (flags['no-wait']) {
   const payload = { workflowRunId: started.workflowRunId, runUrl: started.runUrl, htmlUrl: started.htmlUrl, waited: false };
-  if (json) process.stdout.write(`${canonicalJson(payload)}\n`);
+  if (json) process.stdout.write(machine(cleanStrings(payload, redact)));
   else say('dispatched; not waiting');
   process.exit(EXIT.VALID);
 }
@@ -261,9 +272,10 @@ try {
       // Worth naming rather than showing as a bare status: it means a protection rule is
       // holding the job, which is a person's decision and not a stall to retry through.
       ? 'status: waiting - a deployment protection rule is holding this run for approval'
-      : `status: ${r.status}`),
+      : `status: ${printable(redact(r.status))}`),
     // A failed poll the watch survives is still worth a line: a silent retry and a hang look alike.
-    onRetry: (err, n) => say(`poll failed (${err.message}) - retrying, ${n} of ${MAX_POLL_RETRIES}`),
+    // Its error can quote a piece of the body V8 could not parse - a proxy's page.
+    onRetry: (err, n) => say(`poll failed (${printable(redact(err.message))}) - retrying, ${n} of ${MAX_POLL_RETRIES}`),
   });
 } catch (err) {
   const e = err instanceof DispatchError ? err : new DispatchError('UNKNOWN', err.message);
@@ -293,7 +305,8 @@ try {
   });
 } catch (err) {
   const e = err instanceof DispatchError ? err : new DispatchError('UNKNOWN', err.message);
-  die(EXIT.RUN_FAILED, { error: `${e.code}: ${e.message}`, code: e.code, remedy: downloadRemedy(e, pickUpAgain()), workflowRunId: started.workflowRunId });
+  die(EXIT.RUN_FAILED, { error: `${e.code}: ${e.message}`, code: e.code, remedy: downloadRemedy(e, pickUpAgain()), workflowRunId: started.workflowRunId },
+    { asGiven: e.code === 'OUT_DIR' ? [outDir] : [] });
 }
 const { file, validation: result } = got;
 // The name is the one the artifact was stored under: redacted, then escaped, as the package's
@@ -303,15 +316,20 @@ const { file, validation: result } = got;
 say(`saved ${printableFile(file, { clean: redact })}`);
 
 
+// Redacted string by string but `file`, the path this command wrote, which a consumer opens: the
+// artifact's name in it is one GitHub shows anyone who can read the repository, and the saved line
+// above redacts it for the reader.
 const payload = {
-  ...result,
+  ...cleanStrings({
+    ...result,
+    workflowRunId: started.workflowRunId,
+    htmlUrl: run.html_url ?? started.htmlUrl,
+    apiVersion: API_VERSION,
+  }, redact),
   file,
-  workflowRunId: started.workflowRunId,
-  htmlUrl: run.html_url ?? started.htmlUrl,
-  apiVersion: API_VERSION,
 };
 
-if (json) process.stdout.write(`${canonicalJson(payload)}\n`);
+if (json) process.stdout.write(machine(payload));
 else {
   // Redacted before it is escaped: an escape ends the word a credential's pattern starts at.
   if (result.errors.length) say(`\n${renderProblems(result.errors, { clean: redact })}`);

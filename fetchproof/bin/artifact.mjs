@@ -21,7 +21,7 @@ import { requireRuntime } from '../lib/runtime.mjs';
 import { validateArtifact } from '../lib/artifact-validator.mjs';
 import { writeArtifact, packageName, checkClientRef, GITHUB_API_VERSION } from '../lib/artifact.mjs';
 import { evidenceAt } from '../lib/corpus.mjs';
-import { printable, renderProblems } from '../lib/render.mjs';
+import { printable, printableJson, renderProblems } from '../lib/render.mjs';
 
 const HELP = `artifact - the portable Fetchproof package.
 
@@ -128,8 +128,11 @@ async function refuseUnknownFlags(name) {
 function printResult(result, { json = false, quiet = false } = {}) {
   if (json) {
     // Canonical, so two runs over the same package produce byte-identical output and a
-    // consumer can diff or hash it.
-    process.stdout.write(`${canonicalJson(result)}\n`);
+    // consumer can diff or hash it. A package's text in it - a problem quoting a name or a
+    // key - is written with each character `printable` escapes as JSON's own escape: the value
+    // parsed is the package's, and a terminal or log the JSON passes through meets no line
+    // separator, control or hidden character the package wrote (ADR-0218).
+    process.stdout.write(`${printableJson(canonicalJson(result))}\n`);
     return;
   }
   const line = `${printable(result.status)}  build ${result.buildAuthorized ? 'AUTHORIZED' : 'NOT authorized'}  state=${printable(result.state ?? '(unknown)')}`;

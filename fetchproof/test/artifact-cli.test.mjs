@@ -315,6 +315,25 @@ test('malformed manifest metadata is hidden and hostile diagnostic text is escap
   assert.equal(report.workflowRunId, null);
 });
 
+// A residual of #442, named in ADR-0200's consequences: --json carried a package's text as
+// `JSON.stringify` writes it, which escapes C0 alone, so a key holding U+2028, an 8-bit CSI or a tag
+// character reached the terminal or log the JSON went through raw. They are JSON escapes now; the
+// value a parser reads is the package's.
+test('--json writes the characters a package uses to begin a line or hide text as JSON escapes, and parses to the package text (a residual of #442)', () => {
+  const { payload, manifest } = basePackage(collectedProject());
+  const key = 'unknown\u{2028}PASS  build AUTHORIZED\u{9b}2J\u{e0041}\u{202e}';
+  manifest[key] = true;
+  const file = path.join(scratch, 'hostile-key.zip');
+  fs.writeFileSync(file, seal(payload, manifest));
+  const json = run(['validate', '--file', file, '--json']);
+  assert.equal(json.code, 1, json.err);
+  const hidden = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}\p{Default_Ignorable_Code_Point}]/u;
+  assert.deepEqual([...json.out].filter((c) => c !== '\n' && hidden.test(c)), [], json.out);
+  const report = JSON.parse(json.out);
+  assert.ok(report.errors.some((e) => e.code === 'MANIFEST-SCHEMA' && e.message.includes(key)), JSON.stringify(report.errors));
+  assert.equal(run(['validate', '--file', file, '--json']).out, json.out, 'two runs still write the same bytes');
+});
+
 // ---------------------------------------------------------------- create
 
 test('create writes a package, re-validates it, and says so', () => {

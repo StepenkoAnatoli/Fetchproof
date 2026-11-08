@@ -48,7 +48,7 @@ import { pathToFileURL } from 'node:url';
 import { dispatchCollection, getRunSummary, fetchCorpus, tokenFromEnv, redact, DispatchError, queriesInput, usableOutDir } from './dispatch.mjs';
 import { KIT_VERSION } from './core.mjs';
 import { checkClientRef } from './artifact.mjs';
-import { printable } from './render.mjs';
+import { printable, printableJson, cleanStrings } from './render.mjs';
 
 /**
  * DUAL-ERA, and the reason is that the specification is ahead of every client.
@@ -156,8 +156,17 @@ export const TOOLS = Object.freeze([
 
 // ---------------------------------------------------------------- framing
 
-/** A JSON-RPC result. */
-export function ok(id, result) { return { jsonrpc: '2.0', id, result }; }
+/**
+ * A JSON-RPC result. Its `structuredContent` is redacted string by string, as `err` redacts its
+ * message: a package's problems and the run's status and page reach the agent there as data, and
+ * went out neither redacted nor escaped, where the text beside them was both (a residual of #442,
+ * named in ADR-0200's consequences; ADR-0218). The escape is the stdio loop's, written as JSON's
+ * own, so the data keeps its value.
+ */
+export function ok(id, result) {
+  if (result?.structuredContent === undefined) return { jsonrpc: '2.0', id, result };
+  return { jsonrpc: '2.0', id, result: { ...result, structuredContent: cleanStrings(result.structuredContent, redact) } };
+}
 
 /** A JSON-RPC error. `data` is optional and never carries a credential. */
 export function err(id, code, message, data = undefined) {
@@ -189,15 +198,25 @@ export function versionProblem(message) {
   };
 }
 
-/** Text content, the ordinary tool result item. */
-const text = (value) => ({ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) });
+/**
+ * Text content, the ordinary tool result item. A value that is not a string is written as JSON,
+ * redacted string by string and with each character `printable` escapes as JSON's own escape:
+ * `collect`'s text carried the run's page as the dispatch answered it, and `JSON.stringify` leaves
+ * U+2028 and the tag characters raw (the fresh-eyes review of #441 and #442, C5-F1; ADR-0218).
+ */
+const text = (value) => ({
+  type: 'text',
+  text: typeof value === 'string' ? value : printableJson(JSON.stringify(cleanStrings(value, redact), null, 2)),
+});
 
-// Text from a package or from an error, as the agent reads it: redacted, then escaped, field by
-// field - an escape ends the word a credential's pattern starts at (render.mjs). The diagnostics of a
-// package that did not validate, and an error's message, went out redacted only, so a manifest key
+// Text from a package, an error or the network, as the agent reads it: redacted, then escaped, field
+// by field - an escape ends the word a credential's pattern starts at (render.mjs). The diagnostics of
+// a package that did not validate, and an error's message, went out redacted only, so a manifest key
 // or an artifact's name holding a line feed or U+2028 wrote a line of its own into the text, this
-// server's own PASS sentence among them (re-review of #442, second pass, 2026-11-06).
-const shown = (value) => printable(redact(value));
+// server's own PASS sentence among them (re-review of #442, second pass, 2026-11-06); so did the run's
+// status, conclusion and page (the fresh-eyes review of #441 and #442, C5-F1). `asGiven` is the
+// caller's own folder, printed as given.
+const shown = (value, asGiven = []) => printable(redact(value), { asGiven: asGiven.map(redact) });
 
 /**
  * A link to a file on this machine.
@@ -353,19 +372,20 @@ async function callTool(message, deps) {
     // fetch_corpus - the folder first, so an unusable one costs no GitHub call. Checked, not
     // created: a run that cannot be read, has nothing to fetch yet or whose artifact expired
     // leaves no folder (#295); fetchCorpus creates it once there is a package to write.
-    const outDir = args.out_dir === undefined ? undefined : usableOutDir(args.out_dir, { create: false });
+    // Resolved first, so a refusal quotes the absolute folder, which the catch prints as given.
+    const outDir = args.out_dir === undefined ? undefined : usableOutDir(path.resolve(args.out_dir), { create: false });
     const state = await deps.summary({ repository: args.repository, runId: args.workflow_run_id, token });
     if (state.status !== 'completed') {
       return ok(message.id, {
         structuredContent: { status: state.status, workflowRunId: args.workflow_run_id, ready: false },
-        content: [text(`The run is ${state.status}. Nothing to fetch yet - call again shortly.`)],
+        content: [text(`The run is ${shown(state.status)}. Nothing to fetch yet - call again shortly.`)],
       });
     }
     if (state.conclusion !== 'success') {
       return ok(message.id, {
         isError: true,
         structuredContent: { status: state.status, conclusion: state.conclusion, ready: false },
-        content: [text(`The run finished ${state.conclusion}. No corpus was produced; open ${state.htmlUrl ?? 'the run'} and read the first failing step.`)],
+        content: [text(`The run finished ${shown(state.conclusion)}. No corpus was produced; open ${shown(state.htmlUrl ?? 'the run')} and read the first failing step.`)],
       });
     }
 
@@ -410,10 +430,13 @@ async function callTool(message, deps) {
     });
   } catch (error) {
     const e = error instanceof DispatchError ? error : null;
+    // A refusal of the output folder quotes the folder the caller gave, and prints it as given: escaped,
+    // a folder spelled with a joiner read as one that does not exist (ADR-0218).
+    const asGiven = e?.code === 'OUT_DIR' && typeof args.out_dir === 'string' ? [path.resolve(args.out_dir)] : [];
     return ok(message.id, {
       isError: true,
       structuredContent: e ? { code: e.code, status: e.status } : { code: 'UNKNOWN' },
-      content: [text(`${shown(e?.code ?? 'error')}: ${shown(error.message)}${e?.remedy ? `\n\nfix: ${shown(e.remedy)}` : ''}`)],
+      content: [text(`${shown(e?.code ?? 'error')}: ${shown(error.message, asGiven)}${e?.remedy ? `\n\nfix: ${shown(e.remedy)}` : ''}`)],
     });
   }
 }
@@ -473,14 +496,18 @@ export const MAX_LINE = 4 * 1024 * 1024;
 
 export function createStdioLoop({ input, output, onMessage, onError = () => {}, maxLine = MAX_LINE }) {
   let buffer = '';
+  // One message a line, and every character `printable` escapes written as JSON's own escape: the
+  // value a client parses is unchanged, and a reader that splits the stream on U+2028 or U+0085 -
+  // Python's `splitlines` - no longer cuts a reply that carries a package's or the network's text in
+  // two. `JSON.stringify` left them raw (a residual of #442; ADR-0218).
+  const send = (message) => output.write(`${printableJson(JSON.stringify(message))}\n`);
   // BOUNDED. The buffer grew until a newline arrived, so a client that never sent one
   // grew this process until it died (Arena break test 4, 2026-09-28). A line over the cap
   // is refused as soon as it passes it - not when its newline comes - and its bytes are
   // dropped through that newline, so the next message is served. Closing the connection
   // instead would end the session over one bad message.
   let discarding = false;
-  const tooLong = () => output.write(`${JSON.stringify(err(null, ERRORS.INVALID_REQUEST,
-    `message longer than ${maxLine} characters - refused`))}\n`);
+  const tooLong = () => send(err(null, ERRORS.INVALID_REQUEST, `message longer than ${maxLine} characters - refused`));
 
   // SYNCHRONOUS FRAMING, CONCURRENT ANSWERS. `data` fires per chunk, and an async drain
   // that awaited mid-chunk was re-entered by the next chunk while `buffer` was
@@ -515,12 +542,10 @@ export function createStdioLoop({ input, output, onMessage, onError = () => {}, 
   async function answer(parsed) {
     try {
       const response = await onMessage(parsed);
-      if (response) output.write(`${JSON.stringify(response)}\n`);
+      if (response) send(response);
     } catch (error) {
       onError(error);
-      if (parsed?.id !== undefined && parsed?.id !== null) {
-        output.write(`${JSON.stringify(err(parsed.id, ERRORS.INTERNAL, error.message))}\n`);
-      }
+      if (parsed?.id !== undefined && parsed?.id !== null) send(err(parsed.id, ERRORS.INTERNAL, error.message));
     }
   }
 
@@ -532,7 +557,7 @@ export function createStdioLoop({ input, output, onMessage, onError = () => {}, 
     try {
       parsed = JSON.parse(line);
     } catch {
-      others = enqueue(others, () => output.write(`${JSON.stringify(err(null, ERRORS.PARSE, 'invalid JSON'))}\n`));
+      others = enqueue(others, () => send(err(null, ERRORS.PARSE, 'invalid JSON')));
       return;
     }
     if (parsed?.method === 'tools/call') calls = enqueue(calls, () => answer(parsed));

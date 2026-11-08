@@ -15,7 +15,7 @@ import { selectTransport, TRANSPORTS, TRANSPORT_NAMES, SEARCH_PROVIDER_NAMES, un
 import { runResearch, searchSummaryLine, readPlan, planProblems, planWarnings, contractUnknownIds, usageSummary, topicMatch, DEPTHS, DEPTH_SCRAPES } from '../lib/research-run.mjs';
 import { parseCapture, readLedger, duplicateKey } from '../lib/corpus.mjs';
 import { readPrior } from '../lib/prior.mjs';
-import { heading } from '../lib/render.mjs';
+import { heading, printable } from '../lib/render.mjs';
 const { flags } = parseFlags(process.argv.slice(2));
 refuseUnknownFlags(flags, ['depth', 'dry-run', 'fallback', 'force', 'help', 'no-fallback', 'only', 'plan', 'refresh-days', 'search-transport', 'status', 'transport', 'witness'], { repeatable: ['only'] });
 checkFlagValues(flags, { depth: { choices: DEPTHS }, 'refresh-days': { int: true, min: 0 }, plan: 'value', only: 'value', transport: 'value', 'search-transport': 'value' });
@@ -115,13 +115,14 @@ function vendorMeter(search) {
   const read = search?.adapter?.account;
   if (typeof read !== 'function' || search.notReady) return '';
   const r = read();
+  // The vendor's error and renewal date are its text, escaped as the run's lines are (ADR-0218).
   if (!r.ok) {
-    return `vendor meter       unavailable from ${r.source} (${r.error}) - the lines above are this machine's count\n`;
+    return `vendor meter       unavailable from ${r.source} (${printable(r.error)}) - the lines above are this machine's count\n`;
   }
   const a = r.account;
-  const shown = (v) => (v === null ? '?' : v);
+  const shown = (v) => (v === null ? '?' : printable(v));
   return `vendor meter       ${shown(a.usedThisCycle)} used this cycle, ${shown(a.left)} left of ${shown(a.perMonth)}`
-    + `${a.renews ? `, renews ${a.renews}` : ''}; ${shown(a.perHour)}/hour for this account, ${shown(a.thisHour)} this hour\n`
+    + `${a.renews ? `, renews ${printable(a.renews)}` : ''}; ${shown(a.perHour)}/hour for this account, ${shown(a.thisHour)} this hour\n`
     + `                   from ${r.source} - the vendor's own count, free and not counted (E-26)\n`;
 }
 
@@ -235,7 +236,12 @@ try {
     dryRun: Boolean(flags['dry-run']),
     witness: Boolean(flags.witness),
     only: flagList(flags.only),
-    log: (line) => process.stdout.write(`${line}\n`),
+    // Each line the run logs is one line, and carries what pages and search providers answered: a
+    // page's title in its failure, a search result's URL, a vendor's error, a snapshot's address. So
+    // every line is escaped here, where it is printed: a page answering 503 titled
+    // `&#27;]52;c;...&#7;` wrote a clipboard command to the operator's terminal, and one holding
+    // U+2028 a line of its own (the fresh-eyes review of #441 and #442, C5-F2; ADR-0218).
+    log: (line) => process.stdout.write(`${printable(line)}\n`),
   });
 } catch (err) {
   const why = writeFailure(err, root);
@@ -320,7 +326,7 @@ function dryRunTotal(run) {
 
 process.stdout.write(`${heading('run')}
 depth      ${run.depth} (budget ${run.budget} scrapes)
-${run.fellBack ? `fell back  ${run.fellBack.from} -> ${run.fellBack.to} (${run.fellBack.reason}); pages after that were fetched by ${run.fellBack.to}, and the ledger says which\n` : ''}${run.stopped ? `stopped    credits ran out on ${run.stopped.provider} during ${run.stopped.during}; ${run.stopped.uncollected} page(s) and ${run.stopped.skippedSearches} search(es) were not attempted\n` : ''}collected  ${run.collected}
+${run.fellBack ? `fell back  ${run.fellBack.from} -> ${run.fellBack.to} (${run.fellBack.reason}); pages after that were fetched by ${run.fellBack.to}, and the ledger says which\n` : ''}${run.stopped ? `stopped    credits ran out on ${run.stopped.provider} during ${printable(run.stopped.during)}; ${run.stopped.uncollected} page(s) and ${run.stopped.skippedSearches} search(es) were not attempted\n` : ''}collected  ${run.collected}
 cached     ${run.cached}
 failed     ${run.failed}
 spent      ${run.spent} (budget consumed: collected + failed)

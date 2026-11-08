@@ -70,19 +70,88 @@ export function renderGateWarnings(verdict) {
 // unseen in a line a person reads to decide (re-review of #442, second pass, 2026-11-06).
 const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}\p{Default_Ignorable_Code_Point}]/gu;
 
-/**
- * Text read from a package, with each character `UNPRINTABLE` names as `\xNN` (`\uNNNN` above
- * U+00FF, `\u{NNNNN}` above U+FFFF), so it cannot begin a line, drive the terminal or hide in it.
- * It escaped C0 and DEL alone, and a reader that splits lines on U+0085, U+2028 or U+2029 -
- * Python's `splitlines`, a JavaScript `^` under the `m` flag - read a line the package wrote, one
- * saying PASS among them (re-review of #442's follow-up, 2026-11-06).
- */
-export function printable(value) {
-  return String(value).replace(UNPRINTABLE, (character) => {
+function escaped(text) {
+  return text.replace(UNPRINTABLE, (character) => {
     const code = character.codePointAt(0);
     const hex = code.toString(16);
     return code > 0xffff ? `\\u{${hex}}` : code > 0xff ? `\\u${hex.padStart(4, '0')}` : `\\x${hex.padStart(2, '0')}`;
   });
+}
+
+/**
+ * Text read from a package or the network, with each character `UNPRINTABLE` names as `\xNN`
+ * (`\uNNNN` above U+00FF, `\u{NNNNN}` above U+FFFF), so it cannot begin a line, drive the terminal or
+ * hide in it. It escaped C0 and DEL alone, and a reader that splits lines on U+0085, U+2028 or
+ * U+2029 - Python's `splitlines`, a JavaScript `^` under the `m` flag - read a line the package
+ * wrote, one saying PASS among them (re-review of #442's follow-up, 2026-11-06).
+ *
+ * `asGiven` names the operator's own text the line quotes - the folder given as `--out` - and each
+ * place it stands prints as it was given, as `printableFile` prints a saved file's folder: escaped,
+ * a folder spelled with a joiner (Persian's U+200C, an emoji sequence's U+200D) printed as one that
+ * does not exist, so a refusal named a path that was not the one typed (a residual of #442, named in
+ * ADR-0200's consequences; ADR-0218).
+ */
+export function printable(value, { asGiven = [] } = {}) {
+  const text = String(value);
+  const kept = asGiven.map(String).filter((part) => part !== '' && text.includes(part));
+  if (!kept.length) return escaped(text);
+  let out = '';
+  let at = 0;
+  for (;;) {
+    let start = -1;
+    let part = '';
+    for (const candidate of kept) {
+      const found = text.indexOf(candidate, at);
+      if (found !== -1 && (start === -1 || found < start || (found === start && candidate.length > part.length))) {
+        start = found;
+        part = candidate;
+      }
+    }
+    if (start === -1) return out + escaped(text.slice(at));
+    out += escaped(text.slice(at, start)) + part;
+    at = start + part.length;
+  }
+}
+
+// The white space a JSON writer leaves between its tokens. `JSON.stringify` writes every C0
+// character inside a string as an escape, so these three, met raw in its text, stand outside one.
+const JSON_SPACE = new Set(['\t', '\n', '\r']);
+
+/**
+ * A JSON text - what `JSON.stringify` or `canonicalJson` wrote - with each character `printable`
+ * escapes written as JSON's own escape, `\uNNNN` (a pair of them past U+FFFF), so a parser reads
+ * the value that was sent and the text holds nothing that begins a line, drives a terminal or hides.
+ * `JSON.stringify` escapes C0, `"`, the backslash and a lone surrogate, and nothing else: DEL, C1,
+ * U+2028, the format characters and the tag characters went out raw in `--json` and in the MCP
+ * server's replies (residuals of #442; the fresh-eyes review of #441 and #442, C5-F1; ADR-0218).
+ * `printable` over a value instead would change it: a path with a joiner would name a folder that
+ * does not exist, and a package's own `\u2028` text and a real U+2028 would read alike.
+ */
+export function printableJson(text) {
+  return String(text).replace(UNPRINTABLE, (character) => {
+    if (JSON_SPACE.has(character)) return character;
+    let written = '';
+    for (let index = 0; index < character.length; index += 1) {
+      written += `\\u${character.charCodeAt(index).toString(16).padStart(4, '0')}`;
+    }
+    return written;
+  });
+}
+
+/**
+ * `value` with `clean` asked of every string in it, at any depth of its arrays and plain objects;
+ * its keys, numbers, booleans and nulls as they are, and the value itself untouched. A JSON
+ * payload is redacted so (`clean` = `redact`) before it is written: `redact` reads words, and in the
+ * JSON's text an escape such as `\t` before a token leaves no word boundary in front of it - the
+ * order `renderProblems` keeps for the same reason (ADR-0218).
+ */
+export function cleanStrings(value, clean) {
+  if (typeof value === 'string') return clean(value);
+  if (Array.isArray(value)) return value.map((item) => cleanStrings(item, clean));
+  if (value !== null && typeof value === 'object' && [Object.prototype, null].includes(Object.getPrototypeOf(value))) {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, cleanStrings(item, clean)]));
+  }
+  return value;
 }
 
 /**

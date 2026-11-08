@@ -5,6 +5,27 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: what the network or a package wrote is escaped in a command's JSON and in every line it prints,
+  redacted in its JSON, and the `--out` folder a refusal names is the one typed** (two residuals of #442,
+  named in ADR-0200's consequences; the fresh-eyes review of #441 and #442, C5-F1 and C5-F2; ADR-0218, and
+  ADR-0200 amended). `collect-remote --json`, `artifact validate --json` and the MCP server's replies were
+  written by `JSON.stringify`, which escapes C0 alone, so U+2028, C1, the bidirectional controls and the tag
+  characters a package or the network wrote reached the terminal, log or line-splitting reader the JSON went
+  through raw; and `collect-remote --json` and `structuredContent` were not redacted, where every line beside
+  them was. collect-remote's `run N <page>`, `status:` and `poll failed (...)` lines, the MCP server's "The
+  run is ..." and "The run finished ..." texts and `collect`'s text printed what api.github.com answered - or a
+  proxy or captive page answering for it - raw: in the review's probe, four lines a reader took for a verdict
+  beginning PASS, and ESC sequences. `research.mjs` printed each line of its run as it was built, and a page
+  answering 503 titled `&#27;]52;c;...&#7;` wrote a clipboard command to the operator's terminal. Now each JSON
+  text carries those characters as JSON's own escapes - the value a parser reads is the one sent - and
+  collect-remote's payloads and every `structuredContent` are redacted string by string, but `file`, the path
+  collect-remote wrote; the network's fields are escaped where each line is built, and research's run lines
+  where research prints them. A refusal escaped the `--out` folder it quotes, so a folder spelled with a
+  joiner (Persian's U+200C, an emoji sequence's U+200D) was named as one that does not exist: it prints as
+  typed now, in collect-remote and in the MCP server's `fetch_corpus`, which names an `out_dir` it cannot use
+  by its absolute path. A plan's query or URL holding a joiner shows it as an escape in research's progress
+  lines. Nine tests, and an older one that carried U+2028 to a refusal in the `--out` folder now checks that
+  the folder prints as typed.
 - **Fixed: a gzip page cut short is no longer a full keyless capture; a fetch child that runs out of time names
   its budget; a page named by its `<h1>` gets a one-line title** (independent audit 2026-11-04, FP-015 (E-1) and
   FP-053 (E-10); a residual of the re-review of 88fe19a, F1; ADR-0216). Node's fetch decodes a compressed body

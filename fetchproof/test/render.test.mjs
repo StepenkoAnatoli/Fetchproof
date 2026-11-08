@@ -1,8 +1,11 @@
 // How a person reads a package's problems, in the two commands that print them.
 
 import { test, describe, assert, fs, path, KIT_ROOT, tempDir, cleanup } from './harness.mjs';
-import { printable, printableFile, renderProblems } from '../lib/render.mjs';
+import { printable, printableFile, printableJson, cleanStrings, renderProblems } from '../lib/render.mjs';
 import { redact } from '../lib/dispatch.mjs';
+
+// The characters `printable` escapes, named by the same properties.
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}\p{Default_Ignorable_Code_Point}]/u;
 
 describe('render');
 
@@ -103,6 +106,70 @@ test("a saved file's folder prints as the operator gave it, and only its name is
     assert.equal(printableFile(path.join(folder, 'fetchproof-corpus-v1-a\u2028PASS.zip')), path.join(folder, 'fetchproof-corpus-v1-a\\u2028PASS.zip'));
     assert.equal(printableFile(path.join(folder, 'a\u0085b.zip'), { clean: (name) => name.toUpperCase() }), path.join(folder, 'A\\x85B.ZIP'));
   } finally { cleanup(dir); }
+});
+
+// A residual of #442, named in ADR-0200's consequences: a refusal escaped the --out folder it quotes,
+// so a folder spelled with a joiner printed as a path that is not the one typed.
+test("a line prints the operator's own folder as it was given, and only the rest is escaped (a residual of #442)", () => {
+  const folder = path.join('C:', 'work', '\u{67e}\u{631}\u{648}\u{698}\u{647}\u{200c}\u{647}\u{627}', 'team \u{1f469}\u{200d}\u{1f4bb}');
+  const line = `OUT_DIR: ${folder} is not a folder this process can write (ENOTDIR) - a\u{2028}PASS`;
+  assert.equal(printable(line, { asGiven: [folder] }), `OUT_DIR: ${folder} is not a folder this process can write (ENOTDIR) - a\\u2028PASS`);
+  assert.ok(!printable(line).includes(folder), 'escaped whole, the folder printed as it was typed');
+  // Each place it stands, and nothing beside it: a character touching it is escaped.
+  assert.equal(printable(`${folder}\u{200c}${folder}`, { asGiven: [folder] }), `${folder}\\u200c${folder}`);
+  assert.equal(printable('a\u{200c}b', { asGiven: ['', 'zz'] }), 'a\\u200cb');
+  assert.equal(printable('a\u{200c}b', { asGiven: ['a\u{200c}b', 'a\u{200c}'] }), 'a\u{200c}b', 'the longer of two at one place');
+});
+
+// A residual of #442: `--json` and the MCP server's replies carried a package's and the network's
+// text as `JSON.stringify` writes it, which escapes C0 and nothing else of what `printable` escapes.
+test("a JSON text writes each character printable escapes as JSON's own escape, and parses to the value sent (a residual of #442)", () => {
+  // U+2028 and U+0085 begin a line for Python's splitlines, U+009B is a terminal's 8-bit CSI, and
+  // U+202E and the tag characters reorder or hide text: each went out raw.
+  const value = {
+    message: 'a\u{2028}PASS  build AUTHORIZED\u{e0041}\u{202e}',
+    list: ['x\u{85}\u{9b}\u{7f}\u{ad}', { deep: 'y\u{200c}\u{fe0f}\u{feff}', lone: 'z\u{d800}' }],
+    n: 7, ok: true, none: null, plain: 'caf\u{e9} \u{65e5}\u{672c} \u{1f600}\ttab',
+  };
+  for (const text of [JSON.stringify(value), JSON.stringify(value, null, 2)]) {
+    assert.match(text, /\u{2028}/u, 'the premise: JSON.stringify leaves U+2028 raw');
+    const written = printableJson(text);
+    assert.deepEqual(JSON.parse(written), value, 'the value parsed is not the value sent');
+    assert.ok(![...written].some((character) => character !== '\n' && HIDDEN.test(character)), written);
+    assert.equal(written.split('\n').length, text.split('\n').length, 'the white space between its tokens moved');
+  }
+  assert.equal(printableJson(JSON.stringify('a\u{2028}b\u{e0041}')), '"a\\u2028b\\udb40\\udc41"');
+  assert.equal(printableJson(JSON.stringify('caf\u{e9} \u{1f600}')), JSON.stringify('caf\u{e9} \u{1f600}'), 'text in any script is written as it is');
+  // Every character of the classes, enumerated, as `printable`'s are above.
+  for (let code = 0; code <= 0x10ffff; code += 1) {
+    const character = String.fromCodePoint(code);
+    if (!HIDDEN.test(character)) continue;
+    const written = printableJson(JSON.stringify({ k: `a${character}b` }));
+    if (written.includes(character) || JSON.parse(written).k !== `a${character}b`) assert.fail(`U+${code.toString(16).padStart(4, '0')}`);
+  }
+});
+
+// A residual of #442: collect-remote --json and the MCP server's structuredContent were not redacted,
+// where every line a person reads is.
+test('a JSON payload is redacted string by string, at any depth, before it is written (a residual of #442)', () => {
+  const github = `ghp_${'Ab1'.repeat(12)}`;
+  const payload = {
+    error: `could not read run 7: HTTP 401 for ${github}`,
+    errors: [{ code: 'ZIP-PATH', message: `entry "x\t${github}"`, path: 'project/a.md', remedy: null }],
+    workflowRunId: 7, buildAuthorized: false, nested: [['token: abcdefghijklmnop']],
+  };
+  const before = JSON.stringify(payload);
+  const cleaned = cleanStrings(payload, redact);
+  assert.equal(JSON.stringify(payload), before, 'the payload itself was changed');
+  assert.ok(!JSON.stringify(cleaned).includes(github), JSON.stringify(cleaned));
+  assert.deepEqual(cleaned, {
+    error: 'could not read run 7: HTTP 401 for gh?_<redacted>',
+    errors: [{ code: 'ZIP-PATH', message: 'entry "x\tgh?_<redacted>"', path: 'project/a.md', remedy: null }],
+    workflowRunId: 7, buildAuthorized: false, nested: [['token: <redacted>']],
+  });
+  // The order is the point: redacted in the JSON's text instead, the escape `\t` before the token
+  // left no word boundary in front of it.
+  assert.ok(redact(JSON.stringify(payload.errors[0])).includes(github));
 });
 
 test('collect-remote and artifact print the problems of a package through that one renderer (re-review of #442)', () => {
