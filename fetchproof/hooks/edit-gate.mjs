@@ -36,13 +36,33 @@ if (!stdinIsReadable()) {
   emit('allow', 'the edit gate was started from a terminal with no payload on stdin, and did not judge');
 }
 
+// The machine's posture decides what a gate does when it cannot judge (ADR-0020), and the edit
+// gate had allowed both such cases - a payload it could not read, an error inside the verdict -
+// whatever the posture, `failOpen: false` included (independent audit 2026-11-04, FP-006). A
+// fail-open machine still allows them with a note; a fail-closed one answers as a failing verdict
+// does, in the configured mode.
+const failOpen = () => loadConfig().failOpen !== false;
+const failClosed = (why) => {
+  const mode = loadConfig().editGate.mode;
+  if (mode === 'off') emit('allow', `the edit gate is off (editGate.mode=off); ${why}`);
+  emit(mode === 'hard-block' ? 'deny' : 'ask', `Research gate: ${why}, and this machine is fail-closed `
+    + '(failOpen: false), so the edit is not allowed unjudged.');
+}
+
 let payload = {};
 try {
   payload = JSON.parse(fs.readFileSync(0, 'utf8') || '{}');
 } catch (err) {
-  // A payload shape that changes upstream must not block the operator's work.
-  process.stderr.write(`edit gate: unparsed payload (${err.message}) - allowing\n`);
-  emit('allow', 'the edit gate could not read this payload and did not judge it');
+  // A payload shape that changes upstream must not block the operator's work on a fail-open
+  // machine. A fail-closed one does not allow it unjudged anywhere: with no payload the hook
+  // cannot tell which file the call edits, and research/raw/ and GATE_OFF are denied even on a
+  // passing gate, in whichever project the file is.
+  if (failOpen()) {
+    process.stderr.write(`edit gate: unparsed payload (${err.message}) - allowing\n`);
+    emit('allow', 'the edit gate could not read this payload and did not judge it');
+  }
+  process.stderr.write(`edit gate: unparsed payload (${err.message}) - not allowing (failOpen: false)\n`);
+  failClosed(`the edit gate could not read this call's payload (${err.message}), so it cannot tell which file the call edits`);
 }
 
 // Valid JSON that is not an object (`null`, a number, an array) is no payload, and only a
@@ -185,8 +205,12 @@ try {
     if (!verdict.allow) break;
   }
 } catch (err) {
-  process.stderr.write(`edit gate: internal error (${err.message}) - allowing\n`);
-  emit('allow', 'the edit gate failed and did not judge this call');
+  if (failOpen()) {
+    process.stderr.write(`edit gate: internal error (${err.message}) - allowing\n`);
+    emit('allow', 'the edit gate failed and did not judge this call');
+  }
+  process.stderr.write(`edit gate: internal error (${err.message}) - not allowing (failOpen: false)\n`);
+  failClosed(`the edit gate failed (${err.message}) and could not judge this call`);
 }
 
 if (verdict.allow) emit('allow', verdict.reason);

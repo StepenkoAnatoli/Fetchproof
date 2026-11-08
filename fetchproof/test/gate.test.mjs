@@ -979,6 +979,50 @@ test('the edit gate answers a non-object payload or a non-string cwd instead of 
   }
 });
 
+// Independent audit 2026-11-04, FP-006 (A-7, F-4): a payload the hook could not read was allowed
+// whatever the machine's posture, `failOpen: false` included, which the commit gate honours
+// (ADR-0020). A fail-closed machine now answers it in the configured mode, wherever it runs:
+// with no payload the hook cannot tell which file is edited, and research/raw/ and GATE_OFF are
+// denied even on a passing gate. A fail-open machine keeps the old answer.
+test('the edit gate honours failOpen: false on a payload it cannot read', () => {
+  const failing = makeProject();
+  const passing = makePassingProject();
+  const outside = tempDir();
+  const run = (cwd, settings) => {
+    const config = path.join(tempDir(), 'fp.json');
+    fs.writeFileSync(config, JSON.stringify(settings));
+    const r = spawnSync(process.execPath, [path.join(KIT_ROOT, 'hooks', 'edit-gate.mjs')], {
+      input: '{not json', cwd, encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: config },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout).hookSpecificOutput;
+  };
+  const denied = run(failing, { failOpen: false, editGate: { mode: 'hard-block' } });
+  assert.equal(denied.permissionDecision, 'deny', denied.permissionDecisionReason);
+  assert.match(denied.permissionDecisionReason, /could not read this call's payload/, 'the reason says the payload was not read');
+  assert.match(denied.permissionDecisionReason, /failOpen: false/, 'and names the posture that decided');
+  assert.equal(run(failing, { failOpen: false }).permissionDecision, 'ask', 'the default mode asks');
+  assert.equal(run(failing, { failOpen: false, editGate: { mode: 'off' } }).permissionDecision, 'allow', 'mode off is off');
+  assert.equal(run(passing, { failOpen: false }).permissionDecision, 'ask', 'a passing gate still denies research/raw/ edits, which an unread call may be');
+  assert.equal(run(outside, { failOpen: false }).permissionDecision, 'ask', 'the file may be in a gated project elsewhere');
+  assert.equal(run(failing, { failOpen: true }).permissionDecision, 'allow', 'a fail-open machine keeps the old answer');
+  assert.equal(run(outside, { failOpen: true }).permissionDecision, 'allow');
+});
+
+// The same audit finding's second branch: an error inside the verdict was allowed whatever the
+// posture. No input is known to reach it, so the hook's text is checked: the catch asks the
+// posture before it allows, and a fail-closed machine answers in the configured mode.
+test('the edit gate asks the posture before it allows an internal error', () => {
+  const hook = readText(path.join(KIT_ROOT, 'hooks', 'edit-gate.mjs'));
+  const catchAt = hook.indexOf('} catch (err) {', hook.indexOf('evaluate(root, { gate: '));
+  assert.ok(catchAt > 0, 'the catch around the verdict is where it was');
+  const branch = hook.slice(catchAt, hook.indexOf('\n}', catchAt) + 2);
+  const asks = branch.indexOf('if (failOpen())');
+  assert.ok(asks > 0 && asks < branch.indexOf("emit('allow'"), `the branch allows before it asks the posture:\n${branch}`);
+  assert.ok(branch.indexOf('failClosed(') > branch.indexOf("emit('allow'"), `a fail-closed machine falls through to failClosed:\n${branch}`);
+  assert.match(hook, /const failClosed = /, 'one helper answers both branches');
+});
+
 test('the edit gate lets phase-1 work through and still stops code', () => {
   const dir = makeProject();
   for (const rel of ['research/MAP.md', 'research/DISCOVERY.md', 'research/EVIDENCE.md', 'AGENTS.md']) {

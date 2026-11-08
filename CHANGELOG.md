@@ -5,6 +5,14 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: the edit gate honours `failOpen: false` when it cannot judge** (independent audit 2026-11-04,
+  FP-006: A-7 and F-4). A hook payload it could not read, and an error inside the verdict, were allowed
+  whatever the machine's posture, where the commit gate blocks on a fail-closed machine (ADR-0020). Both are
+  still allowed, with a note, on a fail-open machine (the default). On a fail-closed one, both are answered
+  as a failing verdict is, by `editGate.mode` (`ask`, `deny` under `hard-block`, allowed under `off`), wherever
+  the hook runs: with no payload it cannot tell which file is edited, and `research/raw/` and `GATE_OFF` are
+  denied even on a passing gate. The README's `failOpen` row says
+  which surface each case is.
 - **Fixed: the remote watch ends at its deadline, even with a poll in flight** (independent audit 2026-11-04,
   F06). `waitForRun` checked its deadline only once a poll had answered: a request that never answered - no
   headers, or a body that never finished - held `collect-remote` past `--timeout` for as long as it hung, and a
