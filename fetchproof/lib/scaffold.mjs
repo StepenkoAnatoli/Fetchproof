@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PATHS, resolve, exists, isDirectory, readText, writeText, ensureDir, listFiles, today, keepBackup } from './core.mjs';
-import { readCorpus } from './corpus.mjs';
+import { readCorpus, escapeLine } from './corpus.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const KIT_ROOT = path.resolve(here, '..');
@@ -177,12 +177,19 @@ export function scaffoldProject(dir, { topic = UNTITLED_TOPIC, kit = '$HOME/.age
   // an empty plan and collects nothing, reporting a corpus problem about a file the
   // operator never edited. A backslash or a newline does the same.
   //
-  // Escaped per FILE rather than per token: the markdown templates want the topic
-  // verbatim, and escaping it there would put `\"` into prose. `JSON.stringify` minus its
-  // surrounding quotes is exactly the string-interior encoding these templates need.
+  // Escaped per FILE rather than per token: the markdown templates want the topic as
+  // Markdown (below), and escaped for JSON there it would put `\"` into prose. `JSON.stringify`
+  // minus its surrounding quotes is exactly the string-interior encoding these templates need.
   const jsonTokens = Object.fromEntries(
     Object.entries(tokens).map(([name, value]) => [name, JSON.stringify(String(value)).slice(1, -1)]),
   );
+  // And one substituted into Markdown, FOR Markdown. The topic is text from outside - a flag, a
+  // builder's request, a remote agent's `collect` - and written as it stood into the contract's
+  // heading and the map's Topic section, `Styling the <select> element` or a PHP processing
+  // instruction put both tables in doubt: in CI the gate failed after the paid collection (the
+  // fresh-eyes re-review of ab08129, F1). The Markdown templates take it as one line that shows it
+  // (`escapeLine`); plan.json keeps it as given.
+  const markdownTokens = { ...tokens, TOPIC: escapeLine(topic) };
 
   for (const rel of templateFiles(templateDir)) {
     const target = resolve(dir, rel);
@@ -198,7 +205,7 @@ export function scaffoldProject(dir, { topic = UNTITLED_TOPIC, kit = '$HOME/.age
     }
     if (exists(target) && !force) { skipped.push(rel); continue; }
     const source = readText(path.join(templateDir, ...rel.split('/')), '');
-    const body = renderTemplate(source, rel.endsWith('.json') ? jsonTokens : tokens);
+    const body = renderTemplate(source, rel.endsWith('.json') ? jsonTokens : rel.endsWith('.md') ? markdownTokens : tokens);
     // What `force` replaces is kept, as `brief --force` keeps a brief (#301) - unless it is
     // the template as scaffolded, with nobody's edit in it. A file under research/ is kept
     // beside itself; scaffolding outside it (AGENTS.md, .gitignore, docs/ARCHITECTURE.md) is

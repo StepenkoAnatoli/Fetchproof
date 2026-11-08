@@ -9,6 +9,7 @@ import path from 'node:path';
 import { parseFlags, kitCommand, refuseUnknownFlags, checkFlagValues, writeFailure } from '../lib/core.mjs';
 import { scaffoldProject, LAYOUT, GATE_MARKERS, validateProject, UNTITLED_TOPIC } from '../lib/scaffold.mjs';
 import { resolveTopic } from '../lib/decompose.mjs';
+import { escapeLine } from '../lib/corpus.mjs';
 import { KIT_HOME } from '../lib/machine.mjs';
 
 const { flags, positional } = parseFlags(process.argv.slice(2));
@@ -85,7 +86,9 @@ if (result.backups.length) process.stdout.write(`  kept the replaced content as 
 if (existingTopic && !flags.force) {
   process.stdout.write(`  already a project about "${existingTopic}" - existing files were kept\n`);
   const asked = typeof flags.topic === 'string' ? flags.topic.trim() : '';
-  if (asked && asked !== existingTopic) {
+  // The heading holds the topic as the scaffold writes it into Markdown (`escapeLine`), or as given by a
+  // scaffold from before it did: the same topic holding a `<` is not another one.
+  if (asked && asked !== existingTopic && escapeLine(asked) !== existingTopic) {
     // --force is refused over a collected corpus (#301), so it is offered only where it would run.
     const collected = (() => {
       try { return fs.readFileSync(path.join(dir, 'research', 'raw', '.fetches.jsonl'), 'utf8').split(/\r?\n/).some((line) => line.trim()); } catch { return false; }

@@ -2,7 +2,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { test, describe, assert, makePassingProject, makeProject, corrupt, fs, requireSymlink } from './harness.mjs';
-import { PATHS, HEADERS, resolve, writeText, readText, sha256File, isRegularFile } from '../lib/core.mjs';
+import { PATHS, HEADERS, resolve, writeText, readText, sha256File, isRegularFile, urlKey } from '../lib/core.mjs';
 import {
   readCorpus, readCaptures, readLedger, parseTable, parseCapture, splitRow, escapeCell, tableRow,
   repairRowArity, captureEntry, rememberCapture, cacheDecision, traceOf, captureOf,
@@ -2754,9 +2754,11 @@ test('escapeRawHtml writes a backslash before each `<` GitHub would read as raw 
 // The same review, M-H1, through every writer: raw HTML in a cell that leaves the browser in a
 // comment puts the cell's own table in doubt (ADR-0203, decision 8; TC2 above), and a builder's
 // request written into the contract, or a plan's note in the sources table, did so as a page's
-// prose and title did. The writers write every cell but a URL with its `<` escaped; a URL is
-// written as given, as the checks compare it as a URL and `upsertRow` matches it as its key.
-test('the writers write a cell holding raw HTML so that its table stays judged, and a URL as it is', () => {
+// prose and title did. The writers write every cell but a URL with its `<` escaped. A URL was
+// written as given until the fresh-eyes re-review of ab08129, F3, found one reaching a table from
+// a request, a remote agent or a search: it is written with its `<` as `%3C`, which the checks
+// read as the same URL, and `upsertRow` matches it as written (ADR-0207, amended 2026-11-08).
+test('the writers write a cell holding raw HTML so that its table stays judged, and a URL with its `<` as %3C', () => {
   const BS = String.fromCharCode(92);
   const dir = makeProject();
   const html = 'x <?x > <!-- ?> y';
@@ -2769,14 +2771,129 @@ test('the writers write a cell holding raw HTML so that its table stays judged, 
   assert.deepEqual(unknowns.rows.map((r) => [r.ID, r.Unknown]), [['U-1', `What does ${escaped} do?`], ['U-2', 'q']]);
 
   const url = 'https://example.invalid/a<b';
+  const written = 'https://example.invalid/a%3Cb';
   appendRow(dir, PATHS.evidence, HEADERS.evidence, ['E-01', '2026-11-08', 'S', url, `${html} | and a pipe`, 'research/raw/a.md']);
-  assert.equal(lastLine(PATHS.evidence), `| E-01 | 2026-11-08 | S | ${url} | ${escaped} ${BS}| and a pipe | research/raw/a.md |`);
+  assert.equal(lastLine(PATHS.evidence), `| E-01 | 2026-11-08 | S | ${written} | ${escaped} ${BS}| and a pipe | research/raw/a.md |`);
   assert.deepEqual(parseTable(readText(resolve(dir, PATHS.evidence)), HEADERS.evidence).problems, []);
+  assert.equal(urlKey(written), urlKey(url), 'the URL as written is not the same URL');
 
   upsertRow(dir, PATHS.sources, HEADERS.sources, [url, 'S', html, '2026-11-08', `U-1 ${html}`]);
   upsertRow(dir, PATHS.sources, HEADERS.sources, [url, 'S', `${html} again`, '2026-11-09', 'U-1']);
   const sources = parseTable(readText(resolve(dir, PATHS.sources)), HEADERS.sources);
   assert.deepEqual(sources.problems, []);
-  assert.deepEqual(sources.rows.map((r) => [r.URL, r.Title]), [[url, `${escaped} again`]], 'the second write did not replace the row its URL keys');
+  assert.deepEqual(sources.rows.map((r) => [r.URL, r.Title]), [[written, `${escaped} again`]], 'the second write did not replace the row its URL keys');
   assert.equal(tableHidden(readText(resolve(dir, PATHS.sources)), HEADERS.sources), null);
+});
+
+// The fresh-eyes re-review of ab08129 (2026-11-08), F2 and F4: GitHub's autolink extension runs a
+// bare http, https or ftp URL, or one starting `www.`, up to the first space or `<`, the backslash
+// the writers put before that `<` included, so the `<` opened raw HTML again; and a harmless one
+// showed a backslash the page never had, in a link to `%5C`. The bare link is not made there: a
+// backslash before the `:` after its scheme, or the dot after its `www` (each shape rendered by
+// GitHub in both modes, 2026-11-08, showing the page's text). A URL in link text or a code span,
+// or one a space ends, makes no such link and is left. On the code before, the backslash before
+// the `<` was all that was written.
+test('escapeRawHtml keeps a bare URL from taking in the backslash it writes before a `<`', () => {
+  const BS = String.fromCharCode(92);
+  const BT = String.fromCharCode(96);
+  const { escapeRawHtml } = corpusLib;
+  const pi = `${BS}<?x > ${BS}<!-- ?>`;
+  const cases = [
+    ['a http://x.example/<?x > <!-- ?> b', `a http${BS}://x.example/${pi} b`],
+    ['a www.x.example/<?x > <!-- ?> b', `a www${BS}.x.example/${pi} b`],
+    ['a ftp://x.example/<?x > <!-- ?> b', `a ftp${BS}://x.example/${pi} b`],
+    ['a (http://x.example/<?x > <!-- ?>) b', `a (http${BS}://x.example/${pi}) b`],
+    [`a https://x.example/${BS}<?x > <!-- ?> b`, `a https${BS}://x.example/${pi} b`],
+    ['GET https://api.example.com/v1/users/<user_id> now', `GET https${BS}://api.example.com/v1/users/${BS}<user_id> now`],
+    ['http://a.example/http://b.example/<b>', `http${BS}://a.example/http${BS}://b.example/${BS}<b>`],
+    ['see http://x.example/ <b>', `see http://x.example/ ${BS}<b>`],
+    ['[http://x.example/<b>](https://y.example)', `[http://x.example/${BS}<b>](https://y.example)`],
+    [`${BT}http://x.example/<b>${BT}`, `${BT}http://x.example/${BS}<b>${BT}`],
+    ['http://x.example/<https://y.example/>', 'http://x.example/<https://y.example/>'],
+  ];
+  for (const [value, written] of cases) {
+    assert.equal(escapeRawHtml(value), written, JSON.stringify(value));
+    assert.equal(escapeRawHtml(written), written, `${JSON.stringify(value)}: written again, it changed`);
+  }
+});
+
+// The same re-review, F2, through the writers: such a cell put its table in doubt with the
+// backslash written, and the next row was refused - 7 of the review's 22 contexts, and GitHub hid
+// the same 7. Now every one is judged and the next row is written.
+test('a cell with a URL glued to raw HTML leaves its table judged, and the next row is written', () => {
+  const BS = String.fromCharCode(92);
+  const pi = '<?x > <!-- ?>';
+  const findings = [`a http://x.example/${pi} b`, `a www.x.example/${pi} b`, `a ftp://x.example/${pi} b`,
+    `a https://x.example/${BS}${pi} b`, `a https://x.example/${BS}${BS}${pi} b`, `a (http://x.example/${pi}) b`, `a <http://x.example/${pi}> b`];
+  for (const finding of findings) {
+    const dir = makeProject();
+    appendRow(dir, PATHS.evidence, HEADERS.evidence, ['E-01', '2026-11-08', 'S', 'https://example.invalid/a', finding, 'research/raw/a.md']);
+    assert.equal(tableHidden(readText(resolve(dir, PATHS.evidence)), HEADERS.evidence), null, JSON.stringify(finding));
+    appendRow(dir, PATHS.evidence, HEADERS.evidence, ['E-02', '2026-11-08', 'S', 'https://example.invalid/b', 'an ordinary row', 'research/raw/b.md']);
+    assert.deepEqual(parseTable(readText(resolve(dir, PATHS.evidence)), HEADERS.evidence).rows.map((r) => r.ID), ['E-01', 'E-02'], JSON.stringify(finding));
+  }
+});
+
+// The same re-review, F3: a URL reaches the URL cells as another machine or a search spelled it -
+// `urlProblem` asks only that `new URL()` parse it - and `https://docs.example.com/<?x><!--?>` from a
+// builder's request put the evidence and the sources tables in doubt (GitHub hid both pages after
+// the link). Written with its `<` as `%3C`, both stay judged, the citation still names its capture's
+// URL, and the sources row a URL keys is found again - one written raw before as well. On the code
+// before, both tables were in doubt.
+test('a URL holding raw HTML is written with its `<` as %3C, and both tables stay judged', () => {
+  const dir = makeProject();
+  const url = 'https://docs.example.com/<?x><!--?>';
+  const written = 'https://docs.example.com/%3C?x>%3C!--?>';
+  appendRow(dir, PATHS.evidence, HEADERS.evidence, ['E-01', '2026-11-08', 'P', url, 'An ordinary sentence.', 'research/raw/a.md']);
+  upsertRow(dir, PATHS.sources, HEADERS.sources, [url, 'P', 'Docs page', '2026-11-08', 'U-1 request r-0001']);
+  for (const [rel, header] of [[PATHS.evidence, HEADERS.evidence], [PATHS.sources, HEADERS.sources]]) {
+    assert.equal(tableHidden(readText(resolve(dir, rel)), header), null, `${rel} is in doubt`);
+  }
+  assert.equal(parseTable(readText(resolve(dir, PATHS.evidence)), HEADERS.evidence).rows[0].URL, written);
+  assert.equal(urlKey(written), urlKey(url));
+  upsertRow(dir, PATHS.sources, HEADERS.sources, [url, 'P', 'Docs page, again', '2026-11-09', 'U-1 request r-0001']);
+  assert.deepEqual(parseTable(readText(resolve(dir, PATHS.sources)), HEADERS.sources).rows.map((r) => [r.URL, r.Title]), [[written, 'Docs page, again']]);
+  // A row written before the URL was escaped holds it as given, and its key is matched so.
+  const old = 'https://example.invalid/a<b';
+  const file = resolve(dir, PATHS.sources);
+  writeText(file, `${readText(file).trimEnd()}\n| ${old} | S | Old title | 2026-11-01 | U-2 |\n`);
+  upsertRow(dir, PATHS.sources, HEADERS.sources, [old, 'S', 'New title', '2026-11-09', 'U-2']);
+  assert.deepEqual(parseTable(readText(file), HEADERS.sources).rows.map((r) => [r.URL, r.Title]),
+    [[written, 'Docs page, again'], ['https://example.invalid/a%3Cb', 'New title']], 'a row written before was not found by its URL');
+});
+
+// The same re-review, F1: the scaffold and the drafters write a topic - text from outside - on a
+// line of its own and in headings. `escapeLine` writes it as one line that shows it: no raw HTML,
+// a backslash before a code fence it opens with, its line ends as spaces. Written again, it is
+// unchanged. On the code before, there was no such function.
+test('escapeLine writes a topic as one line of Markdown that shows it', () => {
+  const BS = String.fromCharCode(92);
+  const BT = String.fromCharCode(96);
+  const fence = BT.repeat(3);
+  const { escapeLine } = corpusLib;
+  const cases = [
+    ['Styling the <select> element', `Styling the ${BS}<select> element`],
+    [`${fence}js tricks`, `${BS}${fence}js tricks`],
+    ['~~~ tilde fence', `${BS}~~~ tilde fence`],
+    [`  ${fence} indented`, `  ${BS}${fence} indented`],
+    [`a ${fence} inside`, `a ${fence} inside`],
+    ['<!-- a comment topic', `${BS}<!-- a comment topic`],
+    ['two\nlines\r\nhere', 'two lines here'],
+    ['plain topic', 'plain topic'],
+  ];
+  for (const [value, written] of cases) {
+    assert.equal(escapeLine(value), written, JSON.stringify(value));
+    assert.equal(escapeLine(written), written, `${JSON.stringify(value)}: written again, it changed`);
+  }
+});
+
+// The same re-review's class: a query or a host the map writes in a code span held a backtick, and a
+// span of one backtick closed there, so what followed was read as Markdown. `codeSpan` fences the
+// text with a run longer than any it holds. On the code before, there was no such function.
+test('codeSpan holds any text whole', () => {
+  const BT = String.fromCharCode(96);
+  const { codeSpan } = corpusLib;
+  assert.equal(codeSpan('docs.example.com'), `${BT}docs.example.com${BT}`);
+  assert.equal(codeSpan(`a ${BT}b${BT} <!-- c`), `${BT}${BT}a ${BT}b${BT} <!-- c${BT}${BT}`);
+  assert.equal(codeSpan(`${BT}${BT}${BT}x`), `${BT.repeat(4)} ${BT.repeat(3)}x ${BT.repeat(4)}`);
 });

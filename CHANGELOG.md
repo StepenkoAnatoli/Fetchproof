@@ -5,6 +5,27 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a URL glued to raw HTML, a URL holding a `<` and a topic holding raw HTML no longer put the kit's own
+  tables in doubt** (the fresh-eyes re-review of ab08129, F1 to F5, and a lead it found outside its task;
+  ADR-0207, amended, and ADR-0212). The escape of the entry below on a page that shows HTML in its text was
+  undone after a bare URL: GitHub's autolink runs `http://localhost/<?php if ($a > 1) echo "<!--"; ?>` up to the
+  `<` and takes the backslash before it into the link, so the `<` opened raw HTML again, the table was in doubt
+  and the next page was refused (F2), and a harmless `/v1/users/<user_id>` showed a backslash, in a link to
+  `%5C` (F4). Now a backslash goes before such a URL's `:`, or the dot after its `www`, and GitHub shows the text
+  as the page had it, with no link. A URL was written as given, and one from a builder's request, a remote
+  agent's `collect` or a search result holding `<?x><!--?>` put both its tables in doubt (F3): its `<` is now
+  written as `%3C`, which the checks read as the same URL. The topic was written as given into the contract's
+  heading, the map and the brief's title, so `Styling the <select> element` put both tables in doubt and in CI
+  failed the gate after the paid collection (F1): it is now written as one line of Markdown that shows it, and
+  `plan.json` keeps it as given. The rest of what the kit writes from outside is written so too: the map's rows,
+  a search's titles, a page's headings and a vendor's errors, the brief's quote of a prior and the timeline's
+  details carry no raw HTML, and a host, a query or an owner is written in a code span that holds it whole.
+  Behind a redirect, an untouched Finding over a page with no title and no sentence read as rewritten, a
+  fail-open toward approval: it now reads as the collector's draft. A topic holding a `<` shows its backslash in the
+  manifests and in `new-project`'s "already a project about" line. A machine that derives approval over a
+  corpus this version collected must run this version or later: an older kit reads an escaped row as
+  rewritten (F5). Rows written before keep their `<`; where a bare URL runs into one, the refusal's remedy
+  does not work there, and a backslash before the URL's `:` does.
 - **Fixed: the browser route sends each request to the proxy Node's fetch would use, and doctor names it**
   (independent audit 2026-11-04, U02 and its remaining unknown 7; the review of #441, its F02 check;
   ADR-0213). The browser route took the first set of `HTTPS_PROXY`, `https_proxy`, `HTTP_PROXY`,

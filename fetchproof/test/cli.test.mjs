@@ -1447,6 +1447,19 @@ test('new-project over an existing project says it kept it, and that --topic was
   assert.doesNotMatch(same.all, /was not applied/, 'the same topic again is not a conflict');
 });
 
+// A guard for the fresh-eyes re-review of ab08129 (2026-11-08), F1: the contract's heading now holds a
+// topic as one line of Markdown that shows it (`escapeLine`), so the same topic holding a `<` is read
+// back with a backslash in it, and must not be told it is another one. On the code before, the
+// heading held the topic as given and passes; the fix without the comparison does not.
+test('new-project over a project whose topic holds a `<` reads it as the same topic', () => {
+  const dir = path.join(tempDir('fp-np-angle-'), 'p');
+  const topic = 'Styling the <select> element';
+  assert.equal(run('new-project.mjs', [dir, '--topic', topic], { root: tempDir() }).status, 0);
+  const same = run('new-project.mjs', [dir, '--topic', topic], { root: tempDir() });
+  assert.equal(same.status, 0, same.all);
+  assert.doesNotMatch(same.all, /was not applied/, same.all);
+});
+
 // #301 (2026-10-17): `new-project --force` replaced every file with its template and kept
 // none, while `brief --force` keeps the brief it replaces; on a collected corpus it left 27
 // captures no row cited. A file with content is now kept as <file>.bak-<date>, and a project

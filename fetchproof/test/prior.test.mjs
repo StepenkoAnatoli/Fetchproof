@@ -358,3 +358,21 @@ test('a prior file over the capture bound is refused by name, before it is read'
   assert.match(got.refusal, /big\.md is 10\.0 MB, over the 10 MB a prior may be/);
   assert.throws(() => registerPrior(makeProject(), 'x'.repeat(CAPTURE_MAX_BYTES + 1)), /over the 10 MB a prior may be/);
 });
+
+// The class of the fresh-eyes re-review of ab08129 (2026-11-08), F1-F3: a prior is text from
+// outside - a remote agent's `collect` registers one - and the brief quoted it as it stood, so raw
+// HTML in it that leaves the browser in a comment hid the rest of the brief on GitHub, its judged
+// sections with it (rendered in both modes, 2026-11-08), while the kit read them answered. The quote
+// shows it with no raw HTML; research/PRIOR.md is evidence and keeps its bytes. On the code before,
+// the quote was raw.
+test('the drafted brief quotes a prior holding raw HTML with its `<` escaped, and PRIOR.md keeps its bytes', () => {
+  const BS = String.fromCharCode(92);
+  const dir = makeProject();
+  const text = `${GOOD} The docs show <?x > <!-- ?> in a template, and http://x.example/<?x > <!-- ?> beside it.`;
+  registerPrior(dir, text);
+  renderBrief(dir, { force: true });
+  const brief = readText(resolve(dir, PATHS.brief));
+  assert.ok(brief.includes(`The docs show ${BS}<?x > ${BS}<!-- ?> in a template, and http${BS}://x.example/${BS}<?x > ${BS}<!-- ?> beside it.`),
+    brief.slice(brief.indexOf('## The prior'), brief.indexOf('## Intent')));
+  assert.equal(readText(resolve(dir, PRIOR_PATH)), `${text}\n`, 'the registered prior was rewritten');
+});

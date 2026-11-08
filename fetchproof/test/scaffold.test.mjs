@@ -10,6 +10,8 @@ import {
   validateProject, renderTemplate, unresolvedPlaceholders, templateFiles, TEMPLATE_DIR, missingKitLines,
 } from '../lib/scaffold.mjs';
 import { isGated } from '../lib/gate.mjs';
+import { readCorpus } from '../lib/corpus.mjs';
+import { applyRequest } from '../lib/requests.mjs';
 
 describe('scaffold');
 
@@ -319,5 +321,23 @@ test('a folder that was not yet a kit project repairs nothing', () => {
 test('the agent instructions run decompose on the project\'s own topic', () => {
   for (const file of [path.join(KIT_ROOT, 'skill', 'SKILL.md'), path.join(TEMPLATE_DIR, 'AGENTS.md')]) {
     assert.doesNotMatch(readText(file), /decompose\.mjs"? --topic "<topic>"/, `${file} still asks for the topic again`);
+  }
+});
+
+// The fresh-eyes re-review of ab08129 (2026-11-08), F1: the topic - a flag, a builder's request, a
+// remote agent's `collect` - was written as it stood into the contract's heading and the map's Topic
+// section, and `Styling the <select> element`, a PHP processing instruction or a topic opening with
+// a code fence put the contract's and the map's tables in doubt: in CI the gate's hygiene failed
+// after the paid collection, and a builder's request into the new project was refused (GitHub showed
+// neither table). The Markdown files now take it as one line that shows it; plan.json keeps it as
+// given. On the code before, hygiene named a table-split and applyRequest threw TABLE_HIDDEN.
+test('a topic holding raw HTML or opening with a code fence leaves the contract and the map judged', () => {
+  const fence = String.fromCharCode(96).repeat(3);
+  for (const topic of ['Styling the <select> element on mobile Safari', 'Output comments with <?php if ($a > 1) echo "<!--"; ?> in PHP templates', `${fence}js tricks`]) {
+    const dir = scaffoldProject(tempDir(), { topic, kit: KIT_ROOT }).dir;
+    const corpus = readCorpus(dir);
+    assert.deepEqual(corpus.problems.filter((p) => p.kind === 'table-split'), [], JSON.stringify(topic));
+    assert.equal(corpus.plan.topic, topic, 'plan.json does not keep the topic as given');
+    assert.equal(applyRequest(dir, 'r-0001', { fact: 'The rate limit', blocks: 'The design', urls: ['https://docs.example.com/limits'] }, 1).unknown, 'U-1');
   }
 });

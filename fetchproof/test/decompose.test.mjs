@@ -3,10 +3,10 @@
 
 import { spawnSync } from 'node:child_process';
 import { test, describe, assert, makeProject, makePassingProject, fs, path, KIT_ROOT } from './harness.mjs';
-import { PATHS, resolve, readText, listFiles, writeText } from '../lib/core.mjs';
+import { PATHS, HEADERS, resolve, readText, listFiles, writeText } from '../lib/core.mjs';
 import { decompose, parseRecipe, loadRecipe, docsHosts, scrapeOrder, ownerOf, topicQueries, RECIPE_DIR, searchSummary, outlineOf, resolveTopic } from '../lib/decompose.mjs';
 import { UNIVERSAL_DIMENSIONS, seedRows, coverageOfUniversals } from '../lib/dimensions.mjs';
-import { readCorpus } from '../lib/corpus.mjs';
+import { readCorpus, tableHidden } from '../lib/corpus.mjs';
 import { searchUsage } from '../lib/research-run.mjs';
 import { runCheck } from '../lib/checks.mjs';
 
@@ -762,4 +762,38 @@ test('a search result carrying credentials is neither listed nor scraped', () =>
   decompose(dir, { topic: 'Example', adapter, maxScrapes: 5 });
   assert.deepEqual(fetched, ['https://docs.example.com/pricing']);
   assert.doesNotMatch(readText(resolve(dir, PATHS.map)), /hunter2/);
+});
+
+// The fresh-eyes re-review of ab08129 (2026-11-08), F1, in the map decompose drafts: the topic was
+// written as it stood, and `<select>` in it put the subtopic table in doubt. And the class beside it:
+// a search's titles and URLs, a vendor's error and a captured page's headings are text from outside,
+// and raw HTML in them that leaves the browser in a comment (`<?x > <!-- ?>`) hid the rest of the map
+// on GitHub (rendered in both modes, 2026-11-08). Each is written as Markdown that shows it, and the
+// table stays judged. On the code before, the table was in doubt and each was written raw.
+test('the map written over a topic and search results holding raw HTML keeps its table judged', () => {
+  const BS = String.fromCharCode(92);
+  const pi = '<?x > <!-- ?>';
+  const esc = `${BS}<?x > ${BS}<!-- ?>`;
+  const dir = makeProject();
+  const page = `# Limits\n\n## Requests ${pi} per minute\n\n${PAGE}\n`;
+  const results = [
+    { url: 'https://docs.example.com/widget-limits', title: `Widget limits and select rules ${pi} docs` },
+    { url: 'https://docs.example.com/a<b', title: '' },
+  ];
+  const adapter = {
+    name: 'stub-transport',
+    search: (query) => (query.includes('pricing') ? { ok: false, error: `HTTP 500 ${pi} upstream` } : { ok: true, query, results }),
+    runScrape: (url) => ({ ok: true, url, title: 'Limits', markdown: page, statusCode: 200, transport: 'stub-transport', completeness: 'full', cmd: `stub scrape ${url}` }),
+  };
+  decompose(dir, { topic: 'Widget limits and <select> rules', adapter, maxScrapes: 1 });
+  const map = readText(resolve(dir, PATHS.map));
+  assert.equal(tableHidden(map, HEADERS.subtopics), null, 'the subtopic table is in doubt');
+  const lines = map.split('\n');
+  for (const line of [`Widget limits and ${BS}<select> rules`,
+    `- [Widget limits and select rules ${esc} docs](https://docs.example.com/widget-limits)`,
+    `- [https${BS}://docs.example.com/a${BS}<b](https://docs.example.com/a%3Cb)`,
+    `  - Requests ${esc} per minute`]) {
+    assert.ok(lines.includes(line), `the map does not hold ${JSON.stringify(line)}`);
+  }
+  assert.ok(map.includes(`: HTTP 500 ${esc} upstream`), 'the vendor error is not written with its HTML escaped');
 });

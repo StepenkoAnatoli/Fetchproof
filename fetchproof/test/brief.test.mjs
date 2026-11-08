@@ -585,3 +585,40 @@ test('the timeline says what a migration and a prior were, not "undefined -> und
   assert.equal(details[3], 'https://x.invalid/a -> research/raw/a.md (browser)');
   for (const d of details) assert.doesNotMatch(d, /undefined|^ -> $/);
 });
+
+// The fresh-eyes re-review of ab08129 (2026-11-08), F1, in the brief: its title is the map's Topic or,
+// with none, plan.json's - which holds the topic as given - and written as it stood a topic holding
+// raw HTML hid the brief on GitHub, its judged sections with it. It is written as one line that shows
+// it, and a topic the map already holds so is not escaped twice. On the code before, it was raw.
+test('the brief\'s title shows a topic holding raw HTML, from plan.json or the map', async () => {
+  const { makeProject } = await import('./harness.mjs');
+  const BS = String.fromCharCode(92);
+  const topic = 'Output comments with <?php if ($a > 1) echo "<!--"; ?> in PHP templates';
+  const title = `# Brief - Output comments with ${BS}<?php if ($a > 1) echo "${BS}<!--"; ?> in PHP templates`;
+  const fromPlan = makeProject();
+  writeText(resolve(fromPlan, PATHS.plan), `${JSON.stringify({ topic, queries: [], urls: [] }, null, 2)}\n`);
+  renderBrief(fromPlan, { force: true });
+  assert.equal(readText(resolve(fromPlan, PATHS.brief)).split('\n')[0], title);
+  const fromMap = makeProject(undefined, { topic, content: true });
+  renderBrief(fromMap, { force: true });
+  assert.equal(readText(resolve(fromMap, PATHS.brief)).split('\n')[0], title, 'the map\'s topic was escaped twice');
+});
+
+// The same re-review's class, in the timeline: a detail holds text from outside - a URL as asked
+// for, a vendor's error - and an error holding `<?x > <!-- ?>` put the timeline's table in doubt and
+// hid the rest of it on GitHub (rendered in both modes, 2026-11-08). It is written with no raw HTML,
+// as the row writers write a cell. On the code before, the reader put the table in doubt.
+test('the timeline writes a failed fetch\'s error with no raw HTML, and its table stays judged', async () => {
+  const { renderTimeline } = await import('../lib/timeline.mjs');
+  const { collectOne } = await import('../lib/collect.mjs');
+  const { makeProject } = await import('./harness.mjs');
+  const { tableHidden } = await import('../lib/corpus.mjs');
+  const BS = String.fromCharCode(92);
+  const dir = makeProject(undefined, { content: true });
+  const runScrape = (url) => ({ ok: false, url, error: 'HTTP 503 <?x > <!-- ?> maintenance page', transport: 'stub-transport', cmd: 'stub' });
+  assert.equal(collectOne(dir, 'https://docs.example.com/down', { runScrape, corpus: readCorpus(dir) }).status, 'failed');
+  renderTimeline(dir);
+  const text = readText(resolve(dir, PATHS.timeline));
+  assert.equal(tableHidden(text, ['When', 'What', 'Detail']), null, 'the timeline table is in doubt');
+  assert.ok(text.includes(`https://docs.example.com/down - HTTP 503 ${BS}<?x > ${BS}<!-- ?> maintenance page |`), text);
+});

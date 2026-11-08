@@ -56,9 +56,10 @@ const BACKSLASH = String.fromCharCode(92);
  * written again is unchanged. A `<` that opens an autolink (`AUTOLINK_URI`, `AUTOLINK_EMAIL`, the
  * reader's) is left too: GitHub tries an autolink first, and what a scheme and a colon or an
  * address follow is no tag, so GitHub writes it as text where it reads no autolink. GitHub shows
- * the `<`, and the backslash only inside a code span. A quote of the text still matches its
- * capture, as the comparison drops backslashes on both sides (`normalizeForMatch`). The writers
- * write a cell so (`escapedCells`, ADR-0207).
+ * the `<`, and the backslash only inside a code span. A bare URL that would run up to such a `<`
+ * and take its backslash in is kept from being a link (`unglued`). A quote of the text still
+ * matches its capture, as the comparison drops backslashes on both sides (`normalizeForMatch`). The
+ * writers write a cell so (`escapedCells`, ADR-0207).
  */
 export function escapeRawHtml(text) {
   const s = String(text ?? '');
@@ -71,7 +72,71 @@ export function escapeRawHtml(text) {
     out += ch;
     run = ch === BACKSLASH ? run + 1 : 0;
   }
-  return out;
+  return out.includes('://') || out.includes('www.') ? unglued(out) : out;
+}
+
+const NO_LABELS = new Map();
+
+/**
+ * `text` with no bare link that takes in the backslash before a `<`. GitHub's autolink extension
+ * (`url_match`, `www_match`; the reader's `urlMatch` and `wwwMatch`) runs a bare http, https or ftp
+ * URL, or one that starts `www.`, up to the first space or `<`, a backslash before that `<`
+ * included: the link took the escape in, and the `<` opened raw HTML again - `http://localhost/<?php`
+ * put its table in doubt with the backslash written (the fresh-eyes re-review of ab08129, F2), and
+ * `.../users/<user_id>` showed a backslash the page never had, in a link to `%5C` (F4). Where the
+ * reader's own reading of `text` makes such a link, a backslash goes before the `:` after its scheme,
+ * or before the dot after its `www`: GitHub shows that character alone and makes no link there, so
+ * the text reads as before, without the link, and the `<` stays escaped (rendered in both of
+ * GitHub's modes on 2026-11-08). Done until no link is left so, as one removed may uncover another
+ * that it ran over.
+ */
+function unglued(text) {
+  let out = text;
+  for (;;) {
+    const links = [];
+    footnoteRefs(out, NO_LABELS, [], links);
+    const glued = links.find(({ end }) => out[end] === '<' && out[end - 1] === BACKSLASH);
+    if (!glued) return out;
+    const at = out[glued.at] === ':' ? glued.at : glued.at + 3;
+    out = `${out.slice(0, at)}${BACKSLASH}${out.slice(at)}`;
+  }
+}
+
+/**
+ * `url` as the writers write it into Markdown: each `<` as `%3C`, which is how the URL parser writes
+ * it, so `urlKey` reads it as the same URL and GitHub reads no raw HTML in it. A URL reaches a
+ * table as another machine or a search spelled it - a builder's request, a remote agent's
+ * `collect`, a search result - and one holding `<?x><!--?>` put both tables it was written into in
+ * doubt (the fresh-eyes re-review of ab08129, F3). A backslash is no remedy there: `urlKey` reads
+ * one in a path as a slash.
+ */
+export function escapeUrl(url) {
+  return String(url ?? '').replace(/</g, '%3C');
+}
+
+/**
+ * `text` as one line of Markdown that shows it: its line ends as spaces, a backslash before a code
+ * fence it opens with - which runs past the line, to the end of the file, and takes every table
+ * below it in - and no raw HTML (`escapeRawHtml`). Written again, it is unchanged. The scaffold and
+ * the drafters write a topic so: written as it stood into the contract's heading and the map's
+ * Topic section, `Styling the <select> element` put both tables in doubt, and a topic opening with
+ * three backticks put the map's in a fence (the fresh-eyes re-review of ab08129, F1).
+ */
+export function escapeLine(text) {
+  const one = String(text ?? '').replace(/\r\n?|\n/g, ' ');
+  return escapeRawHtml(one.replace(/^( {0,3})(`{3}|~{3})/, (all, indent, fence) => `${indent}${BACKSLASH}${fence}`));
+}
+
+/**
+ * `text` as an inline code span, which GitHub shows as it stands: between runs of backticks one
+ * longer than any it holds, with a space inside each where it begins or ends with one. In a span
+ * of one backtick, a backtick in the text closed it, and what followed was read as Markdown.
+ */
+export function codeSpan(text) {
+  const s = String(text ?? '');
+  const fence = '`'.repeat(Math.max(0, ...(s.match(/`+/g) ?? []).map((run) => run.length)) + 1);
+  const pad = s.startsWith('`') || s.endsWith('`') ? ' ' : '';
+  return `${fence}${pad}${s}${pad}${fence}`;
 }
 
 export function tableRow(cells) {
@@ -652,11 +717,12 @@ function atxContent(s, from) {
  *
  * Given `spans`, the raw HTML GitHub writes as it stands is added to it, `{ start, end }` in `source`:
  * in a link's text too, but not in an image's, which GitHub writes escaped, nor in a reference's
- * brackets, which it drops (G-1).
+ * brackets, which it drops (G-1). Given `links`, each bare link the autolink extension makes is added
+ * to it, `{ at, end }`: the index of the `:` or the `w` it was tried at, and of its end (`unglued`).
  */
-function footnoteRefs(source, refmap, spans = null) {
+function footnoteRefs(source, refmap, spans = null, links = null) {
   const refsPossible = source.includes('[') && (source.includes('^') || source.includes('&#') || source.includes('&Hat;'));
-  if (!refsPossible && !(spans && source.includes('<'))) return [];
+  if (!refsPossible && !links && !(spans && source.includes('<'))) return [];
   const text = rtrimSpace(source);
   // A code span closes at the next run of exactly its opener's backticks; a run over 1000 closes none.
   const runs = new Map();
@@ -803,6 +869,7 @@ function footnoteRefs(source, refmap, spans = null) {
       // A run of text; at a `:` or a `w` outside every bracket, an autolink first (autolink.c).
       const link = stack.length ? -1 : c === ':' ? urlMatch(text, p) : c === 'w' ? wwwMatch(text, p) : -1;
       if (link >= 0) {
+        links?.push({ at: p, end: link });
         p = link;
         continue;
       }
@@ -3083,11 +3150,12 @@ export function assertTablesWritable(root, tables = [[PATHS.evidence, HEADERS.ev
  * quoted value puts the cell's own table in doubt (ADR-0203, decision 8), and the collector wrote a
  * page's prose and title there as the page had them: `<?php if ($a > 1) echo "<!--"; ?>` in a
  * Finding refused every later write and failed the gate (the fresh-eyes review of #441 and #442,
- * M-H1; ADR-0207). A URL is written as it was fetched: the checks compare it as a URL, and the
- * collector as the string it fetched.
+ * M-H1; ADR-0207). A URL is written with its `<` as `%3C` (`escapeUrl`): the checks compare it as a
+ * URL, which reads the same, and the collector and `upsertRow` compare it as written (the fresh-eyes
+ * re-review of ab08129, F3; ADR-0207, amended 2026-11-08).
  */
 function escapedCells(header, cells) {
-  return cells.map((cell, i) => (String(header[i] ?? '').trim().toLowerCase() === 'url' ? cell : escapeRawHtml(cell)));
+  return cells.map((cell, i) => (String(header[i] ?? '').trim().toLowerCase() === 'url' ? escapeUrl(cell) : escapeRawHtml(cell)));
 }
 
 /**
@@ -3136,7 +3204,8 @@ function appendChecked(file, text, header, cells, table) {
 
 /**
  * Replace the row whose first cell matches, or append it when there is none. Its cells carry no
- * raw HTML (`escapedCells`); the key is matched as given, a URL or an id.
+ * raw HTML (`escapedCells`); the key, a URL or an id, is matched as the writers write it, or as
+ * given, as a row written before they escaped it holds it.
  */
 export function upsertRow(root, rel, header, cells) {
   const file = resolve(root, rel);
@@ -3144,12 +3213,13 @@ export function upsertRow(root, rel, header, cells) {
   const { table, hidden } = writeCheck(text, header);
   if (hidden) throw tableHiddenError(rel, hidden);
   const onDisk = table.found ? table.header : null;
-  const aligned = alignToHeader(header, escapedCells(header, cells), onDisk);
+  const escaped = escapedCells(header, cells);
+  const aligned = alignToHeader(header, escaped, onDisk);
   // The key is the canonical first column's value, matched in whichever position that
   // column occupies on disk.
   const keyAt = onDisk ? onDisk.findIndex((name) => name.trim().toLowerCase() === header[0].trim().toLowerCase()) : 0;
-  const key = String(cells[0]).trim().toLowerCase();
-  const found = table.rows.find((r) => String(r.cells[keyAt < 0 ? 0 : keyAt]).trim().toLowerCase() === key);
+  const keys = new Set([escaped[0], cells[0]].map((key) => String(key).trim().toLowerCase()));
+  const found = table.rows.find((r) => keys.has(String(r.cells[keyAt < 0 ? 0 : keyAt]).trim().toLowerCase()));
   if (!found) return appendChecked(file, text, header, cells, table);
   const lines = text.split(/\r?\n/);
   const row = tableRow(aligned);

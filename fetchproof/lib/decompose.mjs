@@ -11,7 +11,10 @@ import path from 'node:path';
 import {
   PATHS, HEADERS, resolve, exists, readText, writeText, today, hostOf, uniq, listFiles, keepBackup,
 } from './core.mjs';
-import { readCorpus, cacheDecision, tableRow, appendJsonLine, parseCapture, parseTable, sectionOf, assertTablesWritable } from './corpus.mjs';
+import {
+  readCorpus, cacheDecision, tableRow, appendJsonLine, parseCapture, parseTable, sectionOf, assertTablesWritable,
+  escapeRawHtml, escapeUrl, escapeLine, codeSpan,
+} from './corpus.mjs';
 import { seedRows, UNIVERSAL_DIMENSIONS } from './dimensions.mjs';
 import { collectOne, DEFAULT_SOURCE_TYPE } from './collect.mjs';
 import { assertAppendable } from './provenance.mjs';
@@ -266,13 +269,24 @@ function mapHoldsContent(text) {
     || /^\s*-\s+\S/m.test(sectionOf(text, 'Candidate material'));
 }
 
+/**
+ * The map. What it holds from outside - the topic, a search's titles and URLs, a vendor's error, the
+ * headings of a captured page - is written as Markdown that shows it, as the row writers write a
+ * cell: the topic as one line (`escapeLine`), a URL with its `<` as `%3C` (`escapeUrl`), a query in a
+ * code span that holds it whole (`codeSpan`), the rest with no raw HTML (`escapeRawHtml`). Written as
+ * it stood, a topic holding `<select>` or opening with a code fence put the subtopic table in doubt
+ * (the fresh-eyes re-review of ab08129, F1), and a title, a heading or an error holding `<?x > <!-- ?>`
+ * hid the rest of the map on GitHub. The rows are escaped as the row writers escape theirs
+ * (ADR-0207's trigger: a topic seen to put the map in doubt).
+ */
 function mapBody({ topic, rows, hosts, material, date, recipe, failures = [], dryRun = false, outlines = null, ownerSkipped = [] }) {
+  const link = (text, url) => `[${escapeRawHtml(text)}](${escapeUrl(url)})`;
   const lines = [
     '# MAP - topic decomposition',
     '',
     '## Topic',
     '',
-    topic,
+    escapeLine(topic),
     '',
     '## Subtopics',
     '',
@@ -283,7 +297,7 @@ function mapBody({ topic, rows, hosts, material, date, recipe, failures = [], dr
     '',
     tableRow(HEADERS.subtopics),
     `|${HEADERS.subtopics.map(() => '---').join('|')}|`,
-    ...rows.map((row) => tableRow([row.id, row.text, row.why, row.status, row.coveredBy])),
+    ...rows.map((row) => tableRow([row.id, row.text, row.why, row.status, row.coveredBy].map((cell) => escapeRawHtml(cell)))),
     '',
     '## Coverage notes (per dimension)',
     '',
@@ -297,19 +311,19 @@ function mapBody({ topic, rows, hosts, material, date, recipe, failures = [], dr
   ];
   if (hosts.length) {
     lines.push('Likely owners of these facts (by how often a search pointed at them):', '');
-    for (const { host, score } of hosts) lines.push(`- \`${host}\` (${score})`);
+    for (const { host, score } of hosts) lines.push(`- ${codeSpan(host)} (${score})`);
     lines.push('');
   }
   if (material.length) {
     lines.push('Candidate pages:', '');
-    for (const row of material) lines.push(`- [${row.title || row.url}](${row.url})`);
+    for (const row of material) lines.push(`- ${link(row.title || row.url, row.url)}`);
     lines.push('');
   }
   if (ownerSkipped.length) {
     lines.push('Skipped on the likely owner - the relevance floor passed these over, because a terse',
       'title and an off-topic page look the same to it. If one is the page that owns the fact,',
       'name it in `research/plan.json` `urls` (ADR-0097):', '');
-    for (const row of ownerSkipped) lines.push(`- [${row.title || row.url}](${row.url}) - \`${row.owner}\``);
+    for (const row of ownerSkipped) lines.push(`- ${link(row.title || row.url, row.url)} - ${codeSpan(row.owner)}`);
     lines.push('');
   }
   // Three different empty maps, and they must not read alike: a dry run gathered nothing on
@@ -325,7 +339,7 @@ function mapBody({ topic, rows, hosts, material, date, recipe, failures = [], dr
     lines.push('Search failures - a map drafted from failed searches looks like a map of a quiet topic, so they are listed:', '');
     for (const f of failures) {
       const fell = f.degraded && f.fellBackTo ? ` - fell back to ${f.fellBackTo}` : (f.covered ? ' - answered by the other provider' : '');
-      lines.push(`- \`${scrubError(f.query)}\` on ${f.provider}: ${scrubError(f.error)}${fell}`);
+      lines.push(`- ${codeSpan(scrubError(f.query))} on ${f.provider}: ${escapeRawHtml(scrubError(f.error))}${fell}`);
     }
     lines.push('');
   }
@@ -336,8 +350,8 @@ function mapBody({ topic, rows, hosts, material, date, recipe, failures = [], dr
         'covers, as its own tables of contents say (STORM\'s perspective step, without the model).',
         'Not a verdict: a heading worth a subtopic becomes a row by your hand.', '');
       for (const page of outlines.outlines) {
-        lines.push(`- [${page.title}](${page.url})`);
-        for (const heading of page.headings) lines.push(`  - ${heading}`);
+        lines.push(`- ${link(page.title, page.url)}`);
+        for (const heading of page.headings) lines.push(`  - ${escapeRawHtml(heading)}`);
         if (page.more) lines.push(`  - _and ${page.more} more_`);
       }
       lines.push('');

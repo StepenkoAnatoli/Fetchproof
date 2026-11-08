@@ -17,7 +17,7 @@ import { retryWaitMs } from './firecrawl.mjs';
 import { standingFailure } from './fetch-failure.mjs';
 import {
   captureEntry, cacheDecision, rememberCapture, appendRow, upsertRow, nextId,
-  readCaptures, parseTable, readLedger, ledgerRank, CAPTURE_MAX_BYTES, assertTablesWritable,
+  readCaptures, parseTable, readLedger, ledgerRank, CAPTURE_MAX_BYTES, assertTablesWritable, escapeUrl,
 } from './corpus.mjs';
 import { appendFetch, withLock } from './provenance.mjs';
 import { firstFinding } from './finding.mjs';
@@ -390,7 +390,9 @@ export function collectOne(root, url, {
     // row stands: the fetch is in the ledger - the attempt is evidence, and it was paid for -
     // but a second row would supersede the first and make every citation of unchanged content
     // move for nothing (found 2026-10-02, break-test pass 3: rows=2, ledger=2, captures=1).
-    const standing = onDisk.rows.find((r) => r.Raw === entry.file && r.URL === entry.url);
+    // The URL cell holds the URL as the writers write it (`escapeUrl`), or as given in a row written
+    // before they escaped it (the fresh-eyes re-review of ab08129, F3).
+    const standing = onDisk.rows.find((r) => r.Raw === entry.file && (r.URL === entry.url || r.URL === escapeUrl(entry.url)));
     if (standing) {
       return {
         status: 'collected', url: entry.url, entry, row: { id: standing.ID, finding: standing.Finding },

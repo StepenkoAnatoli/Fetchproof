@@ -119,6 +119,10 @@ function derive(root, { corpus = null, env = {}, context = null, legacyFormat = 
   };
 }
 
+const BACKSLASH = String.fromCharCode(92);
+// A Finding that is a web address alone, read without the backslashes a writer puts in one (ADR-0207).
+const LONE_URL = /^https?:\/\/\S+$/i;
+
 /**
  * A Finding cell identical to what the extractor produces from the same capture was
  * never rewritten. Negative evidence only, and that is stated rather than implied: this
@@ -130,6 +134,11 @@ function derive(root, { corpus = null, env = {}, context = null, legacyFormat = 
  * FP-021 (F-2)). A word or a figure changed still counts; how much was changed is not graded.
  * A backslash a writer put before a `<` or a `|` is neither a letter nor a digit, so a cell
  * escaped as the writers write one compares as the sentence it holds, and so does one that is not.
+ *
+ * Over a page with no title from which the extractor takes no sentence, the collector drafted the URL
+ * it ASKED for, and the capture records the URL it got: behind a redirect the two differ, and an
+ * untouched row read as rewritten (the fresh-eyes re-review of ab08129, a lead it found outside its
+ * task; ADR-0212). There, a Finding that is one http(s) URL and nothing else is the collector's draft.
  */
 export function findingsReviewState(root, corpus) {
   const rows = corpus.evidence ?? [];
@@ -156,6 +165,7 @@ export function findingsReviewState(root, corpus) {
     // A backslash a writer put before `<` (ADR-0207) is neither a letter nor a digit, so a row the
     // collector wrote escaped still compares as drafted (the fresh-eyes review of #441 and #442, M-H1).
     if (sameAsDrafted(row.finding, extracted)) unrewritten.push(row.id);
+    else if (!front.title && !firstFinding(body, '') && LONE_URL.test(String(row.finding ?? '').split(BACKSLASH).join('').trim())) unrewritten.push(row.id);
   }
   return { reviewed: unrewritten.length === 0 && unresolved.length === 0, unrewritten, unresolved };
 }

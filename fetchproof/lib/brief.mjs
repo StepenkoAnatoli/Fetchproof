@@ -5,7 +5,7 @@
 // sections through it, so the writer and its readers cannot drift.
 
 import { PATHS, resolve, readText, writeText, today, documentCommand, sha256, foldLineEndings, keepBackup } from './core.mjs';
-import { readCorpus, sectionOf, claimOf, captureOf } from './corpus.mjs';
+import { readCorpus, sectionOf, claimOf, captureOf, escapeRawHtml, escapeLine } from './corpus.mjs';
 import { readPrior, onDiskOf, unrecordedDetail } from './prior.mjs';
 import { renderGateWarnings } from './render.mjs';
 
@@ -302,7 +302,11 @@ function knownUnknowns(corpus) {
 function priorBlock(root, snapshot) {
   const prior = readPrior(root, { entries: snapshot.ledger?.entries ?? [], onDisk: onDiskOf(snapshot) });
   if (!prior.present || !prior.text.trim()) return '';
-  const quoted = `> ${prior.text.trim().split('\n').join('\n> ')}`;
+  // Shown as registered, with no raw HTML: a prior is text from outside - a remote agent's `collect`
+  // registers one - and raw HTML in it that leaves the browser in a comment, `<?x > <!-- ?>`, hid the
+  // rest of the brief on GitHub, its judged sections with it, while the kit read them answered (the
+  // class of the fresh-eyes re-review of ab08129, F1-F3). research/PRIOR.md is evidence and keeps its bytes.
+  const quoted = `> ${escapeRawHtml(prior.text.trim()).split('\n').join('\n> ')}`;
   // The heading and its italic line claim the order, so a prior the gate fails for its order
   // gets neither - a lost ledger's prior read "registered before anything was collected"
   // until 2026-10-18 (review of #353), as a late one still did under its own warning.
@@ -348,7 +352,10 @@ export function renderBrief(root, { force = false, date = today(), corpus = null
     };
   }
 
-  const topic = snapshot.map.topic || snapshot.plan?.topic || 'this project';
+  // As one line of Markdown that shows it (`escapeLine`): the map's Topic is written so, plan.json's
+  // is not, and written as it stood a topic holding raw HTML hid the brief (the fresh-eyes re-review of
+  // ab08129, F1). The map's, written again, is unchanged.
+  const topic = escapeLine(snapshot.map.topic || snapshot.plan?.topic || 'this project');
   // The drafted brief must not ANNOUNCE a completion it cannot see. It knows two things:
   // whether the gate passes, and whether the sections only a person can fill are filled.
   // Asserting "phase 1 is complete" over unanswered TODOs is the corpus claiming a

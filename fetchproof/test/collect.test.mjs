@@ -1947,3 +1947,71 @@ test('a page title holding raw HTML leaves the sources table judged, and the nex
   assert.deepEqual(sources.rows.map((r) => [r.URL, r.Title]),
     [['https://xml.example/pi', title.replaceAll('<', `${BS}<`)], ['https://xml.example/second', 'Second page']]);
 });
+
+// The fresh-eyes re-review of ab08129 (2026-11-08), F2, through the collector: a page sentence with a
+// bare URL glued to raw HTML - `request http://localhost/<?php ...` - was written with the backslash
+// before its `<`, which GitHub's autolink extension took into the link, so the evidence table was in
+// doubt again and the next page refused, as M-H1 had done. Now the URL makes no link there (a
+// backslash before its `:`), the table is judged, both pages are collected, and a row nobody
+// rewrote still reads as unrewritten.
+test('a page sentence with a bare URL glued to raw HTML is collected, and so is the next page', () => {
+  const dir = makeProject(undefined, { content: true });
+  const BS = String.fromCharCode(92);
+  const prose = 'To open a comment in the output, request http://localhost/<?php if ($a > 1) echo "<!--"; ?> before the block and close it after.';
+  const pages = {
+    'https://php.example/one': { title: 'Comments in output', markdown: `# Comments in output\n\n${prose}\n\nMore text about output buffering follows here, long enough to be a page.\n` },
+    'https://php.example/two': { title: 'Second page', markdown: '# Second\n\nAn ordinary sentence about output buffering that is long enough to count.\n' },
+  };
+  const runScrape = (url) => ({ ok: true, url, ...pages[url], statusCode: 200, transport: 'stub-transport', completeness: 'full', omitted: '', cmd: `stub scrape ${url}` });
+  assert.equal(collectOne(dir, 'https://php.example/one', { runScrape, corpus: readCorpus(dir) }).status, 'collected');
+  assert.equal(collectOne(dir, 'https://php.example/two', { runScrape, corpus: readCorpus(dir) }).status, 'collected', 'the next page was refused');
+  const table = parseTable(readText(resolve(dir, PATHS.evidence)), HEADERS.evidence);
+  assert.deepEqual(table.problems, []);
+  assert.equal(table.rows[0].Finding, prose.replaceAll('<', `${BS}<`).replace('http:', `http${BS}:`));
+  assert.deepEqual(findingsReviewState(dir, readCorpus(dir)).unrewritten, ['E-01', 'E-02'], 'a row nobody rewrote read as rewritten');
+});
+
+// The same re-review, F3: a URL reaches the collector as a builder's request, a remote agent's
+// `collect` or a search spelled it, and `https://docs.example.com/<?x><!--?>` was written into both
+// URL cells as given: both tables went in doubt and the next page was refused. The cells now hold it
+// with its `<` as `%3C`, the next page is collected, and a forced re-fetch that came back unchanged
+// still lets its row stand, as the collector compares the URL as it is written.
+test('a requested URL holding raw HTML leaves both tables judged, and an unchanged re-fetch lets its row stand', () => {
+  const dir = makeProject(undefined, { content: true });
+  const url = 'https://docs.example.com/<?x><!--?>';
+  const runScrape = (u) => ({ ok: true, url: u, title: 'Docs page', markdown: '# Docs\n\nAn ordinary sentence about the documented limits that is long enough to count.\n',
+    statusCode: 200, transport: 'stub-transport', completeness: 'full', omitted: '', cmd: `stub scrape ${u}` });
+  assert.equal(collectOne(dir, url, { runScrape, corpus: readCorpus(dir) }).status, 'collected');
+  assert.equal(collectOne(dir, 'https://docs.example.com/next', { runScrape, corpus: readCorpus(dir) }).status, 'collected', 'the next page was refused');
+  assert.deepEqual(readCorpus(dir).problems.filter((p) => p.kind === 'table-split'), []);
+  const again = collectOne(dir, url, { runScrape, corpus: readCorpus(dir), force: true });
+  assert.match(again.reason, /E-01 stands/, 'an unchanged re-fetch wrote a second row');
+  assert.deepEqual(parseTable(readText(resolve(dir, PATHS.evidence)), HEADERS.evidence).rows.map((r) => [r.ID, r.URL]),
+    [['E-01', 'https://docs.example.com/%3C?x>%3C!--?>'], ['E-02', 'https://docs.example.com/next']]);
+  assert.equal(parseTable(readText(resolve(dir, PATHS.sources)), HEADERS.sources).rows.length, 2, 'a page has two sources rows');
+});
+
+// The fresh-eyes re-review of ab08129, outside its task (the breaker's lead): over a page with no
+// title and no sentence the extractor takes - a short JSON answer - the collector drafts the URL it
+// ASKED for, and `findingsReviewState` recomputed the draft from the URL the capture records. Behind
+// a redirect - http to https, a moved path - the two differ, and a row nobody touched read as
+// rewritten: a fail-open toward buildAuthorized. A Finding that is a web address and nothing else is
+// the collector's draft there (ADR-0212); a claim written over it still counts as a rewrite.
+test('an untouched row over a title-less page behind a redirect is unrewritten', () => {
+  const dir = makeProject(undefined, { content: true });
+  for (const [asked, final] of [['http://api.example.invalid/v1/limits', 'https://api.example.invalid/v1/limits'],
+    ['https://api.example.invalid/latest', 'https://api.example.invalid/v2/limits']]) {
+    const runScrape = () => ({ ok: true, url: final, title: '', markdown: '{"rpm": 60}', statusCode: 200,
+      transport: 'stub-transport', completeness: 'full', omitted: '', cmd: `stub scrape ${asked}` });
+    assert.equal(collectOne(dir, asked, { runScrape, corpus: readCorpus(dir) }).status, 'collected');
+  }
+  assert.deepEqual(readCorpus(dir).evidence.map((e) => [e.url, e.finding]), [
+    ['https://api.example.invalid/v1/limits', 'http://api.example.invalid/v1/limits'],
+    ['https://api.example.invalid/v2/limits', 'https://api.example.invalid/latest']], 'the rows are not the collector\'s drafts behind a redirect');
+  const state = findingsReviewState(dir, readCorpus(dir));
+  assert.deepEqual(state.unrewritten, ['E-01', 'E-02']);
+  assert.equal(state.reviewed, false, 'a corpus nobody reviewed was judged reviewed');
+  const file = resolve(dir, PATHS.evidence);
+  writeText(file, readText(file).replace('| http://api.example.invalid/v1/limits |', '| The API allows 60 requests a minute. |'));
+  assert.deepEqual(findingsReviewState(dir, readCorpus(dir)).unrewritten, ['E-02'], 'a claim written over the draft did not count as a rewrite');
+});

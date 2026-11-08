@@ -4,7 +4,7 @@
 // decision: it exists so a person can read what happened in order.
 
 import { PATHS, resolve, writeText, nowIso, appendLine, documentCommand, compareText } from './core.mjs';
-import { readCorpus } from './corpus.mjs';
+import { readCorpus, escapeRawHtml } from './corpus.mjs';
 
 /** The gate records through here, so nothing else has to know where the log lives. */
 export function recordDiagnostic(root, event) {
@@ -72,7 +72,10 @@ export function renderTimeline(root, { corpus = null } = {}) {
     '',
     '| When | What | Detail |',
     '|---|---|---|',
-    ...events.map((e) => `| ${when(e.at)} | ${e.kind} | ${String(e.detail).replace(/\s+/g, ' ').trim().replace(/\|/g, '\\|')} |`),
+    // A detail holds text from outside - a URL as requested, a vendor's error - and is written with no
+    // raw HTML (`escapeRawHtml`), as the row writers write a cell: an error holding `<?x > <!-- ?>` hid the
+    // rest of the timeline on GitHub (the class of the fresh-eyes re-review of ab08129, F1-F3).
+    ...events.map((e) => `| ${when(e.at)} | ${e.kind} | ${escapeRawHtml(String(e.detail).replace(/\s+/g, ' ').trim()).replace(/\|/g, '\\|')} |`),
     '',
   ];
   writeText(resolve(root, PATHS.timeline), `${lines.join('\n')}\n`);
