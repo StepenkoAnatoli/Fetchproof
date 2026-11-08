@@ -22,7 +22,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { isInternal, internalTarget } from './http-transport.mjs';
-import { proxyVariable, MAX_PAGE_BYTES } from './runtime.mjs';
+import { proxyVariable, PROXY_VARIABLES, MAX_PAGE_BYTES } from './runtime.mjs';
 import { tempBase, removeRetrying } from './core.mjs';
 
 /** The body of a refused request: what Chromium renders in place of the page it was sent to. */
@@ -82,6 +82,25 @@ function splitHostPort(target) {
 }
 
 /**
+ * The URL a proxy variable's value is read as. A value with `://` is a URL as written. Without it,
+ * the scheme is decided by the parser the keyless route uses (runtime.mjs, `usableProxyUrl`): a
+ * value it reads as an http, https or SOCKS proxy is one, slashes or not, and anything else is
+ * host:port, read as http://. `https:user:s3cret@proxy:8443` had been read as
+ * http://https:user:s3cret@... - user "https", password "user:s3cret" - and the CONNECT carrying
+ * it went in clear to the TLS port (review of #441, finding 2). `proxy:3128` and
+ * `user:pw@proxy:3128`, which WHATWG reads as the schemes `proxy:` and `user:`, are still host:port.
+ */
+const PROXY_SCHEMES = new Set(['http:', 'https:', 'socks:', 'socks4:', 'socks4a:', 'socks5:', 'socks5h:']);
+function upstreamUrl(text) {
+  if (text.includes('://')) return new URL(text);
+  try {
+    const url = new URL(text);
+    if (PROXY_SCHEMES.has(url.protocol)) return url;
+  } catch { /* not a URL as written: host:port */ }
+  return new URL(`http://${text}`);
+}
+
+/**
  * The upstream proxy a variable names: its host, port and, when the URL carries one, its
  * credential. Only a plain-HTTP proxy (ADR-0198): the guard writes its requests and CONNECT
  * lines to the upstream in clear, and an https:// proxy had been read as one, so the CONNECT and
@@ -92,13 +111,16 @@ function splitHostPort(target) {
 export function parseUpstream(value) {
   if (!value) return null;
   let url;
-  try { url = new URL(String(value).includes('://') ? String(value) : `http://${value}`); } catch { return null; }
-  if (!url.hostname) return null;
+  try { url = upstreamUrl(String(value)); } catch { return null; }
   if (url.protocol !== 'http:') {
-    throw new Error(`the configured proxy ${url.protocol}//${url.host} is not a plain-HTTP proxy, and the browser route speaks only plain HTTP to its proxy: `
+    // A SOCKS URL written without slashes has no host to WHATWG (`socks5:proxy:1080` is a path),
+    // and its path may hold the credential: only the scheme is named then.
+    const named = url.host ? `${url.protocol}//${url.host}` : `(a ${url.protocol} URL)`;
+    throw new Error(`the configured proxy ${named} is not a plain-HTTP proxy, and the browser route speaks only plain HTTP to its proxy: `
       + `its requests, and the credential when the proxy URL carries one, would go in clear to a port that expects ${url.protocol === 'https:' ? 'TLS' : 'another protocol'}. `
       + 'Name the proxy\'s http:// address if it has one; the browser route does not render behind this one (ADR-0198)');
   }
+  if (!url.hostname) return null;
   const auth = url.username ? `Basic ${Buffer.from(`${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}`, 'utf8').toString('base64')}` : null;
   return { host: normalizeHost(url.hostname), port: Number(url.port) || 80, auth };
 }
@@ -201,15 +223,36 @@ export async function judge(host, port, { allowInternal = false, exempt = new Se
 }
 
 /**
+ * `parseUpstream` for the guard, with what the operator needs to act on a refusal: the variable the
+ * value was read from, and the order the variables are read in, since an operator who has already
+ * set HTTP_PROXY to the http:// address is not helped by "name the http:// address" (review of
+ * #441, 5b); and, when NO_PROXY lists hosts, that a host list does not exempt the render: a page
+ * loads from hosts it does not name, and only NO_PROXY=* sends every request direct (5a,
+ * ADR-0198's amendment of 2026-11-08).
+ */
+function readUpstream(value, from, noProxy) {
+  try {
+    return parseUpstream(value);
+  } catch (err) {
+    const read = from ? ` It was read from ${from}, the first of ${PROXY_VARIABLES.join(', ')} that is set.` : '';
+    const listed = Array.isArray(noProxy) && noProxy.length
+      ? ' NO_PROXY lists hosts, and a host list does not exempt a render: a page loads from hosts it does not name. Only NO_PROXY=* sends every request direct.'
+      : '';
+    err.message += read + listed;
+    throw err;
+  }
+}
+
+/**
  * Start the guard on a loopback port. Returns `{ port, refused, close }`; `refused` grows with
  * every request turned away, as `{ host, why }`.
  */
-export async function startGuard({ allowInternal = false, exempt = [], upstream = null, bypass = '', lookup = dns.lookup, onFirstRequest = null, pageFirst = false } = {}) {
+export async function startGuard({ allowInternal = false, exempt = [], upstream = null, upstreamFrom = null, bypass = '', lookup = dns.lookup, onFirstRequest = null, pageFirst = false } = {}) {
   // A host the environment's NO_PROXY names is connected to directly, judged as it is with no
   // upstream at all; everything else goes to the upstream (#314). Under NO_PROXY=* nothing does,
   // so the upstream is not read, and not refused (ADR-0198).
   const noProxy = parseNoProxy(bypass);
-  const configured = noProxy === '*' ? null : parseUpstream(upstream);
+  const configured = noProxy === '*' ? null : readUpstream(upstream, upstreamFrom, noProxy);
   const upstreamFor = (host, port) => (configured && !bypassesProxy(noProxy, host, port) ? configured : null);
   const skip = new Set(exempt.map((entry) => { const at = splitHostPort(entry); return at ? `${normalizeHost(at.host)}:${at.port}` : normalizeHost(entry); }));
   const refused = [];
@@ -369,7 +412,7 @@ function isRenderFolder(dir) {
  * allowance began, on this process's monotonic clock (`performance.now()`): the guard child's
  * own start, 0 (ADR-0188); without one, the launch.
  */
-export async function renderThroughGuard({ binary, args, url, timeout = 60_000, allowInternal = false, upstream = null, bypass = '', lookup = dns.lookup, folder = null, since = null } = {}) {
+export async function renderThroughGuard({ binary, args, url, timeout = 60_000, allowInternal = false, upstream = null, upstreamFrom = null, bypass = '', lookup = dns.lookup, folder = null, since = null } = {}) {
   const asked = new URL(url);
   // The host and port asked for are exempt from the literal-address judgment; a name among
   // them is still judged by what it resolves to (ADR-0155).
@@ -381,7 +424,7 @@ export async function renderThroughGuard({ binary, args, url, timeout = 60_000, 
   // had been asked for.
   const clock = { timer: null, started: 0, firstRequestAt: null, timedOut: false, kill: () => {} };
   const arm = (ms = timeout) => { clearTimeout(clock.timer); clock.timer = setTimeout(() => { clock.timedOut = true; clock.kill(); }, ms); };
-  const guard = await startGuard({ allowInternal, exempt, upstream, bypass, lookup, pageFirst: true, onFirstRequest: () => { if (clock.firstRequestAt !== null) return; clock.firstRequestAt = Date.now(); arm(); } });
+  const guard = await startGuard({ allowInternal, exempt, upstream, upstreamFrom, bypass, lookup, pageFirst: true, onFirstRequest: () => { if (clock.firstRequestAt !== null) return; clock.firstRequestAt = Date.now(); arm(); } });
   // The render's folder (ADR-0185): the browser's profile and its net log - for the origin's
   // HTTP status `--dump-dom` does not report (ADR-0137) - are written there, read once the
   // browser is gone, or as they stand when the kill has not ended it within KILL_GRACE_MS, and
@@ -527,7 +570,7 @@ async function child() {
     // NO_PROXY from the same environment the proxy was read from (#314).
     // The launch allowance runs from this process's start - 0 on its monotonic clock - which the
     // parent's clock counts from too (ADR-0188).
-    const result = await renderThroughGuard({ ...job, allowInternal, upstream: variable ? process.env[variable] : null, bypass: noProxyOf(process.env), since: 0 });
+    const result = await renderThroughGuard({ ...job, allowInternal, upstream: variable ? process.env[variable] : null, upstreamFrom: variable, bypass: noProxyOf(process.env), since: 0 });
     // The decision is reported with the render: the transport judges the final URL the net log
     // names by the same rule, and only this half resolved the URL asked for (ADR-0137).
     process.stdout.write(JSON.stringify({ ...result, allowInternal }), () => process.exit(0));

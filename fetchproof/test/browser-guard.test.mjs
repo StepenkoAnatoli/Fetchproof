@@ -202,6 +202,35 @@ test('an upstream proxy that is not plain HTTP is refused before a byte is sent,
   } finally { await new Promise((r) => upstream.close(r)); }
 });
 
+// Review of #441, finding 2: a scheme written without its slashes had no `://`, so `http://` was
+// put in front of it - `https:user:s3cret@proxy:8443` read as user "https", password
+// "user:s3cret" - and the CONNECT carrying that credential went in clear to the TLS port. The
+// scheme is now read as the keyless route reads it (WHATWG URL), and a bare host:port, which that
+// parser reads as a scheme of its own (`proxy.corp:` or `user:`), is still plain HTTP.
+test('an https or SOCKS proxy written without its slashes is refused too, and a bare host:port is still plain HTTP', () => {
+  for (const value of ['https:user:s3cret@proxy.corp:8443', 'HTTPS:user:s3cret@proxy.corp:8443', 'https:proxy.corp:8443',
+    'socks5:proxy.corp:1080', 'socks5:user:s3cret@proxy.corp:1080']) {
+    assert.throws(() => parseUpstream(value), (err) => /plain HTTP/.test(err.message) && !err.message.includes('s3cret') && !err.message.includes('user:'), value);
+  }
+  assert.deepEqual(parseUpstream('http:proxy.corp:3128'), { host: 'proxy.corp', port: 3128, auth: null }, 'http: without slashes is http');
+  assert.deepEqual(parseUpstream('user:pw@proxy.corp:3128'), { host: 'proxy.corp', port: 3128, auth: `Basic ${Buffer.from('user:pw').toString('base64')}` });
+  assert.deepEqual(parseUpstream('localhost:3128'), { host: 'localhost', port: 3128, auth: null });
+  assert.deepEqual(parseUpstream('proxy.corp:3128'), { host: 'proxy.corp', port: 3128, auth: null });
+  assert.throws(() => parseUpstream('ftp://proxy.corp:21'), /plain HTTP/, 'a URL with slashes is read as before');
+});
+
+// Review of #441, 5a and 5b: the refusal names the variable it was read from and the order the
+// variables are read in - an operator who had set HTTP_PROXY to the http:// address was told only
+// to name one - and says that a NO_PROXY host list does not exempt a render (ADR-0198, amended
+// 2026-11-08). Nothing is listened on either way.
+test('the proxy refusal names the variable it read, and what NO_PROXY exempts', async () => {
+  await assert.rejects(startGuard({ upstream: 'https://proxy.corp:8443', upstreamFrom: 'HTTPS_PROXY', lookup: fakeLookup({}) }),
+    (err) => err.message.includes('read from HTTPS_PROXY, the first of HTTPS_PROXY, https_proxy, HTTP_PROXY, http_proxy that is set')
+      && !err.message.includes('NO_PROXY lists'));
+  await assert.rejects(startGuard({ upstream: 'https:proxy.corp:8443', bypass: 'intranet.corp,localhost', lookup: fakeLookup({}) }),
+    (err) => err.message.includes('Only NO_PROXY=* sends every request direct') && !err.message.includes('read from'));
+});
+
 test('through the child, an https:// HTTPS_PROXY is the render\'s error before any launch, and the proxy receives nothing', async () => {
   const accepted = [];
   const upstream = net.createServer((socket) => { accepted.push(socket); socket.destroy(); });

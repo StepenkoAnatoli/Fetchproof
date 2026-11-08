@@ -5,6 +5,14 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: an `https` proxy written without its slashes is refused too, and the refusal says what to change**
+  (review of #441, finding 2 and notes 5a, 5b; ADR-0198, amended). `HTTPS_PROXY=https:user:pw@proxy:8443` has
+  no `://`, so the browser route put `http://` in front of it, read user `https` and password `user:pw`, and
+  sent the CONNECT with that credential in clear to the TLS port. A value without `://` is now read as the
+  keyless route reads it: an `https:` or SOCKS URL is refused, slashes or not, and a bare host:port
+  (`proxy:3128`, `user:pw@proxy:3128`) is still plain HTTP. The refusal names the variable it read and the
+  order the four are read in, and says that a NO_PROXY host list does not exempt a render (only
+  `NO_PROXY=*` does).
 - **Fixed: the edit gate honours `failOpen: false` when it cannot judge** (independent audit 2026-11-04,
   FP-006: A-7 and F-4). A hook payload it could not read, and an error inside the verdict, were allowed
   whatever the machine's posture, where the commit gate blocks on a fail-closed machine (ADR-0020). Both are
