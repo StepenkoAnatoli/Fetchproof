@@ -1,10 +1,10 @@
 // Shared approval derivation: producer policy and portable package baseline (ADR-0160).
 import { PATHS, resolve, relative, projectFile, readText, sha256 } from './core.mjs';
-import { readCorpus, captureOf, parseCapture, escapeRawHtml } from './corpus.mjs';
+import { readCorpus, captureOf, parseCapture } from './corpus.mjs';
 import { verifyLedger } from './provenance.mjs';
 import { verifyHandoff } from './handoff.mjs';
 import { runPreflight } from './preflight.mjs';
-import { briefState, reviewedBy, draftStamp, briefInputsHash, judgedSection, JUDGED_SECTIONS } from './brief.mjs';
+import { briefState, reviewedBy, draftStamp, briefInputsHash, judgedSection, JUDGED_SECTIONS, sameAsDrafted } from './brief.mjs';
 import { firstFinding } from './finding.mjs';
 
 export function deriveState(root, { corpus = null, env = {} } = {}) {
@@ -76,6 +76,8 @@ function derive(root, { corpus = null, env = {}, context = null, legacyFormat = 
   // with hygiene's brief-stale warning beside it. A brief with no stamp predates ADR-0055 (the
   // root's own and ten decision briefs do): its currency cannot be checked, so it keeps the
   // approval and hygiene's brief-unstamped says so (ADR-0138); a redraft with --force stamps it.
+  // Answered means holding a word the reviewer wrote: a section left blank, or holding only the
+  // drafter's prompt once its marker was deleted, is `empty` (ADR-0208), and the brief a draft.
   const briefText = snapshot.brief?.text ?? '';
   const stamp = draftStamp(briefText);
   const briefComplete = JUDGED_SECTIONS.every((key) => judgedSection(briefText, key)?.answered);
@@ -121,6 +123,13 @@ function derive(root, { corpus = null, env = {}, context = null, legacyFormat = 
  * A Finding cell identical to what the extractor produces from the same capture was
  * never rewritten. Negative evidence only, and that is stated rather than implied: this
  * cannot tell a good claim from a bad one, and does not try.
+ *
+ * Identical in its letters and digits (`sameAsDrafted`, ADR-0208), not in its bytes: any byte
+ * difference counted as a rewrite, so the extractor's sentence with a full stop appended made
+ * `findingsReviewed` true and the package APPROVED_BRIEF (independent audit 2026-11-04,
+ * FP-021 (F-2)). A word or a figure changed still counts; how much was changed is not graded.
+ * A backslash a writer put before a `<` or a `|` is neither a letter nor a digit, so a cell
+ * escaped as the writers write one compares as the sentence it holds, and so does one that is not.
  */
 export function findingsReviewState(root, corpus) {
   const rows = corpus.evidence ?? [];
@@ -144,12 +153,9 @@ export function findingsReviewState(root, corpus) {
     const { front, body } = parseCapture(text);
     const extracted = String(firstFinding(body, front.title || front.url || row.url || '') ?? '').trim();
     if (!extracted) continue;
-    // Compared as the writers write a cell, every `<` escaped on both sides (`escapeRawHtml`): a
-    // row nobody rewrote holds the extractor's sentence with its `<` behind a backslash, and read
-    // as it stands it counted as rewritten - a corpus nobody reviewed could be packaged as
-    // reviewed. A row written before that, its `<` as the page had it, compares the same (the
-    // fresh-eyes review of #441 and #442, M-H1; ADR-0207).
-    if (escapeRawHtml(String(row.finding ?? '').trim()) === escapeRawHtml(extracted)) unrewritten.push(row.id);
+    // A backslash a writer put before `<` (ADR-0207) is neither a letter nor a digit, so a row the
+    // collector wrote escaped still compares as drafted (the fresh-eyes review of #441 and #442, M-H1).
+    if (sameAsDrafted(row.finding, extracted)) unrewritten.push(row.id);
   }
   return { reviewed: unrewritten.length === 0 && unresolved.length === 0, unrewritten, unresolved };
 }

@@ -1691,6 +1691,51 @@ test('handoff OK names a brief that is still a draft, without failing', () => {
   assert.match(r.out, /decision/);
 });
 
+// Independent audit 2026-11-04, FP-057 (F-10): `brief.mjs --state` printed the brief's state and its
+// judged sections, never the gate's verdict, so a brief read `authored` on a project whose gate
+// failed - the brief comes after PASS - and "brief authored" could be reported as progress. And
+// FP-022 (F-3): with its two markers deleted and nothing written, a draft read `authored`, both
+// sections `answered`, and handoff named no draft (ADR-0208).
+test('brief --state prints the gate verdict beside the brief state, and a section left with the drafter\'s prompt as empty', () => {
+  const env = preflightScopeEnv();
+  const root = makePassingProject();
+  renderBrief(root);
+  const file = path.join(root, 'research', 'BRIEF.md');
+  const drafted = fs.readFileSync(file, 'utf8');
+  fs.writeFileSync(file, drafted.split('**TODO**').join(''));
+  const stripped = run('brief.mjs', ['--state'], { root, env });
+  assert.equal(stripped.status, 0, stripped.all);
+  assert.match(stripped.out, /^research\/BRIEF\.md: draft \(gate PASS\)$/m, stripped.out);
+  assert.match(stripped.out, /^ {2}contradictions {2,}empty$/m, stripped.out);
+  assert.match(stripped.out, /^ {2}decision {2,}empty$/m, stripped.out);
+  assert.match(stripped.out, /Deleting the TODO marker does not answer it/);
+  assert.doesNotMatch(stripped.out, /gate fails/i);
+  const handoff = run('handoff.mjs', [], { root, env });
+  assert.equal(handoff.status, 0, handoff.all);
+  assert.match(handoff.out, /BRIEF\.md is a draft - contradictions, decision/, handoff.out);
+
+  fs.writeFileSync(file, drafted
+    .replace(/\*\*TODO\*\* - review[\s\S]*?agreement\./, 'None: one source, nothing to compare it with.')
+    .replace(/\*\*TODO\*\* - what to build first[\s\S]*?alone\./, 'Build the collector first.'));
+  const authored = run('brief.mjs', ['--state'], { root, env });
+  assert.equal(authored.status, 0, authored.all);
+  assert.match(authored.out, /^research\/BRIEF\.md: authored \(gate PASS\)$/m, authored.out);
+  assert.match(authored.out, /^ {2}decision {2,}answered$/m, authored.out);
+
+  const discovery = path.join(root, 'research', 'DISCOVERY.md');
+  fs.writeFileSync(discovery, fs.readFileSync(discovery, 'utf8').replace('| CLOSED |', '| OPEN |'));
+  const failing = run('brief.mjs', ['--state'], { root, env });
+  assert.equal(failing.status, 0, failing.all);
+  assert.match(failing.out, /^research\/BRIEF\.md: authored \(gate FAIL, [1-9]\d* blocking\)$/m, failing.out);
+  assert.match(failing.out, /The gate fails, so phase 2 does not start, whatever the brief says: .*preflight\.mjs/);
+
+  const elsewhere = tempDir('fp-brief-state-ungated-');
+  const ungated = run('brief.mjs', ['--state'], { root: elsewhere, env });
+  assert.equal(ungated.status, 0, ungated.all);
+  assert.match(ungated.out, /^research\/BRIEF\.md: template \(not a research project - no gate\)$/m, ungated.out);
+  assert.deepEqual(fs.readdirSync(elsewhere), [], '--state wrote into a folder that is not a project');
+});
+
 test('handoff OK counts the rows that cite the captures it checked', () => {
   // A table with no rows beside a full ledger is one that lost them; the count makes it visible.
   const root = makePassingProject();

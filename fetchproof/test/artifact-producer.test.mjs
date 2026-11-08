@@ -18,7 +18,7 @@ import { readCorpus, appendRow, parseCapture } from '../lib/corpus.mjs';
 import { writeRaw } from '../lib/collect.mjs';
 import { firstFinding } from '../lib/finding.mjs';
 import { collectedProject, approvedProject, IDENTITY } from './artifact-fixtures.mjs';
-import { reviewedBy } from '../lib/brief.mjs';
+import { reviewedBy, renderBrief, TODO_MARK } from '../lib/brief.mjs';
 import { runPreflight } from '../lib/preflight.mjs';
 
 describe('artifact-producer');
@@ -281,6 +281,68 @@ test('an unrewritten Finding is detected by re-running the extractor over the ca
   const after = findingsReviewState(root, readCorpus(root));
   assert.equal(after.reviewed, true, 'a rewritten Finding must read as reviewed');
   assert.deepEqual(after.unrewritten, []);
+});
+
+// Independent audit 2026-11-04, FP-021 (F-2): a Finding counted as rewritten on any byte difference
+// from the extractor's sentence, so that sentence with a full stop appended made `findingsReviewed` -
+// one of the four approval conditions - true. It is compared in its letters and digits now
+// (ADR-0208); a word or a figure changed is still a rewrite, however small.
+test('a Finding that differs from the extractor\'s sentence only in spacing, punctuation, case or formatting is unrewritten', () => {
+  const root = collectedProject();
+  const evidence = resolve(root, 'research/EVIDENCE.md');
+  const collected = readText(evidence);
+  const sentence = 'The free plan allows 10 requests per minute and includes 1,000 credits.';
+  assert.ok(collected.includes(sentence), 'the fixture ships the extractor\'s own sentence');
+  const reads = (cell) => {
+    writeText(evidence, collected.replace(sentence, cell));
+    return findingsReviewState(root, readCorpus(root));
+  };
+  for (const cell of [
+    `${sentence}.`, sentence.slice(0, -1), sentence.toUpperCase(), sentence.split(' ').join('   '),
+    `**${sentence}**`, `"${sentence}"`, `[quote: ${sentence}]`, sentence.replace('1,000', '1000'),
+    'The free plan allows [10 requests per minute](https://example.invalid/docs/limits) and includes 1,000 credits.',
+    'The free-plan allows 10 requests per minute; and includes 1,000 credits!',
+  ]) {
+    const state = reads(cell);
+    assert.deepEqual(state.unrewritten, ['E-01'], `"${cell}" counted as a rewrite`);
+    assert.equal(state.reviewed, false, cell);
+  }
+  for (const cell of [
+    'The free plan allows 10 requests per minute and includes 1,500 credits.',
+    'The free plan allows 10 requests per second and includes 1,000 credits.',
+    `${sentence} Counted per key.`,
+  ]) assert.equal(reads(cell).reviewed, true, `"${cell}" is a rewrite`);
+});
+
+test('the extractor\'s sentence with a full stop appended does not approve the reviewed corpus', () => {
+  const root = approvedProject();
+  // Unstamped, as the root corpus's own brief is, so the edit below leaves the brief current (ADR-0138).
+  const brief = resolve(root, 'research/BRIEF.md');
+  writeText(brief, readText(brief).replace(/\n?<!-- fetchproof:brief-draft [^>]*-->\s*$/, '\n'));
+  assert.equal(build(root).manifest.buildAuthorized, true, 'precondition: the reviewed, unstamped fixture is approved');
+  const evidence = resolve(root, 'research/EVIDENCE.md');
+  writeText(evidence, readText(evidence).replace(readCorpus(root).evidence[0].finding,
+    'The free plan allows 10 requests per minute and includes 1,000 credits..'));
+  const built = build(root);
+  assert.equal(built.manifest.review.findingsReviewed, false, 'a full stop counted as a rewrite');
+  assert.deepEqual(built.derived.unrewritten, ['E-01']);
+  assert.equal(built.manifest.buildAuthorized, false);
+  assert.notEqual(built.manifest.state, 'APPROVED_BRIEF');
+});
+
+// Independent audit 2026-11-04, FP-022 (F-3): with the two markers deleted and nothing written, the
+// judged sections read as answered and `briefReviewed` held (ADR-0208).
+test('a brief whose judged sections hold only the drafter\'s prompt does not approve the reviewed corpus', () => {
+  const root = approvedProject();
+  assert.equal(build(root).manifest.buildAuthorized, true, 'precondition: the reviewed fixture is approved');
+  // The audit's reproduction: a fresh draft, current with the corpus, its two markers deleted.
+  renderBrief(root, { force: true, corpus: readCorpus(root) });
+  const file = resolve(root, 'research/BRIEF.md');
+  writeText(file, readText(file).split(TODO_MARK).join(''));
+  const built = build(root);
+  assert.equal(built.manifest.review.briefReviewed, false, 'the drafter\'s prompt counted as an answer');
+  assert.equal(built.manifest.buildAuthorized, false);
+  assert.notEqual(built.manifest.state, 'APPROVED_BRIEF');
 });
 
 // Found 2026-09-27 on a real remote collection, run 36287211468. A corpus holding one JSON

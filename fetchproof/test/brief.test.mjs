@@ -10,6 +10,9 @@ import {
   BRIEF_SECTIONS, JUDGED_SECTIONS, BRIEF_FILE_MARKER, TODO_MARK,
   briefState, briefSection, judgedSection, renderBrief,
 } from '../lib/brief.mjs';
+// `sameAsDrafted` is read off the module where it is tested, so this file still loads on a kit
+// without it and each test fails there for its own reason.
+import * as briefModule from '../lib/brief.mjs';
 
 describe('brief');
 
@@ -298,6 +301,108 @@ test('judgedSection is the reader the audit consumes instead of a regex of its o
 
   writeText(resolve(dir, PATHS.brief), text.replace(/## Decision\n\n\*\*TODO\*\*[\s\S]*?\n\n## Next steps/, '## Decision\n\nBuild the collector first.\n\n## Next steps'));
   assert.equal(judgedSection(readText(resolve(dir, PATHS.brief)), 'decision').answered, true);
+});
+
+// Independent audit 2026-11-04, FP-022 (F-3): `briefState` read "answered" as "the **TODO** marker
+// is gone", so deleting the two markers and nothing else made a drafted brief `authored`, its judged
+// sections holding the drafter's prompt read as answered, and `briefReviewed`, an approval condition,
+// held; a section emptied, or left as whitespace, read as `authored` too. Answered now means holding a
+// word the reviewer wrote (ADR-0208).
+test('a judged section holding nothing the reviewer wrote is empty, and the drafted brief stays a draft', () => {
+  const dir = makePassingProject();
+  renderBrief(dir);
+  const drafted = readText(resolve(dir, PATHS.brief));
+  const each = (edit) => JUDGED_SECTIONS.reduce((text, key) => text.replace(briefSection(text, key), edit(briefSection(text, key))), drafted);
+  const prompt = (body) => body.split(`${TODO_MARK} - `).join('');
+  // What the drafter wrote under Contradictions from 2026-09-17 to 2026-10-05, which briefs drafted then hold.
+  const earlier = 'review the primary sources above for disagreements (pricing pages vs\nbilling docs, docs vs issue trackers, '
+    + 'version-dependent behaviour). Record both\nsides and state which you trust and why. Two independent sources agree unless\nnoted here.';
+  const shapes = {
+    'the markers deleted, the prompts kept': drafted.split(TODO_MARK).join(''),
+    'the markers and their dashes deleted': drafted.split(`${TODO_MARK} - `).join(''),
+    'the sections emptied': each(() => ''),
+    'whitespace only': each(() => '   \n\n'),
+    'the prompts rewrapped, in capitals, punctuated anew': each((body) => `${prompt(body).replace(/\s+/g, ' ').toUpperCase()}!`),
+    'a prompt sentence deleted, the rest kept': each((body) => prompt(body).replace(/^[^.]*\.\s*/, '')),
+    'the Contradictions prompt drafted until 2026-10-05': drafted.replace(briefSection(drafted, 'contradictions'), earlier)
+      .split(TODO_MARK).join(''),
+  };
+  for (const [name, text] of Object.entries(shapes)) {
+    assert.equal(briefState(text), 'draft', `${name}: read as ${briefState(text)}`);
+    for (const key of JUDGED_SECTIONS) {
+      const section = judgedSection(text, key);
+      assert.equal(section.status, 'empty', `${name}: ${key} read as ${section.status}`);
+      assert.equal(section.answered, false, `${name}: ${key}`);
+    }
+  }
+});
+
+test('a word the reviewer wrote answers a judged section, however short, with the prompt kept beside it or not', () => {
+  const dir = makePassingProject();
+  renderBrief(dir);
+  const drafted = readText(resolve(dir, PATHS.brief));
+  const each = (edit) => JUDGED_SECTIONS.reduce((text, key) => text.replace(briefSection(text, key), edit(briefSection(text, key))), drafted);
+  const unmarked = (body) => body.split(`${TODO_MARK} - `).join('');
+  const shapes = {
+    'one word': each(() => 'None.'),
+    'the prompt kept, the answer below it': each((body) => `${unmarked(body)}\n\nNone: one source, nothing to compare it with.`),
+    'the answer written into the prompt': each((body) => unmarked(body)
+      .replace('Record both', 'We trust the vendor page. Record both').replace('State the', 'Build the collector first. State the')),
+    'a decision that begins with the word "Todo"': each(() => 'Todo list first: the collector, then the brief.'),
+  };
+  for (const [name, text] of Object.entries(shapes)) {
+    assert.equal(briefState(text), 'authored', name);
+    for (const key of JUDGED_SECTIONS) assert.equal(judgedSection(text, key).status, 'answered', `${name}: ${key}`);
+  }
+});
+
+// ADR-0014 says a judged section that opens with a bare `TODO` or `TBD` is unfilled, in upper case
+// only, and the reader never did it: such a section read as answered (ADR-0208).
+test('a judged section that opens with a bare TODO or TBD is still to do, as ADR-0014 says', () => {
+  const dir = makePassingProject();
+  renderBrief(dir);
+  const drafted = readText(resolve(dir, PATHS.brief));
+  for (const opening of ['TODO', 'TBD', 'TBD: the vendor has not answered yet.', '- TODO - review the sources', '**TBD**']) {
+    const text = JUDGED_SECTIONS.reduce((t, key) => t.replace(briefSection(t, key), opening), drafted);
+    assert.equal(briefState(text), 'draft', opening);
+    for (const key of JUDGED_SECTIONS) assert.equal(judgedSection(text, key).status, 'todo', `${opening}: ${key}`);
+  }
+});
+
+test('the renderer writes each judged section\'s prompt from the section definition', () => {
+  const dir = makePassingProject();
+  renderBrief(dir);
+  const text = readText(resolve(dir, PATHS.brief));
+  for (const section of BRIEF_SECTIONS.filter((s) => s.judged)) {
+    assert.equal(briefSection(text, section.key), `${TODO_MARK} - ${section.prompt}`, `the ${section.key} prompt`);
+    assert.equal(judgedSection(text, section.key).status, 'todo');
+  }
+});
+
+// The comparison behind both review signals (ADR-0208): the extractor's Finding and the drafter's
+// prompt are each still the kit's draft when only spacing, punctuation, case or formatting changed.
+test('sameAsDrafted compares the letters, marks and digits in order, and nothing else', () => {
+  const { sameAsDrafted } = briefModule;
+  assert.equal(typeof sameAsDrafted, 'function', 'lib/brief.mjs exports sameAsDrafted');
+  const drafted = 'The free plan allows 10 requests per minute and includes 1,000 credits.';
+  const ligature = String.fromCharCode(0xfb01);
+  const zeroWidth = String.fromCharCode(0x200b);
+  const wideTen = String.fromCharCode(0xff11, 0xff10);
+  for (const text of [
+    drafted, `${drafted}.`, `  ${drafted.toUpperCase()}  `, `**${drafted}**`, `[quote: ${drafted}]`, `"${drafted}"`,
+    'The free plan allows [10 requests](https://example.invalid/limits) per minute and includes 1000 credits',
+    `The free plan allows ${wideTen} requests per minute and includes 1,000 credits.`,
+    `The free${zeroWidth} plan allows 10 requests per minute and includes 1,000 credits.`,
+    'The free-plan allows 10 requests per-minute; and includes 1,000 credits!',
+  ]) assert.equal(sameAsDrafted(text, drafted), true, text);
+  assert.equal(sameAsDrafted(`The ${ligature}le limit is 10 MB.`, 'The file limit is 10 MB.'), true, 'a compatibility form');
+  for (const text of [
+    'The free plan allows 10 requests per minute and includes 1,500 credits.',
+    'The free plan allows 10 requests per minute and includes 1,000 credit.',
+    'The free plan includes 1,000 credits and allows 10 requests per minute.',
+    `${drafted} Counted per key.`,
+    '',
+  ]) assert.equal(sameAsDrafted(text, drafted), false, text);
 });
 
 // Found 2026-09-27: a brief drafted while the gate failed said "Gate: FAIL" after the

@@ -1,21 +1,41 @@
 // brief.mjs - the phase-1 -> phase-2 handoff, and the owner of the brief's SHAPE (ADR-0014).
 //
-// Six sections, two of which the corpus cannot fill. The renderer writes its headings
-// FROM this definition and lib/audit.mjs reads the judged sections through it, so the
-// writer and its readers cannot drift.
+// Six sections, two of which the corpus cannot fill. The renderer writes its headings, and
+// the judged sections' prompts, FROM this definition and lib/audit.mjs reads the judged
+// sections through it, so the writer and its readers cannot drift.
 
 import { PATHS, resolve, readText, writeText, today, documentCommand, sha256, foldLineEndings, keepBackup } from './core.mjs';
 import { readCorpus, sectionOf, claimOf, captureOf } from './corpus.mjs';
 import { readPrior, onDiskOf, unrecordedDetail } from './prior.mjs';
 import { renderGateWarnings } from './render.mjs';
 
-/** `judged: true` marks a section the corpus cannot fill - it needs the reviewer's call. */
+// What the drafter writes under a judged heading, after the marker: what the reviewer is asked to
+// write there, never an answer. The renderer writes it from here and `judgedSection` takes it back
+// out from here, so the writer and the reader cannot drift (ADR-0208). The Contradictions prompt
+// was drafted in its earlier words from 2026-09-17 to 2026-10-05, and briefs drafted then carry them.
+const CONTRADICTIONS_PROMPT = `review the primary sources above for disagreements (pricing pages vs
+billing docs, docs vs issue trackers, version-dependent behaviour). Record both
+sides and state which you trust and why. State whether independent corroboration
+was obtained; a single source does not establish agreement.`;
+const CONTRADICTIONS_PROMPT_UNTIL_2026_10_05 = `review the primary sources above for disagreements (pricing pages vs
+billing docs, docs vs issue trackers, version-dependent behaviour). Record both
+sides and state which you trust and why. Two independent sources agree unless
+noted here.`;
+const DECISION_PROMPT = `what to build first, and what is explicitly out of scope. State the
+first build step concretely enough that the builder can start from this file
+alone.`;
+
+/**
+ * `judged: true` marks a section the corpus cannot fill - it needs the reviewer's call. A judged
+ * section carries the drafter's `prompt` for it, and the prompts `earlier` drafters wrote there.
+ */
 export const BRIEF_SECTIONS = Object.freeze([
   { key: 'intent', heading: 'Intent', judged: false },
   { key: 'verified', heading: 'What we verified', judged: false },
-  { key: 'contradictions', heading: 'Contradictions and how they were resolved', judged: true },
+  { key: 'contradictions', heading: 'Contradictions and how they were resolved', judged: true,
+    prompt: CONTRADICTIONS_PROMPT, earlier: [CONTRADICTIONS_PROMPT_UNTIL_2026_10_05] },
   { key: 'unknowns', heading: 'Known unknowns', judged: false },
-  { key: 'decision', heading: 'Decision', judged: true },
+  { key: 'decision', heading: 'Decision', judged: true, prompt: DECISION_PROMPT, earlier: [] },
   { key: 'next', heading: 'Next steps', judged: false },
 ]);
 
@@ -29,12 +49,6 @@ export const TODO_MARK = '**TODO**';
  */
 export const BRIEF_FILE_MARKER = '<!-- fetchproof:brief=scaffold -->';
 
-/**
- * `template | legacy | draft | authored`.
- * Only the first two are safe to draft over, and `legacy` - a scaffold written before
- * the marker shipped, which the text cannot tell from a brief someone wrote in -
- * refuses loudly rather than guessing.
- */
 /**
  * Who reviewed this corpus, as its reviewer declared it in the brief (ADR-0074): `agent`
  * or `undeclared`. The review is the agent's (ADR-0107); a line naming a person - valid in
@@ -62,17 +76,23 @@ export function reviewedBy(text) {
   return said.size === 1 && said.has('agent') ? 'agent' : 'undeclared';
 }
 
+/**
+ * `template | legacy | draft | authored`.
+ * Only the first two are safe to draft over, and `legacy` - a scaffold written before
+ * the marker shipped, which the text cannot tell from a brief someone wrote in -
+ * refuses loudly rather than guessing. `authored` is a drafted brief whose judged
+ * sections are all answered (`judgedSection`); a drafted brief with any other is a `draft`.
+ */
 export function briefState(text) {
   const body = String(text ?? '');
   if (!body.trim()) return 'template';
   if (body.includes(BRIEF_FILE_MARKER)) return 'template';
-  const drafted = body.includes('_Auto-drafted');
-  const todos = JUDGED_SECTIONS.filter((key) => {
-    const section = BRIEF_SECTIONS.find((s) => s.key === key);
-    return sectionOf(body, section.heading).includes(TODO_MARK);
-  });
-  if (drafted && todos.length) return 'draft';
-  if (drafted) return 'authored';
+  // Until ADR-0208 a drafted brief was authored as soon as no judged section held the **TODO**
+  // marker, so deleting the two markers made a brief whose judged sections held nothing, or only
+  // the drafter's prompt, `authored` (independent audit 2026-11-04, FP-022 (F-3)).
+  if (body.includes('_Auto-drafted')) {
+    return JUDGED_SECTIONS.every((key) => judgedSection(body, key).answered) ? 'authored' : 'draft';
+  }
   const hasHeadings = BRIEF_SECTIONS.some((s) => sectionOf(body, s.heading));
   return hasHeadings ? 'legacy' : 'template';
 }
@@ -127,10 +147,62 @@ export function briefSection(text, key) {
   return sectionOf(text, section.heading);
 }
 
+/** A bare `TODO` or `TBD` as a judged section's first word, in upper case (ADR-0014). */
+const STILL_TO_DO = /^[^\p{L}\p{N}]*(?:TODO|TBD)(?![\p{L}\p{N}])/u;
+
+/**
+ * Each judged section's prompt sentences in the compared form (`letters`), longest first, so no
+ * sentence is taken out of a longer one before the longer one is. A sentence ends at `.` or `;`.
+ */
+const PROMPT_LETTERS = new Map(BRIEF_SECTIONS.filter((s) => s.judged).map((s) => [s.key,
+  [...new Set([s.prompt, ...s.earlier].flatMap((p) => p.split(/(?<=[.;])\s+/)).map(letters).filter(Boolean))]
+    .sort((a, b) => b.length - a.length)]));
+
+/**
+ * A judged section and how it reads, `status` (ADR-0208): `todo` while the **TODO** marker stands
+ * in it, or while it opens with a bare `TODO` or `TBD` - in upper case, so a decision that begins
+ * with the word "Todo" is read as written (ADR-0014); `empty` when it holds nothing the reviewer
+ * wrote - no text, or only the drafter's prompt, whatever was done to its spacing, punctuation and
+ * line breaks; else `answered`, the one the approval reads. The bar is a word of the reviewer's
+ * own, not a length: "None." answers a Contradictions section. Whether an answer is any good is
+ * not a question a string can settle, and this does not ask it.
+ */
 export function judgedSection(text, key) {
   if (!JUDGED_SECTIONS.includes(key)) return null;
   const body = briefSection(text, key);
-  return { key, body, answered: Boolean(body) && !body.includes(TODO_MARK) };
+  const status = body.includes(TODO_MARK) || STILL_TO_DO.test(body) ? 'todo'
+    : ownLetters(body, key) ? 'answered' : 'empty';
+  return { key, body, answered: status === 'answered', status };
+}
+
+/** What a judged section holds that the drafter did not write: its letters, the prompt's sentences taken out. */
+function ownLetters(body, key) {
+  let own = letters(body);
+  for (const sentence of PROMPT_LETTERS.get(key) ?? []) own = own.split(sentence).join('');
+  return own;
+}
+
+/**
+ * Whether `text` is still `drafted`, text the kit drafted: the same letters, marks and digits in
+ * the same order (ADR-0208). Not compared: spacing and line breaks, punctuation and symbols, letter
+ * case, Unicode compatibility forms, emphasis and backslash escapes, a Markdown link's or image's
+ * target, a quote marker's `[quote:` opener. So the extractor's sentence with a full stop appended,
+ * or wrapped in bold or in a quote marker, is still that sentence; a word or a figure changed is
+ * not. A pure function of the two texts. Negative evidence only: a text that differs was changed,
+ * which says nothing about whether it was reviewed, or reviewed well (ADR-0032).
+ */
+export function sameAsDrafted(text, drafted) {
+  return letters(text) === letters(drafted);
+}
+
+/** A text as the review signals compare it: its letters, marks and digits in order, lower case. */
+function letters(text) {
+  return String(text ?? '')
+    .normalize('NFKC')
+    .replace(/\[\s*quote\s*:/gi, ' ')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
 }
 
 // ---------------------------------------------------------------- the renderer
@@ -327,10 +399,7 @@ ${closureQualification}${verifiedTable(snapshot)}
 
 ## ${BRIEF_SECTIONS[2].heading}
 
-${TODO_MARK} - review the primary sources above for disagreements (pricing pages vs
-billing docs, docs vs issue trackers, version-dependent behaviour). Record both
-sides and state which you trust and why. State whether independent corroboration
-was obtained; a single source does not establish agreement.
+${TODO_MARK} - ${BRIEF_SECTIONS[2].prompt}
 
 ## ${BRIEF_SECTIONS[3].heading}
 
@@ -338,9 +407,7 @@ ${knownUnknowns(snapshot)}
 
 ## ${BRIEF_SECTIONS[4].heading}
 
-${TODO_MARK} - what to build first, and what is explicitly out of scope. State the
-first build step concretely enough that the builder can start from this file
-alone.
+${TODO_MARK} - ${BRIEF_SECTIONS[4].prompt}
 
 ## ${BRIEF_SECTIONS[5].heading}
 

@@ -21,9 +21,10 @@
 // brief from a draft with TODOs in it. `findingsReviewed` has no general answer - ADR-0013
 // and ADR-0017 record that judging whether an agent reasoned properly would be wrong - but
 // it has a specific NEGATIVE one, and that is enough: re-run the extractor over the
-// cached capture, and a Finding cell still byte-identical to what the extractor produces
-// was demonstrably never rewritten. That detects the unreviewed case without pretending
-// to grade the reviewed one.
+// cached capture, and a Finding cell still identical to what the extractor produces - in
+// its letters and digits, a full stop or a case change aside (ADR-0208) - was demonstrably
+// never rewritten. That detects the unreviewed case without pretending to grade the
+// reviewed one.
 
 import fs from 'node:fs';
 import path from 'node:path';

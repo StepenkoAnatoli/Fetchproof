@@ -20,7 +20,8 @@ if (flags.help) {
 
   node fetchproof/bin/brief.mjs [--force] [--state]
 
-  --state   report the brief's state (template | legacy | draft | authored) and exit
+  --state   report the brief's state (template | legacy | draft | authored) beside the
+            gate's verdict, and each judged section (answered | still TODO | empty), and exit
   --force   overwrite a draft or authored brief (the old one is kept as BRIEF.md.bak-<date>)
 
 Writing the brief is part of phase 1 and is not optional: a passing gate with no handoff
@@ -29,12 +30,37 @@ means the next agent re-researches everything you just verified.
   process.exit(0);
 }
 
+// The verdict `--state` prints beside the brief's state. The brief comes after PASS, yet it
+// reads `authored` however the gate stands, and `--state` printed no verdict, so "brief
+// authored" could be reported as progress on a project with blocking findings (independent
+// audit 2026-11-04, FP-057 (F-10)). The same call as the drafting path below.
+function gateReading() {
+  if (!isGated(root)) return { label: 'not a research project - no gate', fails: false };
+  try {
+    const verdict = runPreflight(root, { corpus });
+    return verdict.pass ? { label: 'gate PASS', fails: false }
+      : { label: `gate FAIL, ${verdict.counts.fail} blocking`, fails: true };
+  } catch (err) {
+    return { label: `gate not judged: ${err.message}`, fails: false };
+  }
+}
+
+/** How `--state` names a judged section's `status` (ADR-0208). */
+const SECTION_WORDS = { answered: 'answered', todo: 'still TODO', empty: 'empty' };
+
 if (flags.state) {
-  const state = briefState(corpus.brief.text);
-  process.stdout.write(`${PATHS.brief}: ${state}\n`);
-  for (const key of JUDGED_SECTIONS) {
-    const section = judgedSection(corpus.brief.text, key);
-    process.stdout.write(`  ${key.padEnd(16)}${section?.answered ? 'answered' : 'still TODO'}\n`);
+  const gate = gateReading();
+  const text = corpus.brief.text;
+  const state = briefState(text);
+  process.stdout.write(`${PATHS.brief}: ${state} (${gate.label})\n`);
+  const sections = JUDGED_SECTIONS.map((key) => judgedSection(text, key));
+  for (const section of sections) process.stdout.write(`  ${section.key.padEnd(16)}${SECTION_WORDS[section.status]}\n`);
+  if (state === 'draft' && sections.some((section) => section.status === 'empty')) {
+    process.stdout.write('\nAn empty section holds nothing the reviewer wrote - only the drafter\'s prompt, or nothing at all.\n'
+      + 'Deleting the TODO marker does not answer it: write the answer under its heading.\n');
+  }
+  if (gate.fails) {
+    process.stdout.write(`\nThe gate fails, so phase 2 does not start, whatever the brief says: ${kitCommand('preflight.mjs')} names what is unproven.\n`);
   }
   process.exit(0);
 }

@@ -5,6 +5,20 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a full stop does not rewrite a Finding, deleting the TODO markers does not answer the brief, and
+  `brief.mjs --state` names the gate's verdict** (independent audit 2026-11-04, FP-021 (F-2), FP-022 (F-3)
+  and FP-057 (F-10); ADR-0208). Two of the four approval conditions rested on an edit that does nothing. A
+  Finding counted as rewritten on any byte difference from the extractor's sentence, so the sentence with a
+  full stop appended, or in capitals, approved the package; now it is compared in its letters and digits,
+  spacing, punctuation, case and formatting aside, and a word or a figure changed is still a rewrite. A
+  judged section of the brief counted as answered once its `**TODO**` marker was gone, so deleting the two
+  markers left the drafter's prompts read as answers and the brief `authored`; now a section holding
+  nothing the reviewer wrote - blank, or only the prompt, however rewrapped - is `empty`, one opening with a
+  bare `TODO` or `TBD` is still to do (as ADR-0014 said and the reader never did), and the brief is a draft
+  until both are answered. "None." still answers. `brief.mjs --state` printed the brief's state and never
+  the verdict, so `authored` read as progress on a project whose gate failed: it now prints
+  `authored (gate FAIL, 2 blocking)` and each section as `answered`, `still TODO` or `empty`. The drafted
+  brief is unchanged, and no committed corpus reads differently.
 - **Fixed: a `<title>`, `<style>` or `<script>` GitHub writes as it stands no longer leaves the table below it read
   as shown** (the fresh-eyes review of #441 and #442, I-F1 and I-F2, the first partly a regression of #441's
   reader; ADR-0203, amended). GitHub's tagfilter writes nine tag names out as text - `title`, `textarea`, `style`,

@@ -1,7 +1,8 @@
 # ADR-0032 — One artifact contract, and authorization is derived rather than asserted
 
 - **Date:** 2026-09-21
-- **Status:** accepted; amended by ADR-0074 (who reviewed is declared, format 1.1.0)
+- **Status:** accepted; amended by ADR-0074 (who reviewed is declared, format 1.1.0) and ADR-0208
+  (2026-11-08: unrewritten means the same letters and digits, not the same bytes)
 - **Area:** delivery, packaging, authorization, provenance
 - **Depends on:** ADR-0019 (one container format, written by hand), ADR-0031 (Actions-first delivery), ADR-0011 (the handoff is checked where the corpus arrives)
 - **Evidence basis:** `docs/decisions/2026-09-21-delivery-architecture/research/BRIEF.md`
@@ -145,3 +146,15 @@ That a valid package is a good one. The format proves a package is internally co
 unmodified since it was written, and honest about its own authorization state. Whether the
 research inside it is any good is what the three human steps are for, and no schema will
 ever answer it.
+
+## Amendment, 2026-11-08 - unrewritten means the same letters and digits, not the same bytes
+
+"Byte-identical to what the extractor produces" was the third review step's negative signal, and a
+byte is too small a change to mean anything: the extractor's sentence with a full stop appended, or in
+capitals, counted as rewritten and the package as `APPROVED_BRIEF` (the independent audit of
+2026-11-04, FP-021 (F-2)). Under ADR-0208 a Finding is unrewritten when it holds the extractor's
+letters, marks and digits in the same order - spacing, punctuation, case and formatting aside - and a
+judged section of the brief is answered only when it holds a word the reviewer wrote, not the
+drafter's prompt with its marker deleted. Still negative evidence, still the line this ADR draws: a
+cell that differs was changed, which says nothing about whether it was reviewed well. The four
+conditions, and the derivation, are unchanged.

@@ -11,6 +11,7 @@ import { test, describe, assert, fs, path, os, cleanup, tempDir, requirePython }
 import { sha256, canonicalJson } from '../lib/core.mjs';
 import { validateArtifact, authorizationProblems, SUPPORTED_FORMAT_MAJOR } from '../lib/artifact-validator.mjs';
 import { legacyBriefInputsHash } from '../lib/artifact-state.mjs';
+import { renderBrief, briefSection, JUDGED_SECTIONS, TODO_MARK } from '../lib/brief.mjs';
 import { readCorpus } from '../lib/corpus.mjs';
 import { ZIP_LIMITS, openZip, checkEntryName } from '../lib/artifact-zip.mjs';
 import { crc32 } from '../lib/archive.mjs';
@@ -166,6 +167,41 @@ test('a pre-0069 format-1 stamp is accepted only with its exact covered-input ha
     assert.equal(refused.buildAuthorized, false, name);
     assert.ok(refused.errors.some((error) => error.code === 'AUTHORIZATION-INCONSISTENT'), JSON.stringify(refused.errors));
     assert.ok(!refused.warnings.some((warning) => warning.code === 'BRIEF-LEGACY-COMPATIBLE'), name);
+  }
+});
+
+// Independent audit 2026-11-04, FP-021 (F-2) and FP-022 (F-3): the validator re-derives a claimed
+// approval with the producer's review signals (ADR-0160), so a package whose Finding was the
+// extractor's sentence with a full stop appended, or whose judged sections held only the drafter's
+// prompt, claimed APPROVED_BRIEF and validated PASS - a format-1 package on the legacy brief path
+// too. Both are refused now (ADR-0208).
+test('a claimed approval resting on a trivially edited Finding or a prompt-only brief is refused, in format 1 too', () => {
+  const sentence = 'The free plan allows 10 requests per minute and includes 1,000 credits.';
+  const rewrite = readCorpus(approvedRoot).evidence[0].finding;
+  const unstamped = (brief) => brief.replace(/\n?<!-- fetchproof:brief-draft[^>]*-->\s*/g, '\n');
+  // The prompts as the drafter writes them, from a fresh draft of the same corpus, markers deleted.
+  const draftRoot = collectedProject();
+  renderBrief(draftRoot);
+  const draft = fs.readFileSync(path.join(draftRoot, 'research', 'BRIEF.md'), 'utf8');
+  const promptOnly = (brief) => JUDGED_SECTIONS
+    .reduce((t, key) => t.replace(briefSection(t, key), briefSection(draft, key).split(`${TODO_MARK} - `).join('')), brief);
+  for (const [name, { payload, manifest }, edits] of [
+    ['claimed-trivial-finding', { payload: copyPayload(approved.payload), manifest: clone(approved.manifest) },
+      { 'project/research/EVIDENCE.md': (t) => t.replace(rewrite, `${sentence}.`), 'project/research/BRIEF.md': unstamped }],
+    ['claimed-prompt-only-brief', { payload: copyPayload(approved.payload), manifest: clone(approved.manifest) },
+      { 'project/research/BRIEF.md': promptOnly }],
+    ['claimed-format-1-prompt-only-brief', legacyApproved(), { 'project/research/BRIEF.md': promptOnly }],
+  ]) {
+    for (const [entryName, edit] of Object.entries(edits)) {
+      const entry = payload.find((e) => e.name === entryName);
+      const before = entry.data.toString('utf8');
+      entry.data = text(edit(before));
+      assert.notEqual(entry.data.toString('utf8'), before, `${name}: ${entryName} was not edited`);
+    }
+    const result = validateArtifact({ file: writeFixture(scratch, name, seal(payload, manifest)), tempRoot: scratch });
+    assert.equal(result.status, 'FAIL', `${name}: ${JSON.stringify(result.errors)}`);
+    assert.equal(result.buildAuthorized, false, name);
+    assert.ok(result.errors.some((error) => error.code === 'AUTHORIZATION-INCONSISTENT'), `${name}: ${JSON.stringify(result.errors)}`);
   }
 });
 
