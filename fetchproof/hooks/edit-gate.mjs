@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { evaluate, isGated, isProjectBelowTop, isPhaseOneEdit, stdinIsReadable } from '../lib/gate.mjs';
+import { evaluate, isGated, gatedState, unreadableMarker, isProjectBelowTop, isPhaseOneEdit, stdinIsReadable } from '../lib/gate.mjs';
 import { loadConfig } from '../lib/machine.mjs';
 import { PATHS } from '../lib/core.mjs';
 
@@ -116,12 +116,31 @@ const within = (dir, file) => {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 };
 
+// A marker the filesystem would not show - a research/ this user may not search (EACCES, EPERM),
+// an I/O error - is not "no marker": isGated answers null, and the edit gate cannot tell whether
+// the project is gated. It had answered "not a gated project", the allow direction, on a
+// fail-closed machine too (independent audit 2026-11-04, FP-033 (A-9)). The posture decides, as for
+// every call the edit gate cannot judge (ADR-0214). Asked of the folder that would judge a call -
+// the cwd's project, a file's repository top level - not of every folder above the file, so an
+// unreadable research/ outside the repository decides nothing.
+function gated(dir) {
+  const state = gatedState(dir);
+  if (state.gated !== null) return state.gated;
+  const why = `the edit gate could not tell whether ${dir} is a gated project (${unreadableMarker(state)})`;
+  if (failOpen()) {
+    process.stderr.write(`edit gate: ${why} - allowing\n`);
+    emit('allow', `${why}, so it did not judge this call`);
+  }
+  process.stderr.write(`edit gate: ${why} - not allowing (failOpen: false)\n`);
+  return failClosed(why);
+}
+
 // A call that names no file is judged by the cwd: the cwd when it is gated, else its repository's
 // top level when that is (ADR-0053); outside a repository the cwd is all there is.
 function projectRoot(dir) {
-  if (isGated(dir)) return dir;
+  if (gated(dir)) return dir;
   const top = repositoryTop(dir);
-  return top && isGated(top) ? top : dir;
+  return top && gated(top) ? top : dir;
 }
 
 // A file is judged by ITS project (#309, ADR-0182), the one the commit gate judges it by: its
@@ -146,15 +165,18 @@ function projectsOf(file) {
     ancestors.push(d);
     if (path.dirname(d) === d) break;
   }
-  if (!ancestors.some((d) => isGated(d))) return null;
+  // A folder whose markers could not be looked at (null) may be the one that judges the file, so
+  // it does not end the walk here; whether it decides anything is asked of the bound below.
+  if (!ancestors.some((d) => isGated(d) !== false)) return null;
   let existing = path.dirname(file);
   while (!fs.existsSync(existing) && path.dirname(existing) !== existing) existing = path.dirname(existing);
   const bound = repositoryTop(existing) ?? (within(cwdRoot(), file) ? cwdRoot() : null);
   if (!bound) return null;
+  const boundGated = gated(bound);
   const below = ancestors.filter((d) => d !== bound && within(bound, d) && isProjectBelowTop(d));
-  const guards = isGated(bound) ? [...below, bound] : below;
+  const guards = boundGated ? [...below, bound] : below;
   if (!guards.length) return null;
-  return { root: isGated(bound) ? bound : below[0], guards };
+  return { root: boundGated ? bound : below[0], guards };
 }
 let cwdProject;
 const cwdRoot = () => (cwdProject ??= projectRoot(cwd));

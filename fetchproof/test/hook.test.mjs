@@ -367,6 +367,95 @@ test('a missing kit on a fail-CLOSED machine blocks instead', () => {
   assert.match(result.stderr, /BLOCKING/);
 });
 
+/**
+ * A deployed kit whose bin/gate.mjs is this checkout's and whose lib/ re-exports this checkout's
+ * modules, except those `replace` writes (each is given the real module's URL): a gate made to
+ * fail where no input is known to make it fail.
+ */
+function brokenKit(replace) {
+  const kit = tempDir('fp-broken-kit-');
+  const lib = fs.readdirSync(path.join(KIT_ROOT, 'lib')).filter((name) => name.endsWith('.mjs'));
+  for (const name of Object.keys(replace)) assert.ok(lib.includes(name), `lib/${name} is not a module of the kit`);
+  fs.mkdirSync(path.join(kit, 'bin'));
+  fs.mkdirSync(path.join(kit, 'lib'));
+  fs.copyFileSync(path.join(KIT_ROOT, 'bin', 'gate.mjs'), path.join(kit, 'bin', 'gate.mjs'));
+  for (const name of lib) {
+    const real = JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib', name)).href);
+    writeText(path.join(kit, 'lib', name), replace[name] ? replace[name](real) : `export * from ${real};\n`);
+  }
+  return kit;
+}
+
+/** A repository that does not use the kit, with one staged file: the hook runs here too. */
+function plainRepo() {
+  const dir = tempDir('fp-hook-plain-');
+  git(dir, fixtureInitArgs());
+  git(dir, ['config', 'user.email', 'fixture@example.invalid']);
+  git(dir, ['config', 'user.name', 'Fixture']);
+  writeText(path.join(dir, 'notes.txt'), 'a repository with no research in it\n');
+  git(dir, ['add', 'notes.txt']);
+  return dir;
+}
+
+// The owner's decision of 2026-11-08 (D3, a; ADR-0214), for the independent audit's P0-1 and
+// FP-001 (A-1): an error thrown while the commit gate judges a gated project is a block, on every
+// machine. It exited 2, which this hook hands to the posture, and a fail-open machine - the
+// default - allowed a commit the gate had not judged. No input is known to make the verdict throw,
+// so a kit whose `evaluate` throws stands in for one; the commit would pass if it were judged.
+test('an error while a gated project is judged BLOCKS the commit, on a fail-open machine too', () => {
+  const dir = makeRepo();
+  writeText(resolve(dir, 'README.md'), '# fixture\n');
+  git(dir, ['add', 'README.md']);
+  const kit = brokenKit({ 'gate.mjs': (real) => `export * from ${real};\nexport function evaluate() { throw new TypeError('a defect inside the verdict'); }\n` });
+  const cli = spawnSync(process.execPath, [path.join(kit, 'bin', 'gate.mjs'), '--gate', 'commit', '--json'], {
+    cwd: dir, encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: isolatedConfig({ failOpen: true }) },
+  });
+  assert.equal(cli.status, 1, `exit ${cli.status} is handed to the posture:\n${cli.stdout}${cli.stderr}`);
+  const verdict = JSON.parse(cli.stdout);
+  assert.equal(verdict.verdict, 'block');
+  assert.equal(verdict.allow, false);
+  assert.match(verdict.reason, /the gate failed while it judged this project \(TypeError: a defect inside the verdict\)/);
+  assert.match(verdict.fix, /--no-verify/);
+
+  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
+  const result = runHook(dir, { env: { FETCHPROOF_HOME: kit, FETCHPROOF_CONFIG: isolatedConfig({ failOpen: true }) } });
+  assert.equal(result.status, 1, `a commit the gate never judged got through:\n${result.stdout}${result.stderr}`);
+  assert.match(result.stderr, /BLOCKED - the gate failed while it judged this project/);
+  assert.match(result.stderr, /could not judge this commit/, 'the overrides are introduced as what they are, not as phase 1 being unfinished');
+  assert.doesNotMatch(result.stderr, /allowing this commit/);
+});
+
+// The other half of the same decision: what still goes to the posture. Node or the kit missing, as
+// above; a kit whose own modules do not load; and an error before the gate has found a gated
+// project. The last two escaped uncaught, and node's own exit 1 read as a block in every
+// repository on the machine, gated or not - the hook runs in all of them (ADR-0002).
+const cutShortKit = () => brokenKit({ 'timeline.mjs': () => "throw new Error('this module was cut short');\n" });
+
+test('a kit that cannot load, or a gate that fails before it finds a gated project, exits 2 for the posture', () => {
+  const dir = plainRepo();
+  const early = brokenKit({ 'gate.mjs': (real) => `export * from ${real};\nexport function stagedProjects() { throw new RangeError('a defect while finding projects'); }\n` });
+  for (const [kit, said] of [[cutShortKit(), /gate: internal error - the kit could not load \(this module was cut short\)/],
+    [early, /gate: internal error - the gate failed before it found a project to judge \(RangeError: a defect while finding projects\)/]]) {
+    const cli = spawnSync(process.execPath, [path.join(kit, 'bin', 'gate.mjs'), '--gate', 'commit'], {
+      cwd: dir, encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: isolatedConfig() },
+    });
+    assert.equal(cli.status, 2, `exit ${cli.status}, which the hook reads as a block:\n${cli.stdout}${cli.stderr}`);
+    assert.match(cli.stderr, said);
+  }
+});
+
+test('a kit that cannot load is decided by the posture: allowed with a line when fail-open, blocked when fail-closed', () => {
+  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
+  const dir = plainRepo();
+  const cutShort = cutShortKit();
+  const open = runHook(dir, { env: { FETCHPROOF_HOME: cutShort, FETCHPROOF_CONFIG: path.join(tempDir(), 'absent.json') } });
+  assert.equal(open.status, 0, `a broken kit blocked a repository that does not use it:\n${open.stdout}${open.stderr}`);
+  assert.match(open.stderr, /the gate reported an internal error - allowing this commit \(fail-open\)/);
+  const closed = runHook(dir, { env: { FETCHPROOF_HOME: cutShort, FETCHPROOF_CONFIG: isolatedConfig({ failOpen: false }) } });
+  assert.equal(closed.status, 1, `${closed.stdout}${closed.stderr}`);
+  assert.match(closed.stderr, /BLOCKING \(fail-closed\)/);
+});
+
 // The one deliberate duplication in the kit: the hook's posture reader. The pin covers
 // EVERY state, not just the two the readers used to have, and each row sets BOTH files
 // so no row inherits state from the row above it.

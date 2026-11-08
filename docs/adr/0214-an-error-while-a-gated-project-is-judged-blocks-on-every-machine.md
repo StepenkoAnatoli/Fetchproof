@@ -1,0 +1,177 @@
+# ADR-0214 — An error while the commit gate judges a gated project blocks on every machine; a gate marker it cannot look at is not "not gated"
+
+- **Date:** 2026-11-08
+- **Status:** accepted
+- **Area:** `fetchproof/bin/gate.mjs` (how it loads the kit, what it judges, its exit codes),
+  `fetchproof/lib/gate.mjs` (`isGated`, `gatedState`, `unreadableMarker`, `evaluate`,
+  `materializeIndex`), `fetchproof/lib/core.mjs` (`presence`), `fetchproof/hooks/edit-gate.mjs`, a
+  comment in `fetchproof/githooks/pre-commit`; `README.md`'s three statements of what fail-open
+  covers, and the "fail open" term in `CONTEXT.md`
+- **Prompted by:** the independent audit of 2026-11-04 - FP-001 (A-1), the part #441 left (a throw
+  from `materialize`, and two bare `fs.rmSync` calls, could still leave `evaluate`); FP-033 (A-9)
+  and its open question 6 (section 14: is an unreadable marker reachable on the supported
+  platforms?); P0-1 (sections 1 and 11: an error after the gate has started is a FAIL, exit 1) -
+  and the review of #441 (2026-11-06), its A-1 note on the two `rmSync` calls
+- **Decided by the owner:** 2026-11-08, D3, option a, among the recommended answers the owner
+  accepted (`fetchproof-audit-rest-owner-decisions.md`; the question and its options in
+  `fetchproof-audit-rest-owner-questions.md`, "D3"): an error thrown while judging a gated project
+  exits 1 (blocks) on every machine; an error before the gate has found a gated project, a missing
+  node or kit, and the watchdog's kill still go to the posture. D3's other half - the edit hook's
+  `onFailure` and timeout - is a separate change, and a FAIL at edit time keeps `ask`.
+- **Supersedes in part:** ADR-0020's rule 4, for one case. "An internal error is named, then
+  decided by the posture" no longer holds for an error thrown while the commit gate judges a gated
+  project: that error is a block. The rule's other half - "never absorbed into a permissive answer"
+  - is what this applies. ADR-0020 is left unedited, in its own words. ADR-0002's reason, that a
+  broken gate must not brick every commit on a machine, still decides every case the posture keeps.
+  ADR-0154 rejected treating an unread staged list as an internal error because the posture may
+  allow exit 2; that reason holds of exit 2 as narrowed here.
+- **Freeze (ADR-0117):** no new command, flag, configuration key or format. The exit code of an
+  existing outcome changes, and a gate that could not look at a marker no longer allows in silence.
+  Decided by the owner (D3), and, read either way, lifted for these items by the owner's
+  instruction of 2026-11-06 to do every fix the audits found (`fetchproof-audit-rest-brief-2026-11-06.md`,
+  "The owner's words") and the decisions of 2026-11-08 (D4: keep the freeze, record each lift).
+
+## Context
+
+`bin/gate.mjs` exited 2 for any error `evaluate` threw, and the pre-commit hook hands exit 2 to the
+machine's posture (`decide_without_gate`), which on a default machine (`failOpen: true`) allows the
+commit with one line on stderr. A failure while the gate judged a gated project therefore let
+through a commit the gate had not judged. #441 closed the case the audit reproduced - a temp folder
+that cannot be made is now the `scratch-failed` block - but `evaluate` still called `materialize`
+with no try around it, and `materializeIndex`'s two git-failed branches removed their scratch with a
+bare `fs.rmSync`, which `force` keeps quiet for ENOENT only: EPERM or EBUSY, a file held open in the
+scratch on Windows, would throw out past the block the branch was returning. ADR-0020's rule 4 sent
+every internal error to the posture, and the default posture gave the permissive answer the same
+rule forbids.
+
+Before a project was found it was the reverse. Node exits 1 itself for an uncaught error and for a
+module that fails to load, and the hook reads 1 as a block. An error while the gate looked for the
+projects a commit touches, or a kit whose install was cut short, therefore blocked every commit in
+every repository on the machine - gated or not, since the machine-wide hook runs in all of them -
+against ADR-0002, against the README's "a broken installation lets a commit through with one line
+on stderr", and against D3's reason for keeping the posture there. Probed on 7f7037c with a copy of
+the kit made to fail: an `evaluate` that throws exited 2; a `stagedProjects` that throws, a module
+that throws when it loads, and a missing module each exited 1.
+
+Separately, `exists` and `isDirectory` swallow every error, so `isGated` read a marker it could not
+look at as no marker. A research/ this user may not search - mode 000, or another user's folder at
+0700, where access(2) and stat(2) fail with EACCES on every path inside it - answered "not gated",
+the allow direction: the commit gate allowed without a word, on a fail-closed machine too, and the
+edit gate answered "not a gated project". Open question 6 asked whether that is reachable on the
+supported platforms: by POSIX semantics, yes on Linux and macOS, for any user but root. It is not
+staged here: this Windows host has no such folder mode.
+
+## Decision
+
+1. **An error thrown while the commit gate judges a gated project is a block: exit 1, on every
+   machine, whatever `failOpen` says.** `bin/gate.mjs` turns it into a `block` verdict,
+   `judged: 'nothing'`, whose reason names the error ("the gate failed while it judged this project
+   (TypeError: ...)") and whose fix names the overrides; any other project the commit touches is
+   still judged. Inside `evaluate`, a throw from `materialize` is the unread-index block a git
+   failure already was (reason `read-error`, carrying the error's words), and the two cleanup
+   removals are best effort, as `evaluate`'s own cleanup is. A `judged: 'nothing'` block no longer
+   closes with "Phase 1 is not done until preflight prints PASS" - nothing was judged - but with
+   the rule: a gated project the gate cannot judge is blocked on every machine.
+2. **What the posture still decides,** through exit 2 from `bin/gate.mjs` or the hook's own checks:
+   - node missing, or no `bin/gate.mjs` at the kit home - the hook, as before;
+   - a kit whose own modules do not load: `bin/gate.mjs` loads them by dynamic import inside a try,
+     and exits 2 naming the error;
+   - an error before the gate has found a gated project: reading the staged list at an ungated top
+     level, asking what of HEAD's evidence the commit takes there, finding the projects below it;
+   - the watchdog's kill - the hook, as before (ADR-0142).
+   The CLI's refusals of its own input keep exit 2 as ADR-0020 set them (a `--staged-stdin` that is
+   a terminal or cannot be read, an unknown flag); the kit's hook passes neither. `--gate edit`
+   keeps exit 2 for an error in its verdict: the edit gate's own hook answers that case by the
+   posture (FP-006).
+3. **A gate marker the filesystem will not show is unknown, not absent.** `presence` in
+   `lib/core.mjs` asks with the syscall `exists` or `isDirectory` uses, reads ENOENT and ENOTDIR as
+   absent and any other error (EACCES, EPERM, EIO, ELOOP) as unknown. `isGated` answers true, false
+   or null, and `gatedState` names the marker and the error. Every caller that asks only "is this a
+   research project" - seven commands and doctor - reads null as no, as before. `exists` and
+   `isDirectory` are unchanged.
+4. **Unknown is decided where it is met:**
+   - at the commit gate's top level, before any project is found: exit 2, the posture decides, and
+     the line names the marker and the error;
+   - for the folder that would judge an edit - the cwd's project, or the repository top level of the
+     file an edit names: the posture decides, as for every call the edit gate cannot judge - a
+     fail-open machine allows with a note, a fail-closed one answers in `editGate.mode`. A folder
+     above the repository decides nothing;
+   - by `evaluate`, for a project a caller found another way - one below the top level whose
+     contract the index tracks: a block, `judged: 'nothing'`, whose fix asks for research/ to be
+     made readable and names `--no-verify`, since research/GATE_OFF is in the folder that cannot be
+     read.
+5. **README.md says one thing in its three places** - the backstop paragraph, the enforcement
+   paragraph and the `failOpen` row: fail-open covers a gate that cannot start (node or the kit
+   missing, a kit that cannot load), an error before it has found a gated project (a gate marker it
+   cannot look at among them), and its watchdog's kill; an error while it judges a gated project
+   blocks the commit on every machine.
+
+## Rejected alternatives
+
+- **D3's option b: all four rows as the audit asked,** adding `onFailure: "block"` and a timeout to
+  the edit hook on every machine and `deny` for a FAIL. The owner chose a: a crashed or slow edit
+  hook would stop every edit, and an operator could no longer approve a failing edit from the
+  prompt. That half is not this ADR's.
+- **D3's option c: keep ADR-0020's rule 4 and make the docs agree.** The A-1 class stays open on
+  default machines: an error mid-judgement lets the commit through with one line on stderr.
+- **Exit 1 for every error after the gate has started, before a project is found too** (P0-1 as
+  worded). A kit defect or a broken install would block every commit in every repository on the
+  machine, since the hook runs in all of them: ADR-0002's reason, which D3 keeps.
+- **Leave a kit that cannot load to node's own exit 1.** A half-deployed kit blocked every
+  repository on the machine, and "a missing kit goes to the posture" would hold only for a missing
+  `bin/gate.mjs`.
+- **A process-wide `uncaughtException` handler instead of the tries.** It cannot see a module that
+  fails to load - that happens before any line of `bin/gate.mjs` runs - and which side of "a
+  project was found" an error fell on would be a flag flipped somewhere in the file.
+- **An unreadable marker blocks the commit on every machine** (the audit's "block/ask"). It is met
+  before any project is found, in a repository that may not use the kit at all - a research/ folder
+  another user owns - and research/GATE_OFF cannot be written into a folder that cannot be searched,
+  so `--no-verify` on every commit would be the only way through. D3 puts every error met before a
+  gated project is found with the posture.
+- **An unreadable marker counts as gated, and the index is judged.** A repository that does not use
+  the kit tracks no research/, and the commit gate would block it with "no part of research/ is
+  tracked".
+- **Judge the projects below a top level whose markers cannot be looked at.** A research/ at the top
+  level is most likely the top level's own project, and a gated top level is judged alone
+  (ADR-0182): judging the projects below it could block a commit the top level would allow. The
+  posture decides, and those projects are not judged in that case.
+- **`isGated` throws on an unreadable marker.** Seven commands and doctor ask it whether this is a
+  research project, and each would print a stack where it refuses by name today.
+- **`exists` returns null for an error it cannot classify** (the audit's remedy as written). Its 68
+  calls in 22 modules would each face a third value, for a question only the gate asks.
+
+## Consequences
+
+- On a default machine a disk fault or a kit defect mid-judgement now blocks that project's commits
+  until it is fixed or overridden: `git commit --no-verify` (recorded nowhere, so say so) or a
+  recorded research/GATE_OFF. The block names the error. This is the cost D3 accepted.
+- A kit that cannot load, and an error before any gated project is found, exit 2 where node exited
+  1: a default machine now allows the commit with a line naming the error, in every repository, where
+  it blocked; a fail-closed machine still blocks. This is the direction ADR-0002 and D3 set, and what
+  the README said.
+- A top-level research/ the gate cannot look at is named and decided by the posture, where it was
+  "not gated" without a word: a fail-closed machine now blocks such a commit, and asks for such an
+  edit; a default machine allows both with a line.
+- `doctor` still reports such a project as "no gate marker here", and it is the command the hook's
+  fail-open line names. Not changed here: doctor decides nothing.
+- `isProjectBelowTop` still reads an unreadable research/ as absent, so below the top level the edit
+  gate - and the commit gate when git cannot list the tracked contracts - does not find such a
+  project. The commit gate's usual path finds it through the index, and blocks (decision 4).
+- `bin/gate.mjs` has no static import of the kit's modules, so a scan of import lines, such as the
+  writeFailure check, finds nothing to judge there; it imports no writer.
+- An unsearchable research/ is staged for real only where a platform has the mode bit and the user
+  is not root - the ubuntu CI jobs, not this Windows host. Everywhere, the tests also make access(2)
+  and stat(2) fail, in process and, for the hooks, through a preload in the child.
+- Tests: ten. Nine are red on 7f7037c; the tenth, the CLI's exit 1 for a missing temp folder, is
+  green since #441 and red on 532c696, the suite's first check of that exit code. One of them also
+  makes a research/ unsearchable for real (mode 000) where the platform can, on the ubuntu CI jobs.
+
+## Trigger to revisit
+
+- A block from decision 1 reported where nothing was wrong but the kit - a defect blocking commits
+  on a machine with no fault - more than once in a release: whether the gate should retry, or narrow
+  the rule.
+- The edit hook's `onFailure` registration lands (D3's other half): the edit gate's "cannot judge"
+  then has a platform side, and decision 4's edit-gate line is to be read again with it.
+- A marker error other than permission, I/O or a link loop met in practice (EBUSY on Windows for a
+  marker held open, say): whether it is unknown or absent.

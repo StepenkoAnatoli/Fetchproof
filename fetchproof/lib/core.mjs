@@ -228,6 +228,31 @@ export function isDirectory(p) {
   }
 }
 
+/** What the filesystem answers when a path does not exist: ENOTDIR is a file where a folder of the path should be. */
+const ABSENT_CODES = Object.freeze(['ENOENT', 'ENOTDIR']);
+
+/**
+ * Whether `p` is there, with "the filesystem would not say" kept apart from "no":
+ * `{ present: true }` when it exists (a directory, with `directory`), `{ present: false }` when it
+ * does not - ENOENT, or ENOTDIR (Windows says ENOENT for a path through a file) - and
+ * `{ present: null, error }` for any other failure: EACCES or EPERM on a folder this user may not
+ * search, EIO, ELOOP. `exists` and `isDirectory` read every failure as absent, which is right for a
+ * reader that wants a file it can use and wrong for the gate's question: an unreadable research/
+ * answered "not gated", the allow direction (independent audit 2026-11-04, FP-033 (A-9)). Each
+ * asks with the syscall they use - access(2), or stat(2) for a directory - so whatever either of
+ * them sees, this sees.
+ */
+export function presence(p, { directory = false } = {}) {
+  try {
+    if (directory) return { present: fs.statSync(p).isDirectory() };
+    fs.accessSync(p);
+    return { present: true };
+  } catch (error) {
+    if (ABSENT_CODES.includes(error?.code)) return { present: false };
+    return { present: null, error: error instanceof Error ? error : new Error(String(error)) };
+  }
+}
+
 /**
  * A file this kit is willing to READ: a regular file, or a symlink pointing at one.
  *

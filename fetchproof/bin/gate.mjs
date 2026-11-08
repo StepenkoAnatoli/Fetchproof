@@ -1,15 +1,42 @@
 #!/usr/bin/env node
 // bin/gate.mjs - the CLI adapter over lib/gate.mjs's verdict.
 //
-// Exit codes: 0 allow, 1 block, 2 internal error.
+// Exit codes: 0 allow, 1 block, 2 internal error. An error thrown while a gated project is
+// judged is a block, exit 1, on every machine; 2 is left to a gate that cannot start and to an
+// error before it has found a gated project, which the hook hands to the machine's posture
+// (ADR-0214).
 // `--posture` answers the machine's posture without making any shell parse JSON:
 //   0 allow / 1 a config that parses says fail-closed / 2 unreadable and resolved to blocking.
 
 import fs from 'node:fs';
-import { parseFlags, flagList, refuseUnknownFlags, checkFlagValues, PATHS, resolve, isDirectory } from '../lib/core.mjs';
-import { evaluate, readStagedPaths, splitPathList, stdinIsReadable, isGated, stagedProjects, trackedContracts, shellWord, SUITE_RULE, headEvidenceRemoval } from '../lib/gate.mjs';
-import { posture } from '../lib/machine.mjs';
-import { recordDiagnostic } from '../lib/timeline.mjs';
+
+/** An error in the words a person reads: its message, after its name when that says more than "Error". */
+const said = (err) => (err instanceof Error ? `${err.name && err.name !== 'Error' ? `${err.name}: ` : ''}${err.message}` : String(err));
+
+/** Exit 2: the gate could not judge, and no gated project had been found - the hook's posture decides. */
+function cannotStart(why) {
+  process.stderr.write(`gate: internal error - ${why}\n`);
+  process.exit(2);
+}
+
+// The kit's own modules load here, inside a try, and not by static import. A module that cannot
+// load - an install cut short, a file missing or broken - made node exit 1 itself, which the hook
+// reads as a block, in every repository on the machine, gated or not: the hook runs in all of
+// them. Nothing has been looked at yet, so it is a gate that cannot start, as a missing kit is,
+// and exit 2 hands it to the posture (ADR-0214, ADR-0002).
+let modules;
+try {
+  modules = await Promise.all(['../lib/core.mjs', '../lib/gate.mjs', '../lib/machine.mjs', '../lib/timeline.mjs']
+    .map((name) => import(name)));
+} catch (err) {
+  cannotStart(`the kit could not load (${said(err)}), so nothing was judged`);
+}
+const [
+  { parseFlags, flagList, refuseUnknownFlags, checkFlagValues, kitCommand, PATHS, resolve, isDirectory },
+  { evaluate, readStagedPaths, splitPathList, stdinIsReadable, gatedState, unreadableMarker, stagedProjects, trackedContracts, shellWord, SUITE_RULE, headEvidenceRemoval },
+  { posture },
+  { recordDiagnostic },
+] = modules;
 
 const { flags } = parseFlags(process.argv.slice(2));
 refuseUnknownFlags(flags, ['gate', 'help', 'json', 'posture', 'quiet', 'staged', 'staged-stdin'], { repeatable: ['staged'] });
@@ -28,7 +55,8 @@ if (flags.help) {
   --quiet              say nothing when the answer is allow
 
 Without a staged option, a commit invocation reads the actual Git staged list once.
-Exit codes: 0 allow, 1 block, 2 internal error.
+Exit codes: 0 allow, 1 block - an error while a gated project is judged included -
+2 internal error before a gated project was found, or a kit that could not load.
 --posture exits 0 allow / 1 a config that parses says fail-closed / 2 unreadable and
 resolved to blocking - so no shell has to parse JSON.
 `);
@@ -46,7 +74,17 @@ const gate = flags.gate === 'edit' ? 'edit' : 'commit';
 
 // Short-circuit on the gating predicate first: the edit gate pays node's startup on
 // every tool call, and an ungated project must cost as little as possible.
-if (!isGated(cwd) && gate === 'edit') notGated();
+//
+// A marker the filesystem would not show - a research/ this user may not search, an I/O error -
+// is not "no marker": it had answered "not gated", the allow direction, on a fail-closed machine
+// too (independent audit 2026-11-04, FP-033 (A-9)). No project has been found to judge, so it is
+// decided as a gate that cannot start is, by the posture (ADR-0214).
+const here = gatedState(cwd);
+if (here.gated === null) {
+  cannotStart(`could not tell whether ${cwd} is a gated project - ${unreadableMarker(here)}; `
+    + 'make research/ readable to the user the gate runs as, and the gate can judge it');
+}
+if (!here.gated && gate === 'edit') notGated();
 
 function notGated() {
   if (flags.json) process.stdout.write(`${JSON.stringify({ verdict: 'not-gated', allow: true })}\n`);
@@ -85,10 +123,8 @@ const announceSuite = () => process.stderr.write(
 // What is judged: the cwd when it is a gated project; otherwise (#309) each gated project
 // below it that a staged path belongs to - git runs the hook at the repository's top level,
 // and a project scaffolded below it was never judged. `project` names it in what is printed.
-let judged;
-if (isGated(cwd)) {
-  judged = [{ root: cwd, project: null, stagedPaths: suppliedStaged() }];
-} else {
+function projectsToJudge() {
+  if (here.gated) return [{ root: cwd, project: null, stagedPaths: suppliedStaged() }];
   let staged = suppliedStaged();
   if (staged === undefined) staged = readStagedPaths(cwd);
   if (staged === null) {
@@ -105,8 +141,20 @@ if (isGated(cwd)) {
   const atTop = taken && !taken.whole ? [{ root: cwd, project: null, stagedPaths: staged }] : [];
   // One git ls-files names every tracked research/DISCOVERY.md, so a repository with no project
   // pays one call and no per-folder disk reads (#309); null falls back to asking the disk.
-  judged = [...atTop, ...stagedProjects(cwd, staged, { contracts: trackedContracts(cwd) }).map((group) => ({ ...group, top: cwd }))];
-  if (!judged.length) notGated();
+  const found = [...atTop, ...stagedProjects(cwd, staged, { contracts: trackedContracts(cwd) }).map((group) => ({ ...group, top: cwd }))];
+  if (!found.length) notGated();
+  return found;
+}
+
+// Until a gated project is found, an error is a gate that could not do its job in a repository
+// that may not use the kit at all - the hook runs in every one on the machine - so it exits 2 and
+// the posture decides (ADR-0214, ADR-0002). It had escaped uncaught, and node's own exit 1 read as
+// a block, in every repository where it happened.
+let judged;
+try {
+  judged = projectsToJudge();
+} catch (err) {
+  cannotStart(`the gate failed before it found a project to judge (${said(err)}), so nothing was judged`);
 }
 
 const verdicts = [];
@@ -126,8 +174,21 @@ for (const one of judged) {
     // its watchdog), so the suite rule says the suite is running, as it starts it (ADR-0120).
     verdict = evaluate(one.root, { gate, ...(listStaged ? { listStaged } : { stagedPaths }), ...(one.top ? { top: one.top } : {}), announceSuite });
   } catch (err) {
-    process.stderr.write(`gate: internal error${one.project ? ` in ${one.project}` : ''} - ${err.message}\n`);
-    process.exit(2);
+    // An error while a gated project is judged is a block, exit 1, on every machine (the owner's
+    // decision of 2026-11-08, D3; ADR-0214). It exited 2, which the hook hands to the posture, so
+    // a fail-open machine - the default - allowed a commit the gate had not judged, with one line
+    // on stderr: the permissive answer ADR-0020's own rule 4 forbids (independent audit
+    // 2026-11-04, FP-001 (A-1) and P0-1). The edit gate has its own hook; `--gate edit` keeps 2.
+    if (gate !== 'commit') {
+      process.stderr.write(`gate: internal error${one.project ? ` in ${one.project}` : ''} - ${said(err)}\n`);
+      process.exit(2);
+    }
+    verdict = {
+      verdict: 'block', allow: false, judged: 'nothing', findings: [],
+      reason: `the gate failed while it judged this project (${said(err)}), so the commit was not judged`,
+      fix: `fix what the error names - a disk or permission fault here, or a defect in the kit (${kitCommand('doctor.mjs')} checks the install) - `
+        + 'then commit again; git commit --no-verify overrides, and records nothing - say so in your reply',
+    };
   }
   // Only where research/raw/ already is: the log lives there, and creating that folder makes a
   // directory gated - the hook wrote one into a data folder of a repository without the kit.
@@ -180,11 +241,15 @@ Fix: ${fix}
 // A rule block happens only when the gate PASSES, so the phase-1 line would be false there.
 const { breach } = blocked[0].verdict;
 const gateOff = blocked[0].project ? `${blocked[0].project}/${PATHS.gateOff}` : PATHS.gateOff;
+// A gate that judged nothing - the index unread, the gate stopped by an error - knows nothing of
+// phase 1 either, and blocks because a gated project it cannot judge is never let through (ADR-0214).
 const why = breach?.rule === SUITE_RULE
   ? 'The research gate passes. This is the suite rule: in the kit\'s own checkout, a commit\ntouching fetchproof/ needs a green suite (ADR-0120). Overrides:'
   : breach
     ? 'The research gate passes. This is the architecture-map rule: the gate needs a known\nstaged path list to check that declared code changes stage docs/ARCHITECTURE.md with them. Overrides:'
-    : 'Phase 1 is not done until preflight prints PASS. Overrides:';
+    : blocked[0].verdict.judged === 'nothing'
+      ? 'The gate could not judge this commit, and a gated project it cannot judge is blocked on\nevery machine, whatever failOpen says (ADR-0214). Overrides:'
+      : 'Phase 1 is not done until preflight prints PASS. Overrides:';
 process.stderr.write(`
 ${why}
   git commit --no-verify        the native escape hatch - git skips this hook, so nothing records it; say so in your reply

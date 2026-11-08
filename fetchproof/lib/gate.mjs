@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { PATHS, resolve, exists, isDirectory, readJson, readText, tempBase, foldLineEndings } from './core.mjs';
+import { PATHS, resolve, exists, isDirectory, presence, readJson, readText, tempBase, foldLineEndings } from './core.mjs';
 import { GATE_MARKERS, TEMPLATE_DIR } from './scaffold.mjs';
 import { runPreflight, verdictContext, readGateState, fixCommand } from './preflight.mjs';
 import { readCorpus } from './corpus.mjs';
@@ -67,12 +67,33 @@ export function readStagedText(root, rel, { run = gitCapture, top = null } = {})
   return run(['show', `:${projectPrefix(top, root)}${rel}`], { cwd: at });
 }
 
-/** A project is gated when ANY of the four markers exists. */
+/**
+ * A project is gated when ANY of the four markers exists: true. false when none does, and null
+ * when none was seen and one could not be looked at - a research/ this user may not search
+ * (EACCES, EPERM), an I/O error. Every such failure had read as absent, so an unreadable
+ * research/ answered "not gated", the allow direction (independent audit 2026-11-04, FP-033
+ * (A-9)). A caller that asks only "is this a research project" reads null as no, as before; the
+ * two hooks and `evaluate` tell it apart (ADR-0214), through `gatedState`, which names the marker.
+ */
 export function isGated(root) {
-  return GATE_MARKERS.some((marker) => {
-    const abs = resolve(root, marker);
-    return marker.endsWith('/') || marker === PATHS.raw ? isDirectory(abs) : exists(abs);
-  });
+  return gatedState(root).gated;
+}
+
+/** `isGated`'s answer, with `unreadable` - the marker and the error - when it is null. */
+export function gatedState(root) {
+  let unreadable = null;
+  for (const marker of GATE_MARKERS) {
+    const seen = presence(resolve(root, marker), { directory: marker.endsWith('/') || marker === PATHS.raw });
+    if (seen.present === true) return { gated: true, unreadable: null };
+    if (seen.present === null && !unreadable) unreadable = { marker, error: seen.error };
+  }
+  return { gated: unreadable ? null : false, unreadable };
+}
+
+/** The marker a gate could not look at, and why, in words: "research/DISCOVERY.md: EACCES: ...". */
+export function unreadableMarker(state) {
+  const { marker, error } = state?.unreadable ?? {};
+  return marker ? `${marker}: ${error?.message ?? error}` : 'a gate marker could not be looked at';
 }
 
 /** The project's path from the top level, as git spells it, with a trailing slash; '' at the top. */
@@ -695,7 +716,7 @@ export function materializeIndex(root, { run = gitCapture, tmp = tempBase(), top
   // checkout to answer a question about one directory is a cost paid on every commit.
   const listed = run(['ls-files', '-z', '--', `${inRepo}research`], { cwd });
   if (listed === null) {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeScratch(dir);
     return { ok: false, reason: 'git-failed', detail: 'could not list the index' };
   }
 
@@ -726,10 +747,22 @@ export function materializeIndex(root, { run = gitCapture, tmp = tempBase(), top
     written += result;
   }
   if (written === null) {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeScratch(dir);
     return { ok: false, reason: 'git-failed', detail: 'could not materialise the index' };
   }
   return { ok: true, dir, root: inRepo ? path.join(dir, ...inRepo.split('/').filter(Boolean)) : dir, files: paths.length, empty: false };
+}
+
+/**
+ * The scratch of a failed read, removed as far as the filesystem allows. `force` covers ENOENT
+ * only, and EPERM or EBUSY - a file in it held open, on Windows - threw out of materializeIndex
+ * past the block it was returning, so a git failure that blocks became an internal error that
+ * the fail-open hook allowed (review of #441, its A-1 note; independent audit 2026-11-04,
+ * FP-001 (A-1), the part #441 left). Best effort, as `evaluate`'s own cleanup is: a scratch left
+ * behind costs disk, a lost block costs the gate.
+ */
+function removeScratch(dir) {
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
 }
 
 // `errors`, when given, collects what git wrote to stderr on a failure, for a caller that names it.
@@ -781,9 +814,26 @@ export function evaluate(root, { gate = 'commit', stagedPaths = undefined, corpu
   const removedWhole = (taken) => ({ ...base, verdict: 'not-gated', allow: true, reason: taken.movedTo ? movedReason(taken.movedTo) : REMOVED_WHOLE, findings: [] });
   const takenBlock = (taken) => ({ ...base, verdict: 'block', allow: false, judged: 'index', reason: taken.reason, fix: taken.fix, findings: [] });
 
+  // A marker the filesystem would not show is not "no marker" (independent audit 2026-11-04,
+  // FP-033 (A-9)): whether this project is gated is unknown, and it is not judged. A caller that
+  // found the project another way - the commit CLI, by the contract the index tracks below the top
+  // level - has found a project the gate cannot judge, which blocks, as an index the gate cannot
+  // read does (ADR-0214). The two hooks ask first, and a project they have not found goes to the
+  // posture.
+  const marked = gatedState(root);
+  if (marked.gated === null) {
+    return {
+      ...base, verdict: 'block', allow: false, judged: 'nothing',
+      reason: `the gate could not tell whether this project is gated - ${unreadableMarker(marked)}`,
+      fix: `make ${RESEARCH}/ readable to the user the gate runs as (or fix the fault the error names), then try again; `
+        + 'git commit --no-verify overrides, and records nothing - say so in your reply',
+      findings: [],
+    };
+  }
+
   // No marker left on disk is not "nothing to judge" when the commit takes HEAD's evidence:
   // `rm -rf research && git add -A` turned the gate off without a record (ADR-0184).
-  const gated = isGated(root);
+  const gated = marked.gated;
   const taken = gated ? null : headTaken();
   if (!gated && !taken) return { ...base, verdict: 'not-gated', allow: true, reason: 'no gate marker in this project', findings: [] };
   if (taken?.whole) return removedWhole(taken);
@@ -816,7 +866,16 @@ export function evaluate(root, { gate = 'commit', stagedPaths = undefined, corpu
   let scratch = null;
 
   if (gate === 'commit' && !corpus) {
-    const materialised = materialize(root, { top });
+    let materialised;
+    try {
+      materialised = materialize(root, { top });
+    } catch (error) {
+      // A throw while the index is read is a failure to read it. It escaped `evaluate`, the CLI
+      // exited 2, and the fail-open hook allowed the commit the gate had not judged, while a git
+      // failure in the same step blocked it (independent audit 2026-11-04, FP-001 (A-1), the part
+      // #441 left). It is the block below.
+      materialised = { ok: false, reason: 'read-error', detail: error?.message ?? String(error) };
+    }
     if (materialised.ok && materialised.empty) {
       // materializeIndex made its scratch dir before it knew the index held no corpus,
       // and this return happens before `scratch` is assigned - the finally below cleans
@@ -877,10 +936,13 @@ export function evaluate(root, { gate = 'commit', stagedPaths = undefined, corpu
         allow: false,
         judged: 'nothing',
         indexNote: `could not read the index: ${materialised.detail ?? materialised.reason}`,
-        reason: `the commit gate judges the staged bytes and could not read them (${materialised.reason})`,
-        fix: (materialised.reason === 'scratch-failed'
-          ? 'check that the temp folder (TMPDIR, TEMP or TMP) exists and is writable, then commit again; '
-          : 'check that git works here (git status), then commit again; ')
+        // A thrown error has no reason code of its own to explain it, so its words are the reason.
+        reason: `the commit gate judges the staged bytes and could not read them (${materialised.reason}`
+          + `${materialised.reason === 'read-error' ? `: ${materialised.detail}` : ''})`,
+        fix: ({
+          'scratch-failed': 'check that the temp folder (TMPDIR, TEMP or TMP) exists and is writable, then commit again; ',
+          'read-error': 'check that git works here (git status) and that the temp folder (TMPDIR, TEMP or TMP) is writable, then commit again; ',
+        }[materialised.reason] ?? 'check that git works here (git status), then commit again; ')
           + 'git commit --no-verify overrides, and records nothing - say so in your reply',
         findings: [],
       };

@@ -24,8 +24,10 @@ not promote this scope notice. This is the ungated CLI exception to the judged v
 
 **The gate stops forgetful agents, not adversarial ones.** The edit hook matches
 `Edit|Write|MultiEdit|NotebookEdit`, so shell redirection, `sed -i` and `tee` bypass it.
-The commit hook is their backstop when it runs. `failOpen: true` is the default for a
-missing or internally failing gate; an ordinary failing research verdict still blocks.
+The commit hook is their backstop when it runs. `failOpen: true` is the default for a gate
+that cannot start, fails before it has found a gated project, or is stopped by its watchdog;
+an error while it judges a gated project blocks on every machine, as an ordinary failing
+research verdict does (ADR-0214).
 The active edit hook denies creation of `research/GATE_OFF`, with the same deliberate
 off-switches as the `research/raw/` guard. Shell access, configuration access and hook
 bypasses remain outside that protection. The ledger is self-attested and can be
@@ -568,7 +570,7 @@ node fetchproof/bin/selftest.mjs            # all of it
 node fetchproof/bin/selftest.mjs gate hook  # just these files
 ```
 
-2429 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
+2439 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
 the assertions settled (ADR-0021), and each test is raced against a watchdog
 (`FETCHPROOF_TEST_TIMEOUT`, default 60s).
 

@@ -98,8 +98,11 @@ build: a builder reads the brief and implements, and should never need to re-res
 **The gate stops forgetful agents, not adversarial ones.** It is a workflow check, not a
 security boundary. The edit hook matches `Edit|Write|MultiEdit|NotebookEdit`; shell writes
 such as `>`, `sed -i` and `tee` do not reach it. For those writes, the commit hook is the
-backstop when it runs. Its default `failOpen: true` permits a commit when the gate cannot
-run or fails internally; an ordinary failing research verdict still blocks the commit.
+backstop when it runs. Its default `failOpen: true` permits a commit only when the gate cannot
+start (node or the kit missing, or a kit that cannot load), fails before it has found a gated
+project (a `research/` it cannot read included), or is stopped by its watchdog. An error while it
+judges a gated project blocks the commit on every machine, as an ordinary failing research
+verdict does.
 The active edit hook denies creating `research/GATE_OFF`, like edits into `research/raw/`,
 but an agent with shell or configuration access can still create an override or bypass a
 hook. The existing `editGate.mode=off` and present `GATE_OFF` overrides remain deliberate
@@ -111,8 +114,10 @@ leaves no trace beyond the commit itself. The other two are recorded in a local 
 `doctor` counts: a `research/GATE_OFF` file, and a repository-local `core.hooksPath`, which tools such as
 husky set and which displaces the machine-wide hook in that repository: `install-hooks.mjs`
 reports it when run inside such a repository, and `doctor` reports and records it. The gate's
-default posture is fail-open: a broken installation lets a commit through with one line
-on stderr rather than locking you out, and `install-hooks.mjs --fail-closed` inverts that.
+default posture is fail-open: a gate that cannot start, fails before it has found a gated
+project, or is stopped by its watchdog lets a commit through with one line on stderr rather than
+locking you out of every repository on the machine, and `install-hooks.mjs --fail-closed` inverts
+that. A gate that fails while it judges a gated project blocks the commit either way.
 The ledger is self-attested: it proves nobody edited a capture by accident, and a chain
 recomputed consistently by someone with write access passes, which is why CI runs
 preflight on every commit and a forged chain has to survive review. The edit-time gate
@@ -656,7 +661,7 @@ The full table, including the release-evidence validators and the artifact forma
 | `serpapiKey` | a key | none | SerpAPI search; the environment variable `SERPAPI_API_KEY` works too |
 | `searxngUrl` | a URL | none | a SearXNG instance for search |
 | `browserPath` | a path | the usual install paths | the Chromium or Chrome the `browser` transport runs; read before `FETCHPROOF_BROWSER` (ADR-0088) |
-| `failOpen` | `true`, `false` | `true` | what a gate does when it cannot judge: the commit gate when it cannot run at all; the edit gate when it cannot read the hook's payload or its verdict fails (`false`: answered by `editGate.mode`, not allowed) |
+| `failOpen` | `true`, `false` | `true` | what a gate does when it cannot judge: the commit gate when it cannot start (node or the kit missing, a kit that cannot load), fails before it has found a gated project (a `research/` it cannot read included), or is stopped by its watchdog - an error while it judges a gated project blocks whatever this says; the edit gate when it cannot read the hook's payload, cannot tell whether the project is gated, or its verdict fails (`false`: answered by `editGate.mode`, not allowed) |
 | `editGate.mode` | `ask`, `hard-block`, `off` | `ask` | the Claude Code edit-time gate; `install-hooks.mjs --mode` sets it |
 | `editGate.settingsPath` | a path | `~/.claude/settings.json` | where the edit-time gate is registered |
 | `skillRoots` | a list of paths | `~/.claude/skills` | where the skill is installed |

@@ -193,6 +193,9 @@ status=$?
 if [ "$status" -eq 124 ]; then
   decide_without_gate "the gate exceeded ${GATE_TIMEOUT}s and was killed"
 fi
+# Exit 2 is a gate that could not start (a kit whose modules do not load) or that failed before
+# it found a gated project - the hook runs in every repository on the machine, gated or not. An
+# error while a gated project is judged is exit 1, a block, whatever the posture (ADR-0214).
 if [ "$status" -eq 2 ]; then
   decide_without_gate "the gate reported an internal error"
 fi

@@ -47,6 +47,88 @@ test('a missing DISCOVERY.md inside a gated project fails HARDER, it does not op
   assert.ok(verdict.findings.some((f) => f.rule === 'contract-missing'));
 });
 
+/**
+ * Run `fn` while access(2) and stat(2) fail with `code` for every path `failing` accepts: the
+ * errors a research/ this user may not search gives on POSIX, made where any platform can make
+ * them. Windows has no such folder mode, so the real case is staged nowhere here.
+ */
+function withFailingCalls(failing, code, fn) {
+  const real = { accessSync: fs.accessSync, statSync: fs.statSync };
+  for (const name of Object.keys(real)) {
+    fs[name] = function failingCall(target, ...rest) {
+      if (failing(path.resolve(String(target)))) throw Object.assign(new Error(`${code}: synthetic, ${name} '${target}'`), { code });
+      return real[name].call(this, target, ...rest);
+    };
+  }
+  try { return fn(); } finally { Object.assign(fs, real); }
+}
+const insideOf = (folder) => (target) => target.startsWith(`${path.resolve(folder)}${path.sep}`);
+
+// Independent audit 2026-11-04, FP-033 (A-9), and its open question 6 (section 14): `exists` and
+// `isDirectory` swallow every error, so a research/ this user may not search - EACCES on POSIX,
+// where access(2) and stat(2) need search permission on every folder of the path - read as no
+// marker at all, and isGated answered "not gated", the allow direction. Absent stays absent.
+test('a gate marker the filesystem will not show is unknown, never "not gated"', async () => {
+  const { presence } = await import('../lib/core.mjs');
+  const dir = makeProject();
+  const research = path.join(dir, 'research');
+  assert.equal(isGated(dir), true, 'the fixture is not a gated project, so this test proves nothing');
+  for (const code of ['EACCES', 'EPERM', 'EIO', 'ELOOP']) {
+    withFailingCalls(insideOf(research), code, () => {
+      assert.equal(isGated(dir), null, `${code} on everything inside research/ answered ${isGated(dir)}`);
+      const state = gateLib.gatedState(dir);
+      assert.equal(state.unreadable?.marker, PATHS.discovery, JSON.stringify(state));
+      assert.equal(state.unreadable.error.code, code);
+      assert.ok(gateLib.unreadableMarker(state).startsWith(`research/DISCOVERY.md: ${code}: `), gateLib.unreadableMarker(state));
+      assert.equal(presence(resolve(dir, PATHS.raw), { directory: true }).present, null);
+    });
+  }
+  for (const code of ['ENOENT', 'ENOTDIR']) {
+    withFailingCalls(insideOf(research), code, () => assert.equal(isGated(dir), false, `${code} is absence`));
+  }
+  // A marker that is seen is enough, whatever an earlier one answered.
+  withFailingCalls((target) => target === resolve(dir, PATHS.discovery), 'EIO', () => assert.equal(isGated(dir), true));
+  // The real absences: no research/, and a file where the folder would be (ENOTDIR on POSIX, ENOENT on Windows).
+  const none = tempDir();
+  assert.equal(isGated(none), false);
+  writeText(path.join(none, 'research'), 'a file where the folder would be\n');
+  assert.equal(isGated(none), false, 'a file named research is no marker');
+  assert.deepEqual(presence(path.join(none, 'research', 'DISCOVERY.md')), { present: false });
+  assert.deepEqual(presence(path.join(none, 'research'), { directory: true }), { present: false }, 'a file is not a folder');
+  assert.deepEqual(presence(path.join(none, 'research')), { present: true });
+  // The real thing, where a platform has it - the answer to the audit's open question 6. Linux
+  // and macOS refuse access(2) and stat(2) inside a folder without search permission, with
+  // EACCES, for any user but root. Windows has no such mode bit, so this part runs on the ubuntu
+  // CI jobs and not here; the injected cases above run everywhere.
+  if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+    const locked = makeProject();
+    fs.chmodSync(path.join(locked, 'research'), 0o000);
+    try {
+      const state = gateLib.gatedState(locked);
+      assert.equal(state.gated, null, `a research/ this user may not search answered ${state.gated}`);
+      assert.equal(state.unreadable?.error?.code, 'EACCES', JSON.stringify(state));
+    } finally {
+      fs.chmodSync(path.join(locked, 'research'), 0o755);
+    }
+  }
+});
+
+test('evaluate blocks a project whose gate markers it cannot look at, and names the marker', () => {
+  const dir = makePassingProject();
+  const verdicts = withFailingCalls(insideOf(path.join(dir, 'research')), 'EACCES', () => [
+    evaluate(dir, { gate: 'commit', stagedPaths: ['src/a.js'], record: false }),
+    evaluate(dir, { gate: 'edit', record: false }),
+  ]);
+  for (const verdict of verdicts) {
+    assert.equal(verdict.verdict, 'block', `${verdict.gate}: a project the gate could not see was ${verdict.verdict}`);
+    assert.equal(verdict.allow, false);
+    assert.equal(verdict.judged, 'nothing', 'it must not claim to have judged anything');
+    assert.match(verdict.reason, /could not tell whether this project is gated - research\/DISCOVERY\.md: EACCES/);
+    assert.match(verdict.fix, /readable/);
+    assert.match(verdict.fix, /--no-verify/, 'GATE_OFF lives in the folder that cannot be read, so the fix names the other override');
+  }
+});
+
 test('diff-scope: a commit confined to research/ is allowed while the verdict fails', () => {
   const dir = makePassingProject();
   corrupt(dir, PATHS.discovery, (text) => text.replace('CLOSED', 'OPEN'));
@@ -1021,6 +1103,67 @@ test('the edit gate asks the posture before it allows an internal error', () => 
   assert.ok(asks > 0 && asks < branch.indexOf("emit('allow'"), `the branch allows before it asks the posture:\n${branch}`);
   assert.ok(branch.indexOf('failClosed(') > branch.indexOf("emit('allow'"), `a fail-closed machine falls through to failClosed:\n${branch}`);
   assert.match(hook, /const failClosed = /, 'one helper answers both branches');
+});
+
+/**
+ * A preload under which access(2) and stat(2) fail with EACCES inside `folder`, in the child's
+ * own process: the hooks run as children, so `withFailingCalls` cannot reach them.
+ */
+function unreadablePreload(folder) {
+  const file = path.join(tempDir('fp-unreadable-'), 'unreadable.mjs');
+  writeText(file, [
+    "import fs from 'node:fs';",
+    "import path from 'node:path';",
+    `const inside = ${JSON.stringify(`${path.resolve(folder)}${path.sep}`)};`,
+    "for (const name of ['accessSync', 'statSync']) {",
+    '  const real = fs[name];',
+    '  fs[name] = function unreadable(target, ...rest) {',
+    "    if (path.resolve(String(target)).startsWith(inside)) throw Object.assign(new Error(`EACCES: permission denied, ${name} '${target}'`), { code: 'EACCES' });",
+    '    return real.call(this, target, ...rest);',
+    '  };',
+    '}',
+    '',
+  ].join('\n'));
+  return pathToFileURL(file).href;
+}
+
+// Independent audit 2026-11-04, FP-033 (A-9), at edit time: the edit gate asked isGated of the
+// file's project, read a research/ it could not search as no marker, and answered "not a gated
+// project" whatever the posture. It cannot tell, so the posture decides, as for every call it
+// cannot judge (ADR-0214).
+test('the edit gate sends a project whose gate markers it cannot look at to the posture', () => {
+  const dir = makeProject();
+  const preload = unreadablePreload(path.join(dir, 'research'));
+  const run = (settings) => {
+    const config = path.join(tempDir(), 'fp.json');
+    if (settings) fs.writeFileSync(config, JSON.stringify(settings));
+    const r = spawnSync(process.execPath, ['--import', preload, path.join(KIT_ROOT, 'hooks', 'edit-gate.mjs')], {
+      input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Write', cwd: dir, tool_input: { file_path: path.join(dir, 'src', 'app.js'), content: 'x' } }),
+      encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: config },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout).hookSpecificOutput;
+  };
+  const open = run(null);
+  assert.equal(open.permissionDecision, 'allow', 'a fail-open machine allows, with a note, a call it cannot judge');
+  assert.match(open.permissionDecisionReason, /could not tell whether .+ is a gated project \(research\/DISCOVERY\.md: EACCES/,
+    `the reason does not say why the call was not judged: ${open.permissionDecisionReason}`);
+  const asked = run({ failOpen: false });
+  assert.equal(asked.permissionDecision, 'ask', asked.permissionDecisionReason);
+  assert.match(asked.permissionDecisionReason, /failOpen: false/, 'and names the posture that decided');
+  assert.equal(run({ failOpen: false, editGate: { mode: 'hard-block' } }).permissionDecision, 'deny');
+});
+
+// The same finding at commit time: the commit CLI read the top level as ungated and allowed the
+// commit with no word. No gated project has been found there, so it exits 2 and the hook's
+// posture decides, as for a gate that cannot start (ADR-0214).
+test('the commit CLI hands a top level whose gate markers it cannot look at to the posture: exit 2, naming the marker', () => {
+  const dir = makeProject();
+  const r = spawnSync(process.execPath, ['--import', unreadablePreload(path.join(dir, 'research')), path.join(KIT_ROOT, 'bin', 'gate.mjs'),
+    '--gate', 'commit', '--staged', 'src/app.js'], { cwd: dir, encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: path.join(tempDir(), 'absent.json') } });
+  assert.equal(r.status, 2, `exit ${r.status}:\n${r.stdout}${r.stderr}`);
+  assert.match(r.stderr, /gate: internal error - could not tell whether .+ is a gated project - research\/DISCOVERY\.md: EACCES/, r.stderr);
+  assert.match(r.stderr, /readable/, 'it says what to change');
 });
 
 test('the edit gate lets phase-1 work through and still stops code', () => {

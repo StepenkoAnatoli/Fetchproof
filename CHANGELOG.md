@@ -5,6 +5,26 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: an error while the commit gate judges a gated project blocks the commit on every machine; a kit
+  that cannot load no longer blocks every repository; a `research/` the gate cannot read is no longer "not
+  gated"** (independent audit 2026-11-04, FP-001 (A-1), the part #441 left, FP-033 (A-9) and P0-1; review
+  of #441, its A-1 note; the owner's decision of 2026-11-08, D3 a; ADR-0214, superseding ADR-0020's rule 4
+  for that case). `bin/gate.mjs` exited 2 for any error the verdict threw, and the hook hands 2 to the
+  posture, so a default (fail-open) machine allowed a commit the gate had not judged, with one line on
+  stderr; after #441 `evaluate` still called `materialize` with no try, and its two git-failed branches
+  removed their scratch with a bare `rmSync`, which EPERM or EBUSY makes throw. Now such an error is a block,
+  exit 1, whatever `failOpen` says: the reason names the error and the fix the overrides, a throw from
+  `materialize` is the unread-index block, and the two removals are best effort. The other way round,
+  node's own exit 1 for a kit module that would not load, or for an error while the gate looked for the
+  projects a commit touches, read as a block in every repository on the machine; the kit's modules now load
+  inside a try, and those cases exit 2 for the posture, as node or the kit missing and the watchdog's kill
+  already did. `isGated` read a marker it could not look at - a `research/` this user may not search,
+  EACCES on Linux and macOS - as no marker, and answered "not gated" on a fail-closed machine too. Now
+  `presence` (lib/core.mjs) keeps ENOENT and ENOTDIR as absent and any other error as unknown, and `isGated`
+  answers true, false or null: the commit gate hands an unknown top level to the posture (exit 2, naming the
+  marker), the edit gate does the same for the project an edit belongs to, and `evaluate` blocks an unknown
+  project a caller found another way. A block that judged nothing no longer closes with "Phase 1 is not
+  done". README.md says one thing, in its three places, about what fail-open covers.
 - **Fixed: a URL glued to raw HTML, a URL holding a `<` and a topic holding raw HTML no longer put the kit's own
   tables in doubt** (the fresh-eyes re-review of ab08129, F1 to F5, and a lead it found outside its task;
   ADR-0207, amended, and ADR-0212). The escape of the entry below on a page that shows HTML in its text was
