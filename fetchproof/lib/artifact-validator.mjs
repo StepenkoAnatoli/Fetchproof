@@ -28,7 +28,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { sha256, tempBase, looksBinary, HEADERS } from './core.mjs';
+import { sha256, tempBase, looksBinary, HEADERS, PATHS } from './core.mjs';
 import { openZip, pathKey, forbiddenSegment, ZipError, ZIP_LIMITS } from './artifact-zip.mjs';
 import { parseJsonNoDuplicates } from './release/json.mjs';
 import { validateJsonSchema } from './release/schema.mjs';
@@ -63,6 +63,70 @@ const FORBIDDEN_PAYLOAD = Object.freeze([
 
 /** Secret-bearing filenames, refused by NAME as well as by content. */
 const FORBIDDEN_NAME = /(^|\/)\.env(\.|$)|\.pem$|\.key$/i;
+
+/**
+ * The paths the kit reads by name, as ZIP paths: `project/` and `project/research/`, and the
+ * corpus's own files and folders (`PATHS`) - the brief, the contract, the evidence table, the
+ * ledger, the capture folder. The validator writes the package out and runs the gate there,
+ * and a builder runs it where the package was extracted, so a name the package spells another
+ * way (`project/Research/brief.md` for `project/research/BRIEF.md`) is found on a filesystem
+ * that folds case or Unicode form and missed on one that does not (independent audit
+ * 2026-11-04, F03; ADR-0215). The never-packaged paths are left out: every spelling of those
+ * is refused already.
+ */
+const KIT_PATHS = Object.freeze(['project', 'project/research', ...Object.values(PATHS).map((rel) => `project/${rel}`)]
+  .filter((zipPath) => !FORBIDDEN_PAYLOAD.includes(zipPath)));
+const KIT_PATH_BY_KEY = new Map(KIT_PATHS.map((zipPath) => [pathKey(zipPath), zipPath]));
+
+/**
+ * The path the kit reads that `name`, or a folder above it, spells another way:
+ * `{ spelled, path }` - the deepest such prefix of `name` as written and the path it stands
+ * for - or null. Compared by `pathKey`, the one identity (ADR-0197). The producer asks it
+ * before it writes and the validator before it reads, so the two cannot disagree (ADR-0215).
+ */
+export function spelledAnotherWay(name) {
+  const segments = String(name).replace(/\/$/, '').split('/');
+  let found = null;
+  for (let depth = 1; depth <= segments.length; depth += 1) {
+    const spelled = segments.slice(0, depth).join('/');
+    const canonical = KIT_PATH_BY_KEY.get(pathKey(spelled));
+    if (canonical !== undefined && canonical !== spelled) found = { spelled, path: canonical };
+  }
+  return found;
+}
+
+/**
+ * The files a ledger names that `names` - a package's ZIP paths - hold only under another
+ * spelling: `[{ seq, named, packaged }]`. A capture and its source are read by the name the
+ * ledger gives (`verifyLedger`), so `research/raw/a.md` packaged as `research/raw/A.md` is
+ * on disk where case folds and missing where it does not (ADR-0215). Only the entries
+ * `verifyLedger` reads are asked; a line that does not parse is the chain check's to name.
+ */
+export function ledgerNamesSpelledAnotherWay(ledgerText, names) {
+  const exact = new Set(names);
+  const byKey = new Map();
+  for (const name of names) if (!byKey.has(pathKey(name))) byKey.set(pathKey(name), name);
+  const out = [];
+  for (const line of String(ledgerText ?? '').split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    let entry;
+    try { entry = JSON.parse(line); } catch { continue; }
+    if (!entry || typeof entry !== 'object' || entry.op === 'fail' || !entry.raw) continue;
+    for (const file of [entry.raw, entry.source]) {
+      if (typeof file !== 'string' || file === '') continue;
+      const named = `project/${file}`;
+      if (exact.has(named)) continue;
+      const packaged = byKey.get(pathKey(named));
+      if (packaged !== undefined) out.push({ seq: Number.isInteger(entry.seq) ? entry.seq : '?', named, packaged });
+    }
+  }
+  return out;
+}
+
+/** The clause both refusals share: why a second spelling is not a name (ADR-0215). */
+function twoMeanings(canonical) {
+  return `which a filesystem that folds case or Unicode form (Windows, macOS) reads as ${canonical} and one that does not (Linux) reads as a path of its own, so the package would mean one thing on one machine and another on the next`;
+}
 
 function loadArtifactSchema(root = KIT_ROOT) {
   const file = path.join(root, 'schemas', 'artifact-manifest.schema.json');
@@ -316,6 +380,22 @@ export function validateArtifact({
         { path: name, remedy: 'regenerate the artifact with a producer that excludes it' });
     }
 
+    // A path the kit reads by name, spelled another way (independent audit 2026-11-04, F03;
+    // ADR-0215): `project/Research/brief.md` with no `project/research/BRIEF.md` was the brief
+    // to a validator on Windows or macOS, which approved the package, and no brief at all on
+    // Linux. Refused, not read as the path it stands for (ADR-0032): an extraction on a
+    // filesystem that does not fold case has no such path either. Judged from the names alone,
+    // so the verdict is the same on every machine.
+    let spelledOtherwise = false;
+    for (const name of [...zip.names, ...zip.directories]) {
+      const variant = spelledAnotherWay(name);
+      if (variant === null) continue;
+      spelledOtherwise = true;
+      const subject = variant.spelled === name.replace(/\/$/, '') ? name : `${name} sits in ${variant.spelled}, and ${variant.spelled}`;
+      reject('FAIL', 'ZIP-PATH', `${subject} is ${variant.path} spelled another way, ${twoMeanings(variant.path)}`,
+        { path: name, remedy: `spell it exactly ${variant.path}, then package the project again` });
+    }
+
     // ---- bytes ---------------------------------------------------------------------
     const bodies = new Map();
     for (const [name, entry] of byPath) {
@@ -340,6 +420,15 @@ export function validateArtifact({
       if (typeof entry.mediaType !== 'string' || entry.mediaType.trim() === '') {
         reject('FAIL', 'MANIFEST-SCHEMA', `${name} declares an empty mediaType`, { path: name, remedy: 'regenerate the artifact' });
       }
+    }
+
+    // A capture or source the ledger names, packaged under another spelling (ADR-0215): the
+    // chain check reads it by the ledger's name, so it verified where case folds and was
+    // missing where it does not. Compared as names, before anything is written out.
+    for (const { seq, named, packaged } of ledgerNamesSpelledAnotherWay(bodies.get(LEDGER_PATH)?.toString('utf8'), zip.names)) {
+      spelledOtherwise = true;
+      reject('FAIL', 'ZIP-PATH', `seq ${seq} of the ledger names ${named}, and the package holds it only as ${packaged}, ${twoMeanings(named)}`,
+        { path: packaged, remedy: `spell it exactly ${named}, as the ledger does, then package the project again` });
     }
 
     // ---- secrets, by content ---------------------------------------------------------
@@ -401,10 +490,12 @@ export function validateArtifact({
       if (!zip.has(LEDGER_PATH)) {
         reject('FAIL', 'LEDGER-MISSING', `${LEDGER_PATH} is not in the package, but the package claims collected evidence - a corpus without its chain proves nothing`,
           { path: LEDGER_PATH, remedy: 'the ledger is a dotfile; a producer that copied the corpus by hand probably skipped it' });
-      } else if (!errors.some((e) => e.code === 'FILE-HASH-MISMATCH' || e.code === 'FILE-SIZE-MISMATCH')) {
+      } else if (!errors.some((e) => e.code === 'FILE-HASH-MISMATCH' || e.code === 'FILE-SIZE-MISMATCH') && !spelledOtherwise) {
         // Only materialise once the declared bytes are known to be the packaged bytes.
         // Running the chain check over content that already failed its own digest would
-        // report a second, derived failure and bury the first.
+        // report a second, derived failure and bury the first. Nor once a path the kit reads
+        // is spelled another way: what the chain check found would depend on this machine's
+        // filesystem, and the report on the machine that wrote it (ADR-0215).
         workdir = fs.mkdtempSync(path.join(tempRoot, 'fp-artifact-'));
         const projectRoot = materializeProject(workdir, bodies);
         for (const finding of provenanceProblems(projectRoot)) reject('FAIL', finding.code, finding.message, finding);

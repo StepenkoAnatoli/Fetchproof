@@ -13,8 +13,9 @@ import { validateArtifact, authorizationProblems, SUPPORTED_FORMAT_MAJOR } from 
 import { legacyBriefInputsHash } from '../lib/artifact-state.mjs';
 import { renderBrief, briefSection, JUDGED_SECTIONS, TODO_MARK } from '../lib/brief.mjs';
 import { readCorpus } from '../lib/corpus.mjs';
-import { ZIP_LIMITS, openZip, checkEntryName } from '../lib/artifact-zip.mjs';
+import { ZIP_LIMITS, openZip, checkEntryName, pathKey } from '../lib/artifact-zip.mjs';
 import { crc32 } from '../lib/archive.mjs';
+import { entryHash } from '../lib/provenance.mjs';
 import {
   rawZip, seal, basePackage, collectedProject, approvedProject, writeFixture,
 } from './artifact-fixtures.mjs';
@@ -962,7 +963,8 @@ test('an approved package carrying another spelling of a packaged or forbidden p
   }
 });
 
-// Independent audit 2026-11-04, KO-15 (B-3): the producer never packages a `.git`,
+// A candidate finding recorded while #441 fixed the independent audit's F03 (ADR-0205):
+// the producer never packages a `.git`,
 // `node_modules` or `.firecrawl` segment, but a hostile package could carry
 // `project/.git/config` - which the extracted `project/` would hand to the next git command
 // run there - and the validator had no rule against it. Each spelling is refused, authorizes
@@ -998,6 +1000,115 @@ test('an approved package carrying a .git, node_modules or .firecrawl segment is
     assert.equal(result.status, 'PASS', `${name} should travel: ${result.errors.map((e) => `${e.code}: ${e.message}`).join('\n')}`);
     assert.equal(result.buildAuthorized, true, `${name} should still authorize`);
   }
+});
+
+// Independent audit 2026-11-04, F03, the residual ADR-0197 named and left: a path the kit reads
+// by name, packaged only under another spelling, was judged by the validating machine's
+// filesystem. `project/Research/brief.md` was the brief on Windows and macOS, which approved the
+// package, and no brief at all on Linux, which refused it. Each spelling is refused now, by name
+// and the same way on every machine, and nothing is written out to be read differently there
+// (ADR-0215). The approved control beside it still authorizes.
+test('an approved package spelling a path the kit reads another way is refused on every machine', () => {
+  const run = (label, payload) => {
+    const file = writeFixture(scratch, `spelled-${label.replace(/\W+/g, '-')}`, seal(payload, clone(approved.manifest)));
+    return validateArtifact({ file, tempRoot: scratch });
+  };
+  const respell = (from, to) => copyPayload(approved.payload)
+    .map((entry) => (entry.name.startsWith(from) ? { ...entry, name: `${to}${entry.name.slice(from.length)}` } : entry));
+  const control = run('control', copyPayload(approved.payload));
+  assert.equal(control.status, 'PASS', control.errors.map((e) => `${e.code}: ${e.message}`).join('\n'));
+  assert.equal(control.buildAuthorized, true);
+
+  const kelvin = String.fromCodePoint(0x212a);   // KELVIN SIGN: NFC makes it K
+  const cases = [
+    ['the brief in another folder case', respell('project/research/BRIEF.md', 'project/Research/brief.md'), 'project/research/BRIEF.md'],
+    ['the brief in lower case', respell('project/research/BRIEF.md', 'project/research/brief.md'), 'project/research/BRIEF.md'],
+    ['the contract in lower case', respell('project/research/DISCOVERY.md', 'project/research/discovery.md'), 'project/research/DISCOVERY.md'],
+    ['the evidence table', respell('project/research/EVIDENCE.md', 'project/research/Evidence.md'), 'project/research/EVIDENCE.md'],
+    ['the kit config with a Kelvin sign', respell('project/research/kit.json', `project/research/${kelvin}it.json`), 'project/research/kit.json'],
+    ['the ledger', respell('project/research/raw/.fetches.jsonl', 'project/research/raw/.FETCHES.jsonl'), 'project/research/raw/.fetches.jsonl'],
+    ['the capture folder', respell('project/research/raw/', 'project/research/RAW/'), 'project/research/raw'],
+    // A page beside the real capture folder, in a second spelling of it: one more capture where the
+    // two folders are one, and none where they are two.
+    ['a page in another spelling of the capture folder', [...copyPayload(approved.payload),
+      { name: 'project/research/RAW/2026-11-08-extra-example-0000bbbb.md', data: text('---\nurl: https://example.invalid/extra\n---\n\nExtra.\n') }],
+    'project/research/raw'],
+    ['the research folder', respell('project/research/', 'project/Research/'), 'project/research/BRIEF.md'],
+    ['the project folder', respell('project/', 'Project/'), 'project'],
+  ];
+  for (const [label, payload, canonical] of cases) {
+    const result = run(label, payload);
+    const said = result.errors.map((e) => `${e.code}: ${e.message}`).join('\n');
+    assert.equal(result.status, 'FAIL', `${label}: expected FAIL, got ${result.status}\n${said}`);
+    assert.equal(result.buildAuthorized, false, `${label}: must not authorize a build`);
+    assert.ok(result.errors.some((e) => e.code === 'ZIP-PATH' && e.message.includes(`is ${canonical} spelled another way`)),
+      `${label}: expected ZIP-PATH naming ${canonical}\n${said}`);
+    // Nothing was written out and read back, so nothing this machine's filesystem decided is in the report.
+    assert.ok(!result.errors.some((e) => ['AUTHORIZATION-INCONSISTENT', 'LEDGER-INVALID', 'CAPTURE-MISSING', 'CAPTURE-HASH-MISMATCH'].includes(e.code)),
+      `${label}: a finding read from the written-out copy reached the report\n${said}`);
+  }
+});
+
+// The same residual by the ledger's road (ADR-0215): the chain check reads a capture by the name
+// its ledger entry gives, so a capture packaged under another spelling verified on a machine that
+// folds case and was missing on one that does not - one collected package, PASS there and FAIL
+// here. Refused by name on every machine; the same capture under the ledger's own name passes.
+test('a capture the ledger names, packaged under another spelling, is refused on every machine', () => {
+  const ledger = collected.payload.find((entry) => entry.name === 'project/research/raw/.fetches.jsonl');
+  const last = JSON.parse(ledger.data.toString('utf8').trim().split('\n').at(-1));
+  const body = text(`---\nurl: https://example.invalid/docs/extra\nretrieved: 2026-11-08\n---\n\n# Extra\n\n${'A page no row cites, long enough to be a page. '.repeat(5)}\n`);
+  const entry = {
+    seq: last.seq + 1, at: '2026-11-08T00:00:01.000Z', op: 'scrape', url: 'https://example.invalid/docs/extra', type: 'P',
+    raw: 'research/raw/2026-11-08-extra-example-0000aaaa.md', bodySha256: sha256(body), transport: 'firecrawl-cli',
+    completeness: 'full', cmd: 'firecrawl scrape https://example.invalid/docs/extra --only-main-content --json', prev: last.entrySha256,
+  };
+  entry.entrySha256 = entryHash(entry);
+  const longer = text(`${ledger.data.toString('utf8')}${JSON.stringify(entry)}\n`);
+  const run = (label, name) => {
+    const payload = copyPayload(collected.payload).map((e) => (e.name === ledger.name ? { ...e, data: longer } : e));
+    const file = writeFixture(scratch, `ledger-spelled-${label}`, seal([...payload, { name, data: body }], clone(collected.manifest)));
+    return validateArtifact({ file, tempRoot: scratch });
+  };
+
+  const control = run('control', `project/${entry.raw}`);
+  assert.equal(control.status, 'PASS', control.errors.map((e) => `${e.code}: ${e.message}`).join('\n'));
+
+  const upper = 'project/research/raw/2026-11-08-EXTRA-example-0000aaaa.md';
+  const result = run('upper', upper);
+  const said = result.errors.map((e) => `${e.code}: ${e.message}`).join('\n');
+  assert.equal(result.status, 'FAIL', `expected FAIL, got ${result.status}\n${said}`);
+  assert.ok(result.errors.some((e) => e.code === 'ZIP-PATH' && e.path === upper
+    && e.message.includes(`seq ${entry.seq} of the ledger names project/${entry.raw}`) && e.message.includes(upper)), said);
+  assert.ok(!result.errors.some((e) => e.code === 'LEDGER-INVALID'), `the chain was read from the written-out copy\n${said}`);
+});
+
+// Review of #441, finding 6: pathKey upper- and lower-cased once, which left the capital sharp s
+// (U+1E9E) the key "ß" while ß and "ss" had the key "ss" - Unicode case folding joins all three -
+// so a package could carry `STRAẞE.md` beside `straße.md` as two files, which a filesystem that
+// folds by Unicode writes as one. One key now, and a key folds to itself (ADR-0215).
+test('the capital sharp s, the sharp s and "ss" are one name, and every key folds to itself', () => {
+  const capital = String.fromCodePoint(0x1e9e);
+  const sharp = String.fromCodePoint(0xdf);
+  assert.equal(pathKey(`docs/STRA${capital}E.md`), 'docs/strasse.md');
+  assert.equal(pathKey(`docs/stra${sharp}e.md`), 'docs/strasse.md');
+  assert.equal(pathKey('docs/STRASSE.md'), 'docs/strasse.md');
+
+  const file = writeFixture(scratch, 'sharp-s-pair', seal([...copyPayload(approved.payload),
+    { name: `project/docs/STRA${capital}E.md`, data: text('one\n') },
+    { name: `project/docs/stra${sharp}e.md`, data: text('two\n') }], clone(approved.manifest)));
+  const result = validateArtifact({ file, tempRoot: scratch });
+  assert.equal(result.status, 'FAIL', result.errors.map((e) => `${e.code}: ${e.message}`).join('\n'));
+  assert.equal(result.buildAuthorized, false);
+  assert.ok(result.errors.some((e) => e.code === 'ZIP-CASE-COLLISION'), JSON.stringify(result.errors));
+
+  // A key that changed when folded again would be one more letter the key splits from its folded form.
+  const loose = [];
+  for (let cp = 0; cp <= 0x10ffff; cp += 1) {
+    if (cp >= 0xd800 && cp <= 0xdfff) continue;
+    const key = pathKey(String.fromCodePoint(cp));
+    if (pathKey(key) !== key) loose.push(`U+${cp.toString(16).toUpperCase().padStart(4, '0')}`);
+  }
+  assert.deepEqual(loose, [], `these code points have a key that folds again: ${loose.join(', ')}`);
 });
 
 test('the fixture scratch directory is removed', () => {

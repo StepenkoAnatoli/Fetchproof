@@ -37,7 +37,9 @@ import { checkEntryName, pathKey, forbiddenSegment } from './artifact-zip.mjs';
 import { readCorpus } from './corpus.mjs';
 import { deriveState, findingsReviewState } from './artifact-state.mjs';
 export { deriveState, findingsReviewState };
-import { validateArtifact, MANIFEST_PATH, MANIFEST_DIGEST_PATH, README_PATH } from './artifact-validator.mjs';
+import {
+  validateArtifact, spelledAnotherWay, ledgerNamesSpelledAnotherWay, MANIFEST_PATH, MANIFEST_DIGEST_PATH, README_PATH,
+} from './artifact-validator.mjs';
 import { renderGateWarnings } from './render.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -119,6 +121,11 @@ export function mediaTypeOf(zipPath) {
 export const EXCLUDED = Object.freeze([
   PATHS.usage, PATHS.diagnostics, PATHS.failures, PATHS.lock, PATHS.overrides, PATHS.gateOff,
 ]);
+// Matched by `pathKey`, as the validator matches them (independent audit 2026-11-04, F03;
+// ADR-0215). The walk lists names as they are stored, so `research/gate_off` - the gate
+// override itself where case folds - was packaged, and refused by the package's own
+// read-back, as was every other spelling of these paths.
+const EXCLUDED_KEYS = new Set(EXCLUDED.map(pathKey));
 
 // Credential files by name; the repository, dependency and vendor-cache segments a package
 // must never carry are `forbiddenSegment`'s one list, shared with the validator (ADR-0205).
@@ -154,12 +161,21 @@ export function collectProjectFiles(root) {
     for (const name of listFiles(dir).sort()) {
       const childRel = rel ? `${rel}/${name}` : name;
       const abs = path.join(dir, name);
-      if (EXCLUDED.includes(childRel)) continue;
+      if (EXCLUDED_KEYS.has(pathKey(childRel))) continue;
       if (EXCLUDED_NAME.test(childRel)) continue;
       if (forbiddenSegment(childRel)) continue;
       if (name === '.gitkeep') continue;
       const verdict = checkEntryName(`project/${childRel}`);
       if (!verdict.ok) { refused.push({ rel: childRel, detail: verdict.detail }); continue; }
+      // A path the kit reads by name, spelled another way - `research/brief.md`, a
+      // `research/RAW/` folder - is that path where case folds and a file of its own where it
+      // does not. The reader refuses it (ADR-0215); asked here, before a byte is written.
+      const variant = spelledAnotherWay(`project/${childRel}`);
+      if (variant) {
+        const [spelled, canonical] = [variant.spelled, variant.path].map((p) => p.slice('project/'.length));
+        refused.push({ rel: childRel, detail: `"${spelled}" is ${canonical} spelled another way, read as ${canonical} where case or Unicode form folds (Windows, macOS) and as a path of its own where it does not (Linux)` });
+        continue;
+      }
       if (!realInside(root, abs)) { outside.push(childRel); continue; }
       if (isDirectory(abs)) {
         if (above.has(fs.realpathSync(abs))) { unreadable.push({ rel: childRel, detail: 'a link back to a folder that contains it' }); continue; }
@@ -481,6 +497,20 @@ export function createArtifact({
     // project's history has lost exactly this file. Added explicitly rather than trusted
     // to the walk.
     add(`project/${PATHS.ledger}`, fs.readFileSync(ledgerAbs));
+  }
+  // A capture the ledger names under one spelling and the project holds under another reads
+  // where case folds and is missing where it does not; the reader refuses that package
+  // (ADR-0215), so it is refused here, before a byte is written.
+  const misnamed = ledgerNamesSpelledAnotherWay(
+    entries.find((e) => e.name === `project/${PATHS.ledger}`)?.data.toString('utf8'), entries.map((e) => e.name));
+  if (misnamed.length) {
+    const rel = (zipPath) => zipPath.slice('project/'.length);
+    const err = new Error(`${misnamed.map((m) => rel(m.packaged)).join(', ')} cannot travel in a package faithfully: `
+      + `${misnamed.map((m) => `seq ${m.seq} of the ledger names ${rel(m.named)}, and the project holds it as ${rel(m.packaged)}`).join('; ')}, `
+      + 'which is that file where case or Unicode form folds (Windows, macOS) and a file the ledger never names where it does not (Linux). '
+      + 'Give the file back the name the ledger records - `git checkout` it, or rename it - then package again; the ledger is evidence and is not rewritten.');
+    err.code = 'UNPACKAGEABLE_NAME';
+    throw err;
   }
 
   const captures = (corpus.evidence ?? []).filter((r) => r.raw).length;

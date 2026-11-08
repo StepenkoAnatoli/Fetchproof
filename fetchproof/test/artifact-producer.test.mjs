@@ -404,7 +404,8 @@ test('machine-local state and credentials never travel', () => {
     `excluded file reached the package: ${packed.join(', ')}`);
 });
 
-// Independent audit 2026-11-04, KO-15 (B-3): a repository, a dependency tree or a vendor
+// A candidate finding recorded while #441 fixed the independent audit's F03 (ADR-0205):
+// a repository, a dependency tree or a vendor
 // cache is not evidence and the producer leaves it out at any depth, by the same list the
 // validator refuses by (`forbiddenSegment`). The near misses beside it still travel.
 test('a .git, node_modules or .firecrawl segment never travels', () => {
@@ -422,6 +423,60 @@ test('a .git, node_modules or .firecrawl segment never travels', () => {
   const packed = build(root).manifest.files.map((f) => f.path);
   assert.ok(!packed.some((p) => /(^|\/)(\.git|node_modules|\.firecrawl)(\/|$)/i.test(p)),
     `a forbidden segment reached the package: ${packed.join(', ')}`);
+});
+
+// Independent audit 2026-11-04, F03, its producer follow-up: the never-packaged paths were
+// matched by exact spelling while the walk lists names as they are stored, so
+// `research/gate_off` - the gate override itself where case folds - was packaged, and the
+// package's own read-back refused it, as it refused every other spelling of these paths. They
+// are matched by `pathKey` now, as a file and as a folder (ADR-0215).
+test('another spelling of a machine-local path never travels, as a file or as a folder', () => {
+  const spelled = ['research/gate_off', 'research/Overrides.log', 'research/raw/.USAGE.jsonl', 'research/raw/.Fetches.LOCK',
+    'research/raw/.failures.JSONL', 'research/raw/.Diagnostics.jsonl'];
+  const asFile = collectedProject();
+  for (const rel of spelled) writeText(resolve(asFile, rel), 'local-only\n');
+  const asFolder = collectedProject();
+  writeText(resolve(asFolder, 'research/Gate_Off/note.md'), 'a note\n');
+
+  for (const [label, root] of [['as files', asFile], ['as a folder', asFolder]]) {
+    const names = collectProjectFiles(root);
+    const travelled = names.filter((n) => EXCLUDED.some((rel) => n.toLowerCase() === rel.toLowerCase() || n.toLowerCase().startsWith(`${rel.toLowerCase()}/`)));
+    assert.deepEqual(travelled, [], `${label}: another spelling of a never-packaged path would travel`);
+    const file = path.join(scratch, `spelled-local-${label.replace(/\W+/g, '-')}.zip`);
+    fs.writeFileSync(file, build(root).bytes);
+    const read = validateArtifact({ file, tempRoot: scratch });
+    assert.equal(read.status, 'PASS', `${label}: the package's own read-back refused it: ${read.errors.map((e) => `${e.code}: ${e.message}`).join('\n')}`);
+  }
+});
+
+// ADR-0215: a path the kit reads by name, spelled another way, is that path where case folds
+// and a path of its own where it does not, so the reader refuses it on every machine. The
+// producer asks the same question before it writes - here a brief saved as `brief.md`, and a
+// capture folder renamed `RAW` - and names the path it stands for.
+test('a path the kit reads, spelled another way, is refused before anything is written', () => {
+  const brief = approvedProject();
+  fs.renameSync(resolve(brief, 'research/BRIEF.md'), path.join(brief, 'research', 'brief.md'));
+  assert.throws(() => build(brief), (err) => err.code === 'UNPACKAGEABLE_NAME'
+    && err.message.includes('"research/brief.md" is research/BRIEF.md spelled another way'), 'a brief saved as brief.md must be refused by name');
+
+  const raw = collectedProject();
+  fs.renameSync(path.join(raw, 'research', 'raw'), path.join(raw, 'research', 'RAW'));
+  assert.throws(() => build(raw), (err) => err.code === 'UNPACKAGEABLE_NAME'
+    && err.message.includes('"research/RAW" is research/raw spelled another way'), 'a capture folder renamed RAW must be refused by name');
+});
+
+// ADR-0215: the chain check reads a capture by the name its ledger entry gives, so a capture
+// renamed after its fetch - here only its case - verifies where case folds and is missing where
+// it does not. The reader refuses that package; the producer refuses to write it, and says to
+// give the file back the name the ledger records rather than rewrite the ledger.
+test('a capture the ledger names under another spelling is refused before anything is written', () => {
+  const root = collectedProject();
+  const named = readCorpus(root).ledger.entries[0].raw;
+  const renamed = `${path.posix.dirname(named)}/${path.posix.basename(named).toUpperCase()}`;
+  fs.renameSync(resolve(root, named), path.join(root, ...renamed.split('/')));
+  assert.throws(() => build(root), (err) => err.code === 'UNPACKAGEABLE_NAME'
+    && err.message.includes(`seq 1 of the ledger names ${named}, and the project holds it as ${renamed}`)
+    && err.message.includes('the name the ledger records'), 'a capture renamed after its fetch must be refused by name');
 });
 
 test('the ledger always travels, dotfile and all', () => {

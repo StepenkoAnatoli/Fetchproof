@@ -161,13 +161,20 @@ const SHORT_NAME = /^[^.~]{1,6}~[0-9]+(?:\.[^.]{1,3})?$/;
 /**
  * The one identity of an entry name: the key under which a filesystem may take two
  * spellings for one file (independent audit 2026-11-04, F03). NFC, then upper- and
- * lower-cased - wider than any one filesystem on purpose: NTFS folds case but not Unicode
- * form, APFS folds both, and the long s upper-cases to S. A key that folds too much refuses
- * an exotic pair of names; one that folds too little lets one entry land on another. Every
- * duplicate, collision and forbidden-path comparison asks it, never the raw spelling.
+ * lower-cased twice - wider than any one filesystem on purpose: NTFS folds case but not
+ * Unicode form, APFS folds both, and the long s upper-cases to S. A key that folds too much
+ * refuses an exotic pair of names; one that folds too little lets one entry land on another.
+ * Every duplicate, collision and forbidden-path comparison asks it, never the raw spelling.
+ *
+ * Twice, because one round is not a fixed point for one letter (review of #441, finding 6;
+ * ADR-0215): the capital sharp s, U+1E9E, has no upper case of its own and lower-cases to ß,
+ * which upper-cases to SS - so one round gave it the key "ß" while ß and "ss" got "ss", where
+ * Unicode case folding joins all three. A second round folds that ß as well, and changes no
+ * other key: a scan of every code point finds U+1E9E the only one a single round leaves short.
  */
 export function pathKey(name) {
-  return String(name).normalize('NFC').toUpperCase().toLowerCase();
+  const round = (text) => text.toUpperCase().toLowerCase();
+  return round(round(String(name).normalize('NFC')));
 }
 
 /**

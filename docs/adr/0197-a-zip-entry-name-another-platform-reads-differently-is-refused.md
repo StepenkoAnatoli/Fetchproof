@@ -1,7 +1,10 @@
 # ADR-0197 — A ZIP entry name another platform reads as a different name is refused
 
 - **Date:** 2026-11-06
-- **Status:** accepted
+- **Status:** accepted; superseded in part by ADR-0215 (`pathKey` folds twice, so the capital sharp
+  s shares the key of ß and "ss", where decision 2's one round left it a key of its own; and a path
+  the kit reads, spelled another way, is refused on every machine, where the Consequences left it to
+  the validating machine's filesystem; the rest stands)
 - **Area:** `fetchproof/lib/artifact-zip.mjs` (`checkEntryName`, the new `pathKey`,
   `inspectEntries`, `openZip`'s new `directories`), `fetchproof/lib/artifact-validator.mjs` (the
   never-packaged paths), `fetchproof/lib/artifact.mjs` (`collectProjectFiles`)

@@ -5,6 +5,23 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a package is judged by one spelling of each path the kit reads, on every machine, and the producer
+  leaves out every spelling of a machine-local path** (independent audit 2026-11-04, F03, the part ADR-0197 left
+  open; the review of #441, finding 6; #441's follow-up on the producer's never-packaged list; ADR-0215, a new
+  refusal under the owner's lift of the freeze). The validator writes a package out and runs the gate on the copy,
+  which answered lookups as the machine's filesystem does: an approved package holding its brief only as
+  `project/Research/brief.md` validated PASS with `buildAuthorized: true` where the filesystem folds case
+  (Windows, and macOS by default) and FAIL where it does not (Linux), and the same held for the contract, the
+  evidence table, the map, the plan and the kit config; on Windows the producer packaged a project holding
+  `research/brief.md` as `APPROVED_BRIEF`, and a builder on Linux had no brief. A capture the ledger names,
+  packaged in another case, verified on one machine and was missing on the other. Now an entry that is, or sits in, another spelling of `project/`, `project/research/` or one of the
+  corpus's own paths, and a packaged file the ledger names under another spelling, are `ZIP-PATH`, naming the path
+  it stands for, and no copy is written out after either, so the report is the same everywhere; the producer
+  refuses both before it writes (`UNPACKAGEABLE_NAME`). The never-packaged paths were matched by exact spelling in
+  the producer, so `research/gate_off` - the gate override itself where case folds - `research/raw/.USAGE.jsonl`
+  and a `research/Gate_Off/` folder were packaged and refused by the package's own read-back; they are left out
+  under every spelling now. And `pathKey` gave the capital sharp s (U+1E9E) the key "ß" while ß and "ss" had
+  "ss": it folds twice now, so the three are one name, and every key is a fixed point of it.
 - **Fixed: an error while the commit gate judges a gated project blocks the commit on every machine; a kit
   that cannot load no longer blocks every repository; a `research/` the gate cannot read is no longer "not
   gated"** (independent audit 2026-11-04, FP-001 (A-1), the part #441 left, FP-033 (A-9) and P0-1; review

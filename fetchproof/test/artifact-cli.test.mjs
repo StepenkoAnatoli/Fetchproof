@@ -350,6 +350,22 @@ test('create prints the problems of a package it wrote that does not validate, e
   assert.match(r.err, /^  SECRET-DETECTED  \S*notes\.md:1 matches the .+ credential pattern\n      fix: treat the credential as compromised and rotate it, then regenerate the artifact without it$/m, r.err);
 });
 
+// ADR-0215: a path the kit reads by name, spelled another way, is that path where case folds and
+// a path of its own where it does not. The producer refuses it before it writes, so `create` exits
+// BLOCKED naming the path it stands for, and no package is left on disk to be refused later.
+test('create refuses a path the kit reads, spelled another way, by name, and writes nothing', () => {
+  const root = approvedProject();
+  fs.renameSync(path.join(root, 'research', 'BRIEF.md'), path.join(root, 'research', 'brief.md'));
+  const out = path.join(scratch, 'spelled-brief.zip');
+  const r = run(['create', '--root', root, '--output', out,
+    '--repository', 'example-org/example-project', '--ref', 'main',
+    '--commit', '0123456789abcdef0123456789abcdef01234567',
+    '--workflow', 'start-research.yml', '--run-id', '35548135379']);
+  assert.equal(r.code, 3, `${r.out}${r.err}`);
+  assert.ok(r.err.includes('"research/brief.md" is research/BRIEF.md spelled another way'), r.err);
+  assert.equal(fs.existsSync(out), false, 'a package was written anyway');
+});
+
 test('create leaves the source artifact of a previous run untouched', () => {
   const { file } = packageTo('untouched', approvedProject());
   const before = sha256(fs.readFileSync(file));
