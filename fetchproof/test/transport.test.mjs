@@ -409,6 +409,21 @@ test('a ">" inside a quoted attribute value ends no tag a conversion pass reads'
   assert.equal(httpKeyless.titleOf('<h1 data-x="a > b">Name</h1>'), 'Name', 'the <h1> a page without a <title> is named by');
 });
 
+// A residual of the re-review of 88fe19a (2026-11-07, F1): the cell writers learned to write a
+// carriage return as a space, but titleOf's <h1> fallback still kept one - `A&#13;B` came back
+// "A", CR, "B" - and a line feed or a tab the page wrote, so a page with no <title> handed the
+// collector a title of several lines. The fallback is collapsed as the <title> is.
+test('the <h1> a page without a <title> is named by is one line, as a <title> is', () => {
+  const [CR, LF, TAB, LS] = [13, 10, 9, 0x2028].map((code) => String.fromCharCode(code));
+  for (const inner of ['A&#13;B', 'A&#10;B', 'A&#9;&#13;&#10;B', `A${LF}B`, `A${CR}${LF}  B`, `A${TAB}B`, `A${LS}B`, `  A${CR}B  `]) {
+    const named = httpKeyless.titleOf(`<html><body><h1>${inner}</h1><p>text</p></body></html>`);
+    assert.equal(named, 'A B', `the <h1> ${JSON.stringify(inner)} named the page ${JSON.stringify(named)}`);
+    assert.equal(httpKeyless.titleOf(`<html><head><title>${inner}</title></head></html>`), 'A B', 'the <title> reads the same');
+  }
+  // What the fallback converts is kept, on one line.
+  assert.equal(httpKeyless.titleOf(`<h1><a href="/x">Pricing</a>${LF}  Plans</h1>`), '[Pricing](/x) Plans');
+});
+
 // Two shapes the http-linear equivalence generator never writes, so nothing compared them with
 // the regex extractor (test/fixtures/regex-extract.mjs) until 2026-10-26 (Phase 4b mutations H1
 // and H8). A literal `<>` in text is no tag: `/<[^>]+>/` needs a character inside, and tagEnd
@@ -1599,6 +1614,161 @@ server.listen(0, '127.0.0.1', () => process.stdout.write('PORT ' + server.addres
     const plain = httpKeyless.scrape(`http://127.0.0.1:${port}/plain`, { env, timeout: 20_000 });
     assert.equal(plain.retryAfterMs, undefined, 'a 503 without Retry-After is a plain failure');
     assert.match(plain.error, /^HTTP 503 - the server said: "Unavailable"/, plain.error);
+  } finally {
+    proc.kill();
+  }
+});
+
+/** Starts `source` as a server in its own process (scrape blocks this one) and returns its port and process. */
+async function serverProcess(prefix, source) {
+  const { spawn } = await import('node:child_process');
+  const file = path.join(tempDir(prefix), 'server.mjs');
+  writeText(file, source);
+  const proc = spawn(process.execPath, [file], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const port = await new Promise((resolve, reject) => {
+    let out = '';
+    proc.stdout.on('data', (d) => { out += d; const m = out.match(/PORT (\d+)/); if (m) resolve(Number(m[1])); });
+    proc.on('exit', (code) => reject(new Error(`the server ${prefix} exited ${code}`)));
+  });
+  return { port, proc };
+}
+
+// The page both sides build: 2,000 numbered lines, so a cut is visible in what was kept.
+const LINES = Array.from({ length: 2000 }, (_, i) => `line ${i} of a page about request limits.`).join(String.fromCharCode(10));
+
+// Independent audit 2026-11-04, FP-015 (E-1): Node's fetch decodes a compressed body with a flush
+// that reads a stream cut short to its end without an error, and the keyless child read that to
+// its end, so a server that sent the first half of a gzip page as a whole HTTP message - its
+// Content-Length matching - gave a 200 graded `full` (6455 of 30233 characters in the audit's
+// stub). The scrape now asks for the page uncompressed, and a page sent compressed anyway is
+// graded partial, the coding named: whether it was cut cannot be told (ADR-0216).
+test('a scrape asks for its page uncompressed, and a page sent compressed anyway is partial, text or HTML', async () => {
+  const { port, proc } = await serverProcess('fetchproof-gzip-server-', `
+import http from 'node:http';
+import zlib from 'node:zlib';
+const LINES = Array.from({ length: 2000 }, (_, i) => 'line ' + i + ' of a page about request limits.').join(String.fromCharCode(10));
+const HTML = '<html><head><title>Varied</title></head><body><main>'
+  + Array.from({ length: 600 }, (_, i) => '<p>Paragraph ' + i + ' documents a limit of ' + i + ' requests.</p>').join('') + '</main></body></html>';
+const half = (bytes) => bytes.subarray(0, Math.floor(bytes.length / 2));
+const send = (res, type, coding, bytes) => {
+  const headers = { 'content-type': type, 'content-length': bytes.length };
+  if (coding) headers['content-encoding'] = coding;
+  res.writeHead(200, headers);
+  res.end(bytes);
+};
+const server = http.createServer((req, res) => {
+  const asked = req.headers['accept-encoding'] ?? '';
+  if (req.url === '/accept') return send(res, 'text/plain', '', Buffer.from(asked || '(none)'));
+  // A server that answers as asked, whose compressed copy of the page is the cut one.
+  if (req.url === '/as-asked') return /gzip/.test(asked) ? send(res, 'text/plain', 'gzip', half(zlib.gzipSync(LINES))) : send(res, 'text/plain', '', Buffer.from(LINES));
+  // Servers that send their compressed copy whatever is asked.
+  if (req.url === '/gz-text') return send(res, 'text/plain', 'gzip', half(zlib.gzipSync(LINES)));
+  if (req.url === '/gz-html') return send(res, 'text/html', 'gzip', half(zlib.gzipSync(HTML)));
+  if (req.url === '/br-text') return send(res, 'text/plain', 'br', half(zlib.brotliCompressSync(LINES)));
+  if (req.url === '/gz-whole') return send(res, 'text/plain', 'gzip', zlib.gzipSync(LINES));
+  res.writeHead(404); res.end();
+});
+server.listen(0, '127.0.0.1', () => process.stdout.write('PORT ' + server.address().port + String.fromCharCode(10)));
+`);
+  const env = { PATH: process.env.PATH ?? '', SystemRoot: process.env.SystemRoot ?? '' };
+  const get = (route) => httpKeyless.scrape(`http://127.0.0.1:${port}${route}`, { env, timeout: 20_000 });
+  try {
+    const kept = {};
+    for (const [route, coding] of [['/gz-text', 'gzip'], ['/gz-html', 'gzip'], ['/br-text', 'br']]) {
+      const page = get(route);
+      kept[route] = page;
+      assert.equal(page.ok, true, `${route}: ${page.error}`);
+      assert.equal(page.completeness, 'partial', `${route}: a page sent compressed, cut in half, was graded full`);
+      assert.ok(page.omitted.includes(`(Content-Encoding: ${coding})`), `${route}: the grade does not name the coding: ${page.omitted}`);
+      assert.match(page.omitted, /not known to be the whole page/, route);
+    }
+
+    const accept = get('/accept');
+    assert.equal(accept.ok, true, accept.error);
+    assert.equal(accept.markdown, 'identity', 'the scrape did not ask for the page uncompressed');
+    const asAsked = get('/as-asked');
+    assert.equal(asAsked.ok, true, asAsked.error);
+    assert.equal(asAsked.markdown.length, LINES.length, `the page came back cut: ${asAsked.markdown.length} of ${LINES.length} characters`);
+    assert.equal(asAsked.markdown, LINES);
+    assert.equal(asAsked.completeness, 'full', asAsked.omitted);
+
+    // The decoded half is what was kept: the grade says what is not known, nothing is refused.
+    const cut = kept['/gz-text'];
+    assert.ok(cut.markdown.length > 0 && cut.markdown.length < LINES.length, `${cut.markdown.length} characters`);
+    assert.ok(LINES.startsWith(cut.markdown), 'what was kept is not the start of the page');
+    // A whole compressed page is not told from a cut one: partial too, the text all there.
+    const whole = get('/gz-whole');
+    assert.equal(whole.markdown, LINES);
+    assert.equal(whole.completeness, 'partial', whole.omitted);
+  } finally {
+    proc.kill();
+  }
+});
+
+test('a coding named on the answer makes the capture partial, identity or none does not, and only a scrape asks for identity', () => {
+  const jobs = [];
+  const answer = (extra) => (_, __, opts) => {
+    jobs.push(JSON.parse(opts.input));
+    return { status: 0, stderr: '', stdout: JSON.stringify({ ok: true, url: 'https://x.invalid/p', statusCode: 200, contentType: 'text/plain', body: 'x'.repeat(2000), ...extra }) };
+  };
+  for (const coding of ['', 'identity', ' Identity ', undefined]) {
+    const page = httpKeyless.scrape('https://x.invalid/p', { spawn: answer({ contentEncoding: coding }) });
+    assert.equal(page.completeness, 'full', `${JSON.stringify(coding)}: ${page.omitted}`);
+  }
+  for (const [coding, named] of [['gzip', 'gzip'], ['X-GZIP', 'x-gzip'], ['gzip, identity', 'gzip'], ['deflate, br', 'deflate, br'], ['zstd', 'zstd'], ['compress', 'compress']]) {
+    const page = httpKeyless.scrape('https://x.invalid/p', { spawn: answer({ contentEncoding: coding }) });
+    assert.equal(page.ok, true);
+    assert.equal(page.completeness, 'partial', `${coding} was graded full`);
+    assert.ok(page.omitted.includes(`(Content-Encoding: ${named})`), `${coding}: ${page.omitted}`);
+  }
+  // HTML: the reason stands beside the extractor's own and a charset fallback's.
+  const html = `<html><head><title>T</title></head><body><main><p>${'A documented limit applies here. '.repeat(60)}</p></main></body></html>`;
+  const full = httpKeyless.scrape('https://x.invalid/p', { spawn: answer({ contentType: 'text/html', body: html }) });
+  assert.equal(full.completeness, 'full', full.omitted);
+  const both = httpKeyless.scrape('https://x.invalid/p', { spawn: answer({ contentType: 'text/html', body: html, contentEncoding: 'gzip', decodeFallback: 'the page declares charset "x-nope"' }) });
+  assert.equal(both.completeness, 'partial');
+  assert.match(both.omitted, /x-nope.*; the server sent the page compressed \(Content-Encoding: gzip\)/, both.omitted);
+  // A failed answer is its failure, whatever its coding.
+  const failed = httpKeyless.scrape('https://x.invalid/p', { spawn: answer({ ok: false, statusCode: 404, error: 'HTTP 404', contentEncoding: 'gzip', body: '' }) });
+  assert.equal(failed.ok, false);
+  assert.match(failed.error, /^HTTP 404/);
+  // Only the scrape asks for the page uncompressed: a search and a map keep no capture.
+  jobs.length = 0;
+  httpKeyless.scrape('https://x.invalid/p', { spawn: answer({}) });
+  httpKeyless.search('limits', { spawn: answer({ contentType: 'text/html', body: '<a class="result-link" href="https://a.invalid/x">a</a>' }) });
+  httpKeyless.map('https://x.invalid/', { spawn: answer({ contentType: 'text/html', body: '' }) });
+  assert.deepEqual(jobs.map((job) => job.uncompressed), [true, undefined, undefined]);
+});
+
+// Independent audit 2026-11-04, FP-053 (E-10): the child's own budget ran out as "The operation
+// was aborted due to timeout", fetch's words, with no budget in them - before an answer or while
+// a body trickled in - and the parent's "no answer within 60s" was reached only when the child
+// itself hung. The child now says it the parent's way, with its own budget (45 s unless the job
+// names one; this one names half a second).
+test('the keyless child that runs out of its budget says so with the budget, silent server or trickling body', async () => {
+  const { port, proc } = await serverProcess('fetchproof-silent-server-', `
+import http from 'node:http';
+const server = http.createServer((req, res) => {
+  if (req.url === '/trickle') {
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    const drip = setInterval(() => res.write('x'), 50);
+    res.on('close', () => clearInterval(drip));
+  }
+  // Anything else is read and never answered.
+});
+server.listen(0, '127.0.0.1', () => process.stdout.write('PORT ' + server.address().port + String.fromCharCode(10)));
+`);
+  const file = fileURLToPath(new URL('../lib/http-transport.mjs', import.meta.url));
+  const env = { PATH: process.env.PATH ?? '', SystemRoot: process.env.SystemRoot ?? '' };
+  try {
+    for (const route of ['/silent', '/trickle']) {
+      const job = { kind: 'fetch', url: `http://127.0.0.1:${port}${route}`, timeout: 500 };
+      const result = spawnSync(process.execPath, [file], { input: JSON.stringify(job), encoding: 'utf8', timeout: 20_000, env });
+      const answer = JSON.parse(result.stdout);
+      assert.equal(answer.ok, false, `${route}: ${result.stdout}`);
+      assert.equal(answer.error, 'no answer within 0.5s - the request was abandoned; a retry may succeed', `${route}: ${answer.error}`);
+      assert.equal(answer.url, job.url);
+    }
   } finally {
     proc.kill();
   }

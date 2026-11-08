@@ -597,3 +597,26 @@ export function fetchFailure(err) {
   if (!detail || message.includes(detail)) return hostOnly(message);
   return `${hostOnly(message)} (${hostOnly(detail)})`;
 }
+
+/**
+ * A request given up on when its budget of `ms` ran out, in the words every fetch child writes
+ * (`fetchFailureWithin`) and the keyless parent writes for its own wait.
+ */
+export function noAnswerWithin(ms) {
+  return `no answer within ${ms / 1000}s - the request was abandoned; a retry may succeed`;
+}
+
+/**
+ * A fetch child's failure in words, its own budget known: `signal` is the child's
+ * `AbortSignal.timeout(budget)`. When it has aborted, the request was given up on at that
+ * budget - before an answer, or while the body was still arriving - and that is what is said,
+ * whatever fetch threw; otherwise `fetchFailure(err)`.
+ *
+ * Fetch throws the signal's own words, "The operation was aborted due to timeout", which name no
+ * budget, and the keyless child passed them on (independent audit 2026-11-04, FP-053 (E-10));
+ * so did the SerpAPI, SearXNG and Wayback children, found while fixing it. The signal is asked,
+ * not the error, so the words do not hang on how fetch wraps an abort.
+ */
+export function fetchFailureWithin(err, { signal, budget }) {
+  return signal?.aborted ? noAnswerWithin(budget) : fetchFailure(err);
+}

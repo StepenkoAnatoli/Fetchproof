@@ -5,6 +5,22 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a gzip page cut short is no longer a full keyless capture; a fetch child that runs out of time names
+  its budget; a page named by its `<h1>` gets a one-line title** (independent audit 2026-11-04, FP-015 (E-1) and
+  FP-053 (E-10); a residual of the re-review of 88fe19a, F1; ADR-0216). Node's fetch decodes a compressed body
+  with a flush that reads a stream cut short to its end without an error, and the keyless child read it to its
+  end, so a server that sent the first half of a gzip page as a whole HTTP message - its Content-Length matching -
+  gave a 200 graded `completeness: full`: half the page, recorded as all of it. A keyless scrape now asks for the
+  page uncompressed (`Accept-Encoding: identity`), so only the HTTP framing, which refuses a body cut short in
+  transit, stands between the page and the capture; a page the server sends compressed anyway is kept and graded
+  `partial`, the reason naming the coding, since whether it was cut cannot be told. Keyless search and map
+  requests are unchanged. Pages now travel uncompressed: more bytes on the wire, and the 16 MiB bound counts the
+  decoded bytes as before. When the keyless child's own 45-second budget ran out it reported fetch's "The
+  operation was aborted due to timeout"; it now says `no answer within 45s - the request was abandoned; a retry
+  may succeed`, as the parent does for its own 60-second wait. The SerpAPI, SearXNG and Wayback children, found
+  saying the same while fixing it, now name their own budgets in those words (`could not reach the Wayback
+  Machine: no answer within 15s - ...`). And a page with no `<title>` was named by its `<h1>` with any line break
+  or tab the heading held; the name is one line now.
 - **Fixed: a package is judged by one spelling of each path the kit reads, on every machine, and the producer
   leaves out every spelling of a machine-local path** (independent audit 2026-11-04, F03, the part ADR-0197 left
   open; the review of #441, finding 6; #441's follow-up on the producer's never-packaged list; ADR-0215, a new

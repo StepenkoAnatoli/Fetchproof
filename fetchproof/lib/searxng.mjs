@@ -24,7 +24,7 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './machine.mjs';
-import { fetchEnv, CHILD_OUTPUT_LIMIT, boundedText, outputOverflow, fetchFailure } from './runtime.mjs';
+import { fetchEnv, CHILD_OUTPUT_LIMIT, boundedText, outputOverflow, fetchFailureWithin } from './runtime.mjs';
 
 export const name = 'searxng';
 
@@ -226,11 +226,14 @@ async function child() {
     process.stdout.write(JSON.stringify({ ok: false, error: err.message }));
     return;
   }
+  const budget = job.timeout ?? DEFAULT_TIMEOUT;
+  let signal = null;
   try {
+    signal = AbortSignal.timeout(budget);
     const response = await fetch(url, {
       redirect: 'follow',
       headers: { accept: 'application/json', ...(basicAuth(job.instance) ? { authorization: basicAuth(job.instance) } : {}) },
-      signal: AbortSignal.timeout(job.timeout ?? DEFAULT_TIMEOUT),
+      signal,
     });
     const body = await boundedText(response, 'the SearXNG response');
     if (!response.ok) {
@@ -245,7 +248,10 @@ async function child() {
     }
     process.stdout.write(JSON.stringify({ ok: true, statusCode: response.status, payload }));
   } catch (err) {
-    process.stdout.write(JSON.stringify({ ok: false, error: `could not reach the SearXNG instance: ${fetchFailure(err)}` }));
+    // The budget running out is said with the budget, where fetch's words, "The operation was
+    // aborted due to timeout", named none (found while fixing independent audit 2026-11-04,
+    // FP-053 (E-10)).
+    process.stdout.write(JSON.stringify({ ok: false, error: `could not reach the SearXNG instance: ${fetchFailureWithin(err, { signal, budget })}` }));
   }
 }
 

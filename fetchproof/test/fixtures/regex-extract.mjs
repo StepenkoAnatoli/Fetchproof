@@ -264,11 +264,12 @@ function inline(html, { decode = true } = {}) {
   ).replace(/[ \t]{2,}/g, ' ').trim();
 }
 
+// The <h1> fallback is one line, as the <title> is (2026-11-08: it kept a line break and a tab).
 export function titleOf(html) {
   const [tag] = String(html).matchAll(pair('title'));
   if (tag) return decodeEntities(tag.groups.body).replace(/\s+/g, ' ').trim();
   const [h1] = String(html).matchAll(pair('h1'));
-  return h1 ? inline(h1.groups.body) : '';
+  return h1 ? inline(h1.groups.body).replace(/\s+/g, ' ').trim() : '';
 }
 
 /** The two result-link loops of the keyless search, their tags read as every other tag. */

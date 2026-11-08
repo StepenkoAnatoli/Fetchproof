@@ -17,7 +17,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { fetchEnv, CHILD_OUTPUT_LIMIT, boundedText, outputOverflow, fetchFailure } from './runtime.mjs';
+import { fetchEnv, CHILD_OUTPUT_LIMIT, boundedText, outputOverflow, fetchFailureWithin } from './runtime.mjs';
 
 export const ENDPOINT = 'https://archive.org/wayback/available';
 export const DEFAULT_TIMEOUT = 15_000;
@@ -97,10 +97,13 @@ async function child() {
     process.stdout.write(JSON.stringify({ ok: false, error: `unknown job kind "${job.kind}"` }));
     return;
   }
+  const budget = job.timeout ?? DEFAULT_TIMEOUT;
+  let signal = null;
   try {
+    signal = AbortSignal.timeout(budget);
     const response = await fetch(requestUrl(job.url, job.timestamp), {
       headers: { accept: 'application/json' },
-      signal: AbortSignal.timeout(job.timeout ?? DEFAULT_TIMEOUT),
+      signal,
     });
     const body = await boundedText(response, 'the Wayback answer');
     if (!response.ok) {
@@ -114,7 +117,10 @@ async function child() {
     }
     process.stdout.write(JSON.stringify({ ok: true, statusCode: response.status, payload }));
   } catch (err) {
-    process.stdout.write(JSON.stringify({ ok: false, error: `could not reach the Wayback Machine: ${fetchFailure(err)}` }));
+    // The budget running out is said with the budget, where fetch's words, "The operation was
+    // aborted due to timeout", named none (found while fixing independent audit 2026-11-04,
+    // FP-053 (E-10)).
+    process.stdout.write(JSON.stringify({ ok: false, error: `could not reach the Wayback Machine: ${fetchFailureWithin(err, { signal, budget })}` }));
   }
 }
 

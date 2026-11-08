@@ -7,8 +7,9 @@
 // charset=windows-1252` page holding byte 0x80 came back with U+FFFD where the euro sign
 // was, and nothing recorded that the capture was not the page.
 
-import { spawn } from 'node:child_process';
-import { test, describe, assert, tempDir, fs, path } from './harness.mjs';
+import { spawn, spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+import { test, describe, assert, tempDir, fs, path, KIT_ROOT } from './harness.mjs';
 import { boundedText, boundedBody, charsetOf, decoderFor } from '../lib/runtime.mjs';
 import * as httpKeyless from '../lib/http-transport.mjs';
 
@@ -245,4 +246,43 @@ test('G7 review: boundedText reads a JSON answer as UTF-8, as its callers always
   assert.equal((await boundedBody(served(bytes, 'application/json; charset=windows-1252'), 'the response')).text, '{"n":"é"}');
   assert.equal(await boundedText(served(bytes, 'application/json; charset=windows-1252'), 'the response'), '{"n":"�"}');
   assert.equal(await boundedText(served(utf8('{"n":"é"}'), 'application/json; charset=windows-1252'), 'the response'), '{"n":"é"}');
+});
+
+// --- a fetch child's own budget -------------------------------------------------------
+//
+// Independent audit 2026-11-04, FP-053 (E-10): the keyless child's budget ran out as "The
+// operation was aborted due to timeout", fetch's words, with no budget in them; the SerpAPI,
+// SearXNG and Wayback children said the same, found while fixing it. Each says it through
+// `fetchFailureWithin` now: "no answer within Ns", its own budget. Each child runs as its own
+// program with a module preloaded that leaves every name lookup unanswered - so nothing connects
+// anywhere, the Wayback Machine's fixed endpoint included - and that holds the child open until
+// it writes its answer, since an `AbortSignal.timeout` timer does not hold a process open. Half
+// a second each; no elapsed time is asserted.
+test('every fetch child that runs out of its own budget says so, with the budget', () => {
+  const hang = path.join(tempDir('fp-unanswered-lookups-'), 'unanswered-lookups.mjs');
+  fs.writeFileSync(hang, [
+    "import dns from 'node:dns';",
+    'const hold = setInterval(() => {}, 1000);',
+    'dns.lookup = () => {};',
+    'const write = process.stdout.write.bind(process.stdout);',
+    'process.stdout.write = (...args) => { clearInterval(hold); return write(...args); };',
+    '',
+  ].join(String.fromCharCode(10)));
+  const env = { PATH: process.env.PATH ?? '', SystemRoot: process.env.SystemRoot ?? '', NODE_OPTIONS: `--import "${pathToFileURL(hang).href}"` };
+  const said = 'no answer within 0.5s - the request was abandoned; a retry may succeed';
+  const rows = [
+    ['http-transport.mjs', { kind: 'fetch', url: 'https://page.invalid/p', allowInternalRedirects: true, timeout: 500 }, said],
+    ['serpapi.mjs', { kind: 'serpapi-search', query: 'limits', apiKey: 'offline-sentinel', timeout: 500 }, said],
+    ['serpapi.mjs', { kind: 'serpapi-account', apiKey: 'offline-sentinel', timeout: 500 }, said],
+    ['searxng.mjs', { kind: 'searxng-search', query: 'limits', instance: 'https://searx.invalid', timeout: 500 }, `could not reach the SearXNG instance: ${said}`],
+    ['witness.mjs', { kind: 'wayback-available', url: 'https://page.invalid/p', timestamp: '20261108000000', timeout: 500 }, `could not reach the Wayback Machine: ${said}`],
+  ];
+  const wrong = [];
+  for (const [file, job, expected] of rows) {
+    const run = spawnSync(process.execPath, [path.join(KIT_ROOT, 'lib', file)], { input: JSON.stringify(job), encoding: 'utf8', timeout: 20_000, env });
+    let answer = null;
+    try { answer = JSON.parse(run.stdout); } catch { /* reported below */ }
+    if (answer?.ok !== false || answer.error !== expected) wrong.push(`${file} ${job.kind}: ${answer ? answer.error : `no answer (${run.stdout}${run.stderr})`}`);
+  }
+  assert.deepEqual(wrong, [], `these children did not name their budget:\n  ${wrong.join('\n  ')}`);
 });

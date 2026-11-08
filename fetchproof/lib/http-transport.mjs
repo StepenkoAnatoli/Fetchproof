@@ -15,7 +15,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import net from 'node:net';
 import dns from 'node:dns';
-import { fetchEnv, CHILD_OUTPUT_LIMIT, boundedBody, outputOverflow, fetchFailure, internalRedirectsSetting } from './runtime.mjs';
+import { fetchEnv, CHILD_OUTPUT_LIMIT, boundedBody, outputOverflow, fetchFailureWithin, noAnswerWithin, internalRedirectsSetting } from './runtime.mjs';
 import { MAX_RATE_LIMIT_WAIT_MS } from './firecrawl.mjs';
 
 export const name = 'http-keyless';
@@ -25,6 +25,13 @@ const USER_AGENT = 'fetchproof/1.0 (+keyless transport; https://example.invalid/
 // ---------------------------------------------------------------- the rendezvous
 
 const SELF = fileURLToPath(import.meta.url);
+
+/**
+ * How long the child's fetch may take, first byte asked to last byte read; a job's `timeout`
+ * overrides it. It is shorter than the parent's wait (`runJob`), so the child, not a killed
+ * process, says what happened - in the same words (`noAnswerWithin`, runtime.mjs).
+ */
+const FETCH_BUDGET_MS = 45_000;
 
 // The child's fetch uses a configured proxy only when told to: fetchEnv (runtime.mjs).
 function runJob(job, { timeout = 60_000, spawn = spawnSync, nodePath = process.execPath, env = process.env, allowInternalRedirects } = {}) {
@@ -41,7 +48,7 @@ function runJob(job, { timeout = 60_000, spawn = spawnSync, nodePath = process.e
     maxBuffer: CHILD_OUTPUT_LIMIT,
   });
   // The page did not answer in time; say that, not "spawnSync ETIMEDOUT" (found 2026-09-27).
-  if (result.error?.code === 'ETIMEDOUT') return { ok: false, error: `no answer within ${timeout / 1000}s - the request was abandoned; a retry may succeed` };
+  if (result.error?.code === 'ETIMEDOUT') return { ok: false, error: noAnswerWithin(timeout) };
   const overflow = outputOverflow(result, 'the keyless fetch');
   if (overflow) return { ok: false, error: overflow };
   if (result.error) return { ok: false, error: result.error.message };
@@ -608,11 +615,19 @@ function inline(html, { decode = true } = {}) {
   return finish(stripTags(text, ' ').text).replace(/[ \t]{2,}/g, ' ').trim();
 }
 
+/**
+ * A page's name: its `<title>`, else its first `<h1>`, on one line. The `<h1>` fallback is
+ * collapsed as the title is since 2026-11-08: it kept a line break the page wrote or encoded
+ * (`A&#13;B` came back "A", CR, "B") and a tab. The cell and front-matter writers write a line
+ * break as a space, but the error an error-status page is recorded with carried the title as it
+ * was, and a tab reached the front matter (a residual of the re-review of 88fe19a, 2026-11-07,
+ * F1). The browser route names a page here too.
+ */
 export function titleOf(html) {
   const [tag] = tagPairs(String(html), named('title'));
   if (tag) return decodeEntities(tag.body).replace(/\s+/g, ' ').trim();
   const [h1] = tagPairs(String(html), named('h1'));
-  return h1 ? inline(h1.body) : '';
+  return h1 ? inline(h1.body).replace(/\s+/g, ' ').trim() : '';
 }
 
 /**
@@ -652,6 +667,24 @@ function withDecodeFallback(grade, job) {
   return { completeness: 'partial', omitted: [grade.omitted, job.decodeFallback].filter(Boolean).join('; ') };
 }
 
+/**
+ * Why a page the server sent compressed is not known to be whole, or '' when it came as the
+ * scrape asks for it, uncompressed (independent audit 2026-11-04, FP-015 (E-1); ADR-0216).
+ *
+ * Node's fetch decodes gzip, deflate and br with a flush that reads a stream cut short to its
+ * end without an error. A server that sent the first half of a gzip page as a whole HTTP
+ * message, its Content-Length matching, had the half read as the page, HTTP 200, graded `full`:
+ * only the stream's own trailer, which fetch does not check, said it was cut. No option of
+ * fetch's turns the decoding off, so the scrape asks for `Accept-Encoding: identity`, and a
+ * coding the server sends anyway - any but `identity`, decoded or not - is named here.
+ */
+function compressedReason(job) {
+  const codings = String(job.contentEncoding ?? '').split(',').map((c) => c.trim().toLowerCase()).filter((c) => c && c !== 'identity');
+  if (!codings.length) return '';
+  return `the server sent the page compressed (Content-Encoding: ${codings.join(', ')}) although none was asked for, `
+    + 'and a compressed body cut short reads without an error - it is not known to be the whole page';
+}
+
 // ---------------------------------------------------------------- the adapter
 
 export function command(argv) {
@@ -685,6 +718,8 @@ function verbatim(url, job, argv) {
   const reasons = [];
   if (!body.length) reasons.push('the response body was empty');
   if (job.decodeFallback) reasons.push(job.decodeFallback);
+  const compressed = compressedReason(job);
+  if (compressed) reasons.push(compressed);
   return {
     ok: true,
     url: job.url ?? url,
@@ -803,7 +838,12 @@ function failedJob(job) {
 
 export function scrape(url, opts = {}) {
   const argv = ['scrape', String(url)];
-  const job = runJob({ kind: 'fetch', url: String(url) }, opts);
+  // A capture asks for its page uncompressed, so that only the HTTP framing - which refuses a
+  // body cut short by its length or its chunks - stands between the page and what is kept, not
+  // a decoder that reads a compressed stream cut short to its end (ADR-0216); a page sent
+  // compressed anyway is graded partial below. `search` and `map` keep no capture and ask as
+  // fetch does.
+  const job = runJob({ kind: 'fetch', url: String(url), uncompressed: true }, opts);
   if (!job.ok) return { ok: false, url, ...failedJob(job), cmd: command(argv), transport: name };
   const kind = bodyKind(job.contentType);
   // A binary body is refused, not kept (ADR-0105). Read as text it loses every byte UTF-8
@@ -818,7 +858,9 @@ export function scrape(url, opts = {}) {
   const html = job.body ?? '';
   const extraction = mainContent(html);
   const markdown = htmlToMarkdown(extraction.html);
-  const grade = withDecodeFallback(gradeCompleteness(markdown, extraction), job);
+  let grade = withDecodeFallback(gradeCompleteness(markdown, extraction), job);
+  const compressed = compressedReason(job);
+  if (compressed) grade = { completeness: 'partial', omitted: [grade.omitted, compressed].filter(Boolean).join('; ') };
   return {
     ok: true,
     url: job.url ?? url,
@@ -1063,6 +1105,8 @@ async function child() {
     process.stdout.write(JSON.stringify({ ok: false, error: `unknown job kind "${job.kind}"` }));
     return;
   }
+  const budget = job.timeout ?? FETCH_BUDGET_MS;
+  let signal = null;
   try {
     // The URL asked for is held to the rule its redirects are: http and https, nothing else
     // (ADR-0211). Only a redirect's scheme was judged, so a `data:` job came back `ok: true`,
@@ -1096,10 +1140,18 @@ async function child() {
     // Every connection fetch makes is judged where it is made: a second resolution of a name
     // cannot answer differently from the one judged (ADR-0114).
     dns.lookup = guardedLookup(dns.lookup, { allowInternal: () => allowInternal, exempt: proxyHosts(process.env) });
+    signal = AbortSignal.timeout(budget);
     const init = {
       redirect: 'manual',
-      headers: { 'user-agent': USER_AGENT, accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8' },
-      signal: AbortSignal.timeout(job.timeout ?? 45_000),
+      headers: {
+        'user-agent': USER_AGENT,
+        accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8',
+        // Fetch asks for gzip and deflate (and br over https) unless told otherwise, and reads
+        // a compressed stream cut short to its end without an error (ADR-0216): the scrape
+        // asks for the page as it is.
+        ...(job.uncompressed === true ? { 'accept-encoding': 'identity' } : {}),
+      },
+      signal,
     };
     let url = job.url;
     let response = await fetch(url, init);
@@ -1131,13 +1183,18 @@ async function child() {
       url,
       statusCode: response.status,
       contentType: response.headers.get('content-type') ?? '',
+      // Fetch has decoded what it knows how to; the header still says what the server sent.
+      contentEncoding: response.headers.get('content-encoding') ?? '',
       body,
       decodeFallback,
       error: response.ok ? '' : `HTTP ${response.status}${asks}`,
       ...(retry ? { retryAfterMs: retry.ms, ...(retry.capped ? { retryAfterCapped: true } : {}) } : {}),
     }));
   } catch (err) {
-    process.stdout.write(JSON.stringify({ ok: false, url: job.url, error: fetchFailure(err) }));
+    // The budget running out, before an answer or while its body was still arriving, is said
+    // with the budget, as the parent says its own (independent audit 2026-11-04, FP-053 (E-10)):
+    // fetch threw the timeout signal's own words, "The operation was aborted due to timeout".
+    process.stdout.write(JSON.stringify({ ok: false, url: job.url, error: fetchFailureWithin(err, { signal, budget }) }));
   }
 }
 

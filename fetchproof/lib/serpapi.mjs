@@ -28,7 +28,7 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './machine.mjs';
-import { fetchEnv, CHILD_OUTPUT_LIMIT, boundedText, outputOverflow, fetchFailure } from './runtime.mjs';
+import { fetchEnv, CHILD_OUTPUT_LIMIT, boundedText, outputOverflow, fetchFailureWithin } from './runtime.mjs';
 
 export const name = 'serpapi';
 
@@ -464,11 +464,14 @@ async function child() {
     ? accountUrl(job.apiKey, endpoint)
     : requestUrl(job.query, job.apiKey, endpoint);
 
+  const budget = job.timeout ?? DEFAULT_TIMEOUT;
+  let signal = null;
   try {
+    signal = AbortSignal.timeout(budget);
     const response = await fetch(url, {
       redirect: 'follow',
       headers: { accept: 'application/json' },
-      signal: AbortSignal.timeout(job.timeout ?? DEFAULT_TIMEOUT),
+      signal,
     });
     // Bounded before it is parsed, as the keyless page is (Arena break test 9): the child
     // output limit bounds what reaches the parent, not what this child downloads.
@@ -493,9 +496,11 @@ async function child() {
     process.stdout.write(JSON.stringify({ ok: true, statusCode: response.status, payload }));
   } catch (err) {
     // `err.message` can contain the request URL, and the request URL contains the key;
-    // fetchFailure cuts a URL in the cause to its host.
-    // The parent redacts on receipt; this keeps the child from being the one that leaks.
-    process.stdout.write(JSON.stringify({ ok: false, error: fetchFailure(err) }));
+    // fetchFailure, which fetchFailureWithin reads through, cuts a URL in the cause to its host.
+    // The parent redacts on receipt; this keeps the child from being the one that leaks. The
+    // budget running out is said with the budget, where fetch's words named none (found while
+    // fixing independent audit 2026-11-04, FP-053 (E-10)).
+    process.stdout.write(JSON.stringify({ ok: false, error: fetchFailureWithin(err, { signal, budget }) }));
   }
 }
 

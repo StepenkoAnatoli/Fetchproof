@@ -18,6 +18,7 @@ describe('large-response');
 // The server runs in its own process: the transport blocks this one in spawnSync.
 const SERVER = `
 import http from 'node:http';
+import zlib from 'node:zlib';
 const MiB = 1024 * 1024;
 const server = http.createServer((req, res) => {
   const size = Number(new URL(req.url, 'http://x').searchParams.get('mib')) * MiB;
@@ -35,6 +36,12 @@ const server = http.createServer((req, res) => {
     let sent = 0;
     const more = () => { while (sent < size) { sent += MiB; if (!res.write('x'.repeat(MiB))) return res.once('drain', more); } res.end(); };
     more();
+    return;
+  }
+  if (req.url.startsWith('/gzip')) {              // compressed whatever is asked: a few KB on the wire
+    const gz = zlib.gzipSync(page(size));
+    res.writeHead(200, { 'content-type': 'text/html', 'content-encoding': 'gzip', 'content-length': gz.length });
+    res.end(gz);
     return;
   }
   const body = page(size);
@@ -80,6 +87,25 @@ test('a page past the limit is refused by name, declared or streamed, and nothin
       assert.match(r.error, new RegExp(`larger than ${MAX_PAGE_BYTES / (1024 * 1024)} MiB`), `${route}: ${r.error}`);
       assert.doesNotMatch(r.error, /ENOBUFS|spawnSync/);
     }
+  });
+});
+
+// The pre-mortem of ADR-0216 (independent audit 2026-11-04, FP-015 (E-1)): a capture now asks for
+// its page uncompressed, so a page arrives larger on the wire. The 16 MiB bound was never on the
+// wire: it counts what fetch decoded, so a page sent compressed is bounded by what it decodes to,
+// and asking for it uncompressed moves no page across the bound. A compressed page under it is
+// still kept, graded partial (whether it was cut cannot be told).
+test('a page sent compressed is bounded by what it decodes to, as one sent as it is', async () => {
+  const mib = MAX_PAGE_BYTES / (1024 * 1024) + 4;
+  await withServer((base) => {
+    const big = httpKeyless.scrape(`${base}/gzip?mib=${mib}`, { env });
+    assert.equal(big.ok, false, `a ${mib} MiB page sent as a gzip stream of a few KB was accepted`);
+    assert.match(big.error, new RegExp(`larger than ${MAX_PAGE_BYTES / (1024 * 1024)} MiB`), big.error);
+    const small = httpKeyless.scrape(`${base}/gzip?mib=2`, { env });
+    assert.equal(small.ok, true, small.error);
+    assert.ok(small.markdown.length > 1024 * 1024, 'the page was captured short');
+    assert.equal(small.completeness, 'partial', 'a page sent compressed is not known to be whole');
+    assert.match(small.omitted, /Content-Encoding: gzip/);
   });
 });
 
