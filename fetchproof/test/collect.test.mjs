@@ -9,6 +9,7 @@ import { collectOne, writeRaw, writeSource, captureName, bodyHashOf } from '../l
 import { rateLimitWaitMs } from '../lib/firecrawl.mjs';
 import { topicMatch } from '../lib/research-run.mjs';
 import { verifyLedger, entryHash } from '../lib/provenance.mjs';
+import { findingsReviewState } from '../lib/artifact-state.mjs';
 import * as checksModule from '../lib/checks.mjs';
 import { supersededRows } from '../lib/checks.mjs';
 import { runResearch, readPlan, rankCandidate, selectCandidates, parsePreference, urlKey, DEPTH_SCRAPES, usageSummary, planProblems, planWarnings, contractUnknownIds, isWebUrl } from '../lib/research-run.mjs';
@@ -1900,4 +1901,49 @@ test('a collection refuses before it spends when GitHub shows a second evidence 
   assert.throws(() => runResearch(dir, { adapter, dryRun: true }), second);
   assert.equal(spent, 0, 'the collection spent before it learned its row would be numbered past a table no check reads');
   assert.deepEqual(files.map((rel) => readText(resolve(dir, rel))), before, 'the collection wrote');
+});
+
+// The fresh-eyes review of #441 and #442 (2026-11-08), M-H1, a regression of #441: the keyless
+// converter decodes `&lt;` and `&gt;` in a page's prose, and the collector wrote the sentence into
+// the Finding cell as it stood - raw HTML that leaves the browser in a comment, so the reader put
+// the evidence table in doubt (ADR-0203, decision 8), the next page's collection was refused with
+// TABLE_HIDDEN and the gate's hygiene failed: in CI the paid run was lost. The writers now put a
+// backslash before such a `<` (ADR-0207): GitHub shows the same sentence, the table stays judged,
+// and a row nobody rewrote still reads as unrewritten.
+test('a page whose prose holds raw HTML is collected without putting its table in doubt, and so is the next page', () => {
+  const dir = makeProject(undefined, { content: true });
+  const BS = String.fromCharCode(92);
+  const prose = 'To open a comment in the output, write <?php if ($a > 1) echo "<!--"; ?> before the block and close it the same way after it.';
+  const pages = {
+    'https://php.example/comments': { title: 'Comments in output', markdown: `# Comments in output\n\n${prose}\n\nMore text about output buffering follows here, long enough to be a page.\n` },
+    'https://php.example/second': { title: 'Second page', markdown: '# Second\n\nAn ordinary sentence about output buffering that is long enough to count.\n' },
+  };
+  const runScrape = (url) => ({ ok: true, url, ...pages[url], statusCode: 200, transport: 'stub-transport', completeness: 'full', omitted: '', cmd: `stub scrape ${url}` });
+  assert.equal(collectOne(dir, 'https://php.example/comments', { runScrape, corpus: readCorpus(dir) }).status, 'collected');
+  const next = collectOne(dir, 'https://php.example/second', { runScrape, corpus: readCorpus(dir) });
+  assert.equal(next.status, 'collected', 'the next page was refused');
+  const table = parseTable(readText(resolve(dir, PATHS.evidence)), HEADERS.evidence);
+  assert.deepEqual(table.problems, []);
+  assert.deepEqual(table.rows.map((r) => r.ID), ['E-01', 'E-02']);
+  assert.equal(table.rows[0].Finding, prose.replaceAll('<', `${BS}<`), 'the Finding is the sentence with each `<` escaped');
+  const corpus = readCorpus(dir);
+  assert.deepEqual(corpus.problems.filter((p) => p.kind === 'table-split'), [], 'the gate\'s hygiene would fail');
+  assert.deepEqual(findingsReviewState(dir, corpus).unrewritten, ['E-01', 'E-02'], 'a row nobody rewrote read as rewritten');
+});
+
+// The same review, M-H1, through a page's title: the collector wrote it into SOURCES.md as it
+// stood, the sources table was put in doubt, and the next page was refused there.
+test('a page title holding raw HTML leaves the sources table judged, and the next page is collected', () => {
+  const dir = makeProject(undefined, { content: true });
+  const BS = String.fromCharCode(92);
+  const title = 'The <?xml-stylesheet href="a.xsl" type="text/xsl" ?> instruction and <![CDATA[ x > <!-- ]]> sections';
+  const markdown = '# Page\n\nAn ordinary first sentence about processing instructions, long enough to be the finding.\n';
+  const runScrape = (url) => ({ ok: true, url, title: url.endsWith('/pi') ? title : 'Second page', markdown, statusCode: 200,
+    transport: 'stub-transport', completeness: 'full', omitted: '', cmd: `stub scrape ${url}` });
+  assert.equal(collectOne(dir, 'https://xml.example/pi', { runScrape, corpus: readCorpus(dir) }).status, 'collected');
+  assert.equal(collectOne(dir, 'https://xml.example/second', { runScrape, corpus: readCorpus(dir) }).status, 'collected', 'the next page was refused');
+  const sources = parseTable(readText(resolve(dir, PATHS.sources)), HEADERS.sources);
+  assert.deepEqual(sources.problems, []);
+  assert.deepEqual(sources.rows.map((r) => [r.URL, r.Title]),
+    [['https://xml.example/pi', title.replaceAll('<', `${BS}<`)], ['https://xml.example/second', 'Second page']]);
 });

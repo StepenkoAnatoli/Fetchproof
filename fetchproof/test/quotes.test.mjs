@@ -641,3 +641,18 @@ test('ADR-0192: the short-quote floor counts the text after the spacing rule', (
   const long = quotedToken('The free ( plan ) tier includes support.', 'Plan name. [quote: free ( plan ) tier]');
   assert.ok(!long.some((f) => f.severity !== 'pass'), JSON.stringify(long));
 });
+
+// The fresh-eyes review of #441 and #442 (2026-11-08), M-H1: the writers put a backslash before a
+// cell's `<` (ADR-0207), and the refusal of a table in doubt tells an agent to escape its `<` as
+// well. A quote holding one escaped so still matches the capture that holds it raw, and the other
+// way round, as the comparison drops backslashes on both sides. A guard: it held before the fix.
+test('a quote whose `<` is escaped still matches a capture that holds it raw, and the other way round', () => {
+  const BS = String.fromCharCode(92);
+  const raw = 'To open a comment in the output, write <?php if ($a > 1) echo "<!--"; ?> before the block.';
+  const escaped = raw.replaceAll('<', `${BS}<`);
+  for (const [capture, quote] of [[raw, escaped], [escaped, raw], [raw, raw]]) {
+    const judged = quotedToken(capture, `The syntax. [quote: ${quote}]`);
+    assert.equal(judged.find((f) => f.rule === 'quote-not-found'), undefined, `${quote}: ${JSON.stringify(judged)}`);
+    assert.ok(judged.some((f) => f.severity === 'pass' && /1 quote/.test(f.detail)), `${quote}: counted as found`);
+  }
+});

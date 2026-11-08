@@ -47,6 +47,33 @@ export function escapeCell(value) {
   return String(value ?? '').replace(/\r\n?|\n/g, ' ').replace(/\|/g, '\\|').trim();
 }
 
+const BACKSLASH = String.fromCharCode(92);
+
+/**
+ * `text` with a backslash written before every `<` that no backslash escapes yet, so that GitHub
+ * reads no raw HTML in it. Before ASCII punctuation a backslash escapes it, and a run of them
+ * escapes in pairs, so a `<` after an odd run is escaped already and is left as it is: the text
+ * written again is unchanged. A `<` that opens an autolink (`AUTOLINK_URI`, `AUTOLINK_EMAIL`, the
+ * reader's) is left too: GitHub tries an autolink first, and what a scheme and a colon or an
+ * address follow is no tag, so GitHub writes it as text where it reads no autolink. GitHub shows
+ * the `<`, and the backslash only inside a code span. A quote of the text still matches its
+ * capture, as the comparison drops backslashes on both sides (`normalizeForMatch`). The writers
+ * write a cell so (`escapedCells`, ADR-0207).
+ */
+export function escapeRawHtml(text) {
+  const s = String(text ?? '');
+  if (!s.includes('<')) return s;
+  let out = '';
+  let run = 0;
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i];
+    if (ch === '<' && run % 2 === 0 && !sticky(AUTOLINK_URI, s, i) && !sticky(AUTOLINK_EMAIL, s, i)) out += BACKSLASH;
+    out += ch;
+    run = ch === BACKSLASH ? run + 1 : 0;
+  }
+  return out;
+}
+
 export function tableRow(cells) {
   return `| ${cells.map(escapeCell).join(' | ')} |`;
 }
@@ -3012,9 +3039,22 @@ export function assertTablesWritable(root, tables = [[PATHS.evidence, HEADERS.ev
 }
 
 /**
+ * The cells a writer writes for `header`'s columns, given in its order: each but a URL with its
+ * `<` escaped (`escapeRawHtml`). Raw HTML in a cell that leaves the browser in a comment or a
+ * quoted value puts the cell's own table in doubt (ADR-0203, decision 8), and the collector wrote a
+ * page's prose and title there as the page had them: `<?php if ($a > 1) echo "<!--"; ?>` in a
+ * Finding refused every later write and failed the gate (the fresh-eyes review of #441 and #442,
+ * M-H1; ADR-0207). A URL is written as it was fetched: the checks compare it as a URL, and the
+ * collector as the string it fetched.
+ */
+function escapedCells(header, cells) {
+  return cells.map((cell, i) => (String(header[i] ?? '').trim().toLowerCase() === 'url' ? cell : escapeRawHtml(cell)));
+}
+
+/**
  * Append one row to an artifact's table, creating the table when it is absent - and refusing,
  * with nothing written, where the row would be hidden from every reader or numbered past rows
- * no reader reads (`tableHidden`).
+ * no reader reads (`tableHidden`). Its cells carry no raw HTML (`escapedCells`).
  */
 export function appendRow(root, rel, header, cells) {
   const file = resolve(root, rel);
@@ -3035,7 +3075,7 @@ export function appendRow(root, rel, header, cells) {
  */
 function appendChecked(file, text, header, cells, table) {
   const onDisk = table.found ? table.header : null;
-  const line = tableRow(alignToHeader(header, cells, onDisk));
+  const line = tableRow(alignToHeader(header, escapedCells(header, cells), onDisk));
   if (!onDisk) {
     const head = `${tableRow(header)}\n|${header.map(() => '---').join('|')}|\n`;
     writeText(file, `${text.trimEnd()}\n\n${head}${line}\n`.replace(/^\n+/, ''));
@@ -3055,14 +3095,17 @@ function appendChecked(file, text, header, cells, table) {
   return line;
 }
 
-/** Replace the row whose first cell matches, or append it when there is none. */
+/**
+ * Replace the row whose first cell matches, or append it when there is none. Its cells carry no
+ * raw HTML (`escapedCells`); the key is matched as given, a URL or an id.
+ */
 export function upsertRow(root, rel, header, cells) {
   const file = resolve(root, rel);
   const text = readText(file, '');
   const { table, hidden } = writeCheck(text, header);
   if (hidden) throw tableHiddenError(rel, hidden);
   const onDisk = table.found ? table.header : null;
-  const aligned = alignToHeader(header, cells, onDisk);
+  const aligned = alignToHeader(header, escapedCells(header, cells), onDisk);
   // The key is the canonical first column's value, matched in whichever position that
   // column occupies on disk.
   const keyAt = onDisk ? onDisk.findIndex((name) => name.trim().toLowerCase() === header[0].trim().toLowerCase()) : 0;

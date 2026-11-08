@@ -205,6 +205,28 @@ test('an extractor suggestion is labelled a suggestion, and never replaces the r
   } finally { cleanup(root); }
 });
 
+// The fresh-eyes review of #441 and #442 (2026-11-08), M-H1: the writers put a backslash before a
+// cell's `<` (ADR-0207), so a row nobody rewrote holds the extractor's sentence with its `<` escaped.
+// Compared as it stands, the extractor's own pick read as another sentence and was offered as a
+// suggestion of what the row already says. A guard on the fix: the comparison escapes both sides.
+test('an unrewritten row holding a `<` is offered no suggestion of its own sentence', () => {
+  const root = fixture();
+  try {
+    const prose = 'To open a comment in the output, write <?php if ($a > 1) echo "<!--"; ?> before the block and close it the same way after it.';
+    const result = collectOne(root, 'https://example.invalid/comments', {
+      runScrape: (url) => ({ ok: true, url, title: 'Comments', markdown: `# Comments\n\n${prose}\n`, statusCode: 200,
+        transport: 'firecrawl-cli', cmd: `stub scrape ${url}`, completeness: 'full', omitted: '' }),
+      corpus: readCorpus(root),
+    });
+    assertEqual(result.status, 'collected', `the page was not collected: ${result.reason}`);
+    const contract = path.join(root, 'research', 'DISCOVERY.md');
+    fs.writeFileSync(contract, fs.readFileSync(contract, 'utf8').replace('| CLOSED | E-01 |', '| CLOSED | E-02 |'));
+    const context = evidenceContext(readCorpus(root), 'U-1');
+    assert.deepEqual(context.cited.map((c) => c.id), ['E-02']);
+    assert.equal(context.cited[0].extractor, null, 'the row nobody rewrote was offered its own sentence');
+  } finally { cleanup(root); }
+});
+
 test('the CLI is read-only and its exit codes distinguish the cases', () => {
   const root = fixture();
   try {

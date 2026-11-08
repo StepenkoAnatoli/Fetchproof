@@ -1,6 +1,6 @@
 // Shared approval derivation: producer policy and portable package baseline (ADR-0160).
 import { PATHS, resolve, relative, projectFile, readText, sha256 } from './core.mjs';
-import { readCorpus, captureOf, parseCapture } from './corpus.mjs';
+import { readCorpus, captureOf, parseCapture, escapeRawHtml } from './corpus.mjs';
 import { verifyLedger } from './provenance.mjs';
 import { verifyHandoff } from './handoff.mjs';
 import { runPreflight } from './preflight.mjs';
@@ -144,7 +144,12 @@ export function findingsReviewState(root, corpus) {
     const { front, body } = parseCapture(text);
     const extracted = String(firstFinding(body, front.title || front.url || row.url || '') ?? '').trim();
     if (!extracted) continue;
-    if (String(row.finding ?? '').trim() === extracted) unrewritten.push(row.id);
+    // Compared as the writers write a cell, every `<` escaped on both sides (`escapeRawHtml`): a
+    // row nobody rewrote holds the extractor's sentence with its `<` behind a backslash, and read
+    // as it stands it counted as rewritten - a corpus nobody reviewed could be packaged as
+    // reviewed. A row written before that, its `<` as the page had it, compares the same (the
+    // fresh-eyes review of #441 and #442, M-H1; ADR-0207).
+    if (escapeRawHtml(String(row.finding ?? '').trim()) === escapeRawHtml(extracted)) unrewritten.push(row.id);
   }
   return { reviewed: unrewritten.length === 0 && unresolved.length === 0, unrewritten, unresolved };
 }

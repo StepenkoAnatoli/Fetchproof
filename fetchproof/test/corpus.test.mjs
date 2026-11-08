@@ -9,6 +9,7 @@ import {
   claimOf, sectionOf, appendRow, upsertRow, nextId, citedIds, stripReviewNotes, requestedUrl, assertTablesWritable, tableHidden,
   hiddenLines,
 } from '../lib/corpus.mjs';
+import * as corpusLib from '../lib/corpus.mjs';
 import { runPreflight } from '../lib/preflight.mjs';
 import { command as keylessCommand } from '../lib/http-transport.mjs';
 import { command as firecrawlCommand } from '../lib/firecrawl.mjs';
@@ -2566,4 +2567,59 @@ test('a duplicate key in plan.json or kit.json is named and blocks', () => {
     assert.match(problem.detail, /duplicate.*"topic"/, `${file}: ${problem.detail}`);
     assert.equal(runPreflight(root).pass, false, `${file}: the gate passed with a duplicate key`);
   }
+});
+
+// The fresh-eyes review of #441 and #442 (2026-11-08), M-H1: what the writers put in a cell. A `<`
+// no backslash escapes gets one; one after an odd run of backslashes is escaped already and is
+// left, so the text written again is unchanged; and one that opens an autolink is left, as GitHub
+// makes a link of it (ADR-0207; each shape rendered by GitHub, 2026-11-08). On the code before,
+// there was no such function.
+test('escapeRawHtml writes a backslash before each `<` GitHub would read as raw HTML, and only there', () => {
+  const BS = String.fromCharCode(92);
+  const { escapeRawHtml } = corpusLib;
+  const cases = [
+    ['a < b', `a ${BS}< b`],
+    [`${BS}<b>`, `${BS}<b>`],
+    [`${BS}${BS}<b>`, `${BS}${BS}${BS}<b>`],
+    [`${BS}${BS}${BS}<b>`, `${BS}${BS}${BS}<b>`],
+    ['<<', `${BS}<${BS}<`],
+    ['x <?x > <!-- ?> y </p> <![CDATA[ z ]]>', `x ${BS}<?x > ${BS}<!-- ?> y ${BS}</p> ${BS}<![CDATA[ z ]]>`],
+    ['see <https://example.com/x> or write <a@b.co>', 'see <https://example.com/x> or write <a@b.co>'],
+    ['no angle at all', 'no angle at all'],
+    [null, ''],
+  ];
+  for (const [value, written] of cases) {
+    assert.equal(escapeRawHtml(value), written, JSON.stringify(value));
+    assert.equal(escapeRawHtml(written), written, `${JSON.stringify(value)}: written again, it changed`);
+  }
+});
+
+// The same review, M-H1, through every writer: raw HTML in a cell that leaves the browser in a
+// comment puts the cell's own table in doubt (ADR-0203, decision 8; TC2 above), and a builder's
+// request written into the contract, or a plan's note in the sources table, did so as a page's
+// prose and title did. The writers write every cell but a URL with its `<` escaped; a URL is
+// written as given, as the checks compare it as a URL and `upsertRow` matches it as its key.
+test('the writers write a cell holding raw HTML so that its table stays judged, and a URL as it is', () => {
+  const BS = String.fromCharCode(92);
+  const dir = makeProject();
+  const html = 'x <?x > <!-- ?> y';
+  const escaped = `x ${BS}<?x > ${BS}<!-- ?> y`;
+  const lastLine = (rel) => readText(resolve(dir, rel)).trimEnd().split('\n').pop();
+  appendRow(dir, PATHS.discovery, HEADERS.unknowns, ['U-1', `What does ${html} do?`, html, 'OPEN', '']);
+  appendRow(dir, PATHS.discovery, HEADERS.unknowns, ['U-2', 'q', 'w', 'OPEN', '']);
+  const unknowns = parseTable(readText(resolve(dir, PATHS.discovery)), HEADERS.unknowns);
+  assert.deepEqual(unknowns.problems, []);
+  assert.deepEqual(unknowns.rows.map((r) => [r.ID, r.Unknown]), [['U-1', `What does ${escaped} do?`], ['U-2', 'q']]);
+
+  const url = 'https://example.invalid/a<b';
+  appendRow(dir, PATHS.evidence, HEADERS.evidence, ['E-01', '2026-11-08', 'S', url, `${html} | and a pipe`, 'research/raw/a.md']);
+  assert.equal(lastLine(PATHS.evidence), `| E-01 | 2026-11-08 | S | ${url} | ${escaped} ${BS}| and a pipe | research/raw/a.md |`);
+  assert.deepEqual(parseTable(readText(resolve(dir, PATHS.evidence)), HEADERS.evidence).problems, []);
+
+  upsertRow(dir, PATHS.sources, HEADERS.sources, [url, 'S', html, '2026-11-08', `U-1 ${html}`]);
+  upsertRow(dir, PATHS.sources, HEADERS.sources, [url, 'S', `${html} again`, '2026-11-09', 'U-1']);
+  const sources = parseTable(readText(resolve(dir, PATHS.sources)), HEADERS.sources);
+  assert.deepEqual(sources.problems, []);
+  assert.deepEqual(sources.rows.map((r) => [r.URL, r.Title]), [[url, `${escaped} again`]], 'the second write did not replace the row its URL keys');
+  assert.equal(tableHidden(readText(resolve(dir, PATHS.sources)), HEADERS.sources), null);
 });

@@ -5,6 +5,19 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a page that shows HTML in its text no longer puts its own evidence table in doubt** (the fresh-eyes
+  review of #441 and #442, M-H1, a regression of #441; ADR-0207). The keyless converter decodes `&lt;` in a
+  page's prose, and the collector wrote the sentence into the Finding cell, and the page's title into the
+  sources table, as they stood: a PHP, XML or HTML page whose text reads `<?php if ($a > 1) echo "<!--"; ?>`
+  left the browser in a comment, so the reader put that cell's own table in doubt, the gate's hygiene failed,
+  and every later collection was refused with `TABLE_HIDDEN` - in CI the paid run was lost, and under
+  auto-collect the whole reservation was charged. Now the writers put a backslash before each `<` in a cell
+  that no backslash escapes yet, every cell but a URL, which GitHub shows as `<`; an autolink stays a link,
+  and a quote of the text still matches its capture. A builder's request written into the contract is
+  written the same way. A Finding nobody rewrote still counts as unrewritten, and `evidence-context` offers no
+  row its own sentence as a suggestion: both compare the cell with the extractor's sentence with the `<` of
+  both escaped. Rows written before keep their `<`; a table one of them put in doubt still fails hygiene until it
+  is escaped by hand, as the refusal says.
 - **Fixed: a second table GitHub shows with a corpus table's columns is named, and no row is written beside it**
   (independent audit 2026-11-04, F01's residual, and a residual of #441's reader; ADR-0206, a new
   refusal under the owner's lift of the freeze). The reader stopped at the first table GitHub shows with the

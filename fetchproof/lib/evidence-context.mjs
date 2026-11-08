@@ -11,7 +11,7 @@
 // tool that quietly rendered a verdict here would be the most dangerous thing in the kit.
 
 import { PATHS, resolve, relative, readText, projectFile, isDirectory } from './core.mjs';
-import { captureOf, traceOf, parseCapture } from './corpus.mjs';
+import { captureOf, traceOf, parseCapture, escapeRawHtml } from './corpus.mjs';
 import { supersededRows } from './checks.mjs';
 import { findingWithContext } from './finding.mjs';
 
@@ -135,7 +135,9 @@ export function evidenceContext(corpus, unknownId, { limit = 420 } = {}) {
         // a reviewer actually has - "is there something more concrete on this page than
         // what the row says?" - without touching the row. Suggestion, never edit.
         const auto = findingWithContext(body, '');
-        if (auto.finding && auto.finding !== row.finding) {
+        // Compared as the writers write a cell, every `<` escaped on both sides (ADR-0207): a row
+        // nobody rewrote holds the extractor's sentence so, and was shown it as a suggestion.
+        if (auto.finding && escapeRawHtml(auto.finding) !== escapeRawHtml(row.finding)) {
           extractor = { candidate: auto.finding, heading: auto.heading, signals: auto.signals, excerpt: auto.excerpt };
         }
       }
