@@ -1,7 +1,7 @@
 // The corpus has one owner (ADR-0003), and the format's joins live with it (ADR-0015).
 
 import { spawnSync } from 'node:child_process';
-import { test, describe, assert, makePassingProject, makeProject, corrupt, fs, requireSymlink } from './harness.mjs';
+import { test, describe, assert, makePassingProject, makeProject, corrupt, fs, path, KIT_ROOT, requireSymlink, equalWork, withinCost } from './harness.mjs';
 import { PATHS, HEADERS, resolve, writeText, readText, sha256File, isRegularFile, urlKey } from '../lib/core.mjs';
 import {
   readCorpus, readCaptures, readLedger, parseTable, parseCapture, splitRow, escapeCell, tableRow,
@@ -396,8 +396,14 @@ test('a second table after a blank line, with its own header and separator, is n
   corrupt(dir, PATHS.discovery, (text) => `${text}\n| Note | Text |\n|---|---|\n| n-1 | a note table below the unknowns |\n`);
   const corpus = readCorpus(dir);
   assert.deepEqual(corpus.problems.filter((p) => p.kind === 'table-split'), []);
-  // The repository's own SOURCES.md holds two tables with different headers, blank-separated.
-  assert.deepEqual(readCorpus('/home/user/Fetchproof').problems.filter((p) => p.kind === 'table-split'), []);
+  // The repository's own SOURCES.md holds two tables with different headers, blank-separated. This
+  // read '/home/user/Fetchproof', a folder only the author's machine had: anywhere else the corpus was
+  // empty, and the line passed having read nothing (independent audit 2026-11-04, FP-039 (C-2)). The
+  // checkout is read now, and the second table is seen to be read before its silence counts.
+  const own = readCorpus(path.resolve(KIT_ROOT, '..'));
+  assert.ok(own.sources.length > 0, 'the repository\'s SOURCES.md was not read: nothing here was judged');
+  assert.ok(own.unknowns.length > 0 && own.evidence.length > 0, 'the repository\'s own corpus is not in this checkout');
+  assert.deepEqual(own.problems.filter((p) => p.kind === 'table-split'), []);
 });
 
 // Breaker review of 9ca9fc1 (2026-10-04): a row-shaped line inside a fenced code block or an
@@ -623,19 +629,22 @@ test('a lazy continuation line keeps its list item: the table indented in the it
 // Found 2026-11-06 by the re-review of #441's reader (finding 5): each list marker on a line asked
 // the rest of the line whether it was a thematic break, so a line of n markers took time in n
 // squared - 22.6 s for 80 KB, and a package's files reach the reader through the validator.
+//
+// The reader's linear-time tests below held absolute bounds of 2 s, which a loaded host crossed on
+// linear code: one read 2.4 s on two cores while the commit hook ran the suite (independent audit
+// 2026-11-04, FP-042 (C-6), its flake class). Each now times the reader against itself, on an input
+// an eighth the size, eight times (equalWork): linear code reads about the same, quadratic about 8x.
 test('the reader takes linear time on a line of list markers and on the lazy lines below it', () => {
   const evidence = [tableRow(HEADERS.evidence), `|${HEADERS.evidence.map(() => '---').join('|')}|`,
     tableRow(['E-01', '2026-01-01', 'P', 'https://example.invalid/', 'a claim', 'research/raw/a.md'])].join('\n');
   const cases = [
-    ['40,000 list markers on one line', `${'- '.repeat(40_000)}x`],
-    ['40,000 lazy lines below 40,000 nested items', `${'- '.repeat(40_000)}x\n${'more text\n'.repeat(40_000)}`],
+    ['40,000 list markers on one line', (k) => `${'- '.repeat(k)}x`],
+    ['40,000 lazy lines below 40,000 nested items', (k) => `${'- '.repeat(k)}x\n${'more text\n'.repeat(k)}`],
   ];
   for (const [name, above] of cases) {
-    const started = performance.now();
-    const ids = parseTable(`${above}\n\n${evidence}\n`, HEADERS.evidence).rows.map((r) => r.ID);
-    const ms = performance.now() - started;
-    assert.deepEqual(ids, ['E-01'], name);
-    assert(ms < 2_000, `${name}: ${ms.toFixed(0)} ms - the reader is not linear`);
+    const { superlinear, result } = equalWork(above, (text) => parseTable(`${text}\n\n${evidence}\n`, HEADERS.evidence), { size: 40_000 });
+    assert.deepEqual(result.rows.map((r) => r.ID), ['E-01'], name);
+    assert.equal(superlinear, null, `${name}: ${superlinear} - the reader is not linear`);
   }
 });
 
@@ -1063,20 +1072,18 @@ test('a header over a delimiter row that GitHub makes no table of is named once,
 // line that ended the table walked back to it, so both took time in the square of their length.
 test('the reader takes linear time on long delimiter-like lines, rows run on below a culprit, and a long tag', () => {
   const evidence = `${EVIDENCE_HEAD}\n${eRow('E-01')}`;
-  const rows = Array.from({ length: 16_000 }, (_, i) => eRow(`E-${i + 2}`)).join('\n');
+  const rows = (k) => Array.from({ length: k }, (_, i) => eRow(`E-${i + 2}`)).join('\n');
   const cases = [
-    ['40,000 characters of |- below a lone |', `|\n${'|-'.repeat(20_000)}x\n\n${evidence}`, 0],
-    ['40,000 pipes below a lone |', `|\n${'|'.repeat(40_000)}x\n\n${evidence}`, 0],
-    ['16,000 rows run on below a line that ended the table', `${evidence}\na | b\n${rows}`, 1],
-    ['a tag of 50,000 attributes', `<a${' b'.repeat(50_000)} !\n\n${evidence}`, 0],
+    ['40,000 characters of |- below a lone |', (k) => `|\n${'|-'.repeat(k)}x\n\n${evidence}`, 20_000, 0],
+    ['40,000 pipes below a lone |', (k) => `|\n${'|'.repeat(k)}x\n\n${evidence}`, 40_000, 0],
+    ['16,000 rows run on below a line that ended the table', (k) => `${evidence}\na | b\n${rows(k)}`, 16_000, 1],
+    ['a tag of 50,000 attributes', (k) => `<a${' b'.repeat(k)} !\n\n${evidence}`, 50_000, 0],
   ];
-  for (const [name, body, problems] of cases) {
-    const started = performance.now();
-    const table = parseTable(`# Evidence\n\n${body}\n`, HEADERS.evidence);
-    const ms = performance.now() - started;
+  for (const [name, body, size, problems] of cases) {
+    const { superlinear, result: table } = equalWork(body, (text) => parseTable(`# Evidence\n\n${text}\n`, HEADERS.evidence), { size });
     assert.deepEqual(table.rows.map((r) => r.ID), ['E-01'], name);
     assert.equal(table.problems.length, problems, `${name}: ${JSON.stringify(table.problems.slice(0, 2))}`);
-    assert(ms < 2_000, `${name}: ${ms.toFixed(0)} ms - the reader is not linear`);
+    assert.equal(superlinear, null, `${name}: ${superlinear} - the reader is not linear`);
   }
 });
 
@@ -1198,19 +1205,33 @@ test('a comment reopened after its `-->` is closed only by a `-->` in an HTML bl
 // F4: nested footnote definitions nothing refers to were each marked line by line, so the reading
 // took time in the number of definitions times the lines they hold.
 test('the reader takes linear time on nested footnote definitions nothing refers to', () => {
-  const lines = [];
-  let label = 0;
-  for (let k = 0; k < 80; k += 1) {
-    let line = '\t'.repeat(90 * k);
-    for (let j = 0; j < 90; j += 1) line += `[^n${label++}]: `;
-    lines.push(`${line}z`);
-  }
-  const text = `${lines.join('\n')}\n${'z\n'.repeat(200_000)}\n${liveTable('OPEN')}\n`;
-  const started = performance.now();
-  const read = statuses(text);
-  const ms = performance.now() - started;
-  assert.deepEqual(read, [['U-1', 'OPEN']]);
-  assert(ms < 2_000, `${ms.toFixed(0)} ms - the reader is not linear`);
+  // `count` lines of 90 definitions each, every line nested inside the one above, and 2,500 lines
+  // per line of definitions below them: 80 lines and 200,000, as found. Read twice against the reader
+  // itself, where a 2 s bound stood (FP-042's flake class, as above). Against eight inputs of 10 lines
+  // (equalWork), for the size: the indent grows with the nesting, so linear code reads about 0.6x.
+  // And against the same bytes side by side (withinCost), each line's indent moved to its end so that
+  // nothing nests: the 2,500 lines a line are linear work every small input pays again, and they hid
+  // the nesting's cost from the first reading - the reader as it was before the fix read 3.4x there
+  // and passed, where the bound caught it at 5.3 s. Side by side it reads 10x to 12x; as it is, 1.2x.
+  const nested = (count, nest = true) => {
+    const lines = [];
+    let label = 0;
+    for (let k = 0; k < count; k += 1) {
+      let definitions = '';
+      for (let j = 0; j < 90; j += 1) definitions += `[^n${label++}]: `;
+      const indent = '\t'.repeat(90 * k);
+      lines.push(nest ? `${indent}${definitions}z` : `${definitions}z${indent}`);
+    }
+    return `${lines.join('\n')}\n${'z\n'.repeat(2_500 * count)}\n${liveTable('OPEN')}\n`;
+  };
+  const { superlinear, result } = equalWork(nested, statuses, { size: 80 });
+  assert.deepEqual(result, [['U-1', 'OPEN']]);
+  assert.equal(superlinear, null, `${superlinear} - the reader is not linear`);
+  const deep = nested(80);
+  const flat = nested(80, false);
+  const { over } = withinCost(() => statuses(deep), () => statuses(flat), {
+    say: (ratio, light, heavy) => `80 lines of definitions, nested, took ${ratio}x as long as the same lines side by side (${light} ms -> ${heavy} ms)` });
+  assert.equal(over, null, `${over} - the reader marks each nested definition's lines again`);
 });
 
 // F5 and F6: a header GitHub reads as more of a paragraph is named with what holds that paragraph,
@@ -1367,16 +1388,18 @@ test('a footnote is referred to only where GitHub reads a reference', () => {
   for (const body of counted) assert.deepEqual(statuses(page(`${body}\n\n${fn}`)), [['U-1', 'CLOSED']], body);
   // Read in time linear in the paragraph, whatever it opens and never closes; each answer checked on
   // GitHub's renderer at a small size.
+  // Timed against itself (equalWork), not against 2 s (FP-042's flake class, as above).
   const long = [
-    `[^old] ${Array.from({ length: 4000 }, (_, i) => `${'`'.repeat((i % 60) + 1)}x`).join(' ')}`,
-    `A ${'<!-- '.repeat(200000)}[^old]`,
-    `${'<a x="'.repeat(100000)} [^old]`,
-    `${'[^abc '.repeat(100000)}[^old]`,
+    [(k) => `[^old] ${Array.from({ length: k }, (_, i) => `${'`'.repeat((i % 60) + 1)}x`).join(' ')}`, 4_000],
+    [(k) => `A ${'<!-- '.repeat(k)}[^old]`, 200_000],
+    [(k) => `${'<a x="'.repeat(k)} [^old]`, 100_000],
+    [(k) => `${'[^abc '.repeat(k)}[^old]`, 100_000],
   ];
-  for (const body of long) {
-    const started = Date.now();
-    assert.deepEqual(statuses(page(`${body}\n\n${fn}`)), [['U-1', 'CLOSED']], body.slice(0, 12));
-    assert.ok(Date.now() - started < 2000, `${body.slice(0, 12)}: ${Date.now() - started} ms`);
+  for (const [body, size] of long) {
+    const name = body(12).slice(0, 12);
+    const { superlinear, result } = equalWork(body, (text) => statuses(page(`${text}\n\n${fn}`)), { size });
+    assert.deepEqual(result, [['U-1', 'CLOSED']], name);
+    assert.equal(superlinear, null, `${name}: ${superlinear}`);
   }
 });
 
@@ -3015,21 +3038,23 @@ test('the block remedies name the markup whose `<` to escape, and followed, get 
 
 // The re-review of H: each text in doubt marked its owner's lines from its own line to the file's
 // end, so many such texts took time in the square of the file - 5 s for 260 KB (finding B).
+// Its 2 s bound read 2.4 s for the footnote definitions on linear code, on two loaded cores, found
+// while fixing the re-review of 934a194: timed against itself now (equalWork, FP-042's flake class).
 test('the reader takes linear time on many texts whose raw HTML leaves something open', () => {
   const T = liveTable('OPEN');
   const n = 20_000;
   const cases = [
     // A comment left open in each of 40,000 paragraphs, above the table: the table is in doubt.
-    ['40,000 paragraphs', `${Array.from({ length: 2 * n }, () => 'x <?><!--?>').join('\n\n')}\n\n${T}`, 4 * n + 5, [4 * n + 5]],
-    // One in each of 20,000 footnote definitions, below it: the table is judged.
-    ['20,000 footnote definitions', `${T}\n\n${Array.from({ length: n }, (_, i) => `p [^f${i}]`).join('\n\n')}\n\n${Array.from({ length: n }, (_, i) => `[^f${i}]: x <?><!--?>`).join('\n\n')}`, 5, []],
+    ['40,000 paragraphs', (k) => `${Array.from({ length: k }, () => 'x <?><!--?>').join('\n\n')}\n\n${T}`, 2 * n, 4 * n + 5, [4 * n + 5]],
+    // One in each of 40,000 footnote definitions, below it: the table is judged. Not 20,000, where the
+    // 2 s bound stood: the marking before the fix is linear up to about 10,000 here, so at 20,000 it
+    // read under 4x against itself and passed, where at 40,000 it reads about 15x.
+    ['40,000 footnote definitions', (k) => `${T}\n\n${Array.from({ length: k }, (_, i) => `p [^f${i}]`).join('\n\n')}\n\n${Array.from({ length: k }, (_, i) => `[^f${i}]: x <?><!--?>`).join('\n\n')}`, 2 * n, 5, []],
   ];
-  for (const [name, body, line, doubt] of cases) {
-    const started = performance.now();
-    const table = parseTable(page(body), HEADERS.unknowns);
-    const ms = performance.now() - started;
+  for (const [name, body, size, line, doubt] of cases) {
+    const { superlinear, result: table } = equalWork(body, (text) => parseTable(page(text), HEADERS.unknowns), { size });
     assert.deepEqual([table.found, table.line, table.rows.map((r) => r.ID), splits(table).map((p) => p.line)], [true, line, ['U-1'], doubt], name);
-    assert(ms < 2_000, `${name}: ${ms.toFixed(0)} ms - the reader is not linear`);
+    assert.equal(superlinear, null, `${name}: ${superlinear} - the reader is not linear`);
   }
 });
 
@@ -3137,9 +3162,15 @@ test('a capture over the size limit is named and blocks, without being read', ()
   const root = makePassingProject();
   const big = resolve(root, `${PATHS.raw}/huge.md`);
   fs.writeFileSync(big, Buffer.alloc(11 * 1024 * 1024, 'a'));
-  const started = Date.now();
-  const corpus = readCorpus(root);
-  assert.ok(Date.now() - started < 5000, 'the oversized capture was read');
+  // Asked of the filesystem, not of the clock: a 5 s bound stood for "not read", the flake class of
+  // independent audit 2026-11-04, FP-042 (C-6). The file is never opened.
+  const opened = [];
+  const real = { readFileSync: fs.readFileSync, openSync: fs.openSync };
+  fs.readFileSync = function readFileSync(p, ...rest) { if (String(p).endsWith('huge.md')) opened.push('readFileSync'); return real.readFileSync.call(this, p, ...rest); };
+  fs.openSync = function openSync(p, ...rest) { if (String(p).endsWith('huge.md')) opened.push('openSync'); return real.openSync.call(this, p, ...rest); };
+  let corpus;
+  try { corpus = readCorpus(root); } finally { Object.assign(fs, real); }
+  assert.deepEqual(opened, [], 'the oversized capture was read');
   const problem = corpus.problems.find((p) => p.kind === 'capture-too-large');
   assert.ok(problem, `no capture-too-large problem: ${JSON.stringify(corpus.problems)}`);
   assert.equal(problem.file, `${PATHS.raw}/huge.md`);

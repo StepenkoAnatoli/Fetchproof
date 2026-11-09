@@ -416,3 +416,23 @@ test('every lib/ export is referenced somewhere besides its own definition', () 
   }
   assert.deepEqual(unused, [], `exported and referenced nowhere else - delete it, or call it:\n  ${unused.join('\n  ')}`);
 });
+
+// Independent audit 2026-11-04, FP-040 (C-3): eight test bodies ended early on a platform or on a
+// capability and printed ok having asserted nothing there, against fetchproof/README.md's "never a
+// silent skip"; four more of the same shapes have been found since. Each now asserts on every
+// platform, or reports UNSUP through requireSymlink. This reads every test file for the two shapes:
+// a return under a condition on process.platform, and a symlink made in a try whose catch takes the
+// host's refusal in silence - the job requireSymlink does by name.
+test('no test returns early on a platform, or swallows a symlink the host refuses', () => {
+  const dir = path.join(KIT_ROOT, 'test');
+  const found = [];
+  for (const name of fs.readdirSync(dir).filter((n) => n.endsWith('.test.mjs')).sort()) {
+    fs.readFileSync(path.join(dir, name), 'utf8').split('\n').forEach((line, i) => {
+      const code = line.replace(/(^|\s)\/\/.*$/, '');   // a comment, not the `//` of a URL
+      const platformReturn = /\bif\s*\([^)]*process\.platform[^)]*\)\s*\{?\s*return\b/.test(code);
+      const swallowedLink = /symlinkSync\(/.test(code) && /\bcatch\b/.test(code);
+      if (platformReturn || swallowedLink) found.push(`${name}:${i + 1}: ${line.trim()}`);
+    });
+  }
+  assert.deepEqual(found, [], `a test that cannot run its case here must say so - UNSUP (requireSymlink, requireCapability) or an assertion this platform can make:\n  ${found.join('\n  ')}`);
+});

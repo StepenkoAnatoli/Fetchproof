@@ -570,9 +570,9 @@ node fetchproof/bin/selftest.mjs            # all of it
 node fetchproof/bin/selftest.mjs gate hook  # just these files
 ```
 
-2563 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
+2572 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
 the assertions settled (ADR-0021), and each test is raced against a watchdog
-(`FETCHPROOF_TEST_TIMEOUT`, default 60s).
+(`FETCHPROOF_TEST_TIMEOUT`, default 60s; a test that says so is given up to ten periods).
 
 A prerequisite this host cannot provide - no POSIX shell, no git, no python, and no
 Chromium or Chrome for the two LIVE browser tests (`NO-BROWSER`) - is reported as `UNSUP`

@@ -2,7 +2,7 @@
 // hardening design, §8: a hand-typed capture, a post-hoc edit, and a removed line each
 // fail the gate, by name.
 
-import { test, describe, assert, makePassingProject, makeProject, corrupt, tempDir, fs, path, appendLine } from './harness.mjs';
+import { test, describe, assert, makePassingProject, makeProject, corrupt, tempDir, fs, path, appendLine, requireSymlink } from './harness.mjs';
 import { PATHS, resolve, sha256, writeText, readText } from '../lib/core.mjs';
 import { verifyHandoff } from '../lib/handoff.mjs';
 import { appendFetch, verifyLedger, repairLedgerTail, rebuildLedger, withLock, entryHash, isLineEndingRewrite, hashText } from '../lib/provenance.mjs';
@@ -350,18 +350,28 @@ test('a ledger line nested too deeply to walk is a named chain problem, not a cr
 // Found 2026-09-30 (outside break-test): verifyLedger resolved each entry's raw path and read
 // it without asking whether it was inside the project, so a ledger naming ../elsewhere - or a
 // link under research/raw that leads out - verified a file the corpus does not hold.
-test('a ledger entry that leads outside the project is a raw-outside failure, not read', () => {
+function ledgerLeadingOutside({ link }) {
   const dir = makePassingProject();
   const outside = path.join(tempDir('fp-outside-'), 'secret.md');
   writeText(outside, '---\ntitle: s\n---\nOUTSIDE\n');
   const hash = sha256(fs.readFileSync(outside));
   const raws = [path.relative(dir, outside).split(path.sep).join('/')];
-  try { fs.symlinkSync(outside, path.join(dir, 'research', 'raw', 'link.md')); raws.push('research/raw/link.md'); } catch { /* no symlink rights: the relative case still runs */ }
+  if (link) {
+    requireSymlink(outside, path.join(dir, 'research', 'raw', 'link.md'), 'a ledger entry naming a link that leads out of the project');
+    raws.push('research/raw/link.md');
+  }
   for (const raw of raws) appendFetch(dir, { op: 'scrape', url: `https://x.invalid/${raws.indexOf(raw)}`, raw, bodySha256: hash, transport: 'http-keyless' });
   const chain = verifyLedger(dir);
   assert.equal(chain.ok, false, 'a chain naming files outside the project verified');
   assert.deepEqual(chain.problems.filter((p) => p.rule === 'raw-outside').map((p) => p.file), raws);
-});
+}
+
+test('a ledger entry that leads outside the project is a raw-outside failure, not read', () => ledgerLeadingOutside({ link: false }));
+
+// The link was made in a try whose catch took a refusal in silence, so a host without symlink
+// rights printed ok for the link case without asking it (independent audit 2026-11-04, FP-040 (C-3)).
+// It is a test of its own, which requireSymlink reports as UNSUP on such a host.
+test('a ledger entry naming a link under research/raw that leads out is a raw-outside failure too', () => ledgerLeadingOutside({ link: true }));
 
 // Independent audit 2026-11-04, FP-016 (E-2), and the consequence its skeptic review drew, FP-082
 // (H-1): verifyLedger resolved, read and hashed the file behind every ENTRY - about 7 ms each on

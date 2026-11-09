@@ -377,15 +377,21 @@ test('one code behind most of a red suite is named; a minority of one is not', (
 
 // Found 2026-09-29 (Arena break test): scratch cleanup ran on 'exit' only, and 'exit' does not
 // run when the process is killed by a signal - one Ctrl-C left 110 scratch directories behind.
+// On Windows a kill() from outside is TerminateProcess, which no listener sees, so the test returned
+// there having asserted nothing and printed ok (independent audit 2026-11-04, FP-040 (C-3)). There
+// the child now raises the event on itself, when told: the listener is what this pins, and on
+// Windows it is what a Ctrl-C reaches, as SIGINT.
 test('a run stopped by SIGTERM or SIGINT still removes its scratch, and exits 128+signal', async () => {
-  if (process.platform === 'win32') return; // Windows has no catchable SIGTERM: kill() is TerminateProcess
   const { spawn } = await import('node:child_process');
   const { pathToFileURL } = await import('node:url');
   const harnessUrl = pathToFileURL(path.join(KIT_ROOT, 'test', 'harness.mjs')).href;
+  const windows = process.platform === 'win32';
   for (const [signal, code] of [['SIGTERM', 143], ['SIGINT', 130]]) {
+    // No listener, and the child goes on to exit 0: a failure at once, not at the watchdog.
+    const raise = windows ? `process.stdin.once('data', () => { process.emit(${JSON.stringify(signal)}, ${JSON.stringify(signal)}); process.exit(0); }); ` : '';
     const child = spawn(process.execPath, ['--input-type=module', '-e',
-      `const h = await import(${JSON.stringify(harnessUrl)}); console.log(h.tempDir('fp-signal-')); setInterval(() => {}, 1000);`],
-    { stdio: ['ignore', 'pipe', 'pipe'] });
+      `const h = await import(${JSON.stringify(harnessUrl)}); console.log(h.tempDir('fp-signal-')); ${raise}setInterval(() => {}, 1000);`],
+    { stdio: [windows ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
     let out = '';
     const dir = await new Promise((resolveDir, reject) => {
       child.stdout.on('data', (d) => { out += d; if (out.includes('\n')) resolveDir(out.trim()); });
@@ -393,7 +399,8 @@ test('a run stopped by SIGTERM or SIGINT still removes its scratch, and exits 12
     });
     assert.ok(fs.existsSync(dir), `the child did not create ${dir}`);
     const exited = new Promise((r) => child.on('exit', (status, sig) => r({ status, sig })));
-    child.kill(signal);
+    if (windows) child.stdin.write('stop\n');
+    else child.kill(signal);
     const { status, sig } = await exited;
     assert.equal(fs.existsSync(dir), false, `${signal} left ${dir} behind`);
     assert.equal(status, code, `${signal}: exit ${status} (signal ${sig}), expected ${code}`);
@@ -461,4 +468,146 @@ test('requireSymlink reports a refused file symlink as UNSUP, not as a failed te
   assert.equal(real.failures, 0, 'a real file symlink was a failure');
   assert.ok((real.passed === 1 && real.unsupported.length === 0) || (real.passed === 0 && real.unsupported[0]?.code === 'SYMLINK-NOT-PERMITTED'),
     `expected one pass or one SYMLINK-NOT-PERMITTED: ${JSON.stringify(real)}`);
+});
+
+// Independent audit 2026-11-04, FP-013 (C-1): `node fetchproof/test/provenance.test.mjs` printed
+// nothing and exited 0, and `node --test` on the file printed `pass 1`, because test() only queues
+// and bin/selftest.mjs is the one caller of runPending. The harness now refuses such an entry before
+// the file's own code runs. A script that is not a test file still imports the harness and runs
+// what it queues - every child of this file is one - and under -e an argument is not an entry.
+test('a test file run on its own, or under node --test, exits 2 naming its command, and none of its code runs', () => {
+  const dir = tempDir('fp-entry-');
+  const loaded = path.join(dir, 'loaded.txt');
+  const ran = path.join(dir, 'ran.txt');
+  const source = `import fs from 'node:fs';
+import { test, runPending } from ${JSON.stringify(HARNESS)};
+fs.writeFileSync(${JSON.stringify(loaded)}, 'x');
+test('writes a marker', () => fs.writeFileSync(${JSON.stringify(ran)}, 'x'));
+if (process.env.FP_ENTRY_RUN === '1') await runPending({ log: () => {} });
+`;
+  const spawnIn = (args, env = {}) => spawnSync(process.execPath, args, { cwd: dir, encoding: 'utf8', timeout: 30_000, windowsHide: true, env: { ...process.env, ...env } });
+  const nothingRan = (what) => {
+    assert.equal(fs.existsSync(loaded), false, `${what}: the test file's own code ran`);
+    assert.equal(fs.existsSync(ran), false, `${what}: a test ran`);
+  };
+  fs.writeFileSync(path.join(dir, 'sample.test.mjs'), source);
+
+  const alone = spawnIn([path.join(dir, 'sample.test.mjs')]);
+  assert.equal(alone.status, 2, `a test file run on its own exited ${alone.status}:\n${alone.stdout}${alone.stderr}`);
+  assert.match(alone.stderr, /sample\.test\.mjs was run on its own/);
+  assert.match(alone.stderr, /selftest\.mjs"? sample\s*$/m, 'the refusal does not name the command that runs the file');
+  nothingRan('node sample.test.mjs');
+
+  const underNodeTest = spawnIn(['--test', path.join(dir, 'sample.test.mjs')]);
+  assert.notEqual(underNodeTest.status, 0, `node --test read the file as a pass:\n${underNodeTest.stdout}`);
+  nothingRan('node --test sample.test.mjs');
+
+  // The harness is not refused to scripts: one that is not a test file loads and runs its test.
+  fs.writeFileSync(path.join(dir, 'sample-child.mjs'), source);
+  const child = spawnIn([path.join(dir, 'sample-child.mjs')], { FP_ENTRY_RUN: '1' });
+  assert.equal(child.status, 0, child.stderr);
+  assert.ok(fs.existsSync(loaded) && fs.existsSync(ran), 'a script importing the harness was refused');
+  fs.rmSync(loaded);
+  fs.rmSync(ran);
+  const evaluated = spawnIn(['--input-type=module', '-e', source, 'named-like.test.mjs'], { FP_ENTRY_RUN: '1' });
+  assert.equal(evaluated.status, 0, `under -e an argument named like a test file was read as the entry:\n${evaluated.stderr}`);
+  assert.ok(fs.existsSync(ran), 'the evaluated script did not run its test');
+});
+
+test('directRunRefusal reads the entry module and node\'s test runner, and nothing else', async () => {
+  const { directRunRefusal } = await import('./harness.mjs');
+  const node = process.execPath;
+  const entry = path.join(KIT_ROOT, 'test', 'provenance.test.mjs');
+  const refused = (argv, execArgv = [], env = {}) => directRunRefusal({ argv, execArgv, env });
+  assert.deepEqual(refused([node, entry]).group, 'provenance');
+  assert.match(refused([node, entry]).reason, /provenance\.test\.mjs was run on its own/);
+  assert.equal(refused([node, 'tmp/ctx.test.mjs'], ['--test', '--test-isolation=none']).group, 'ctx', 'every file in one process under node --test');
+  assert.match(refused([node, entry], [], { NODE_TEST_CONTEXT: 'child-v8' }).reason, /NODE_TEST_CONTEXT is "child-v8"/);
+  assert.match(refused([node, path.join(KIT_ROOT, 'test', 'harness.mjs')], [], { NODE_TEST_CONTEXT: 'child' }).reason, /node's test runner/,
+    'the folder under node --test runs harness.mjs itself as a file');
+  for (const flags of [['-e', 'x'], ['--input-type=module', '-e', 'x'], ['-p', 'x'], ['-pe', 'x'], ['--eval=x'], ['--print', 'x']]) {
+    assert.equal(refused([node, 'named-like.test.mjs'], flags), null, `${flags.join(' ')}: an argument is not the entry`);
+  }
+  for (const argv of [[node, path.join(KIT_ROOT, 'bin', 'selftest.mjs')], [node, path.join(tempDir('fp-entry-'), 'child.mjs')], [node]]) {
+    assert.equal(refused(argv), null, `${argv.slice(1).join(' ') || 'no entry'} was refused`);
+  }
+});
+
+// The #325 delivery test runs three collection cycles, and the one watchdog every test shared timed
+// it out at 60 s under load (independent audit 2026-11-04, FP-042 (C-6)). A test may now ask for
+// more than one period; the order of the timers decides here, not how long anything took.
+test('a test given two watchdog periods runs past one, the rest still get one, and a bad count is refused by name', () => {
+  const child = runChild(`
+process.env.FETCHPROOF_TEST_TIMEOUT = '200';
+const { test, runPending } = await import(${JSON.stringify(HARNESS)});
+test('settles after one period and a half, given one', () => new Promise((r) => setTimeout(r, 300)));
+test('settles after one period and a half, given two', () => new Promise((r) => setTimeout(r, 300)), { periods: 2 });
+const refusals = [];
+for (const periods of [0, 1.5, '2', 11]) { try { test('bad', () => {}, { periods }); } catch (err) { refusals.push(err.message); } }
+const r = await runPending({ log: (l) => console.log(l) });
+console.log(JSON.stringify({ failed: r.failed, passed: r.passed, refusals }));
+`);
+  const seen = JSON.parse(child.stdout.trim().split(/\r?\n/).pop());
+  assert.deepEqual(seen.failed, ['settles after one period and a half, given one']);
+  assert.equal(seen.passed, 1, 'the test given two periods was stopped at one');
+  assert.match(child.stdout, /test timed out after 200ms/);
+  assert.equal(seen.refusals.length, 4, `a malformed count was taken: ${JSON.stringify(seen.refusals)}`);
+  for (const message of seen.refusals) assert.match(message, /periods must be a whole number from 1 to 10/);
+});
+
+// The sampling equalWork and withinCost replace the corpus reader's, the quote search's, the
+// extractor's and the workbook reader's absolute bounds with, checked on a clock each run moves by
+// its cost: `cost(n)` ms for a run over size n, times how slow the host is when the run starts.
+function costedHost(cost, slowness = () => 1) {
+  let clock = 0;
+  const runs = [];
+  return {
+    runs,
+    now: () => clock,
+    sleep: (ms) => { clock += ms; },
+    run: (n) => { const start = clock; clock += cost(n) * slowness(start, n); runs.push({ n, start, end: clock }); return n; },
+  };
+}
+
+test('equalWork, and withinCost under it, read linear work as linear on a busy host, and quadratic work as quadratic only when measured so twice', async () => {
+  const { equalWork, withinCost } = await import('./harness.mjs');
+  const linear = (n) => n / 1000;
+  const quadratic = (n) => (n / 1000) ** 2;
+  const measured = (host, size = 80_000) => equalWork((k) => k, host.run, { size, now: host.now, sleep: host.sleep });
+
+  // Linear work on a host five times slower throughout - the load that crossed the absolute bounds.
+  const busy = costedHost(linear, () => 5);
+  assert.deepEqual(measured(busy), { superlinear: null, result: 80_000 });
+  assert.equal(busy.runs.filter((r) => r.n === 80_000).length, 1, 'a round under the bound is run again');
+
+  // Quadratic work reads eight times as long, both times, and is named with both readings.
+  const square = costedHost(quadratic);
+  const read = measured(square);
+  assert.match(read.superlinear, /^one input 8 times the size took 8\.0x as long as 8 of the smaller \(800 ms -> 6400 ms\); measured 5 s earlier: one input 8 times/);
+  const large = square.runs.filter((r) => r.n === 80_000);
+  assert.equal(large.length, 4, 'two rounds in each of two measurements');
+  assert.ok(large[2].start - large[1].end >= 5_000, 'the second measurement was not taken apart from the first');
+
+  // One slow round (a cold start, a run preempted) is run again at once, and the second answers.
+  const cold = costedHost(linear, (start, n) => (n === 80_000 && start < 500 ? 6 : 1));
+  assert.equal(measured(cold).superlinear, null);
+  assert.equal(cold.runs.filter((r) => r.n === 80_000).length, 2, 'one slow round was taken for a slow host and measured apart');
+
+  // A slow stretch of the host over both rounds of the first measurement's large runs, on linear
+  // work: over the bound once, measured again from scratch, and read as linear.
+  const stretch = costedHost(linear, (start, n) => (n === 80_000 && start < 2_000 ? 6 : 1));
+  assert.equal(measured(stretch).superlinear, null, 'one slow stretch of the host was reported as superlinear work');
+  assert.equal(stretch.runs.filter((r) => r.n === 80_000).length, 3, 'two rounds over the bound, then one under it, apart');
+
+  // Below the clock's resolution there is no ratio to read: a millisecond floor on the small side.
+  assert.equal(measured(costedHost(() => 0)).superlinear, null);
+  assert.throws(() => equalWork((k) => k, () => {}, { size: 4 }), /cannot be cut into 8 parts/);
+
+  // withinCost on two jobs of its caller's choosing: one sheet read once on both sides is within the
+  // bound; read 32 times against once, it is over it at both readings, in the caller's words.
+  const jobs = costedHost(linear);
+  const reads = (copies) => () => { for (let i = 0; i < copies; i += 1) jobs.run(8_000); return copies; };
+  assert.deepEqual(withinCost(reads(1), reads(1), { now: jobs.now, sleep: jobs.sleep }), { over: null, result: 1 });
+  assert.deepEqual(withinCost(reads(32), reads(1), { now: jobs.now, sleep: jobs.sleep, say: (ratio, light, heavy) => `${ratio}x, ${light} -> ${heavy}` }),
+    { over: '32.0x, 8 -> 256; measured 5 s earlier: 32.0x, 8 -> 256', result: 32 });
 });

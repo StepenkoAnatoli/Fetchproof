@@ -639,11 +639,14 @@ test('RR-4: a hung socket cannot outlive the timeout, so it cannot hold the corp
   // be real rather than argued. It is `spawnSync`'s own timeout: the child is killed,
   // and the parent gets an error instead of waiting.
   //
-  // Driven through the real rendezvous with a child that deliberately never answers.
-  const started = Date.now();
+  // Driven through the real rendezvous with a child that deliberately never answers. The stand-in
+  // answers at once, so the call's promptness is counted rather than timed - one spawn, the one the
+  // timeout bounds - where a 5 s bound stood (independent audit 2026-11-04, FP-042 (C-6)).
+  let spawned = 0;
   const answer = serpapi.runJob(
     { kind: 'serpapi-search', query: 'x', apiKey: 'a'.repeat(40), timeout: 50 },
     { timeout: 300, spawn: (cmd, args, opts) => {
+      spawned += 1;
       // Stand in for a child that hangs: report what spawnSync reports when it kills one.
       assert.ok(Number.isFinite(opts.timeout), 'no timeout was passed to spawnSync - nothing bounds the wait');
       assert.equal(opts.timeout, 300);
@@ -652,7 +655,7 @@ test('RR-4: a hung socket cannot outlive the timeout, so it cannot hold the corp
   );
   assert.equal(answer.ok, false);
   assert.match(answer.error, /ETIMEDOUT/);
-  assert.ok(Date.now() - started < 5000, 'the call did not return promptly');
+  assert.equal(spawned, 1, `the call made ${spawned} spawns of the child, not the one its timeout bounds`);
 });
 
 test('RR-4: the timeout reaches the child too, not only the parent', () => {

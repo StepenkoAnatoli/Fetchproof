@@ -13,7 +13,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import http from 'node:http';
 import { pathToFileURL } from 'node:url';
-import { test, describe, assert, tempDir, fs, path, KIT_ROOT, makePassingProject, Unsupported, requireCapability } from './harness.mjs';
+import { test, describe, assert, tempDir, fs, path, KIT_ROOT, makePassingProject, Unsupported, requireCapability, requireSymlink } from './harness.mjs';
 import { rawZip } from './artifact-fixtures.mjs';
 import { resolveProgramPath } from '../lib/firecrawl.mjs';
 import { renderBrief } from '../lib/brief.mjs';
@@ -1883,13 +1883,22 @@ test('audit --show refuses a manifest file outside research/audits/, as --zip do
   assert.doesNotMatch(named.out, /OUTSIDE-THE-AUDITS/, 'the file outside research/audits/ was printed');
   assert.match(named.err, /resolves outside research\/audits\//);
 
-  if (process.platform !== 'win32') {
-    fs.symlinkSync(path.join(root, 'outside.txt'), path.join(audits, 'link.md'));
-    manifest('research/audits/link.md');
-    const linked = run('audit.mjs', ['--show', 't'], { root });
-    assert.equal(linked.status, 1, linked.all);
-    assert.doesNotMatch(linked.out, /OUTSIDE-THE-AUDITS/, 'a symlink out of research/audits/ was followed');
-  }
+});
+
+// The same refusal through a link. It was asked only off Windows, where a file symlink needs a
+// privilege, so there the test printed ok having followed no link: the class of independent audit
+// 2026-11-04, FP-040 (C-3), found fixing it. requireSymlink names a host that refuses the link, UNSUP.
+test('audit --show refuses a manifest naming a link out of research/audits/', () => {
+  const root = tempDir('fp-show-link-');
+  const audits = path.join(root, 'research', 'audits');
+  fs.mkdirSync(audits, { recursive: true });
+  fs.writeFileSync(path.join(root, 'outside.txt'), 'OUTSIDE-THE-AUDITS\n');
+  requireSymlink(path.join(root, 'outside.txt'), path.join(audits, 'link.md'), 'a link out of research/audits/');
+  fs.writeFileSync(path.join(audits, 'index.json'),
+    JSON.stringify({ topics: { t: { latest: '0.1', versions: { 0.1: { main: 'research/audits/link.md', subtopics: [], date: '2026-09-28' } } } } }));
+  const linked = run('audit.mjs', ['--show', 't'], { root });
+  assert.equal(linked.status, 1, linked.all);
+  assert.doesNotMatch(linked.out, /OUTSIDE-THE-AUDITS/, 'a symlink out of research/audits/ was followed');
 });
 
 test('audit refuses --version without --show, and --topic without --zip', () => {
@@ -2276,7 +2285,10 @@ test('new-project and install name a refused write, exit 2, and print no stack',
 // mkdir raise ENOENT, which was not a named refusal, so it reached the top as a stack.
 test('install names a mkdir through a dangling link, exits 2, and prints no stack', () => {
   const home = tempDir('fp-dangling-home-');
-  try { fs.symlinkSync(path.join(home, 'nowhere'), path.join(home, '.agents'), 'dir'); } catch { return; } // no symlink rights (Windows)
+  // A junction, which Windows makes without the privilege a directory symlink needs: the test returned
+  // where that privilege was missing, the class of independent audit 2026-11-04, FP-040 (C-3), found
+  // fixing it. Elsewhere node ignores the type and makes the same dangling symlink as before.
+  fs.symlinkSync(path.join(home, 'nowhere'), path.join(home, '.agents'), 'junction');
   writeRefused(run('install.mjs', [], { root: home, env: { HOME: home, USERPROFILE: home, FETCHPROOF_HOME: path.join(home, '.agents', 'fetchproof'), FETCHPROOF_CONFIG: path.join(home, 'c.json') } }),
     'install.mjs', '.agents');
 });
@@ -2325,9 +2337,10 @@ test('a legal long name still writes, and a name that is too long is a named ref
   const tooLong = Object.assign(new Error('ENAMETOOLONG'), { code: 'ENAMETOOLONG', syscall: 'open', path: '/x/long.warc.gz' });
   assert.match(String(writeFailure(tooLong, '/elsewhere')), /could not write \/x\/long\.warc\.gz: ENAMETOOLONG \(/);
 
-  // POSIX only: on Windows a long name is a MAX_PATH question about the whole path, which is
-  // not what the scratch name is about.
-  if (process.platform === 'win32') return;
+  // On every platform. The test returned on Windows, taking a long name there for a MAX_PATH question
+  // (independent audit 2026-11-04, FP-040 (C-3)); but node reaches past MAX_PATH itself, and NTFS caps
+  // a name at 255 UTF-16 units, which a scratch name bounded at 255 bytes never passes - both names
+  // below were written so on Windows 11 (2026-11-09), in a folder whose paths ran to 299 characters.
   const dir = tempDir('fp-longname-');
   // 244 bytes of ASCII, and 243 bytes of 3-byte characters: the scratch must be bounded in
   // BYTES - 100 characters of the second name would be 300 bytes on their own.

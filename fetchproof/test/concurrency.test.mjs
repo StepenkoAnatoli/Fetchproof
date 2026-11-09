@@ -4,7 +4,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import { pathToFileURL } from 'node:url';
-import { test, describe, assert, makeProject, makePassingProject, tempDir, cleanup, fs, path, KIT_ROOT } from './harness.mjs';
+import { test, describe, assert, makeProject, makePassingProject, tempDir, cleanup, fs, path, KIT_ROOT, TEST_TIMEOUT } from './harness.mjs';
 import { PATHS, resolve, readText, writeText } from '../lib/core.mjs';
 import { readCorpus, readLedger } from '../lib/corpus.mjs';
 import { repairLedgerTail } from '../lib/provenance.mjs';
@@ -382,26 +382,42 @@ test('a lock whose write fails closes its descriptor, removes its own file, and 
  * never returns to. In-process, a regression here hangs the whole suite printing nothing - the
  * exact trap the runner's own header names. So the attempt is contained, killed at its deadline,
  * and its answer read back as data.
+ *
+ * A spin is COUNTED, not timed: each removal of the lock is counted, and past a thousand the child
+ * says it spun and stops. The refusal is one removal; a bound of 10 s on the attempt stood for it,
+ * one a loaded host could cross (independent audit 2026-11-04, FP-042 (C-6)). The deadline is half
+ * the test's watchdog, so the setting that bounds a hang bounds this one too.
  */
 function lockAttempt(dir, body) {
   const script = `
     const dir = process.argv[1];
     const { withLock } = await import(${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib', 'provenance.mjs')).href)});
     ${body}
+    const fsm = (await import('node:fs')).default;
+    const unlink = fsm.unlinkSync;
+    let removals = 0;
+    let lockRemovals = 0;   // of the lock itself, not of a recovery claim beside it (ADR-0226)
+    fsm.unlinkSync = function counted(target, ...rest) {
+      removals += 1;
+      if (String(target).replaceAll(String.fromCharCode(92), '/').split('/').pop() === '.fetches.lock') lockRemovals += 1;
+      if (removals > 1000) { process.stdout.write(JSON.stringify({ entered: false, error: null, removals, spun: true })); process.exit(0); }
+      return unlink.call(this, target, ...rest);
+    };
     let entered = false;
     let error = null;
-    const started = Date.now();
     try { withLock(dir, () => { entered = true; }); }
     catch (err) { error = { code: err.code ?? null, message: String(err.message ?? err) }; }
-    process.stdout.write(JSON.stringify({ entered, error, ms: Date.now() - started }));
+    process.stdout.write(JSON.stringify({ entered, error, removals, lockRemovals }));
   `;
   const child = spawnSync(process.execPath, ['--input-type=module', '-e', script, dir], {
-    encoding: 'utf8', timeout: 20_000, windowsHide: true,
+    encoding: 'utf8', timeout: TEST_TIMEOUT / 2, windowsHide: true,
     env: { ...process.env, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE },
   });
-  assert.equal(child.signal, null, `the attempt was still spinning when it was killed at 20s: ${child.stderr?.slice(0, 200)}`);
+  assert.equal(child.signal, null, `the attempt was still running when it was killed at ${TEST_TIMEOUT / 2000} s: ${child.stderr?.slice(0, 200)}`);
   assert.equal(child.status, 0, `the attempt died instead of answering: ${String(child.stderr).slice(0, 300)}`);
-  return JSON.parse(String(child.stdout));
+  const answer = JSON.parse(String(child.stdout));
+  assert.ok(!answer.spun, `the attempt spun: ${answer.removals} removals of the lock, and no refusal`);
+  return answer;
 }
 
 test('a stale lock this process cannot remove is named, not spun on forever', () => {
@@ -423,7 +439,8 @@ test('a stale lock this process cannot remove is named, not spun on forever', ()
   assert.equal(attempt.error?.code, 'LOCK_STUCK', `the refusal was not named: ${JSON.stringify(attempt.error)}`);
   assert.match(attempt.error.message, /EACCES/, 'why the removal failed is the operator\'s clue');
   assert.match(attempt.error.message, /\brm\b|\bdel\b/, 'and so is the command that clears it');
-  assert.ok(attempt.ms < 10_000, `${attempt.ms}ms: the loop spun instead of refusing`);
+  // One removal of the lock; the recovery claim the attempt took is removed beside it (ADR-0226).
+  assert.ok(!attempt.spun && attempt.lockRemovals === 1, `${attempt.lockRemovals} removals of the lock (${attempt.removals} unlinks in all): the loop spun instead of refusing`);
 });
 
 test('a .fetches.lock that is a DIRECTORY is named, not a hang', () => {
@@ -444,7 +461,6 @@ test('a .fetches.lock that is a DIRECTORY is named, not a hang', () => {
 
   assert.equal(attempt.entered, false, 'a directory is not a lock, and it is not the section either');
   assert.equal(attempt.error?.code, 'LOCK_STUCK', `a directory where the lock goes was not named: ${JSON.stringify(attempt.error)}`);
-  assert.ok(attempt.ms < 10_000, `${attempt.ms}ms: the run spun instead of refusing`);
   // Independent audit 2026-11-04, FP-051 (E-8): it was refused as a stale lock whose removal
   // failed (EPERM), with a `del` that cannot remove a directory.
   assert.match(attempt.error.message, /is a directory, not a lock file/, attempt.error.message);
@@ -487,15 +503,24 @@ test('a lock held by a live process names itself when the wait runs out', () => 
   writeText(lock, JSON.stringify({ pid: process.pid, host: os.hostname(), nonce: 'unreleased', at: new Date().toISOString() }));
 
   let error = null;
-  const started = Date.now();
   // `waitMs` is the seam: the production wait is 120 s, and a refusal reachable only by waiting
-  // it out is a refusal no test can afford to pin.
-  try { withLock(dir, () => {}, { waitMs: 100 }); } catch (err) { error = err; } finally { fs.rmSync(lock, { force: true }); }
+  // it out is a refusal no test can afford to pin. Whether the seam shortened the wait is counted,
+  // not timed - the wait tries the lock every 50 ms, about three times in 100 ms and 2,400 in 120 s;
+  // past a hundred tries this stops it, where a 10 s bound on the call stood (independent audit
+  // 2026-11-04, FP-042 (C-6)), and a wait the seam missed fails in seconds instead of in two minutes.
+  let tries = 0;
+  const open = fs.openSync;
+  fs.openSync = function counted(p, ...rest) {
+    if (path.resolve(String(p)) === path.resolve(lock) && (tries += 1) > 100) {
+      throw Object.assign(new Error(`the lock was tried ${tries} times: the seam did not shorten the wait`), { code: 'SPUN' });
+    }
+    return open.call(this, p, ...rest);
+  };
+  try { withLock(dir, () => {}, { waitMs: 100 }); } catch (err) { error = err; } finally { fs.openSync = open; fs.rmSync(lock, { force: true }); }
 
   assert.equal(error?.code, 'LOCK_HELD', `the wait ran out without naming itself: ${error?.message ?? 'no error at all'}`);
   assert.match(error.message, /still held/, 'the message is the diagnosis');
   assert.match(error.message, /delete the lock file/, 'and it says the way out');
-  assert.ok(Date.now() - started < 10_000, 'the seam did not shorten the wait');
 });
 
 // --- two contenders recovering one stale lock ----------------------------------------

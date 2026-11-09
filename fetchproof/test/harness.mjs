@@ -23,8 +23,46 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createEmptyProject, scaffoldProject, KIT_ROOT } from '../lib/scaffold.mjs';
 import { appendFetch } from '../lib/provenance.mjs';
 import { writeRaw } from '../lib/collect.mjs';
-import { PATHS, resolve, writeText, appendLine, today, tempBase } from '../lib/core.mjs';
+import { PATHS, resolve, writeText, appendLine, today, tempBase, kitCommand } from '../lib/core.mjs';
 import { checkPython } from '../lib/runtime.mjs';
+
+// --- a test file runs only through the suite's runner ----------------------------------
+//
+// `test()` queues a test and only bin/selftest.mjs calls `runPending`, so a test file run on
+// its own - `node fetchproof/test/provenance.test.mjs`, or the file or its folder under
+// `node --test` - registered its tests, ran none of them and exited 0, and node's runner printed
+// `pass 1` for the file: the false green ADR-0021 exists to prevent, at the entry instead of in
+// the runner (independent audit 2026-11-04, FP-013 (C-1)). The harness refuses there now, before
+// the test file's own code runs, and names the command that runs it: exit 2, misuse, as the
+// runner's own refusals exit. It asks about the ENTRY, never about who imports it: harness.test.mjs
+// runs child scripts that import the harness and call runPending themselves, and those must run.
+
+/**
+ * Why this process must not load the suite's tests, or null when it may: `{ reason, group }`.
+ *
+ * Refused: an entry module named `*.test.mjs`, and any process node's test runner drives - a
+ * child it started for a file (`NODE_TEST_CONTEXT`), or itself, which imports every file in one
+ * process under `--test-isolation=none` (`--test` among node's own flags). Under `-e` or `-p`
+ * there is no entry file, and `argv[1]` is the script's first argument, whatever it is called.
+ */
+export function directRunRefusal({ argv = process.argv, execArgv = process.execArgv, env = process.env } = {}) {
+  const evaluated = execArgv.some((flag) => /^(?:-[ep]{1,2}|--eval|--print)(?:=|$)/.test(flag));
+  const entry = !evaluated && typeof argv[1] === 'string' ? path.basename(argv[1]) : '';
+  const group = /\.test\.mjs$/i.test(entry) ? entry.replace(/\.test\.mjs$/i, '') : '';
+  if (env.NODE_TEST_CONTEXT || execArgv.includes('--test')) {
+    const how = env.NODE_TEST_CONTEXT ? `NODE_TEST_CONTEXT is ${JSON.stringify(env.NODE_TEST_CONTEXT)}` : 'node --test';
+    return { group, reason: `node's test runner is running this process (${how}), and it cannot run this kit's tests: test() queues each one for the kit's own runner, so every file would load, run nothing and read as a pass. If NODE_TEST_CONTEXT came from somewhere else, unset it.` };
+  }
+  if (group) return { group, reason: `${entry} was run on its own, and alone a test file of this suite runs nothing: test() queues each test for the suite's runner, so the run would end 0 having asserted nothing.` };
+  return null;
+}
+
+const directRun = directRunRefusal();
+if (directRun) {
+  process.stderr.write(`${directRun.reason}\n`
+    + `Run ${directRun.group ? 'its tests' : 'the suite'} through the runner: ${kitCommand('selftest.mjs', directRun.group)}\n`);
+  process.exit(2);
+}
 
 // --- this suite does not inherit the git context it was started in -----------------
 //
@@ -217,22 +255,37 @@ export async function importTestFiles(dir, files) {
   return broken;
 }
 
-export function test(name, fn) {
-  pending.push({ name, fn, file: currentFile });
+/**
+ * Queue a test. `periods` is how many watchdog periods it is given, 1 unless it says otherwise.
+ *
+ * One period fits a test that does one thing. A test that drives several collection cycles,
+ * each of them about as long as a test of its own, is given one per cycle: the #325 delivery
+ * test runs three, took 29-38 s alone against the 60 s watchdog, and timed out at 60 s under
+ * load (independent audit 2026-11-04, FP-042 (C-6)). Splitting it into one test per cycle would
+ * have made each later test depend on the one before it. The periods scale with
+ * FETCHPROOF_TEST_TIMEOUT, so the operator's setting still governs every test, and a malformed
+ * count is a named error, as a malformed timeout is.
+ */
+export function test(name, fn, { periods = 1 } = {}) {
+  if (!Number.isInteger(periods) || periods < 1 || periods > 10) {
+    throw new Error(`test ${JSON.stringify(name)}: periods must be a whole number from 1 to 10, not ${JSON.stringify(periods)}`);
+  }
+  pending.push({ name, fn, file: currentFile, periods });
 }
 
 export function describe(file) {
   currentFile = file;
 }
 
-function watchdog(name, promise) {
+function watchdog(name, promise, periods = 1) {
+  const ms = TEST_TIMEOUT * periods;
   let timer;
   const bound = new Promise((_, reject) => {
     // Deliberately NOT unref'd: a test that never settles leaves the watchdog as the
     // only work in the loop, and an unref'd timer would let node exit 13 ("await never
     // settled") before it fired - a hang reported as a runtime error instead of as the
     // named test that hung. It is cleared in the `finally` below either way.
-    timer = setTimeout(() => reject(new Error(`test timed out after ${TEST_TIMEOUT}ms`)), TEST_TIMEOUT);
+    timer = setTimeout(() => reject(new Error(`test timed out after ${ms}ms`)), ms);
   });
   return Promise.race([promise, bound]).finally(() => clearTimeout(timer));
 }
@@ -292,7 +345,7 @@ export async function runPending({ log = (line) => process.stdout.write(`${line}
       // A timed-out test's promise is swallowed, so its late rejection cannot crash the
       // runner over a test already judged and attributed.
       if (settled && typeof settled.then === 'function') settled.catch(() => {});
-      await watchdog(label, Promise.resolve(settled));
+      await watchdog(label, Promise.resolve(settled), entry.periods);
       passed += 1;
       log(`ok    ${label}`);
     } catch (err) {
@@ -313,6 +366,74 @@ export async function runPending({ log = (line) => process.stdout.write(`${line}
     failures, failed, passed, unsupported, blocking: failures + unsupported.length,
     errorCodes: [...codes].map(([code, count]) => ({ code, count })).sort((a, b) => b.count - a.count),
   };
+}
+
+/** Blocks the thread for `ms`: a timed measurement is synchronous, and so is the wait between two. */
+export function sleepSync(ms) {
+  if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * Does `heavy()` take at most `bound` times as long as `light()`? Timed against each other, never
+ * against a number.
+ *
+ * An absolute bound - "the reader takes under 2 s" - is the flake an independent audit named
+ * (2026-11-04, FP-042 (C-6)): a loaded host crosses it on linear code (the corpus reader's 2 s bound
+ * read 2.4 s on the operator's two cores while the commit hook ran the suite), and a fast host
+ * passes code that a slower one would expose. Two jobs the test expects to cost about the same are
+ * slowed alike by a busy host, so their ratio is what is read.
+ *
+ * A round over `bound` is run again at once, alternating, the fastest of each side kept, because noise
+ * only ever adds time; still over, the whole is measured again `apartMs` later, from scratch, and only
+ * a second reading over the bound is reported: one slow stretch of the host can cover both rounds
+ * (http-linear's BT2-1). A round under the bound is the answer, so work within it costs one round.
+ * Returns `{ over, result }`: null, or both readings in `say(ratio, lightMs, heavyMs)`'s words; and
+ * what the last `heavy()` returned, for the test's own assertions. `now` and `sleep` are the clock;
+ * harness.test.mjs replaces them to check this sampling.
+ */
+export function withinCost(heavy, light, { bound = 4, apartMs = 5_000, now = () => performance.now(), sleep = sleepSync,
+  say = (ratio, lightMs, heavyMs) => `the heavy side took ${ratio}x as long as the light one (${lightMs} ms -> ${heavyMs} ms)` } = {}) {
+  let result;
+  const measure = () => {
+    let low = Infinity;
+    let high = Infinity;
+    for (let round = 0; round < 2; round += 1) {
+      let started = now();
+      light();
+      low = Math.min(low, now() - started);
+      started = now();
+      result = heavy();
+      high = Math.min(high, now() - started);
+      if (high <= bound * Math.max(low, 1)) break;
+    }
+    // A floor of 1 ms: below it a ratio is the clock's resolution, not the work.
+    return { low: Math.max(low, 1), high };
+  };
+  const said = ({ low, high }) => say((high / low).toFixed(1), low.toFixed(0), high.toFixed(0));
+  const first = measure();
+  if (first.high <= bound * first.low) return { over: null, result };
+  sleep(apartMs);
+  const again = measure();
+  if (again.high <= bound * again.low) return { over: null, result };
+  return { over: `${said(again)}; measured ${apartMs / 1000} s earlier: ${said(first)}`, result };
+}
+
+/**
+ * Does `run` take time in proportion to its input? Measured against itself, as http-linear.test.mjs
+ * measures the extractor: EQUAL WORK, `parts` runs over `make(size / parts)` against one run over
+ * `make(size)`, through withinCost. Linear work takes about as long for both sides; work quadratic
+ * in its input takes about `parts` times as long for the one. Returns `{ superlinear, result }`:
+ * null or what was read, and what the last run over the whole input returned.
+ */
+export function equalWork(make, run, { size, parts = 8, bound = 4, apartMs = 5_000, now, sleep } = {}) {
+  if (!(Number.isInteger(size) && size >= parts && parts >= 2)) throw new Error(`equalWork: size ${size} cannot be cut into ${parts} parts`);
+  const small = make(Math.round(size / parts));
+  const large = make(size);
+  const { over, result } = withinCost(() => run(large), () => { for (let i = 0; i < parts; i += 1) run(small); }, {
+    bound, apartMs, now, sleep,
+    say: (ratio, many, one) => `one input ${parts} times the size took ${ratio}x as long as ${parts} of the smaller (${many} ms -> ${one} ms)`,
+  });
+  return { superlinear: over, result };
 }
 
 export { assert };

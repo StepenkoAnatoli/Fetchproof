@@ -158,8 +158,10 @@ test('with the operator\'s gate timeout set, a hung suite is BLOCKED by the gate
   // A runner that never reports inside the 40 s watchdog.
   writeText(resolve(dir, 'fetchproof/bin/selftest.mjs'), 'setTimeout(() => {}, 60_000);\n');
   git(dir, ['add', 'fetchproof']);
-  const started = Date.now();
-  // runHook's own 60 s bound would race the watchdog; this one leaves it room.
+  // runHook's own 60 s bound would race the watchdog; this one leaves it room. Which layer stopped
+  // the suite is read from what each one says, not from the clock: a 40 s bound on the whole hook was
+  // one a loaded host could cross while the gate itself stopped the suite at its 20 s (independent
+  // audit 2026-11-04, FP-042 (C-6)), and a watchdog that fired first says so, below.
   const result = spawnSync(SH, [HOOK], {
     cwd: dir, encoding: 'utf8', timeout: 120_000,
     env: { ...process.env, FETCHPROOF_HOME: KIT_ROOT, FETCHPROOF_CONFIG: isolatedConfig(),
@@ -171,7 +173,6 @@ test('with the operator\'s gate timeout set, a hung suite is BLOCKED by the gate
   assert.notEqual(result.status, 0, `a commit whose suite never reported was allowed:\n${out}`);
   assert.match(out, /did not finish within 20 s/, out);
   assert.match(out, /suite rule/, out);
-  assert.ok(Date.now() - started < 40_000, 'the gate did not stop the suite inside the watchdog');
 });
 
 // Found 2026-10-05 reviewing ADR-0142: the hook handed FETCHPROOF_GATE_TIMEOUT to timeout(1), which

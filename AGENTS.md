@@ -419,7 +419,8 @@ what has gone stale).
   on the next cycle (#325)" failed in one hook run and in 2 of 3 runs of its group alone, which
   took 1080-1632 s; "nothing fetched is failed only with evidence ... (#321)" failed in one of
   those. Run alone, the #325 test passed 3 of 3 in 29-38 s against the 60 s per-test watchdog:
-  a timeout under load is likely, not confirmed. Nothing else is known to flake. An UNSUP (an
+  a timeout under load is likely, not confirmed; since 2026-11-09 it is given three watchdog periods
+  (`test(name, fn, { periods: 3 })`, the independent audit 2026-11-04, FP-042). Nothing else is known to flake. An UNSUP (an
   unsupported capability, ADR-0108) is not red.
 - **Sources of truth.** `docs/ARCHITECTURE.md` (one row per module), `docs/adr/` (every
   decision with a rejected alternative), `CONTEXT.md` (the domain terms), `CHANGELOG.md`

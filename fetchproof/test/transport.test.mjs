@@ -153,19 +153,30 @@ test('the named cost: a percent-encoded URL is refused on the Windows shim route
   assert.equal(firecrawl.CMD_SAFE_ARG.test('https://x.invalid/a-b_c.d/e'), true);
 });
 
+// On Windows the CLI is a .cmd shim, which cmd.exe runs: the test returned there and printed ok having
+// run nothing (independent audit 2026-11-04, FP-040 (C-3)). There a real stub shim answers a safe
+// argument through cmd.exe, and the injected one is refused before cmd.exe is started.
 test('a real stub CLI runs, and an injected $(touch ...) creates nothing', () => {
-  if (process.platform === 'win32') return; // the POSIX route is what this pins
   const dir = tempDir('fetchproof-bin-');
   const marker = path.join(dir, 'pwned');
-  const program = path.join(dir, 'firecrawl');
-  fs.writeFileSync(program, '#!/bin/sh\nprintf \'{"data":{"markdown":"hello"}}\'\n');
-  fs.chmodSync(program, 0o755);
-
-  const result = firecrawl.exec(['scrape', `https://x.invalid/?q=$(touch ${marker})`], {
-    env: { PATH: dir },
-    platform: 'linux',
-  });
-  assert.equal(result.ok, true, result.stderr);
+  const injected = `https://x.invalid/?q=$(touch ${marker})`;
+  if (process.platform === 'win32') {
+    fs.writeFileSync(path.join(dir, 'firecrawl.cmd'), '@echo off\r\necho {"data":{"markdown":"hello"}}\r\n');
+    const env = { PATH: dir, PATHEXT: '.CMD', ComSpec: process.env.ComSpec || 'cmd.exe', SystemRoot: process.env.SystemRoot };
+    const safe = firecrawl.exec(['scrape', 'https://x.invalid/docs'], { env, platform: 'win32' });
+    assert.equal(safe.ok, true, safe.stderr);
+    assert.equal(safe.invocation.route, 'cmd-shim');
+    assert.match(safe.stdout, /"markdown":"hello"/);
+    const refused = firecrawl.exec(['scrape', injected], { env, platform: 'win32' });
+    assert.equal(refused.ok, false);
+    assert.equal(refused.invocation.reason, 'unsafe-for-cmd-shim');
+  } else {
+    const program = path.join(dir, 'firecrawl');
+    fs.writeFileSync(program, '#!/bin/sh\nprintf \'{"data":{"markdown":"hello"}}\'\n');
+    fs.chmodSync(program, 0o755);
+    const result = firecrawl.exec(['scrape', injected], { env: { PATH: dir }, platform: 'linux' });
+    assert.equal(result.ok, true, result.stderr);
+  }
   assert.equal(fs.existsSync(marker), false, 'the shell never saw the argument');
 });
 

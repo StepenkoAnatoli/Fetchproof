@@ -941,11 +941,13 @@ test('the suite rule stops a suite that does not finish, and says so', () => {
     fs.mkdirSync(path.dirname(resolve(dir, rel)), { recursive: true });
     writeText(resolve(dir, rel), '// stand-in\n');
   }
-  // A runner that hangs: it never writes the result file.
-  writeText(resolve(dir, 'fetchproof/bin/selftest.mjs'), 'setTimeout(() => {}, 30_000);\n');
-  const started = Date.now();
+  // A runner that hangs: it never writes the result file, and leaves a mark only if it lives to the
+  // end of its 30 s. The mark, not the clock, says whether it was stopped: a 15 s bound on the whole
+  // call was one a loaded host could cross (independent audit 2026-11-04, FP-042 (C-6)).
+  const outlived = path.join(tempDir('fp-hung-'), 'outlived');
+  writeText(resolve(dir, 'fetchproof/bin/selftest.mjs'), `import fs from 'node:fs';\nsetTimeout(() => fs.writeFileSync(${JSON.stringify(outlived)}, 'x'), 30_000);\n`);
   const breach = suiteBreach(dir, ['fetchproof/lib/x.mjs'], { run: () => runSuiteHere(dir, { timeout: 1000 }) });
-  assert.ok(Date.now() - started < 15_000, 'the hung runner was not stopped');
+  assert.equal(fs.existsSync(outlived), false, 'the hung runner was not stopped: it lived to the end of its 30 s');
   assert.equal(breach?.rule, SUITE_RULE, JSON.stringify(breach));
   assert.match(breach.detail, /did not finish within 1 s/);
 });
@@ -1014,15 +1016,18 @@ test('a runner blocked synchronously, and listening for SIGTERM, is still stoppe
     fs.mkdirSync(path.dirname(resolve(dir, rel)), { recursive: true });
     writeText(resolve(dir, rel), '// stand-in\n');
   }
+  // Its mark is made only past the end of its 15 s block, where a SIGTERM's listener would first run.
+  const outlived = path.join(tempDir('fp-blocked-'), 'outlived');
   writeText(resolve(dir, 'fetchproof/bin/selftest.mjs'), [
+    "import fs from 'node:fs';",
     "process.once('SIGTERM', () => process.exit(143));",
     'const end = Date.now() + 15_000;',
     'while (Date.now() < end) { /* blocked: no listener runs until this returns */ }',
+    `fs.writeFileSync(${JSON.stringify(outlived)}, 'x');`,
     '',
   ].join('\n'));
-  const started = Date.now();
   const breach = suiteBreach(dir, ['fetchproof/lib/x.mjs'], { run: () => runSuiteHere(dir, { timeout: 1000 }) });
-  assert.ok(Date.now() - started < 10_000, `the runner outlived its 1 s budget: ${Date.now() - started} ms`);
+  assert.equal(fs.existsSync(outlived), false, 'the runner outlived its 1 s budget: it ran to the end of its block');
   assert.equal(breach?.rule, SUITE_RULE, JSON.stringify(breach));
   assert.match(breach.detail, /did not finish within 1 s/);
 });
@@ -1033,11 +1038,12 @@ test('a hung suite is stopped at the budget the operator\'s gate timeout leaves 
     fs.mkdirSync(path.dirname(resolve(dir, rel)), { recursive: true });
     writeText(resolve(dir, rel), '// stand-in\n');
   }
-  // A runner that never reports: it outlives the budget, then exits with no result file.
-  writeText(resolve(dir, 'fetchproof/bin/selftest.mjs'), 'setTimeout(() => {}, 10_000);\n');
+  // A runner that never reports: it outlives the budget, then exits with no result file - and marks
+  // the end of its 10 s, which a runner stopped at the budget never reaches.
+  const outlived = path.join(tempDir('fp-unreported-'), 'outlived');
+  writeText(resolve(dir, 'fetchproof/bin/selftest.mjs'), `import fs from 'node:fs';\nsetTimeout(() => fs.writeFileSync(${JSON.stringify(outlived)}, 'x'), 10_000);\n`);
   const saved = process.env.FETCHPROOF_GATE_TIMEOUT;
   process.env.FETCHPROOF_GATE_TIMEOUT = '2';
-  const started = Date.now();
   let breach;
   try {
     breach = suiteBreach(dir, ['fetchproof/lib/x.mjs']);
@@ -1046,7 +1052,7 @@ test('a hung suite is stopped at the budget the operator\'s gate timeout leaves 
   }
   assert.equal(breach?.rule, SUITE_RULE, JSON.stringify(breach));
   assert.match(breach.detail, /did not finish within 1 s/, 'the suite ran past the budget the operator\'s 2 s watchdog leaves it');
-  assert.ok(Date.now() - started < 8_000, 'the runner was not stopped at the budget');
+  assert.equal(fs.existsSync(outlived), false, 'the runner was not stopped at the budget: it lived to the end of its 10 s');
   // The remedy on a slow host is the setting, not only the override, with the default's margin.
   assert.match(breach.fix, /FETCHPROOF_GATE_TIMEOUT to twice that plus 120/);
 });

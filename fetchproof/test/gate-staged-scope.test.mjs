@@ -3,7 +3,7 @@
 // cases at the end, and ADR-0184's after them, run bin/gate.mjs over a scratch repository, from
 // its top level, as the hook does.
 import { spawnSync } from 'node:child_process';
-import { test, describe, assert, makePassingProject, makeProject, tempDir, fs, path, KIT_ROOT, requireGit, fixtureInitArgs, fixtureCommitArgs } from './harness.mjs';
+import { test, describe, assert, makePassingProject, makeProject, tempDir, fs, path, KIT_ROOT, requireGit, fixtureInitArgs, fixtureCommitArgs, equalWork } from './harness.mjs';
 import { PATHS, resolve, writeText, writeJson } from '../lib/core.mjs';
 import { readCorpus } from '../lib/corpus.mjs';
 import * as gate from '../lib/gate.mjs';
@@ -250,15 +250,26 @@ test('a project below the root is judged in a clone where its research/raw/ neve
   assert.equal(JSON.parse(edit.stdout).hookSpecificOutput.permissionDecision, 'ask', edit.stdout);
 });
 
+// A 5 s bound stood for "bounded by the list", the flake class of independent audit 2026-11-04, FP-042
+// (C-6). Both halves of the title are asked instead: the disk is counted - at most one look for the one
+// candidate project, never one per path or folder - and the time is measured against itself (equalWork).
 test('assigning 30,000 staged paths in 9,000 folders to projects is bounded by the list, not the disk', () => {
-  const paths = [];
-  for (let a = 0; a < 30; a += 1) for (let b = 0; b < 100; b += 1) for (let c = 0; c < 10; c += 1) paths.push(`pkg${a}/src/mod${b}/deep/er/f${c}.js`);
-  paths.push('pkg7/research/raw/x.md', 'pkg7/research/DISCOVERY.md');
-  const started = Date.now();
-  const groups = gate.stagedProjects(tempDir('fp-staged-perf-'), paths, { contracts: ['pkg7'] });
-  const elapsed = Date.now() - started;
+  const all = [];
+  for (let a = 0; a < 30; a += 1) for (let b = 0; b < 100; b += 1) for (let c = 0; c < 10; c += 1) all.push(`pkg${a}/src/mod${b}/deep/er/f${c}.js`);
+  const listed = (count) => [...all.slice(0, count), 'pkg7/research/raw/x.md', 'pkg7/research/DISCOVERY.md'];
+  const top = tempDir('fp-staged-perf-');
+  const assign = (paths) => gate.stagedProjects(top, paths, { contracts: ['pkg7'] });
+
+  const looks = [];
+  const real = { statSync: fs.statSync, lstatSync: fs.lstatSync, existsSync: fs.existsSync, accessSync: fs.accessSync, readdirSync: fs.readdirSync, readFileSync: fs.readFileSync, realpathSync: fs.realpathSync };
+  for (const [name, call] of Object.entries(real)) fs[name] = function looked(p, ...rest) { looks.push(`${name} ${p}`); return call.call(this, p, ...rest); };
+  let groups;
+  try { groups = assign(listed(30_000)); } finally { Object.assign(fs, real); }
   assert.deepEqual(groups.map((g) => [g.project, g.stagedPaths.length]), [['pkg7', 1002]]);
-  assert.ok(elapsed < 5000, `30,000 staged paths took ${elapsed} ms - every commit in a large repository pays this`);
+  assert.ok(looks.length <= 1, `30,000 staged paths asked the disk ${looks.length} times: ${looks.slice(0, 3).join('; ')}`);
+
+  const { superlinear } = equalWork(listed, assign, { size: 30_000 });
+  assert.equal(superlinear, null, `30,000 staged paths: ${superlinear} - every commit in a large repository pays this`);
 });
 
 // Review of the 2026-10-19 sweep (hooks F1, ADR-0184): #312's rule - a capture the ledger names is

@@ -296,7 +296,11 @@ test('this repository answers for its own unknowns', () => {
   // The fixture proves the shape; this proves it works on a real corpus, which is where
   // the awkward cases live - superseded rows, multi-row unknowns, long findings.
   const corpus = readCorpus(REPO);
-  if (!corpus.discovery.present || !corpus.unknowns.length) return;   // a scaffolded copy
+  // The suite runs only in a checkout of the repository (selftest refuses anywhere else), and every
+  // checkout carries this corpus, so an empty one is a corpus lost, not a copy to pass over: the test
+  // returned there and printed ok having explained nothing (independent audit 2026-11-04, FP-039
+  // (C-2) and FP-040 (C-3)).
+  assert(corpus.discovery.present && corpus.unknowns.length > 0, `the repository's own corpus is not at ${REPO}: no unknown was explained`);
   for (const unknown of corpus.unknowns) {
     const context = evidenceContext(corpus, unknown.id);
     assertEqual(context.ok, true, `${unknown.id} could not be explained`);

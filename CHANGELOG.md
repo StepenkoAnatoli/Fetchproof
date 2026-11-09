@@ -5,6 +5,41 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a test file run on its own refuses where it passed having run nothing, no test passes having
+  skipped its case on a platform, the suite reads this repository's own corpus where it is, and no test is
+  judged against an absolute clock** (independent audit 2026-11-04, FP-013 (C-1), FP-039 (C-2), FP-040 (C-3)
+  and FP-042 (C-6), with the same clock bounds found in the corpus reader's and the quote search's tests).
+  `test()` only queues and `bin/selftest.mjs` alone runs the queue, so
+  `node fetchproof/test/provenance.test.mjs` printed nothing and exited 0, and `node --test` on the file
+  printed `pass 1`, with no test run: the harness now refuses an entry module named `*.test.mjs`, or a
+  process node's test runner drives, with exit 2 before the file's own code runs, and prints the
+  `selftest.mjs` command for the file. The check that the
+  repository's own SOURCES.md is not read as split read `/home/user/Fetchproof`, a folder no other machine
+  has, and passed having read nothing, and evidence-context's test of the repository's own unknowns returned
+  where it found none: both read the checkout beside the kit and fail if it holds no corpus. Thirteen tests
+  skipped their case on a platform, or where the host refused a symlink, and printed ok: seven having
+  asserted nothing there (on Windows the SIGTERM cleanup test, the transport's route and the artifact
+  producer's backslash refusal; wherever case or Unicode forms fold, the producer's three collision
+  refusals; an install through a dangling link where directory symlinks need a privilege), and six a half of
+  what they claim (on Windows the FIFO refusal and a long scratch name; four links out of the project where
+  the host refused the link). Each now asserts on every platform - a listing or a stat shown as a filesystem
+  that holds the case would answer it, a junction where a dangling directory link was asked for, the signal
+  raised in the process where Windows has no catchable one, the Windows command shim's route - a link half
+  that needs the right is a test of its own behind `requireSymlink` (UNSUP, which blocks, where the host
+  refuses it), a file and a folder differing only in Unicode form is UNSUP where the filesystem folds them,
+  and a repo-hygiene scan fails on a new platform return or a swallowed symlink refusal. And 31 tests held
+  absolute wall-clock bounds that a loaded host crosses on correct code: the corpus reader's 2 s read 2.4 s
+  on two loaded cores, and the #325 delivery test, 29-38 s alone, timed out at the one 60 s watchdog every
+  test shared. "Linear" is now timed against itself (`equalWork`, as http-linear.test.mjs times the extractor:
+  eight runs over an eighth of the input against one over the whole, or sixteen of a sixteenth, reported only
+  when over 4x at two readings 5 s apart; `withinCost` for two inputs that should cost alike); "not read",
+  "stopped" and "once" are counted (the files opened, the inflations asked of zlib, the disk lookups, the
+  spawns, the lock attempts, a marker a stand-in writes only if nothing stopped it); a test may ask for more
+  than one watchdog period, and #325 has three, one per collection cycle. Counted and timed so, several of
+  these tests now catch what their clock bounds let through: the workbook reader inflating an entry before
+  its directory is judged, inflating to the per-entry limit rather than the size an entry declares, or
+  reading a sheet of a workbook whose sheet count is refused; the corpus reader reading an oversized capture;
+  a staged path looked up on disk one by one; a search spawned again after its child failed.
 - **Fixed: a remote collection's remedies are in its caller's words, a download that fails is named for what
   failed, what remains after a PASS is said by the package's state, and the remote route offers `deep`** (three
   residuals of #442; the fresh-eyes review of #441 and #442, C5-F3 and M-L1; independent audit 2026-11-04, FP-074

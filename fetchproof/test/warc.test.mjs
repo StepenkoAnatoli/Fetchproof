@@ -1,7 +1,7 @@
 // ADR-0090: the corpus exported as WARC 1.1, a copy for archive tools.
 // Research: docs/decisions/2026-09-28-warc-export.
 
-import { test, describe, assert, makePassingProject, tempDir, corrupt, requireGit, fixtureInitArgs } from './harness.mjs';
+import { test, describe, assert, makePassingProject, tempDir, corrupt, requireGit, fixtureInitArgs, requireSymlink } from './harness.mjs';
 import { PATHS, sha256 } from '../lib/core.mjs';
 import { readLedger } from '../lib/corpus.mjs';
 import { exportWarc, readWarc } from '../lib/warc.mjs';
@@ -217,12 +217,15 @@ test('the default export is ignored by git, in a scaffolded project and in this 
 // Found 2026-09-30 (outside break-test): exportWarc read every ledger-named capture with
 // readFileSync, so an entry naming a file outside the project - by ../ or by a link under
 // research/raw - packed that file into the archive, and a FIFO there would hang the export.
-test('an export never reads a capture outside the project or one that is not a regular file', () => {
+function exportsNothingOutside({ link }) {
   const dir = makePassingProject();
   const outside = path.join(tempDir('fp-outside-'), 'secret.md');
   fs.writeFileSync(outside, '---\ntitle: s\n---\nTOP_SECRET_OUTSIDE\n');
   const raws = [path.relative(dir, outside).split(path.sep).join('/')];
-  try { fs.symlinkSync(outside, path.join(dir, 'research', 'raw', 'link.md')); raws.push('research/raw/link.md'); } catch { /* no symlink rights */ }
+  if (link) {
+    requireSymlink(outside, path.join(dir, 'research', 'raw', 'link.md'), 'an export naming a link that leads out of the project');
+    raws.push('research/raw/link.md');
+  }
   fs.mkdirSync(path.join(dir, 'research', 'raw', 'dir-as-capture'));
   const lines = [...raws, 'research/raw/dir-as-capture'].map((raw, i) => JSON.stringify({ seq: 90 + i, op: 'scrape', url: `https://x.invalid/${i}`, raw }));
   fs.appendFileSync(path.join(dir, PATHS.ledger), `${lines.join('\n')}\n`);
@@ -230,7 +233,14 @@ test('an export never reads a capture outside the project or one that is not a r
   assert.ok(!zlib.gunzipSync(out.bytes).toString('latin1').includes('TOP_SECRET_OUTSIDE'), 'a file outside the project was exported');
   for (const raw of raws) assert.ok(out.skipped.some((s) => s.file === raw && /outside the project/.test(s.reason)), `${raw} was not named as outside`);
   assert.ok(out.skipped.some((s) => s.file === 'research/raw/dir-as-capture' && /not a regular file/.test(s.reason)));
-});
+}
+
+test('an export never reads a capture outside the project or one that is not a regular file', () => exportsNothingOutside({ link: false }));
+
+// The link was made in a try whose catch took a refusal in silence, so a host without symlink rights
+// printed ok for the link case without asking it: the class of independent audit 2026-11-04, FP-040
+// (C-3), found fixing it. It is a test of its own, which requireSymlink reports as UNSUP on such a host.
+test('an export never reads a capture through a link under research/raw that leads out', () => exportsNothingOutside({ link: true }));
 
 // Found 2026-09-30 (break-test, PR #174): the export hashed the capture's bytes, then READ
 // THE FILE AGAIN to parse it - so a capture replaced between the two reads (a refresh, a

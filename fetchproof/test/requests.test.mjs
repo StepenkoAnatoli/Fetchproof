@@ -1270,6 +1270,9 @@ test('a pending delivery stages only what it names and waits rather than sweep u
   assert(!/operator mid-edit/.test(git(w.collector, w.m.env, 'show', 'origin/main:research/EVIDENCE.md')), 'the operator\'s edit was pushed');
 });
 
+// Three collection cycles, each about as long as a test of its own: it took 29-38 s alone against
+// the one 60 s watchdog every test shared, and timed out at 60 s under load, the one red of the
+// independent audit's baseline run (2026-11-04, FP-042 (C-6)). It is given one period per cycle.
 test('a delivery held back by an earlier request\'s failed push reaches the remote on the next cycle (#325)', async () => {
   const w = world();
   saveAutoCollect({ mode: 'auto' }, w.m.env);
@@ -1302,7 +1305,7 @@ test('a delivery held back by an earlier request\'s failed push reaches the remo
   status = await auto.cycle();
   assertEqual(calls(w).length, 3, 'the next request was held back');
   assertEqual(status.requests.find((r) => r.id === 'c-third').status, 'collected');
-});
+}, { periods: 3 });
 
 test('a delivery retry neither pushes nor stages when the upstream moved past HEAD (#325)', async () => {
   const w = world();

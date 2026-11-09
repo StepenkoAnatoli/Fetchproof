@@ -1257,7 +1257,18 @@ test('projectFile answers every step of the read rule, and names the one that fa
   assert.equal(projectFile(root, 'research/raw/none.md').problem, 'missing');
   assert.equal(projectFile(root, 'research/raw/dir.md').problem, 'not-file');
   assert.equal(projectFile(root, '').problem, 'outside', 'the root itself is not a file inside it');
-  try { fs.symlinkSync(outside, resolve(root, 'research/raw/link.md')); } catch { return; }   // the link case needs symlink rights
+});
+
+// The link case returned where the host refused the link, and the test printed ok without asking it:
+// the class of independent audit 2026-11-04, FP-040 (C-3), found fixing it. A test of its own now, which
+// requireSymlink reports as UNSUP on such a host.
+test('projectFile answers outside for a link under the project that leads out', async () => {
+  const { projectFile } = await import('../lib/core.mjs');
+  const root = makeProject();
+  const outside = path.join(tempDir('fp-pf-outside-'), 'o.md');
+  writeText(outside, 'o\n');
+  fs.mkdirSync(resolve(root, 'research/raw'), { recursive: true });
+  requireSymlink(outside, resolve(root, 'research/raw/link.md'), 'a recorded path that is a link out of the project');
   assert.equal(projectFile(root, 'research/raw/link.md').problem, 'outside', 'a link that leads out');
 });
 

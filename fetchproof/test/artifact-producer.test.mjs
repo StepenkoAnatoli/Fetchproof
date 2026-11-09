@@ -6,7 +6,7 @@
 // because the way this gets lost is somebody adding a convenient option later.
 
 import { execFileSync } from 'node:child_process';
-import { test, describe, assert, fs, path, os, cleanup, tempDir, requireSymlink, requirePython, makeProject } from './harness.mjs';
+import { test, describe, assert, fs, path, os, cleanup, tempDir, requireSymlink, requirePython, makeProject, Unsupported } from './harness.mjs';
 import { sha256, canonicalJson, resolve, readText, writeText, today, PATHS, HEADERS } from '../lib/core.mjs';
 import {
   createArtifact, deriveState, collectProjectFiles, packageName, checkClientRef,
@@ -22,6 +22,39 @@ import { reviewedBy, renderBrief, TODO_MARK } from '../lib/brief.mjs';
 import { runPreflight } from '../lib/preflight.mjs';
 
 describe('artifact-producer');
+
+/**
+ * Runs `fn` with `dir` listing `names` too, as a filesystem that holds them would list them.
+ *
+ * Three cases below need a name this host's filesystem may not hold beside another: a backslash on
+ * Windows, two names differing only in case where case folds (Windows, macOS), two Unicode forms
+ * where forms fold (macOS). Each test returned early there and printed ok, having asked the producer
+ * nothing (independent audit 2026-11-04, FP-040 (C-3)). The producer takes its names from the
+ * listing, so there the listing answers as the other filesystem's does and the producer is asked the
+ * same question on every host; where the filesystem holds the names the files are real, and the
+ * listing adds nothing.
+ */
+function listedAlso(dir, names, fn) {
+  const real = fs.readdirSync;
+  const at = path.resolve(dir);
+  fs.readdirSync = function listing(p, ...rest) {
+    const entries = real.call(this, p, ...rest);
+    if (rest[0]?.withFileTypes || path.resolve(String(p)) !== at) return entries;
+    return [...entries, ...names.filter((name) => !entries.includes(name))];
+  };
+  try { return fn(); } finally { fs.readdirSync = real; }
+}
+
+/** Runs `fn` with `fs.statSync(file)` answering `overrides` over the real stat's own answers. */
+function statReads(file, overrides, fn) {
+  const real = fs.statSync;
+  const at = path.resolve(file);
+  fs.statSync = function stat(p, ...rest) {
+    const answer = real.call(this, p, ...rest);
+    return answer && path.resolve(String(p)) === at ? Object.assign(Object.create(Object.getPrototypeOf(answer)), answer, overrides) : answer;
+  };
+  try { return fn(); } finally { fs.statSync = real; }
+}
 
 const scratch = tempDir('fp-producer-');
 
@@ -121,17 +154,23 @@ test('the package prints a gate warning carrying raw HTML from outside with noth
 // refused by its own read-back: in CI's collect job that is the run failing at the last
 // step, after the credits are spent. The producer refuses now, before the write, and names
 // the file.
+// It returned on Windows, having asked the producer nothing (independent audit 2026-11-04, FP-040
+// (C-3)); the name is shown there as a filesystem that holds it would list it (listedAlso).
 test('a name the archive cannot carry faithfully is refused, not quietly rewritten', () => {
-  if (process.platform === 'win32') return;   // a backslash is not a legal filename there
   const root = collectedProject();
-  fs.writeFileSync(path.join(root, 'research', 'raw', 'a\\b.md'), 'a capture\n', 'utf8');
-  assert.throws(
-    () => build(root),
-    (err) => err.code === 'UNPACKAGEABLE_NAME'
-      && /backslash/.test(err.message)
-      && /a\\b\.md/.test(err.message),
-    'the producer must refuse a name the archiver would rewrite',
-  );
+  const raw = path.join(root, 'research', 'raw');
+  const name = `a${String.fromCharCode(92)}b.md`;
+  // Windows reads the backslash as a separator, so there the name is the listing's alone.
+  if (process.platform !== 'win32') fs.writeFileSync(path.join(raw, name), 'a capture\n', 'utf8');
+  listedAlso(raw, [name], () => {
+    assert.throws(
+      () => build(root),
+      (err) => err.code === 'UNPACKAGEABLE_NAME'
+        && /backslash/.test(err.message)
+        && /a\\b\.md/.test(err.message),
+      'the producer must refuse a name the archiver would rewrite',
+    );
+  });
 });
 
 // Found 2026-09-28 (Arena break test 10, R-1; done at the user's request): two files that
@@ -143,14 +182,16 @@ test('two files differing only in case are refused before anything is written', 
   const raw = path.join(root, 'research', 'raw');
   fs.writeFileSync(path.join(raw, 'Capture.md'), 'one\n', 'utf8');
   fs.writeFileSync(path.join(raw, 'capture.md'), 'two\n', 'utf8');
-  if (fs.readdirSync(raw).filter((n) => n.toLowerCase() === 'capture.md').length < 2) return;   // a case-insensitive filesystem holds one file
-  assert.throws(
-    () => build(root),
-    (err) => err.code === 'UNPACKAGEABLE_NAME'
-      && /differ only in case/.test(err.message)
-      && /Capture\.md/.test(err.message) && /capture\.md/.test(err.message),
-    'the producer must refuse a case collision the reader would refuse',
-  );
+  // Where case folds (Windows, macOS) the second write replaced the first; the listing shows both.
+  listedAlso(raw, ['Capture.md', 'capture.md'], () => {
+    assert.throws(
+      () => build(root),
+      (err) => err.code === 'UNPACKAGEABLE_NAME'
+        && /differ only in case/.test(err.message)
+        && /Capture\.md/.test(err.message) && /capture\.md/.test(err.message),
+      'the producer must refuse a case collision the reader would refuse',
+    );
+  });
 });
 
 // The reader folds Unicode form as well as case, and a file in another case's folder, since
@@ -161,12 +202,14 @@ test('two files differing only in Unicode form are refused before anything is wr
   const raw = path.join(root, 'research', 'raw');
   fs.writeFileSync(path.join(raw, 'caf\u00e9.md'), 'one\n', 'utf8');
   fs.writeFileSync(path.join(raw, 'cafe\u0301.md'), 'two\n', 'utf8');
-  if (fs.readdirSync(raw).filter((n) => n.normalize('NFC') === 'caf\u00e9.md').length < 2) return;   // a normalizing filesystem holds one file
-  assert.throws(
-    () => build(root),
-    (err) => err.code === 'UNPACKAGEABLE_NAME' && /differ only in case or Unicode form/.test(err.message),
-    'the producer must refuse a Unicode-form collision the reader would refuse',
-  );
+  // Where Unicode forms fold (macOS) the second write replaced the first; the listing shows both.
+  listedAlso(raw, ['caf\u00e9.md', 'cafe\u0301.md'], () => {
+    assert.throws(
+      () => build(root),
+      (err) => err.code === 'UNPACKAGEABLE_NAME' && /differ only in case or Unicode form/.test(err.message),
+      'the producer must refuse a Unicode-form collision the reader would refuse',
+    );
+  });
 });
 
 test('a file and a folder whose names differ only in Unicode form are refused before anything is written', () => {
@@ -174,7 +217,12 @@ test('a file and a folder whose names differ only in Unicode form are refused be
   const docs = path.join(root, 'docs');
   fs.mkdirSync(docs, { recursive: true });
   fs.writeFileSync(path.join(docs, 'caf\u00e9'), 'a file\n', 'utf8');
-  try { fs.mkdirSync(path.join(docs, 'cafe\u0301')); } catch { return; }   // a normalizing filesystem cannot hold both
+  try { fs.mkdirSync(path.join(docs, 'cafe\u0301')); } catch (err) {
+    // It returned here and printed ok, having asked nothing: the class of independent audit 2026-11-04,
+    // FP-040 (C-3), found fixing it.
+    if (err?.code !== 'EEXIST') throw err;
+    throw new Unsupported('UNICODE-FORMS-FOLDED', 'this filesystem folds Unicode forms (macOS), so a file and a folder whose names differ only in form cannot both exist here');
+  }
   fs.writeFileSync(path.join(docs, 'cafe\u0301', 'a.md'), 'in the folder\n', 'utf8');
   assert.throws(
     () => build(root),
@@ -869,11 +917,17 @@ test('a FIFO or a directory link back into its own ancestry is refused by the in
   fs.symlinkSync(path.join(alias, 'research', 'raw'), path.join(alias, 'docs', 'raw-alias'), 'junction');
   assert.ok(collectProjectFiles(alias).some((rel) => rel.startsWith('docs/raw-alias/')), 'a non-cyclic link inside the project was refused');
 
-  if (process.platform === 'win32') return;   // the cycle above is the Windows half; FIFOs are POSIX
+  // POSIX makes a FIFO; Windows has none in its filesystem, and the test returned there (independent
+  // audit 2026-11-04, FP-040 (C-3)). There the inventory is shown a file whose stat reads as a FIFO's:
+  // the branch under test is the one that refuses whatever is not a regular file.
   const fifo = approvedProject();
-  execFileSync('mkfifo', [path.join(fifo, 'research', 'raw', 'pipe.md')]);
-  assert.throws(() => collectProjectFiles(fifo), (e) => e.code === 'UNPACKAGEABLE_FILE' && e.message.includes('research/raw/pipe.md'),
-    'a FIFO was listed for packaging');
+  const pipe = path.join(fifo, 'research', 'raw', 'pipe.md');
+  if (process.platform === 'win32') fs.writeFileSync(pipe, 'not a pipe\n');
+  else execFileSync('mkfifo', [pipe]);
+  statReads(pipe, process.platform === 'win32' ? { isFile: () => false, isFIFO: () => true } : {}, () => {
+    assert.throws(() => collectProjectFiles(fifo), (e) => e.code === 'UNPACKAGEABLE_FILE' && e.message.includes('research/raw/pipe.md'),
+      'a FIFO was listed for packaging');
+  });
 });
 
 test('readCaptures does not read a capture that links outside the project, and the gate blocks on it', () => {

@@ -1,7 +1,7 @@
 // The extractor is the one module a caller can exercise with a string (ADR-0016).
 // Page markdown in, one line of prose out.
 
-import { test, describe, assert , fs, path, KIT_ROOT } from './harness.mjs';
+import { test, describe, assert , fs, path, KIT_ROOT, equalWork } from './harness.mjs';
 import { firstFinding, findingWithContext, sentences, score, explainScore, RULES, MAX_CHARS, EXCERPT_CHARS } from '../lib/finding.mjs';
 
 describe('finding');
@@ -187,16 +187,19 @@ test('long unbroken paragraphs retain the same bounded excerpt without quadratic
   const claim = 'The free plan allows 1,000 requests per minute and retains logs for 30 days.';
   const line = '- item is listed here\n';
   const count = Math.ceil(8 * 1024 * 1024 / line.length);
-  const page = line.repeat(count) + claim;
-  const started = Date.now();
-  const result = findingWithContext(page, 'fallback');
-  const elapsed = Date.now() - started;
+  const page = (lines) => line.repeat(lines) + claim;
+  // The recovery this pins took over 300 s at the accepted capture size, 8 MB (#334), where an 8 s
+  // bound stood: a bound a loaded host can cross, the flake class of independent audit 2026-11-04,
+  // FP-042 (C-6). It is timed against itself (equalWork) instead, 4 MB against sixteen pages of
+  // 256 KB. Not smaller: the scan around the recovery is linear and costs about 0.3 s a megabyte,
+  // and #334's recovery put back read 1 MB against eight of 128 KB at under 4x and passed; at 4 MB
+  // it took 32 to 39 s a run and read 15x and 19x. The 8 MB page is then read once, for the excerpt.
+  const { superlinear } = equalWork(page, (text) => findingWithContext(text, 'fallback'), { size: Math.ceil(count / 2), parts: 16 });
+  assert.equal(superlinear, null, `an unbroken paragraph: ${superlinear}`);
+  const result = findingWithContext(page(count), 'fallback');
   assert.equal(result.finding, claim);
   const prefix = 'item is listed here '.repeat(count).trim();
   assert.equal(result.excerpt, `${prefix.slice(0, EXCERPT_CHARS).trimEnd()}…`);
-  // The reported recovery takes tens of seconds at the accepted capture size. Leave a
-  // generous bound for loaded machines while keeping that failure clearly outside it.
-  assert.ok(elapsed < 8000, `an 8 MB unbroken paragraph took ${elapsed}ms`);
 });
 
 test('paragraph recovery preserves empty Markdown lines, heading boundaries and the exact cap', () => {
@@ -448,14 +451,12 @@ test('the comparison-row rule is linear in the row, and answers what the regex a
   }
   assert.ok(positives > 20, `only ${positives} of 4,000 rows were comparison rows - the oracle is not being exercised both ways`);
 
-  // And the cost. A row the size this repository's own corpus already holds, through the
-  // extractor the collector runs on every page: 24.1 s before this fix, tens of
-  // milliseconds after. The bound is loose enough for a loaded CI runner and far below the
-  // cost that made the gate's watchdog a real risk.
-  const cell = 'a storage tier or a plan for the tier '.repeat(12000).slice(0, 400_000);
-  const page = `# Pricing\n\n| Term | Value |\n|---|---|\n| ${cell} | none |\n`;
-  const started = Date.now();
-  firstFinding(page, 'fallback');
-  const ms = Date.now() - started;
-  assert.ok(ms < 4000, `a 400 KB table row took ${ms}ms in the extractor - the rule is not linear`);
+  // And the cost. A row the size this repository's own corpus already holds, 400 KB, through the
+  // extractor the collector runs on every page: 24.1 s for each test of the rule before this fix,
+  // tens of milliseconds after, where a 4 s bound stood - the flake class of independent audit
+  // 2026-11-04, FP-042 (C-6). Timed against itself (equalWork) instead, a 100 KB row against eight
+  // of 12.5 KB: the rule made quadratic again reads about 8x there within seconds.
+  const page = (chars) => `# Pricing\n\n| Term | Value |\n|---|---|\n| ${'a storage tier or a plan for the tier '.repeat(Math.ceil(chars / 38)).slice(0, chars)} | none |\n`;
+  const { superlinear } = equalWork(page, (text) => firstFinding(text, 'fallback'), { size: 100_000 });
+  assert.equal(superlinear, null, `a 100 KB table row in the extractor: ${superlinear} - the rule is not linear`);
 });

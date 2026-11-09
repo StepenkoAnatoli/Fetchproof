@@ -2,7 +2,7 @@
 // row's capture. Research: docs/decisions/2026-09-28-quote-anchors.
 
 import { spawnSync } from 'node:child_process';
-import { test, describe, assert, makePassingProject, corrupt } from './harness.mjs';
+import { test, describe, assert, makePassingProject, corrupt, TEST_TIMEOUT } from './harness.mjs';
 import { PATHS, readText, resolve } from '../lib/core.mjs';
 import { readCorpus, parseCapture } from '../lib/corpus.mjs';
 import { runCheck } from '../lib/checks.mjs';
@@ -281,7 +281,9 @@ test('an ellipsis does not bridge a page: the fragments must lie in one passage'
 // occurrences, so a quote repeating one phrase over a page that repeats it, ending in a fragment
 // the page lacks, tried every chain before failing - time exponential in the fragment count:
 // twenty copies of `alpha beta gamma` over 680 characters did not finish in 3 s. Run in a child
-// process with a timeout, so a regression fails here instead of holding the suite. The search is
+// process with a timeout, so a regression fails here instead of holding the suite: half the test's
+// own watchdog, so the one setting that bounds a hang (FETCHPROOF_TEST_TIMEOUT) bounds this one, where
+// a fixed 10 s was an absolute bound of its own (independent audit 2026-11-04, FP-042 (C-6)). The search is
 // driven past the fragment cap on purpose (`maxFragments: Infinity`, ADR-0217): this pins the
 // search itself, which the cap bounds but does not replace.
 test('a quote of repeated fragments is judged in bounded time, whether it is found or not', () => {
@@ -290,8 +292,8 @@ test('a quote of repeated fragments is judged in bounded time, whether it is fou
     "const verdict = (n, tail) => anchorFound(quoteAnchors('[quote: ' + Array(n).fill('alpha beta gamma').concat(tail).join(' ... ') + ']')[0].fragments, 'alpha beta gamma '.repeat(2 * n), { maxFragments: Infinity });",
     "console.log(JSON.stringify([verdict(20, ['absent final fragment']), verdict(20, []), verdict(400, ['absent final fragment']), verdict(400, [])]));",
   ].join(' ');
-  const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: 10_000, windowsHide: true });
-  assert.equal(run.error?.code, undefined, 'the search did not finish within 10 s');
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: TEST_TIMEOUT / 2, windowsHide: true });
+  assert.equal(run.error?.code, undefined, `the search did not finish within ${TEST_TIMEOUT / 2000} s`);
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual(JSON.parse(run.stdout), [false, true, false, true], 'twenty and four hundred fragments, without and with the page holding them all');
 });
@@ -301,23 +303,32 @@ test('a quote of repeated fragments is judged in bounded time, whether it is fou
 // 40 ms, and with a final fragment the page lacks, 3.1 s. The leftmost chain decides both; the
 // set pass still decides a chain that goes past the bound, reached or not. Past the fragment cap
 // on purpose, as above (ADR-0217).
-test('a quote of a thousand fragments over a 200 KB page is judged in well under two seconds, found or not', () => {
+//
+// Its bounds were absolute - each search under 2 s, the child killed at 10 s - the flake class of
+// independent audit 2026-11-04, FP-042 (C-6), found while fixing the review's finding 2. The search
+// is timed against itself now (equalWork): a thousand fragments over 200 KB against eight searches
+// of 125 over 25 KB, which take about as long when the search is linear in the page and an eighth
+// as long when it reads every occurrence of every fragment. In a child still, given half the test's
+// watchdog, because a search gone superlinear is synchronous and no watchdog reaches it.
+test('a quote of a thousand fragments over a 200 KB page is judged in time in proportion to the page, found or not', () => {
   const script = [
     `const { anchorFound } = await import(${JSON.stringify(new URL('../lib/quotes.mjs', import.meta.url).href)});`,
-    "const timed = (fragments, body) => { const t = performance.now(); const found = anchorFound(fragments, body, { maxFragments: Infinity }); return [found, Math.round(performance.now() - t)]; };",
-    "const head = ['alpha beta gamma delta', ...Array(1000).fill('a')];",
-    "const page = 'alpha beta gamma delta ' + 'a '.repeat(100000);",
+    `const { equalWork } = await import(${JSON.stringify(new URL('./harness.mjs', import.meta.url).href)});`,
+    "const head = (k) => ['alpha beta gamma delta', ...Array(k).fill('a')];",
+    "const page = (k) => 'alpha beta gamma delta ' + 'a '.repeat(100 * k);",
+    "const timed = (tail) => equalWork((k) => [[...head(k), ...tail], page(k)], ([fragments, body]) => anchorFound(fragments, body, { maxFragments: Infinity }), { size: 1000 });",
     "const far = (z) => 'alpha beta gamma delta ' + 'a '.repeat(2000) + 'z'.repeat(z) + ' omega';",
-    "console.log(JSON.stringify([timed(head, page), timed([...head, 'zzz'], page), timed([...head.slice(0, 401), 'omega'], far(250)), timed([...head.slice(0, 401), 'omega'], far(400))]));",
+    "const slid = (z) => anchorFound([...head(400), 'omega'], far(z), { maxFragments: Infinity });",
+    "console.log(JSON.stringify([timed([]), timed(['zzz']), slid(250), slid(400)]));",
   ].join(' ');
-  const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: 10_000, windowsHide: true });
-  assert.equal(run.error?.code, undefined, 'the search did not finish within 10 s');
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: TEST_TIMEOUT / 2, windowsHide: true });
+  assert.equal(run.error?.code, undefined, `the search did not finish within ${TEST_TIMEOUT / 2000} s`);
   assert.equal(run.status, 0, run.stderr);
-  const [found, missing, reached, unreached] = JSON.parse(run.stdout);
-  assert.deepEqual([found[0], missing[0]], [true, false], 'the page holds the quote; then it lacks the final fragment');
-  assert.deepEqual([reached[0], unreached[0]], [true, false], 'the last fragment 252 compared characters on, then 402: the chain must slide');
-  assert.ok(found[1] < 2000, `found in ${found[1]} ms`);
-  assert.ok(missing[1] < 2000, `not found in ${missing[1]} ms`);
+  const [found, missing, reached, unreached] = JSON.parse(run.stdout.trim().split(/\r?\n/).pop());
+  assert.deepEqual([found.result, missing.result], [true, false], 'the page holds the quote; then it lacks the final fragment');
+  assert.deepEqual([reached, unreached], [true, false], 'the last fragment 252 compared characters on, then 402: the chain must slide');
+  assert.equal(found.superlinear, null, `found: ${found.superlinear}`);
+  assert.equal(missing.superlinear, null, `not found: ${missing.superlinear}`);
 });
 
 // Review of #442, finding 2 - ADR-0202's trigger, taken by ADR-0217: the search can cost one read of
