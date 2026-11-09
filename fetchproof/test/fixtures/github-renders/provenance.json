@@ -1,0 +1,43 @@
+{
+  "about": "pages.jsonl holds every page the kit's writers and reviewers rendered on GitHub while the reader's rounds ran (2026-11-07 to 2026-11-09), once each by the SHA-256 of its Markdown, with what each of the two modes of GitHub's Markdown API showed of it. Read by fetchproof/test/github-renders.test.mjs (ADR-0239). The HTML is not kept: each verdict is what the test needs of it.",
+  "call": "gh api markdown -f mode=<mode> -F text=@<file holding the page's Markdown, its exact bytes>",
+  "modes": {
+    "gfm": "mode=gfm: GitHub Flavored Markdown, as comments render (a line end in a paragraph is a <br>)",
+    "markdown": "mode=markdown: the API's default, as a repository's README renders"
+  },
+  "headsNote": "A table whose header is one of these, cell for cell, is stored with its name as `head`.",
+  "verdict": "Read from GitHub's HTML as a browser reads it (parse5). `tables`: every <table> whose header row holds a cell `ID`, in the order of the HTML: `head` its header cells (or the name of one of `heads`), `rows` per row its first, second and fourth cells, with the ID cell added where the ID column is none of those, and `short` the rows with fewer cells than the header (GitHub writes every row whole, so the browser cut it short: raw text or a comment took the rest in). `sentinel`: whether a <p> holds exactly \"Sentinel zq7 after the table.\", given only for a page with that line. `hidden`: the page's markers (each SENTINEL-<word>, and \"If this sentence is shown\") that the mode does not show as text outside a comment or a raw-text element, given only where it hides one. \"=gfm\": the markdown mode's verdict is the gfm one.",
+  "rendered": "pages.jsonl's \"rendered\" is [gfm, markdown]: when the render each verdict was read from was made (UTC, to the minute), from 2026-11-07T07:00Z to 2026-11-09T14:23Z. Where a page was rendered more than once in a mode (copies in several probe folders, or rendered again), every render gave the same verdict.",
+  "sources": "Swept from the probe folders of the reader's review rounds - the re-reviews of ab08129, c0bdbbf, e5d445e, 86ffe70, a638fba, 934a194, 09fba94, 04f91ef and 4de067e, the fresh-eyes reviews of #441 and #442, and the writers' own probes - each folder's mode taken from the gh api markdown call of the script that wrote it. 1756 pages had a mode no probe rendered, or renders that could not be paired with their Markdown; that mode, or both, was rendered on 2026-11-09, one call at a time.",
+  "renderAgain": "Write the page's \"md\" string to a file as UTF-8, with nothing added; run the call once per mode; read the HTML as the verdict says. A verdict that differs from the one here means GitHub's renderer changed (ADR-0239's trigger): render every page again and review each change before the verdicts are replaced.",
+  "heads": {
+    "unknowns": [
+      "ID",
+      "Unknown",
+      "Why it blocks the build",
+      "Status",
+      "Evidence"
+    ],
+    "evidence": [
+      "ID",
+      "Retrieved",
+      "Type",
+      "URL",
+      "Finding",
+      "Raw"
+    ],
+    "subtopics": [
+      "ID",
+      "Subtopic",
+      "Why it matters",
+      "Status",
+      "Covered by"
+    ]
+  },
+  "redacted": "51 pages held a path of the machine the probes ran on, copied from a command's output (57 pages before those that then read alike were kept once). In each such path the machine-specific prefix - from the drive letter to the folder that held the kit, or for one page Git for Windows' own folder - is written C:\\work\\, or C:/work/ where the path is written with slashes; the rest of the page is as it was. Those pages were rendered again in both modes on 2026-11-09, and each verdict was the one the page had before.",
+  "counts": {
+    "pages": 2495,
+    "sameInBothModes": 2348,
+    "redacted": 51
+  }
+}

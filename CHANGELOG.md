@@ -5,6 +5,25 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Tests: the reader is judged against GitHub's own rendering of 2,495 pages, frozen in the suite** (ADR-0239;
+  the owner's "Yes" of 2026-11-09 to replacing the reader's shape-by-shape review rounds with a comparison
+  against GitHub's rendering). Since 2026-11-08 each re-review of the reader's fixes - of c0bdbbf, e5d445e,
+  86ffe70 and a638fba, and of 934a194, 09fba94, 04f91ef and 4de067e - found tables GitHub hides that the reader
+  judged, in shapes no round before had named. Every page those rounds and the writers rendered with
+  `gh api markdown` is now a fixture, once each by the SHA-256 of its Markdown, with what each of GitHub's two
+  modes (`gfm`, `markdown`) showed of it: 2,495 pages swept from 65 probe folders, the missing mode rendered
+  once (1,826 calls), kept as the Markdown and each mode's verdict rather than the HTML (1.37 MB, where the HTML
+  is 4.0 MB), in `fetchproof/test/fixtures/github-renders/` with a provenance file. A path of the machine a probe
+  ran on, copied into 57 pages from a command's output, is frozen with a neutral prefix, and those pages were
+  rendered again: no verdict changed. `github-renders.test.mjs` reads each page as `appendRow` reads it and fails
+  on a table the reader judges that a mode does not show with those rows, beyond today's known false passes -
+  14 pages, all from the re-review of 4de067e (C37d-F1 and C37d-F2), on a list that only shrinks - and on a
+  table the reader refuses that both modes show, unless an ADR, a review or the sweep names it (43; three by no
+  ADR on the reader yet). On the reader at 4de067e it fails on 29 more false passes, C36e-F1's fpA, fpP and fpQ
+  among them, and 10 more over-refusals. The class closes for a branch when the list is empty and 2,000 new
+  random pages show no false pass either (N is the owner's to confirm). No artifact package holds the fixtures;
+  the installer deploys them with the rest of `fetchproof/test/`.
+
 - **Fixed: an inline comment, a processing instruction and CDATA end where GitHub's renderer ends them, so the
   code spans after one pair as GitHub pairs them; and a code span after a bare link holding a backtick is kept
   as it stands** (the re-review of a638fba, C36e-F1 to C36e-F3; ADR-0203 and ADR-0207, amended). cmark-gfm ends
