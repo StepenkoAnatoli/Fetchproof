@@ -373,6 +373,9 @@ async function callTool(message, deps) {
     // created: a run that cannot be read, has nothing to fetch yet or whose artifact expired
     // leaves no folder (#295); fetchCorpus creates it once there is a package to write.
     // Resolved first, so a refusal quotes the absolute folder, which the catch prints as given.
+    // Each request below - the run, its artifacts, the download - ends within its own deadline, as
+    // `collect`'s dispatch does, in a TIMEOUT the catch reports: one that hung held the call, and every
+    // call queued behind it, for as long as it hung (independent audit 2026-11-04, F06; ADR-0223).
     const outDir = args.out_dir === undefined ? undefined : usableOutDir(path.resolve(args.out_dir), { create: false });
     const state = await deps.summary({ repository: args.repository, runId: args.workflow_run_id, token });
     if (state.status !== 'completed') {
@@ -627,9 +630,10 @@ export function createStdioLoop({ input, output, onMessage, onError = () => {}, 
  * How long a closed stdin waits for answers that are still in flight before the server
  * goes anyway.
  *
- * The wait has to be bounded, because the client is GONE by then. `fetch_corpus` waits on
- * a workflow run for up to half an hour, and an answer with nowhere to land must not keep
- * this process alive for it.
+ * The wait has to be bounded, because the client is GONE by then. A call can be in flight
+ * for minutes - `fetch_corpus` reads the run, lists its artifacts and downloads the package,
+ * each within its own deadline (a minute, a minute and ten; ADR-0223) - and an answer with
+ * nowhere to land must not keep this process alive for it.
  */
 export const END_GRACE_MS = 10 * 1000;
 

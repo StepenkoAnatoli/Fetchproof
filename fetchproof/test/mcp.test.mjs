@@ -16,7 +16,7 @@ import {
   END_GRACE_MS, MAX_LINE,
   TOOLS, ERRORS, SUPPORTED_VERSIONS, SERVER_INFO, MODERN_VERSION, LEGACY_VERSION,
 } from '../lib/mcp.mjs';
-import { DispatchError, fetchCorpus } from '../lib/dispatch.mjs';
+import { DispatchError, fetchCorpus, getRunSummary, dispatchCollection } from '../lib/dispatch.mjs';
 
 describe('mcp');
 
@@ -661,6 +661,30 @@ test('a thrown transport failure never leaks the token', async () => {
   assert.equal(r.result.isError, true);
   assert.ok(!JSON.stringify(r).includes(leaked), 'the token reached a tool result');
   assert.match(r.result.content[0].text, /redacted/);
+});
+
+// Independent audit 2026-11-04, F06, the residual ADR-0201 named: the server's read of a run, and the
+// dispatch behind collect, had no deadline, so a request that hung held the tool call - and every call
+// queued behind it - for as long as it hung. Each ends in TIMEOUT at its own now, its text naming no flag
+// of collect-remote's (ADR-0223). The deadline is 1 ms and no answer ever comes, so nothing is timed; a
+// request asked with no signal is refused at once, so the old code fails here rather than hangs.
+test('a run read or a dispatch that never answers ends its tool call in TIMEOUT, not a hang (audit F06)', async () => {
+  const never = (url, init = {}) => (init.signal ? new Promise(() => {}) : Promise.reject(new TypeError('no deadline reached this request')));
+  const d = deps({
+    summary: (a) => getRunSummary({ ...a, fetch: never, timeoutMs: 1 }),
+    dispatch: (a) => dispatchCollection({ ...a, fetch: never, timeoutMs: 1 }),
+  });
+  const read = await handle(call('fetch_corpus', { repository: 'o/r', workflow_run_id: 42 }), d);
+  const readText = read.result.content[0].text;
+  assert.equal(read.result.isError, true, readText);
+  assert.equal(read.result.structuredContent.code, 'TIMEOUT', readText);
+  assert.ok(readText.startsWith('TIMEOUT: the read of run 42 had no answer when its deadline of 1ms passed\n\nfix: the run is not affected'), readText);
+  const started = await handle(call('collect', { repository: 'o/r', topic: 'x' }), d);
+  const startedText = started.result.content[0].text;
+  assert.equal(started.result.isError, true, startedText);
+  assert.equal(started.result.structuredContent.code, 'TIMEOUT', startedText);
+  assert.ok(startedText.startsWith('TIMEOUT: the dispatch of collect.yml on o/r@main had no answer when its deadline of 1ms passed\n\nfix: the dispatch may have reached GitHub'), startedText);
+  for (const text of [readText, startedText]) assert.doesNotMatch(text, /--run-id|--timeout|safe to repeat/, text);
 });
 
 // ---------------------------------------------------------------- stdio framing

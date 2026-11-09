@@ -160,3 +160,18 @@ crosses the deadline is the last", as a test put it).
   give the last poll a floor rather than only the time left, with the timings in hand.
 - A request outside the watch is found to hang an operator's run: give it a budget of its own, through
   an ADR, since that is a new limit.
+
+## Amendment, 2026-11-09 - each request outside the watch has a deadline of its own (ADR-0223)
+
+Decision 6's "pass no signal and behave as before", the rejected alternative "a deadline for the
+other requests" and the consequences' "not covered" are superseded by ADR-0223, by the route this
+record's second trigger names, on the owner's instruction of 2026-11-06 rather than an operator's
+hang: the dispatch, `getRunSummary` and the artifact list end within a minute, the download within
+ten, each in TIMEOUT naming what had come, and a dispatch cut off is never called safe to repeat -
+with no answer it may have reached GitHub, and after a 200 its run has started. Decision 3's
+"`readJsonBody` rethrows an abort as it is" now holds for the fetch alone: a body cut off is TIMEOUT
+carrying its status, so the watch names a 200 cut off while its JSON was read as answered, as it
+named a 403's, where it said "had no answer" (re-review of #442, a note of it). A `timeoutMs` that is
+not a positive, finite number is refused before the first poll (`TIMEOUT_MS`; the review of #442, its
+check of F06's edge values), and a deadline under a second is named in milliseconds, not "after 0s"
+(its finding 5). The rest of this record stands.

@@ -10,8 +10,10 @@ import { tempBase } from '../lib/core.mjs';
 import {
   dispatchCollection, waitForRun, getRun, listArtifacts, downloadArtifact, unwrapArtifact, queriesInput,
   tokenFromEnv, redact, DispatchError, API_VERSION, TOKEN_VARS, fetchCorpus, usableOutDir, MAX_ARTIFACT_BYTES,
-  downloadRemedy,
+  downloadRemedy, getRunSummary,
 } from '../lib/dispatch.mjs';
+// The deadlines' defaults, read from the module itself so that a missing one fails its own test.
+import * as dispatchModule from '../lib/dispatch.mjs';
 import { rawZip } from './artifact-fixtures.mjs';
 import { openZip as importedOpenZip } from '../lib/artifact-zip.mjs';
 
@@ -546,11 +548,14 @@ test('a poll still unanswered at the deadline is cut off, and the watch ends in 
   // own remedy comes first (review of #442, 2026-11-06). With no rate-limit header, the body that
   // would name a secondary limit is the one cut off, so that remedy is the wait, then the token's
   // permission - not the permission alone, to a token that read the run the poll before (re-review).
+  // A 200 whose JSON is cut off answered too: it was said to have had no answer (re-review of #442, a
+  // note of it; ADR-0223).
   const noAnswer = { message: /had no answer/ };
   const refused = (remedy) => ({ message: /answered HTTP 403, but its body was still being read/, remedy });
   const variants = [
     ['no response headers', (released) => released.then(() => jsonResponse(200, completed)), noAnswer],
-    ['a body that never finishes', (released) => ({ ok: true, status: 200, json: () => released.then(() => completed) }), noAnswer],
+    ['a body that never finishes', (released) => ({ ok: true, status: 200, json: () => released.then(() => completed) }),
+      { message: /answered HTTP 200, but its body was still being read/ }],
     ['the body of a 403 that never finishes', (released) => ({ ok: false, status: 403, headers: new Headers(), text: () => released.then(() => '') }),
       refused(/^wait at least one minute before retrying; if it is refused again, the token may not read this repository's runs - it needs "Actions" set to read and write; the run is still going/)],
     ['the body of a rate-limited 403 that never finishes',
@@ -612,6 +617,155 @@ test('a watch longer than a timer can hold is not cut off at its start (audit F0
   release();
   assert.equal(early, 'still pending', `the watch ended at once, its deadline past what a timer holds: ${early.error?.message}`);
   assert.equal((await watching).conclusion, 'success');
+});
+
+// The tests below time nothing. A deadline is 1 ms and the answer under it never comes, so the
+// outcome is the same however loaded the machine is; or a fake clock ends the watch. A request asked
+// with no signal is refused by `never` at once, so the code before ADR-0223 fails here, not hangs.
+const never = (init) => (init?.signal ? new Promise(() => {}) : Promise.reject(new TypeError('no deadline reached this request')));
+const hung = {
+  answer: (url, init) => never(init),
+  json: (url, init) => ({ ok: true, status: 200, headers: new Headers(), json: () => never(init), text: () => never(init) }),
+  whole: (url, init) => ({ ok: true, status: 200, headers: new Headers(), arrayBuffer: () => never(init) }),
+  stream: (url, init) => ({ ok: true, status: 200, headers: new Headers(), body: { [Symbol.asyncIterator]: () => ({ next: () => never(init) }) } }),
+};
+
+// Re-review of #442, 2026-11-06, a note of it: a 200 whose JSON was cut off at the watch's deadline came
+// back from readJsonBody as the bare abort, with no status, and the watch said the poll "had no answer" -
+// though its status had come, as a 403's does in the same place (ADR-0223). The frozen clock leaves the
+// cut-off to the watch's 1 ms timer.
+test("a 200 whose body is cut off at the watch's deadline is named as answered, not as no answer (re-review of #442)", async () => {
+  const doFetch = stubFetch([jsonResponse(200, { status: 'queued' }), hung.json]);
+  const error = await waitForRun({
+    repository: REPO, runId: 7, token: TOKEN, fetch: doFetch, intervalMs: 0, sleep: async () => {}, timeoutMs: 1, now: () => 0,
+  }).then(() => null, (err) => err);
+  assert.equal(error?.code, 'TIMEOUT', error?.message);
+  assert.equal(error.message, 'the status poll for run 7 answered HTTP 200, but its body was still being read when the watch ended after 1ms; it was queued at the poll before');
+  assert.equal(error.remedy, 'the run is still going; check run 7, or pick it up again with --run-id 7 (and a longer --timeout)');
+  assert.equal(doFetch.calls.length, 2, 'one poll answered and one cut off');
+});
+
+// Review of #442, finding 5, the part it left: a deadline was named in whole seconds, rounded, so a
+// 250 ms watch ended "after 0s" and one of 1500 ms "after 2s" (ADR-0223). A fake clock ends each watch.
+test('a deadline under a second is named in milliseconds, and the part of a second is kept (review of #442, finding 5)', async () => {
+  for (const [timeoutMs, said] of [[250, '250ms'], [1500, '1.5s'], [1_800_000, '1800s']]) {
+    let clock = 0;
+    const still = await waitForRun({
+      repository: REPO, runId: 7, token: TOKEN, fetch: stubFetch([jsonResponse(200, { status: 'in_progress' })]),
+      intervalMs: 10_000, timeoutMs, sleep: async (ms) => { clock += ms; }, now: () => clock,
+    }).then(() => null, (err) => err);
+    assert.equal(still?.message, `run 7 was still in_progress after ${said}`);
+    // The clock passes the deadline before the first poll can start.
+    let readings = 0;
+    const unread = await waitForRun({
+      repository: REPO, runId: 7, token: TOKEN, fetch: stubFetch([jsonResponse(200, { status: 'in_progress' })]),
+      timeoutMs, now: () => (readings++ === 0 ? 0 : timeoutMs),
+    }).then(() => null, (err) => err);
+    assert.equal(unread?.message, `run 7 was not read within ${said}`);
+  }
+});
+
+// The review of #442, its check of F06's edge values: a timeoutMs of 0 or a negative number ended the
+// watch before its first poll, and NaN fired its timer after 1 ms with a warning, the watch then saying
+// "after NaNs". Only a library caller can pass one - collect-remote parses whole seconds, at least one -
+// and the requests outside the watch take one too now (ADR-0223). Every answer is a completed run, so
+// the old code returns, or times out, at once.
+test('a timeoutMs that is not a positive, finite number of milliseconds is refused before any request (review of #442)', async () => {
+  for (const [timeoutMs, got] of [[0, '0'], [-1, '-1'], [NaN, 'NaN'], [Infinity, 'Infinity'], [-Infinity, '-Infinity'],
+    [null, 'null'], ['1000', 'a value of type string']]) {
+    const doFetch = stubFetch([jsonResponse(200, { status: 'completed', conclusion: 'success', workflow_run_id: 7, artifacts: [] })]);
+    for (const [what, request] of [
+      ['waitForRun', () => waitForRun({ repository: REPO, runId: 7, token: TOKEN, fetch: doFetch, intervalMs: 0, sleep: async () => {}, timeoutMs })],
+      ['dispatchCollection', () => dispatchCollection({ repository: REPO, token: TOKEN, fetch: doFetch, timeoutMs })],
+      ['getRunSummary', () => getRunSummary({ repository: REPO, runId: 7, token: TOKEN, fetch: doFetch, timeoutMs })],
+      ['listArtifacts', () => listArtifacts({ repository: REPO, runId: 7, token: TOKEN, fetch: doFetch, timeoutMs })],
+      ['downloadArtifact', () => downloadArtifact({ repository: REPO, artifactId: 9, token: TOKEN, fetch: doFetch, timeoutMs })],
+    ]) {
+      const error = await request().then(() => null, (err) => err);
+      assert.equal(error?.code, 'TIMEOUT_MS', `${what}, timeoutMs ${got}: ${error ? `${error.code} ${error.message}` : 'it returned'}`);
+      assert.equal(error.message, `timeoutMs must be a positive, finite number of milliseconds, got ${got}`);
+      assert.match(error.remedy, /in milliseconds, more than 0/);
+    }
+    assert.equal(doFetch.calls.length, 0, `timeoutMs ${got}: a request was made`);
+  }
+});
+
+// Independent audit 2026-11-04, F06, the residual ADR-0201 named (the review of #442, its check of F06):
+// the dispatch, the MCP server's read of a run, the artifact list and the download passed no signal, so
+// nothing bounded them but undici's own timeouts - 300 s, and between two pieces of a body, so one that
+// trickled in held the command for as long as it trickled. Each has a deadline of its own (ADR-0223).
+test('each request outside the watch is cut off at its own deadline, in TIMEOUT that says whether its status came (audit F06)', async () => {
+  const requests = [
+    ['the dispatch', (fetch) => dispatchCollection({ repository: REPO, token: TOKEN, fetch, timeoutMs: 1 }),
+      'the dispatch of collect.yml on example-org/example-project@main', [['its JSON', hung.json]]],
+    ['the read of a run', (fetch) => getRunSummary({ repository: REPO, runId: 7, token: TOKEN, fetch, timeoutMs: 1 }),
+      'the read of run 7', [['its JSON', hung.json]]],
+    ['the artifact list', (fetch) => listArtifacts({ repository: REPO, runId: 7, token: TOKEN, fetch, timeoutMs: 1 }),
+      'the artifact list of run 7', [['its JSON', hung.json]]],
+    ['the download', (fetch) => downloadArtifact({ repository: REPO, artifactId: 9, token: TOKEN, fetch, timeoutMs: 1 }),
+      'the download of artifact 9', [['a body read whole', hung.whole], ['a streamed body', hung.stream]]],
+  ];
+  for (const [what, request, named, bodies] of requests) {
+    for (const [shape, answer, said] of [
+      ['no answer', hung.answer, `${named} had no answer when its deadline of 1ms passed`],
+      ...bodies.map(([body, answers]) => [`${body} that never finishes`, answers, `${named} answered HTTP 200, but its body was still being read when its deadline of 1ms passed`]),
+    ]) {
+      const doFetch = stubFetch([answer]);
+      const error = await request(doFetch).then(() => null, (err) => err);
+      assert.equal(error?.code, 'TIMEOUT', `${what}, ${shape}: ${error ? `${error.code} ${error.message}` : 'it returned'}`);
+      assert.equal(error.message, said, `${what}, ${shape}`);
+      assert.ok(error.remedy, `${what}, ${shape}: no remedy`);
+      assert.equal(doFetch.calls.length, 1, `${what}, ${shape}`);
+      assert.equal(doFetch.calls[0].init.signal?.aborted, true, `${what}, ${shape}: the request's signal was not aborted, so a real fetch would go on`);
+    }
+  }
+});
+
+// Independent audit 2026-11-04, F06, the residual ADR-0201 named. ADR-0201 left the dispatch without a
+// deadline because one cut off may have been accepted, and a second dispatch is a second paid run; so
+// a cut-off dispatch never says to repeat it (ADR-0223).
+test('a dispatch cut off at its deadline is never called safe to repeat: its run may have started, and after a 200 it has (audit F06)', async () => {
+  const cut = (answer) => dispatchCollection({ repository: REPO, token: TOKEN, fetch: stubFetch([answer]), timeoutMs: 1 }).then(() => null, (err) => err);
+  const unanswered = await cut(hung.answer);
+  assert.equal(unanswered?.code, 'TIMEOUT', unanswered?.message);
+  assert.match(unanswered.remedy, /^the dispatch may have reached GitHub before it was cut off: look for a new run on the workflow's page on GitHub /);
+  assert.match(unanswered.remedy, /; dispatch again only if none started, since a second dispatch starts, and pays for, a second run$/);
+  const accepted = await cut(hung.json);
+  assert.equal(accepted?.code, 'TIMEOUT', accepted?.message);
+  assert.match(accepted.remedy, /^GitHub answered HTTP 200: it accepted the dispatch, and the run has started, but the answer naming it was cut off/);
+  assert.match(accepted.remedy, /; dispatching again starts, and pays for, a second run$/);
+  for (const error of [unanswered, accepted]) assert.doesNotMatch(error.remedy, /safe to repeat|then retry/, error.remedy);
+  // A dispatch that never left is still safe to repeat, and says so.
+  const unsent = await dispatchCollection({ repository: REPO, token: TOKEN, fetch: dropped }).then(() => null, (err) => err);
+  assert.equal(unsent?.code, 'NETWORK', unsent?.message);
+  assert.match(unsent.remedy, /safe to repeat/);
+});
+
+// Independent audit 2026-11-04, F06, the residual ADR-0201 named. collect-remote and the MCP server
+// name no deadline, so each request's own default is the one they get (ADR-0223).
+test('a request outside the watch has a deadline when its caller names none: a minute, and ten for the download (audit F06)', async () => {
+  assert.equal(dispatchModule.REQUEST_TIMEOUT_MS, 60_000);
+  assert.equal(dispatchModule.DOWNLOAD_TIMEOUT_MS, 10 * 60_000);
+  const listed = jsonResponse(200, { artifacts: [{ id: 1, name: 'fetchproof-corpus-v1-default', expired: false }] });
+  const zip = { ok: true, status: 200, headers: new Headers(), arrayBuffer: async () => new TextEncoder().encode('not a zip').buffer };
+  const dir = tempDir('fp-deadline-default-');
+  try {
+    for (const [what, answers, request] of [
+      ['dispatchCollection', [jsonResponse(200, { workflow_run_id: 7 })], (fetch) => dispatchCollection({ repository: REPO, token: TOKEN, fetch })],
+      ['getRunSummary', [jsonResponse(200, { status: 'queued' })], (fetch) => getRunSummary({ repository: REPO, runId: 7, token: TOKEN, fetch })],
+      ['listArtifacts', [listed], (fetch) => listArtifacts({ repository: REPO, runId: 7, token: TOKEN, fetch })],
+      ['downloadArtifact', [zip], (fetch) => downloadArtifact({ repository: REPO, artifactId: 1, token: TOKEN, fetch })],
+      ['fetchCorpus', [listed, zip], (fetch) => fetchCorpus({ repository: REPO, runId: 7, token: TOKEN, fetch, outDir: dir })],
+    ]) {
+      const doFetch = stubFetch(answers);
+      await request(doFetch);
+      assert.equal(doFetch.calls.length, answers.length, what);
+      for (const { url, init } of doFetch.calls) {
+        assert.ok(init.signal instanceof AbortSignal, `${what}: ${url} was asked with no deadline`);
+        assert.equal(init.signal.aborted, false, `${what}: ${url}`);
+      }
+    }
+  } finally { cleanup(dir); }
 });
 
 // ---------------------------------------------------------------- the artifact

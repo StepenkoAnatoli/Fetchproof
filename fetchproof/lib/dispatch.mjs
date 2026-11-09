@@ -154,6 +154,97 @@ function unlessAborted(promise, signal) {
   });
 }
 
+// ---------------------------------------------------------------- deadlines
+
+// A setTimeout holds at most 2^31-1 ms, about 24.8 days: a longer delay fires after 1 ms, with
+// a warning (AbortSignal.timeout does the same). A longer deadline re-arms its timer instead.
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/**
+ * A signal that aborts `ms` from now, and `clear`, which stops its one timer - re-armed past what a
+ * timer holds rather than fired at once (ADR-0201). The watch's deadline, and each request's outside
+ * it (ADR-0223).
+ */
+function abortAfter(ms) {
+  const controller = new AbortController();
+  let timer;
+  const arm = (left) => {
+    timer = setTimeout(() => (left > MAX_TIMER_MS ? arm(left - MAX_TIMER_MS) : controller.abort()), Math.min(left, MAX_TIMER_MS));
+  };
+  arm(ms);
+  return { signal: controller.signal, clear: () => clearTimeout(timer) };
+}
+
+/**
+ * A deadline as a message names it: in milliseconds under a second, else in seconds, as given. Whole
+ * seconds rounded named a 250 ms deadline "after 0s" and one of 1500 ms "after 2s" (review of #442,
+ * finding 5, the part it left).
+ */
+function duration(ms) {
+  return ms < 1000 ? `${ms}ms` : `${ms / 1000}s`;
+}
+
+/**
+ * Refuses a `timeoutMs` that is not a positive, finite number of milliseconds, before anything is
+ * asked of GitHub. 0 or a negative number ended a watch before its first poll, with a
+ * TimeoutNegativeWarning for the second, and NaN fired the timer after 1 ms with a TimeoutNaNWarning,
+ * the watch's message saying "after NaNs" (review of #442, its check of F06's edge values). Only a
+ * library caller can pass one - collect-remote parses `--timeout` as a whole number of seconds, at
+ * least one - so it is refused at the library's boundary (ADR-0223).
+ */
+function checkTimeout(timeoutMs) {
+  if (typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0) return;
+  const got = typeof timeoutMs === 'number' || timeoutMs === null ? String(timeoutMs) : `a value of type ${typeof timeoutMs}`;
+  throw new DispatchError('TIMEOUT_MS', `timeoutMs must be a positive, finite number of milliseconds, got ${got}`, {
+    remedy: 'pass the deadline in milliseconds, more than 0, or leave it out for the default',
+  });
+}
+
+/**
+ * How long each request outside the watch may take, its body included, unless its caller says
+ * (ADR-0223): a minute for the dispatch, a read of a run (the MCP server's) and the artifact list,
+ * whose answers are a few kilobytes of JSON; ten minutes for the download, which may hold up to
+ * MAX_ARTIFACT_BYTES - 129 MiB, about 1.8 Mbit/s to arrive whole in time, where a corpus package is
+ * usually tens of kilobytes. They passed no signal, so nothing bounded them but undici's own timeouts:
+ * 300 s for the headers and 300 s between two pieces of a body, so a body that trickled in held
+ * collect-remote, or the MCP server's tool call and every call queued behind it, for as long as it
+ * trickled (independent audit 2026-11-04, F06, the residual ADR-0201 named; the review of #442, its
+ * check of F06).
+ */
+export const REQUEST_TIMEOUT_MS = 60_000;
+export const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
+
+/**
+ * The error for a body a deadline cut off. Its status came, and the watch or the request cut off names
+ * it: rethrown as the bare abort, a 200 cut off while its JSON was read ended the watch with "had no
+ * answer" (re-review of #442, 2026-11-06, a note of it). The watch's 403 named its status already.
+ */
+function bodyCutOff(response, what) {
+  return new DispatchError('TIMEOUT', `${what}: HTTP ${response.status} came, but its body was cut off`, { status: response.status });
+}
+
+/**
+ * `request(signal)` within its own deadline, `timeoutMs` (ADR-0223) - the requests outside the watch.
+ * Cut off, it ends in TIMEOUT saying what had come: no answer, or a status whose body was still being
+ * read; `remedy(status)` is its remedy, `status` null when none came. An answer that came stands as it
+ * is, though the deadline passed while its body was read: a refusal is the refusal (a 403 whose body
+ * was lost names both causes, as before). The timer is cleared however the request ends.
+ */
+async function withDeadline(timeoutMs, { what, remedy }, request) {
+  const limit = abortAfter(timeoutMs);
+  try {
+    return await request(limit.signal);
+  } catch (err) {
+    if (!limit.signal.aborted || (err instanceof DispatchError && err.code !== 'TIMEOUT')) throw err;
+    const status = err instanceof DispatchError ? err.status : null;
+    throw new DispatchError('TIMEOUT', status
+      ? `${what} answered HTTP ${status}, but its body was still being read when its deadline of ${duration(timeoutMs)} passed`
+      : `${what} had no answer when its deadline of ${duration(timeoutMs)} passed`, { remedy: remedy(status) });
+  } finally {
+    limit.clear();
+  }
+}
+
 // null for a body that could not be read: it said nothing, which is not saying "no rate limit".
 async function readError(response, signal) {
   try { return redact((await unlessAborted(response.text(), signal)).slice(0, 400)); } catch { return null; }
@@ -198,6 +289,11 @@ async function forbiddenError(response, { lead, refusal, signal }) {
  *
  * Throws a `DispatchError` rather than returning a partial result: a caller that cannot
  * identify the run it started has nothing useful to carry on with.
+ *
+ * Within `timeoutMs` (ADR-0223). A dispatch cut off at its deadline is never called safe to
+ * repeat: with no answer it may have reached GitHub, and with a 200 it did, and its run has
+ * started - a second dispatch starts, and pays for, a second run (ADR-0201's reason for leaving
+ * it without one).
  */
 export async function dispatchCollection({
   repository,
@@ -207,41 +303,50 @@ export async function dispatchCollection({
   token,
   fetch: doFetch = globalThis.fetch,
   api = GITHUB_API,
+  timeoutMs = REQUEST_TIMEOUT_MS,
 } = {}) {
   const [owner, name] = splitRepository(repository);
   if (!token) throw new DispatchError('TOKEN', 'no token was supplied', { remedy: `set ${TOKEN_VARS[0]}` });
+  checkTimeout(timeoutMs);
 
   const url = `${api}/repos/${owner}/${name}/actions/workflows/${encodeURIComponent(workflow)}/dispatches`;
-  let response;
-  try {
-    response = await doFetch(url, {
-      method: 'POST',
-      headers: { ...headers(token), 'Content-Type': 'application/json' },
-      // BOTH belts. The pinned API version makes run details the default, and
-      // `return_run_details` asks for them explicitly - the parameter GitHub added on
-      // 2026-02-19 for callers still on 2022-11-28 (E-13 of the delivery corpus).
-      //
-      // Sending both is measured-safe, not assumed-safe. Four calls against this
-      // repository on 2026-09-21, no parameter unless stated:
-      //   2022-11-28, no param                    -> 204 No Content
-      //   2026-03-10, no param                    -> 200 + workflow_run_id
-      //   2022-11-28, return_run_details=true     -> 200 + workflow_run_id
-      //   2026-03-10, return_run_details=true     -> 200 + workflow_run_id
-      //
-      // So a server that ignores or downgrades the pinned header still answers with a run
-      // id, and NO_RUN_ID stops being reachable by version drift alone.
-      body: JSON.stringify({ ref, inputs: stringifyInputs(inputs), return_run_details: true }),
-    });
-  } catch (err) {
-    // The CAUSE, not the bare `fetch failed` Node throws. Every other fetching seam in this
-    // kit already does this (ADR-0047, `fetchFailure`): a dispatch that never left used to
-    // read "could not reach https://api.github.com: fetch failed", which is the same sentence
-    // a mistyped proxy, a DNS failure and a TLS-inspecting middlebox produce - and the caller
-    // is an agent whose only next step is to guess. Reproduced 2026-09-30 on a host with no
-    // egress to api.github.com, where the cause was "unable to verify the first certificate".
-    throw new DispatchError('NETWORK', `could not reach ${api}: ${redact(fetchFailure(err))}`,
-      { remedy: 'check connectivity, then retry - a dispatch that never left is safe to repeat' });
-  }
+  return withDeadline(timeoutMs, {
+    what: `the dispatch of ${workflow} on ${repository}@${ref}`,
+    remedy: (status) => (status
+      ? `GitHub answered HTTP ${status}: it accepted the dispatch, and the run has started, but the answer naming it was cut off - `
+        + 'find the run on the workflow\'s page on GitHub and pick it up by its number; dispatching again starts, and pays for, a second run'
+      : 'the dispatch may have reached GitHub before it was cut off: look for a new run on the workflow\'s page on GitHub and pick it '
+        + 'up by its number; dispatch again only if none started, since a second dispatch starts, and pays for, a second run'),
+  }, (signal) => dispatchOnce({ url, ref, inputs, token, doFetch, api, workflow, repository, signal }));
+}
+
+async function dispatchOnce({ url, ref, inputs, token, doFetch, api, workflow, repository, signal }) {
+  // The CAUSE, not the bare `fetch failed` Node throws. Every other fetching seam in this
+  // kit already does this (ADR-0047, `fetchFailure`): a dispatch that never left used to
+  // read "could not reach https://api.github.com: fetch failed", which is the same sentence
+  // a mistyped proxy, a DNS failure and a TLS-inspecting middlebox produce - and the caller
+  // is an agent whose only next step is to guess. Reproduced 2026-09-30 on a host with no
+  // egress to api.github.com, where the cause was "unable to verify the first certificate".
+  // `callApi` says so, and rethrows a request cut off at the deadline as it is.
+  const response = await callApi(doFetch, url, {
+    method: 'POST',
+    headers: { ...headers(token), 'Content-Type': 'application/json' },
+    // BOTH belts. The pinned API version makes run details the default, and
+    // `return_run_details` asks for them explicitly - the parameter GitHub added on
+    // 2026-02-19 for callers still on 2022-11-28 (E-13 of the delivery corpus).
+    //
+    // Sending both is measured-safe, not assumed-safe. Four calls against this
+    // repository on 2026-09-21, no parameter unless stated:
+    //   2022-11-28, no param                    -> 204 No Content
+    //   2026-03-10, no param                    -> 200 + workflow_run_id
+    //   2022-11-28, return_run_details=true     -> 200 + workflow_run_id
+    //   2026-03-10, return_run_details=true     -> 200 + workflow_run_id
+    //
+    // So a server that ignores or downgrades the pinned header still answers with a run
+    // id, and NO_RUN_ID stops being reachable by version drift alone.
+    body: JSON.stringify({ ref, inputs: stringifyInputs(inputs), return_run_details: true }),
+    signal,
+  }, { api, remedy: 'check connectivity, then retry - a dispatch that never left is safe to repeat' });
 
   if (response.status === 204) {
     // The one failure a caller cannot diagnose from a status code alone.
@@ -271,13 +376,14 @@ export async function dispatchCollection({
         status: 403,
         remedy: 'the fine-grained token needs repository permission "Actions" set to read and write',
       }),
+      signal,
     });
   }
   if (!response.ok) {
-    throw new DispatchError('HTTP', `dispatch failed: HTTP ${response.status}. ${(await readError(response)) ?? ''}`, { status: response.status });
+    throw new DispatchError('HTTP', `dispatch failed: HTTP ${response.status}. ${(await readError(response, signal)) ?? ''}`, { status: response.status });
   }
 
-  const body = await readJsonBody(response, 'dispatch');
+  const body = await readJsonBody(response, 'dispatch', signal);
   const workflowRunId = body?.workflow_run_id;
   if (!Number.isInteger(workflowRunId)) {
     throw new DispatchError('NO_RUN_ID', `the dispatch returned HTTP ${response.status} with no workflow_run_id`, {
@@ -310,8 +416,9 @@ async function readJsonBody(response, what, signal) {
   try {
     return await unlessAborted(response.json(), signal);
   } catch (err) {
-    // A body cut off by the caller's deadline is not a body that is not JSON: the caller names it.
-    if (signal?.aborted) throw err;
+    // A body cut off by the caller's deadline is not a body that is not JSON: TIMEOUT, carrying the
+    // status that came, which the caller names (bodyCutOff).
+    if (signal?.aborted) throw bodyCutOff(response, what);
     throw new DispatchError('BAD_BODY', `${what}: HTTP ${response.status} returned a body that is not JSON (${String(err.message).split('\n')[0]})`, {
       status: response.status,
       remedy: 'a JSON API answering with HTML is usually a proxy or a maintenance page - retry, then check api.github.com',
@@ -367,13 +474,11 @@ export async function getRun({ repository, runId, token, fetch: doFetch = global
  * F06). Now one signal, aborted at the deadline, goes to each poll's fetch and cuts off what
  * is still unanswered then, ending the watch with TIMEOUT; a wait ends at the deadline at the
  * latest, and no poll starts after it. A failure being retried when it comes is reported as
- * itself, as before.
+ * itself, as before. A poll cut off while its body was read answered: its status is named, a
+ * 200's as a 403's was (ADR-0223). `timeoutMs` is refused unless it is a positive, finite number
+ * of milliseconds, before the first poll, and a deadline under a second is named in milliseconds.
  */
 export const MAX_POLL_RETRIES = 5;
-
-// A setTimeout holds at most 2^31-1 ms, about 24.8 days: a longer delay fires after 1 ms, with
-// a warning (AbortSignal.timeout does the same). A longer watch re-arms its timer instead.
-const MAX_TIMER_MS = 2 ** 31 - 1;
 
 function transientPoll(err) {
   if (!(err instanceof DispatchError)) return false;
@@ -392,18 +497,14 @@ export async function waitForRun({
   onStatus = () => {},
   onRetry = () => {},
 } = {}) {
+  checkTimeout(timeoutMs);
   const deadline = now() + timeoutMs;
-  const watch = new AbortController();
-  let timer;
-  const arm = (ms) => {
-    timer = setTimeout(() => (ms > MAX_TIMER_MS ? arm(ms - MAX_TIMER_MS) : watch.abort()), Math.min(ms, MAX_TIMER_MS));
-  };
-  arm(timeoutMs);
+  const watch = abortAfter(timeoutMs);
   let last = null;
   let seen = null;
   let failed = null;
   let failures = 0;
-  const seconds = Math.round(timeoutMs / 1000);
+  const after = duration(timeoutMs);
   // Not a failure of the run: the caller stopped watching, and the run keeps going. `first`
   // is a remedy that comes before the watch's own: the cut-off poll's, when it had one.
   const timedOut = (message, first = null) => new DispatchError('TIMEOUT', message, {
@@ -431,7 +532,7 @@ export async function waitForRun({
   try {
     for (;;) {
       if (watch.signal.aborted || now() >= deadline) {
-        throw failed ? wayBack(failed) : timedOut(seen ? `run ${runId} was still ${seen.status} after ${seconds}s` : `run ${runId} was not read within ${seconds}s`);
+        throw failed ? wayBack(failed) : timedOut(seen ? `run ${runId} was still ${seen.status} after ${after}` : `run ${runId} was not read within ${after}`);
       }
       let run;
       try {
@@ -442,11 +543,12 @@ export async function waitForRun({
           // A refusal whose status came in time is an answer, though its body was cut off: a 403
           // is read for a rate limit first, and with its body unread names both causes. Its own
           // remedy comes first - "a longer --timeout" alone sent a token without "Actions" back to
-          // the same refusal (review of #442).
+          // the same refusal (review of #442). So is a 200 cut off while its JSON was read, which
+          // has no remedy of its own: it was said to have had no answer (re-review of #442, a note).
           if (err instanceof DispatchError && err.status) {
-            throw timedOut(`the status poll for run ${runId} answered HTTP ${err.status}, but its body was still being read when the watch ended after ${seconds}s${before}`, err.remedy);
+            throw timedOut(`the status poll for run ${runId} answered HTTP ${err.status}, but its body was still being read when the watch ended after ${after}${before}`, err.remedy);
           }
-          throw timedOut(`the status poll for run ${runId} had no answer when the watch ended after ${seconds}s${before}`);
+          throw timedOut(`the status poll for run ${runId} had no answer when the watch ended after ${after}${before}`);
         }
         failures += 1;
         if (!transientPoll(err) || failures > MAX_POLL_RETRIES || now() >= deadline) throw wayBack(err);
@@ -464,19 +566,26 @@ export async function waitForRun({
       if (now() < deadline) await sleep(Math.min(intervalMs, deadline - now()));
     }
   } finally {
-    clearTimeout(timer);
+    watch.clear();
   }
 }
 
 // ---------------------------------------------------------------- the artifact
 
-export async function listArtifacts({ repository, runId, token, fetch: doFetch = globalThis.fetch, api = GITHUB_API }) {
+/** Within `timeoutMs`, a minute unless the caller says (ADR-0223). */
+export async function listArtifacts({ repository, runId, token, fetch: doFetch = globalThis.fetch, api = GITHUB_API, timeoutMs = REQUEST_TIMEOUT_MS }) {
   const [owner, name] = splitRepository(repository);
-  const response = await callApi(doFetch, `${api}/repos/${owner}/${name}/actions/runs/${runId}/artifacts`,
-    { headers: headers(token) }, { api, remedy: `check connectivity, then retry with --run-id ${runId}` });
-  if (!response.ok) throw new DispatchError('HTTP', `could not list artifacts for run ${runId}: HTTP ${response.status}`, { status: response.status });
-  const body = await readJsonBody(response, `could not list artifacts for run ${runId}`);
-  return body.artifacts ?? [];
+  checkTimeout(timeoutMs);
+  return withDeadline(timeoutMs, {
+    what: `the artifact list of run ${runId}`,
+    remedy: () => `nothing was downloaded, and the run is not affected: check the connection or the proxy to ${api}, then try again`,
+  }, async (signal) => {
+    const response = await callApi(doFetch, `${api}/repos/${owner}/${name}/actions/runs/${runId}/artifacts`,
+      { headers: headers(token), signal }, { api, remedy: `check connectivity, then retry with --run-id ${runId}` });
+    if (!response.ok) throw new DispatchError('HTTP', `could not list artifacts for run ${runId}: HTTP ${response.status}`, { status: response.status });
+    const body = await readJsonBody(response, `could not list artifacts for run ${runId}`, signal);
+    return body.artifacts ?? [];
+  });
 }
 
 /**
@@ -491,9 +600,10 @@ export const MAX_ARTIFACT_BYTES = ZIP_LIMITS.maxEntryBytes + 1024 * 1024;
  * The body, refused when Content-Length declares it over the bound - before a byte is read -
  * or when a body that declared nothing (chunked) grows past it, mid-stream. `response.body` is
  * a stream on every real fetch; one without it (an empty body, a test double) is read whole
- * and judged after.
+ * and judged after. Either is read within `signal`'s deadline: a real fetch's body ends when it
+ * aborts, and one that does not is no longer waited for (ADR-0223).
  */
-async function boundedDownload(response, artifactId) {
+async function boundedDownload(response, artifactId, signal) {
   const tooLarge = (size) => new DispatchError('TOO_LARGE', `artifact ${artifactId} is ${size} bytes, over the ${MAX_ARTIFACT_BYTES}-byte limit for a corpus package - not read`, {
     remedy: 'nothing was written. A package that large cannot be validated either - re-collect with fewer pages',
   });
@@ -502,36 +612,51 @@ async function boundedDownload(response, artifactId) {
     await response.body?.cancel?.().catch(() => {});
     throw tooLarge(declared);
   }
-  if (!response.body) {
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.length > MAX_ARTIFACT_BYTES) throw tooLarge(bytes.length);
-    return bytes;
+  const read = async () => {
+    if (!response.body) {
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (bytes.length > MAX_ARTIFACT_BYTES) throw tooLarge(bytes.length);
+      return bytes;
+    }
+    const chunks = [];
+    let size = 0;
+    // Throwing out of the loop cancels the stream, so the rest of an oversized body is never fetched.
+    for await (const chunk of response.body) {
+      size += chunk.byteLength;
+      if (size > MAX_ARTIFACT_BYTES) throw tooLarge(`more than ${MAX_ARTIFACT_BYTES}`);
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks, size);
+  };
+  try {
+    return await unlessAborted(read(), signal);
+  } catch (err) {
+    if (signal?.aborted && !(err instanceof DispatchError)) throw bodyCutOff(response, `could not download artifact ${artifactId}`);
+    throw err;
   }
-  const chunks = [];
-  let size = 0;
-  // Throwing out of the loop cancels the stream, so the rest of an oversized body is never fetched.
-  for await (const chunk of response.body) {
-    size += chunk.byteLength;
-    if (size > MAX_ARTIFACT_BYTES) throw tooLarge(`more than ${MAX_ARTIFACT_BYTES}`);
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks, size);
 }
 
-export async function downloadArtifact({ repository, artifactId, token, fetch: doFetch = globalThis.fetch, api = GITHUB_API }) {
+/** Within `timeoutMs`, ten minutes unless the caller says (ADR-0223). */
+export async function downloadArtifact({ repository, artifactId, token, fetch: doFetch = globalThis.fetch, api = GITHUB_API, timeoutMs = DOWNLOAD_TIMEOUT_MS }) {
   const [owner, name] = splitRepository(repository);
-  const response = await callApi(doFetch, `${api}/repos/${owner}/${name}/actions/artifacts/${artifactId}/zip`, {
-    headers: headers(token), redirect: 'follow',
-  }, { api });
-  if (response.status === 410) {
-    throw new DispatchError('EXPIRED', `artifact ${artifactId} has expired`, {
-      status: 410,
-      // Worth saying plainly: an artifact is transport, not storage (ADR-0032).
-      remedy: 'workflow artifacts are deleted after their retention period and with their run; re-collect, or keep the corpus somewhere that persists',
-    });
-  }
-  if (!response.ok) throw new DispatchError('HTTP', `could not download artifact ${artifactId}: HTTP ${response.status}`, { status: response.status });
-  return boundedDownload(response, artifactId);
+  checkTimeout(timeoutMs);
+  return withDeadline(timeoutMs, {
+    what: `the download of artifact ${artifactId}`,
+    remedy: () => 'nothing was written, and the artifact is not affected: check the connection or the proxy, then download it again',
+  }, async (signal) => {
+    const response = await callApi(doFetch, `${api}/repos/${owner}/${name}/actions/artifacts/${artifactId}/zip`, {
+      headers: headers(token), redirect: 'follow', signal,
+    }, { api });
+    if (response.status === 410) {
+      throw new DispatchError('EXPIRED', `artifact ${artifactId} has expired`, {
+        status: 410,
+        // Worth saying plainly: an artifact is transport, not storage (ADR-0032).
+        remedy: 'workflow artifacts are deleted after their retention period and with their run; re-collect, or keep the corpus somewhere that persists',
+      });
+    }
+    if (!response.ok) throw new DispatchError('HTTP', `could not download artifact ${artifactId}: HTTP ${response.status}`, { status: response.status });
+    return boundedDownload(response, artifactId, signal);
+  });
 }
 
 /**
@@ -564,9 +689,17 @@ export function unwrapArtifact(bytes) {
 
 // ---------------------------------------------------------------- bringing it home
 
-/** The four fields a caller decides on: is it done, did it work, and where to look. */
-export async function getRunSummary({ repository, runId, token, fetch: doFetch = globalThis.fetch, api = GITHUB_API }) {
-  const run = await getRun({ repository, runId, token, fetch: doFetch, api });
+/**
+ * The four fields a caller decides on: is it done, did it work, and where to look. The MCP
+ * server's one read of a run, outside any watch: within `timeoutMs`, a minute unless the caller
+ * says (ADR-0223).
+ */
+export async function getRunSummary({ repository, runId, token, fetch: doFetch = globalThis.fetch, api = GITHUB_API, timeoutMs = REQUEST_TIMEOUT_MS }) {
+  checkTimeout(timeoutMs);
+  const run = await withDeadline(timeoutMs, {
+    what: `the read of run ${runId}`,
+    remedy: () => `the run is not affected: check the connection or the proxy to ${api}, then read it again`,
+  }, (signal) => getRun({ repository, runId, token, fetch: doFetch, api, signal }));
   return { status: run.status, conclusion: run.conclusion ?? null, htmlUrl: run.html_url ?? null, runId };
 }
 
@@ -626,7 +759,8 @@ export function downloadRemedy(err, wayBack) {
  * Download, unwrap GitHub's outer ZIP, write it down, and judge it with the validator a
  * human would run. ONE implementation, called by both `bin/collect-remote.mjs` and the
  * MCP server - the approved brief is explicit that a second copy of this is how the
- * vendor package name came to be wrong in two workflows at once.
+ * vendor package name came to be wrong in two workflows at once. The list and the download
+ * each end within their own deadline (ADR-0223).
  */
 export async function fetchCorpus({
   repository, runId, token, outDir = null,

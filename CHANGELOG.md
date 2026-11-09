@@ -5,6 +5,24 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: the dispatch, the artifact list and download, and the MCP server's read of a run end at a deadline
+  of their own; a watch names a 200 cut off as answered, refuses a timeout that is not a positive number, and
+  names a deadline under a second in milliseconds** (independent audit 2026-11-04, F06, the residual ADR-0201
+  named; the review of #442, finding 5's part left and its check of F06's edge values; a note of the re-review
+  of #442; ADR-0223, and ADR-0201 amended). ADR-0201 bounded the watch and left the other requests without a
+  signal, so only undici's own timeouts bounded them: 300 s for the headers, and 300 s between two pieces of a
+  body, so a body that trickled in held `collect-remote`, or the MCP server's tool call and every call queued
+  behind it, for as long as it trickled, and a dispatch that got no answer failed after five minutes as
+  NETWORK, whose remedy says a dispatch that never left is safe to repeat. Now the dispatch, the read of a run
+  and the artifact list end within a minute and the download within ten, each in TIMEOUT naming whether its
+  status had come; an answer that came stands as it is. A dispatch cut off says it may have reached GitHub -
+  after a 200, that its run has started - and to look for the run before dispatching again, which starts, and
+  pays for, a second run. In the watch, a 200 whose JSON was cut off at the deadline was said to have had no
+  answer; it is named as answered, as a 403 was. A `timeoutMs` of 0, a negative number, NaN, Infinity or a
+  value that is not a number - which only a library caller can pass - ended the watch before its first poll or
+  fired its timer at once with a warning; it is refused before any request, as `TIMEOUT_MS`. A deadline is
+  named as given, "250ms" or "1.5s", where it read "after 0s" and "after 2s". collect-remote's flags and exits
+  are unchanged. Seven tests, and an older one now expects a 200 cut off to be named as answered.
 - **Fixed: a quote holds at most 32 fragments, and the gate refuses one with more by name** (the fresh-eyes
   review of #442, finding 2; ADR-0217, a new refusal under the owner's lift of the freeze, taking the cap
   ADR-0202 set aside until its trigger). Once a quote's leftmost chain went past the 300-character bound, the
