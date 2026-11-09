@@ -53,3 +53,13 @@ unrelated file.
   (`--no-verify`, `GATE_OFF` or a local `hooksPath`), and each of those is recorded.
 - A Windows checkout's line-ending smudge does not trigger this. The gate judges the index,
   which holds LF bytes, and that case is diagnosed by handoff (ADR-0020).
+
+## Amendment, 2026-11-09 - of the three overrides, `--no-verify` is not recorded
+
+The first consequence says each of the three overrides is recorded. Two are, in
+`research/overrides.log`: a use of `research/GATE_OFF`, which the gate says it could not record when
+the log cannot be written (ADR-0225), and a repository-local `core.hooksPath`, which doctor logs once
+for each value it finds (ADR-0236), when it can write the log. `--no-verify` records nothing - git skips the hook, and a hook git did not run writes
+no line - so a commit of altered evidence taken that way is visible only in the commit and in its
+author's reply. The decision stands. Found with ADR-0120's amendment of this date (independent audit
+2026-11-04, FP-083 (H-2); ADR-0225).

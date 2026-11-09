@@ -1218,6 +1218,19 @@ test('gate-integrity passes on what it MEASURED, not on a state of the world', (
     'a pass that asserts no override is in effect claims more than any check here can know');
 });
 
+// The GATE_OFF warning ended "and it is recorded", and preflight records nothing: it reads that the
+// file is there, and each use is the gates' to record - they say on each whether the line was
+// written (ADR-0225). Found while fixing their reason (independent audit 2026-11-04, FP-083 (H-2)).
+test('gate-integrity\'s GATE_OFF warning claims no record of its own, and says where a use is recorded', () => {
+  const dir = makePassingProject();
+  writeText(resolve(dir, PATHS.gateOff), 'deliberately off\n');
+  const hit = runCheck('gate-integrity', snapshot(dir)).find((f) => f.rule === 'gate-off');
+  assert.equal(hit?.severity, 'warn', JSON.stringify(hit));
+  assert.doesNotMatch(hit.detail, /and it is recorded/, 'preflight claims a record it never wrote');
+  assert.ok(hit.detail.includes(PATHS.overrides), `the warning does not say where a use is recorded: ${hit.detail}`);
+  assert.equal(fs.existsSync(resolve(dir, PATHS.overrides)), false, 'reading the corpus wrote an override line');
+});
+
 test('partial-render tells the reviewer where the note goes, and it is not front-matter', () => {
   // The test above pins that front-matter does not satisfy the review. This pins that the
   // MESSAGE does not send the reviewer there - which it did, for as long as the check

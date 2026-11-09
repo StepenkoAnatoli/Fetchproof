@@ -21,12 +21,17 @@ if (flags.help) {
   --edit-only          install the edit-time gate alone
   --mode <m>           edit-time gate mode: ${EDIT_GATE_MODES.join(' | ')}
   --role <r>           declare this machine: ${ROLES.join(' | ')}
-  --fail-closed        invert the fail-open default, deliberately
+  --fail-closed        write "failOpen": false to the machine config; the commit hook then
+                       blocks a commit the gate cannot judge, too
   --fail-open          restore the default
   --uninstall          restore the machine to its pre-install state
 
 The role is machine state, not project state: the same clone keeps one shape on both
 boxes. A builder must not collect, and its collection CLIs refuse before any adapter.
+
+The commit hook reads the posture at each commit, from the file FETCHPROOF_CONFIG names,
+else ~/.agents/fetchproof.config.json; a file that is not there is fail-open, so a
+committer's environment can still let a commit through unjudged.
 `);
   process.exit(0);
 }

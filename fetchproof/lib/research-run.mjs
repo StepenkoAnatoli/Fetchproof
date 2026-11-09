@@ -367,7 +367,8 @@ export function runResearch(root, {
   // The SEARCH side (ADR-0027). Absent means "the fetch adapter", which is what every
   // caller did before the split - so an un-updated caller behaves exactly as before.
   searchAdapter = null,
-  // Several providers: asked in parallel and interleaved by rank. One stays one.
+  // Several providers: asked one after another, in the order given, and interleaved by rank
+  // (the search session's `askAll`). One stays one.
   searchAdapters = null,
   // The operator named the search provider: a failure on it is not degraded (#317).
   searchExplicit = false,

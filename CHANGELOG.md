@@ -5,6 +5,35 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: the research sequence is one line in both AGENTS.md copies and the skill, the prior named as
+  optional; the template says which standing rule the commit gate enforces; and the comments, help
+  texts, warnings and records that said more than happens say what does** (independent audit
+  2026-11-04, FP-056 (F-9) and FP-078 (F-16); the other audit of that date, section 8, for the search
+  comments; and findings of fixing FP-084, FP-004 (A-5), FP-083 (H-2) and FP-044 (D-2) - ADR-0221,
+  ADR-0225 and the README's *When the commit gate cannot judge*). The root `AGENTS.md` and the
+  template gave the sequence as "decompose -> contract -> collect -> gate -> brief", while the skill
+  and the MCP's `collect` put the prior between the contract and the collection, so an agent reading
+  `AGENTS.md` alone never heard of the one step possible only before the first page. All three now
+  say "decompose -> contract -> prior (optional) -> collect -> gate -> brief", and both `AGENTS.md`
+  copies give the prior its step: in the root's list the step 2 it never had - its steps were
+  numbered 0, 1, 3, 4, 5, 6 since the file was adopted - and in the template's, whose sentence on
+  the review now names steps 0, 4 and 6. The template called its five standing rules "Documentation,
+  not enforcement" and, three lines on, rule 1 "Enforced"; it now says, as the root does, that rule 1
+  is enforced by the commit gate, for staging only. The search session's and `runResearch`'s
+  comments said a merge's providers are asked in parallel; they are asked one after another, in the
+  order given. The kit README's section for a package's consumer now says that the manifest is
+  self-attested and to check it against the source commit it names, as README-FIRST and `validate`
+  do. Preflight's `gate-off` warning ended "and it is recorded", which preflight never does; it now
+  says the commit and edit gates record each use when they can write the log. `lib/preflight.mjs`'s
+  header and CONTEXT.md gave `runPreflight` three callers, where there are six, and CONTEXT.md gave
+  the gate verdict "all three callers", where both gates call it. CONTEXT.md, the help of
+  `install-hooks.mjs` and the root contract's locked decisions said `--fail-closed` inverts the
+  fail-open posture; they now say that it writes `"failOpen": false` and that the commit hook
+  reads the posture at each commit, from the file `FETCHPROOF_CONFIG` names or
+  `~/.agents/fetchproof.config.json`, so a committer's environment can still let a commit through.
+  ADR-0120, ADR-0081 and ADR-0093 said `git commit --no-verify` is recorded; each has a dated
+  amendment: it records nothing. Nine tests; no verdict changes (preflight over this repository's
+  corpus reads the same before and after).
 - **Fixed: doctor records a repository-local `core.hooksPath` once and at each change, preflight counts each
   override once, a line of the override log that is no record is named, and the docs say only doctor records the
   hooksPath** (independent audit 2026-11-04, FP-018 (E-4) and FP-050 (E-7); a finding of 2026-11-09 after FP-083

@@ -42,3 +42,12 @@ and asserts it is not tracked.
 
 A need to review overrides across machines that does not depend on the overriding party
 committing the evidence against themselves.
+
+## Amendment, 2026-11-09 - `--no-verify` is not in the log
+
+The context's first sentence lists `--no-verify` among the overrides appended to
+`research/overrides.log`. It never was: `--no-verify` skips the hook, and a hook git did not run
+writes no line. The log holds the uses of `research/GATE_OFF` the gates record, and the
+repository-local `core.hooksPath` doctor finds, once for each value it finds (ADR-0236), when they can write it; a `--no-verify` commit is accounted for by its
+author's reply alone, as AGENTS.md says. The decision - the log stays on the machine - stands. Found
+with ADR-0120's amendment of this date (independent audit 2026-11-04, FP-083 (H-2); ADR-0225).

@@ -222,3 +222,55 @@ test('a gated project with no contract fails harder than an ungated one', () => 
   assert.equal(verdict.pass, false);
   assert.ok(verdict.failures.some((f) => f.rule === 'contract-missing'));
 });
+
+// The modules under lib/, bin/ and hooks/ that call `name(` on a line that is not a comment,
+// `skip` (where it is defined) aside; and the first line of a file that starts with `start`.
+const LF = String.fromCharCode(10);
+const REPO = path.resolve(KIT_ROOT, '..');
+function callersOf(name, skip) {
+  const call = new RegExp(`[^.A-Za-z0-9_$]${name}[(]`);
+  const found = [];
+  for (const dir of ['lib', 'bin', 'hooks']) {
+    for (const file of fs.readdirSync(path.join(KIT_ROOT, dir)).filter((f) => f.endsWith('.mjs'))) {
+      if (`${dir}/${file}` === skip) continue;
+      const code = fs.readFileSync(path.join(KIT_ROOT, dir, file), 'utf8').split(LF)
+        .filter((line) => !['//', '*', '/*'].some((mark) => line.trimStart().startsWith(mark)));
+      if (code.some((line) => call.test(` ${line}`))) found.push(`${dir}/${file}`);
+    }
+  }
+  return found;
+}
+const lineOf = (file, start) => fs.readFileSync(file, 'utf8').split(LF).find((line) => line.startsWith(start)) ?? '';
+
+// Independent audit 2026-11-04, FP-004 (A-5): this module's header, CONTEXT.md and the map gave
+// runPreflight three callers - the commit gate, the edit gate, the CLI - while six modules called
+// it. ADR-0225 corrected the map; the header and CONTEXT.md still said three. Wherever the count is
+// stated, it is the number of modules that call it, read from the source.
+test('every count of runPreflight\'s callers is the number of modules that call it', () => {
+  const callers = callersOf('runPreflight', 'lib/preflight.mjs');
+  assert.ok(callers.length >= 2, `found ${callers.length} callers - this test is looking in the wrong place`);
+  const words = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+  const repo = REPO;
+  const places = {
+    'lib/preflight.mjs, its header': fs.readFileSync(path.join(KIT_ROOT, 'lib', 'preflight.mjs'), 'utf8').split(LF + LF)[0],
+    'CONTEXT.md, its preflight row': lineOf(path.join(repo, 'CONTEXT.md'), '| **preflight** |'),
+    'docs/ARCHITECTURE.md, its preflight.mjs row': lineOf(path.join(repo, 'docs', 'ARCHITECTURE.md'), '| `preflight.mjs` |'),
+  };
+  for (const [where, text] of Object.entries(places)) {
+    const said = text.match(/one function, ([a-z0-9]+) callers/i);
+    assert.ok(said, `${where} states no count of callers this test reads - this test is vacuous there`);
+    assert.equal(words[said[1].toLowerCase()] ?? Number(said[1]), callers.length,
+      `${where} says ${said[1]} callers; ${callers.length} modules call runPreflight: ${callers.join(', ')}`);
+  }
+});
+
+// Independent audit 2026-11-04, FP-004 (A-5), as above: CONTEXT.md gave the gate verdict,
+// `evaluate()`, "all three callers", while two modules call it - one for each gate - and it named
+// neither.
+test('CONTEXT.md\'s gate verdict names every module that calls evaluate', () => {
+  const callers = callersOf('evaluate', 'lib/gate.mjs');
+  assert.ok(callers.length >= 1, 'found no caller of evaluate - this test is looking in the wrong place');
+  const row = lineOf(path.join(REPO, 'CONTEXT.md'), '| **gate verdict** |');
+  assert.ok(row, 'CONTEXT.md has no gate verdict row - this test is vacuous');
+  for (const caller of callers) assert.ok(row.includes(caller), `CONTEXT.md's gate verdict does not name ${caller}: ${row}`);
+});

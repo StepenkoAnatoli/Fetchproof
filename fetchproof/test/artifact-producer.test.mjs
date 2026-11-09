@@ -6,7 +6,7 @@
 // because the way this gets lost is somebody adding a convenient option later.
 
 import { execFileSync } from 'node:child_process';
-import { test, describe, assert, fs, path, os, cleanup, tempDir, requireSymlink, requirePython, makeProject, Unsupported } from './harness.mjs';
+import { test, describe, assert, fs, path, os, cleanup, tempDir, requireSymlink, requirePython, makeProject, Unsupported, KIT_ROOT } from './harness.mjs';
 import { sha256, canonicalJson, resolve, readText, writeText, today, PATHS, HEADERS } from '../lib/core.mjs';
 import {
   createArtifact, deriveState, collectProjectFiles, packageName, checkClientRef,
@@ -295,6 +295,18 @@ test('README-FIRST says the manifest is self-attested, whatever the package\'s s
     assert.match(readme, /The manifest is self-attested/, `${state}:\n${readme}`);
     assert.match(readme, /source\.commit/, `${state}: the sentence names no commit to check the manifest against`);
   }
+});
+
+// Independent audit 2026-11-04, FP-084 (the A13 note, H 6c), its third place: README-FIRST and
+// `validate` say the manifest is self-attested (ADR-0221), and the kit README's section for a
+// package's consumer - which an integrator reads before any package exists - did not.
+test('the kit README\'s section for a package\'s consumer says the manifest is self-attested, and what to check it against', () => {
+  const LF = String.fromCharCode(10);
+  const readme = fs.readFileSync(path.join(KIT_ROOT, 'README.md'), 'utf8');
+  const section = readme.split(`${LF}## The portable artifact`)[1]?.split(`${LF}## `)[0] ?? '';
+  assert.ok(section.includes('buildAuthorized'), 'the portable artifact section was not found - this test is vacuous');
+  assert.ok(section.includes('The manifest is self-attested'), 'the consumer\'s section does not say the manifest is self-attested');
+  assert.ok(section.includes('source.commit'), 'the consumer\'s section names no commit to check the manifest against');
 });
 
 test('a reviewed corpus reaches APPROVED_BRIEF, and every dependent field agrees', () => {

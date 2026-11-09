@@ -34,7 +34,7 @@ On a builder, the first command is `node "$HOME/.agents/fetchproof/bin/handoff.m
 ## The sequence
 
 ```
-decompose -> contract -> prior -> collect -> gate -> brief
+decompose -> contract -> prior (optional) -> collect -> gate -> brief
 ```
 
 1. **Decompose.** `node "$HOME/.agents/fetchproof/bin/decompose.mjs"` (it maps the project's own topic; `--topic` only while the project is untitled)

@@ -1,7 +1,10 @@
 // preflight.mjs - the verdict, and the verdict's input unit.
 //
-// One function, three callers (the commit gate, the edit gate, the CLI), so they cannot
-// disagree. Severity policy is the OPERATOR's machine config, never the agent's pick.
+// One function, six callers, so they cannot disagree: the gate's `evaluate` (the commit and
+// edit gates), `bin/preflight.mjs`, doctor, `bin/brief.mjs`, audit and the package's state
+// (`artifact-state.mjs`). It said three - the two gates and the CLI - while there were six
+// (independent audit 2026-11-04, FP-004 (A-5); ADR-0225); a preflight test now counts them.
+// Severity policy is the OPERATOR's machine config, never the agent's pick.
 
 import { PATHS, resolve, exists } from './core.mjs';
 import { readCorpus } from './corpus.mjs';

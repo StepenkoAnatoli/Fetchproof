@@ -388,9 +388,12 @@ function transportProvenance(corpus) {
 
 function gateIntegrity(corpus, options = {}) {
   const out = [];
+  // It ended "and it is recorded", which nothing here does: this reads the file's presence, and each
+  // use is the gates' to record - they say on each use whether the line was written (ADR-0225).
+  // Found while fixing that reason of theirs (independent audit 2026-11-04, FP-083 (H-2)).
   if (corpus.gateOff) {
     out.push(finding('warn', 'gate-integrity', 'gate-off',
-      `${PATHS.gateOff} is present - the gate is deliberately off for this repository, and it is recorded`));
+      `${PATHS.gateOff} is present - the gate is deliberately off for this repository; the commit and edit gates record each use of it in ${PATHS.overrides}, when they can write that log`));
   }
   if (options.localHooksPath) {
     out.push(finding('warn', 'gate-integrity', 'local-hooks-path',

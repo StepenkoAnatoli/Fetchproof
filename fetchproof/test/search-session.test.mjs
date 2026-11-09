@@ -4,7 +4,7 @@
 // once, so `runResearch` and `decompose` are tested for what they DO with an answer and not
 // for how it was obtained.
 
-import { test, describe, assert } from './harness.mjs';
+import { test, describe, assert, fs, path, KIT_ROOT } from './harness.mjs';
 import { searchSession, searchPatiently, mergeByRank } from '../lib/search-session.mjs';
 import { mergeByRank as viaResearchRun, searchPatiently as patientlyViaResearchRun } from '../lib/research-run.mjs';
 
@@ -212,6 +212,34 @@ test('a merge survives one provider: the miss is recorded as covered, the query 
   assert.deepEqual(m.searchesOn, { b: 1 });
   assert.equal(m.degraded, 0, 'a merge never degrades: the other provider is the cover');
   assert.deepEqual(lines, ['  search failed on a: quota', '  searched   b 2 -> 2 distinct']);
+});
+
+// The other independent audit of 2026-11-04, its section 8 and its security notes: the comments on
+// `searchAdapters`, here and in `runResearch`, said a merge's providers are "asked in parallel";
+// `askAll` asks them one after another, in the order given (the map said so). The comments now do.
+test('a merge asks its providers one after another, in the order given, as the comments say', () => {
+  const order = [];
+  const traced = (name) => {
+    const p = provider({ name });
+    const ask = p.search;
+    p.search = (text, opts) => {
+      order.push(`${name} asked`);
+      const r = ask(text, opts);
+      order.push(`${name} answered`);
+      return r;
+    };
+    return p;
+  };
+  const b = traced('b');
+  const a = traced('a');
+  const { s } = session({ adapter: provider({ name: 'fetch' }), searchAdapter: b, searchAdapters: [b, a] });
+  assert.equal(s.ask('q').ok, true);
+  assert.deepEqual(order, ['b asked', 'b answered', 'a asked', 'a answered']);
+  for (const file of ['search-session.mjs', 'research-run.mjs']) {
+    const source = fs.readFileSync(path.join(KIT_ROOT, 'lib', file), 'utf8');
+    assert.doesNotMatch(source, /asked in parallel/, `lib/${file} says a merge's providers are asked in parallel`);
+    assert.ok(source.includes('asked one after another, in the order given'), `lib/${file} no longer says how a merge asks`);
+  }
 });
 
 test('the covered mark is handed over at once and set afterwards, so a sink that copies the row at record time sees no covered', () => {

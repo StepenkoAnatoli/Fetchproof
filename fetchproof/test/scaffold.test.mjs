@@ -324,6 +324,62 @@ test('the agent instructions run decompose on the project\'s own topic', () => {
   }
 });
 
+// The three documents that give an agent the research sequence, read as text.
+const LF = String.fromCharCode(10);
+const sequenceDocs = () => ({
+  'AGENTS.md': readText(path.join(KIT_ROOT, '..', 'AGENTS.md'), ''),
+  'template/AGENTS.md': readText(path.join(TEMPLATE_DIR, 'AGENTS.md'), ''),
+  'skill/SKILL.md': readText(path.join(KIT_ROOT, 'skill', 'SKILL.md'), ''),
+});
+const flat = (text) => text.split(LF).map((line) => line.trim()).join(' ');
+
+// Independent audit 2026-11-04, FP-056 (F-9): the root AGENTS.md and the template gave the sequence
+// as "decompose -> contract -> collect -> gate -> brief", while the skill - and the MCP's `collect` -
+// put the prior between the contract and the collection, so an agent reading AGENTS.md alone never
+// heard of the one step that is possible only before the first page (ADR-0039). One line now, in
+// the three, with the prior named as optional.
+test('the root AGENTS.md, the template and the skill state one sequence, the prior named as optional', () => {
+  const lines = Object.entries(sequenceDocs()).map(([file, text]) => {
+    const found = text.match(/^(?:The sequence is )?(decompose -> .*?)[.]?$/m);
+    assert.ok(found, `${file} no longer states the sequence - this test is vacuous there`);
+    return [file, found[1]];
+  });
+  for (const [file, line] of lines) {
+    assert.equal(line, lines[0][1], `${file} gives the sequence as "${line}", ${lines[0][0]} as "${lines[0][1]}"`);
+  }
+  assert.ok(lines[0][1].includes('contract -> prior (optional) -> collect'), `the prior is not named as optional: ${lines[0][1]}`);
+});
+
+// Independent audit 2026-11-04, FP-056 (F-9), its second half: the root AGENTS.md numbered Rule 1's
+// steps 0, 1, 3, 4, 5, 6 - no step 2 - from the day the file was adopted. The prior is step 2 in both
+// copies now, and the sentences that name the review steps by number name those steps.
+test('both AGENTS.md copies number Rule 1\'s steps from 0 with no gap, and name the review steps by those numbers', () => {
+  const docs = sequenceDocs();
+  for (const file of ['AGENTS.md', 'template/AGENTS.md']) {
+    const rule1 = docs[file].split(`${LF}## Rule 1 `)[1]?.split(`${LF}## `)[0] ?? '';
+    const steps = [...rule1.matchAll(/^([0-9]+)[.] (?:[*][*])?([A-Za-z]+)/gm)].map((m) => ({ n: Number(m[1]), word: m[2] }));
+    assert.ok(steps.length >= 6, `${file}: found ${steps.length} steps in Rule 1 - this test is looking in the wrong place`);
+    assert.deepEqual(steps.map((s) => s.n), steps.map((_, i) => i), `${file} numbers Rule 1's steps ${steps.map((s) => s.n).join(', ')}`);
+    const at = (word) => steps.find((s) => s.word === word)?.n;
+    const named = file === 'AGENTS.md'
+      ? `Classifying the map (step ${at('Decompose')}), rewriting the findings (step ${at('Rewrite')})`
+      : `Steps ${at('Decompose')}, ${at('Rewrite')} and ${at('Hand')} are the review`;
+    assert.ok(flat(rule1).includes(named), `${file} does not say "${named}"`);
+  }
+});
+
+// Independent audit 2026-11-04, FP-078 (F-16): the template's standing protocol called its five
+// rules "Documentation, not enforcement: no check judges prose", and three lines on, rule 1
+// "Enforced". The root AGENTS.md says which rule the commit gate enforces; the template now does too.
+test('each AGENTS.md copy says which of its standing rules the commit gate enforces', () => {
+  const docs = sequenceDocs();
+  for (const file of ['AGENTS.md', 'template/AGENTS.md']) {
+    const opening = flat(docs[file].split(`${LF}## The standing protocol`)[1]?.split(`${LF}1. `)[0] ?? '');
+    assert.ok(opening.includes('not enforcement'), `${file}: the protocol's opening was not found - this test is vacuous there`);
+    assert.ok(opening.includes('Rule 1 is enforced by the commit gate'), `${file} says "not enforcement" and never which rule a gate enforces: ${opening}`);
+  }
+});
+
 // The fresh-eyes re-review of ab08129 (2026-11-08), F1: the topic - a flag, a builder's request, a
 // remote agent's `collect` - was written as it stood into the contract's heading and the map's Topic
 // section, and `Styling the <select> element`, a PHP processing instruction or a topic opening with

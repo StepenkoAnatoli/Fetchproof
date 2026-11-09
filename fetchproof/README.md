@@ -254,6 +254,12 @@ separate field, `buildAuthorized`, and a valid collected corpus reports `PASS` w
 | 2 | incomplete, or a format major this build does not implement |
 | 3 | validation was blocked and reached no verdict |
 
+**The manifest is self-attested.** Its digests show that nothing in the package changed after
+it was written, not who wrote it or from what: an `EVIDENCE.md` rewritten with a manifest
+rewritten to match validates `PASS`. Check it against the source commit it names
+(`source.repository` at `source.commit`) before you rely on it. `README-FIRST.md` and
+`validate`'s text for a `PASS` say the same (ADR-0221).
+
 **Authorization is derived, never requested.** There is no `--build-authorized`, and the
 CLI **refuses** it rather than ignoring it:
 
@@ -573,7 +579,7 @@ node fetchproof/bin/selftest.mjs            # all of it
 node fetchproof/bin/selftest.mjs gate hook  # just these files
 ```
 
-2603 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
+2612 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
 the assertions settled (ADR-0021), and each test is raced against a watchdog
 (`FETCHPROOF_TEST_TIMEOUT`, default 60s; a test that says so is given up to ten periods).
 

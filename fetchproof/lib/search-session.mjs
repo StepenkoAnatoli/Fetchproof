@@ -176,7 +176,8 @@ export function searchSession({
   // The SEARCH side (ADR-0027). Absent means "the fetch adapter", which is what every
   // caller did before the split - so an un-updated caller behaves exactly as before.
   searchAdapter = null,
-  // Several providers: asked in parallel and interleaved by rank. One stays one.
+  // Several providers: asked one after another, in the order given, and interleaved by rank
+  // (`askAll`; a search adapter is synchronous). One stays one.
   searchAdapters = null,
   // The search provider was named by the operator (`selectSearch`'s `explicit`): a failure on
   // it is a failed search, never degraded to the fetch provider's own (#317, ADR-0033).

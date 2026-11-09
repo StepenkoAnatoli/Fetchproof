@@ -80,7 +80,7 @@ spent credits are not spent again.
 
 ## Rule 1 - research first, then build
 
-The sequence is decompose -> contract -> collect -> gate -> brief.
+The sequence is decompose -> contract -> prior (optional) -> collect -> gate -> brief.
 
 0. **Decompose** (collector machine): `node "{{KIT}}/bin/decompose.mjs"` - it maps the project's own topic from `research/plan.json`; pass `--topic "<topic>"` only while the project is untitled, since a different topic is refused -
    drafts `research/MAP.md` seeded with the universal checklist. The tool contains no
@@ -88,18 +88,22 @@ The sequence is decompose -> contract -> collect -> gate -> brief.
    GAP.
 1. **Write the intent** in `research/DISCOVERY.md` under `## Build intent`, and enumerate
    the blocking unknowns FROM the map.
-2. **Collect**: `node "{{KIT}}/bin/research.mjs" --plan research/plan.json`. Prefer the page
+2. **Register your prior** - optional, and possible only now:
+   `node "{{KIT}}/bin/prior.mjs" "<what you expect>"`. Write what you expect the evidence to
+   say, and what you know you cannot know yet. It is chained into the ledger ahead of the
+   first page and refused once a page has been collected. Nothing grades it.
+3. **Collect**: `node "{{KIT}}/bin/research.mjs" --plan research/plan.json`. Prefer the page
    that *owns* the fact over any write-up about it.
-3. **Rewrite** each auto-extracted `Finding` cell into a real claim, keeping the `Raw`
+4. **Rewrite** each auto-extracted `Finding` cell into a real claim, keeping the `Raw`
    cell pointing at the cached page. Where a claim rests on one sentence, add it as
    `[quote: the sentence, copied from the capture]` - the gate checks it is really there.
    After a refresh, a citation of the replaced row passes only if its quoted words
    survived; re-read the new row anyway. A cited page a refresh found gone fails.
-4. **Gate**: `node "{{KIT}}/bin/preflight.mjs"`. **Do not start building until it prints
+5. **Gate**: `node "{{KIT}}/bin/preflight.mjs"`. **Do not start building until it prints
    PASS.** Evidence must be *fetched*, not typed, and by a named transport.
-5. **Hand off**: write `research/BRIEF.md`.
+6. **Hand off**: write `research/BRIEF.md`.
 
-Steps 0, 3 and 5 are the review, and **the review is your job** - classifying the map,
+Steps 0, 4 and 6 are the review, and **the review is your job** - classifying the map,
 rewriting the findings and answering the brief's **TODO** sections are what make a corpus
 approved research. Declare it in the brief with the line `Reviewed by: agent`; a package
 carries it as `review.by`. There is no human review step.
@@ -145,6 +149,9 @@ The key lives in the CLI config or the environment. Never write it into this rep
 
 Five rules for how work here is committed and recorded. Documentation, not enforcement:
 no check judges prose, because a gate that judges prose is a gate that will be wrong.
+Rule 1 is enforced by the commit gate, for staging only: it checks that the map was
+staged, not what it says. The rest are carried by review and by the record these rules
+produce.
 
 1. **Architecture map current in the same commit.** A commit touching a declared code
    path (`research/kit.json`) stages `docs/ARCHITECTURE.md` with it. Enforced - and a

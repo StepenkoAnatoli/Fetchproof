@@ -87,3 +87,18 @@ result file:
   for the hook to enforce it: the hook runs the deployed gate against the checkout.
 - `template/AGENTS.md` does not change: scaffolded projects carry rule 5 as prose, as
   before, because the check does not apply to them.
+
+## Amendment, 2026-11-09 - `--no-verify` records nothing
+
+The decision's last item says that `git commit --no-verify` "goes through and is recorded in
+`research/overrides.log`, as for every other block", and the consequences that it "still works and
+is still recorded". It records nothing: `--no-verify` skips the hook, and a hook git did not run
+writes no line, so the log holds nothing for such a commit. The suite rule's own block says so - its
+fix ends "git commit --no-verify overrides, and records nothing - say so in your reply" - as
+AGENTS.md and preflight's `gate-integrity` pass do. A deliberate commit on a red suite is still
+possible; what makes it visible is its author's reply and commit report, not the log. The rest of
+this decision stands.
+
+Found while fixing the GATE_OFF reason's claim of a record (independent audit 2026-11-04, FP-083
+(H-2); ADR-0225), by reading the other claims of what is recorded; ADR-0081 and ADR-0093 carry the
+same correction.

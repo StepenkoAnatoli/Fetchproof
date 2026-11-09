@@ -59,7 +59,10 @@ Locked decisions for this project. Do not revisit these without the human.
 - Evidence must be *fetched*, not typed: every citation resolves through the hash-chained
   `research/raw/.fetches.jsonl`, written only by the collector.
 - The gate fails **open** and loudly by default, because a broken gate that blocks every
-  commit on the machine is worse than no gate. `--fail-closed` inverts that deliberately.
+  commit on the machine is worse than no gate. `--fail-closed` writes `"failOpen": false`, and
+  the commit hook then blocks a commit the gate cannot judge, too, when it reads that file - at
+  commit time, from `FETCHPROOF_CONFIG`'s file or else `~/.agents/fetchproof.config.json`, so a
+  committer's environment can still let a commit through unjudged.
 - Overrides are `git commit --no-verify`, a deliberate `research/GATE_OFF`, and a
   repository-local `core.hooksPath` (silent by nature; detected by `doctor.mjs` and
   preflight), all recorded in `research/overrides.log` and counted by `doctor.mjs`.

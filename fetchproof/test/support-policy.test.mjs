@@ -362,6 +362,23 @@ test('a check count the docs state is the registry\'s', async () => {
   }
 });
 
+// Independent audit 2026-11-04, FP-044 (D-2): "`--fail-closed` inverts" the fail-open posture, while
+// the commit hook reads the posture at commit time - from the file FETCHPROOF_CONFIG names, else
+// ~/.agents/fetchproof.config.json, and a file that is not there is fail-open - so a committer's
+// environment can still let a commit through unjudged. The README stopped saying it; CONTEXT.md, the
+// root contract's decisions and `install-hooks --help` still did.
+test('nothing says --fail-closed inverts the fail-open posture, and install-hooks --help says where the hook reads it', () => {
+  const LF = String.fromCharCode(10);
+  for (const rel of [...OPERATOR_DOCS, 'CONTEXT.md', 'research/DISCOVERY.md', 'fetchproof/bin/install-hooks.mjs']) {
+    for (const [n, line] of readDoc(rel).split(LF).entries()) {
+      assert.ok(!(line.includes('fail-closed') && /invert/i.test(line)), `${rel}:${n + 1} says --fail-closed inverts the posture: ${line.trim()}`);
+    }
+  }
+  const help = readDoc('fetchproof/bin/install-hooks.mjs').split('--fail-closed  ')[1]?.split('process.exit(0)')[0] ?? '';
+  assert.ok(help.includes('failOpen'), 'the --fail-closed line of install-hooks --help was not found - this test is vacuous');
+  assert.ok(help.includes('FETCHPROOF_CONFIG') && help.includes('at each commit'), `install-hooks --help does not say where and when the commit hook reads the posture:${LF}${help}`);
+});
+
 // FETCHPROOF_ALLOW_UNSUP (2026-09-30, ADR-0108): a contributor with no Python can ask for
 // a green LOCAL run, told plainly that it was not a full pass; CI ignores the opt-in, so a
 // missing interpreter there still blocks. Exercised on a real run of one group that needs
