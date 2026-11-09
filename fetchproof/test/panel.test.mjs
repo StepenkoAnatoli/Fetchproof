@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { test, describe, assert, assertEqual, tempDir, fs, path, makeProject, requireGit, requireSymlink, fixtureInitArgs, KIT_ROOT } from './harness.mjs';
 import { writeText, readText } from '../lib/core.mjs';
 import { createPanel, PANEL_COMMANDS, PANEL_HOST, MAX_BODY_BYTES, keyProblem, projectTopic, builderInstructions } from '../lib/panel.mjs';
-import { writeResult, recordTrustedResult, setPaused } from '../lib/requests.mjs';
+import { writeResult, recordTrustedResult, setPaused, readAutoCollect } from '../lib/requests.mjs';
 
 describe('panel');
 
@@ -399,6 +399,84 @@ test('an auto-collect cycle and a command run share one lock: neither runs besid
     assertEqual((await api(ctx, '/api/state')).json.running, null, 'the cycle kept the lock');
     assertEqual((await api(ctx, '/api/run', { command: 'preflight' })).status, 200);
   } finally { release(); await ctx.panel.close(); }
+});
+
+/** A project with one request waiting, and a stand-in for git and the kit's children of a cycle. */
+function meterCycle(research) {
+  const project = makeProject(undefined, { content: true, topic: 'Meter beside the panel lock' });
+  writeText(path.join(project, 'research', 'requests', 'attempt.json'), JSON.stringify({
+    fact: 'Offline attempt accounting', blocks: 'daily admission', queries: ['offline synthetic query'], maxPages: 1,
+  }));
+  const autoExec = async (command, args) => {
+    if (command === 'git') {
+      if (args[0] === 'rev-parse' && args[1] === '--show-toplevel') return { code: 0, output: project };
+      if (args[0] === 'rev-parse') return { code: 1, output: 'offline fixture has no upstream' };
+      return { code: 0, output: '' };
+    }
+    if (path.basename(String(args[0])) === 'research.mjs') return research();
+    return { code: 0, output: 'PASS (offline preflight stand-in)' };
+  };
+  return { project, autoExec };
+}
+
+// Independent audit 2026-11-04, FP-052 (E-9), the fix's pre-mortem: the meter's lock is taken in the
+// panel's own process, beside `running`, which a cycle holds across its whole collection. The meter's
+// lock is held for one synchronous step and never across an await, so it is free while the run is in
+// flight, and the panel's own meter writers - the settings save and Resume - answer then, instead of
+// waiting on a lock their own process holds. Green before the lock existed, by design: it pins that
+// the lock never spans the collection.
+test('while the panel\'s own cycle collects, the meter\'s lock is free, settings and Resume answer, and the run settles exactly', async () => {
+  const m = machine();
+  const lock = path.join(m.dir, 'fetchproof.autocollect.lock');
+  const during = {};
+  let ctx = null;
+  const { project, autoExec } = meterCycle(async () => {
+    during.lockFree = !fs.existsSync(lock);
+    during.save = (await api(ctx, '/api/autocollect', { settings: { intervalMinutes: 7 } })).status;
+    during.resume = (await api(ctx, '/api/requests/resume', {})).status;
+    return { code: 1, output: 'offline failed exit', accounting: { type: 'fetchproof-accounting', spent: 1, stoppedOn: '' } };
+  });
+  ctx = await started({ machine: m, project, autoExec });
+  try {
+    await ctx.panel.autoCollect.cycle({ force: true });
+    assertEqual(during.lockFree, true, 'the meter\'s lock was held across the collection');
+    assertEqual(during.save, 200, 'the settings save waited on, or was refused by, a lock its own process held');
+    assertEqual(during.resume, 200, 'Resume waited on, or was refused by, a lock its own process held');
+    const meter = readAutoCollect(m.env);
+    assertEqual(meter.settings.intervalMinutes, 7, 'the settlement put back a meter read before the settings were saved');
+    assertEqual(meter.spent.pages, 1, 'the run was not settled at its one measured page');
+    assertEqual(meter.paused, '');
+    assertEqual(fs.readdirSync(m.dir).filter((name) => name.startsWith('fetchproof.autocollect.lock')).join(), '', 'a meter lock or claim was left');
+  } finally { await ctx.panel.close(); }
+});
+
+// Independent audit 2026-11-04, FP-052 (E-9): a meter the panel cannot lock is refused on every route
+// with the lock's own words - what stands in its place, that the meter was not changed, and the
+// command that clears it - where, without a status, Resume and Check now would answer only "the panel
+// hit an error".
+test('a meter the panel cannot lock is refused with the lock\'s words, and nothing is changed or collected', async () => {
+  const m = machine();
+  const meterFile = path.join(m.dir, 'fetchproof.autocollect.json');
+  writeText(meterFile, `${JSON.stringify({ mode: 'off', dailyPages: 20 })}\n`);
+  const before = readText(meterFile);
+  const lock = path.join(m.dir, 'fetchproof.autocollect.lock');
+  fs.mkdirSync(lock);
+  let researched = false;
+  const { project, autoExec } = meterCycle(async () => { researched = true; return { code: 0, output: '' }; });
+  const ctx = await started({ machine: m, project, autoExec });
+  try {
+    for (const [route, body] of [['/api/autocollect', { settings: { intervalMinutes: 7 } }], ['/api/requests/resume', {}], ['/api/requests/check', {}]]) {
+      const res = await api(ctx, route, body);
+      assertEqual(res.status, 409, `${route}: ${res.text}`);
+      assert(String(res.json?.error).startsWith(`the daily page meter's lock is a directory, not a lock file: ${lock}. The meter was not changed.`), `${route}: ${res.text}`);
+      assert((process.platform === 'win32' ? /rmdir "/ : /rm -r "/).test(res.json.error), `${route}: the remedy does not remove a directory`);
+    }
+    assertEqual(readText(meterFile), before, 'the meter changed without its lock');
+    assertEqual(researched, false, 'research ran while the meter could not be locked');
+  } finally {
+    fs.rmSync(lock, { recursive: true, force: true });
+    await ctx.panel.close();
+  }
 });
 
 test('the brief is read from the project and never written', async () => {

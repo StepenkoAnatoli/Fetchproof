@@ -10,6 +10,9 @@
 // Every writer of the chain holds one O_EXCL lock while it does its read-modify-write
 // (ADR-0020). An unlocked append is not a smaller version of the same operation - it is
 // the operation with the guarantee removed.
+//
+// The same lock code serves a lock file of any name, with that lock's own words in its
+// refusals: the daily page meter's, beside the machine config (`withLockFile`, ADR-0237).
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -42,7 +45,19 @@ import { kitCommand } from './core.mjs';
 const STUB_STALE_MS = 30_000;
 const FOREIGN_STALE_MS = 15 * 60_000;
 const LOCK_WAIT_MS = 120_000;
-const held = new Map(); // root -> { token, depth }
+const held = new Map(); // the lock file, resolved -> { token, depth }
+
+/**
+ * What a lock's refusals say: whose lock it is, what did not happen, who writes it, and why a live
+ * holder is waited on. The collector's by default; another lock passes its own to `withLockFile`.
+ */
+const COLLECTOR_WORDS = Object.freeze({
+  lock: "the collector's lock",
+  section: "the collector's exclusive section",
+  outcome: 'Nothing was collected.',
+  holder: 'collector',
+  slow: 'a long collection',
+});
 
 // ---------------------------------------------------------------- hashing
 
@@ -278,7 +293,7 @@ export function recoveryClaimPrefix(lock) {
  * thread never has two claims under way.
  *
  * For any lock the kit takes with `wx`, not only the collector's: the daily page meter's
- * (independent audit 2026-11-04, FP-052 (E-9)) is expected to be the next. Returns
+ * (independent audit 2026-11-04, FP-052 (E-9)) takes it through `withLockFile` (ADR-0237). Returns
  * `{ freed: true }` when the path is to be tried again at once - the holder removed here, gone
  * already, or no longer a file, which the caller's own look then refuses - and
  * `{ freed: false, why, blocker }` when the caller is to wait: `blocker` is `{ file, holder, claim }`,
@@ -323,10 +338,10 @@ export function recoverStaleLock(file) {
 }
 
 /** A lock judged stale that could not be removed: LOCK_STUCK, with the command that removes it. */
-function stuckRefusal(file, why, err) {
+function stuckRefusal(file, why, err, words = COLLECTOR_WORDS) {
   const stuck = new Error(
-    `the collector's lock looks stale (${why}) but could not be removed (${err.code}): ${file}. Nothing was collected.\n`
-    + `No collector is holding it, so remove it by hand: ${process.platform === 'win32' ? `del "${file}"` : `rm ${file}`}`,
+    `${words.lock} looks stale (${why}) but could not be removed (${err.code}): ${file}. ${words.outcome}\n`
+    + `No ${words.holder} is holding it, so remove it by hand: ${process.platform === 'win32' ? `del "${file}"` : `rm ${file}`}`,
   );
   stuck.code = 'LOCK_STUCK';
   return stuck;
@@ -337,14 +352,14 @@ function stuckRefusal(file, why, err) {
  * what it is (independent audit 2026-11-04, FP-051 (E-8)). No `rmdir /s`: PowerShell, where `rmdir`
  * is `Remove-Item`, reads the `/s` as a path.
  */
-function notALockFile(file, kind) {
+function notALockFile(file, kind, words = COLLECTOR_WORDS) {
   const win = process.platform === 'win32';
   let remove = win ? `del "${file}"` : `rm "${file}"`;
   if (kind === 'directory') remove = win ? `rmdir "${file}"` : `rm -r "${file}"`;
   else if (win && kind === 'symbolic link' && pointsAtFolder(file)) remove = `rmdir "${file}"`;
   const refusal = new Error(
-    `the collector's lock is a ${kind}, not a lock file: ${file}. Nothing was collected.\n`
-    + `A collector only ever writes a file there, so no collector made this ${kind} and none will remove it. `
+    `${words.lock} is a ${kind}, not a lock file: ${file}. ${words.outcome}\n`
+    + `A ${words.holder} only ever writes a file there, so no ${words.holder} made this ${kind} and none will remove it. `
     + `Look at it, then remove it by hand: ${remove}`,
   );
   refusal.code = 'LOCK_STUCK';
@@ -379,18 +394,18 @@ function pointsAtFolder(file) {
  * the diagnosis, the pid check and the remedy, and re-throwing it as an uncaught error buried all
  * three under a stack trace (found 2026-10-01).
  */
-function heldRefusal(file, why, blocker) {
+function heldRefusal(file, why, blocker, words = COLLECTOR_WORDS) {
   const what = blocker.claim ? 'recovery claim' : 'lock';
   const pid = blocker.holder?.pid;
   const age = Math.round(lockAge(blocker.file) / 60_000);
   const refusal = new Error(
-    `the collector's exclusive section is still held (${why}): ${file}. Nothing was collected.\n`
+    `${words.section} is still held (${why}): ${file}. ${words.outcome}\n`
     + (blocker.claim ? `The lock looks stale, and another process's recovery of it is under way: ${blocker.file}\n` : '')
     + `The ${what} is ${age}m old.\n`
     + (pid
       ? `If pid ${pid} is not a fetchproof run, its number has been REUSED and the ${what} is stale:\n`
         + `  ${process.platform === 'win32' ? `tasklist /FI "PID eq ${pid}"` : `ps -p ${pid} -o pid,lastcomm,args`}\n`
-        + 'A live pid is never evicted automatically, because a long collection looks identical to a hung one.\n'
+        + `A live pid is never evicted automatically, because ${words.slow} looks identical to a hung one.\n`
       : '')
     + (blocker.claim
       ? `If that recovery is genuinely gone, delete its claim, not the lock: ${blocker.file} - the next run recovers the lock itself.`
@@ -400,13 +415,13 @@ function heldRefusal(file, why, blocker) {
   return refusal;
 }
 
-function acquire(root, { waitMs = LOCK_WAIT_MS } = {}) {
-  const file = lockFile(root);
+function acquire(file, { waitMs = LOCK_WAIT_MS, words = COLLECTOR_WORDS } = {}) {
   ensureDir(path.dirname(file));
   const token = { pid: process.pid, host: os.hostname(), nonce: crypto.randomBytes(8).toString('hex'), at: nowIso() };
   // `waitMs` is a test seam in the same spirit as `materializeIndex`'s injectable git: the
   // wait is 120 s, and a refusal that can only be reached by waiting it out is a refusal no
-  // test can afford to pin. Nothing outside the suite passes it.
+  // test can afford to pin. Nothing outside the suite passes it to `withLock`; the meter's
+  // lock passes its own, shorter wait to `withLockFile` (ADR-0237).
   const deadline = Date.now() + waitMs;
   for (;;) {
     try {
@@ -422,7 +437,7 @@ function acquire(root, { waitMs = LOCK_WAIT_MS } = {}) {
     // once it was 30 s old its removal failed (EPERM) with a `del` that cannot remove a directory.
     const kind = lockKind(file);
     if (kind === null) continue; // released since the open: the next open takes it or finds who did
-    if (kind !== 'file') throw notALockFile(file, kind);
+    if (kind !== 'file') throw notALockFile(file, kind, words);
     const holder = readHolder(file);
 
     // An unidentifiable holder reaches the staleness test too. It used to be waited on
@@ -443,23 +458,19 @@ function acquire(root, { waitMs = LOCK_WAIT_MS } = {}) {
         // 2026-10-01, break-test: a read-only research/raw holding a stale lock, and a
         // .fetches.lock that is a DIRECTORY, each hung until they were killed from outside -
         // 250 s and 8 s measured, at 100% of a core).
-        throw stuckRefusal(file, why, err);
+        throw stuckRefusal(file, why, err, words);
       }
       if (outcome.freed) continue;
       ({ why, blocker } = outcome);
     }
 
-    if (Date.now() > deadline) throw heldRefusal(file, why, blocker);
+    if (Date.now() > deadline) throw heldRefusal(file, why, blocker, words);
     // Two recoveries that saw each other's claims both stood back; a pause of its own parts them.
     sleep(blocker.claim ? 10 + Math.floor(Math.random() * 90) : 50);
   }
 }
 
-function release(root, token) {
-  const file = lockFile(root);
-  let holder = null;
-  try { holder = JSON.parse(readText(file, '')); } catch { holder = null; }
-
+function release(file, token) {
   // Ownership must be POSITIVELY confirmed. An unreadable lock is not permission to
   // remove one.
   //
@@ -473,8 +484,51 @@ function release(root, token) {
   //
   // Failing to release is the safe direction: the lock is left behind and the existing
   // staleness path recovers it. Deleting someone else's is not recoverable.
-  if (!holder || holder.nonce !== token.nonce) return;
-  try { fs.unlinkSync(file); } catch { /* already gone */ }
+  //
+  // Tried again on EBUSY and EPERM, as a claim's removal is (ADR-0226), because a lock left by a
+  // process that goes on living names a pid that is alive: the meter's lock is taken again and
+  // again by the panel, which runs for days, and every later write would wait on it (ADR-0237).
+  // Each try reads the holder again first. A claim's name is its writer's alone; a lock's path is
+  // anyone's: between two tries a contender on another host may have recovered this lock as stale
+  // (ADR-0025's bound for a host it cannot ask) and taken its own, and a try on the first reading
+  // would delete that one.
+  for (let attempt = 1; ; attempt += 1) {
+    const holder = readHolder(file);
+    if (!holder || holder.nonce !== token.nonce) return;
+    try {
+      fs.unlinkSync(file);
+      return;
+    } catch (err) {
+      if (attempt >= 5 || (err.code !== 'EBUSY' && err.code !== 'EPERM')) return;
+      sleep(20);
+    }
+  }
+}
+
+/** The section of one lock file, reentrant in this thread; `options` go to `acquire`. */
+function exclusive(file, fn, options) {
+  const key = path.resolve(file);
+  const current = held.get(key);
+  if (current) {
+    current.depth += 1;
+    try { return fn(); } finally { current.depth -= 1; }
+  }
+
+  const token = acquire(file, options);
+  held.set(key, { token, depth: 1 });
+
+  try {
+    return fn();
+  } finally {
+    const entry = held.get(key);
+    if (entry) {
+      entry.depth -= 1;
+      if (entry.depth <= 0) {
+        held.delete(key);
+        release(file, token);
+      }
+    }
+  }
 }
 
 /**
@@ -486,33 +540,25 @@ function release(root, token) {
  * holder still EXISTS, not how long it has been there.
  */
 export function withLock(root, fn, { waitMs } = {}) {
-  const key = path.resolve(root);
-  const current = held.get(key);
-  if (current) {
-    current.depth += 1;
-    try { return fn(); } finally { current.depth -= 1; }
-  }
+  return exclusive(lockFile(root), fn, { waitMs });
+}
 
-  const token = acquire(root, waitMs === undefined ? {} : { waitMs });
-  held.set(key, { token, depth: 1 });
-
-  try {
-    return fn();
-  } finally {
-    const entry = held.get(key);
-    if (entry) {
-      entry.depth -= 1;
-      if (entry.depth <= 0) {
-        held.delete(key);
-        release(root, token);
-      }
-    }
-  }
+/**
+ * `withLock` for the lock file `file`, whatever its name and folder (independent audit 2026-11-04,
+ * FP-052 (E-9); ADR-0237): the same `wx` acquisition, ADR-0025's four rules for its holders, the
+ * recovery claim for a stale one (ADR-0226), the refusal of a path that is not a file, and a
+ * release only of what this acquisition made. `words` are that lock's, for its refusals - the
+ * shape of `COLLECTOR_WORDS` - and `waitMs` its wait, 120 s when not given. `fn` runs synchronously
+ * inside the section: a section held across an await would be entered again, in this process, by
+ * whatever ran meanwhile.
+ */
+export function withLockFile(file, fn, { waitMs, words } = {}) {
+  return exclusive(file, fn, { waitMs, words });
 }
 
 /** Does this process currently hold the section for that project? */
 export function holdsLock(root) {
-  return held.has(path.resolve(root));
+  return held.has(path.resolve(lockFile(root)));
 }
 
 // ---------------------------------------------------------------- append

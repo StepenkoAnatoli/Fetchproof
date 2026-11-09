@@ -12,6 +12,7 @@ import { parseTable, appendRow } from '../lib/corpus.mjs';
 import { planProblems, contractUnknownIds } from '../lib/research-run.mjs';
 import {
   requestProblems, requestProblemsResolved, urlProblem, applyRequest, listRequests, writeResult, settingsProblem, saveAutoCollect, readAutoCollect, requestPages,
+  autoCollectPath, recordSpend, reserveCollection, settleCollection, setPaused, recordTrustedResult, isTrustedResult,
 } from '../lib/requests.mjs';
 import { createAutoCollect, execFile, spentPages, creditsStopped } from '../lib/auto-collect.mjs';
 import { builderInstructions } from '../lib/panel.mjs';
@@ -87,6 +88,49 @@ test('settings accept only the two modes and a folder inside the repository', ()
   for (const bad of [{ mode: 'approve' }, { mode: 'always' }, { perRequestPages: 26 }, { dailyPages: -1 }, { intervalMinutes: 0 },
     { topicsFolder: '../outside' }, { topicsFolder: '/abs' }, { topicsFolder: 'C:/x' }, { topicsFolder: '.git' }, { fallback: true }]) {
     assert(settingsProblem(bad), `${JSON.stringify(bad)} was accepted`);
+  }
+});
+
+// Independent audit 2026-11-04, FP-052 (E-9): the meter is changed under one lock of its own, and
+// every writer of the file takes it - a writer that did not would read before a reservation and
+// put the meter back without it, losing it as surely as the race the lock closes. A lock path that
+// is not a file refuses each writer by the meter's own words and changes nothing; the readers take
+// no lock, since every write replaces the file whole.
+test('every writer of the daily page meter takes its lock, and a lock path that is not a file refuses each one', () => {
+  const home = tempDir('fp-meter-writers-');
+  const env = { HOME: home, USERPROFILE: home, APPDATA: home, FETCHPROOF_CONFIG: path.join(home, 'config.json') };
+  saveAutoCollect({ mode: 'auto', perRequestPages: 2, dailyPages: 5 }, env);
+  const project = makeProject(undefined, { content: true });
+  writeText(path.join(project, 'research', 'requests', 'held.json'), JSON.stringify(GOOD));
+  writeResult(project, 'held', { status: 'refused', problems: ['a fixture refusal'] });
+  const meter = autoCollectPath(env);
+  const before = readText(meter);
+  const lock = path.join(path.dirname(meter), 'fetchproof.autocollect.lock');
+  fs.mkdirSync(lock);
+  const reservation = { day: readAutoCollect(env).spent.day, pages: 1, pauseReason: 'an earlier run in flight', settled: false };
+  const writers = {
+    saveAutoCollect: () => saveAutoCollect({ dailyPages: 6 }, env),
+    recordSpend: () => recordSpend(1, env),
+    reserveCollection: () => reserveCollection(1, 'a run in flight', env),
+    settleCollection: () => settleCollection(reservation, 0, '', env),
+    setPaused: () => setPaused('operator inspection', env),
+    recordTrustedResult: () => recordTrustedResult(project, 'held', env),
+  };
+  try {
+    for (const [name, write] of Object.entries(writers)) {
+      let error = null;
+      try { write(); } catch (err) { error = err; }
+      assert(error, `${name} wrote the meter without its lock`);
+      assertEqual(error.code, 'LOCK_STUCK', `${name}: ${error.message}`);
+      assert(error.message.startsWith(`the daily page meter's lock is a directory, not a lock file: ${lock}. The meter was not changed.`), error.message);
+      assert((process.platform === 'win32' ? /rmdir "/ : /rm -r "/).test(error.message), `${name}: the remedy does not remove a directory`);
+      assertEqual(error.status, 409, `${name}: the panel would not show the refusal's words`);
+      assertEqual(readText(meter), before, `${name} changed the meter`);
+    }
+    assertEqual(readAutoCollect(env).settings.dailyPages, 5, 'a reader needed the lock');
+    assertEqual(isTrustedResult(project, 'held', env), false, 'a reader needed the lock');
+  } finally {
+    fs.rmSync(lock, { recursive: true, force: true });
   }
 });
 

@@ -21,6 +21,7 @@ import { duplicateKey, parseTable, appendRow, assertTablesWritable } from './cor
 import { DEPTH_SCRAPES, readPlan, taggedRequest } from './research-run.mjs';
 import { internalTarget, isInternal } from './http-transport.mjs';
 import { configPath } from './machine.mjs';
+import { withLockFile } from './provenance.mjs';
 
 export const REQUESTS_DIR = 'research/requests';
 export const REQUEST_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -305,6 +306,52 @@ export function autoCollectPath(env = process.env) {
   return path.join(path.dirname(configPath(env)), 'fetchproof.autocollect.json');
 }
 
+/** The meter's lock: beside the meter, so it is machine-local where the meter is (ADR-0237). */
+function meterLockPath(env) {
+  return path.join(path.dirname(configPath(env)), 'fetchproof.autocollect.lock');
+}
+
+/** What the meter's lock refusals say; the codes are the collector's, LOCK_HELD and LOCK_STUCK. */
+const METER_WORDS = Object.freeze({
+  lock: "the daily page meter's lock",
+  section: "the daily page meter's lock",
+  outcome: 'The meter was not changed.',
+  holder: 'fetchproof process',
+  slow: 'a slow meter write',
+});
+
+/**
+ * How long a meter write waits on another process's: a holder reads and writes one small file, so
+ * contention ends in milliseconds, and the panel waits with its page unanswered (ADR-0237).
+ */
+const METER_WAIT_MS = 10_000;
+
+/**
+ * Read the meter, change it and write it back as one step against every other process
+ * (independent audit 2026-11-04, FP-052 (E-9); ADR-0237). Every writer of the file goes through
+ * here, and `writeAutoCollect` has no other caller: two processes reserving at once were both
+ * admitted - each read room for its pages and no pause before either wrote - and a writer that
+ * read before another's change put the file back without it. The step is synchronous and the lock
+ * is never held across an await, so the panel's own process cannot wait on itself: its `running`
+ * lock is held across a whole collection and this one never is, and nothing that holds this one
+ * waits for `running`. A refusal of the lock carries status 409, so the panel shows its words.
+ * Readers take no lock: `writeText` replaces the file whole, so a reader sees the meter before a
+ * change or after it.
+ */
+function changeMeter(env, change) {
+  try {
+    return withLockFile(meterLockPath(env), () => {
+      const state = readAutoCollect(env);
+      const result = change(state);
+      writeAutoCollect(state, env);
+      return result;
+    }, { words: METER_WORDS, waitMs: METER_WAIT_MS });
+  } catch (err) {
+    if (err?.code === 'LOCK_HELD' || err?.code === 'LOCK_STUCK') err.status ??= 409;
+    throw err;
+  }
+}
+
 /** Why `patch` is not a valid settings change, or ''. */
 export function settingsProblem(patch) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return 'settings must be an object';
@@ -362,9 +409,7 @@ export function recordTrustedResult(project, id, env = process.env) {
   const requestHash = fileHash(request);
   const resultHash = fileHash(result);
   if (!requestHash || !resultHash) return false;
-  const state = readAutoCollect(env);
-  state.trustedResults[resultTrustKey(project, id)] = { requestHash, resultHash };
-  writeAutoCollect(state, env);
+  changeMeter(env, (state) => { state.trustedResults[resultTrustKey(project, id)] = { requestHash, resultHash }; });
   return true;
 }
 
@@ -378,33 +423,38 @@ export function isTrustedResult(project, id, env = process.env) {
 export function saveAutoCollect(patch, env = process.env) {
   const problem = settingsProblem(patch);
   if (problem) throw Object.assign(new Error(problem), { status: 400 });
-  const state = readAutoCollect(env);
-  state.settings = { ...state.settings, ...patch };
-  if (typeof state.settings.topicsFolder === 'string') state.settings.topicsFolder = state.settings.topicsFolder.trim().replace(/\\/g, '/');
-  writeAutoCollect(state, env);
-  return state;
+  return changeMeter(env, (state) => {
+    state.settings = { ...state.settings, ...patch };
+    if (typeof state.settings.topicsFolder === 'string') state.settings.topicsFolder = state.settings.topicsFolder.trim().replace(/\\/g, '/');
+    return state;
+  });
 }
 
 /** Add today's pages to the meter. */
 export function recordSpend(pages, env = process.env) {
-  const state = readAutoCollect(env);
-  state.spent.pages += Math.max(0, Number(pages) || 0);
-  writeAutoCollect(state, env);
-  return state;
+  return changeMeter(env, (state) => {
+    state.spent.pages += Math.max(0, Number(pages) || 0);
+    return state;
+  });
 }
 
+/**
+ * Admit `pages` against today's cap and pause the queue until they are settled. The pause is what
+ * holds a second collection back while this one runs; the meter's lock makes reading it and
+ * setting it one step, so two processes cannot both find it clear (ADR-0237).
+ */
 export function reserveCollection(pages, pauseReason, env = process.env) {
   if (!Number.isSafeInteger(pages) || pages < 0 || pages > REQUEST_LIMITS.maxPages || !pauseReason) {
     throw new Error('invalid collection reservation');
   }
-  const state = readAutoCollect(env);
-  if (state.paused) throw new Error('auto-collect is paused; collection was not started');
-  if (state.spent.pages + pages > state.settings.dailyPages) throw new Error('the daily page allowance changed; collection was not started');
-  const reservation = { day: state.spent.day, pages, pauseReason: String(pauseReason), settled: false };
-  state.spent.pages += pages;
-  state.paused = reservation.pauseReason;
-  writeAutoCollect(state, env);
-  return reservation;
+  return changeMeter(env, (state) => {
+    if (state.paused) throw new Error('auto-collect is paused; collection was not started');
+    if (state.spent.pages + pages > state.settings.dailyPages) throw new Error('the daily page allowance changed; collection was not started');
+    const reservation = { day: state.spent.day, pages, pauseReason: String(pauseReason), settled: false };
+    state.spent.pages += pages;
+    state.paused = reservation.pauseReason;
+    return reservation;
+  });
 }
 
 export function settleCollection(reservation, measured, pauseReason = '', env = process.env) {
@@ -412,26 +462,27 @@ export function settleCollection(reservation, measured, pauseReason = '', env = 
   if (measured !== null && (!Number.isSafeInteger(measured) || measured < 0 || measured > reservation.pages)) {
     throw new Error('invalid collection settlement');
   }
-  const state = readAutoCollect(env);
-  const charged = measured ?? reservation.pages;
-  const sameDay = state.spent.day === reservation.day;
-  if (sameDay && state.spent.pages >= reservation.pages) state.spent.pages -= reservation.pages - charged;
-  else state.spent.pages += charged;
-  let nextPause = String(pauseReason);
-  if (measured === null && !nextPause) nextPause = reservation.pauseReason;
-  if (!sameDay && state.spent.pages > state.settings.dailyPages && !nextPause) {
-    nextPause = 'collection crossed the daily meter boundary; its completion-day charge exceeds today\'s cap. Inspect the run before pressing Resume.';
-  }
-  if (state.paused === reservation.pauseReason || (!state.paused && nextPause)) state.paused = nextPause;
-  writeAutoCollect(state, env);
+  const settled = changeMeter(env, (state) => {
+    const charged = measured ?? reservation.pages;
+    const sameDay = state.spent.day === reservation.day;
+    if (sameDay && state.spent.pages >= reservation.pages) state.spent.pages -= reservation.pages - charged;
+    else state.spent.pages += charged;
+    let nextPause = String(pauseReason);
+    if (measured === null && !nextPause) nextPause = reservation.pauseReason;
+    if (!sameDay && state.spent.pages > state.settings.dailyPages && !nextPause) {
+      nextPause = 'collection crossed the daily meter boundary; its completion-day charge exceeds today\'s cap. Inspect the run before pressing Resume.';
+    }
+    if (state.paused === reservation.pauseReason || (!state.paused && nextPause)) state.paused = nextPause;
+    return state;
+  });
   reservation.settled = true;
-  return state;
+  return settled;
 }
 
 /** Stop auto-collect until the operator resumes it; '' resumes. */
 export function setPaused(reason, env = process.env) {
-  const state = readAutoCollect(env);
-  state.paused = String(reason ?? '');
-  writeAutoCollect(state, env);
-  return state;
+  return changeMeter(env, (state) => {
+    state.paused = String(reason ?? '');
+    return state;
+  });
 }

@@ -1,6 +1,6 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { test, describe, assert, assertEqual, tempDir, fs, path, KIT_ROOT, makeProject } from './harness.mjs';
+import { test, describe, assert, assertEqual, tempDir, fs, path, os, KIT_ROOT, makeProject } from './harness.mjs';
 import { readAutoCollect, saveAutoCollect, reserveCollection, settleCollection, autoCollectPath, recordSpend, setPaused } from '../lib/requests.mjs';
 import { createAutoCollect, execFile } from '../lib/auto-collect.mjs';
 import { today, writeJson } from '../lib/core.mjs';
@@ -246,4 +246,264 @@ test('a failed exit with measured spend settles its in-flight reservation', asyn
   assertEqual(status.paused, '');
   assertEqual(status.requests[0].status, 'failed');
   assertEqual(status.requests[0].pages, 1);
+});
+
+// ---------------------------------------------------------------- the meter across processes
+//
+// Independent audit 2026-11-04, FP-052 (E-9): `reserveCollection` and `settleCollection` read the
+// meter, changed it and wrote it back with nothing held between, serialised only by the panel's
+// `running`, inside one process. Two processes that both read the meter before either wrote were
+// both admitted - each saw room for its pages and no pause - and the later write put back a meter
+// that counted one of them; a settlement that read before another's wrote the other's away. Each
+// schedule below is set by flag files: the first writer is paused at its write by a stub in its own
+// process, and no time decides an outcome.
+
+/** The meter's lock and every recovery claim beside it, by name. */
+function meterLeftovers(env) {
+  return fs.readdirSync(path.dirname(autoCollectPath(env))).filter((name) => name.startsWith('fetchproof.autocollect.lock'));
+}
+
+/**
+ * A meter writer in a process of its own, `name`: `body` runs against requests.mjs, imported as
+ * `meter`, and whether it was done or refused is printed. `stub` runs first in its process.
+ */
+function meterWriter(scratch, name, body, stub = '') {
+  const script = `
+import fs from 'node:fs';
+import path from 'node:path';
+const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const flag = (what) => path.join(${JSON.stringify(scratch)}, ${JSON.stringify(name)} + '.' + what);
+const mark = (what) => fs.writeFileSync(flag(what), '');
+const until = (what) => { while (!fs.existsSync(flag(what))) nap(5); };
+${stub}
+const meter = await import(${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib', 'requests.mjs')).href)});
+const out = { done: false, error: null };
+try { ${body}; out.done = true; } catch (err) { out.error = { code: err.code ?? null, message: String(err.message ?? err) }; }
+process.stdout.write(JSON.stringify(out));
+`;
+  const file = path.join(scratch, `${name}.mjs`);
+  fs.writeFileSync(file, script);
+  const child = spawn(process.execPath, [file], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  let out = '';
+  let err = '';
+  let ended = false;
+  child.stdout.on('data', (data) => { out += data; });
+  child.stderr.on('data', (data) => { err += data; });
+  // Containment, not a verdict: a writer that never answers is killed before the harness's
+  // watchdog fires, so it fails this test instead of outliving it, polling for a flag.
+  const guard = setTimeout(() => child.kill(), 45_000);
+  const done = new Promise((resolve) => child.on('close', (status) => { ended = true; clearTimeout(guard); resolve(status); }));
+  return {
+    done,
+    ended: () => ended,
+    flagged: (what) => fs.existsSync(path.join(scratch, `${name}.${what}`)),
+    stderr: () => err,
+    async result() {
+      const status = await done;
+      assertEqual(status, 0, `${name} died instead of answering: ${err.slice(0, 300)}`);
+      return JSON.parse(out);
+    },
+  };
+}
+
+/** The barrier: the writer stops at its rename onto the meter, its reading and judging done, until `go`. */
+const PAUSED_AT_WRITE = `
+const rename = fs.renameSync;
+let paused = false;
+fs.renameSync = (from, to, ...rest) => {
+  if (!paused && path.basename(String(to)) === 'fetchproof.autocollect.json') { paused = true; mark('paused'); until('go'); }
+  return rename(from, to, ...rest);
+};`;
+
+/** The signal: the writer asks whether a lock's holder is alive - it found the lock held, and waits. */
+const WAITING_ON_A_HOLDER = `
+const kill = process.kill.bind(process);
+process.kill = (pid, signal) => { if (signal === 0) mark('waiting'); return kill(pid, signal); };`;
+
+/** Until `ready()` holds; a writer that ended first fails the test with what it said. */
+async function reached(ready, what, writer) {
+  while (!ready()) {
+    if (writer.ended() && !ready()) assert(false, `${what}: it ended first - ${writer.stderr().slice(0, 300)}`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+/** Until the second writer has finished, or has found the first's lock held and waits on it. */
+async function finishedOrWaiting(writer) {
+  while (!writer.ended() && !writer.flagged('waiting')) await new Promise((resolve) => setTimeout(resolve, 10));
+}
+
+test('two processes reserving against a meter with room for one page: exactly one is admitted', async () => {
+  const { base, env } = fixture();
+  const scratch = path.join(base, 'schedule');
+  fs.mkdirSync(scratch);
+  const reserve = (name) => `meter.reserveCollection(1, ${JSON.stringify(`${name} run in flight`)}, ${JSON.stringify(env)})`;
+  const first = meterWriter(scratch, 'first', reserve('first'), PAUSED_AT_WRITE);
+  let second = null;
+  try {
+    await reached(() => first.flagged('paused'), 'the first reservation coming to its write', first);
+    second = meterWriter(scratch, 'second', reserve('second'), WAITING_ON_A_HOLDER);
+    await finishedOrWaiting(second);
+    fs.writeFileSync(path.join(scratch, 'first.go'), '');
+    const [a, b] = [await first.result(), await second.result()];
+
+    assertEqual([a, b].filter((r) => r.done).length, 1, `both were admitted against room for one page: ${JSON.stringify([a, b])}`);
+    assertEqual(a.done, true, `the first, paused inside its write, was not admitted: ${JSON.stringify(a.error)}`);
+    assert(/auto-collect is paused/.test(b.error?.message ?? ''), `the second was not held back by the first's in-flight pause: ${JSON.stringify(b.error)}`);
+    const meter = readAutoCollect(env);
+    assertEqual(meter.spent.pages, 1, 'the meter does not count the one admission once');
+    assertEqual(meter.paused, 'first run in flight', 'the in-flight pause is not the admitted run\'s');
+    assertEqual(meterLeftovers(env).join(), '', 'a meter lock or recovery claim was left behind');
+  } finally {
+    fs.writeFileSync(path.join(scratch, 'first.go'), '');
+    await Promise.all([first.done, second?.done]);
+  }
+});
+
+test('two settlements in two processes keep the meter exact: each refund once, and the pause the later one clears', async () => {
+  const { base, env } = fixture();
+  saveAutoCollect({ perRequestPages: 4, dailyPages: 10 }, env);
+  const early = reserveCollection(3, 'early run in flight', env);
+  setPaused('', env); // the operator pressed Resume while it ran, and a second run was admitted beside it
+  const late = reserveCollection(3, 'late run in flight', env);
+  assertEqual(readAutoCollect(env).spent.pages, 6);
+  const scratch = path.join(base, 'schedule');
+  fs.mkdirSync(scratch);
+  const settle = (reservation, measured) => `meter.settleCollection(${JSON.stringify(reservation)}, ${measured}, '', ${JSON.stringify(env)})`;
+  // The early run measured 1 of its 3 pages and the late one 2 of its 3: 3 used in all.
+  const first = meterWriter(scratch, 'first', settle(early, 1), PAUSED_AT_WRITE);
+  let second = null;
+  try {
+    await reached(() => first.flagged('paused'), 'the first settlement coming to its write', first);
+    second = meterWriter(scratch, 'second', settle(late, 2), WAITING_ON_A_HOLDER);
+    await finishedOrWaiting(second);
+    fs.writeFileSync(path.join(scratch, 'first.go'), '');
+    const [a, b] = [await first.result(), await second.result()];
+
+    assertEqual(a.done && b.done, true, `a settlement was refused: ${JSON.stringify([a.error, b.error])}`);
+    const meter = readAutoCollect(env);
+    assertEqual(meter.spent.pages, 3, 'a settlement put back a meter read before the other\'s refund');
+    assertEqual(meter.paused, '', 'the late run\'s settlement was written away, so its in-flight pause holds the queue');
+    assertEqual(meterLeftovers(env).join(), '', 'a meter lock or recovery claim was left behind');
+  } finally {
+    fs.writeFileSync(path.join(scratch, 'first.go'), '');
+    await Promise.all([first.done, second?.done]);
+  }
+});
+
+// The fix's pre-mortem (independent audit 2026-11-04, FP-052 (E-9)): a writer killed inside its step
+// leaves the meter's lock behind, and a lock that held the meter shut until a person deleted it would
+// trade the race for a stopped queue. It is judged by the collector's rules (ADR-0025, ADR-0226): a
+// holder whose pid is gone is removed at once, inside a recovery claim.
+test('a meter lock left by a process that died is recovered at once, and neither it nor a claim is left', () => {
+  const { env } = fixture();
+  const lock = path.join(path.dirname(autoCollectPath(env)), 'fetchproof.autocollect.lock');
+  fs.writeFileSync(lock, JSON.stringify({ pid: 999_999, host: os.hostname(), nonce: 'dead', at: new Date().toISOString() }));
+  const reservation = reserveCollection(1, 'admitted after a crash', env);
+  assertEqual(reservation.pages, 1);
+  assertEqual(readAutoCollect(env).spent.pages, 1);
+  assertEqual(meterLeftovers(env).join(), '', 'the dead holder\'s lock, or a recovery claim, was left beside the meter');
+});
+
+// A live holder is never broken (ADR-0025) and is waited on; when the wait runs out the refusal names
+// the meter's lock and its holder, and the meter is as it was. The waiting process's clock moves a
+// minute at every reading, so its wait ends at the first look and no test sits out the real one.
+test('a meter lock held by a live process is waited on, then named, and the meter is not changed', () => {
+  const { env } = fixture();
+  const meter = autoCollectPath(env);
+  const lock = path.join(path.dirname(meter), 'fetchproof.autocollect.lock');
+  const holder = JSON.stringify({ pid: process.pid, host: os.hostname(), nonce: 'live', at: new Date().toISOString() });
+  fs.writeFileSync(lock, holder);
+  const before = fs.readFileSync(meter, 'utf8');
+  const script = `
+    const { reserveCollection } = await import(${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib', 'requests.mjs')).href)});
+    let now = Date.now();
+    Date.now = () => (now += 60_000);
+    let out;
+    try { reserveCollection(1, 'beside a live holder', ${JSON.stringify(env)}); out = { admitted: true }; }
+    catch (err) { out = { admitted: false, code: err.code ?? null, message: String(err.message ?? err) }; }
+    process.stdout.write(JSON.stringify(out));
+  `;
+  try {
+    const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: 45_000, windowsHide: true });
+    assertEqual(child.status, 0, `the writer died instead of answering: ${String(child.stderr).slice(0, 300)}`);
+    const out = JSON.parse(child.stdout);
+    assertEqual(out.admitted, false, 'a reservation was admitted while another process held the meter');
+    assertEqual(out.code, 'LOCK_HELD', out.message);
+    const opening = `the daily page meter's lock is still held (pid ${process.pid} is alive): ${lock}. The meter was not changed.`;
+    assert(out.message.startsWith(opening), out.message);
+    assert(/delete the lock file/.test(out.message), out.message);
+    assertEqual(fs.readFileSync(meter, 'utf8'), before, 'the meter changed under another process\'s lock');
+    assertEqual(fs.readFileSync(lock, 'utf8'), holder, 'a live holder\'s lock was broken');
+  } finally {
+    fs.rmSync(lock, { force: true });
+  }
+});
+
+// The fix's pre-mortem: the panel takes the meter's lock again and again and runs for days, so a lock
+// its release left - Windows refusing a removal for a moment while another program holds the file -
+// would name a pid that is alive and hold every later write back. The release is tried again on EBUSY
+// and EPERM, as a recovery claim's removal is (ADR-0226).
+test('a meter lock whose removal is refused for a moment is still released, and the next write goes ahead', () => {
+  const { env } = fixture();
+  const script = `
+    import fs from 'node:fs';
+    const unlink = fs.unlinkSync;
+    let refused = 0;
+    fs.unlinkSync = (target, ...rest) => {
+      if (String(target).endsWith('fetchproof.autocollect.lock') && refused < 2) {
+        refused += 1;
+        throw Object.assign(new Error('EBUSY: resource busy or locked, unlink'), { code: 'EBUSY' });
+      }
+      return unlink(target, ...rest);
+    };
+    const { setPaused } = await import(${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib', 'requests.mjs')).href)});
+    const out = { writes: 0, refused: 0, error: null };
+    try {
+      setPaused('first pause', ${JSON.stringify(env)});
+      out.writes += 1;
+      setPaused('second pause', ${JSON.stringify(env)});
+      out.writes += 1;
+    } catch (err) { out.error = { code: err.code ?? null, message: String(err.message ?? err) }; }
+    out.refused = refused;
+    process.stdout.write(JSON.stringify(out));
+  `;
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: 45_000, windowsHide: true });
+  assertEqual(child.status, 0, `the writer died instead of answering: ${String(child.stderr).slice(0, 300)}`);
+  const out = JSON.parse(child.stdout);
+  assertEqual(out.error, null, `the next write was held back by the lock its own process left: ${out.error?.message}`);
+  assertEqual(out.writes, 2);
+  assert(out.refused >= 1, 'the premise: no removal of the meter\'s lock was refused');
+  assertEqual(readAutoCollect(env).paused, 'second pause');
+  assertEqual(meterLeftovers(env).join(), '', 'the lock was left beside the meter');
+});
+
+test('a lock another process took between two tries of a refused removal is left to that process', () => {
+  const lock = path.join(tempDir('fp-release-'), 'fetchproof.autocollect.lock');
+  const script = `
+    import fs from 'node:fs';
+    const lock = ${JSON.stringify(lock)};
+    const unlink = fs.unlinkSync;
+    let refused = 0;
+    fs.unlinkSync = (target, ...rest) => {
+      if (String(target) === lock && refused < 1) {
+        refused += 1;
+        // While the removal is refused, a contender on another host recovers the lock as stale and takes its own.
+        fs.writeFileSync(lock, JSON.stringify({ pid: 4242, host: 'another-host', nonce: 'another-holder' }));
+        throw Object.assign(new Error('EBUSY: resource busy or locked, unlink'), { code: 'EBUSY' });
+      }
+      return unlink(target, ...rest);
+    };
+    const { withLockFile } = await import(${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib', 'provenance.mjs')).href)});
+    let ran = false;
+    withLockFile(lock, () => { ran = true; });
+    process.stdout.write(JSON.stringify({ ran, refused }));
+  `;
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: 45_000, windowsHide: true });
+  assertEqual(child.status, 0, `the child died instead of answering: ${String(child.stderr).slice(0, 300)}`);
+  const out = JSON.parse(child.stdout);
+  assert(out.ran, 'the premise: the section did not run');
+  assertEqual(out.refused, 1, 'the premise: the first removal was not refused');
+  assert(fs.existsSync(lock), "the release's next try deleted the lock another process had taken");
+  assertEqual(JSON.parse(fs.readFileSync(lock, 'utf8')).nonce, 'another-holder');
 });

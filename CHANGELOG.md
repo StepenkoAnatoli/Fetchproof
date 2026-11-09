@@ -5,6 +5,23 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: two processes can no longer both be admitted against the daily page meter, and no meter
+  write puts back a meter another process changed** (independent audit 2026-11-04, FP-052 (E-9);
+  ADR-0237). Auto-collect's reservation, its settlement, the settings save, Resume and the record of
+  a trusted result each read `fetchproof.autocollect.json`, changed it and wrote it back with nothing
+  held between processes - the panel's own lock serialises them only inside one process. Two
+  processes reserving against a cap with room for one page were both admitted, each finding room and
+  no pause, and the meter counted one: with barriers in every run, and released together in six
+  rounds of six. Two settlements at once ended a page over what the runs used, with the later run's
+  pause still holding the queue. Now every writer of the file reads, changes and writes it as one step
+  under a lock of its own beside it, `fetchproof.autocollect.lock`, taken and recovered as the
+  collector's lock is: a holder whose process is gone is removed at once inside a recovery claim, a
+  live one is never broken and is waited on for up to 10 s, and a path that is not a file is refused
+  at once - each refusal in the meter's own words, which the panel answers with 409 on every route,
+  Resume and Check now included. The lock is held for one read and write, never across a collection,
+  so the panel's settings and Resume answer while its own cycle runs. A lock's release refused for a
+  moment by another program holding the file is now tried again, for the collector's lock too; each
+  try reads the lock again first, so a lock another process took between two tries is left to it.
 - **Tests: the reader is judged against GitHub's own rendering of 2,495 pages, frozen in the suite** (ADR-0239;
   the owner's "Yes" of 2026-11-09 to replacing the reader's shape-by-shape review rounds with a comparison
   against GitHub's rendering). Since 2026-11-08 each re-review of the reader's fixes - of c0bdbbf, e5d445e,
