@@ -497,10 +497,11 @@ export function inspectLocalHeaders(buf, entries) {
 
 // ---------------------------------------------------------------- reading a body
 
-// `zlib.crc32` is native, but Node added it in 22.2.0, and the kit's runtime checks admit any
-// Node 22 (`checkNode`, the doctor's `nodeLine`): on 22.0 and 22.1 every read would throw. So
-// the reader carries the table form too, used only where zlib has none (ADR-0200). It is not
-// the writer's (`archive.mjs`): the module header keeps the two files apart.
+// `zlib.crc32` is native, but Node added it in 22.2.0, and the kit's commands still start on any
+// Node 22 (`checkNode`; doctor fails one below 22.22.1 since ADR-0230, and stops nothing): on
+// 22.0 and 22.1 every read would throw. So the reader carries the table form too, used only
+// where zlib has none (ADR-0200). It is not the writer's (`archive.mjs`): the module header
+// keeps the two files apart.
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
   for (let n = 0; n < 256; n += 1) {

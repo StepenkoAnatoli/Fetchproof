@@ -10,7 +10,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { test, describe, assert, tempDir, fs, path, KIT_ROOT } from './harness.mjs';
-import { boundedText, boundedBody, charsetOf, decoderFor } from '../lib/runtime.mjs';
+import { boundedText, boundedBody, charsetOf, decoderFor, nodeLine } from '../lib/runtime.mjs';
 import * as httpKeyless from '../lib/http-transport.mjs';
 
 describe('runtime');
@@ -285,4 +285,31 @@ test('every fetch child that runs out of its own budget says so, with the budget
     if (answer?.ok !== false || answer.error !== expected) wrong.push(`${file} ${job.kind}: ${answer ? answer.error : `no answer (${run.stdout}${run.stderr})`}`);
   }
   assert.deepEqual(wrong, [], `these children did not name their budget:\n  ${wrong.join('\n  ')}`);
+});
+
+// --- the Node line doctor reports -------------------------------------------------------
+//
+// The review of #442, finding 1: `nodeLine` failed a 22 only from 22.13.0 to 22.22.0, the builds
+// that lose windows-1252 (ADR-0159), so doctor passed 22.0.0 to 22.12.0, below the "Node 22.22.1+
+// or 24+" the READMEs state - 22.0 and 22.1 among them, which lack zlib.crc32. A Node below that
+// floor fails now and the finding names it; an odd line keeps ADR-0046's warning, and
+// `checkNode`'s major 22 does not move (ADR-0230).
+test('nodeLine fails a Node below 22.22.1, naming the floor the READMEs state; 22.22.1 and 24 pass, 23 warns', () => {
+  const floor = 'Node 22.22.1+ or 24+';
+  for (const old of ['22.0.0', '22.1.0', '22.12.0']) {
+    const line = nodeLine(old);
+    assert.equal(line.level, 'fail', `${old} is below the stated floor and was reported as ${line.level}`);
+    assert.ok(line.detail.includes(floor), `${old}: the finding does not name the stated floor: ${line.detail}`);
+    assert.ok(line.fix.includes('22.22.1 or newer on the 22 line'), `${old}: the fix does not name the first good 22: ${line.fix}`);
+  }
+  for (const lost of ['22.13.0', '22.22.0']) {
+    const line = nodeLine(lost);
+    assert.equal(line.level, 'fail');
+    assert.ok(line.detail.includes('windows-1252'), `${lost}: the defect it carries is not the reason given: ${line.detail}`);
+  }
+  const older = nodeLine('20.11.0');
+  assert.equal(older.level, 'fail');
+  assert.ok(older.detail.includes(floor), `below 22 the finding names a floor doctor itself fails: ${older.detail}`);
+  for (const ok of ['22.22.1', '22.23.3', '24.0.0', '26.0.0']) assert.equal(nodeLine(ok).level, 'pass', `${ok} is at or above the stated floor`);
+  for (const odd of ['23.0.0', '23.11.1']) assert.equal(nodeLine(odd).level, 'warn', `${odd} is an odd line, never LTS`);
 });

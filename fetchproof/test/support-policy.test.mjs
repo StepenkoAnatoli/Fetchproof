@@ -11,7 +11,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { test, describe, assert, assertEqual, fs, path, KIT_ROOT, tempDir } from './harness.mjs';
-import { REQUIRED_PYTHON } from '../lib/runtime.mjs';
+import { REQUIRED_PYTHON, nodeLine } from '../lib/runtime.mjs';
 
 describe('support-policy');
 
@@ -174,6 +174,33 @@ test('the Python floor is one number: the code, both READMEs and every CI pin ag
   const pins = [...fs.readFileSync(WORKFLOW, 'utf8').matchAll(/python-version:\s*'?([\d.]+)'?/g)].map((m) => m[1]);
   assert(pins.length, 'CI pins no Python version');
   for (const pin of pins) assertEqual(pin, floor, `CI pins Python ${pin}, but the floor it must test is ${floor}`);
+});
+
+// The review of #442, finding 1: both READMEs and CONTRIBUTING.md state "Node 22.22.1+ or 24+",
+// and doctor passed 22.0.0 to 22.12.0 - `nodeLine` failed a 22 only for the windows-1252 defect
+// (ADR-0159) - so it said READY below the floor the kit states. The floor is one statement now:
+// every document states the same one, doctor fails a Node below it and passes one at it, and its
+// finding names it in the documents' words (ADR-0230).
+test('the Node floor every README states is the one doctor holds a Node to, in the same words', () => {
+  const stated = new Set();
+  for (const file of [ROOT_README, KIT_README, path.join(REPO, 'CONTRIBUTING.md')]) {
+    const text = fs.readFileSync(file, 'utf8').replaceAll('**', '').split(String.fromCharCode(10)).map((line) => line.trim()).join(' ');
+    const floors = [...text.matchAll(/Node[ ]+(22[.][0-9]+[.][0-9]+)[+][ ]+or[ ]+([0-9]+)[+]/g)].map((m) => `Node ${m[1]}+ or ${m[2]}+`);
+    assert(floors.length, `${file} states no Node floor`);
+    for (const floor of floors) stated.add(floor);
+  }
+  assertEqual(stated.size, 1, `the documents state more than one Node floor (${[...stated].join(', ')})`);
+  const [floor] = stated;
+  const [, line22, next] = floor.match(/Node (22[.][0-9]+[.][0-9]+)[+] or ([0-9]+)[+]/);
+  const [major, minor, patch] = line22.split('.').map(Number);
+  const below = patch > 0 ? `${major}.${minor}.${patch - 1}` : `${major}.${minor - 1}.0`;
+  for (const version of ['22.0.0', below]) {
+    assertEqual(nodeLine(version).level, 'fail', `the documents state ${floor}, and doctor's node line for ${version}`);
+  }
+  assert(nodeLine('22.0.0').detail.includes(floor), `doctor's finding below the floor does not name ${floor}: ${nodeLine('22.0.0').detail}`);
+  for (const version of [line22, `${next}.0.0`]) {
+    assertEqual(nodeLine(version).level, 'pass', `the documents state ${floor}, and doctor's node line for ${version}`);
+  }
 });
 
 test('the Node lines the README says are tested are exactly the ones CI runs', () => {
@@ -381,9 +408,10 @@ test('the run has a scratch home and none of the operator\'s kit variables or ve
   }
 });
 
-// Below the Node floor the suite refuses up front, as the kit's commands do: on Node 20 it
-// used to run and report 28 red tests, each saying "this kit needs 22 or newer" (break-test
-// 2026-10-02). The harness seam FETCHPROOF_TEST_NODE_VERSION stands in for the old Node.
+// Below Node 22 the suite refuses up front, as the commands that call `requireRuntime` do (not
+// every command: ADR-0230): on Node 20 it used to run and report 28 red tests, each saying "this
+// kit needs 22 or newer" (break-test 2026-10-02). The harness seam FETCHPROOF_TEST_NODE_VERSION
+// stands in for the old Node.
 test('below the Node floor selftest refuses before any test runs, exit 2, naming the floor', () => {
   const selftest = path.join(KIT_ROOT, 'bin', 'selftest.mjs');
   const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !['CI', 'FETCHPROOF_ALLOW_UNSUP', 'FETCHPROOF_RESULT_FILE'].includes(k)));

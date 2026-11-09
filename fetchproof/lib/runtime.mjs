@@ -1,7 +1,7 @@
 // What this host must provide before a command can do its job.
 //
-// The README promises Node 22+, Git, and Python 3.11+. A promise in a README is not a
-// check: entrypoints began executing and the missing prerequisite surfaced as a syntax
+// The README promises Node 22.22.1+ or 24+, Git, and Python 3.11+. A promise in a README is
+// not a check: entrypoints began executing and the missing prerequisite surfaced as a syntax
 // error, a missing built-in, or a subprocess failure three layers down - none of which
 // says "your Node is too old".
 //
@@ -13,8 +13,17 @@
 import http from 'node:http';
 import { spawn as spawnChild, spawnSync } from 'node:child_process';
 
-/** Node 22 is the floor: the kit uses `structuredClone` on arrays and modern ESM only. */
+/**
+ * Node 22 is the floor a command refuses to start below - each command that calls
+ * `requireRuntime`, and selftest (`checkNode`): the kit uses `structuredClone` on arrays and
+ * modern ESM only. Doctor holds a Node to the higher floor the READMEs state (`nodeLine`).
+ */
 export const REQUIRED_NODE_MAJOR = 22;
+/**
+ * The Node the READMEs state the kit needs (ADR-0159): 22.22.1 or newer on the 22 line, or
+ * 24 or newer. Doctor fails a Node below it and names it in these words (ADR-0230).
+ */
+const STATED_NODE_FLOOR = 'Node 22.22.1+ or 24+';
 /**
  * The oldest Python the conformance runners are promised to work on, and the one CI pins
  * (ADR-0078). Measured 2026-09-28: all three runners agree with Node on 3.10 through 3.13;
@@ -52,6 +61,17 @@ export function nodeDecodesWindows1252(version = process.versions.node) {
   if (minor < 13) return true;
   if (minor > 22) return true;
   return minor === 22 && patch >= 1;
+}
+
+/**
+ * Whether this Node is older than the floor the READMEs state (`STATED_NODE_FLOOR`): below 22,
+ * or a 22 before 22.22.1. 23 is not below it, though the README's words skip it: an odd line is
+ * ADR-0046's to report, as short-lived (ADR-0230).
+ */
+function belowStatedFloor(version) {
+  const { major, minor, patch } = nodeParts(version);
+  if (major !== 22) return major < 22;
+  return minor < 22 || (minor === 22 && patch < 1);
 }
 
 /**
@@ -453,21 +473,37 @@ export function honourEnvProxy({
 
 /**
  * The Node line as doctor reports it: `pass`, `warn` or `fail`, with the reason.
- * Below the floor the kit does not run. An odd line below 27 is never LTS and ends six
- * months after it starts (E-01) - 23 and 25 are already end-of-life. From 27 every line
- * goes LTS, so the rule stops there.
+ * Below the floor the READMEs state (`STATED_NODE_FLOOR`) it fails: a build from 22.13.0 to
+ * 22.22.0 for the defect it carries (ADR-0159), any other for being below that floor, which
+ * it names (ADR-0230). `checkNode`'s major 22 is the lower floor a command refuses to start
+ * below. An odd line below 27 is never LTS and ends six months after it starts (E-01) - 23 and
+ * 25 are already end-of-life. From 27 every line goes LTS, so the rule stops there.
  */
 export function nodeLine(version = process.versions.node) {
   const { major } = nodeParts(version);
   if (!Number.isFinite(major)) return { level: 'fail', detail: `could not read a Node version from ${JSON.stringify(version)}`, fix: '' };
+  // The floor the READMEs state, not "22 or newer": a reader who installed 22.0 on those words
+  // would be failed by the next run of doctor (ADR-0230).
   if (major < REQUIRED_NODE_MAJOR) {
-    return { level: 'fail', detail: `node ${version}; this kit needs ${REQUIRED_NODE_MAJOR} or newer`, fix: 'install Node 24 (Active LTS) from nodejs.org' };
+    return { level: 'fail', detail: `node ${version} is below the floor this kit states, ${STATED_NODE_FLOOR}`, fix: 'install Node 24 (Active LTS) from nodejs.org' };
   }
   // A 22 that cannot keep a euro sign is not a 22 the kit can collect on (ADR-0159).
   if (!nodeDecodesWindows1252(version)) {
     return {
       level: 'fail',
       detail: `node ${version} decodes windows-1252 pages as Latin-1 (nodejs/node#60888): a page's euro signs, curly quotes and dashes would be captured as control characters, with no warning`,
+      fix: 'install Node 22.22.1 or newer on the 22 line, or Node 24 (Active LTS) from nodejs.org',
+    };
+  }
+  // Below the floor the READMEs state, a 22 that keeps its euro signs fails as well: CI runs the
+  // suite on the newest 22 only. The line had failed a 22 only for the defect above, so doctor
+  // said READY on 22.0.0 to 22.12.0 - 22.0 and 22.1 among them, which lack `zlib.crc32`, so that
+  // every ZIP read would throw there until the reader carried a table (the review of #442,
+  // finding 1; ADR-0200, ADR-0230).
+  if (belowStatedFloor(version)) {
+    return {
+      level: 'fail',
+      detail: `node ${version} is below the floor this kit states, ${STATED_NODE_FLOOR}: CI tests the newest 22.x, not this build`,
       fix: 'install Node 22.22.1 or newer on the 22 line, or Node 24 (Active LTS) from nodejs.org',
     };
   }

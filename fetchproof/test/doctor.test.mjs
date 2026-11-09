@@ -1436,8 +1436,17 @@ test('doctor reports the Node line: supported, odd and short-lived, or below the
     assert.match(line.detail, /windows-1252/, `${bad}: the finding must name the defect`);
     assert.match(line.fix, /22\.22\.1/, `${bad}: the fix must name the first good 22.x`);
   }
-  for (const ok of ['22.12.0', '22.22.1', '22.23.3']) {
+  for (const ok of ['22.22.1', '22.23.3']) {
     assert.equal(find(nodeFindings(ok), 'node').severity, 'pass', `${ok} decodes windows-1252 correctly`);
+  }
+  // The review of #442, finding 1: a 22 before 22.13.0 passed, so doctor said READY on 22.0.0 to
+  // 22.12.0, below the "Node 22.22.1+ or 24+" the READMEs state - 22.0 and 22.1 among them, which
+  // lack zlib.crc32. Each fails now and names that floor, and so does 21, which was told "22 or
+  // newer" (ADR-0230).
+  for (const old of ['22.0.0', '22.1.0', '22.12.0', '21.7.3']) {
+    const line = find(nodeFindings(old), 'node');
+    assert.equal(line.severity, 'fail', `${old} is below the floor the READMEs state and was reported as ${line.severity}`);
+    assert.ok(line.detail.includes('Node 22.22.1+ or 24+'), `${old}: the finding does not name the floor the READMEs state: ${line.detail}`);
   }
 });
 

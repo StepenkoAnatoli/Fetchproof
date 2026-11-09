@@ -36,11 +36,15 @@ Every test runs offline: no key, no credits, no network - and none of this machi
   process.exit(0);
 }
 
-// The README promises Node 22 or newer, and the kit's commands refuse below it by name. The
-// suite did not: on Node 20 it ran, and 28 tests went red, each carrying the same "this kit
-// needs 22 or newer" where one refusal up front would do (break-test 2026-10-02). Exit 2:
-// misuse, not a red suite, as for a run outside the checkout. FETCHPROOF_TEST_NODE_VERSION
-// is the harness's seam, so the refusal can be exercised on the Node that runs the suite.
+// The README states Node 22.22.1+ or 24+ (ADR-0159). Below major 22 (`checkNode`) these
+// commands refuse by name, exit 3 (`requireRuntime`): artifact, collect-remote, disclosure and
+// mcp-server; doctor fails any Node below the stated floor (`nodeLine`), and the other commands
+// do not check. This comment said every command refused (independent audit 2026-11-04,
+// section 14, item 30; ADR-0230). Nor did the suite refuse, until this check: on Node 20 it
+// ran, and 28 tests went red, each carrying the same "this kit needs 22 or newer" where one
+// refusal up front would do (break-test 2026-10-02). Exit 2: misuse, not a red suite, as for a
+// run outside the checkout. FETCHPROOF_TEST_NODE_VERSION is the harness's seam, so the refusal
+// can be exercised on the Node that runs the suite.
 const nodeFloor = checkNode(process.env.FETCHPROOF_TEST_NODE_VERSION ?? process.versions.node);
 if (!nodeFloor.ok) {
   process.stderr.write(`selftest runs on Node ${REQUIRED_NODE_MAJOR} or newer: ${nodeFloor.detail}.\n${nodeFloor.fix ? `${nodeFloor.fix}\n` : ''}`);

@@ -47,3 +47,23 @@ test('regression subprocesses cannot overwrite the parent suite report', () => {
   assert.equal(result.status, 0, output(result));
   assert.equal(fs.readFileSync(file, 'utf8'), 'PARENT REPORT\n');
 });
+
+// Independent audit 2026-11-04, section 14, item 30: which code path enforces the Node floor the
+// README states? The comment above selftest's own refusal said the kit's commands refuse below it
+// by name, and four of the 28 other entrypoints do, through `requireRuntime`; doctor reports the
+// floor and the rest do not check. The comment names them now (ADR-0230), and this keeps its list
+// and the entrypoints that call `requireRuntime` in step, in both directions.
+test('the commands the selftest comment says refuse an old Node are the entrypoints that call requireRuntime', () => {
+  const bin = path.join(KIT_ROOT, 'bin');
+  const comment = fs.readFileSync(path.join(bin, 'selftest.mjs'), 'utf8').split(String.fromCharCode(10))
+    .map((line) => line.trim()).filter((line) => line.startsWith('//')).map((line) => line.slice(2).trim()).join(' ');
+  const claim = comment.match(/refuse by name[^:]*: ([a-z-]+(?:, [a-z-]+)* and [a-z-]+)/);
+  assert.ok(claim, 'the selftest comment does not name the commands that refuse below the Node floor');
+  const named = claim[1].split(/, | and /).sort();
+  const refusing = fs.readdirSync(bin).filter((name) => name.endsWith('.mjs') && name !== 'selftest.mjs')
+    .filter((name) => [...fs.readFileSync(path.join(bin, name), 'utf8').matchAll(/requireRuntime[(]([^)]*)[)]/g)]
+      .some(([, args]) => !/node:[ ]*false/.test(args)))
+    .map((name) => name.slice(0, -'.mjs'.length)).sort();
+  assert.ok(refusing.length, 'no entrypoint calls requireRuntime: this reader no longer finds the calls');
+  assert.deepEqual(named, refusing, 'the selftest comment and the entrypoints that refuse an old Node disagree');
+});

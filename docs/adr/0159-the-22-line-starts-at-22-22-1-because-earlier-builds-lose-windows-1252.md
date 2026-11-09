@@ -60,3 +60,22 @@ collection are unaffected by the defect. A Node release update, which the freeze
 A capture is found on the ledger that was taken on an affected build - then the transport
 has to refuse to fetch on one, not only `doctor` to report it. Or Node ships the same
 regression on another line, when the rule gains that line's range.
+
+## Amendment, 2026-11-09 - doctor holds a Node to the floor this ADR set, and four commands, not every one, refuse below 22
+
+The review of #442 (finding 1, its doctor half) and the independent audit of 2026-11-04 (section 14,
+item 30) found two gaps in this decision as written. ADR-0230 closes the first and records the second.
+
+1. **Doctor passed a 22 older than the floor this ADR set.** `nodeLine` failed 22.13.0 to 22.22.0
+   only, so 22.0.0 to 22.12.0 passed below the "Node 22.22.1+ or 24+" the README states - 22.0 and
+   22.1 among them, which lack `zlib.crc32`, so that every package read would throw there until the
+   ZIP reader carried a table (ADR-0200). The decision now reads: `nodeLine` fails any Node below
+   22.22.1 and names that floor; a build from 22.13.0 to 22.22.0 keeps the defect as its reason.
+2. **"The hard floor every command refuses below" is the floor four commands refuse below.**
+   `checkNode` runs in `requireRuntime`, which four of the 28 entrypoints besides selftest call -
+   `artifact`, `collect-remote`, `disclosure` and `mcp-server`, exit 3 - and in selftest, exit 2.
+   None of the other 24 entrypoints refuses: doctor reports the Node line, and the rest do not check
+   it. So the second rejected alternative's reason does not hold as written: raising `checkNode` would
+   not refuse doctor, the gate, the handoff or the builder commands, since none of them calls it. It
+   would refuse those four commands and selftest. Whether to raise it is the owner's question
+   (ADR-0230); `checkNode` stays at major 22 until it is answered.

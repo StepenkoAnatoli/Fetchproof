@@ -5,6 +5,19 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: doctor holds a Node to the floor the READMEs state, and selftest's comment names the commands
+  that refuse an older one** (the review of #442, finding 1, its doctor half; independent audit 2026-11-04,
+  section 14, item 30; ADR-0230, amending ADR-0159). Doctor's `node` finding failed a 22 only from 22.13.0
+  to 22.22.0, the builds that lose windows-1252, so it said READY on 22.0.0 to 22.12.0, below the "Node
+  22.22.1+ or 24+" both READMEs and CONTRIBUTING.md state - 22.0 and 22.1 among them, which lack
+  `zlib.crc32`. It now fails any Node below 22.22.1 and names that floor; the builds that lose windows-1252
+  keep their own reason, an odd line keeps its warning, and below 22 the finding names the same floor where
+  it said "22 or newer", which takes in builds doctor now fails. The comment above selftest's own refusal
+  said the kit's commands refuse below the floor by name: four of the 28 other entrypoints do - `artifact`,
+  `collect-remote`, `disclosure` and `mcp-server`, exit 3 through `requireRuntime` - doctor reports, and the
+  rest do not check. The comment names them now, a test keeps that list and the entrypoints in step, and
+  ADR-0159's "every command refuses" is corrected the same way. `checkNode`, the floor those commands
+  refuse below, stays at major 22: raising it to 22.22.1 is the owner's question.
 - **Fixed: two collectors recovering one stale lock can no longer both enter the section, and a
   `.fetches.lock` that is a directory is refused at once** (independent audit 2026-11-04, U01 with its R08
   and E3, and FP-051 (E-8); ADR-0226). A collector that found the lock left by a process that had died
