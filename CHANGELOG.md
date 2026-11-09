@@ -5,6 +5,23 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: doctor records a repository-local `core.hooksPath` once and at each change, preflight counts each
+  override once, a line of the override log that is no record is named, and the docs say only doctor records the
+  hooksPath** (independent audit 2026-11-04, FP-018 (E-4) and FP-050 (E-7); a finding of 2026-11-09 after FP-083
+  (H-2); ADR-0236, which corrects the archived ADR-0007; ADR-0131 amended). Doctor appended a `local-hooks-path`
+  line to `research/overrides.log` on every run, and `gate-integrity` counted the log's lines, so three runs over
+  one `.githooks` read "3 overrides recorded"; the edit gate, which writes a GATE_OFF line for every edit it
+  judges while that file is there, grew the count the same way. Any line counted: `garbage` was an override of
+  kind `undefined`, so one record and one such line read "2 overrides recorded", and doctor printed
+  `GATE_OFF x1, undefined x1`. AGENTS.md, CONTEXT.md, ADR-0007 and ADR-0131 said preflight logs a local
+  hooksPath; it warns and writes nothing. Now doctor records the value when the log's last `local-hooks-path`
+  line names another, or there is none; a record is three tab-separated fields - an ISO 8601 UTC time on a day
+  that exists, a kind, and a detail - and every other line that is not blank is named by its line number, by
+  preflight as `gate-integrity/overrides-malformed` and by doctor as `overrides-malformed`, and counted as no
+  override; and preflight counts each kind and detail once, with the lines that record it ("2 overrides recorded
+  in research/overrides.log: GATE_OFF commit gate (40 lines), local-hooks-path .husky (1 line)"). The log is
+  never rewritten: the lines already there stay, and doctor's count by kind still counts them.
+  `preflight --strict` blocks as before - from the first record, as it did at three. Six tests.
 - **Fixed: on Windows the commit hook looks for the kit and its config under `USERPROFILE`, the home
   node reads, where `HOME` names another folder** (the question ADR-0234 left open, probed 2026-11-09;
   ADR-0242, a bug fix under the freeze). With `FETCHPROOF_HOME` unset the hook looked under

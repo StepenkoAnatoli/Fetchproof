@@ -212,14 +212,15 @@ The sequence is decompose -> contract -> collect -> gate -> brief.
    overrides: `git commit --no-verify`, a deliberate `research/GATE_OFF` file
    for this repository, and a repository-local `core.hooksPath` (the third one
    is silent by nature - it disables the hook that would report it - so
-   `doctor.mjs` and preflight detect it and log it to
-   `research/overrides.log`; `husky`, `lefthook`, `simple-git-hooks`, and
+   `doctor.mjs` and preflight detect it and warn, and `doctor.mjs` records it
+   in `research/overrides.log`, once, and again each time its value changes
+   (ADR-0236); `husky`, `lefthook`, `simple-git-hooks`, and
    `pre-commit` all set a local hooksPath, and collide with the machine-wide
    gate for exactly that reason). The last two are recorded in
    `research/overrides.log` - a local log on the machine that took the
    override, never committed (ADR-0081) - and
    `node fetchproof/bin/doctor.mjs`
-   reports how many times each has been used; `--no-verify` skips the hook, and
+   reports how many times each was recorded; `--no-verify` skips the hook, and
    a hook git did not run records nothing, so that one is accounted for by your
    reply alone. If you take an override, say so in
    your reply. Deleting `DISCOVERY.md` does not turn the gate off - a gated project

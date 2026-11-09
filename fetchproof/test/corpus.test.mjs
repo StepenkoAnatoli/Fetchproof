@@ -3771,3 +3771,41 @@ test('the reader pairs code spans as GitHub does: raw HTML between runs of 81 ba
     assert.equal(tableHidden(para(shape(PI_)), ['ID', 'Text']), null, `${name} in a paragraph`);
   }
 });
+
+// Independent audit 2026-11-04, FP-050 (E-7): readOverrides split every line of research/overrides.log
+// on tabs with no shape check, so a line with no tab was an override of kind `undefined` - preflight
+// counted it, and doctor printed "undefined x1". A record holds three tab-separated fields as
+// recordOverride writes them - an ISO 8601 UTC time, a kind, and a detail that may be empty or hold a
+// tab - and every other line that is not blank is named by its line as malformed, never counted. The
+// log is the operator's record: read past an editor's byte-order mark, never rewritten (ADR-0081,
+// ADR-0236). On the code before, all nine lines were overrides.
+test('the override log is read as records of three tab-separated fields, and every other line is named as malformed', () => {
+  const dir = makePassingProject();
+  const TAB = String.fromCharCode(9);
+  const lines = [
+    `${String.fromCharCode(0xfeff)}2026-09-17T00:00:00.000Z${TAB}GATE_OFF${TAB}commit gate`,
+    'garbage',
+    '',
+    `2026-09-17T00:01:00Z${TAB}local-hooks-path${TAB}.husky`,
+    `2026-09-17T00:02:00.000Z${TAB}GATE_OFF`,
+    `yesterday${TAB}GATE_OFF${TAB}edit gate`,
+    `2026-02-30T00:00:00.000Z${TAB}GATE_OFF${TAB}edit gate`,
+    `2026-09-17T00:03:00.000Z${TAB}${TAB}x`,
+    `2026-09-17T00:04:00.000Z${TAB}local-hooks-path${TAB}`,
+    `2026-09-17T00:05:00.000Z${TAB}GATE_OFF${TAB}a${TAB}b`,
+  ];
+  const text = `${lines.join('\r\n')}\r\n`;
+  fs.writeFileSync(resolve(dir, PATHS.overrides), text);
+  const corpus = readCorpus(dir);
+  assert.deepEqual(corpus.overrides.map((o) => [o.at, o.kind, o.detail]), [
+    ['2026-09-17T00:00:00.000Z', 'GATE_OFF', 'commit gate'],
+    ['2026-09-17T00:01:00Z', 'local-hooks-path', '.husky'],
+    ['2026-09-17T00:04:00.000Z', 'local-hooks-path', ''],
+    ['2026-09-17T00:05:00.000Z', 'GATE_OFF', `a${TAB}b`],
+  ], 'a line that is not a record was read as an override');
+  assert.deepEqual(corpus.overrides.map((o) => o.line), [1, 4, 9, 10]);
+  assert.deepEqual(corpus.overridesMalformed, [2, 5, 6, 7, 8].map((line) => ({ line, text: lines[line - 1] })),
+    'each line that is not a record is named by its line and its text');
+  assert.deepEqual(corpusLib.readOverrides(dir), corpus.overrides, 'readOverrides returns the snapshot\'s records');
+  assert.equal(fs.readFileSync(resolve(dir, PATHS.overrides), 'utf8'), text, 'reading must not edit the log');
+});

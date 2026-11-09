@@ -8,7 +8,7 @@
 // the verdict's single judgement, in lib/preflight.mjs.
 
 import { hostOf, siteOf, PATHS, HEADERS, resolve, exists, ageInDays, urlKey, readText, kitCommand, compareText } from './core.mjs';
-import { captureOf, traceOf, citedIds, parseCapture, ledgerRank, requestedUrl } from './corpus.mjs';
+import { captureOf, traceOf, citedIds, parseCapture, ledgerRank, requestedUrl, malformedOverridesDetail } from './corpus.mjs';
 import { documentGroups, closestPair, MIN_SHINGLES, SHINGLE_WORDS } from './similarity.mjs';
 import { coverageOfUniversals } from './dimensions.mjs';
 import { verifyLedger } from './provenance.mjs';
@@ -396,10 +396,24 @@ function gateIntegrity(corpus, options = {}) {
     out.push(finding('warn', 'gate-integrity', 'local-hooks-path',
       `this repository sets core.hooksPath=${options.localHooksPath}, which displaces the machine-wide commit gate`));
   }
-  const recent = corpus.overrides.length;
-  if (recent) {
+  // Each override once - one kind with one detail - and the lines that record it. Lines were the
+  // count, and a line is not an override: doctor wrote one for a standing local hooksPath on every
+  // run, and the edit gate writes one for research/GATE_OFF on every edit it judges, so
+  // "N overrides recorded" grew with routine runs (independent audit 2026-11-04, FP-018 (E-4);
+  // ADR-0236). A line that is no record is named apart, and counted as no override (FP-050 (E-7)).
+  const recorded = new Map();
+  for (const entry of corpus.overrides) {
+    const key = `${entry.kind}\t${entry.detail}`;
+    recorded.set(key, { name: `${entry.kind}${entry.detail ? ` ${entry.detail}` : ''}`, lines: (recorded.get(key)?.lines ?? 0) + 1 });
+  }
+  if (recorded.size) {
     out.push(finding('warn', 'gate-integrity', 'overrides-recorded',
-      `${recent} override${recent === 1 ? '' : 's'} recorded in ${PATHS.overrides}`));
+      `${recorded.size} override${recorded.size === 1 ? '' : 's'} recorded in ${PATHS.overrides}: `
+        + [...recorded.values()].map(({ name, lines }) => `${name} (${lines} line${lines === 1 ? '' : 's'})`).join(', ')));
+  }
+  const malformed = corpus.overridesMalformed ?? [];
+  if (malformed.length) {
+    out.push(finding('warn', 'gate-integrity', 'overrides-malformed', malformedOverridesDetail(malformed)));
   }
   // "No override RECORDED" is what was measured. "No override in effect" is what this used
   // to say, and the two differ by the escape hatch the kit documents most prominently:

@@ -46,3 +46,13 @@ review, rightly, did not accept a paragraph as closure of a check it had asked f
 
 A fail-closed posture in gated projects - where a displaced gate blocks the commit instead
 of warning - would be a new ADR, not an amendment of this one.
+
+## Amendment, 2026-11-09 - preflight records nothing
+
+The context says `doctor` and preflight detect the third override at check time and record it in
+`research/overrides.log`. Preflight records nothing: it warns, `gate-integrity/local-hooks-path`,
+and writes no file. Doctor is what records it, as the decision's last item says, and since
+ADR-0236 it records a value once, and again at each change of it, where it appended a line on every
+run. The decision stands. Found with the same claim in AGENTS.md, CONTEXT.md and the archived
+ADR-0007, which ADR-0236 corrects (independent audit 2026-11-04, FP-018 (E-4), and the correction
+of the override log's wording after FP-083 (H-2)).

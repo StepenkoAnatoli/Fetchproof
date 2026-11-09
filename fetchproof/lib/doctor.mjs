@@ -4,8 +4,8 @@
 // handoff findings are blockers; on a collector it is the other way round. The
 // collection entrypoints' refusal is what makes that split honest.
 //
-// One deliberate write: the repository-local hooksPath override log. The third override
-// is silent by nature - the bypassed hook cannot report itself.
+// One deliberate write: the repository-local hooksPath override log, once for each value it
+// finds (ADR-0236). The third override is silent by nature - the bypassed hook cannot report itself.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,6 +17,7 @@ import { verifyHandoff, handoffRemedy } from './handoff.mjs';
 import { validateProject, hookExecutability, GATE_MARKERS, KIT_ROOT } from './scaffold.mjs';
 import { settingsState, deployedDrift, driftNote, handOnState, boundDrift } from './installer.mjs';
 import { recordOverride } from './provenance.mjs';
+import { readOverrides, malformedOverridesDetail } from './corpus.mjs';
 import { probeFirecrawl, selectTransport, TRANSPORT_NAMES, SEARCH_PROVIDER_NAMES } from './transport.mjs';
 import { loadConfig, configPath, CONFIG_KEY_HOLDS } from './machine.mjs';
 import { cliInstallSpec, cliCompatibility } from './firecrawl.mjs';
@@ -361,7 +362,14 @@ export function gateHealth(root, { env = process.env, gitPaths = {}, record = tr
       out.push(f('warn', 'gate-local-override',
         `this repository sets core.hooksPath=${local}, which displaces the machine-wide gate (husky, lefthook, simple-git-hooks and pre-commit all do this)`,
         'git config --local --unset core.hooksPath'));
-      if (record) { try { recordOverride(root, 'local-hooks-path', local); } catch { /* read-only checkout */ } }
+      // Recorded when the log's last local-hooks-path line names another value, or there is none: a
+      // standing configuration once, and each change of it. Every run appended a line, so preflight's
+      // count of overrides grew with each run of doctor (independent audit 2026-11-04, FP-018 (E-4);
+      // ADR-0236). Lines already in the log stay as they are: it is the operator's record (ADR-0081).
+      if (record) {
+        const last = readOverrides(root).filter((entry) => entry.kind === 'local-hooks-path').at(-1);
+        if (last?.detail !== local) { try { recordOverride(root, 'local-hooks-path', local); } catch { /* read-only checkout */ } }
+      }
     }
   }
   if (effective && global && path.resolve(effective) !== path.resolve(global)) {
@@ -637,6 +645,12 @@ export function runDoctor(root, { env = process.env, gitPaths = {}, probe = prob
   } else if (gated !== null) {
     findings.push(f('pass', 'overrides', 'none recorded'));
   }
+
+  // A line of the log that is no override record is named, and counted above as none: it was counted
+  // as an override of kind `undefined` and printed "undefined x1" (independent audit 2026-11-04,
+  // FP-050 (E-7); ADR-0236). Preflight names it too, as `gate-integrity/overrides-malformed`.
+  const malformed = corpus.overridesMalformed ?? [];
+  if (malformed.length) findings.push(f('warn', 'overrides-malformed', malformedOverridesDetail(malformed)));
 
   const secrets = scanForSecrets(root);
   if (secrets.hits.length) {

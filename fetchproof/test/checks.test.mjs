@@ -1161,6 +1161,45 @@ test('capture-completeness: the render review is read from the ROW, never the ca
     'a note in the capture front-matter must NOT satisfy the review - the ledger hashes it');
 });
 
+// Independent audit 2026-11-04, FP-018 (E-4): gate-integrity counted the LINES of research/overrides.log,
+// and a line is not an override - doctor appended one for a standing local core.hooksPath on every run,
+// and the edit gate appends one for research/GATE_OFF on every edit it judges - so "N overrides
+// recorded" grew with routine runs. Each override is counted once, by its kind and detail, and named
+// with the lines that record it (ADR-0236). On the code before, it said 6.
+test('gate-integrity counts each override once, by its kind and detail, and names the lines that record it', () => {
+  const dir = makePassingProject();
+  const TAB = String.fromCharCode(9);
+  const line = (minute, kind, detail) => `2026-09-17T00:0${minute}:00.000Z${TAB}${kind}${TAB}${detail}`;
+  writeText(resolve(dir, PATHS.overrides), `${[
+    line(0, 'local-hooks-path', '.husky'), line(1, 'local-hooks-path', '.husky'), line(2, 'local-hooks-path', '.husky'),
+    line(3, 'GATE_OFF', 'edit gate'), line(4, 'GATE_OFF', 'edit gate'), line(5, 'GATE_OFF', 'commit gate'),
+  ].join('\n')}\n`);
+  const hit = runCheck('gate-integrity', snapshot(dir)).find((f) => f.rule === 'overrides-recorded');
+  assert.equal(hit?.severity, 'warn', JSON.stringify(hit));
+  assert.match(hit.detail, /^3 overrides recorded in research\/overrides\.log: /, hit.detail);
+  for (const named of [/local-hooks-path \.husky \(3 lines\)/, /GATE_OFF edit gate \(2 lines\)/, /GATE_OFF commit gate \(1 line\)/]) {
+    assert.match(hit.detail, named);
+  }
+});
+
+// Independent audit 2026-11-04, FP-050 (E-7): a line of research/overrides.log with no tab was counted as
+// an override of kind `undefined` - "2 overrides recorded" for one record and one garbage line. A line
+// that is no record is named, by its line, as malformed, and is not counted; its text stays in the
+// machine's own log (ADR-0081, ADR-0236). On the code before, nothing named it.
+test('gate-integrity names a line of the override log that is no record, and does not count it as an override', () => {
+  const dir = makePassingProject();
+  const TAB = String.fromCharCode(9);
+  writeText(resolve(dir, PATHS.overrides), `2026-09-17T00:00:00.000Z${TAB}GATE_OFF${TAB}commit gate\ngarbage\n`);
+  const findings = runCheck('gate-integrity', snapshot(dir));
+  const recorded = findings.find((f) => f.rule === 'overrides-recorded');
+  assert.match(recorded.detail, /^1 override recorded in research\/overrides\.log: GATE_OFF commit gate \(1 line\)$/, recorded.detail);
+  const malformed = findings.find((f) => f.rule === 'overrides-malformed');
+  assert.ok(malformed, `no finding names the line that is no record: ${JSON.stringify(findings)}`);
+  assert.equal(malformed.severity, 'warn');
+  assert.match(malformed.detail, /^1 line of research\/overrides\.log is not an override record .*: line 2\./, malformed.detail);
+  assert.doesNotMatch(malformed.detail, /garbage/, 'the line\'s text is quoted out of the machine\'s own log');
+});
+
 test('gate-integrity passes on what it MEASURED, not on a state of the world', () => {
   // It used to say "no override in effect". What it measured is that no override was
   // RECORDED - and the escape hatch this kit documents most prominently, `git commit

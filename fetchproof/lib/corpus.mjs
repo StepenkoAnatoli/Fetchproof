@@ -3162,13 +3162,63 @@ export function readLedger(root) {
   return { present: true, entries, problems, lines };
 }
 
-export function readOverrides(root) {
+// An ISO 8601 UTC time as `nowIso` writes it - a date, `T`, hours, minutes and seconds, a fraction or
+// none, `Z` - on a day that exists: Date.parse reads 2026-02-30 as 2 March.
+const ISO_UTC_TIME = /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
+function isIsoTime(text) {
+  const day = ISO_UTC_TIME.exec(text)?.[1];
+  const time = day ? Date.parse(text) : NaN;
+  return !Number.isNaN(time) && new Date(time).toISOString().slice(0, 10) === day;
+}
+
+/**
+ * research/overrides.log, read as `{ entries, malformed }`. A line is an override record when it
+ * holds three tab-separated fields as `recordOverride` writes them: `at`, an ISO 8601 UTC time;
+ * `kind`, not empty; and `detail`, the rest of the line, tabs included, empty or not. Every other line
+ * that is not blank is malformed, `{ line, text }`, and no override: a line with no tab was read as an
+ * override of kind `undefined`, so preflight counted it and doctor printed "undefined x1"
+ * (independent audit 2026-11-04, FP-050 (E-7); ADR-0236). Malformation is reported, never absorbed,
+ * and the log is the operator's record (ADR-0081): nothing here rewrites or drops a line. A leading
+ * byte-order mark is read past, as the ledger's is.
+ */
+function overrideLog(root) {
+  const entries = [];
+  const malformed = [];
   const text = readText(resolve(root, PATHS.overrides));
-  if (text === null) return [];
-  return text.split(/\r?\n/).filter((l) => l.trim()).map((line) => {
+  if (text === null) return { entries, malformed };
+  const bom = String.fromCharCode(0xfeff);
+  (text.startsWith(bom) ? text.slice(1) : text).split(/\r?\n/).forEach((line, idx) => {
+    if (!line.trim()) return;
     const [at, kind, ...rest] = line.split('\t');
-    return { at, kind, detail: rest.join('\t'), text: line };
+    if (rest.length && kind?.trim() && isIsoTime(at)) {
+      entries.push({ at, kind, detail: rest.join('\t'), text: line, line: idx + 1 });
+    } else {
+      malformed.push({ line: idx + 1, text: line });
+    }
   });
+  return { entries, malformed };
+}
+
+/** The override records of research/overrides.log, in the order written; a malformed line is none. */
+export function readOverrides(root) {
+  return overrideLog(root).entries;
+}
+
+/**
+ * The lines of research/overrides.log that are no override record, in words for preflight's and
+ * doctor's warning: how many, what a record is, and the first five by line number. Their text is not
+ * quoted: the log stays on its machine (ADR-0081), and a gate warning is copied into briefs, audits and
+ * a package's reading guide (ADR-0143).
+ */
+export function malformedOverridesDetail(malformed) {
+  const count = malformed.length;
+  const shown = malformed.slice(0, 5).map((m) => m.line);
+  const lines = count > shown.length ? `${shown.join(', ')} and ${count - shown.length} more`
+    : shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : `${shown[0]}`;
+  const are = count === 1 ? 'is' : 'are';
+  return `${count} line${count === 1 ? '' : 's'} of ${PATHS.overrides} ${are} not an override record - an ISO 8601 UTC time, `
+    + `a kind and a detail, separated by tabs - and ${are} not counted as one: line${count === 1 ? '' : 's'} ${lines}. `
+    + 'The log is the operator\'s record, and the kit never rewrites it';
 }
 
 export function appendJsonLine(root, rel, value) {
@@ -3330,6 +3380,8 @@ export function readCorpus(root) {
     }
   }
 
+  // The override log, read once: its records, and the lines that are none (ADR-0236).
+  const overrideLines = overrideLog(root);
   return {
     root,
     intent: sectionOf(discoveryText, 'Build intent'),
@@ -3352,7 +3404,7 @@ export function readCorpus(root) {
     plan, planPresent: planText !== null, planUnreadable: planText === null && exists(at(PATHS.plan)),
     unknowns, evidence, sources, subtopics,
     captures, ledger,
-    overrides: readOverrides(root),
+    overrides: overrideLines.entries, overridesMalformed: overrideLines.malformed,
     gateOff: exists(at(PATHS.gateOff)),
     rawPresent: isDirectory(at(PATHS.raw)),
     problems,

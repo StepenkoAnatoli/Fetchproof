@@ -391,6 +391,87 @@ test('doctor counts each override by kind', () => {
   assert.match(finding.detail, /local-hooks-path x1/);
 });
 
+// Independent audit 2026-11-04, FP-018 (E-4): doctor appended a `local-hooks-path` line for a
+// repository-local core.hooksPath on every run - three runs, three lines - and preflight counted the
+// lines as overrides. It records a value when the log's last such line names another, or there is none:
+// a standing configuration once, and each change of it once (ADR-0236); the lines already there stay
+// (ADR-0081). Run through `gateHealth`, the part of `runDoctor` that records, with `record` as doctor
+// passes it. On the code before, three runs left three lines.
+test('doctor records a repository-local core.hooksPath once, and again only when its value changes', () => {
+  requireGit('a repository-local core.hooksPath');
+  const dir = makePassingProject();
+  const { dir: machineDir, env: machineEnv } = machine({});
+  const env = { ...machineEnv, GIT_CONFIG_GLOBAL: path.join(machineDir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
+  assert.equal(spawnSync('git', fixtureInitArgs(), { cwd: dir, env }).status, 0);
+  const setLocal = (value) => assert.equal(spawnSync('git', ['config', '--local', 'core.hooksPath', value], { cwd: dir, env }).status, 0);
+  const run = () => gateHealth(dir, { env, gitPaths: { env, cwd: dir }, record: true });
+  const recorded = () => (readText(resolve(dir, PATHS.overrides)) ?? '').split('\n').filter(Boolean)
+    .map((line) => line.split(String.fromCharCode(9)).slice(1).join(' '));
+
+  setLocal('.husky');
+  for (let i = 0; i < 3; i += 1) {
+    assert.ok(run().some((f) => f.name === 'gate-local-override'), 'the displacement is still warned about on every run');
+  }
+  assert.deepEqual(recorded(), ['local-hooks-path .husky'], 'three runs over one standing value');
+  assert.equal(find(runDoctor(dir, { env, gitPaths: { env, cwd: dir }, probe: READY, record: false }).findings, 'overrides').detail,
+    'local-hooks-path x1');
+
+  setLocal('.lefthook');
+  run();
+  run();
+  setLocal('.husky');
+  run();
+  assert.deepEqual(recorded(), ['local-hooks-path .husky', 'local-hooks-path .lefthook', 'local-hooks-path .husky'],
+    'each change of the value is recorded once');
+});
+
+// Independent audit 2026-11-04, FP-050 (E-7): a line of research/overrides.log with no tab was an
+// override of kind `undefined`, and doctor printed "GATE_OFF x1, undefined x1". It counts records only,
+// and names the line that is none, as preflight does (ADR-0236).
+test('doctor counts no line of the override log that is no record, and names it', () => {
+  const dir = makePassingProject();
+  writeText(resolve(dir, PATHS.overrides), `${['2026-09-17T00:00:00.000Z', 'GATE_OFF', 'commit gate'].join(String.fromCharCode(9))}\ngarbage\n`);
+  const { env } = machine({});
+  const findings = runDoctor(dir, { env, probe: READY, record: false }).findings;
+  assert.equal(find(findings, 'overrides').detail, 'GATE_OFF x1');
+  const named = find(findings, 'overrides-malformed');
+  assert.ok(named, `doctor does not name the line that is no record: ${JSON.stringify(findings.filter((f) => f.name.startsWith('overrides')))}`);
+  assert.equal(named.severity, 'warn');
+  assert.match(named.detail, /^1 line of research\/overrides\.log is not an override record .*: line 2\./, named.detail);
+});
+
+// Found 2026-11-09 while the override log's wording was corrected after the independent audit of
+// 2026-11-04, FP-083 (H-2): AGENTS.md and CONTEXT.md said doctor AND preflight log a repository-local
+// core.hooksPath in research/overrides.log - so did the archived ADR-0007 and ADR-0131's context, which
+// ADR-0236 corrects. Only doctor records it; preflight warns, `gate-integrity/local-hooks-path`, and
+// writes nothing. The two docs name what the code does, and if another module starts to record it,
+// this says which docs to change. On the code before, both said preflight logs it.
+test('AGENTS.md and CONTEXT.md name doctor alone as what records a repository-local core.hooksPath, as the code does', () => {
+  const LF = String.fromCharCode(10);
+  const recorders = [];
+  for (const sub of ['lib', 'bin', 'hooks']) {
+    for (const file of fs.readdirSync(path.join(KIT_ROOT, sub)).filter((name) => name.endsWith('.mjs'))) {
+      const code = fs.readFileSync(path.join(KIT_ROOT, sub, file), 'utf8').split(LF)
+        .filter((line) => !['//', '*', '/*'].some((mark) => line.trimStart().startsWith(mark)));
+      if (code.some((line) => line.includes('recordOverride(') && line.includes('\'local-hooks-path\''))) recorders.push(`${sub}/${file}`);
+    }
+  }
+  assert.deepEqual(recorders, ['lib/doctor.mjs'], 'the modules that record a local hooksPath changed: say which in AGENTS.md and CONTEXT.md, then here');
+  const repo = path.resolve(KIT_ROOT, '..');
+  const agents = fs.readFileSync(path.join(repo, 'AGENTS.md'), 'utf8').replace(/\s+/g, ' ');
+  const passage = agents.slice(agents.indexOf('There are exactly three'), agents.indexOf('fails harder'));
+  const row = fs.readFileSync(path.join(repo, 'CONTEXT.md'), 'utf8').split(LF).find((line) => line.startsWith('| **override** |')) ?? '';
+  for (const [where, text] of [['AGENTS.md, its three overrides', passage], ['CONTEXT.md, its override row', row]]) {
+    assert.ok(text.includes('core.hooksPath'), `${where} was not found - this test is vacuous there`);
+    for (const clause of text.split(/[,;.()]| - /)) {
+      if (/preflight/i.test(clause)) {
+        assert.doesNotMatch(clause, /\b(log|logs|logged|record|records|recorded) it\b/, `${where} says preflight records it: ${clause.trim()}`);
+      }
+    }
+    assert.match(text, /doctor(\.mjs.)? records it/, `${where} does not say doctor records it`);
+  }
+});
+
 test('an ungated project is reported as such rather than judged', () => {
   const dir = tempDir('fetchproof-plain-');
   const { env } = machine({});
