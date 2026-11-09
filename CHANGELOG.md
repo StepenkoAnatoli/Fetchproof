@@ -5,6 +5,24 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a quote holds at most 32 fragments, and the gate refuses one with more by name** (the fresh-eyes
+  review of #442, finding 2; ADR-0217, a new refusal under the owner's lift of the freeze, taking the cap
+  ADR-0202 set aside until its trigger). Once a quote's leftmost chain went past the 300-character bound, the
+  search could read every occurrence of every fragment, so a crafted quote of 1001 fragments over a 200 KB
+  capture took 1.6 to 2.6 s in each of `citations`, the quote recheck and `measure`, and the cost grew as
+  fragments times occurrences, toward the commit hook's 120 s watchdog, whose kill a default (fail-open)
+  machine allows. Now a quote of more than 32 fragments, counted as written, is
+  `citations/quote-too-many-fragments`, blocking, asked before the short-quote floor and never compared, with
+  the remedy to quote fewer pieces of the passage or split it into several markers; the quote recheck reopens a
+  citation whose old row holds one; `measure` counts it as a quote not found; and `anchorFound` places nothing
+  above the cap before it reads the body. None of the 557 quotes in the repository's 44 corpora holds more than
+  three fragments, so no real quote is refused. Two more ways to the same watchdog, found while capping, are
+  fixed with it. Each quote normalized its capture again, 0.1 to 0.5 s per 2 MB, so a hundred quotes over one
+  capture took 9.1 s in `citations`: now `citations`, the quote recheck and `measure` read and normalize each
+  capture once per call, however many quotes, rows and citations compare with it (140 ms for those hundred).
+  And a cell's unclosed `[quote:` openers were read in time quadratic in their number, 3.0 s and 7.5 s for
+  8000: now one pass matches the cell's brackets (14 ms). Still not bounded, and named in ADR-0217: the number
+  of quotes - about 140 crafted quotes at the cap over one crafted 2 MB capture would still pass the watchdog.
 - **Fixed: no later URL is left glued past a vertical tab or a form feed, the reader reads a bare link there as
   GitHub does, and the brief shows a code span a gate warning or a known unknown pairs itself as written** (the
   re-review of e5d445e, C36c-F1 to C36c-F3, and a finding of fixing the re-review of c0bdbbf; ADR-0207, amended a

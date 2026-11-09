@@ -31,26 +31,36 @@ export const MIN_QUOTE_CHARS = 40;
  * held brackets - so such a marker was not a marker at all, and a quote the gate cannot read is
  * a quote it does not check (rank 4, 2026-10-03 gap audit). Counting brackets has no limit.
  */
-function markersOf(s) {
-  const starts = [...s.matchAll(/\[quote:/gi)].map((m) => m.index);
+function markersOf(s, closes = bracketCloses(s)) {
   const out = [];
-  for (const start of starts) {
+  for (const { index: start } of s.matchAll(/\[quote:/gi)) {
     if (out.length && start < out[out.length - 1].end) continue; // inside a marker already taken
-    const end = closeOf(s, start);
+    const end = closes.get(start) ?? -1;
     if (end >= 0) out.push({ start, end, content: s.slice(start + '[quote:'.length, end) });
   }
   return out;
 }
 
-/** The index of the `]` that brings the bracket depth opened at `start` back to zero, or -1. */
-function closeOf(s, start) {
-  let depth = 0;
-  for (let j = start; j < s.length; j += 1) {
-    const ch = s[j];
-    if (ch === '[') depth += 1;
-    else if (ch === ']') { depth -= 1; if (depth === 0) return j; }
+/**
+ * Where each `[` of a cell closes: a map from its index to the index of the `]` that brings the
+ * bracket depth opened there back to zero, for each `[` that closes - what reading on from it to
+ * that `]` finds, taken for every `[` at once, in one pass with a stack. It was read on from each
+ * opener in turn, to the end of the cell when none closed, so a cell of unclosed `[quote:` openers
+ * cost time quadratic in their number: 8000 of them in an 80 KB cell took 3.0 s in `quoteAnchors`
+ * and 7.5 s in `unreadableQuoteMarkers`, and both run in `citations` and in measure (found
+ * 2026-11-08 while capping a quote's fragments, ADR-0217). `work`, when a test passes one, counts
+ * the characters read.
+ */
+function bracketCloses(s, work) {
+  const closes = new Map();
+  const open = [];
+  for (let j = 0; j < s.length; j += 1) {
+    const ch = s.charCodeAt(j);
+    if (ch === 0x5b) open.push(j); // [
+    else if (ch === 0x5d && open.length) closes.set(open.pop(), j); // ]
   }
-  return -1;
+  if (work) work.characters += s.length;
+  return closes;
 }
 
 /**
@@ -60,21 +70,30 @@ function closeOf(s, start) {
  * Finding with no quote, so an invented sentence in one of these shapes passed where the same
  * sentence written `[quote: ...]` failed - ADR-0087's six unchecked quotations again (#319).
  * Not attempts: a `[quote` inside a marker already read, inside a code span or a URL, and a
- * Markdown link whose text starts with the word (`[Quote of the day](https://...)`).
+ * Markdown link whose text starts with the word (`[Quote of the day](https://...)`). One pass over
+ * the cell finds the brackets (`bracketCloses`), and the spans are walked once beside the attempts,
+ * which come in order: each attempt was tested against every span, quadratic too in a cell of many
+ * of both (ADR-0217). `work`, when a test passes one, counts the characters the bracket pass reads
+ * and the spans walked.
  */
-export function unreadableQuoteMarkers(text) {
+export function unreadableQuoteMarkers(text, { work } = {}) {
   const s = String(text ?? '');
+  const closes = bracketCloses(s, work);
   const spans = [
-    ...markersOf(s).map((m) => [m.start, m.end + 1]),
+    ...markersOf(s, closes).map((m) => [m.start, m.end + 1]),
     ...[...s.matchAll(/(`+)[\s\S]*?\1/g), ...s.matchAll(/https?:\/\/\S+/gi)].map((m) => [m.index, m.index + m[0].length]),
-  ];
+  ].sort((a, b) => a[0] - b[0]);
   const out = [];
+  let next = 0;
+  let covered = -1; // the furthest end of the spans that start at or before this attempt
   for (const m of s.matchAll(/\[\s*quote\b/gi)) {
-    if (spans.some(([from, to]) => m.index >= from && m.index < to)) continue;
-    const end = closeOf(s, m.index);
+    for (; next < spans.length && spans[next][0] <= m.index; next += 1) covered = Math.max(covered, spans[next][1]);
+    if (m.index < covered) continue;
+    const end = closes.get(m.index) ?? -1;
     if (end >= 0 && s[end + 1] === '(') continue;
     out.push({ start: m.index, text: s.slice(m.index, m.index + 40) });
   }
+  if (work) work.spans += next;
   return out;
 }
 
@@ -82,11 +101,13 @@ export function unreadableQuoteMarkers(text) {
  * The quote markers in a Finding cell, each split into fragments on an ellipsis (`...` or
  * `…`), which stands for text the quoter left out. Prose in quotation marks is NOT a marker:
  * over this repository's 17 corpora a naive pairing of quotation marks read the text BETWEEN
- * two quotes as a quote, again and again.
+ * two quotes as a quote, again and again. `work`, when a test passes one, counts the characters
+ * the bracket pass reads (`bracketCloses`).
  */
-export function quoteAnchors(text) {
+export function quoteAnchors(text, { work } = {}) {
+  const s = String(text ?? '');
   const out = [];
-  for (const marker of markersOf(String(text ?? ''))) {
+  for (const marker of markersOf(s, bracketCloses(s, work))) {
     const quote = unwrap(marker.content.trim());
     const fragments = quote.split(/\s*(?:\.\.\.|…)\s*/).map((f) => f.trim()).filter(Boolean);
     if (fragments.length) out.push({ quote, fragments });
@@ -169,13 +190,77 @@ export function normalizeForMatch(text) {
 export const MAX_QUOTE_GAP = 300;
 
 /**
+ * How many fragments one quote may hold: 32, so at most 31 ellipses. The search below can cost one
+ * read of every occurrence per fragment, so a crafted quote of a thousand one-word fragments over a
+ * 200 KB capture took about 2 s in each of the citations check, the quote recheck and measure, and
+ * the cost grows as fragments times occurrences, toward the commit hook's 120 s watchdog, whose kill
+ * the default posture allows (review of #442, finding 2; ADR-0217). Capped, a quote costs at most 32
+ * such reads. Over the repository's 44 corpora (the root and the 43 under docs/decisions) on
+ * 2026-11-08, 554 of the 557 quotes held one fragment, two held two and one held three: the cap is
+ * more than ten times the most any of them uses.
+ */
+export const MAX_QUOTE_FRAGMENTS = 32;
+
+/**
+ * Whether a quote holds more fragments than `MAX_QUOTE_FRAGMENTS`, counted as written - split on its
+ * ellipses, as `quoteAnchors` splits it - so a fragment that compares as nothing counts too. Every
+ * caller of `anchorFound` in lib/ asks this first and names such a quote
+ * (`citations/quote-too-many-fragments`, the recheck's reopen, measure's quote not found), so it is
+ * never reported as missing from a capture it was not compared with.
+ */
+export function quoteTooManyFragments(anchor) {
+  return anchor.fragments.length > MAX_QUOTE_FRAGMENTS;
+}
+
+/** A capture's text as `anchorFound` compares it, normalized once; made only by `comparedCaptures`. */
+class ComparedText {
+  constructor(text) { this.text = text; }
+}
+
+/**
+ * The captures one check call compares quotes with, each read once through `read(file)` - its body,
+ * or null when it cannot be read - and normalized once, when a quote is first compared with it, then
+ * kept until the call that made this drops it. Keyed on the file's name exactly as the corpus spells
+ * it. `of(file)` is what `anchorFound` takes in place of the body, and `readable(file)` says whether
+ * the read gave one. `anchorFound` normalized the body it was given on every call, so each quote
+ * normalized its capture again - 0.1 to 0.5 s for a 2 MB capture on the operator's PC, by what the
+ * capture holds; a hundred quotes over one took 9.1 s in `citations` - and a Finding of some hundreds
+ * could hold the gate past the commit hook's 120 s watchdog, whose kill a default machine allows
+ * (found 2026-11-08 while capping a quote's fragments, ADR-0217).
+ */
+export function comparedCaptures(read) {
+  const files = new Map();
+  const entry = (file) => {
+    let got = files.get(file);
+    if (!got) {
+      const body = read(file);
+      got = { readable: body !== null && body !== undefined, body, compared: null };
+      files.set(file, got);
+    }
+    return got;
+  };
+  return {
+    readable: (file) => entry(file).readable,
+    of(file) {
+      const got = entry(file);
+      if (!got.compared) {
+        got.compared = new ComparedText(normalizeForMatch(got.body ?? ''));
+        got.body = null; // the compared text is all a later quote needs
+      }
+      return got.compared;
+    },
+  };
+}
+
+/**
  * Whether every fragment occurs in the body, in order, each starting no more than `maxGap`
- * characters after the previous one ends. Exact after normalization, with no fuzzy fallback: a
- * 0.92 similarity accepts an invented word inside a real sentence, which is the very failure
- * this exists to catch (the brief's contradiction section). A fragment that normalizes to
- * nothing is skipped, and an anchor with no fragment left is not found (2026-10-08). A placement
- * is TRIED at each occurrence, not only at the first: a word that appears earlier out of context
- * must not hide the passage the quote meant, which a bounded first-occurrence match would.
+ * characters after the previous one ends. The body is a capture's text, or what
+ * `comparedCaptures(...).of(file)` gave for it, already normalized. Exact after normalization,
+ * with no fuzzy fallback: a 0.92 similarity accepts an invented word inside a real sentence, which
+ * is the very failure this exists to catch (the brief's contradiction section). A fragment that
+ * normalizes to nothing is skipped, and an anchor with no fragment left is not found (2026-10-08).
+ * A placement is TRIED at each occurrence, not only at the first: a word that appears earlier out
+ * of context must not hide the passage the quote meant, which a bounded first-occurrence match would.
  *
  * The leftmost chain is tried first: each fragment at its first occurrence after the one before
  * it ends, one `indexOf` per fragment. A chain within the bound is a placement. Each end it reaches
@@ -195,11 +280,17 @@ export const MAX_QUOTE_GAP = 300;
  * exponential in the fragment count (independent audit 2026-11-04, F04: twenty copies of
  * `alpha beta gamma` did not finish in 3 s). The set pass is polynomial, not small: up to one read
  * of every occurrence per fragment, O(fragments x occurrences), which a crafted quote whose
- * leftmost chain fails at the bound still reaches. A cap on a quote's fragments would bound it
- * outright; that is a limit of its own, not taken (ADR-0202).
+ * leftmost chain fails at the bound still reaches. So the fragments are capped (ADR-0217): a quote
+ * of more than `maxFragments` - `MAX_QUOTE_FRAGMENTS`, unless a test lifts it to drive the pass
+ * itself - is placed nowhere, before the body is even read, and a quote the gate compares costs at
+ * most O(MAX_QUOTE_FRAGMENTS x occurrences). Its callers name such a quote before they get here
+ * (`quoteTooManyFragments`), so this `false` never reaches anyone as "not in the capture".
  */
-export function anchorFound(fragments, body, { maxGap = MAX_QUOTE_GAP } = {}) {
-  const haystack = normalizeForMatch(body);
+export function anchorFound(fragments, body, { maxGap = MAX_QUOTE_GAP, maxFragments = MAX_QUOTE_FRAGMENTS } = {}) {
+  // Written as a negated `<=`, so a cap that compares as NaN places nothing rather than everything.
+  if (!(fragments.length <= maxFragments)) return false;
+  // A capture the call has compared already (`comparedCaptures`) is not normalized again.
+  const haystack = body instanceof ComparedText ? body.text : normalizeForMatch(body);
   const parts = fragments.map((f) => normalizeForMatch(f)).filter(Boolean);
   if (!parts.length) return false;
   let end = 0;

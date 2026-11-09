@@ -2,9 +2,9 @@
 // Research: docs/decisions/2026-09-28-kit-measurement.
 
 import { test, describe, assert, makePassingProject, tempDir, corrupt, fs, path, KIT_ROOT } from './harness.mjs';
-import { PATHS } from '../lib/core.mjs';
+import { PATHS, readText, resolve } from '../lib/core.mjs';
 import { measureCorpus, renderMeasure } from '../lib/measure.mjs';
-import { readCorpus } from '../lib/corpus.mjs';
+import { readCorpus, parseCapture } from '../lib/corpus.mjs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -72,6 +72,24 @@ test('formatting-only anchors are counted but never reported as found', () => {
   assert.deepEqual(measured.anchoredRows, { count: 1, percent: 100 });
   assert.deepEqual(measured.quotesFound, { count: 1, of: 2, percent: 50 },
     'the raw anchor counts, but only the actual passage was found');
+});
+
+// Review of #442, finding 2 (ADR-0217): measure compares every quote, too short or not, at the cost
+// the citations check paid, so a crafted quote of a thousand fragments cost it about 2 s. A quote of
+// more than 32 fragments is refused by the gate and never compared, so measure counts it as a quote
+// not found, as a marker the gate cannot read, and it covers no unknown - though every fragment of
+// it is in the capture.
+test('a quote of more than 32 fragments counts as a quote not found and covers nothing; one of 32 is compared', () => {
+  const fragmented = (n) => ['The free plan allows 10 requests per minute',
+    ...Array.from({ length: n - 1 }, (_, i) => (i % 2 ? 'The free plan' : '1,000 credits'))].join(' ... ');
+  const measured = (n) => {
+    const dir = makePassingProject();
+    corrupt(dir, PATHS.evidence, (t) => t.replace('includes 1,000 credits. |', `includes 1,000 credits. [quote: ${fragmented(n)}] |`));
+    const m = measureCorpus(dir);
+    return [m.anchoredRows.count, m.quotesFound.count, m.quotesFound.of, m.quoteCoverage.count, m.quoteCoverage.of];
+  };
+  assert.deepEqual(measured(32), [1, 1, 1, 1, 1], 'thirty-two fragments: compared, found, and U-1 covered');
+  assert.deepEqual(measured(33), [1, 0, 1, 0, 1], 'thirty-three: a quoted row, its quote not found, and U-1 not covered');
 });
 
 // ADR-0195: quote coverage - how many CLOSED unknowns cite at least one row whose quote is
@@ -197,6 +215,38 @@ test('quote coverage: no quotes is 0 / M, no DISCOVERY.md is 0 / 0, and the CLI 
   const json = spawnSync(process.execPath, [bin, '--json'], { cwd: contractless, encoding: 'utf8' });
   assert.equal(json.status, 0, json.stderr);
   assert.deepEqual(JSON.parse(json.stdout).quoteCoverage, { count: 0, of: 0, percent: null });
+});
+
+/** How many times `run` normalizes each of `texts` with NFKC, as the quote comparison does: counted, not timed. */
+function normalizationsOf(texts, run) {
+  const seen = texts.map(() => 0);
+  const normalize = String.prototype.normalize;
+  String.prototype.normalize = function counted(form) {
+    if (form === 'NFKC') {
+      const at = texts.indexOf(String(this));
+      if (at >= 0) seen[at] += 1;
+    }
+    return normalize.call(this, form);
+  };
+  try { run(); } finally { String.prototype.normalize = normalize; }
+  return seen;
+}
+
+// Found 2026-11-08 while capping a quote's fragments (ADR-0217): measure read a row's capture once
+// and normalized it again for every quote it compared, at the cost the citations check paid - 0.1
+// to 0.5 s a quote for a 2 MB capture. It reads and normalizes each capture once per report now,
+// however many quotes and rows compare with it. Counted, not timed: the capture's normalizations,
+// as String.prototype.normalize sees them.
+test('measure normalizes each capture once, however many quotes and rows compare with it', () => {
+  const quotes = [QUOTE, 'allows 10 requests per minute', 'includes 1,000 credits'].map((q) => `[quote: ${q}]`).join(' ');
+  const dir = coverageProject({ rows: { 'E-01': quotes, 'E-02': quotes }, unknowns: [['U-1', 'CLOSED', 'E-01']] });
+  const corpus = readCorpus(dir);
+  assert.deepEqual(corpus.evidence.map((r) => r.raw), [corpus.evidence[0].raw, corpus.evidence[0].raw], 'two rows naming one capture');
+  const body = parseCapture(readText(resolve(dir, corpus.evidence[0].raw))).body;
+  let m;
+  const [count] = normalizationsOf([body], () => { m = measureCorpus(dir, { corpus }); });
+  assert.deepEqual([m.anchoredRows.count, m.quotesFound.count, m.quotesFound.of], [2, 6, 6], 'two quoted rows, six quotes, all found');
+  assert.equal(count, 1, 'six quotes in two rows over one capture: it is normalized once, not once a quote');
 });
 
 // The refresh baseline's movement script (docs/measurements/2026-10-refresh-baseline, plan v0.4

@@ -3,8 +3,8 @@
 
 import { spawnSync } from 'node:child_process';
 import { test, describe, assert, makePassingProject, corrupt } from './harness.mjs';
-import { PATHS } from '../lib/core.mjs';
-import { readCorpus } from '../lib/corpus.mjs';
+import { PATHS, readText, resolve } from '../lib/core.mjs';
+import { readCorpus, parseCapture } from '../lib/corpus.mjs';
 import { runCheck } from '../lib/checks.mjs';
 import { runPreflight } from '../lib/preflight.mjs';
 import { quoteAnchors, normalizeForMatch, anchorFound, quoteTooShort, unreadableQuoteMarkers, MIN_QUOTE_CHARS } from '../lib/quotes.mjs';
@@ -281,11 +281,13 @@ test('an ellipsis does not bridge a page: the fragments must lie in one passage'
 // occurrences, so a quote repeating one phrase over a page that repeats it, ending in a fragment
 // the page lacks, tried every chain before failing - time exponential in the fragment count:
 // twenty copies of `alpha beta gamma` over 680 characters did not finish in 3 s. Run in a child
-// process with a timeout, so a regression fails here instead of holding the suite.
+// process with a timeout, so a regression fails here instead of holding the suite. The search is
+// driven past the fragment cap on purpose (`maxFragments: Infinity`, ADR-0217): this pins the
+// search itself, which the cap bounds but does not replace.
 test('a quote of repeated fragments is judged in bounded time, whether it is found or not', () => {
   const script = [
     `const { anchorFound, quoteAnchors } = await import(${JSON.stringify(new URL('../lib/quotes.mjs', import.meta.url).href)});`,
-    "const verdict = (n, tail) => anchorFound(quoteAnchors('[quote: ' + Array(n).fill('alpha beta gamma').concat(tail).join(' ... ') + ']')[0].fragments, 'alpha beta gamma '.repeat(2 * n));",
+    "const verdict = (n, tail) => anchorFound(quoteAnchors('[quote: ' + Array(n).fill('alpha beta gamma').concat(tail).join(' ... ') + ']')[0].fragments, 'alpha beta gamma '.repeat(2 * n), { maxFragments: Infinity });",
     "console.log(JSON.stringify([verdict(20, ['absent final fragment']), verdict(20, []), verdict(400, ['absent final fragment']), verdict(400, [])]));",
   ].join(' ');
   const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: 10_000, windowsHide: true });
@@ -297,11 +299,12 @@ test('a quote of repeated fragments is judged in bounded time, whether it is fou
 // Found 2026-11-06 (review of #442): the set pass read every occurrence of every fragment, so a
 // found quote of a thousand one-word fragments over 200 KB took 3.6 s where the recursion took
 // 40 ms, and with a final fragment the page lacks, 3.1 s. The leftmost chain decides both; the
-// set pass still decides a chain that goes past the bound, reached or not.
+// set pass still decides a chain that goes past the bound, reached or not. Past the fragment cap
+// on purpose, as above (ADR-0217).
 test('a quote of a thousand fragments over a 200 KB page is judged in well under two seconds, found or not', () => {
   const script = [
     `const { anchorFound } = await import(${JSON.stringify(new URL('../lib/quotes.mjs', import.meta.url).href)});`,
-    "const timed = (fragments, body) => { const t = performance.now(); const found = anchorFound(fragments, body); return [found, Math.round(performance.now() - t)]; };",
+    "const timed = (fragments, body) => { const t = performance.now(); const found = anchorFound(fragments, body, { maxFragments: Infinity }); return [found, Math.round(performance.now() - t)]; };",
     "const head = ['alpha beta gamma delta', ...Array(1000).fill('a')];",
     "const page = 'alpha beta gamma delta ' + 'a '.repeat(100000);",
     "const far = (z) => 'alpha beta gamma delta ' + 'a '.repeat(2000) + 'z'.repeat(z) + ' omega';",
@@ -315,6 +318,154 @@ test('a quote of a thousand fragments over a 200 KB page is judged in well under
   assert.deepEqual([reached[0], unreached[0]], [true, false], 'the last fragment 252 compared characters on, then 402: the chain must slide');
   assert.ok(found[1] < 2000, `found in ${found[1]} ms`);
   assert.ok(missing[1] < 2000, `not found in ${missing[1]} ms`);
+});
+
+// Review of #442, finding 2 - ADR-0202's trigger, taken by ADR-0217: the search can cost one read of
+// every occurrence per fragment, so a crafted quote of a thousand fragments whose leftmost chain
+// goes past the bound took about 2 s over a 200 KB capture, and the cost grows as fragments times
+// occurrences. A quote may hold 32 fragments. With more, the matcher does no work at all - proven
+// by counting what it reads, not by a clock: the fragment list counts each fragment taken from it,
+// and the body each time it is read.
+test('a quote of more than 32 fragments is placed nowhere, and the matcher reads none of it and not the body', async () => {
+  const words = Array.from({ length: 33 }, (_, i) => `word${String(i).padStart(2, '0')}`);
+  const page = `On this page: ${words.join(' ')}, and nothing more.`;
+  const counted = (fragments) => {
+    const seen = { fragments: 0, body: 0 };
+    const list = new Proxy(fragments, {
+      get(target, key, receiver) {
+        if (typeof key === 'string' && /^\d+$/.test(key)) seen.fragments += 1;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    return { seen, fragments: list, body: { toString() { seen.body += 1; return page; } } };
+  };
+  const at = counted(words.slice(0, 32));
+  assert.equal(anchorFound(at.fragments, at.body), true, 'thirty-two fragments are compared, and found');
+  assert.ok(at.seen.fragments >= 32 && at.seen.body >= 1, `at the cap the matcher reads the quote and the page: ${JSON.stringify(at.seen)}`);
+  const over = counted(words);
+  assert.equal(anchorFound(over.fragments, over.body), false, 'thirty-three are placed nowhere, though the page holds them all');
+  assert.deepEqual(over.seen, { fragments: 0, body: 0 }, 'past the cap the matcher examines no fragment and never reads the page');
+  assert.equal(anchorFound(words, page, { maxFragments: Infinity }), true, 'lifted, the same quote is found: the cap alone refuses it');
+
+  // Counted as written: a fragment that compares as nothing is still a fragment of the quote.
+  const { MAX_QUOTE_FRAGMENTS, quoteTooManyFragments } = await import('../lib/quotes.mjs');
+  assert.equal(MAX_QUOTE_FRAGMENTS, 32, 'a quote may hold 32 fragments (ADR-0217)');
+  assert.equal(quoteTooManyFragments(quoteAnchors(`[quote: ${words.slice(0, 32).join(' ... ')}]`)[0]), false);
+  assert.equal(quoteTooManyFragments(quoteAnchors(`[quote: ${words.join(' ... ')}]`)[0]), true);
+  assert.equal(quoteTooManyFragments(quoteAnchors(`[quote: ${[...words.slice(0, 32), '***'].join(' ... ')}]`)[0]), true,
+    'thirty-two words and a formatting-only fragment are thirty-three');
+});
+
+/**
+ * A quote of `n` fragments the passing project's capture holds in order, close together: its
+ * sentence's opening, then its credits and its plan in turn.
+ */
+function fragmentedQuote(n) {
+  return ['The free plan allows 10 requests per minute',
+    ...Array.from({ length: n - 1 }, (_, i) => (i % 2 ? 'The free plan' : '1,000 credits'))].join(' ... ');
+}
+
+// The same finding at the gate (ADR-0217): `citations` refuses a quote of more than 32 fragments by
+// name before anything else is asked of it, the short-quote floor included, and never compares it,
+// so it blocks under every policy, as a marker the gate cannot read does. One of 32 is compared.
+test('a quote of more than 32 fragments is refused by name and blocks the gate; one of 32 is compared', () => {
+  const at = quoted(`Free tier limits. [quote: ${fragmentedQuote(32)}]`);
+  assert.ok(!at.some((f) => f.severity !== 'pass'), `32 fragments, every one in the capture: ${JSON.stringify(at)}`);
+  assert.ok(at.some((f) => /1 quote found/.test(f.detail)), 'compared, and found');
+
+  const over = quoted(`Free tier limits. [quote: ${fragmentedQuote(33)}]`);
+  assert.deepEqual(over.filter((f) => f.severity !== 'pass').map((f) => `${f.severity} ${f.rule}`), ['fail quote-too-many-fragments'],
+    `refused, and not reported as not found, for it was never compared: ${JSON.stringify(over)}`);
+  assert.equal(over.find((f) => f.rule === 'quote-too-many-fragments').detail,
+    'E-01 quotes "The free plan allows 10 requests per min..." in 33 fragments, split on its ellipses - a quote may hold at most 32, '
+    + 'and one with more is not compared with its capture; quote fewer pieces of the passage, or split it into several [quote: ...] '
+    + 'markers of at most 32 fragments each');
+
+  const short = quoted(`Free tier limits. [quote: ${Array(33).fill('free').join(' ... ')}]`);
+  assert.deepEqual(short.filter((f) => f.severity !== 'pass').map((f) => `${f.severity} ${f.rule}`), ['fail quote-too-many-fragments'],
+    'asked before the short-quote floor: thirty-three one-word fragments are refused, not warned and skipped');
+
+  const gate = gated(`Free tier limits. [quote: ${fragmentedQuote(33)}]`);
+  assert.equal(gate.pass, false, 'the gate blocks on it');
+  assert.deepEqual(gate.failures, ['quote-too-many-fragments'], 'and on nothing else');
+});
+
+// Found 2026-11-08 while capping a quote's fragments (ADR-0217): the marker scan looked for each
+// opener's closing bracket from that opener on, to the end of the cell when none came, and tested
+// each attempt against every span, so a cell of unclosed `[quote:` openers cost time quadratic in
+// their number - 8000 in an 80 KB cell took 3.0 s in quoteAnchors and 7.5 s in
+// unreadableQuoteMarkers, which citations and measure both run on every row. One pass with a stack
+// finds every closing bracket now, and the spans are walked once. Counted, not timed: `work` counts
+// the characters the bracket pass reads and the spans walked. The scan before had no count to give.
+test('a cell of unclosed quote openers is read in one pass, however many it holds', () => {
+  for (const n of [10, 4000]) {
+    const cell = `Claim. ${'[quote: x '.repeat(n)}`;
+    const work = { characters: 0, spans: 0 };
+    assert.deepEqual(quoteAnchors(cell, { work }), [], `${n} openers, none closed`);
+    assert.equal(unreadableQuoteMarkers(cell, { work }).length, n, `${n} openers the gate cannot read`);
+    assert.deepEqual(work, { characters: 2 * cell.length, spans: 0 }, `${n} openers: each scan reads the cell once`);
+  }
+  const mixed = `${'[quote: the free plan] '.repeat(500)}${'[quote the paid plan] '.repeat(500)}`;
+  const work = { characters: 0, spans: 0 };
+  assert.equal(quoteAnchors(mixed, { work }).length, 500);
+  assert.equal(unreadableQuoteMarkers(mixed, { work }).length, 500);
+  assert.deepEqual(work, { characters: 2 * mixed.length, spans: 500 }, 'five hundred markers, each walked past once, not once an attempt');
+  // What reading on from each opener found, the one pass finds: these are adc6421's answers.
+  for (const [cell, quotes, attempts] of [
+    ['x [quote: a [quote: b] c', ['b'], ['[quote: a [quote: b] c']],
+    ['] [quote: one] [ [quote: two', ['one'], ['[quote: two']],
+    ['[x [quote: inside] y] [quote: after]', ['inside', 'after'], []],
+    ['[Quote of the day](https://x.invalid/q) `[quote x` https://x.invalid/?q=[quote [quote: real [nested] one] [quote', ['real [nested] one'], ['[quote']],
+  ]) {
+    assert.deepEqual(quoteAnchors(cell).map((a) => a.quote), quotes, cell);
+    assert.deepEqual(unreadableQuoteMarkers(cell).map((a) => a.text), attempts, cell);
+  }
+});
+
+/** How many times `run` normalizes each of `texts` with NFKC, as the quote comparison does: counted, not timed. */
+function normalizationsOf(texts, run) {
+  const seen = texts.map(() => 0);
+  const normalize = String.prototype.normalize;
+  String.prototype.normalize = function counted(form) {
+    if (form === 'NFKC') {
+      const at = texts.indexOf(String(this));
+      if (at >= 0) seen[at] += 1;
+    }
+    return normalize.call(this, form);
+  };
+  try { run(); } finally { String.prototype.normalize = normalize; }
+  return seen;
+}
+
+/** The passing project, E-01's Finding carrying `quotes`, and E-02 a copy of E-01 naming the same capture. */
+function twoRowsOneCapture(quotes) {
+  const dir = makePassingProject();
+  const cell = `Free tier limits. ${quotes.map((q) => `[quote: ${q}]`).join(' ')}`;
+  corrupt(dir, PATHS.evidence, (t) => {
+    const lines = t.split('\n');
+    const at = lines.findIndex((l) => l.startsWith('| E-01 |'));
+    lines[at] = lines[at].replace('| The free plan allows 10 requests per minute and includes 1,000 credits. |', `| ${cell} |`);
+    lines.splice(at + 1, 0, lines[at].replace('| E-01 |', '| E-02 |'));
+    return lines.join('\n');
+  });
+  return dir;
+}
+
+// Found 2026-11-08 while capping a quote's fragments (ADR-0217): anchorFound normalized the capture
+// it was given for every quote - 0.1 to 0.5 s a quote for a 2 MB capture on the operator's PC, 9.1 s
+// for a row of a hundred - so a Finding of some hundreds over one large capture could hold the gate
+// past the hook's watchdog, with no ellipsis at all. citations now reads and normalizes each
+// capture once, however many quotes and rows compare with it. Counted, not timed: the capture's
+// normalizations, as String.prototype.normalize sees them.
+test('the citations check normalizes each capture once, however many quotes and rows compare with it', () => {
+  const dir = twoRowsOneCapture(['The free plan allows 10 requests', 'allows 10 requests per minute', 'includes 1,000 credits']);
+  const corpus = readCorpus(dir);
+  assert.deepEqual(corpus.evidence.map((r) => r.raw), [corpus.evidence[0].raw, corpus.evidence[0].raw], 'two rows naming one capture');
+  const body = parseCapture(readText(resolve(dir, corpus.evidence[0].raw))).body;
+  let judged;
+  const [count] = normalizationsOf([body], () => { judged = runCheck('citations', corpus); });
+  assert.ok(judged.some((f) => f.severity === 'pass' && /6 quotes found/.test(f.detail)), JSON.stringify(judged));
+  assert.equal(count, 1, 'six quotes in two rows over one capture: it is normalized once, not once a quote');
 });
 
 // Kept from the search it replaces: a middle fragment's first occurrence may leave the next out of

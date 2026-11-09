@@ -13,7 +13,7 @@ import { documentGroups, closestPair, MIN_SHINGLES, SHINGLE_WORDS } from './simi
 import { coverageOfUniversals } from './dimensions.mjs';
 import { verifyLedger } from './provenance.mjs';
 import { readPrior, onDiskOf, unrecordedDetail, PRIOR_PATH } from './prior.mjs';
-import { quoteAnchors, anchorFound, quoteTooShort, quoteTooShortOnRaw, unreadableQuoteMarkers, MIN_QUOTE_WORDS, MIN_QUOTE_CHARS } from './quotes.mjs';
+import { quoteAnchors, anchorFound, quoteTooShort, quoteTooShortOnRaw, quoteTooManyFragments, unreadableQuoteMarkers, comparedCaptures, MIN_QUOTE_WORDS, MIN_QUOTE_CHARS, MAX_QUOTE_FRAGMENTS } from './quotes.mjs';
 import { draftStamp, briefInputsHash, briefState } from './brief.mjs';
 import { goneStatus } from './fetch-failure.mjs';
 
@@ -121,6 +121,24 @@ function lostEvidenceTable(corpus) {
   };
 }
 
+/** A quote's first 40 characters, for a finding that does not print the whole of it. */
+function quoteOpening(quote) {
+  const chars = [...quote];
+  return chars.length > 40 ? `${chars.slice(0, 40).join('')}...` : quote;
+}
+
+/**
+ * The captures one check call compares quotes with, each read and normalized once for the call
+ * (`comparedCaptures`, ADR-0217): read and normalized again for each quote, a Finding of some
+ * hundreds of quotes over one large capture could hold the gate past the commit hook's watchdog.
+ */
+function capturesToCompare(corpus) {
+  return comparedCaptures((file) => {
+    const text = readText(resolve(corpus.root, file));
+    return text === null ? null : parseCapture(text).body;
+  });
+}
+
 function citations(corpus) {
   // With the table lost there is no row to vouch for: the pass over zero rows vouched for
   // nothing, and a run of this check alone passed over the loss.
@@ -131,6 +149,7 @@ function citations(corpus) {
   }
   const out = [];
   let quoted = 0;
+  const compared = capturesToCompare(corpus);
   for (const row of corpus.evidence) {
     if (!row.url) {
       out.push(finding('fail', 'citations', 'row-url', `${row.id} has no URL`, { row: row.id, line: row.line }));
@@ -186,9 +205,19 @@ function citations(corpus) {
     // denies - the same class as an edited capture - so it blocks under every policy.
     const anchors = quoteAnchors(row.finding);
     if (anchors.length) {
-      const body = parseCapture(readText(resolve(corpus.root, capture.file)) ?? '').body;
       for (const anchor of anchors) {
         quoted += 1;
+        // At most MAX_QUOTE_FRAGMENTS fragments, asked before anything else (ADR-0217): the search
+        // can cost one read of every occurrence per fragment, and a crafted quote of a thousand
+        // took about 2 s over a 200 KB capture, growing with the capture toward the hook's
+        // watchdog (review of #442, finding 2). It is never compared, so it blocks for the reason
+        // quote-unreadable does: a quote nothing compares is a quotation nothing checks.
+        if (quoteTooManyFragments(anchor)) {
+          out.push(finding('fail', 'citations', 'quote-too-many-fragments',
+            `${row.id} quotes "${quoteOpening(anchor.quote)}" in ${anchor.fragments.length} fragments, split on its ellipses - a quote may hold at most ${MAX_QUOTE_FRAGMENTS}, and one with more is not compared with its capture; quote fewer pieces of the passage, or split it into several [quote: ...] markers of at most ${MAX_QUOTE_FRAGMENTS} fragments each`,
+            { row: row.id, line: row.line }));
+          continue;
+        }
         // Short in words AND in characters, per fragment: a long token of one "word" anchors one
         // exact line, and an ellipsis does not turn three one-word fragments into a sentence.
         // Measured on the compared text (ADR-0191); the comparison is skipped only for a quote
@@ -201,7 +230,8 @@ function citations(corpus) {
             { row: row.id, line: row.line }));
           if (quoteTooShortOnRaw(anchor)) continue;
         }
-        if (!anchorFound(anchor.fragments, body)) {
+        // The capture as compared, read and normalized once for the whole check (ADR-0217).
+        if (!anchorFound(anchor.fragments, compared.of(capture.file))) {
           out.push(finding('fail', 'citations', 'quote-not-found',
             `${row.id} quotes "${anchor.quote}", which does not occur in ${capture.file} - copy the passage from the capture, or drop the marker and paraphrase`,
             { row: row.id, line: row.line }));
@@ -881,12 +911,13 @@ const REFRESH_LIMIT = 'Refresh confirmation detects whether the quoted words are
  * and the old quote would be "found" in the very page it is compared with (plan v0.4 §2). A
  * file that is gone or unreadable is a problem, never an empty page that "lacks" the words.
  */
-function namedCaptureBody(corpus, row) {
+function namedCaptureBody(corpus, row, compared) {
   if (!row.raw) return { problem: `${row.id} names no capture in its Raw cell, and the recheck reads only the capture a row names` };
   const capture = ownCapture(corpus, row);
-  const text = capture ? readText(resolve(corpus.root, capture.file)) : null;
-  if (text === null) return { problem: `${row.id} names ${row.raw}, which is not on disk or could not be read as a capture` };
-  return { capture, body: parseCapture(text).body };
+  // Read once for the check call, however many citations recheck it, and compared as
+  // `compared.of(capture.file)`, normalized once too, only when a quote is (ADR-0217).
+  if (!capture || !compared.readable(capture.file)) return { problem: `${row.id} names ${row.raw}, which is not on disk or could not be read as a capture` };
+  return { capture };
 }
 
 /** The ledger's scrape that wrote `file` - the position `ledgerRank` gives it - or null. */
@@ -945,23 +976,30 @@ function driftAttribution(corpus, rank, old, replacement, capture) {
  * replacement found the page gone (`gone`, asked without ADR-0194's Finding exemption), and a
  * page that is gone is not one whose words survived, whatever its last capture held.
  */
-function quoteRecheck(corpus, rank, id, replacement, gone) {
+function quoteRecheck(corpus, rank, id, replacement, gone, compared) {
   const old = corpus.evidence.find((row) => row.id.toUpperCase() === id.toUpperCase());
   if (!old) return { reason: `${id} is not in the evidence table, so it has nothing to recheck.` };
   const anchors = quoteAnchors(old.finding);
   if (!anchors.length) return { reason: `${old.id} carries no quote to recheck.` };
+  // Refused by `citations` and never compared (ADR-0217), too short or not, so it cannot vouch for
+  // a refresh either: a state the recheck cannot judge reopens.
+  const crowded = anchors.find((anchor) => quoteTooManyFragments(anchor));
+  if (crowded) {
+    return { reason: `${old.id}'s quote "${quoteOpening(crowded.quote)}" holds ${crowded.fragments.length} fragments, more than `
+      + `the ${MAX_QUOTE_FRAGMENTS} a quote may hold (quote-too-many-fragments), so it is not compared and cannot be rechecked.` };
+  }
   const usable = anchors.filter((anchor) => !quoteTooShort(anchor));
   if (!usable.length) return { reason: `Every quote ${old.id} carries is too short to anchor anything (quote-too-short), so none can be rechecked.` };
   if (gone) return { reason: `A refresh on ${gone.day} found ${gone.place ?? 'the page'} gone (HTTP ${gone.status}), so no capture of it is current.` };
 
-  const baseline = namedCaptureBody(corpus, old);
+  const baseline = namedCaptureBody(corpus, old, compared);
   if (baseline.problem) return { reason: `${baseline.problem}, so its quote has no baseline to recheck.` };
-  const unfounded = usable.find((anchor) => !anchorFound(anchor.fragments, baseline.body));
+  const unfounded = usable.find((anchor) => !anchorFound(anchor.fragments, compared.of(baseline.capture.file)));
   if (unfounded) {
     return { reason: `${old.id}'s quote "${unfounded.quote}" is not in its own capture ${baseline.capture.file}, so it has no baseline to recheck against.` };
   }
 
-  const fresh = namedCaptureBody(corpus, replacement);
+  const fresh = namedCaptureBody(corpus, replacement, compared);
   if (fresh.problem) return { reason: `${fresh.problem}, so the recheck could not look.` };
   const file = fresh.capture.file;
   // An error page kept as a capture (before 2026-09-28) can hold the words - a cached copy, a
@@ -982,7 +1020,7 @@ function quoteRecheck(corpus, rank, id, replacement, gone) {
   if (Number.isInteger(status) && status >= 400) {
     return { reason: `${replacement.id}'s capture ${file} is an HTTP ${status} page - words found on an error page are not the page's.` };
   }
-  const lost = usable.find((anchor) => !anchorFound(anchor.fragments, fresh.body));
+  const lost = usable.find((anchor) => !anchorFound(anchor.fragments, compared.of(file)));
   if (!lost) return { survived: true, file };
   return { reason: `${old.id}'s quote "${lost.quote}" is not in ${replacement.id}'s capture ${file}. `
     + driftAttribution(corpus, rank, old, replacement, fresh.capture) };
@@ -998,7 +1036,7 @@ function quoteRecheck(corpus, rank, id, replacement, gone) {
  * move - asked for X, landed on Y - because the reader must judge whether Y is still the page the
  * claim was about, which no string check can, and both end with the limit line.
  */
-function movedCitation(corpus, rank, unknown, id, moved, goneOwn, superseded, fetches) {
+function movedCitation(corpus, rank, unknown, id, moved, goneOwn, superseded, fetches, compared) {
   const move = `the refresh${moved.day ? ` on ${moved.day}` : ''} asked for ${moved.asked}`
     + (moved.through ? ` - the address ${id}'s own fetch asked for before it landed on ${moved.through} -` : '')
     + ` and landed on ${moved.landed}, a different page`;
@@ -1028,7 +1066,7 @@ function movedCitation(corpus, rank, unknown, id, moved, goneOwn, superseded, fe
   const recheck = !current ? null
     : onward ? { reason: `${current.url} has moved on since: the refresh${onward.day ? ` on ${onward.day}` : ''} asked for ${onward.asked} `
       + `and landed on ${onward.landed}. A move after a move is not followed, so ${current.id}'s capture is not rechecked.` }
-    : quoteRecheck(corpus, rank, id, current, gone);
+    : quoteRecheck(corpus, rank, id, current, gone, compared);
   if (recheck?.survived) {
     return finding('pass', 'evidence-supersession', 'quote-survived-refresh',
       `${id}'s quoted words occur in ${current.id}'s capture ${recheck.file}, and ${move}, ${recorded}. `
@@ -1049,6 +1087,8 @@ function evidenceSupersession(corpus) {
   const superseded = supersededRows(corpus);
   const rank = ledgerRank(corpus.ledger?.entries);
   const fetches = fetchIndex(corpus.ledger?.entries);
+  // Every capture the quote recheck compares, read and normalized once for this call (ADR-0217).
+  const compared = capturesToCompare(corpus);
   // The first row under each ID, as a find would return it, looked up once per citation, not scanned.
   const byId = new Map();
   for (const e of corpus.evidence) if (!byId.has(e.id.toUpperCase())) byId.set(e.id.toUpperCase(), e);
@@ -1067,7 +1107,7 @@ function evidenceSupersession(corpus) {
       if (!moved && !replacement) continue;
       const gone = goneAfterScrape(corpus, rowOf(id), rank, fetches, { findingExempts: false });
       if (moved) {
-        out.push(movedCitation(corpus, rank, unknown, id, moved, gone, superseded, fetches));
+        out.push(movedCitation(corpus, rank, unknown, id, moved, gone, superseded, fetches, compared));
         continue;
       }
       // The replacement can have moved since, through the address its own fetch asked for - a
@@ -1087,7 +1127,7 @@ function evidenceSupersession(corpus) {
         ? { reason: `${replacement.url} has moved on since: the refresh${onward.day ? ` on ${onward.day}` : ''} asked for ${onward.asked}`
           + (onward.through ? ` - the address ${replacement.id}'s own fetch asked for -` : '')
           + ` and landed on ${onward.landed}. A move is the newest word on the page, so ${replacement.id}'s capture is not rechecked.` }
-        : quoteRecheck(corpus, rank, id, replacement, goneHere);
+        : quoteRecheck(corpus, rank, id, replacement, goneHere, compared);
       if (recheck.survived) {
         out.push(finding('pass', 'evidence-supersession', 'quote-survived-refresh',
           `${id}'s quoted words occur in ${replacement.id}'s capture ${recheck.file}. `

@@ -259,6 +259,60 @@ test('a too-short quote beside a usable one is not rechecked: missing from the r
   survived(neverInOld, 'a too-short quote its own capture never held');
 });
 
+// Review of #442, finding 2 (ADR-0217): the recheck compared each usable quote twice, at the cost
+// the citations check paid, so a crafted quote of a thousand fragments cost it about 2 s a capture.
+// A quote of more than 32 fragments is refused by `citations` and never compared, so it cannot
+// vouch for a refresh either: the citation reopens, though every fragment is in both captures.
+test('a quote of more than 32 fragments is not rechecked: the citation reopens, naming the cap; one of 32 survives', () => {
+  const fragmented = (n) => ['The free plan allows 10 requests per minute',
+    ...Array.from({ length: n - 1 }, (_, i) => (i % 2 ? 'The free plan' : '1,000 credits'))].join(' ... ');
+  const over = quotedProject([fragmented(33)]);
+  refresh(over, SAME_PAGE);
+  const detail = reopened(over, 'a quote of 33 fragments, all of them in both captures');
+  assert.ok(detail.includes('E-01\'s quote "The free plan allows 10 requests per min..." holds 33 fragments, more than the 32 a quote '
+    + 'may hold (quote-too-many-fragments), so it is not compared and cannot be rechecked.'), detail);
+
+  const at = quotedProject([fragmented(32)]);
+  refresh(at, SAME_PAGE);
+  survived(at, 'a quote of 32 fragments, all of them in both captures');
+});
+
+/** How many times `run` normalizes each of `texts` with NFKC, as the quote comparison does: counted, not timed. */
+function normalizationsOf(texts, run) {
+  const seen = texts.map(() => 0);
+  const normalize = String.prototype.normalize;
+  String.prototype.normalize = function counted(form) {
+    if (form === 'NFKC') {
+      const at = texts.indexOf(String(this));
+      if (at >= 0) seen[at] += 1;
+    }
+    return normalize.call(this, form);
+  };
+  try { run(); } finally { String.prototype.normalize = normalize; }
+  return seen;
+}
+
+// Found 2026-11-08 while capping a quote's fragments (ADR-0217): the recheck read both captures
+// again for every citation it served and normalized them again for every usable quote, at the cost
+// the citations check paid - 0.1 to 0.5 s a quote for a 2 MB capture - so its time grew with
+// quotes times citations. It reads and normalizes each capture once per check now. Counted, not
+// timed: each capture's normalizations, as String.prototype.normalize sees them.
+test('the recheck reads and normalizes each capture once per check, however many quotes and citations it serves', () => {
+  const dir = quotedProject([SENTENCE, 'allows 10 requests per minute', 'includes 1,000 credits ... The free plan allows']);
+  corrupt(dir, PATHS.discovery, (text) => text.replace('| CLOSED | E-01: 10 requests per minute, 1,000 credits |',
+    '| CLOSED | E-01: 10 requests per minute, 1,000 credits |\n| U-2 | What do the credits cover? | Sets the collector\'s budget | CLOSED | E-01: 1,000 credits |'));
+  const { entry } = refresh(dir, `# Limits (updated)\n\n${`${SENTENCE} `.repeat(3)}\n`);
+  const corpus = snapshot(dir);
+  assert.deepEqual(corpus.unknowns.map((u) => [u.id, u.cites]), [['U-1', ['E-01']], ['U-2', ['E-01']]], 'two citations of E-01, or this proves nothing');
+  const bodies = [rowOf(dir, 'E-01').raw, entry.file].map((file) => parseCapture(readText(resolve(dir, file))).body);
+  assert.notEqual(bodies[0], bodies[1], 'the old and the new capture must differ, or one count would hold both');
+  let findings;
+  const counts = normalizationsOf(bodies, () => { findings = runCheck('evidence-supersession', corpus); });
+  assert.deepEqual(findings.filter((f) => f.rule === 'quote-survived-refresh').map((f) => f.row), ['U-1', 'U-2'], JSON.stringify(findings));
+  assert.equal(findings.filter((f) => f.severity === 'fail').length, 0, JSON.stringify(findings));
+  assert.deepEqual(counts, [1, 1], 'three quotes, two citations: the old capture and the new are each normalized once, not once a quote a citation');
+});
+
 test('recheck 9: a byte-identical replacement with a usable quote passes', () => {
   const dir = quotedProject();
   const { entry } = refresh(dir, SAME_PAGE);

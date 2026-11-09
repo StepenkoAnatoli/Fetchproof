@@ -9,7 +9,7 @@
 import { readCorpus, captureOf, parseCapture } from './corpus.mjs';
 import { verifyLedger } from './provenance.mjs';
 import { resolve, readText, siteOf, exists } from './core.mjs';
-import { quoteAnchors, anchorFound, quoteTooShort, unreadableQuoteMarkers } from './quotes.mjs';
+import { quoteAnchors, anchorFound, quoteTooShort, quoteTooManyFragments, unreadableQuoteMarkers, comparedCaptures } from './quotes.mjs';
 
 const share = (part, whole) => (whole ? Math.round((part / whole) * 1000) / 10 : null);
 
@@ -28,6 +28,12 @@ export function measureCorpus(root, { corpus = null } = {}) {
   // Rows holding a quote the gate would accept as checked: not too short and found (ADR-0195).
   // Kept by row object, not by ID, so a duplicated ID resolves the way `byId` below does.
   const usable = new Set();
+  // Each capture's text as compared, read and normalized once for the report, however many quotes
+  // compare with it (ADR-0217); an empty or unreadable capture holds no quote.
+  const compared = comparedCaptures((file) => {
+    const text = readText(resolve(root, file));
+    return text === null ? null : parseCapture(text).body;
+  });
   for (const row of rows) {
     const capture = captureOf(snapshot, row);
     const status = Number(capture?.statusCode);
@@ -42,10 +48,11 @@ export function measureCorpus(root, { corpus = null } = {}) {
     if (!anchors.length && !unreadable) continue;
     anchoredRows += 1;
     quotes += unreadable;
-    const body = capture ? parseCapture(readText(resolve(root, capture.file)) ?? '').body : '';
     for (const anchor of anchors) {
       quotes += 1;
-      const found = Boolean(body) && anchorFound(anchor.fragments, body);
+      // A quote of more fragments than a quote may hold is refused by the gate and never compared
+      // (ADR-0217): it counts as a quote not found, as a marker the gate cannot read does.
+      const found = Boolean(capture) && !quoteTooManyFragments(anchor) && anchorFound(anchor.fragments, compared.of(capture.file));
       if (found) quotesFound += 1;
       if (found && !quoteTooShort(anchor)) usable.add(row);
     }
