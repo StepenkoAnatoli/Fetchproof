@@ -5,6 +5,32 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a use of `research/GATE_OFF` says whether it was recorded; a recorded hooks folder that is not
+  there is said at commit; a builder's refusal names the collector machine only; the gate and machine
+  modules and the map say what holds** (independent audit 2026-11-04, FP-083 (H-2), FP-086 (H-4), FP-024
+  (F-6) for the builder's refusal, FP-032 (A-8), FP-004 (A-5) and FP-005 (A-6); F03's evidence notes in the
+  other audit, AR-1; ADR-0225, which corrects ADR-0008's decision 4 and lifts the freeze for the hand-on's
+  line). The GATE_OFF reason ended "and it is recorded" whatever happened: with `research/overrides.log` a
+  directory, or in a read-only checkout, the write failed in silence and the commit and edit gates both
+  claimed the record, and so did a caller that passed `record: false`. It now ends "this use is recorded in
+  research/overrides.log", "this use could NOT be recorded - research/overrides.log could not be written
+  (...)" with the error, or "this use is not recorded - this caller asked for no record"; the override
+  allows in all three. A `fetchproof.previousHooksPath` naming a folder that is not there - mistyped, or
+  removed after the install - ran nothing and said nothing; the commit gate's hand-on now writes one line on
+  stderr, once a commit, naming the folder and `git config --global --unset fetchproof.previousHooksPath`.
+  A relative value, which names a folder in each repository, a folder that lacks the hook, and the 27 other
+  hooks that share `hand-on.sh` (a commit runs twelve hook calls through it) stay quiet. An operator who
+  removed the old folder and kept the key sees the line on every commit until the key is unset or
+  corrected. A builder's refusal ended with `install-hooks.mjs --role collector`, ready to run - the command
+  that makes the machine collect; its remedy is now "collect on the collector machine", the role staying
+  the operator's declaration (ADR-0010; `install-hooks.mjs --help`). `suiteOwed`'s comment described a path
+  `evaluate` does not take - the map rule blocks an unknown staged list first (ADR-0154) - and now says so;
+  the clause stays, as ADR-0120's answer for any other order. `lib/gate.mjs`'s header and ADR-0008 said the
+  module held no repository-specific path, pinned by test: it names one, `KIT_DIR`, for the suite rule, and
+  a repo-hygiene test now pins that it is the only one. The map gave `runPreflight` three callers, where
+  there are six, and `lib/machine.mjs`'s header called it the only module that reaches past the project
+  root. Six tests. FP-024's other half - `git commit --no-verify` in the block footer and the fix texts - is
+  ADR-0007's decision, and waits for the owner.
 - **Fixed: a table GitHub hides past raw HTML is no longer read as shown where an HTML block or a span leaves
   GitHub's two renderings apart, or where a paragraph the kit held hidden holds the raw HTML** (the re-review of
   09fba94, C37b-F1 to C37b-F6; ADR-0203, amended). The markdown-mode fix below weighed that rendering only

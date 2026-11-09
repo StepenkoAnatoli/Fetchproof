@@ -1,7 +1,11 @@
 // gate.mjs - gate policy (ADR-0002, ADR-0007, ADR-0008, ADR-0020).
 //
 // `isGated` (the four markers), `evaluate` (commit and edit), the GATE_OFF recording,
-// and the architecture-map rule. Contains no repo-specific path.
+// the architecture-map rule and the suite rule. The map rule's guarded paths are project
+// configuration (ADR-0008). One path of this repository's own layout is named here, `KIT_DIR`:
+// the kit's folder, by which the suite rule knows the kit's own checkout (ADR-0120). This
+// header said the module held none, and ADR-0008 that a test pinned it, which none did; a
+// repo-hygiene test does now (independent audit 2026-11-04, FP-004 (A-5); ADR-0225).
 //
 // Explicit staged-path lists arrive as DATA ON A PIPE, because argv was O(n^2) to
 // build and bounded besides. The hook's default CLI reads one actual Git list in Node.
@@ -347,6 +351,8 @@ export function suiteBudgetMs(env = process.env) {
   return Math.min(MAX_TIMER_MS, Math.max(1, Math.round(Math.max(watchdogS - GATE_REST_S, watchdogS / 2) * 1000)));
 }
 
+// The one path of this repository's own layout in this module: every other use goes through it,
+// and a repo-hygiene test holds the module to that (ADR-0225).
 const KIT_DIR = 'fetchproof';
 const KIT_CHECKOUT_MARKERS = Object.freeze([`${KIT_DIR}/lib/core.mjs`, `${KIT_DIR}/bin/gate.mjs`, `${KIT_DIR}/bin/selftest.mjs`, `${KIT_DIR}/test`]);
 
@@ -358,7 +364,10 @@ export function isKitCheckout(root) {
 /** Whether a commit owes the suite: the kit's checkout, and a staged path under fetchproof/ (or the list unknown). */
 export function suiteOwed(root, stagedPaths) {
   if (!isKitCheckout(root)) return false;
-  // With the staged list unknown the gate judges the index as a whole, and runs the suite.
+  // With the staged list unknown the suite is owed, as ADR-0120 decided. `evaluate` never asks
+  // with one: the map rule answers an unknown list first, with a block (ADR-0154). The clause
+  // stays as the answer in the safe direction for any other order or caller, and a test pins
+  // that `evaluate` reaches the map rule first (independent audit 2026-11-04, FP-032 (A-8)).
   return !Array.isArray(stagedPaths) || stagedPaths.some((p) => withinAny(p, [KIT_DIR]));
 }
 
@@ -839,12 +848,7 @@ export function evaluate(root, { gate = 'commit', stagedPaths = undefined, corpu
   if (taken?.whole) return removedWhole(taken);
 
   if (exists(resolve(root, PATHS.gateOff))) {
-    if (record) { try { recordOverride(root, 'GATE_OFF', `${gate} gate`); } catch { /* read-only checkout */ } }
-    return {
-      ...base, verdict: 'override', allow: true,
-      reason: `${PATHS.gateOff} is present - the gate is off for this repository, and it is recorded`,
-      findings: [],
-    };
+    return { ...base, verdict: 'override', allow: true, reason: gateOffUse(root, gate, record), findings: [] };
   }
 
   if (taken) return takenBlock(taken);
@@ -1041,6 +1045,26 @@ export function evaluate(root, { gate = 'commit', stagedPaths = undefined, corpu
     staged: outsideResearch,
   };
   }
+}
+
+/**
+ * One use of research/GATE_OFF: recorded in research/overrides.log, and the verdict's reason says
+ * what became of the record. It said "and it is recorded" whatever happened - after a write that
+ * failed (the log a directory, a read-only checkout), and for a caller that records nothing
+ * (`record: false`) - so the edit gate allowed and named a record that was never written
+ * (independent audit 2026-11-04, FP-083 (H-2); the same seen under `record: false` in F03's
+ * evidence notes, AR-1; ADR-0225). A write that fails still allows: GATE_OFF is the operator's
+ * deliberate override, and a checkout the gate cannot write in keeps it.
+ */
+function gateOffUse(root, gate, record) {
+  const off = `${PATHS.gateOff} is present - the gate is off for this repository`;
+  if (!record) return `${off}; this use is not recorded - this caller asked for no record`;
+  try {
+    recordOverride(root, 'GATE_OFF', `${gate} gate`);
+  } catch (error) {
+    return `${off}; this use could NOT be recorded - ${PATHS.overrides} could not be written (${error?.message ?? error})`;
+  }
+  return `${off}, and this use is recorded in ${PATHS.overrides}`;
 }
 
 /**

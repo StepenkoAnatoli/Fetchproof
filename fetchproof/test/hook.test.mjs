@@ -788,6 +788,51 @@ test('the global hooks folder the install replaced still runs, as it did before 
   assert.notEqual(refused.status, 0, 'the replaced folder\'s pre-commit refused, and the commit went through');
 });
 
+// Independent audit 2026-11-04, FP-086 (H-4): a fetchproof.previousHooksPath naming a folder that is
+// not there - mistyped, or removed after the install - ran nothing, and nothing said so, so the
+// operator took the old hooks to be running. The commit gate's hand-on says it now, in one line a
+// commit, though every hook a commit runs shares hand-on.sh; a relative folder (one per repository)
+// and a folder that lacks the hook stay as quiet as git is (ADR-0225).
+test('a recorded hooks folder that is not there is said once a commit, with how to unset it', () => {
+  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
+  // A repository without the kit: the hand-on runs after any commit the gate allows, and the gate
+  // allows an ungated one at once.
+  const dir = tempDir('fp-gone-hooks-repo-');
+  git(dir, fixtureInitArgs());
+  git(dir, ['config', 'user.email', 'fixture@example.invalid']);
+  git(dir, ['config', 'user.name', 'Fixture']);
+  const globalConfig = path.join(tempDir('fp-gone-hooks-cfg-'), 'gitconfig');
+  const record = (value) => spawnSync('git', ['config', '--file', globalConfig, 'fetchproof.previousHooksPath', value]);
+  const said = (stderr) => String(stderr).split(/\r?\n/).filter((line) => line.includes('fetchproof.previousHooksPath'));
+
+  record(path.join(tempDir('fp-gone-hooks-'), 'removed'));
+  writeText(resolve(dir, 'README.md'), '# fixture\n');
+  git(dir, ['add', 'README.md']);
+  const commit = gitWithKitHooks(dir, ['commit', '-q', '-m', 'docs'], { GIT_CONFIG_GLOBAL: globalConfig });
+  assert.equal(commit.status, 0, `the commit was refused: ${commit.stdout}${commit.stderr}`);
+  const lines = said(commit.stderr);
+  assert.equal(lines.length, 1, `not one line for one commit:\n${lines.join('\n')}`);
+  assert.match(lines[0], /removed, which is not a folder - the hooks the install replaced do not run/, lines[0]);
+  assert.match(lines[0], /git config --global --unset fetchproof\.previousHooksPath$/, lines[0]);
+
+  // The values that stay quiet, asked of the commit gate's hand-on as pre-commit calls it - a
+  // commit through every hook costs seconds a call - after the same call has said the one above.
+  const handOn = () => spawnSync(SH, ['-c', '. "$1" && hand_on pre-commit', 'sh', path.join(KIT_ROOT, 'githooks', 'hand-on.sh').split(path.sep).join('/')], {
+    cwd: dir, encoding: 'utf8', timeout: 30_000, env: { ...process.env, GIT_CONFIG_GLOBAL: globalConfig },
+  });
+  const direct = handOn();
+  assert.equal(direct.status, 0, direct.stderr);
+  assert.equal(said(direct.stderr).length, 1, `the direct call does not say what the commit said: ${direct.stderr}`);
+  record('.no-such-hooks');
+  const relative = handOn();
+  assert.equal(relative.status, 0, relative.stderr);
+  assert.deepEqual(said(relative.stderr), [], 'a relative folder this repository does not hold was reported');
+  record(tempDir('fp-hooks-without-pre-commit-'));
+  const empty = handOn();
+  assert.equal(empty.status, 0, empty.stderr);
+  assert.deepEqual(said(empty.stderr), [], 'a folder that holds no pre-commit was reported');
+});
+
 // Break-test PR #185 (2026-10-01): started from a terminal with nothing piped in, the edit gate
 // waited forever - `fs.readFileSync(0)` on a TTY waits for an end of file that never comes;
 // held on a real pty it was alive with no output ten seconds later. `bin/gate.mjs` already

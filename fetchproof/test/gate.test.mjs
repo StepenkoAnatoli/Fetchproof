@@ -324,6 +324,44 @@ test('GATE_OFF is a no-op, reported, and recorded in the overrides log', () => {
   assert.ok(readText(resolve(dir, PATHS.overrides)).includes('GATE_OFF'));
 });
 
+// Independent audit 2026-11-04, FP-083 (H-2): with research/overrides.log a directory - or in a
+// read-only checkout - recordOverride threw, the catch kept quiet, and the reason still ended "and
+// it is recorded", so the edit gate allowed and named a record that was never written (ADR-0225).
+test('GATE_OFF says this use is recorded only when the overrides log took it', () => {
+  const dir = makePassingProject();
+  corrupt(dir, PATHS.discovery, (text) => text.replace('CLOSED', 'OPEN'));
+  writeText(resolve(dir, PATHS.gateOff), 'deliberately off\n');
+  fs.mkdirSync(resolve(dir, PATHS.overrides), { recursive: true });   // a log nothing can be appended to
+
+  for (const gate of ['commit', 'edit']) {
+    const verdict = evaluate(dir, { gate, stagedPaths: ['src/a.js'] });
+    assert.equal(verdict.verdict, 'override', `${gate}: ${verdict.reason}`);
+    assert.equal(verdict.allow, true, `${gate}: a log the gate cannot write took the operator's override away`);
+    assert.doesNotMatch(verdict.reason, /is recorded/, `${gate}: the reason claims a record that was never written: ${verdict.reason}`);
+    assert.match(verdict.reason, /this use could NOT be recorded - research\/overrides\.log could not be written \(.+\)$/,
+      `${gate}: the reason does not say the record failed, and why: ${verdict.reason}`);
+  }
+  assert.equal(fs.statSync(resolve(dir, PATHS.overrides)).isDirectory(), true);
+});
+
+// The same reason with recording off (`record: false`), seen in F03's evidence notes of the
+// independent audit 2026-11-04 (AR-1): a caller that asked for no record was told there was one.
+test('GATE_OFF with record: false says this use is not recorded, and a use that is recorded says where', () => {
+  const dir = makePassingProject();
+  corrupt(dir, PATHS.discovery, (text) => text.replace('CLOSED', 'OPEN'));
+  writeText(resolve(dir, PATHS.gateOff), 'deliberately off\n');
+
+  const unrecorded = evaluate(dir, { gate: 'commit', stagedPaths: ['src/a.js'], record: false });
+  assert.equal(unrecorded.verdict, 'override');
+  assert.equal(fs.existsSync(resolve(dir, PATHS.overrides)), false, 'record: false wrote the overrides log');
+  assert.doesNotMatch(unrecorded.reason, /is recorded/, `a record was claimed with recording off: ${unrecorded.reason}`);
+  assert.match(unrecorded.reason, /this use is not recorded - this caller asked for no record$/, unrecorded.reason);
+
+  const recorded = evaluate(dir, { gate: 'commit', stagedPaths: ['src/a.js'] });
+  assert.match(recorded.reason, /, and this use is recorded in research\/overrides\.log$/, recorded.reason);
+  assert.match(readText(resolve(dir, PATHS.overrides)), /\tGATE_OFF\tcommit gate\n$/);
+});
+
 test('the architecture-map rule: a declared code path stages the map with it', () => {
   const dir = makePassingProject();
   writeJson(resolve(dir, PATHS.kit), { architecture: { codePaths: ['fetchproof/lib'] } });
@@ -385,6 +423,34 @@ test('the suite rule: in the kit\'s checkout a commit touching fetchproof/ needs
   const edit = evaluate(dir, { gate: 'edit', stagedPaths: ['fetchproof/lib/x.mjs'], runSuite: runner({ failures: 9, passed: 0 }) });
   assert.equal(edit.allow, true);
   assert.equal(calls.length, 0, 'the edit gate ran the suite');
+});
+
+// Independent audit 2026-11-04, FP-032 (A-8): suiteOwed answers an unknown staged list "the suite
+// is owed" (ADR-0120), and its comment read as a path `evaluate` takes; it never does - the map rule
+// blocks an unknown list first (ADR-0154). The clause stays, the answer in the safe direction for
+// any other order or caller; this pins the order that leaves it unreached (ADR-0225).
+test('an unknown staged list in the kit\'s checkout is refused by the map rule, and the suite never runs for it', () => {
+  const dir = makePassingProject();
+  for (const rel of ['fetchproof/lib/core.mjs', 'fetchproof/bin/gate.mjs', 'fetchproof/bin/selftest.mjs', 'fetchproof/test/.keep']) {
+    fs.mkdirSync(path.dirname(resolve(dir, rel)), { recursive: true });
+    writeText(resolve(dir, rel), '// stand-in\n');
+  }
+  assert.equal(isKitCheckout(dir), true);
+  assert.equal(suiteOwed(dir, null), true, 'asked directly, an unknown list owes the suite (ADR-0120)');
+  const calls = [];
+  const runSuite = () => { calls.push(1); return { failures: 0, passed: 1, exit: 0 }; };
+  for (const [how, given] of [
+    ['a null list', { stagedPaths: null }],
+    ['no list and no reader', {}],
+    ['a reader that answers null', { listStaged: () => null }],
+    ['a reader that throws', { listStaged: () => { throw new Error('git is gone'); } }],
+  ]) {
+    calls.length = 0;
+    const verdict = evaluate(dir, { gate: 'commit', ...given, runSuite });
+    assert.equal(verdict.allow, false, `${how}: ${verdict.reason}`);
+    assert.equal(verdict.breach?.rule, 'architecture-map-same-commit', `${how}: another rule answered first: ${verdict.reason}`);
+    assert.equal(calls.length, 0, `${how}: the suite ran for an unknown staged list`);
+  }
 });
 
 test('the suite rule runs the checkout\'s own runner and reads its result file', () => {

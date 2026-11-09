@@ -583,8 +583,22 @@ test('collectionPolicy is the one answer to "may this machine collect?"', () => 
 
   const builder = collectionPolicy(envWith(JSON.stringify({ role: 'builder' })).env);
   assert.equal(builder.mayCollect, false);
-  assert.match(builder.remedy, /--role collector/, 'the remedy is a deliberate, recorded act');
   assert.match(collectionRefusal(builder), /forges a corpus/);
+});
+
+// Independent audit 2026-11-04, FP-024 (F-6), the half about this refusal: a builder's refusal
+// handed the agent `install-hooks.mjs --role collector`, ready to run - the command that makes the
+// machine collect. Declaring a role is the operator's deliberate act (ADR-0010), and the refusal
+// names the collector machine only (ADR-0225).
+test('a builder\'s refusal names the collector machine and hands the agent no role to declare', () => {
+  const builder = collectionPolicy(envWith(JSON.stringify({ role: 'builder' })).env);
+  assert.equal(builder.mayCollect, false);
+  const refusal = collectionRefusal(builder);
+  assert.doesNotMatch(refusal, /--role|install-hooks/, `the refusal hands over a role declaration:\n${refusal}`);
+  assert.match(builder.remedy, /^collect on the collector machine\b/, builder.remedy);
+  assert.ok(builder.remedy.includes("this machine's role is the operator's declaration"), builder.remedy);
+  // An unknown role is not this case: its remedy declares one, as ADR-0023 decided.
+  assert.match(collectionPolicy(envWith(JSON.stringify({ role: 'collecter' })).env).remedy, /--role collector\|builder/);
 });
 
 test('evidencePolicy is the operator\'s call, not the agent\'s', () => {

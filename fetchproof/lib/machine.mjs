@@ -1,7 +1,11 @@
-// machine.mjs - everything outside the project (ADR-0002, ADR-0010, ADR-0012, ADR-0020).
+// machine.mjs - the machine's own state (ADR-0002, ADR-0010, ADR-0012, ADR-0020).
 //
-// The machine config, the install state, git's core.hooksPath, the runtime anchors, and
-// the machine role. The ONLY module that reaches past the project root.
+// The machine config, the install state, git's core.hooksPath and the hooks folder the install
+// replaced, the runtime anchors, and the machine role with the collection policy that follows
+// from it. Other modules reach past the project root too, for their own work - git and other
+// child processes, the temp folder and the home directory (core.mjs's homeDir and tempBase),
+// the network - though this header called this one the only module that did (independent
+// audit 2026-11-04, FP-005 (A-6); ADR-0225).
 //
 // The config is read in THREE states - absent / readable / unreadable - because the old
 // `try { parse } catch {}` collapsed "never configured" into "configured, and now
@@ -441,11 +445,16 @@ export function collectionPolicy(env = process.env) {
   const read = readMachineConfig(env);
   const role = read.settings.role;
   if (role === 'builder') {
+    // The collector machine only. It also handed over `install-hooks.mjs --role collector` ready to
+    // run, and an agent takes a refusal's remedy for its next step: the command that makes this
+    // machine collect (independent audit 2026-11-04, FP-024 (F-6), the half about this refusal;
+    // ADR-0225). Declaring the role stays the operator's deliberate act (ADR-0010), named in
+    // `install-hooks.mjs --help`.
     return {
       role,
       mayCollect: false,
       reason: 'this machine is declared role=builder, which does not collect',
-      remedy: `collect on the collector machine, or declare this one: ${kitCommand('install-hooks.mjs', '--role collector')}`,
+      remedy: 'collect on the collector machine - this machine\'s role is the operator\'s declaration, not a step of this task',
     };
   }
   if (role === 'unknown') {

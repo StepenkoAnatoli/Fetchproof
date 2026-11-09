@@ -152,6 +152,22 @@ test('the gate writes only to paths git is told to ignore', () => {
     + 'path is no longer ignored - so every verification will dirty the working tree');
 });
 
+// ADR-0008 says "lib/gate.mjs contains no repo-specific path, pinned by test", and no test pinned
+// it; the suite rule (ADR-0120) has since named this repository's folder for the kit there
+// (independent audit 2026-11-04, FP-004 (A-5)). What holds is pinned now (ADR-0225): the folder is
+// named once, as KIT_DIR, and every other use goes through it. The code paths this repository
+// declares in research/kit.json all lie in that folder, so none of them is written into the gate:
+// the map rule's guarded paths stay each project's configuration (ADR-0008).
+test('lib/gate.mjs names this repository\'s folder for the kit once, as the suite rule\'s KIT_DIR', () => {
+  const code = fs.readFileSync(path.join(KIT_ROOT, 'lib', 'gate.mjs'), 'utf8').split(/\r?\n/)
+    .map((line, i) => ({ line, at: i + 1 }))
+    .filter(({ line }) => !/^\s*(\/\/|\/?\*)/.test(line));   // comment lines say where things came from
+  // The folder as a path: not the scratch folders' `fetchproof-` prefix, not a FETCHPROOF_ variable.
+  const named = code.filter(({ line }) => /fetchproof(?!-)/.test(line)).map(({ line, at }) => `lib/gate.mjs:${at}  ${line.trim()}`);
+  assert.equal(named.length, 1, `the folder is named outside KIT_DIR:\n  ${named.join('\n  ')}`);
+  assert.match(named[0], /\sconst KIT_DIR = 'fetchproof';$/, named[0]);
+});
+
 test('the kit README has no parent-relative link, because it ships standalone', () => {
   // `install.mjs` deploys fetchproof/ to ~/.agents/fetchproof with its README. There
   // is no ~/.agents/README.md, so a `](../README.md)` link is broken for everybody using
