@@ -29,7 +29,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sha256, tempBase, looksBinary, HEADERS, PATHS } from './core.mjs';
-import { openZip, pathKey, forbiddenSegment, ZipError, ZIP_LIMITS } from './artifact-zip.mjs';
+import { openZip, pathKey, forbiddenSegment, gitDirectories, ZipError, ZIP_LIMITS } from './artifact-zip.mjs';
 import { recoveryClaimPrefix } from './provenance.mjs';
 import { parseJsonNoDuplicates } from './release/json.mjs';
 import { validateJsonSchema } from './release/schema.mjs';
@@ -391,12 +391,29 @@ export function validateArtifact({
     // which the extracted `project/` would hand to the next git command run there. Checked
     // as a file, a folder entry and a folder prefix, by `pathKey` as the never-packaged
     // paths above are (ADR-0205).
+    let carriesRepository = false;
     for (const name of [...zip.names, ...zip.directories]) {
       const hit = forbiddenSegment(name);
       if (hit === null) continue;
+      if (hit === '.git') carriesRepository = true;
       reject('FAIL', 'FILE-UNDECLARED',
         `${name} carries a ${hit} segment and must never be packaged - a package is a research corpus, not a repository, dependency tree or vendor cache`,
         { path: name, remedy: 'regenerate the artifact with a producer that excludes it' });
+    }
+
+    // A repository with no `.git` in it - a folder holding HEAD beside objects and refs, or beside
+    // commondir - wherever it sits, the package's own root included: git run in the extracted
+    // `project/` walks up to the folder the package was extracted into. ADR-0205 named the shape and
+    // left it; such a package validated PASS and authorized building, and `git status` in its
+    // extracted `project/` ran the fsmonitor its config named (reproduced 2026-11-09, git 2.55, whose
+    // safe.bareRepository is `all`). Judged from the names alone, by `pathKey`, so a file merely named
+    // config or HEAD still travels (ADR-0241).
+    for (const { folder, names, paths } of gitDirectories(zip.names, zip.directories)) {
+      carriesRepository = true;
+      const list = `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+      reject('FAIL', 'FILE-UNDECLARED',
+        `${folder === '' ? 'the package\'s root' : `${folder}/`} holds ${list}, which git takes for a repository though nothing there is named .git: a git command run in it, or in a folder below, obeys that repository's config, which can name a hook or an fsmonitor to run. It must never be packaged - a package is a research corpus, not a repository`,
+        { path: paths[0], remedy: 'regenerate the artifact with a producer that excludes it' });
     }
 
     // A path the kit reads by name, spelled another way (independent audit 2026-11-04, F03;
@@ -509,7 +526,7 @@ export function validateArtifact({
       if (!zip.has(LEDGER_PATH)) {
         reject('FAIL', 'LEDGER-MISSING', `${LEDGER_PATH} is not in the package, but the package claims collected evidence - a corpus without its chain proves nothing`,
           { path: LEDGER_PATH, remedy: 'the ledger is a dotfile; a producer that copied the corpus by hand probably skipped it' });
-      } else if (!errors.some((e) => DERIVED_AFTER.has(e.code)) && !spelledOtherwise) {
+      } else if (!errors.some((e) => DERIVED_AFTER.has(e.code)) && !spelledOtherwise && !carriesRepository) {
         // Only materialise once the declared bytes are known to be the packaged bytes.
         // Running the chain check over content that already failed its own digest would
         // report a second, derived failure and bury the first. Nor once a path the kit reads
@@ -518,7 +535,10 @@ export function validateArtifact({
         // did not read (ZIP-READ: its CRC-32, its length or its deflate stream wrong): it is not
         // written out, so the chain check found its capture missing, or said the corpus arrived
         // without its ledger, and added a remedy to regenerate a package that another download may
-        // well read (the fresh-eyes review of #441 and #442, M-L1).
+        // well read (the fresh-eyes review of #441 and #442, M-L1). Nor once the package carries a
+        // repository - a `.git`, or a folder git takes for one: written out, the copy is that
+        // repository, and the chain check's own `git rev-parse` there (handoff's question) read its
+        // config whole and opened a path an include in it named (reproduced 2026-11-09; ADR-0241).
         workdir = fs.mkdtempSync(path.join(tempRoot, 'fp-artifact-'));
         const projectRoot = materializeProject(workdir, bodies);
         for (const finding of provenanceProblems(projectRoot)) reject('FAIL', finding.code, finding.message, finding);

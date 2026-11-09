@@ -202,6 +202,90 @@ export function forbiddenSegment(name) {
   return null;
 }
 
+/**
+ * The names that make a folder a repository to git when nothing in it is named `.git` - the shape
+ * ADR-0205 named and left (ADR-0241). git takes a folder holding `HEAD` beside `objects` and `refs`,
+ * or beside `commondir` (which names the folder holding those two), for a bare repository, and its
+ * `safe.bareRepository` is `all` until Git 3.0: a git command run there, or in a folder below, obeys
+ * that repository's config, which can set a work tree and name an fsmonitor or a hooks folder - the
+ * next `git status` ran the fsmonitor (reproduced 2026-11-09, git 2.55). Compared by `pathKey`, as a
+ * filesystem that folds case opens `head` for `HEAD`. `objects` and `refs` count as files too, since
+ * git on Windows asks only that they exist; `HEAD` and `commondir` are files git reads, so a folder
+ * of either name is nothing to it. A file merely named `config` or `HEAD` is nothing to it either.
+ */
+const GIT_DIRECTORY = Object.freeze({
+  head: pathKey('HEAD'), objects: pathKey('objects'), refs: pathKey('refs'), commondir: pathKey('commondir'),
+});
+
+/**
+ * The names among one folder's own entries that make it a repository to git - `HEAD` first, then
+ * `objects`, `refs` and `commondir` as present, each as spelled - or null. `isFile(name)` says
+ * whether an entry is a file. The producer asks it of each folder it walks and the validator of each
+ * folder a package holds, so the two cannot drift.
+ */
+export function gitDirectoryNames(names, isFile) {
+  const found = new Map();
+  for (const name of names) {
+    const key = pathKey(name);
+    if (found.has(key)) continue;
+    if (key === GIT_DIRECTORY.head || key === GIT_DIRECTORY.commondir) {
+      if (isFile(name)) found.set(key, name);
+    } else if (key === GIT_DIRECTORY.objects || key === GIT_DIRECTORY.refs) {
+      found.set(key, name);
+    }
+  }
+  const head = found.get(GIT_DIRECTORY.head);
+  const [objects, refs, commondir] = [GIT_DIRECTORY.objects, GIT_DIRECTORY.refs, GIT_DIRECTORY.commondir].map((key) => found.get(key));
+  if (head === undefined) return null;
+  if ((objects === undefined || refs === undefined) && commondir === undefined) return null;
+  return [head, objects, refs, commondir].filter((name) => name !== undefined);
+}
+
+/**
+ * Every folder of a package that git takes for a repository, judged from the entry names alone:
+ * `[{ folder, names, paths }]` - `folder` as its first `HEAD` entry spells it, '' for the package's
+ * own root (the folder it is extracted into, which git run in `project/` walks up to); `names` what
+ * `gitDirectoryNames` answers for it; `paths` those names' paths as the entries spell them. `files`
+ * are the file entries and `directories` the folder entries a ZIP lists, which make a folder as a file
+ * below one does. Each segment is compared by `pathKey`, as a filesystem that folds case compares a
+ * path, one name at a time (`forbiddenSegment` does the same). Only a folder holding a file named
+ * `HEAD` can be one, so those are found first: a package with none, the usual case, costs one key per
+ * file entry, and otherwise each entry's segments are folded once.
+ */
+export function gitDirectories(files, directories = []) {
+  const folders = new Map();   // the folder's segment keys joined by `/` -> { folder, children: Map(name -> { path, file }) }
+  for (const name of files) {
+    const segments = String(name).split('/');
+    if (pathKey(segments.at(-1)) !== GIT_DIRECTORY.head) continue;
+    const key = segments.slice(0, -1).map((segment) => pathKey(segment)).join('/');
+    if (!folders.has(key)) folders.set(key, { folder: segments.slice(0, -1).join('/'), children: new Map() });
+    folders.get(key).children.set(segments.at(-1), { path: String(name), file: true });
+  }
+  if (folders.size === 0) return [];
+  const beside = new Set([GIT_DIRECTORY.objects, GIT_DIRECTORY.refs, GIT_DIRECTORY.commondir]);
+  const note = (name, file) => {
+    const segments = String(name).replace(/\/$/, '').split('/');
+    const keys = segments.map((segment) => pathKey(segment));
+    for (let depth = 0; depth < segments.length; depth += 1) {
+      if (!beside.has(keys[depth])) continue;
+      const holder = folders.get(keys.slice(0, depth).join('/'));
+      if (holder === undefined) continue;
+      const isFile = file && depth === segments.length - 1;
+      const seen = holder.children.get(segments[depth]);
+      if (seen === undefined) holder.children.set(segments[depth], { path: segments.slice(0, depth + 1).join('/'), file: isFile });
+      else if (isFile) seen.file = true;
+    }
+  };
+  for (const name of files) note(name, true);
+  for (const name of directories) note(name, false);
+  const out = [];
+  for (const { folder, children } of folders.values()) {
+    const names = gitDirectoryNames(children.keys(), (name) => children.get(name).file);
+    if (names) out.push({ folder, names, paths: names.map((name) => children.get(name).path) });
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------- central directory
 
 function findEocd(buf) {

@@ -33,7 +33,7 @@ import {
   PATHS, resolve, relative, exists, isDirectory, isRegularFile, readText, sha256, canonicalJson, nowIso, listFiles, homeCommand, realInside, writeBytes, projectFile,
 } from './core.mjs';
 import { buildZip } from './archive.mjs';
-import { checkEntryName, pathKey, forbiddenSegment } from './artifact-zip.mjs';
+import { checkEntryName, pathKey, forbiddenSegment, gitDirectoryNames } from './artifact-zip.mjs';
 import { readCorpus } from './corpus.mjs';
 import { recoveryClaimPrefix } from './provenance.mjs';
 import { deriveState, findingsReviewState } from './artifact-state.mjs';
@@ -162,9 +162,14 @@ export function collectProjectFiles(root) {
   const unreadable = [];
   const above = new Set();
   const walk = (dir, rel) => {
+    const names = listFiles(dir).sort();
+    // A folder git takes for a repository though nothing in it is named `.git` - HEAD beside objects
+    // and refs, or beside commondir - is left out whole, as a `.git` is: the validator refuses one by
+    // the same `gitDirectoryNames`, and the package's read-back with it (ADR-0241).
+    if (gitDirectoryNames(names, (name) => !isDirectory(path.join(dir, name)))) return;
     const real = fs.realpathSync(dir);
     above.add(real);
-    for (const name of listFiles(dir).sort()) {
+    for (const name of names) {
       const childRel = rel ? `${rel}/${name}` : name;
       const abs = path.join(dir, name);
       if (EXCLUDED_KEYS.has(pathKey(childRel)) || EXCLUDED_PREFIX_KEYS.some((prefix) => pathKey(childRel).startsWith(prefix))) continue;

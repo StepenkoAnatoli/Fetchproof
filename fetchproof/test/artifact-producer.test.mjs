@@ -547,6 +547,39 @@ test('a .git, node_modules or .firecrawl segment never travels', () => {
     `a forbidden segment reached the package: ${packed.join(', ')}`);
 });
 
+// Found while fixing the finding above - the shape ADR-0205 named and left (ADR-0241): the walk
+// carried a folder git takes for a repository with no `.git` in it - HEAD beside objects and refs, or
+// beside commondir - out of docs/ whole; the package validated PASS, and `git status` run in that
+// folder after extraction ran the fsmonitor its config named (reproduced 2026-11-09). Left out now as
+// a `.git` is, wherever the walk meets it, by the test the validator refuses one by; a file merely
+// named config or HEAD still travels, and the package passes its own read-back.
+test('a folder git takes for a repository never travels', () => {
+  const root = collectedProject();
+  const left = {
+    'docs/vendored/HEAD': 'ref: refs/heads/main\n',
+    'docs/vendored/config': '[core]\n\tbare = false\n\tworktree = .\n',
+    'docs/vendored/objects/info/packs': 'x\n',
+    'docs/vendored/refs/heads/main': `${'1'.repeat(40)}\n`,
+    'docs/vendored/notes.md': 'a file in the repository folder\n',
+    'research/notes/mirror/Head': 'ref: refs/heads/main\n',
+    'research/notes/mirror/commondir': '../../../docs/vendored\n',
+  };
+  const travels = ['docs/config', 'docs/HEAD', 'docs/api/HEAD', 'docs/api/objects/schema.md', 'research/notes/config'];
+  for (const [rel, body] of [...Object.entries(left), ...travels.map((rel) => [rel, 'x\n'])]) {
+    fs.mkdirSync(path.dirname(resolve(root, rel)), { recursive: true });
+    writeText(resolve(root, rel), body);
+  }
+  const names = collectProjectFiles(root);
+  for (const rel of Object.keys(left)) assert.ok(!names.includes(rel), `${rel} must not be packaged`);
+  for (const rel of travels) assert.ok(names.includes(rel), `${rel} should travel`);
+
+  const built = build(root);
+  const file = path.join(scratch, 'repository-folder.zip');
+  fs.writeFileSync(file, built.bytes);
+  const result = validateArtifact({ file, tempRoot: scratch });
+  assert.equal(result.status, 'PASS', `the package fails its own read-back: ${result.errors.map((e) => `${e.code} ${e.message}`).join('; ')}`);
+});
+
 // Independent audit 2026-11-04, F03, its producer follow-up: the never-packaged paths were
 // matched by exact spelling while the walk lists names as they are stored, so
 // `research/gate_off` - the gate override itself where case folds - was packaged, and the

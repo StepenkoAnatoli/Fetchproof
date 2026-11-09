@@ -5,6 +5,20 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a package may not carry a folder git takes for a repository, and the validator writes no
+  package that carries a repository out for its chain check** (the shape ADR-0205 named and left, found
+  2026-11-08 while fixing a candidate finding of #441; ADR-0241, extending ADR-0205). A folder holding
+  `HEAD` beside `objects` and `refs`, or beside `commondir`, is a bare repository to git with nothing
+  named `.git`, and `safe.bareRepository` is `all` until Git 3.0. A package carrying one at `project/`,
+  at its own root - which git run in the extracted `project/` walks up to - or in a folder below
+  validated PASS with `buildAuthorized: true`, and after extraction `git status` in `project/` ran the
+  fsmonitor the package's config named (reproduced 2026-11-09 with git 2.55, a probe whose only payload
+  wrote a marker file); the kit's own producer packaged such a folder from `docs/`; and the validator,
+  writing `project/` out for its chain check, had git read the package's config and an include it
+  named - for a `.git` ADR-0205 already refused too. Now the validator refuses each such folder, by
+  `pathKey` and whether `objects` and `refs` are files or folders, as `FILE-UNDECLARED` "must never be
+  packaged", and does not write out a package carrying a repository; the producer leaves the folder
+  out whole, as it leaves out a `.git`. A file merely named `config` or `HEAD` still travels.
 - **Fixed: a `research/` the kit cannot look at is named, not read as no project - below the top level,
   in doctor, and in preflight and the six other commands that need a project** (two findings of fixing
   FP-033 (A-9), independent audit 2026-11-04, named in ADR-0214's Consequences, and a finding of

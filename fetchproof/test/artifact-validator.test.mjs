@@ -1067,6 +1067,130 @@ test('an approved package carrying a .git, node_modules or .firecrawl segment is
   }
 });
 
+// Found while fixing the candidate finding above - the shape ADR-0205 named and left (ADR-0241): a
+// folder holding HEAD beside objects and refs, or beside commondir, is a repository to git though
+// nothing in it is named `.git`, and git's safe.bareRepository is `all` until Git 3.0. Such a package
+// validated PASS and authorized building, and git run in its extracted project/ - or in the folder
+// it was extracted into, which git walks up to - obeyed that folder's config: `git status` ran the
+// fsmonitor the config named (reproduced 2026-11-09 with git 2.55). Refused now wherever the folder
+// sits, by `pathKey`, whether objects and refs are files or folders; a file merely named config or
+// HEAD, and HEAD without the rest beside it, still travel.
+test('an approved package carrying a folder git takes for a repository is refused and authorizes nothing', () => {
+  const run = (label, entries) => {
+    const file = writeFixture(scratch, `repository-${label.replace(/\W+/g, '-')}`, seal([...copyPayload(approved.payload), ...entries], clone(approved.manifest)));
+    return validateArtifact({ file, tempRoot: scratch });
+  };
+  const head = text('ref: refs/heads/main\n');
+  const config = text('[core]\n\tbare = false\n\tworktree = .\n\tfsmonitor = ./fsmonitor.sh\n');
+  const layout = (at) => [
+    { name: `${at}HEAD`, data: head },
+    { name: `${at}config`, data: config },
+    { name: `${at}objects/info/packs`, data: text('') },
+    { name: `${at}refs/heads/main`, data: text(`${'1'.repeat(40)}\n`) },
+  ];
+  const refused = [
+    ['at the root of project/', layout('project/'), 'project/HEAD', /^project\/ holds HEAD, objects and refs, which git takes for a repository/],
+    ['at the package root, which git walks up to', layout(''), 'HEAD', /^the package's root holds HEAD, objects and refs, which git takes for a repository/],
+    ['in a folder below project/', layout('project/docs/vendored/'), 'project/docs/vendored/HEAD', /^project\/docs\/vendored\/ holds HEAD, objects and refs/],
+    ['spelled head, Objects and REFS', [
+      { name: 'project/head', data: head },
+      { name: 'project/Objects/info/packs', data: text('') },
+      { name: 'project/REFS/heads/main', data: text('x\n') },
+    ], 'project/head', /^project\/ holds head, Objects and REFS/],
+    ['with objects and refs as files', [
+      { name: 'project/HEAD', data: head },
+      { name: 'project/objects', data: text('') },
+      { name: 'project/refs', data: text('') },
+    ], 'project/HEAD', /^project\/ holds HEAD, objects and refs/],
+    ['with a commondir naming the folder that holds the rest', [
+      { name: 'project/HEAD', data: head },
+      { name: 'project/commondir', data: text('docs/r\n') },
+    ], 'project/HEAD', /^project\/ holds HEAD and commondir/],
+  ];
+  for (const [label, entries, at, expected] of refused) {
+    const result = run(label, entries);
+    const said = result.errors.map((e) => `${e.code} ${e.path}: ${e.message}`).join('\n');
+    assert.equal(result.status, 'FAIL', `${label}: expected FAIL, got ${result.status}\n${said}`);
+    assert.equal(result.buildAuthorized, false, `${label}: must not authorize a build`);
+    const refusal = result.errors.find((e) => e.code === 'FILE-UNDECLARED' && e.path === at);
+    assert.ok(refusal, `${label}: expected FILE-UNDECLARED at ${at}\n${said}`);
+    assert.match(refusal.message, expected, `${label}: refused for the wrong reason\n${said}`);
+    assert.match(refusal.message, /must never be packaged/, `${label}: refused for the wrong reason\n${said}`);
+  }
+
+  // objects/ and refs/ as bare folder entries: nothing inside them, and undeclared, as a folder
+  // entry always is - an extractor makes both folders all the same.
+  const sealed = openZip(seal([...copyPayload(approved.payload), { name: 'project/HEAD', data: head }], clone(approved.manifest)));
+  const entries = sealed.names.map((name) => ({ name, data: sealed.read(name) }));
+  entries.splice(-2, 0, { name: 'project/objects/', data: Buffer.alloc(0) }, { name: 'project/refs/', data: Buffer.alloc(0) });
+  const folders = validateArtifact({ file: writeFixture(scratch, 'repository-folder-entries', rawZip(entries)), tempRoot: scratch });
+  const folderSaid = folders.errors.map((e) => `${e.code} ${e.path}: ${e.message}`).join('\n');
+  assert.equal(folders.status, 'FAIL', `folder entries: expected FAIL, got ${folders.status}\n${folderSaid}`);
+  assert.equal(folders.buildAuthorized, false, 'folder entries: must not authorize a build');
+  assert.ok(folders.errors.some((e) => e.code === 'FILE-UNDECLARED' && e.path === 'project/HEAD'), `folder entries: expected FILE-UNDECLARED at project/HEAD\n${folderSaid}`);
+
+  // The near misses: nothing here is a repository to git, so each package still PASSes and authorizes.
+  const travels = [
+    ['a config at the root of project/', [{ name: 'project/config', data: config }]],
+    ['HEAD and a config at the root of project/', [{ name: 'project/HEAD', data: head }, { name: 'project/config', data: config }]],
+    ['research files named config and HEAD', [
+      { name: 'project/research/config', data: text('notes\n') },
+      { name: 'project/docs/HEAD', data: text('Notes on the HEAD request.\n') },
+    ]],
+    ['HEAD beside objects, with no refs', [
+      { name: 'project/docs/api/HEAD', data: head },
+      { name: 'project/docs/api/objects/schema.md', data: text('x\n') },
+    ]],
+    ['a folder named HEAD beside objects and refs', [
+      { name: 'project/docs/api/HEAD/request.md', data: text('x\n') },
+      { name: 'project/docs/api/objects/schema.md', data: text('x\n') },
+      { name: 'project/docs/api/refs/links.md', data: text('x\n') },
+    ]],
+  ];
+  for (const [label, near] of travels) {
+    const result = run(`allowed ${label}`, near);
+    assert.equal(result.status, 'PASS', `${label} should travel: ${result.errors.map((e) => `${e.code}: ${e.message}`).join('\n')}`);
+    assert.equal(result.buildAuthorized, true, `${label} should still authorize`);
+  }
+});
+
+// ADR-0241: the chain check writes project/ out and asks git about it (`rev-parse
+// --is-inside-work-tree`, through handoff), and git took a repository written out there for one and
+// read its config whole - an include the config named was opened (reproduced 2026-11-09) - for a
+// `.git` too, which ADR-0205 already refused. A package carrying a repository is not written out now.
+test('validation never writes out a repository a package carries, so its own git never reads one', () => {
+  const head = text('ref: refs/heads/main\n');
+  const config = text('[include]\n\tpath = ./elsewhere.gitconfig\n');
+  const packages = [
+    ['a folder git takes for a repository', [
+      { name: 'project/HEAD', data: head },
+      { name: 'project/config', data: config },
+      { name: 'project/objects/info/packs', data: text('') },
+      { name: 'project/refs/heads/main', data: text('x\n') },
+    ], /\/project\/(HEAD|config|objects|refs)(\/|$)/],
+    ['a .git', [
+      { name: 'project/.git/HEAD', data: head },
+      { name: 'project/.git/config', data: config },
+      { name: 'project/.git/objects/info/packs', data: text('') },
+      { name: 'project/.git/refs/heads/main', data: text('x\n') },
+    ], /\/project\/\.git(\/|$)/],
+  ];
+  for (const [label, entries, repository] of packages) {
+    const file = writeFixture(scratch, `written-${label.replace(/\W+/g, '-')}`, seal([...copyPayload(approved.payload), ...entries], clone(approved.manifest)));
+    const written = [];
+    const real = fs.writeFileSync;
+    fs.writeFileSync = function spy(target, ...rest) {
+      written.push(String(target).split(path.sep).join('/'));
+      return real.call(this, target, ...rest);
+    };
+    let result;
+    try { result = validateArtifact({ file, tempRoot: scratch }); } finally { fs.writeFileSync = real; }
+    assert.equal(result.status, 'FAIL', `${label}: expected FAIL, got ${result.status}`);
+    const out = written.filter((p) => repository.test(p));
+    assert.deepEqual(out, [], `${label}: validation wrote the repository out, where its own git reads it`);
+  }
+});
+
 // ADR-0226: a process killed inside a stale-lock recovery leaves its claim beside the lock,
 // `.fetches.lock.recover-<nonce>` - machine-local state as the lock is, which the validator refuses
 // by name. A claim was accepted as an ordinary dotfile: an approved package carrying one validated
