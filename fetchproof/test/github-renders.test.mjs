@@ -40,20 +40,6 @@ const PAGES = fs.readFileSync(path.join(DIR, 'pages.jsonl'), 'utf8').split('\n')
 // Today's false passes: the page, the modes that do not show the table the reader judges, and the review that
 // found the shape. Only ever shortened.
 const KNOWN_FALSE_PASSES = [
-  ['1d280fde9e2c901614bf', 'gfm markdown', 're-review of 4de067e, C37d-F2: a text sharing a lone-CR line with a footnote definition'],
-  ['20c81e84421705cd79b3', 'gfm markdown', 're-review of 4de067e, C37d-F2: a text sharing a lone-CR line with a footnote definition'],
-  ['34d3aeb2ece95e7be8fc', 'gfm markdown', 're-review of 4de067e, C37d-F1: a footnote definition between the HTML block and the item paragraph'],
-  ['4e74795619a7d12adde7', 'gfm', 're-review of 4de067e, C37d-F2: a text sharing a lone-CR line with a footnote definition'],
-  ['510c5b084932041349ca', 'gfm', 're-review of 4de067e, C37d-F2: a text sharing a lone-CR line with a footnote definition'],
-  ['5c7e86ca33fc76f5acf8', 'gfm', 're-review of 4de067e, C37d-F2: a text sharing a lone-CR line with a footnote definition'],
-  ['773fd66beda8ba14e46a', 'gfm markdown', 're-review of 4de067e, C37d-F2: a text sharing a lone-CR line with a footnote definition'],
-  ['87e3434a7716d3a175c3', 'gfm markdown', 're-review of 4de067e, C37d-F2: a text sharing a lone-CR line with a footnote definition'],
-  ['8a3e54b61346c51dac03', 'gfm markdown', 're-review of 4de067e, C37d-F1: a footnote definition between the HTML block and the item paragraph'],
-  ['9901bdc952138db60745', 'gfm markdown', 're-review of 4de067e, C37d-F2: a text sharing a lone-CR line with a footnote definition'],
-  ['9e5af2ffff3f8f8d29da', 'gfm markdown', 're-review of 4de067e, C37d-F1: a footnote definition between the HTML block and the item paragraph'],
-  ['b63367f894c8f4a4339a', 'gfm markdown', 're-review of 4de067e, C37d-F1: a footnote definition between the HTML block and the item paragraph'],
-  ['dd708b1c96822f766903', 'gfm', 're-review of 4de067e, C37d-F2: a text sharing a lone-CR line with a footnote definition'],
-  ['f701685b87b9cdfbcad8', 'gfm markdown', 're-review of 4de067e, C37d-F2: a text sharing a lone-CR line with a footnote definition'],
 ];
 
 // Over-refusals: the page, and the ADR that names its shape as read more strictly than GitHub, or the review or
@@ -88,14 +74,14 @@ const NAMED_OVER_REFUSALS = [
   ['84a950b91674deec16c3', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<title>` inside an element a later end tag closes'],
   ['88f08d6f804cc0379b83', 'ADR-0203, decision 5, and ADR-0204: a row-shaped line GitHub shows apart from the table is named'],
   ['8e21bcb25101d97b4835', 'ADR-0203, decision 8 (errs to a refusal), and ADR-0206, decision 2: a second table that a comment, a tag or a select left open may hide'],
-  ['950a3a84db3554506e0c', 're-review of 4de067e, C37d-F3: a list made loose by a blank line between two items (no ADR names it yet)'],
+  ['950a3a84db3554506e0c', 'ADR-0203, amendment of 2026-11-09 (the paragraph a tag reads, past what GitHub writes as nothing): a list made loose by a blank line between two items (C37d-F3)'],
   ['a01c6b678acb37a55885', 'ADR-0203, amendment of 2026-11-09 (the two readings): raw HTML in a hidden text whose comment a later block closes'],
   ['a44c6be4ef5dbb439d70', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): `<title` before a vertical tab, raw text to one rendering only'],
   ['a4bb88c8556f2e3581ff', 'ADR-0203, amendment of 2026-11-09 (the two readings): raw HTML in a hidden text whose comment a later block closes'],
   ['ab7c308cdda9abd0965c', 'ADR-0203, decision 8 (errs to a refusal), and ADR-0206, decision 2: a second table that a comment, a tag or a select left open may hide'],
   ['b124235816116958d8ce', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): `<title` before a vertical tab, raw text to one rendering only'],
   ['b85840d97a478d23fbff', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): `<style>` in a span, `</style/x>` in a block below'],
-  ['c3fea741a2a15003234c', 're-review of 4de067e, C37d-F3: a list made loose by a blank line between two items (no ADR names it yet)'],
+  ['c3fea741a2a15003234c', 'ADR-0203, amendment of 2026-11-09 (the paragraph a tag reads, past what GitHub writes as nothing): a list made loose by a blank line between two items (C37d-F3)'],
   ['c5383cdf096f1e8be006', 'ADR-0203, decision 8 (errs to a refusal), and ADR-0206, decision 2: a second table that a comment, a tag or a select left open may hide'],
   ['c877b063f606033bba65', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): `<style>` in a span, `</style/x>` in a block below'],
   ['d11efc0df1762814d2a7', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],

@@ -1374,7 +1374,9 @@ function openerAt(text, k) {
  * an HTML block's line, where it weighs every `<` (`filter`); in a span, which it weighs at its first
  * `<` only, the caller weighs that one. `owner.since` is the 1-based line of the `<` that left text,
  * and `owner.sinceAt` that line's text and the `<`'s place in it, which a remedy names (the re-review
- * of 04f91ef, C37c-F3); back in text, `owner.record` is cleared. `owner.select` is the 1-based line of
+ * of 04f91ef, C37c-F3): the whole line's, where `text` is a part of it a carriage return alone ends
+ * (`whole`, the line and where `text` starts in it), as the remedy names the line, not the part (the
+ * re-review of 4de067e, C37d-F4); back in text, `owner.record` is cleared. `owner.select` is the 1-based line of
  * a `<select>` the browser is in, which drops the tags GitHub writes after it, a table's too, until
  * `</select>`, another `<select>`, an `<input>` or a `<keygen>` closes it (G-5) - or 0. `owner.raw` is the first
  * start tag that opens raw text (`RAW_TEXT`) read in text, `{ line, name, start }`, its 1-based line,
@@ -1385,11 +1387,11 @@ function openerAt(text, k) {
  * both are back in text; a raw-text tag it reads is `owner.raw` too, with `markdown` (the re-review of
  * 934a194, C37-F1). Each marker's next place is kept, so a line is read in linear time.
  */
-function feedHtml(owner, text, line, filter = true) {
+function feedHtml(owner, text, line, filter = true, whole = [text, 0]) {
   let { state } = owner;
   let i = 0;
   const leave = (next) => {
-    if (state === 0 && next !== 0) { owner.since = line + 1; owner.sinceSpan = owner.span; owner.sinceAt = [text, i]; }
+    if (state === 0 && next !== 0) { owner.since = line + 1; owner.sinceSpan = owner.span; owner.sinceAt = [whole[0], whole[1] + i]; }
     if (next === 0) owner.record = null;
     state = next;
   };
@@ -1460,7 +1462,7 @@ function feedHtml(owner, text, line, filter = true) {
   if (mdAt < 0) return;
   const md = (owner.md ??= { state: 0, since: 0, sinceSpan: 0, raw: null });
   md.span = owner.span;
-  feedMarkdown(md, text, line, filter, mdAt);
+  feedMarkdown(md, text, line, filter, mdAt, whole);
   if (md.raw && !owner.raw) owner.raw = { ...md.raw, markdown: true };
   if (!md.state && !state) owner.md = null;
 }
@@ -1480,8 +1482,8 @@ function feedHtml(owner, text, line, filter = true) {
 // what it skips; 12 past a `<?` before a character past ASCII, up to its `>`; 30 to 36 a
 // `<!DOCTYPE` - before its name, in it, before SYSTEM or PUBLIC, in the word (`word`, `at`), before an
 // identifier, in one (`quote`, `lit`), past the public one - and 39 its rest, to the next `>`. `since`,
-// `sinceSpan`, `sinceAt` and `raw` are `feedHtml`'s. It reads `text` from `from`, the first markup the
-// two may read apart, so `sinceAt` holds the whole line.
+// `sinceSpan`, `sinceAt`, `raw` and `whole` are `feedHtml`'s. It reads `text` from `from`, the first
+// markup the two may read apart, so `sinceAt` holds the whole line.
 const MD_BLANK = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\r';
 const MD_NAME = (c) => /[A-Za-z0-9._:-]/.test(c);
 // The markup both read alike, whole on its line: a start tag of names it takes, each with a value in
@@ -1502,11 +1504,11 @@ function mdAlike(text, k) {
 }
 // The states that leave it in a quoted value, which it ends at the next quote mark.
 const MD_QUOTED = (state) => state === 4 || state === 5 || state === 35;
-function feedMarkdown(md, text, line, filter, from = 0) {
+function feedMarkdown(md, text, line, filter, from = 0, whole = [text, 0]) {
   let { state } = md;
   let i = from;
   const leave = (next) => {
-    if (state === 0 && next !== 0) { md.since = line + 1; md.sinceSpan = md.span; md.sinceAt = [text, i]; }
+    if (state === 0 && next !== 0) { md.since = line + 1; md.sinceSpan = md.span; md.sinceAt = [whole[0], whole[1] + i]; }
     state = next;
   };
   const found = new Map();
@@ -1692,9 +1694,11 @@ function feedMarkdown(md, text, line, filter, from = 0) {
  *   record that hid it where the pass read it, whatever its line's `at` names (C37c-F2), and a text
  *   holding raw HTML past a quoted value is refused (`why` 'value', the tag's own `record`; C37b-F2).
  *   And past the text of a paragraph on the next line of a list item a block ended in at its marker with
- *   a tag left open, which GitHub writes with no tag before it where the list is tight, so the tag reads
- *   it - not a heading or a table the paragraph turns out, nor link reference definitions alone (`why`
- *   'tight', the tag's `record`, `after` the text's first line; C37c-F1). An inline record carries
+ *   a tag left open - or the first past footnote definitions or link reference definitions alone, which
+ *   GitHub writes as nothing there (C37d-F1) - which GitHub writes with no tag before it where the list is
+ *   tight, so the tag reads it - not a heading or a table the paragraph turns out, nor link reference
+ *   definitions alone (`why` 'tight', the tag's `record`, `after` the text's first line; C37c-F1; a bogus
+ *   comment's record carries `bogus` and its `opener`, C37d-F6). An inline record carries
  *   `start`, the line of its span's first `<` (C37-F2).
  * - `endUnsure` the first of those that leaves the body in doubt, `{ record, line, why }`, so the end
  *   of the file and a table written there too - or null.
@@ -1815,29 +1819,39 @@ export function hiddenLines(lines) {
       left.quoted ||= owner.state === 4 || owner.state === 5;
       leftOpen.set(owner.record, left);
     }
-    // A block that ends at its marker in a list item, with the browser in a tag - a bogus comment too -
-    // or markdown mode in one: where the list is tight, cmark-gfm writes a paragraph on the item's next
-    // line with no `<p>` before it (html.c), so the tag reads that paragraph's own text, and an `a='` there
-    // opens a value no later quote mark may close. GitHub hid the tables after it in both modes, past a
-    // later block that brought both readings back to text (the re-review of 04f91ef, C37c-F1). Whether
-    // the list is tight depends on all of it, which no check follows, so the text of such a paragraph
-    // leaves the owner `unsure` - not a heading or a table it turns out, each written after its own tag,
-    // nor link reference definitions alone, which GitHub writes as nothing (`closePara`). A quoted value
-    // or a comment takes the text in with or without the `<p>`.
+    // A block that ends at its marker in a list item, with the browser in a tag or a bogus comment, or
+    // markdown mode in a tag: where the list is tight, cmark-gfm writes the paragraph it writes next in the
+    // item with no `<p>` before it (html.c), so the tag reads that paragraph's own text, and an `a='` there
+    // opens a value no later quote mark may close; a bogus comment ends at the first `>` of the text, and
+    // the browser reads what follows as HTML (`bogus`, words of its own; the re-review of 4de067e,
+    // C37d-F6). GitHub hid the tables after it in both modes, past a later block that brought both
+    // readings back to text (the re-review of 04f91ef, C37c-F1). Whether the list is tight depends on all
+    // of it, which no check follows, so the text of such a paragraph leaves the owner `unsure` - not a
+    // heading or a table it turns out, each written after its own tag. That paragraph is the item's next
+    // block, or the first after footnote definitions or link reference definitions alone, which GitHub
+    // writes as nothing there (`seg`, carried past them by `popTo` and `closePara`; C37d-F1). A quoted
+    // value or a comment takes the text in with or without the `<p>`.
     const top = stack[stack.length - 1];
     const tagged = owner.state > 1 && owner.state !== 4 && owner.state !== 5;
     owner.tight = how === 'marker' && top?.type === 'item' && (tagged || mdTag)
-      ? { item: top, seg: gseg, record: tagged ? owner.record : { kind: 'tag', line: md.since, markdown: true } }
+      ? { item: top, seg: gseg, record: !tagged ? { kind: 'tag', line: md.since, markdown: true }
+        : owner.state === 2 ? { ...owner.record, bogus: true, opener: openerAt(...owner.sinceAt) } : owner.record }
       : null;
   };
   let line = 0;
   let prevLine = 0;
-  // The part of the line a carriage return alone ends that is being read, and its place among all
-  // the lines GitHub reads; and whether it holds a text GitHub writes - a paragraph's line, a heading,
-  // a table's row - whose raw HTML it writes as it stands (`textSeg`).
+  // The part of the line a carriage return alone ends that is being read, where it starts in the line
+  // (`segAt`), and its place among all the lines GitHub reads; whether it holds a text GitHub writes - a
+  // paragraph's line, a heading, a table's row - whose raw HTML it writes as it stands (`textSeg`); and the
+  // footnote definition whose last line it was, where it was blank in it (`blankDef`): cmark-gfm marks a
+  // block whose last line is blank, a list item's block that is not its last makes the list loose so
+  // (blocks.c), and a blank line in a fence, an indented code block or an HTML block of type 1 to 5 the
+  // definition holds is that block's.
   let seg = -1;
+  let segAt = 0;
   let gseg = 0;
   let textSeg = false;
+  let blankDef = null;
   // The line being read: cmark's offset, column, partly consumed tab, first non-space and indent.
   let s = '';
   let offset = 0;
@@ -1907,6 +1921,12 @@ export function hiddenLines(lines) {
       wrote(owners.get(gone.record), -1);
       Object.assign(gone.record, { to: prevLine, ended: ended++ });
       footnotes.pop();
+      // GitHub writes a footnote definition below the body, or not at all, so the paragraph after it in a list
+      // item is still the first block GitHub writes there after an HTML block that left a tag open (`tight`) -
+      // unless its last line was blank in it, which makes the list loose (the re-review of 4de067e, C37d-F1).
+      const outer = footnotes[footnotes.length - 1];
+      const tight = (outer ? owners.get(outer) : body)?.tight;
+      if (tight?.seg === gone.seg - 1 && tight.item === stack[stack.length - 1] && blankDef !== gone) tight.seg = gseg - 1;
       // A comment or a tag the definition left open hides what GitHub shows after it there.
       const owner = owners.get(gone.record);
       if (owner?.state) {
@@ -1918,12 +1938,15 @@ export function hiddenLines(lines) {
     while (stopsZero.length && stopsZero[stopsZero.length - 1] >= m) stopsZero.pop();
   };
   // What hides a text GitHub writes, taken where the text is read: the record its owner is left in, or
-  // null where the owner is in text. A line's `at` names one record, and a carriage return alone can put
-  // a text on the line of a block's own, which then named it: the inline scan skipped the text, and a
-  // `<title>` in its raw HTML hid the tables after it (the re-review of 04f91ef, C37c-F2).
-  const hiderNow = () => {
+  // null where the owner is in text (`hider`). A line's `at` names one record, and a carriage return alone
+  // can put a text on the line of a block's own, which then named it: the inline scan skipped the text,
+  // and a `<title>` in its raw HTML hid the tables after it (the re-review of 04f91ef, C37c-F2). And the
+  // footnote definition holding it, or null in the body (`foot`): a line's `note`, and its `at` once the
+  // footnotes' order is known, name the definition a line holds, and a text a carriage return alone puts
+  // beside one was read as that definition's, or not at all (the re-review of 4de067e, C37d-F2).
+  const heldNow = () => {
     const owner = innermost();
-    return owner.state && owner.record ? owner.record : null;
+    return { hider: owner.state && owner.record ? owner.record : null, foot: footnotes[footnotes.length - 1] ?? null };
   };
   // A paragraph ends: the link reference definitions it opens with go to `refmap`, and the rest of its
   // text, if any is left, to `pending`, read by `footnoteRefs` once every definition is known. The scan
@@ -1935,8 +1958,15 @@ export function hiddenLines(lines) {
     const { labels, used } = parseRefDefs(tip.texts);
     for (const label of labels) refmap.add(label);
     if (used < tip.texts.length) {
-      pending.push({ text: tip.texts.slice(used).join('\n'), lines: tip.lines.slice(used), hider: hiderNow() });
+      pending.push({ text: tip.texts.slice(used).join('\n'), lines: tip.lines.slice(used), ...heldNow() });
       if (tip.tight && !heading) tightText(tip.lines[used]);
+    } else if (tip.tight && !heading) {
+      // Link reference definitions alone, which GitHub writes as nothing: the next block in the item is still
+      // the first it writes after the HTML block - past a blank line here too, which cmark-gfm marks on this
+      // paragraph and then drops with it (blocks.c), so the list stays tight (the re-review of 4de067e,
+      // C37d-F1; rendered, 2026-11-09).
+      const { tight } = innermost();
+      if (tight) tight.seg = blank ? gseg : tip.lastSeg;
     }
     return used < tip.texts.length;
   };
@@ -2012,12 +2042,12 @@ export function hiddenLines(lines) {
       let lead = 0;
       let shift = 0;
       for (; lead < above.length && HTML_SPACE(above[lead]); lead += 1) if (above[lead] === '\n') shift += 1;
-      pending.push({ text: trimSpace(above), lines: tip.lines.slice(shift, -1), hider: hiderNow() });
+      pending.push({ text: trimSpace(above), lines: tip.lines.slice(shift, -1), ...heldNow() });
       // GitHub writes them with no tag before them where `tip.tight` says it may; a table alone after
       // the block is written after its own tag (C37c-F1).
       if (tip.tight) tightText(tip.lines[0]);
     }
-    for (const text of rowCellTexts(tip.last, delimiter)) pending.push({ text, lines: [tip.lastLine], cell: true, hider: hiderNow() });
+    for (const text of rowCellTexts(tip.last, delimiter)) pending.push({ text, lines: [tip.lastLine], cell: true, ...heldNow() });
     const made = { line: tip.lastLine, gline: tip.lastSeg + 1, text: tip.last, cr: segs[tip.lastLine] > 1 || segs[line] > 1, rows: 0 };
     tables.push(made);
     tip = { type: 'table', line: tip.lastLine, cols: delimiter, rows: 1, nonEmpty: delimiter, made };
@@ -2100,7 +2130,7 @@ export function hiddenLines(lines) {
       } else if (!indented && (k = sticky(ATX, s, fns))) {
         opens('block');
         hold();
-        pending.push({ text: atxContent(s, fns + k[0].length), lines: [line], hider: hiderNow() });
+        pending.push({ text: atxContent(s, fns + k[0].length), lines: [line], ...heldNow() });
         textSeg = true;
         return;
       } else if (!indented && (k = fenceOpens(s, fns))) {
@@ -2143,7 +2173,7 @@ export function hiddenLines(lines) {
         advance(fns + k[0].length - offset, false);
         const record = { kind: 'footnote', line: line + 1, from: line, to: line };
         definitions.push({ label: normalizeLabel(k[1]), record });
-        push({ type: 'footnote', record });
+        push({ type: 'footnote', record, seg: gseg });
       } else if (indent < 4 && depth < 100 && (k = listMarker(s, fns, contType === 'para'))) {
         opens('block');
         const markerOffset = indent;
@@ -2184,7 +2214,7 @@ export function hiddenLines(lines) {
         wasRowOf[line] = tip.line;
         if (segs[line] === 1) rowOf[line] = tip.line;
         // A cell past the header's is dropped, and what it holds with it.
-        for (const text of rowCellTexts(s.slice(fns, -1), tip.cols)) pending.push({ text, lines: [line], cell: true, hider: hiderNow() });
+        for (const text of rowCellTexts(s.slice(fns, -1), tip.cols)) pending.push({ text, lines: [line], cell: true, ...heldNow() });
         textSeg = true;
         return;
       } else {
@@ -2215,11 +2245,13 @@ export function hiddenLines(lines) {
     if (tip?.type === 'html') {
       // GitHub writes an HTML block out as it stands, as it does a paragraph's raw HTML, read once the
       // pass is over (`pending`, `closer`); text and code it writes escaped, a `-->` as `--&gt;` (F3).
-      // A footnote definition is written below the body, so it reads only its own.
+      // A footnote definition is written below the body, so it reads only its own. A remedy names markup of
+      // the whole line, which a carriage return alone may part (`whole`, C37d-F4).
       hide(tip.record);
       const owner = innermost();
-      feedHtml(owner, s.slice(fns), line);
-      if (owner.alt) feedHtml(owner.alt, s.slice(fns), line);
+      const whole = [lines[line], segAt + fns];
+      feedHtml(owner, s.slice(fns), line, true, whole);
+      if (owner.alt) feedHtml(owner.alt, s.slice(fns), line, true, whole);
       if (htmlEnds(tip.htmlType, s, fns)) {
         endHtml('marker');
         tip = null;
@@ -2236,7 +2268,8 @@ export function hiddenLines(lines) {
       return;
     }
     hold();
-    // A paragraph on the next line of the list item a block ended in at its marker with a tag left open:
+    // A paragraph on the next line of the list item a block ended in at its marker with a tag left open, or
+    // the first past footnote definitions and link reference definitions alone (`tight.seg`, C37d-F1):
     // GitHub may write its text with no `<p>`, and the tag then reads it (`tight`, C37c-F1), unless the
     // paragraph turns out a heading, a table or link reference definitions alone (`closePara`).
     const owner = innermost();
@@ -2250,12 +2283,16 @@ export function hiddenLines(lines) {
     const parts = lines[line].split('\r');
     if (line === n - 1 && parts[parts.length - 1] === '') parts.pop();
     segs[line] = parts.length;
+    segAt = 0;
     // A carriage return alone ends the line on GitHub, and the kit reads what follows it as one line (F-D).
     if (tip?.type === 'table' && parts.length > 1) endWhy[line] = 'cr';
     for (seg = 0; seg < parts.length && !stopped; seg += 1) {
       textSeg = false;
       segment(parts[seg].replace(/\0/g, '\uFFFD'), line === 0 && seg === 0);
       prevLine = line;
+      segAt += parts[seg].length + 1;
+      const top = stack[stack.length - 1];
+      blankDef = blank && !tip && top?.type === 'footnote' ? top : null;
       gseg += 1;
       // What an HTML block left open, once it has ended, hides the lines its owner reads after it. A
       // `-->` past a `<` in what it hides may close a comment on GitHub: a paragraph's raw HTML is written
@@ -2294,8 +2331,6 @@ export function hiddenLines(lines) {
     else if (body.state) open = body.record;
   }
   popTo(0);
-  // The lines' `at` as the block pass left it; the footnotes' order below puts more lines under a record.
-  const passAt = at.slice();
   // The references GitHub reads, once it knows every link reference definition: a label of 1 to 1000
   // bytes is looked up. The first whose label holds an entity the kit cannot decode is `uncertain`.
   let uncertain = null;
@@ -2335,18 +2370,17 @@ export function hiddenLines(lines) {
   }
   // GitHub shows the footnotes below the body, so a comment the body leaves open hides them too; the
   // first one a footnote definition leaves open, in GitHub's order, hides the rest of that definition
-  // and those shown after it - never the body (re-review of 116a2a3, finding 1).
-  if (open?.kind === 'comment' || open?.kind === 'tag') for (let k = 0; k < n; k += 1) if (note[k]) at[k] ??= open;
+  // and those shown after it - never the body (re-review of 116a2a3, finding 1). `below(foot, k)`: which
+  // of those hides line k of the footnote `foot` shows, where its own definition left nothing open.
   let first = null;
   for (const event of events) {
     event.record.footnote = event.owner.line;
     const place = event.owner.order;
     if (place !== undefined && (!first || place < first.owner.order || (place === first.owner.order && event.from < first.from))) first = event;
   }
-  for (let k = 0; first && k < n; k += 1) {
-    const holder = note[k];
-    if (holder && (holder.order > first.owner.order || (holder === first.owner && k >= first.from))) at[k] ??= first.record;
-  }
+  const below = (foot, k) => (open?.kind === 'comment' || open?.kind === 'tag' ? open
+    : first && (foot.order > first.owner.order || (foot === first.owner && k >= first.from)) ? first.record : null);
+  for (let k = 0; k < n; k += 1) if (note[k]) at[k] ??= below(note[k], k);
   // GitHub writes the raw HTML of a paragraph, a heading or a cell as it stands (`spans`), and the
   // browser reads it as it reads an HTML block: what leaves it in a comment or a quoted value, in raw
   // text, or in a `<select>` outside a cell, whose end closes one, leaves the owner `unsure` from that
@@ -2359,17 +2393,20 @@ export function hiddenLines(lines) {
   // with no tag before it leaves the owner `unsure` already (`tight`, the re-review of 04f91ef, C37c-F1);
   // in a comment, which only a `-->` in raw HTML ends, from the comment, so a reading still in it leaves
   // nothing new; past a quoted value, which a quote mark GitHub writes may end anywhere, a text holding
-  // raw HTML is refused (`why` 'value'). What hides a text is what hid it where the block pass read it
-  // (`hider`), not its line's `at`, which may name a block a carriage return alone ends on that line
-  // (C37c-F2) - unless the footnotes' order put the line under a footnote GitHub drops or another owner's
-  // record since (`passAt`): a text GitHub drops or writes elsewhere is not read.
+  // raw HTML is refused (`why` 'value'). What hides a text, and whose it is, are what the block pass found
+  // where it read the text (`hider`, `foot`), not its line's `at` or `note`, which name one block or one
+  // footnote of a line a carriage return alone may share (C37c-F2; the re-review of 4de067e, C37d-F2): a
+  // text in a footnote GitHub drops, nothing referring to it or its label repeated, is not read; one in a
+  // footnote GitHub shows is that footnote's, and where its definition left nothing open, what the body or
+  // an earlier footnote leaves open hides it there (`below`), and a text another owner's record hides is
+  // not read; and the body's are the body's.
   const earliest = new Map();
   const rowMarks = [];
   const threads = new Map();
-  for (const { text, lines: where, spans, cell, hider: own } of pending) {
-    if (!spans?.length) continue;
-    const holder = note[where[0]];
-    const hider = at[where[0]] === passAt[where[0]] ? own : at[where[0]];
+  for (const { text, lines: where, spans, cell, hider: own, foot } of pending) {
+    if (!spans?.length || (foot && foot.order === undefined)) continue;
+    const holder = foot;
+    const hider = own ?? (foot ? below(foot, where[0]) : null);
     let scratch = { state: 0, since: 0, record: null, select: 0, raw: null };
     let u = null;
     let row = 0;
@@ -3717,7 +3754,8 @@ function blockNamed(record) {
 // GitHub writes may end before a text's raw HTML (`why` 'value'), in words of their own (C37b-F1, F2);
 // the block's remedy names the markup whose `<` to escape (`opener`; the re-review of 04f91ef, C37c-F3).
 // Past a tag a block left open in a list item, with a paragraph on the item's next line, which GitHub
-// writes with no tag before it where the list is tight (`why` 'tight', C37c-F1), in words of its own.
+// writes with no tag before it where the list is tight (`why` 'tight', C37c-F1), in words of its own; past
+// a bogus comment left so, which the paragraph's first `>` ends, in its own (`bogus`, C37d-F6).
 const ORDINAL = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
 const ordinal = (n) => ORDINAL[n - 1] ?? `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
 const openerNamed = ({ label, nth, of }) => `${of > 1 ? `the ${ordinal(nth)} ` : ''}\`${label}\``;
@@ -3740,6 +3778,12 @@ function doubtWords({ record, closer, after, why }) {
   if (why === 'value') {
     return [`${blockNamed(record)} is left open in a quoted value where its HTML block ends, and a quote mark GitHub writes may `
       + `end the value before the raw HTML at line ${after}, which is then read as HTML`, 'close the tag inside its block'];
+  }
+  if (why === 'tight' && record.bogus) {
+    const named = `${record.opener.of > 1 ? '' : 'the '}${openerNamed(record.opener)} at line ${record.line}`;
+    return [`${named} is left open as a bogus comment where its HTML block ends in a list item, and where the list is tight GitHub `
+      + `writes the paragraph at line ${after} with no tag before it, so the browser ends the comment at the first \`>\` in its text `
+      + 'and reads what follows as HTML', `close ${named} with a \`>\` inside its block`];
   }
   if (why === 'tight') {
     return [`${blockNamed(record)} is left open${record.markdown ? ` in ${reader}` : ''} where its HTML block ends in a list item, and where `

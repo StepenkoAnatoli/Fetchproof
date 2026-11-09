@@ -1388,10 +1388,16 @@ test('a footnote is referred to only where GitHub reads a reference', () => {
   for (const body of counted) assert.deepEqual(statuses(page(`${body}\n\n${fn}`)), [['U-1', 'CLOSED']], body);
   // Read in time linear in the paragraph, whatever it opens and never closes; each answer checked on
   // GitHub's renderer at a small size.
-  // Timed against itself (equalWork), not against 2 s (FP-042's flake class, as above).
+  // Timed against itself (equalWork), not against 2 s (FP-042's flake class, as above). A processing
+  // instruction, CDATA or a declaration with no end keeps any later one of its kind from being tried, as
+  // cmark-gfm's flags do; a port without the flag read 100 KB of `<? a ` in 9 s, and no flood here held one
+  // (the re-review of ef0eb1c, 2026-11-09, C36f-F1).
   const long = [
     [(k) => `[^old] ${Array.from({ length: k }, (_, i) => `${'`'.repeat((i % 60) + 1)}x`).join(' ')}`, 4_000],
     [(k) => `A ${'<!-- '.repeat(k)}[^old]`, 200_000],
+    [(k) => `A ${'<? a '.repeat(k)}[^old]`, 20_000],
+    [(k) => `A ${'<![CDATA[ a '.repeat(k)}[^old]`, 10_000],
+    [(k) => `A ${'<!A '.repeat(k)}[^old]`, 200_000],
     [(k) => `${'<a x="'.repeat(k)} [^old]`, 100_000],
     [(k) => `${'[^abc '.repeat(k)}[^old]`, 100_000],
   ];
@@ -2900,33 +2906,41 @@ test('a `<` past a `<?` before a character past ASCII that the tagfilter writes 
 // follows, so the text of such a paragraph makes the tables after it doubt - not a heading or a table the
 // paragraph turns out, nor link reference definitions alone (each body rendered by GitHub, modes gfm and
 // markdown, 2026-11-09, with a sentence after the table: TL6 hides the table in gfm alone, TLM in markdown
-// mode alone, the other doubted bodies in both; TLP, TL1 and the bodies judged show it in both).
+// mode alone, the other doubted bodies in both; TLP, TL1, TLL1 and the bodies judged show it in both).
+// The re-review of 4de067e (2026-11-09) added three: C37d-F5, the lines above a table in the item, which GitHub
+// writes with no tag before them too (TLTA, hidden in both modes), where no test held the check; C37d-F6, a bogus
+// comment the block leaves open (TL6), which ends at the first `>` of the text and does not read it as attributes,
+// in words of its own; and C37d-F3, a list a blank line between two of its items makes loose (TLL1), where GitHub
+// writes the `<p>` and shows the table, which no check follows (ADR-0203's rejected "follow the whole list").
 test('a paragraph on the next line of a list item whose HTML block left a tag open makes the tables after it doubt, as GitHub may write it with no tag before it', () => {
   const T = liveTable('OPEN');
   const Q = "'";
   const tight = (reader) => `an HTML tag that starts at line 5 is left open${reader ? ` in ${reader}` : ''} where its HTML block ends in a list item, and where the list is tight GitHub writes the paragraph at line 6 with no tag before it, so ${reader ? 'that rendering' : 'the browser'} reads its text as the tag's attributes, where a quote mark can keep the tag open past the table`;
+  const bogus = 'the `<!x` at line 5 is left open as a bogus comment where its HTML block ends in a list item, and where the list is tight GitHub writes the paragraph at line 6 with no tag before it, so the browser ends the comment at the first `>` in its text and reads what follows as HTML';
   const CLOSE = 'close the tag inside its block';
   const later = ['', '<div x="">', '', T];
-  // [id, lines, why]: the header in doubt, which the checks read, is at line 10.
+  // [id, lines, why, the header in doubt, which the checks read (line 10 if not given), remedy]
   const doubted = [
     ['TL2', ['- <?x ?> <div x', `  a=${Q}b c`, ...later], tight()],
     ['TL5', ['- <?x ?> <div', `  a=${Q}b c`, ...later], tight()],
     ['TL3', ['- <!-- a --> <div x', `  a=${Q}b c`, ...later], tight()],
     ['TL4', ['- <?x ?> <div x', `  a=${Q}b <i>c</i> d`, ...later], tight()],
-    ['TL6', ['- <?x ?> <!x', '  a <b x="> <title> ">', ...later], tight()],
+    ['TL6', ['- <?x ?> <!x', '  a <b x="> <title> ">', ...later], bogus, 10, 'close the `<!x` at line 5 with a `>` inside its block'],
     ['TLM', ['- <?x ?> <b 1="', `  a=${Q}b c`, ...later], tight("GitHub's markdown rendering")],
-    // GitHub shows these two in both modes - the text leaves the tag at the item's end - which no check
-    // follows: refused (ADR-0203, decision 8).
+    ['TLTA', ['- <?x ?> <div x', `  a=${Q}b c`, '  | a | b |', '  |---|---|', '  | 1 | 2 |', ...later], tight(), 13],
+    // GitHub shows these three in both modes - the text leaves the tag at the item's end, or a blank line between
+    // two items makes the list loose - which no check follows: refused (ADR-0203, decision 8).
     ['TLP', ['- <?x ?> <div x', '  Plain words.', ...later], tight()],
     ['TL1', ['- <?x ?> </a b', '  Use <b x=">" y="<title>"> here.', ...later], tight()],
+    ['TLL1', ['- <?x ?> <div x', `  a=${Q}b c`, '', '- d', ...later], tight(), 12],
   ];
-  for (const [id, body, why] of doubted) {
+  for (const [id, body, why, line = 10, remedy = CLOSE] of doubted) {
     const text = page(body.join('\n'));
     const table = parseTable(text, HEADERS.unknowns);
-    assert.deepEqual([table.found, table.line, splits(table).map((p) => p.line)], [true, 10, [10]], id);
-    assert.ok(splits(table)[0].detail.endsWith(` cannot be judged: ${why}, so no check can tell whether GitHub shows it - ${CLOSE}`), `${id}: ${splits(table)[0].detail}`);
-    assert.deepEqual([tableHidden(text, HEADERS.unknowns)?.kind, tableHidden(text, HEADERS.unknowns)?.line], ['doubt', 10], id);
-    assert.equal(refusal(text), `refusing to write to research/DISCOVERY.md: the table at line 10 cannot be judged: ${why}, so no check can tell whether GitHub shows it. A row written now could go to a table GitHub hides. Close the tag inside its block, then run again.`, id);
+    assert.deepEqual([table.found, table.line, splits(table).map((p) => p.line)], [true, line, [line]], id);
+    assert.ok(splits(table)[0].detail.endsWith(` cannot be judged: ${why}, so no check can tell whether GitHub shows it - ${remedy}`), `${id}: ${splits(table)[0].detail}`);
+    assert.deepEqual([tableHidden(text, HEADERS.unknowns)?.kind, tableHidden(text, HEADERS.unknowns)?.line], ['doubt', line], id);
+    assert.equal(refusal(text), `refusing to write to research/DISCOVERY.md: the table at line ${line} cannot be judged: ${why}, so no check can tell whether GitHub shows it. A row written now could go to a table GitHub hides. ${remedy[0].toUpperCase()}${remedy.slice(1)}, then run again.`, id);
   }
   // A blank line in the item makes the list loose, and GitHub writes the `<p>` (TL2L); a heading, a setext
   // one too, and a table are written after their own tags (TLH, TLS, TLT); link reference definitions alone
@@ -2951,6 +2965,53 @@ test('a paragraph on the next line of a list item whose HTML block left a tag op
   const end = page(['- <?x ?> <div x', `  a=${Q}b c`, '', '<div x="">'].join('\n'));
   assert.deepEqual([parseTable(end, HEADERS.unknowns).found, tableHidden(end, HEADERS.unknowns)?.kind, tableHidden(end, HEADERS.unknowns)?.line], [false, 'doubt', 6]);
   assert.equal(refusal(end), `refusing to write to research/DISCOVERY.md: the end of the file cannot be judged: ${tight()}, so no check can tell whether GitHub shows a table written there. Close the tag inside its block, then run again.`);
+});
+
+// The re-review of 4de067e (2026-11-09), C37d-F1, medium, a false pass: the paragraph a tag left open in a list item
+// reads was looked for only on the item's next line, but GitHub writes a footnote definition below the body or not at
+// all, and link reference definitions alone as nothing, so the paragraph after them in the item is still the first
+// block GitHub writes there after the HTML block, with no `<p>` where the list is tight: GitHub hid the table in both
+// modes where the kit judged it and the writers wrote into it (TLF4, past a definition holding a comment, and TLF5,
+// one holding a fence). Found while fixing, each rendered: past two definitions (TLF2); past one whose empty first line
+// a continuation follows (TLFE); past one whose fence takes the empty line after it (TLFF); past link reference
+// definitions and a definition (TLRF); and past link reference definitions and the blank line after them (TLRB), which
+// cmark-gfm marks on their paragraph and then drops with it (blocks.c), so the list stays tight. A definition whose
+// last line is blank in it makes the list loose, as a blank line does, and GitHub writes the `<p>` and shows the table:
+// TLF1 (an empty definition), TLF3 (the same, referred to), TLFB (an empty line after it), TLFS (a line of spaces ends
+// it) and TLRB2 (two blank lines), judged. Each body rendered by GitHub, modes gfm and markdown, 2026-11-09, with a
+// sentence after the table; on the code before, every one was judged.
+test('a paragraph after footnote definitions or link reference definitions alone in a list item is read as the one GitHub may write inside the tag an HTML block left open', () => {
+  const T = liveTable('OPEN');
+  const Q = "'";
+  const later = ['', '<div x="">', '', T];
+  const tight = (at) => `an HTML tag that starts at line 5 is left open where its HTML block ends in a list item, and where the list is tight GitHub writes the paragraph at line ${at} with no tag before it, so the browser reads its text as the tag's attributes, where a quote mark can keep the tag open past the table`;
+  // [id, lines, the header in doubt, which the checks read, the paragraph's line]
+  for (const [id, body, line, at] of [
+    ['TLF4', ['- <?x ?> <div x', '  [^1]: <!-- c -->', `  a=${Q}b c`, ...later], 11, 7],
+    ['TLF5', ['- <?x ?> <div x', '  [^1]: ~~~', `  a=${Q}b c`, ...later], 11, 7],
+    ['TLF2', ['- <?x ?> <div x', '  [^1]: <!-- c -->', '  [^2]: <!-- d -->', `  a=${Q}b c`, ...later], 12, 8],
+    ['TLFE', ['- <?x ?> <div x', '  [^1]:', '      <!-- c -->', `  a=${Q}b c`, ...later], 12, 8],
+    ['TLFF', ['- <?x ?> <div x', '  [^1]: ~~~', '', `  a=${Q}b c`, ...later], 12, 8],
+    ['TLRF', ['- <?x ?> <div x', '  [r]: /u', '  [^1]: <!-- c -->', `  a=${Q}b c`, ...later], 12, 8],
+    ['TLRB', ['- <?x ?> <div x', '  [r]: /u', '', `  a=${Q}b c`, ...later], 12, 8],
+  ]) {
+    const text = page(body.join('\n'));
+    const table = parseTable(text, HEADERS.unknowns);
+    assert.deepEqual([table.found, table.line, splits(table).map((p) => p.line)], [true, line, [line]], id);
+    assert.equal(refusal(text), `refusing to write to research/DISCOVERY.md: the table at line ${line} cannot be judged: ${tight(at)}, so no check can tell whether GitHub shows it. A row written now could go to a table GitHub hides. Close the tag inside its block, then run again.`, id);
+  }
+  for (const [id, body, line] of [
+    ['TLF1', ['- <?x ?> <div x', '  [^1]:', `  a=${Q}b c`, ...later], 11],
+    ['TLF3', ['See [^1].', '', '- <?x ?> <div x', '  [^1]:', `  a=${Q}b c`, ...later], 13],
+    ['TLFB', ['- <?x ?> <div x', '  [^1]: <!-- c -->', '', `  a=${Q}b c`, ...later], 12],
+    ['TLFS', ['- <?x ?> <div x', '  [^1]: <!-- c -->', '  ', `  a=${Q}b c`, ...later], 12],
+    ['TLRB2', ['- <?x ?> <div x', '  [r]: /u', '', '', `  a=${Q}b c`, ...later], 13],
+  ]) {
+    const text = page(body.join('\n'));
+    const table = parseTable(text, HEADERS.unknowns);
+    assert.deepEqual([table.found, table.line, statuses(text), splits(table)], [true, line, [['U-1', 'OPEN']], []], id);
+    assert.equal(tableHidden(text, HEADERS.unknowns), null, id);
+  }
 });
 
 // The re-review of 04f91ef, C37c-F2: a carriage return alone ends a line on GitHub, so a text can stand on
@@ -2999,6 +3060,38 @@ test('a text a carriage return alone puts on the line of an HTML block or a fenc
   assert.equal(refusal(end), `refusing to write to research/DISCOVERY.md: the end of the file cannot be judged: ${raw(5)}, so no check can tell whether GitHub shows a table written there. Write the raw HTML that starts at line 5 in a code span, or escape each \`<\` in it, then run again.`);
 });
 
+// The re-review of 4de067e (2026-11-09), C37d-F2, medium, a false pass: a text a carriage return alone puts on the line
+// of a footnote definition was still read under that line's records, not its own: the definition's place among the
+// footnotes, or, for one nothing refers to, the definition GitHub drops. So a body's text there was skipped (CRF1, a
+// paragraph before a definition nothing refers to; CRH, a heading after one; CRC, a cell before one; CRF3, a paragraph
+// a tag hides, before one something refers to) or read as the footnote's (CRF2), and the `<title>` in its raw HTML hid
+// the tables after it where the kit judged them and the writers wrote into them. A text is now read as the block pass
+// found it: in the body, in the footnote that holds it, or, in one GitHub drops, not at all (UF1, judged: C37d-F5,
+// where no test held that). Each body rendered by GitHub, modes gfm and markdown, 2026-11-09, with a sentence after
+// the table: CRH and CRC hide the table in gfm alone, the other doubted bodies in both, and UF1 shows it in both.
+test("a text that shares its line with a footnote definition, a carriage return alone between them, is read as its own owner's", () => {
+  const T = liveTable('OPEN');
+  const CR = String.fromCharCode(13);
+  const PHP = 'Use <?php if ($a > 1) echo "<title>"; ?> here.';
+  const raw = (at) => `the raw HTML at line ${at} holds a \`<title>\` start tag that GitHub writes as it stands, and the browser reads what GitHub writes after it as that element's text`;
+  // [id, lines, the header in doubt, which the checks read, the line of the raw HTML]
+  for (const [id, body, line, at] of [
+    ['CRF1', [`${PHP}${CR}[^x]: note`, '', T], 7, 5],
+    ['CRF2', ['See [^x].', '', `${PHP}${CR}[^x]: note`, '', T], 9, 7],
+    ['CRF3', ['See [^x].', '', `<div x${CR}${CR}${PHP}${CR}[^x]: note`, '', '<div x="">', '', T], 11, 7],
+    ['CRH', [`[^x]: note${CR}# ${PHP}`, '', T], 7, 5],
+    ['CRC', ['| A | B |', '|---|---|', `| x <?x > <title> ?> y | z |${CR}[^q]: n`, '', T], 9, 7],
+  ]) {
+    const text = page(body.join('\n'));
+    const table = parseTable(text, HEADERS.unknowns);
+    assert.deepEqual([table.found, table.line, splits(table).map((p) => p.line)], [true, line, [line]], id);
+    assert.equal(refusal(text), `refusing to write to research/DISCOVERY.md: the table at line ${line} cannot be judged: ${raw(at)}, so no check can tell whether GitHub shows it. A row written now could go to a table GitHub hides. Write the raw HTML that starts at line ${at} in a code span, or escape each \`<\` in it, then run again.`, id);
+  }
+  const dropped = page(['[^old]: Note <?x > <!-- ?> end.', '', T].join('\n'));
+  const table = parseTable(dropped, HEADERS.unknowns);
+  assert.deepEqual([table.found, table.line, statuses(dropped), splits(table), tableHidden(dropped, HEADERS.unknowns)], [true, 7, [['U-1', 'OPEN']], [], null], 'UF1');
+});
+
 // The re-review of 04f91ef, C37c-F3: where a block leaves markdown mode in a tag, a quoted value or a
 // comment, or the browser out of text where markdown mode is back in it, the remedy was "write the `<` at
 // line N that opens it as `&lt;`", which names a line, not which `<`: A5's line holds three, and escaping
@@ -3008,9 +3101,14 @@ test('a text a carriage return alone puts on the line of an HTML block or a fenc
 // the table and the checks to judge it (each body rendered by GitHub, modes gfm and markdown, 2026-11-09,
 // with a sentence after the table: A5, B2, B4 and B5 hide it in markdown mode, TL2 in both, and E3P and
 // E2W, A4's class, show it in both, which no check follows; each body followed shows it in both).
+// The re-review of 4de067e (2026-11-09), C37d-F4: which of its spelling the markup is was counted in the part of the
+// line a carriage return alone ends, not in the line the remedy names: OC1's line holds two `<br`, and the remedy
+// named `<br` with no ordinal, so followed on the first it left the table hidden in markdown mode with the same words
+// again. It is counted over the whole line now (OC1, hidden in markdown mode; OC1 followed, shown in both).
 test('the block remedies name the markup whose `<` to escape, and followed, get the table judged', () => {
   const T = liveTable('OPEN');
   const Q = "'";
+  const CR = String.fromCharCode(13);
   const ESC = (markup, at, which = '') => `write ${which}\`${markup}\` at line ${at} as \`&lt;${markup.slice(1)}\``;
   const plain = ['', 'Plain words.', ''];
   // [id, lines, the header in doubt, which the checks read, remedy, the lines with the remedy followed]
@@ -3023,6 +3121,8 @@ test('the block remedies name the markup whose `<` to escape, and followed, get 
     ['E2W', ['<!-- x --> <?= <br x="?> <!-- " >', ...plain, '<div>', '-->', '</div>', '', T], 13, ESC('<!--', 5, 'the second '),
       ['<!-- x --> <?= <br x="?> &lt;!-- " >', ...plain, '<div>', '-->', '</div>', '', T]],
     ['TL2', ['- <?x ?> <div x', `  a=${Q}b c`, '', '<div x="">', '', T], 10, 'close the tag inside its block', ['- <?x ?> <div x>', `  a=${Q}b c`, '', '<div x="">', '', T]],
+    ['OC1', [`<?= <br>${CR}<?= <br x="?>" <!--`, ...plain, '<?= <title/x> --> ?>', '', T], 11, ESC('<br', 5, 'the second '),
+      [`<?= <br>${CR}<?= &lt;br x="?>" <!--`, ...plain, '<?= <title/x> --> ?>', '', T]],
   ]) {
     const text = page(body.join('\n'));
     const table = parseTable(text, HEADERS.unknowns);
@@ -3813,8 +3913,11 @@ test('the override log is read as records of three tab-separated fields, and eve
 // The re-review of a638fba (2026-11-09), C36e-F1, medium, a false pass, and a regression of a638fba in two shapes: the
 // reader ended an inline comment at its first `-->`, CDATA at its first `]]>` and a processing instruction at its first
 // `?>`. cmark-gfm's scanners (src/scanners.re, read 2026-11-09) end a comment only at a run of dashes of 2, 5, 8 ...
-// before its `>` - not at `--->` or `---->` - and run on to a later `-->`; CDATA only at a run of `]` of those lengths;
-// a processing instruction only at an odd run of `?`; with no end, the `<` is text. A backtick GitHub reads past such
+// before its `>`, counted past its `<!--` - not at a `--->` or `---->` after its text, and run on to a later `-->` - so
+// `<!-->`, `<!--->` and `<!---->` end at once; CDATA only at a run of `]` of those lengths, counted past its
+// `<![CDATA[`; a processing instruction only at an odd run of `?`, counted past its `<?`, so `<??>` ends at once; with
+// no end, the `<` is text (the re-review of ef0eb1c, C36f-F2: this said "not at `--->` or `---->`" uncounted, which
+// `<!---->` contradicts). A backtick GitHub reads past such
 // an end, or inside where GitHub ends one later, was read otherwise, and the closer search's memo carried that to every
 // later span: GitHub hid the next row and all after it, in a cell and below a paragraph, in both modes, where the kit
 // judged the table (the review's fpA, fpB, fpC, fpP and fpQ, a run of four `]` and one of four `?`), and showed a table
@@ -3823,7 +3926,11 @@ test('the override log is read as records of three tab-separated fields, and eve
 // (the review's attr). Runs of five and eight dashes end a comment, of five `]` CDATA and of three `?` a processing
 // instruction, as GitHub showed. Each page rendered in both modes, 2026-11-09. On the code before, eight of the ten
 // GitHub hides were judged and three of the five it shows were in doubt; on its parent, 545851b, which kept no memo,
-// fpB and fpC were in doubt and ovr judged.
+// fpB and fpC were in doubt and ovr judged. The re-review of ef0eb1c (2026-11-09), C36f-F1: no shape here told where a
+// run is counted from, and a run counted from `<!` or from the `?` of `<?` passed every assertion while it judged k4
+// (`<!---->`), o5 (`<!------->`) and q1 (`<??>`), which GitHub hides, and put in doubt o3 (`<!----->`) and q2 (`<???>`),
+// which it shows; d3 is CDATA whose run of `]` touches its opener, shown (each rendered in both modes below a
+// paragraph and in a cell, by that review and, k4 in a cell, 2026-11-09).
 test('the reader ends an inline comment, CDATA and a processing instruction where cmark-gfm ends them, and pairs the code spans after them as GitHub does', () => {
   const cell = (text) => ['| ID | Text |', '|---|---|', `| R-1 | ${text} |`, '| R-2 | after |', '', 'After the table.', ''].join('\n');
   const para = (text) => [text, '', '| ID | Text |', '|---|---|', '| R-1 | after |', '', 'After the table.', ''].join('\n');
@@ -3840,6 +3947,9 @@ test('the reader ends an inline comment, CDATA and a processing instruction wher
     dashes5: `Note <!-- a -----> ${ticks(2)} <!-- b --> ${then}`,
     dashes8: `Note <!-- a --------> ${ticks(2)} <!-- b --> ${then}`,
     pi4: `Note <? a ${ticks(2)}????> ${then}`,
+    k4: `Note <!----> ${ticks(2)} <!-- b --> ${then}`,
+    o5: `Note <!-------> ${ticks(2)} <!-- b --> ${then}`,
+    q1: `Note <??> ${ticks(2)} <?b?> ${then}`,
   };
   const shown = {
     ovr: `Note <!-- a ---> ${ticks(2)} <!-- b --> ${then}`,
@@ -3847,6 +3957,9 @@ test('the reader ends an inline comment, CDATA and a processing instruction wher
     dashes6: `Note <!-- a ------> ${ticks(2)} <!-- b --> ${then}`,
     pi3: `Note <? a ${ticks(2)}???> ${then}`,
     cdata5: `Note <![CDATA[ ${ticks(2)} ]]]]]> ${then}`,
+    o3: `Note <!-----> ${ticks(2)} <!-- b --> ${then}`,
+    q2: `Note <???> ${ticks(2)} <?b?> ${then}`,
+    d3: `Note <![CDATA[]]]> ${ticks(2)} <![CDATA[x]]> ${then}`,
   };
   for (const [name, text] of Object.entries(hidden)) {
     const inCell = tableHidden(cell(text), ['ID', 'Text']);
@@ -3895,7 +4008,9 @@ test('after an inline comment with no end, the reader reads CDATA and a declarat
 // GitHub makes no bare link, and glued to a `<` the writer escapes, which undoes the link, they open a span as before.
 // Each output was rendered in both modes, in a warning's item and a part's line: no span holds a backslash, and every
 // table and sentinel is shown (2026-11-09). On the code before, the first two were written with a backslash before
-// `<token>`.
+// `<token>`. The re-review of ef0eb1c (2026-11-09), C36f-F1: no case here held a `]` before the link, and a port in
+// which a `]` never closes a bracket passed them while it wrote a backslash GitHub shows, after `[a] see` (rendered by
+// that review in both modes: GitHub links the URL and pairs the span).
 test('escapeAroundCode keeps the code spans GitHub pairs after a bare link that holds a backtick', () => {
   const BS = String.fromCharCode(92);
   const { escapeAroundCode } = corpusLib;
@@ -3905,6 +4020,7 @@ test('escapeAroundCode keeps the code spans GitHub pairs after a bare link that 
     [`Docs at https://api.example.com/v1/x${B} ${tail}`, `Docs at https://api.example.com/v1/x${B} ${tail}`],
     [`Docs at www.example.com/v1/x${B} ${tail}`, `Docs at www.example.com/v1/x${B} ${tail}`],
     [`Docs at https://api.example.com/v1/x ${tail}`, `Docs at https://api.example.com/v1/x ${tail}`],
+    [`[a] see http://x.example/v1/x${B} ${tail}`, `[a] see http://x.example/v1/x${B} ${tail}`],
     [`[see http://x.example/a${B} and <b>${B} end`, `[see http${BS}://x.example/a${B} and <b>${B} end`],
     [`see https://x.example/a${B}<b>${B} end`, `see https${BS}://x.example/a${B}<b>${B} end`],
   ];

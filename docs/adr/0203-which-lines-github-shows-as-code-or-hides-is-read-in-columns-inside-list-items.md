@@ -1,6 +1,6 @@
 # ADR-0203 — Which lines GitHub shows as code or hides is read in columns, inside list items
 
-- **Date:** 2026-11-06 (amended 2026-11-07 and 2026-11-08)
+- **Date:** 2026-11-06 (amended 2026-11-07, 2026-11-08 and 2026-11-09)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/corpus.mjs` (`hiddenLines`, `footnoteRefs`, `feedHtml`, `parseTable`,
   `notATable`, `tableHidden`)
@@ -8,8 +8,12 @@
   re-review of its fix (2026-11-06), findings 1-5, the re-review of 9b9afaa (2026-11-07),
   findings F-A to F-E and N1, the re-review of 88fe19a (2026-11-07), findings F2-F6, the
   re-review of 116a2a3 (2026-11-07), findings 1 and 3-5, the re-review of dde656a
-  (2026-11-07), findings F-1 to F-4, and the re-review of 50b18d1 (2026-11-08), findings G-1
-  to G-6
+  (2026-11-07), findings F-1 to F-4, the re-review of 50b18d1 (2026-11-08), findings G-1
+  to G-6, ADR-0206 (2026-11-08), the fresh-eyes review of #441 and #442 (2026-11-08), I-F1
+  and I-F2, and the re-reviews of 934a194 (2026-11-08), C37-F1 to C37-F3, of 09fba94
+  (2026-11-09), C37b-F1 to C37b-F6, of 04f91ef (2026-11-09), C37c-F1 to C37c-F3, of a638fba
+  (2026-11-09), C36e-F1 to C36e-F3, of 4de067e (2026-11-09), C37d-F1 to C37d-F6, and of
+  ef0eb1c (2026-11-09), C36f-F2
 - **Extends:** the F01 fix of the same branch (independent audit 2026-11-04, F01: a table in a
   code block or an HTML comment is not the table), which had no ADR
 - **Freeze (ADR-0117):** a bug fix. F01's rule is that a table GitHub shows as code or hides is
@@ -833,9 +837,12 @@ flag, error code or format; the refusal is decision 8's (`table-split`, and `TAB
 
 - **Where cmark-gfm ends them.** Each scanner eats a run of its closing character in steps that leave no end inside it.
   A comment - two dashes, then any of a run of non-dashes, a dash and a non-dash, or two dashes and a non-`>`, then
-  `-->` - ends only at the first `>` after a run of dashes of 2, 5, 8 ..., counted past its opening `<!--`: not at
-  `--->` or `---->`, a common way to close one, past which it runs on to a later `-->`. CDATA ends only at a run of `]`
-  of the same lengths, not at `]]]>`; a processing instruction only at an odd run of `?`, not at `??>`. `<!-->` and
+  `-->` - ends only at the first `>` after a run of dashes of 2, 5, 8 ..., counted past its opening `<!--`: not at a
+  `--->` or `---->` after its text, a common way to close one, past which it runs on to a later `-->`, while
+  `<!---->` ends at once. CDATA ends only at a run of `]` of the same lengths, counted past its `<![CDATA[`, not at a
+  `]]]>` after its text; a processing instruction only at an odd run of `?`, counted past its `<?`, not at a `??>`
+  after its text, while `<??>` ends at once (corrected in place, 2026-11-09: this said "not at `??>`" with no count,
+  which `<??>` contradicts - the re-review of ef0eb1c, C36f-F2). `<!-->` and
   `<!--->` end at once, as before. Where one finds no end its `<` is text, and a flag keeps any later one of its kind
   from being tried in the same text (`FLAG_SKIP_HTML_*`); the comment's flag is asked at every `<!`, so after a comment
   with no end, CDATA and a declaration are text too.
@@ -883,3 +890,77 @@ Rejected alternatives:
 Trigger to revisit: a render of a comment, a processing instruction or CDATA ended at a run of its closing character,
 or of a `<!` after a comment with no end, that reads otherwise than `scannedEnd` and the flags (GitHub's renderer
 moved): read `scanners.re` and `handle_pointy_brace` again.
+
+## Amendment, 2026-11-09 - the paragraph a tag reads is found past what GitHub writes as nothing, and a text on a footnote's line is its own owner's
+
+The re-review of 4de067e (2026-11-09), the commit of the tight-list-item amendment above, found that amendment short of
+its claims in two medium false passes - neither a regression: the reader before it judged the same pages - and four low
+findings (C37d-F1 to C37d-F6). Every shape below was rendered in both of `gh api markdown`'s modes on 2026-11-09. A bug
+fix under ADR-0117: no new check, flag, error code or format; the refusal is decision 8's (`table-split`, and
+`TABLE_HIDDEN` from the writers).
+
+- **The paragraph a tag reads, past what GitHub writes as nothing** (C37d-F1). The amendment above looked for the
+  paragraph only on the item's next line. GitHub writes a footnote definition below the body or not at all, and link
+  reference definitions alone as nothing, so the paragraph after them in the item is still the first block GitHub
+  writes there after the HTML block, and where the list is tight it writes that paragraph inside the tag: TLF4 and
+  TLF5 (a definition holding a comment, a fence) hid the table in both modes where the reader judged it, and so did
+  five shapes found while fixing - TLF2 (two definitions), TLFE (an empty definition line, then a continuation), TLFF
+  (a definition whose fence takes the empty line after it), TLRF (link reference definitions, then a definition) and
+  TLRB (link reference definitions, then a blank line). The tag's record is now carried past them. Past a footnote
+  definition opened on the line after it, to the definition's last line - unless that line is blank in the definition
+  itself, not in a fence, an indented code block or an HTML block of type 1 to 5 it holds: cmark-gfm marks the
+  definition then (blocks.c, `last_line_blank`), which makes the list loose, and GitHub writes the `<p>` (TLF1, an
+  empty definition; TLFB, an empty line after one: shown, judged). A line of spaces ends a definition and is a blank
+  line of the item, which makes the list loose too (TLFS: judged). Past a paragraph of link reference definitions
+  alone, to its last line, or to the blank line that ended it: cmark-gfm marks that blank line on the paragraph and
+  then drops the paragraph, so the blank line leaves the list tight (TLRB, hidden in both modes); a second one is the
+  block's and makes it loose (TLRB2: judged).
+- **A text on a footnote definition's line is its own owner's** (C37d-F2). The amendment above read each text under
+  the record its owner was left in, unless the footnotes' order had put its line under a footnote GitHub drops or
+  another owner's record, and took the owner of a text's raw HTML from its line's footnote. A carriage return alone
+  puts a body's text on a definition's line, so the text was skipped - CRF1, a paragraph, CRH, a heading, and CRC, a
+  cell, beside a definition nothing refers to; CRF3, a text a tag hides, beside one something refers to - or read as
+  the footnote's (CRF2), and the `<title>` in its raw HTML hid the tables after it, in both modes or in gfm. Now each
+  text carries the footnote definition the block pass read it in: none, and it is the body's; one GitHub shows, and it
+  is that footnote's - where its definition left nothing open, what the body or an earlier footnote leaves open hides
+  it, as before; one GitHub drops, nothing referring to it or its label repeated, and it is not read (UF1, judged).
+- **The block remedy counts the markup over the whole line** (C37d-F4). Which of its spelling the markup is was
+  counted in the part of the line a carriage return alone ends, while the remedy names the line: OC1's line holds two
+  `<br`, one in each part, and the remedy said "write `<br` at line 5 as `&lt;br`"; followed on the first, it left the
+  table hidden in markdown mode with the same words. It says "write the second `<br` at line 5" now, and followed, both
+  modes show the table.
+- **A bogus comment in words of its own** (C37d-F6). Where the block leaves the browser in a bogus comment - `<!x`, a
+  `<?`, a `</` before no letter - the paragraph's text does not become attributes: the comment ends at the first `>`
+  GitHub writes, and the browser reads what follows as HTML (TL6, where a `<title>` there hid the table in gfm). The
+  reason says so, and the remedy closes it: "close the `<!x` at line 5 with a `>` inside its block".
+- **Read more strictly than GitHub, and named here** (decision 8's "errs to a refusal"), beside the shapes the
+  amendment above names, and for the reason of its rejected alternative "Follow the whole list": a list that a blank
+  line between two of its items makes loose, where GitHub writes the `<p>` and shows the table (TLL1, C37d-F3); and
+  the shapes that amendment names - the text leaves the tag or the bogus comment at the item's end, or a quote mark
+  GitHub writes later closes the value it opens - now met past a footnote definition as well.
+- **Measured.** ADR-0239's frozen corpus of 2,495 pages reads with no false pass, where 14 pages were (the review's
+  TLF4, TLF5, CRF1 to CRF3, CRH and CRC among them), and the same 43 over-refusals, each named. Of the first batch of
+  2,000 random pages, the 40 pages of these two classes are refused; of the 1,948 pages that held no false pass, 8 more
+  are refused that both modes show: seven of the shapes named above, and one a body's cell on a definition's line, now
+  read as the body's, whose comment a later block's `-->` closes (decision 8, as before).
+- **The words.** This ADR's header and its "Prompted by" stopped at the re-review of 50b18d1; they now name each
+  amendment's review. The amendment above on inline comments said a processing instruction ends "not at `??>`" with no
+  count, which `<??>` contradicts (the re-review of ef0eb1c, C36f-F2): corrected in place.
+
+Rejected alternatives:
+
+- **Carry the record past a footnote definition whatever its last line** (the re-review's cruder option). It refuses
+  TLF1, TLF3 and TLFB, whose definition ends on a line blank in it, where GitHub writes the `<p>` and shows the table;
+  the line the block pass is on tells them apart.
+- **Count a blank line after link reference definitions as one that makes the list loose**, as every other blank line
+  in an item is. GitHub hid TLRB in both modes: cmark-gfm marks that line on the paragraph it then drops.
+- **Take a text's footnote from its line, and skip a line a dropped definition shares** (the amendment above, and the
+  re-review's variant with each text read under its own record alone). The line is the wrong unit either way: the
+  first skips the body's text beside a definition, the second reads the text of a definition GitHub drops (UF1, which
+  GitHub shows) as the body's.
+- **Name the part of the line a carriage return alone ends, or its column.** The reader's line is the one the remedy
+  names; the parts are where GitHub's lines end, which an editor may not show.
+
+Trigger to revisit: as the amendments above; or a render of a paragraph past a footnote definition or link reference
+definitions in a tight list item that the reader reads otherwise; or a cmark-gfm release that marks a blank line on
+another block (blocks.c, `add_text_to_container`).

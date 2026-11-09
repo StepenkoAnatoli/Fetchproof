@@ -5,6 +5,35 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a table GitHub hides past a paragraph it writes inside a tag, after footnote definitions or link
+  reference definitions in a tight list item, or past a text that shares its line with a footnote definition, is
+  no longer judged; a block's remedy counts the markup over the whole line; and a bogus comment left open is named
+  in words of its own** (the re-review of 4de067e, C37d-F1 to C37d-F6, and of ef0eb1c, C36f-F1 and C36f-F2;
+  ADR-0203, amended). The reader looked for the paragraph that a tag an HTML block left open in a list item reads
+  only on the item's next line, but GitHub writes a footnote definition below the body or not at all, and link
+  reference definitions alone as nothing, so the paragraph after them is still the first block GitHub writes
+  there - inside the tag, where the list is tight: the table below was judged and the writers wrote into it while
+  GitHub hid it in both modes. The tag's record is now carried past them, but not past a definition whose last
+  line is blank in it, which makes the list loose; and past the blank line after link reference definitions,
+  which cmark-gfm marks on their paragraph and then drops with it, so the list stays tight (rendered). A text that
+  a carriage return alone puts on a footnote definition's line was read under that line's footnote - skipped
+  beside a definition nothing refers to, or read as the footnote's - so the `<title>` in a paragraph, a heading or
+  a cell there hid the tables after it while the reader judged them; each text is now read as the owner the
+  reader found it in: the body, a footnote GitHub shows, or, in one GitHub drops, not at all. A block's remedy
+  counted which of its spelling the markup is in the part of the line a carriage return alone ends, so a line
+  holding two `<br` got "write `<br`", which followed on the first left the table hidden; it counts over the line
+  it names now ("write the second `<br` at line 5"). Where a block leaves the browser in a bogus comment (`<!x`),
+  the refusal said the paragraph's text is read as the tag's attributes; it says the comment ends at the text's
+  first `>` and what follows is read as HTML, and asks for the comment closed with a `>`. A list made loose by a
+  blank line between two of its items is refused as before, now named in ADR-0203 as read more strictly than
+  GitHub. The C36e entry below said where an inline comment and a processing instruction end without saying the
+  run is counted past the opener, which `<!---->` and `<??>` contradict: corrected in place, as is ADR-0203's
+  sentence on the processing instruction; and tests now pin where each run is counted from, that a `]` closes the
+  writer's bracket before a bare link, and the linear reading the flags of a processing instruction, CDATA and a
+  declaration keep. The frozen GitHub corpus (ADR-0239) reads with no false pass, so its list of known false
+  passes is empty, and the first batch of 2,000 random pages for its stopping rule has no page of these two
+  classes left judged. Each shape rendered in both modes, 2026-11-09. Two tests, and five extended.
+
 - **Fixed: evidence-context escapes a builder's request in the contract as it escapes a page's text, its
   joiners as typed; a sentence copied from its excerpt is found by the quote check; and a failed package write
   names an `--out` folder reached through a link as typed** (the re-review of 545851b, C15b-F1 to C15b-F5;
@@ -66,9 +95,12 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 - **Fixed: an inline comment, a processing instruction and CDATA end where GitHub's renderer ends them, so the
   code spans after one pair as GitHub pairs them; and a code span after a bare link holding a backtick is kept
   as it stands** (the re-review of a638fba, C36e-F1 to C36e-F3; ADR-0203 and ADR-0207, amended). cmark-gfm ends
-  an inline comment only at a run of dashes of 2, 5, 8 ... before its `>` - not at `--->` or `---->`, a common
-  way to close one, past which it runs on to a later `-->` - CDATA only at a run of `]` of those lengths, not at
-  `]]]>`, and a processing instruction only at an odd run of `?`, not at `??>`; where one finds no end its `<` is
+  an inline comment only at a run of dashes of 2, 5, 8 ... before its `>`, counted past its `<!--` - not at a
+  `--->` or `---->` after its text, a common way to close one, past which it runs on to a later `-->`, while
+  `<!-->`, `<!--->` and `<!---->` end at once - CDATA only at a run of `]` of those lengths, counted past its
+  `<![CDATA[`, not at a `]]]>` after its text, and a processing instruction only at an odd run of `?`, counted
+  past its `<?`, not at a `??>` after its text, while `<??>` ends at once (corrected in place: the run's start was
+  not said, the re-review of ef0eb1c, C36f-F2); where one finds no end its `<` is
   text, and after a comment with none, CDATA and a declaration are text too. The reader ended each at its first
   `-->`, `]]>` or `?>`, so a backtick GitHub reads past such an end, or inside where GitHub ends one later, was
   read otherwise, and since the entry "a code span is paired as GitHub pairs it ..." below the closer search's
