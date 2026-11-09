@@ -5,6 +5,24 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a package write that fails names the `--out` folder as typed, and evidence-context escapes a
+  collected page's text in its lines and its JSON** (the re-review of 2fe548f, C15-F1 to C15-F3; ADR-0218,
+  amended). A package write can fail after the folder was checked - a folder at the package's name, or the
+  old package held open by a ZIP viewer or a scan when the run is picked up again - and Node's error, which
+  collect-remote and the MCP server report as `UNKNOWN`, names the scratch and the target path in the
+  folder: both printed it escaped, so a folder spelled with a joiner was named as one that does not exist
+  (C15-F1). It prints as typed there too now, and the MCP server names the system temp folder, its folder
+  without `out_dir`, as it is. `evidence-context` printed a collected page's text as the page had it - the
+  source's title, the row's URL and Finding, the excerpt, the extractor's pick - into the terminal and the
+  agent's context it is read in, and its `--json` left U+2028, C1, the bidirectional controls and the tag
+  characters raw: a page could write a clipboard command there, and lines beginning PASS (C15-F2). Now each
+  field a cited row shows is escaped where its line is built, each excerpt line after the split, and
+  `--json` carries such characters as JSON's own escapes, its values unchanged; the unknown's own wording
+  prints as typed. A page's joiners show as escapes in its lines, as in research's progress lines. No test
+  ran collect-remote's result past the download, so `printable` moved into `say()` - which prints the blank
+  lines before the problems and the status as escapes - would have passed them all (C15-F3); one does now.
+  `audit --show`, which prints an audit as its file holds it, is named in ADR-0218 as not covered. Five
+  tests.
 - **Fixed: README.md says what a committer's environment can still do on a fail-closed machine, which
   variables point the kit at other files and what `READY` means, when Claude Code reads `AGENTS.md`, what
   installing deploys, which commands map their status to 0-3, and that doctor warns near the watchdog**
@@ -256,8 +274,9 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   glued to the `<` after it (found while fixing C36b-F4). Behind a redirect, an untouched row over a page
   with no title and no sentence whose URL asked for held a space read as rewritten (C36b-F5): it reads as the
   collector's draft, as the ledger's command names that URL.
-- **Fixed: what the network or a package wrote is escaped in a command's JSON and in every line it prints,
-  redacted in its JSON, and the `--out` folder a refusal names is the one typed** (two residuals of #442,
+- **Fixed: what the network or a package wrote is escaped in the JSON of collect-remote, `artifact validate`
+  and the MCP server and in the lines they and research print, redacted in that JSON, and the `--out` folder
+  a refusal about it names is the one typed** (two residuals of #442,
   named in ADR-0200's consequences; the fresh-eyes review of #441 and #442, C5-F1 and C5-F2; ADR-0218, and
   ADR-0200 amended). `collect-remote --json`, `artifact validate --json` and the MCP server's replies were
   written by `JSON.stringify`, which escapes C0 alone, so U+2028, C1, the bidirectional controls and the tag
@@ -271,12 +290,14 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   text carries those characters as JSON's own escapes - the value a parser reads is the one sent - and
   collect-remote's payloads and every `structuredContent` are redacted string by string, but `file`, the path
   collect-remote wrote; the network's fields are escaped where each line is built, and research's run lines
-  where research prints them. A refusal escaped the `--out` folder it quotes, so a folder spelled with a
-  joiner (Persian's U+200C, an emoji sequence's U+200D) was named as one that does not exist: it prints as
-  typed now, in collect-remote and in the MCP server's `fetch_corpus`, which names an `out_dir` it cannot use
-  by its absolute path. A plan's query or URL holding a joiner shows it as an escape in research's progress
-  lines. Nine tests, and an older one that carried U+2028 to a refusal in the `--out` folder now checks that
-  the folder prints as typed.
+  where research prints them. A refusal about the `--out` folder escaped the folder it quotes, so a folder
+  spelled with a joiner (Persian's U+200C, an emoji sequence's U+200D) was named as one that does not exist:
+  it prints as typed now, in collect-remote and in the MCP server's `fetch_corpus`, which names an `out_dir`
+  it cannot use by its absolute path (a failed write of the package, which quotes it too, only by the entry
+  above for the re-review of 2fe548f). A plan's query or URL holding a joiner shows it as an escape in
+  research's progress lines. Other commands print as before - evidence-context's lines and JSON only by that
+  entry; ADR-0218 names those not covered. Nine tests, and an older one that carried U+2028 to a refusal in
+  the `--out` folder now checks that the folder prints as typed.
 - **Fixed: a gzip page cut short is no longer a full keyless capture; a fetch child that runs out of time names
   its budget; a page named by its `<h1>` gets a one-line title** (independent audit 2026-11-04, FP-015 (E-1) and
   FP-053 (E-10); a residual of the re-review of 88fe19a, F1; ADR-0216). Node's fetch decodes a compressed body

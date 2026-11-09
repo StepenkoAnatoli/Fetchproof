@@ -46,7 +46,7 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { dispatchCollection, getRunSummary, fetchCorpus, tokenFromEnv, redact, DispatchError, queriesInput, usableOutDir } from './dispatch.mjs';
-import { KIT_VERSION } from './core.mjs';
+import { KIT_VERSION, tempBase } from './core.mjs';
 import { checkClientRef } from './artifact.mjs';
 import { printable, printableJson, cleanStrings } from './render.mjs';
 
@@ -434,8 +434,12 @@ async function callTool(message, deps) {
   } catch (error) {
     const e = error instanceof DispatchError ? error : null;
     // A refusal of the output folder quotes the folder the caller gave, and prints it as given: escaped,
-    // a folder spelled with a joiner read as one that does not exist (ADR-0218).
-    const asGiven = e?.code === 'OUT_DIR' && typeof args.out_dir === 'string' ? [path.resolve(args.out_dir)] : [];
+    // a folder spelled with a joiner read as one that does not exist (ADR-0218). An error that is not a
+    // DispatchError - Node's own, from a package's write that failed after the folder was checked - quotes
+    // it too, and prints it so; with no out_dir the folder is the system temp folder, printed as it is (the
+    // re-review of 2fe548f, C15-F1).
+    const asGiven = name !== 'fetch_corpus' || (e && e.code !== 'OUT_DIR') ? []
+      : [args.out_dir === undefined ? tempBase() : path.resolve(args.out_dir)];
     return ok(message.id, {
       isError: true,
       structuredContent: e ? { code: e.code, status: e.status } : { code: 'UNKNOWN' },

@@ -1029,6 +1029,65 @@ test('collect-remote prints what the network writes escaped, and --json carries 
   assert.ok(fs.existsSync(payload.file), payload.file);
 });
 
+// A run that finished well, its one corpus artifact, and the download's bytes, for collect-remote --run-id 7.
+const finished = (download) => ({
+  runs: [{ json: { id: 7, status: 'completed', conclusion: 'success', html_url: 'https://github.com/o/r/actions/runs/7' } }],
+  artifacts: { json: { artifacts: [{ id: 1, name: 'fetchproof-corpus-v1-a', expired: false }] } },
+  download,
+});
+
+// The re-review of 2fe548f, C15-F1. A refusal about the --out folder printed it as typed, and a package write
+// that failed after the folder was checked did not: Node's error, reported as UNKNOWN, names the scratch and
+// the target path in the folder, and die() escaped them, so a folder spelled with a joiner was named as one
+// that does not exist. A folder stands at the package's name here; on a machine, the old package held open by
+// a ZIP viewer or a scan when the run is picked up again fails the same write.
+test('a package write that fails names the --out folder as the operator typed it, joiners included (the re-review of 2fe548f, C15-F1)', () => {
+  const root = project();
+  const out = path.join(root, '\u{67e}\u{631}\u{648}\u{698}\u{647}\u{200c}\u{647}\u{627} \u{1f469}\u{200d}\u{1f4bb}', 'out');
+  fs.mkdirSync(path.join(out, 'fetchproof-corpus-v1-a.zip'), { recursive: true });
+  const human = stubbedRemote(['--repository', 'o/r', '--run-id', '7', '--out', out], finished('x'), { root });
+  assert.equal(human.status, 2, human.all);
+  const first = human.err.split('\n')[0] ?? '';
+  assert.ok(first.startsWith('UNKNOWN: ') && first.includes(`${out}${path.sep}`), human.err);
+  assert.ok(!first.includes('\\u200c') && !first.includes('\\u200d'), first);
+  const json = stubbedRemote(['--json', '--repository', 'o/r', '--run-id', '7', '--out', out], finished('x'), { root });
+  assert.equal(json.status, 2, json.all);
+  assert.deepEqual(rawHidden(json.out), [], json.out);
+  const payload = JSON.parse(json.out);
+  assert.equal(payload.code, 'UNKNOWN');
+  assert.ok(payload.error.includes(`${out}${path.sep}`), 'the value parsed names the folder typed');
+});
+
+// The re-review of 2fe548f, C15-F3: no test ran collect-remote's human lines past the download. say() prints
+// the kit's own lines, whose line feeds are meant - the blank line before the problems and before the status -
+// and `printable` moved into it would print each as an escape (the comment above say() warns of it); `file`
+// redacted as well would name a path that was not written. A package that does not validate, under a name
+// shaped like a token, in a folder spelled with a joiner.
+test("collect-remote's result past the download prints its blank lines and problems as line feeds, and --json names the file it wrote (the re-review of 2fe548f, C15-F3)", () => {
+  const root = project();
+  const out = path.join(root, '\u{67e}\u{631}\u{648}\u{698}\u{647}\u{200c}\u{647}\u{627}', 'out');
+  const inner = `fetchproof-corpus-v1-ghp_${'Ab1'.repeat(12)}.zip`;
+  const answers = finished(rawZip([{ name: inner, data: 'not a package' }]));
+  const human = stubbedRemote(['--repository', 'o/r', '--run-id', '7', '--out', out], answers, { root });
+  assert.equal(human.status, 1, human.all);
+  const lines = human.out.split('\n');
+  const saved = lines.indexOf(`saved ${path.join(out, 'fetchproof-corpus-v1-gh?_<redacted>.zip')}`);
+  assert.ok(saved > 0, `the saved line, its folder as typed and its name redacted:\n${human.out}`);
+  // A blank line, the count, each problem and its fix on a line of its own, a blank line, the status.
+  assert.equal(lines[saved + 1], '', human.out);
+  assert.match(lines[saved + 2] ?? '', /^\d+ problem\(s\)$/, human.out);
+  const blank = lines.indexOf('', saved + 2);
+  const problems = lines.slice(saved + 3, blank);
+  assert.ok(problems.length && problems.every((line) => /^ {2}[A-Z][A-Z0-9_-]+ {2}\S|^ {6}fix: \S/.test(line)), human.out);
+  assert.match(lines[blank + 1] ?? '', /^FAIL {2}build NOT authorized {2}state=/, human.out);
+  assert.ok(!human.out.includes('\\x0a'), human.out);
+  const json = stubbedRemote(['--json', '--repository', 'o/r', '--run-id', '7', '--out', out], answers, { root });
+  assert.equal(json.status, 1, json.all);
+  const payload = JSON.parse(json.out);
+  assert.equal(payload.file, path.join(out, inner), 'the path a consumer opens is the one written');
+  assert.ok(fs.existsSync(payload.file), payload.file);
+});
+
 /** `run`, without blocking this process, so a server it answers can run beside it. */
 function runAsync(bin, args, { root, env = {} } = {}) {
   return new Promise((resolve) => {

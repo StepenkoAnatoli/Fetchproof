@@ -14,6 +14,7 @@ import { PATHS, resolve, relative, readText, projectFile, isDirectory } from './
 import { captureOf, traceOf, parseCapture, escapeRawHtml } from './corpus.mjs';
 import { supersededRows } from './checks.mjs';
 import { findingWithContext } from './finding.mjs';
+import { printable } from './render.mjs';
 
 /** Sentences worth showing first: the ones carrying a number, a limit, or an obligation. */
 const CONCRETE = /\d|\b(must|may|required|prohibited|limit|rate|quota|credit|retain|retention|free|price|pricing|per (?:minute|hour|day|month)|concurrent)\b/i;
@@ -189,7 +190,19 @@ export function evidenceContext(corpus, unknownId, { limit = 420 } = {}) {
   };
 }
 
-/** The human rendering. Deterministic: same corpus in, same bytes out. */
+/**
+ * The human rendering. Deterministic: same corpus in, same bytes out.
+ *
+ * What a cited row shows came from the collected side - the source's title, the row's URL and
+ * Finding, the capture's excerpt, the extractor's pick - and a page can hold an ESC sequence, a line
+ * separator or a tag character, which the keyless route decodes from `&#27;` and its kin. They
+ * printed as the page had them, into the terminal and the agent's context this output lands in: in
+ * the re-review's probe a clipboard command, and lines beginning PASS for a reader that splits on
+ * U+2028 or U+0085 (the re-review of 2fe548f, C15-F2; ADR-0218, amended). So each is escaped
+ * (`printable`) where its line is built, each excerpt line after the split, and the excerpt keeps its
+ * own line feeds. The unknown's own lines - its wording, why it blocks, its recorded status - are the
+ * contract's, which the collector never writes, and print as typed.
+ */
 export function renderContext(context) {
   if (!context.ok) {
     return [`${context.reason}`, context.known?.length ? `known: ${context.known.join(', ')}` : ''].filter(Boolean).join('\n');
@@ -200,28 +213,28 @@ export function renderContext(context) {
   out.push(`${cited.length || 'no'} cited row${cited.length === 1 ? '' : 's'}`, '');
 
   for (const row of cited) {
-    if (row.missing) { out.push(`${row.id} — CITED BUT NOT FOUND`, ''); continue; }
+    if (row.missing) { out.push(`${printable(row.id)} — CITED BUT NOT FOUND`, ''); continue; }
     const head = [row.id, row.typeLabel, row.retrieved && `retrieved ${row.retrieved}`]
       .filter(Boolean).join(' — ');
-    out.push(head);
-    if (row.title) out.push(`  ${row.title}`);
-    if (row.url) out.push(`  ${row.url}`);
+    out.push(printable(head));
+    if (row.title) out.push(`  ${printable(row.title)}`);
+    if (row.url) out.push(`  ${printable(row.url)}`);
     const meta = [row.completeness && `capture ${row.completeness}`, row.transport, row.supersededBy && `SUPERSEDED BY ${row.supersededBy}`]
       .filter(Boolean).join('    ');
-    if (meta) out.push(`  ${meta}`);
-    if (row.finding) out.push('', `  Finding: ${row.finding}`);
-    if (row.excerpt) out.push('', '  Excerpt:', ...row.excerpt.split('\n').map((l) => `    ${l}`));
-    else if (row.excerptProblem) out.push('', `  (no excerpt: ${row.excerptProblem})`);
+    if (meta) out.push(`  ${printable(meta)}`);
+    if (row.finding) out.push('', `  Finding: ${printable(row.finding)}`);
+    if (row.excerpt) out.push('', '  Excerpt:', ...row.excerpt.split('\n').map((l) => `    ${printable(l)}`));
+    else if (row.excerptProblem) out.push('', `  (no excerpt: ${printable(row.excerptProblem)})`);
 
     // Shown only when it differs from the recorded Finding, and labelled as a suggestion.
     // The recorded wording is usually a person's rewrite - that is the protocol working -
     // so this is here to answer "is there something more concrete on the page?", not to
     // imply the row is wrong.
     if (row.extractor) {
-      const where = row.extractor.heading ? ` (under "${row.extractor.heading}")` : '';
+      const where = row.extractor.heading ? ` (under "${printable(row.extractor.heading)}")` : '';
       out.push('', `  The extractor would pick this from the same page${where}:`,
-        `    ${row.extractor.candidate}`);
-      if (row.extractor.signals?.length) out.push(`    signals: ${row.extractor.signals.join(', ')}`);
+        `    ${printable(row.extractor.candidate)}`);
+      if (row.extractor.signals?.length) out.push(`    signals: ${printable(row.extractor.signals.join(', '))}`);
       out.push('    Suggestion only - nothing here edits the row.');
     }
     out.push('');
@@ -229,13 +242,13 @@ export function renderContext(context) {
 
   if (related.length) {
     out.push('Other rows for the same sources, not cited here:');
-    for (const row of related) out.push(`  ${row.id}  ${row.retrieved}  ${row.finding.slice(0, 90)}`);
+    for (const row of related) out.push(`  ${printable(`${row.id}  ${row.retrieved}  ${row.finding.slice(0, 90)}`)}`);
     out.push('');
   }
 
   if (gaps.length) {
     out.push('Worth knowing before you judge this:');
-    for (const gap of gaps) out.push(`  - ${gap}`);
+    for (const gap of gaps) out.push(`  - ${printable(gap)}`);
     out.push('');
   }
 

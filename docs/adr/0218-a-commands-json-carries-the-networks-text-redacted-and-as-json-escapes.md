@@ -1,12 +1,15 @@
 # ADR-0218 — A command's JSON carries the network's and a package's text redacted and as JSON's own escapes, its lines escape every field the network wrote, and the operator's own folder prints as typed
 
-- **Date:** 2026-11-08
+- **Date:** 2026-11-08 (amended 2026-11-09, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/render.mjs` (`printable`'s `asGiven`; the new `printableJson` and
   `cleanStrings`), `fetchproof/bin/collect-remote.mjs` (`--json`, `die`, the run, status and retry
   lines), `fetchproof/lib/mcp.mjs` (`ok`, `text`, `shown`, the run-state texts, `fetch_corpus`'s
   folder refusal, the stdio loop's writer), `fetchproof/bin/artifact.mjs` (`validate --json`),
-  `fetchproof/bin/research.mjs` (the run's log lines, the stopped line, the vendor meter)
+  `fetchproof/bin/research.mjs` (the run's log lines, the stopped line, the vendor meter); by the
+  amendment, the download's catch in `collect-remote.mjs` and `fetch_corpus`'s in `mcp.mjs`,
+  `fetchproof/lib/evidence-context.mjs` (`renderContext`) and `fetchproof/bin/evidence-context.mjs`
+  (`--json`)
 - **Prompted by:** two residuals of #442, named in ADR-0200's consequences and carried into the
   brief of 2026-11-06 (`fetchproof-audit-rest-brief-2026-11-06.md`, the known open items from
   `fetchproof-p1-fixes-progress.md`, "Residuals"): `collect-remote --json` and the MCP server's
@@ -174,3 +177,84 @@ consumers.
   narrow decision 5 with the case in hand.
 - The checks' quotes of corpus text, or decompose's lines, are found printing what a page wrote where
   it matters: extend the rule to them.
+
+## Amendment, 2026-11-09 - a failed package write names the folder as typed, and evidence-context escapes a page's text
+
+The re-review of 2fe548f (2026-11-09) found decision 5 and this record's words short of the code in two
+places, and the tests short in a third: C15-F1 to C15-F3, all low, none a regression. A bug fix under
+ADR-0117, as the decisions it amends are: no flag, check, code, exit or file format is added.
+
+1. **A package write that fails names the folder as typed** (C15-F1). Decision 5 reached the refusals
+   about the folder (`OUT_DIR`) alone. A package write can fail after the folder was checked: a folder
+   at the package's name, as the tests make it fail; on a machine, the old package held open by a ZIP
+   viewer or an antivirus scan when the run is picked up again, or Controlled Folder Access refusing
+   node.exe (both traced, not run). Node's error, which collect-remote and the MCP server report as
+   `UNKNOWN`, names the scratch path and the target path inside the folder, and both printed the folder
+   escaped. Now both pass the folder as `asGiven` for an `OUT_DIR` refusal and for any error that is not
+   a DispatchError. Such an error is in Node's or V8's own words: an answer's text reaches a message only
+   through a DispatchError (`callApi`, `readJsonBody`, the status checks), so no text of the network's is
+   matched against the folder. Without `out_dir` the MCP server's folder is the system temp folder
+   (`tempBase`), and its refusal of that folder, and a failed write under it, name it as it is. The code
+   stays `UNKNOWN`, and collect-remote's remedy the way back to the run. collect-remote's `--json` needed
+   nothing: its `error` held the folder as typed already.
+2. **evidence-context escapes what a cited row shows** (C15-F2). The list of what this record does not
+   cover did not name it, and it printed a collected page's text as the page had it - the source's
+   title, the row's URL and Finding, the excerpt, the extractor's pick - into the operator's terminal and
+   an agent's context, where its output is meant to land (ADR-0076); its `--json` was
+   `JSON.stringify`'s. In the re-review's probe a page held a clipboard write (ESC ] 52 ... BEL), U+2028
+   and U+0085, two lines beginning PASS for a reader that splits lines on them. Now `renderContext`
+   escapes each field a cited row shows where its line is built (`printable`), each excerpt line after
+   the split so that the excerpt keeps its own line feeds, and a related row's line and a gap's the same
+   way; `--json` is written through `printableJson`, its values unchanged and its bytes the same for one
+   corpus. The unknown's own lines - its wording, why it blocks, its recorded status - are the
+   contract's, which the collector never writes, and print as typed, as the operator's folder does.
+3. **A test runs collect-remote's human result past the download** (C15-F3). The saved line, the
+   problems and the status line were pinned by source greps alone, so `printable` moved into `say()` -
+   which prints each line feed the kit's own lines mean as an escape - would have passed every test, and
+   so would `file` redacted in `--json`. The new test fetches a package that does not validate, under a
+   name shaped like a token, and asserts the blank lines, the problems and the status as lines, and
+   `file` as written.
+
+The rejected alternative "the operator's text left as given wherever any message quotes it" said "Only
+the refusals about the folder quote it": a failed write quotes it too, and the folder is matched there
+now. Its reason stands for the network's text, which reaches a message only as a DispatchError, and no
+DispatchError but `OUT_DIR` has the folder matched.
+
+Rejected alternatives:
+
+- **The failed write turned into an `OUT_DIR` refusal in `fetchCorpus`** (the re-review's smallest fix:
+  both callers' `asGiven` would then apply unchanged). It changes what the error says, not only how it
+  prints: its code, which a consumer of `--json` and `structuredContent` reads, and its remedy -
+  `OUT_DIR`'s "pass an existing writable folder" is the wrong advice for a package another program holds
+  open, in a folder that is writable - and a remedy of its own for a failed write is a change of its own.
+  The printer holds the folder already, this record's reason against a refusal built in parts.
+- **The folder matched in every error the download ends with.** A DispatchError carries the network's
+  text - an artifact's name, a server's message - and matching the folder there would leave raw any of
+  it that happened to equal the folder: this record's reason, which holds.
+- **evidence-context named as not covered, and the CHANGELOG narrowed** (the re-review's other fix). Its
+  output lands in an agent's context by design, the fix is one renderer and one writer, and the owner's
+  instruction of 2026-11-06 is to do every fix the reviews find.
+- **Every evidence-context line escaped, the unknown's wording too.** The contract is the project's own
+  text, written by its agent or operator and never by the collector; escaped, a contract worded in
+  Persian would show its joiners as escapes in the one place it is read whole.
+- **A rewritten Finding printed as typed, the collector's draft alone escaped.** A rewrite quotes the
+  capture word for word (`[quote: ...]`, ADR-0087), so it carries the page's characters too, and which
+  Findings were rewritten is a judgement this command does not make.
+
+Consequences:
+
+- A failed package write names the folder as typed in collect-remote and in the MCP server, and the MCP
+  server names the system temp folder as it is.
+- evidence-context shows a page's joiners - Persian's U+200C, an Indic conjunct's U+200D, an emoji
+  sequence's - and every other character `printable` escapes as an escape in its lines, as research's
+  and collect-remote's lines do. `--json` carries them as JSON's escapes, which a parser reads as the
+  same text; a consumer comparing its bytes across kit versions sees escapes where such characters
+  were.
+- Not covered, as before: the checks' quotes of corpus text, the JSON of `preflight`, `doctor` and
+  `measure`, and decompose's progress lines. Found while fixing C15-F2 and not fixed here:
+  `audit --show` prints an audit as its file holds it (`bin/audit.mjs`), and an audit holds the
+  evidence rows' Findings and URLs.
+
+Trigger to revisit, added: a failed write is found where `UNKNOWN` and the way back to the run are the
+wrong advice - a package held open that picking the run up again meets again: name the write in
+`fetchCorpus`, with a remedy of its own.

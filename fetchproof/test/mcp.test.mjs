@@ -654,6 +654,43 @@ test('an out_dir it cannot write is named as the caller gave it, joiners include
   } finally { cleanup(dir); }
 });
 
+// The re-review of 2fe548f, C15-F1. The refusal about out_dir printed it as given, and a package write that
+// failed after the folder was checked did not: Node's error names the scratch and the target path in the
+// folder, and the text escaped them. Nor did the refusal of the system temp folder, the folder without out_dir.
+test('a package write that fails names out_dir as the caller gave it, and a temp folder it cannot use as it is (the re-review of 2fe548f, C15-F1)', async () => {
+  const dir = tempDir('fp-mcp-write-');
+  const named = { TMPDIR: process.env.TMPDIR, TMP: process.env.TMP, TEMP: process.env.TEMP };
+  try {
+    const odd = path.join(dir, '\u{67e}\u{631}\u{648}\u{698}\u{647}\u{200c}\u{647}\u{627} \u{1f469}\u{200d}\u{1f4bb}');
+    const out_dir = path.join(odd, 'out');
+    // A folder at the package's name: the lstat beside the write passes it, and the write fails.
+    fs.mkdirSync(path.join(out_dir, 'fetchproof-corpus-v1-a.zip'), { recursive: true });
+    const listing = JSON.stringify({ artifacts: [{ id: 1, name: 'fetchproof-corpus-v1-a', expired: false }] });
+    const serve = async (url) => (String(url).endsWith('/artifacts')
+      ? { ok: true, status: 200, headers: new Headers(), json: async () => JSON.parse(listing), text: async () => listing }
+      : { ok: true, status: 200, headers: new Headers({ 'content-length': '1' }), arrayBuffer: async () => new Uint8Array([120]).buffer });
+    const d = deps({ corpus: (a) => fetchCorpus({ ...a, fetch: serve }) });
+    const r = await handle(call('fetch_corpus', { repository: 'o/r', workflow_run_id: 42, out_dir }), d);
+    const shown = r.result.content[0].text;
+    assert.equal(r.result.structuredContent.code, 'UNKNOWN', shown);
+    assert.ok(shown.includes(`${path.resolve(out_dir)}${path.sep}`), shown);
+    // Without out_dir the package goes into the system temp folder, here a file.
+    const temp = path.join(odd, 'not-a-folder');
+    fs.writeFileSync(temp, 'x');
+    for (const name of Object.keys(named)) process.env[name] = temp;
+    const refused = await handle(call('fetch_corpus', { repository: 'o/r', workflow_run_id: 42 }), d);
+    const text = refused.result.content[0].text;
+    assert.equal(refused.result.structuredContent.code, 'OUT_DIR', text);
+    assert.ok(text.startsWith(`OUT_DIR: ${temp} is not a folder`), text);
+  } finally {
+    for (const [name, value] of Object.entries(named)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    cleanup(dir);
+  }
+});
+
 test('a thrown transport failure never leaks the token', async () => {
   const leaked = TOKEN_ENV.FETCHPROOF_GITHUB_TOKEN;
   const d = deps({ dispatch: async () => { throw new Error(`bad credentials for ${leaked}`); } });

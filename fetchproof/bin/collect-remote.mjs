@@ -305,8 +305,14 @@ try {
   });
 } catch (err) {
   const e = err instanceof DispatchError ? err : new DispatchError('UNKNOWN', err.message);
+  // The folder is quoted by a refusal about it, and by an error that is not a DispatchError: Node's,
+  // when the package's write failed after the folder was checked - a folder at the package's name,
+  // the old package held open by a ZIP viewer or a scan - naming the scratch and the target path in
+  // it. Escaped there, a folder spelled with a joiner was named as one that does not exist (the
+  // re-review of 2fe548f, C15-F1). Such an error is in Node's own words: an answer's text reaches a
+  // message only through a DispatchError, so none of the network's is matched against the folder.
   die(EXIT.RUN_FAILED, { error: `${e.code}: ${e.message}`, code: e.code, remedy: downloadRemedy(e, pickUpAgain()), workflowRunId: started.workflowRunId },
-    { asGiven: e.code === 'OUT_DIR' ? [outDir] : [] });
+    { asGiven: e.code === 'OUT_DIR' || !(err instanceof DispatchError) ? [outDir] : [] });
 }
 const { file, validation: result } = got;
 // The name is the one the artifact was stored under: redacted, then escaped, as the package's

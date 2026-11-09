@@ -9,6 +9,7 @@
 import { parseFlags, refuseUnknownFlags, checkFlagValues, exitAfterFlush } from '../lib/core.mjs';
 import { readCorpus } from '../lib/corpus.mjs';
 import { evidenceContext, renderContext } from '../lib/evidence-context.mjs';
+import { printableJson } from '../lib/render.mjs';
 
 const { flags, positional } = parseFlags(process.argv.slice(2));
 // The unknown may be given as a bare argument instead of --unknown; beside either flag, one is stray.
@@ -68,7 +69,11 @@ if (!wanted.length) {
 const contexts = wanted.map((id) => evidenceContext(corpus, id, { limit }));
 
 if (flags.json) {
-  process.stdout.write(`${JSON.stringify(flags.all ? contexts : contexts[0], null, 2)}\n`);
+  // A page's text, written with JSON's own escape for each character `printable` escapes: the value a
+  // parser reads is the corpus's, and the text holds nothing that begins a line, drives a terminal or
+  // hides. `JSON.stringify` leaves U+2028, C1, the bidirectional controls and the tag characters raw
+  // (the re-review of 2fe548f, C15-F2; ADR-0218).
+  process.stdout.write(`${printableJson(JSON.stringify(flags.all ? contexts : contexts[0], null, 2))}\n`);
 } else {
   process.stdout.write(contexts.map(renderContext).join(`\n${'-'.repeat(72)}\n\n`));
   process.stdout.write('\n');
