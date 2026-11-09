@@ -737,3 +737,84 @@ Rejected alternatives:
 
 Trigger to revisit: as the amendments above; or a project meets a table GitHub shows refused past a hidden
 text's raw HTML, or past a block that leaves the two readings apart which the next block brings together.
+
+## Amendment, 2026-11-09 - a paragraph GitHub writes inside a tag, and a text on a block's line, are read as GitHub writes them
+
+The re-review of 04f91ef (2026-11-09) found the amendment above short of its claim that a text an HTML block
+left hidden is read where GitHub may write it after what hides it is closed: in a tight list item GitHub
+writes a paragraph with no tag before it (C37c-F1, medium, a false pass), and a text a carriage return alone
+puts on a block's line was not read at all (C37c-F2, medium, a false pass); and a block's remedy named a line,
+not which `<` (C37c-F3). Neither false pass is a regression: the reader before that amendment judged the same
+pages. Every shape below was rendered in both of `gh api markdown`'s modes on 2026-11-09. A bug fix under
+ADR-0117: no new check, flag, error code or format; the refusal is decision 8's (`table-split`, and
+`TABLE_HIDDEN` from the writers), in words of its own.
+
+- **A paragraph in a tight list item.** cmark-gfm writes a paragraph whose parent is an item of a tight list
+  with no `<p>` before it (html.c), and a list is tight unless a blank line stands between two of its items or
+  between two blocks of one. So where an HTML block ends at its marker on an item's line with a tag left open -
+  `- <?x ?> <div x` - and the item's next line is a paragraph, GitHub writes that paragraph's text inside the
+  tag, and the browser reads it as attributes: an `a='` there opens a value no later quote mark closes, and the
+  rest of the page is hidden in both modes. The amendment above read such a text as though the `>` of a `<p>`
+  had ended the tag - the premise of markdown mode's tag reading on beside the browser's too - and the next
+  block, `<div x="">`, brought both readings back to text, so the table was judged and the writers wrote into
+  it: the re-review's TL2, TL5 (both readings in the same state), TL3 (past a comment) and TL4 (raw HTML in the
+  text), and two more of the class, TL6 (a bogus comment, `<!x`, which the browser ends at the `>` inside the
+  text's quoted value, past which a `<title>` opens: hidden in gfm) and TLM (markdown mode alone in a tag,
+  `<b 1="`, beside the browser's quoted value: hidden in markdown mode). Whether the list is tight depends on
+  all of it, which no check follows, so the text of such a paragraph leaves the owner `unsure` from its line
+  (`why` 'tight'), where the browser is left in a tag or a bogus comment, or markdown mode in a tag. A quoted
+  value or a comment takes the text in with or without the `<p>`, so neither counts; nor does a paragraph after
+  a blank line in the item, which makes the list loose; nor a heading or a table the paragraph turns out, a
+  setext heading too, or a paragraph past the item's end, each written after a tag of its own; nor link
+  reference definitions alone, which GitHub writes as nothing. The remedy: close the tag inside its block.
+- **A text on a block's line.** A carriage return alone ends a line on GitHub, so a paragraph can stand on the
+  line of an HTML block or a closing fence, after it or before it. The reading keeps one record per line
+  (`at`), and the block's own named that line, so the inline scan took the block for what hides the text: it
+  read the text neither as the tag or the comment the block left open hides it (CR1 past `<div x`, CR2 past a
+  comment, CR3 behind a closing fence) nor as shown (CR4 after `<div>`, CR5 before it), and a `<title>` in its
+  raw HTML hid the tables after it in both modes. And a comment's `closer` was looked for only on a line whose
+  record was the comment's, so a `-->` in such a text, which closes the comment on GitHub, left the next block
+  unread from text, and a `<title/x>` there hid the table in gfm (CR6). Now each text carries the record its
+  owner was left in where the block pass read it, and the inline scan reads it under that record - unless the
+  footnotes' order has put its line under a footnote GitHub drops or another owner's record since, which is
+  not read, as before; and the closer is looked for in every text the comment hides.
+- **The block remedy names which `<`** (C37c-F3). Where a block leaves markdown mode in a tag, a quoted value or
+  a comment, or the browser out of text where markdown mode is back in it, the remedy read "write the `<` at
+  line N that opens it as `&lt;`", which names a line: A5's holds three, and escaping the first or the third
+  left the table hidden in markdown mode, the third with the same words again. It now names the markup whose
+  `<` left text, and which of its spelling where the line holds more than one: "write `<br` at line 5 as
+  `&lt;br`", "write the second `<!--` at line 5 as `&lt;!--`". Followed, each, and the remedy above, got both
+  modes to show the table and the reader to judge it.
+- **Read more strictly than GitHub, and named here** (decision 8's "errs to a refusal"), beside the amendments
+  above: such a paragraph whose text leaves the tag at the item's end, where GitHub shows the table - plain
+  words, or `Use <b x=">" y="<title>"> here.` past `</a b` - which no check follows, as what keeps the tag
+  open is the whole of GitHub's inline writing. The repository's 783 Markdown files read as before. Of the
+  2,047 pages the rounds rendered, none is judged where a mode hides the table, and 22 verdicts changed: 19
+  refusals where a mode hides it, and three pages of that shape.
+- **The words.** The amendment above says a text an HTML block left hidden is read where GitHub may write it
+  after what hides it is closed, from text past a tag, and that markdown mode's tag beside the browser's is
+  ended by the `>` of the first tag GitHub writes after the block: GitHub may write a text first, and a text on
+  a block's line was not read. It stands as written, amended here; the CHANGELOG's entry for it, and the one
+  it corrected, are corrected in place.
+
+Rejected alternatives:
+
+- **Follow the whole list to tell whether it is tight.** A blank line between any two of its items, or between
+  two blocks of any item, nested lists' ends among them, makes it loose, past the paragraph in question: the
+  reading would hold the paragraph's verdict until the list ends, and a mistake judges a table GitHub hides.
+  Only a blank line right after the block, which makes the list loose whatever follows, is let through.
+- **Read the paragraph's text inside the tag.** What reaches the tag is GitHub's inline writing of the whole
+  paragraph - text escaped but for `'`, entities decoded, links, code and emphasis written as tags, raw HTML as
+  it stands - which modelled exactly is the renderer itself (decision 8). Refused instead, at the cost named
+  above.
+- **Refuse that first text in the inline scan, with or without raw HTML** (the re-review's second option for
+  C37c-F1). The same refusals, but where the paragraph's container and its line are known only to the block
+  pass.
+- **Refuse a text whose line holds a block's own record** (the re-review's cruder option for C37c-F2). It
+  refuses a text the browser shows after the block's carriage return whose raw HTML leaves nothing open (CR7,
+  which both modes show), and the closer is still missed.
+- **Name the `<` by its column.** A column counts a tab as one character or several, as the editor has it; the
+  markup's own spelling is what the reader looks for on the line.
+
+Trigger to revisit: as the amendments above; or a project meets a table GitHub shows refused past a paragraph
+on a list item's next line whose HTML block left a tag open.

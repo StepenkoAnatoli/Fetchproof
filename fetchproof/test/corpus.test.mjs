@@ -2521,7 +2521,8 @@ test('a filtered name before a form feed, a vertical tab or a slash is written a
 // declaration there, so a raw-text tag that rendering opens, or a quoted value or a comment it is left
 // in, hid the table in it where the reader judged the table and the writers wrote into it (each body
 // rendered by GitHub, modes gfm and markdown, 2026-11-08: gfm shows each table, markdown mode none, but
-// for the five marked).
+// for the five marked). A block's remedy names the markup whose `<` to escape (the re-review of 04f91ef,
+// C37c-F3).
 test("GitHub's markdown rendering is read beside the browser's, and the tables after raw HTML it may read otherwise are doubt", () => {
   const T = liveTable('OPEN');
   const E = String.fromCharCode(0xe9);
@@ -2532,7 +2533,7 @@ test("GitHub's markdown rendering is read beside the browser's, and the tables a
   const comment = (at) => `the raw HTML at line ${at} leaves an HTML comment open in ${MD}, which hides what GitHub writes after it up to the next \`-->\``;
   const INLINE = (at) => `write the raw HTML that starts at line ${at} in a code span, or escape each \`<\` in it`;
   const BLOCK = 'write its `<` as `&lt;`';
-  const OPENS = (at) => `write the \`<\` at line ${at} that opens it as \`&lt;\``;
+  const OPENS = (at, markup) => `write \`${markup}\` at line ${at} as \`&lt;${markup.slice(1)}\``;
   const PARTS = `a \`<?\` before a character past ASCII, and a \`<\` before its \`>\` that ${MD} reads as part of a processing instruction if it takes that character for a letter, and as HTML if not`;
   const pi = (at) => `the raw HTML at line ${at} holds ${PARTS}`;
   // [id, lines, the header in doubt, which the checks read, why, remedy]
@@ -2560,9 +2561,9 @@ test("GitHub's markdown rendering is read beside the browser's, and the tables a
     ['P17', ['Text <?= <b x"=" y="?> end.', '', T], 7, quoted(5), INLINE(5)],
     ['P18', ['Text <!DOCTYPE x SYSTEM "> <b y="> <title> "> end.', '', T], 7, quoted(5), INLINE(5)],
     ['P6', ['Text <?= <!-- ?> end.', '', T], 7, comment(5), INLINE(5)],
-    ['B2', ['<?= <b x="', '?>', '', T], 8, quoted(5), OPENS(5)],
-    ['B4', ['<!DOCTYPE x SYSTEM "a>b', '', T], 7, quoted(5), OPENS(5)],
-    ['B5', ['<div>', '</a b="> <!-- " >', '</div>', '', T], 9, comment(6), OPENS(6)],
+    ['B2', ['<?= <b x="', '?>', '', T], 8, quoted(5), OPENS(5, '<b')],
+    ['B4', ['<!DOCTYPE x SYSTEM "a>b', '', T], 7, quoted(5), OPENS(5, '<!DOCTYPE')],
+    ['B5', ['<div>', '</a b="> <!-- " >', '</div>', '', T], 9, comment(6), OPENS(6, '<!--')],
     // A `<?` before a letter past ASCII opens a processing instruction, which ends at its first `>`, and
     // markdown mode reads the `<? <title>` past it as above, where the browser's bogus comment ends.
     ['Q3', [`Text <?${E} <b x="> <? <title> " ?> end.`, '', T], 7, pi(5), INLINE(5)],
@@ -2673,19 +2674,19 @@ test('an HTML block or a span that leaves the two renderings in different states
   const tag = (at) => `the raw HTML at line ${at} leaves a tag open in ${MD}, which ends it at the next \`>\` GitHub writes, which can come before the table`;
   const quoted = (at) => `the raw HTML at line ${at} leaves a quoted value open in ${MD}, which ends it at the next quote mark GitHub writes, which can come before the table`;
   const apart = (at, what) => `the raw HTML at line ${at} leaves ${what} open in the browser, where ${MD} is back in text and reads the raw HTML GitHub writes after it`;
-  const OPENS = (at) => `write the \`<\` at line ${at} that opens it as \`&lt;\``;
+  const OPENS = (at, markup) => `write \`${markup}\` at line ${at} as \`&lt;${markup.slice(1)}\``;
   const INLINE = (at) => `write the raw HTML that starts at line ${at} in a code span, or escape each \`<\` in it`;
   // [id, lines, the header in doubt, which the checks read, why, remedy]
   const doubted = [
-    ['A5', ['<?= <br x="?>" <!--', '', 'Plain words.', '', '<?= <title/x> --> ?>', '', T], 11, tag(5), OPENS(5)],
-    ['A2', [`<?= <br x=${Q}?> <!--`, '', "Don't panic.", '', `<?= <title/x> ${Q} --> ?>`, '', T], 11, quoted(5), OPENS(5)],
-    ['A3', ['<?= <br x="?> <!--', '', 'See [the docs](https://example.com/a).', '', '<?= <title/x> " --> ?>', '', T], 11, quoted(5), OPENS(5)],
+    ['A5', ['<?= <br x="?>" <!--', '', 'Plain words.', '', '<?= <title/x> --> ?>', '', T], 11, tag(5), OPENS(5, '<br')],
+    ['A2', [`<?= <br x=${Q}?> <!--`, '', "Don't panic.", '', `<?= <title/x> ${Q} --> ?>`, '', T], 11, quoted(5), OPENS(5, '<br')],
+    ['A3', ['<?= <br x="?> <!--', '', 'See [the docs](https://example.com/a).', '', '<?= <title/x> " --> ?>', '', T], 11, quoted(5), OPENS(5, '<br')],
     ['A1', ["Text <?= > <?= <br x='> <!-- ?> it's <?= > <title> ' --> ?> end.", '', T], 7, quoted(5), INLINE(5)],
-    ['E2', ['<?= <br x="?> <!-- " >', '', 'Use <?php if ($a > 1) echo "<title>"; ?> here.', '', '<div>', '-->', '</div>', '', T], 13, apart(5, 'an HTML comment'), OPENS(5)],
-    ['E3', ['<div>', '</a b=">', '', 'Use <?php if ($a > 1) echo "<title>"; ?> here.', '', '<div x="">', '', T], 12, apart(6, 'a quoted attribute value'), OPENS(6)],
+    ['E2', ['<?= <br x="?> <!-- " >', '', 'Use <?php if ($a > 1) echo "<title>"; ?> here.', '', '<div>', '-->', '</div>', '', T], 13, apart(5, 'an HTML comment'), OPENS(5, '<!--')],
+    ['E3', ['<div>', '</a b=">', '', 'Use <?php if ($a > 1) echo "<title>"; ?> here.', '', '<div x="">', '', T], 12, apart(6, 'a quoted attribute value'), OPENS(6, '</a')],
     // GitHub shows this one in both modes - the block after the paragraph ends the browser's comment, the
     // paragraph's apostrophe markdown mode's value - which no check follows: refused (ADR-0203, decision 8).
-    ['A4', [`<?= <br x=${Q}?> <!--`, '', "Don't panic.", '', '<div>', '-->', '</div>', '', T], 13, quoted(5), OPENS(5)],
+    ['A4', [`<?= <br x=${Q}?> <!--`, '', "Don't panic.", '', '<div>', '-->', '</div>', '', T], 13, quoted(5), OPENS(5, '<br')],
   ];
   for (const [id, body, line, why, remedy] of doubted) {
     const text = page(body.join('\n'));
@@ -2716,7 +2717,7 @@ test('an HTML block or a span that leaves the two renderings in different states
   // With no table, a table written at the end of the file could be hidden as well.
   const end = page(['<?= <br x="?>" <!--', '', 'Plain words.', '', '<?= <title/x> --> ?>'].join('\n'));
   assert.deepEqual([parseTable(end, HEADERS.unknowns).found, tableHidden(end, HEADERS.unknowns)?.kind, tableHidden(end, HEADERS.unknowns)?.line], [false, 'doubt', 5]);
-  assert.equal(refusal(end), `refusing to write to research/DISCOVERY.md: the end of the file cannot be judged: ${tag(5)}, so no check can tell whether GitHub shows a table written there. Write the \`<\` at line 5 that opens it as \`&lt;\`, then run again.`);
+  assert.equal(refusal(end), `refusing to write to research/DISCOVERY.md: the end of the file cannot be judged: ${tag(5)}, so no check can tell whether GitHub shows a table written there. Write \`<br\` at line 5 as \`&lt;br\`, then run again.`);
 });
 
 // The re-review of 09fba94, C37b-F2, read as a class: a text that a tag or a comment an HTML block left
@@ -2729,8 +2730,10 @@ test('an HTML block or a span that leaves the two renderings in different states
 // its owner's order, past a tag from text and in a comment from the comment, and one holding raw HTML
 // past a quoted value is refused (each body rendered by GitHub, modes gfm and markdown, 2026-11-09, with a
 // sentence after the table: N3, N4 and X5 hide the table in one mode, the other doubted bodies in both,
-// and X9 and the bodies judged show it in both).
-test('a text a tag or a comment left open hides is read where GitHub may write it after that is closed, and the tables after its raw HTML are doubt', () => {
+// and X9 and the bodies judged show it in both). The name said such a text "is read where GitHub may
+// write it after that is closed": GitHub may write one with no tag before it, and one after a carriage
+// return alone was not read (the re-review of 04f91ef, C37c-F1 and F2; the tests below).
+test("a text a tag or a comment left open hides is read in its owner's order, and the tables after its raw HTML are doubt", () => {
   const T = liveTable('OPEN');
   const BS = String.fromCharCode(92);
   const raw = (at, reader = 'the browser') => `the raw HTML at line ${at} holds a \`<title>\` start tag that GitHub writes as it stands, and ${reader} reads what GitHub writes after it as that element's text`;
@@ -2861,6 +2864,153 @@ test('a `<` past a `<?` before a character past ASCII that the tagfilter writes 
     assert.equal(tableHidden(text, HEADERS.unknowns), null, id);
   }
   assert.equal(tableHidden(page([`Text <?${E} <title> ?> end.`, '', T].join('\n')), HEADERS.unknowns)?.kind, 'doubt', 'Q1');
+});
+
+// The re-review of 04f91ef, C37c-F1: in a list item, cmark-gfm writes a paragraph with no `<p>` before it
+// where the list is tight (html.c). A tag an HTML block left open where it ended on the item's line then
+// reads the item's next line as its attributes, and an `a='` there opens a value no later quote mark
+// closes (TL2; TL5, both readings in the same state; TL3, past a comment; TL4, raw HTML in the text; TL6,
+// a bogus comment the browser ends at the `>` in the text's quoted value, past which a `<title>` opens;
+// TLM, markdown mode alone in a tag, beside the browser's quoted value). The threads read such a text as if
+// the `>` of a `<p>` had ended the tag, a later block brought both readings back to text, and the kit judged
+// each table and the writers wrote into it. Whether the list is tight depends on all of it, which no check
+// follows, so the text of such a paragraph makes the tables after it doubt - not a heading or a table the
+// paragraph turns out, nor link reference definitions alone (each body rendered by GitHub, modes gfm and
+// markdown, 2026-11-09, with a sentence after the table: TL6 hides the table in gfm alone, TLM in markdown
+// mode alone, the other doubted bodies in both; TLP, TL1 and the bodies judged show it in both).
+test('a paragraph on the next line of a list item whose HTML block left a tag open makes the tables after it doubt, as GitHub may write it with no tag before it', () => {
+  const T = liveTable('OPEN');
+  const Q = "'";
+  const tight = (reader) => `an HTML tag that starts at line 5 is left open${reader ? ` in ${reader}` : ''} where its HTML block ends in a list item, and where the list is tight GitHub writes the paragraph at line 6 with no tag before it, so ${reader ? 'that rendering' : 'the browser'} reads its text as the tag's attributes, where a quote mark can keep the tag open past the table`;
+  const CLOSE = 'close the tag inside its block';
+  const later = ['', '<div x="">', '', T];
+  // [id, lines, why]: the header in doubt, which the checks read, is at line 10.
+  const doubted = [
+    ['TL2', ['- <?x ?> <div x', `  a=${Q}b c`, ...later], tight()],
+    ['TL5', ['- <?x ?> <div', `  a=${Q}b c`, ...later], tight()],
+    ['TL3', ['- <!-- a --> <div x', `  a=${Q}b c`, ...later], tight()],
+    ['TL4', ['- <?x ?> <div x', `  a=${Q}b <i>c</i> d`, ...later], tight()],
+    ['TL6', ['- <?x ?> <!x', '  a <b x="> <title> ">', ...later], tight()],
+    ['TLM', ['- <?x ?> <b 1="', `  a=${Q}b c`, ...later], tight("GitHub's markdown rendering")],
+    // GitHub shows these two in both modes - the text leaves the tag at the item's end - which no check
+    // follows: refused (ADR-0203, decision 8).
+    ['TLP', ['- <?x ?> <div x', '  Plain words.', ...later], tight()],
+    ['TL1', ['- <?x ?> </a b', '  Use <b x=">" y="<title>"> here.', ...later], tight()],
+  ];
+  for (const [id, body, why] of doubted) {
+    const text = page(body.join('\n'));
+    const table = parseTable(text, HEADERS.unknowns);
+    assert.deepEqual([table.found, table.line, splits(table).map((p) => p.line)], [true, 10, [10]], id);
+    assert.ok(splits(table)[0].detail.endsWith(` cannot be judged: ${why}, so no check can tell whether GitHub shows it - ${CLOSE}`), `${id}: ${splits(table)[0].detail}`);
+    assert.deepEqual([tableHidden(text, HEADERS.unknowns)?.kind, tableHidden(text, HEADERS.unknowns)?.line], ['doubt', 10], id);
+    assert.equal(refusal(text), `refusing to write to research/DISCOVERY.md: the table at line 10 cannot be judged: ${why}, so no check can tell whether GitHub shows it. A row written now could go to a table GitHub hides. Close the tag inside its block, then run again.`, id);
+  }
+  // A blank line in the item makes the list loose, and GitHub writes the `<p>` (TL2L); a heading, a setext
+  // one too, and a table are written after their own tags (TLH, TLS, TLT); link reference definitions alone
+  // are written as nothing (TLR); the item ends before the paragraph (TLO); a quoted value takes the text
+  // in with or without a `<p>` (TLQ); and the remedy followed, the tag closed in its block (TL2F): judged.
+  for (const [id, body, line] of [
+    ['TL2L', ['- <?x ?> <div x', '', `  a=${Q}b c`, ...later], 11],
+    ['TLH', ['- <?x ?> <div x', `  ## a=${Q}b c`, ...later], 10],
+    ['TLS', ['- <?x ?> <div x', `  a=${Q}b c`, '  ---', ...later], 11],
+    ['TLT', ['- <?x ?> <div x', '  | a | b |', '  |---|---|', '  | 1 | 2 |', ...later], 12],
+    ['TLR', ['- <?x ?> <div x', '  [a]: /url', ...later], 10],
+    ['TLO', ['- <?x ?> <div x', `a=${Q}b c`, ...later], 10],
+    ['TLQ', ['- <?x ?> <div title="', `  a=${Q}b c`, ...later], 10],
+    ['TL2F', ['- <?x ?> <div x>', `  a=${Q}b c`, ...later], 10],
+  ]) {
+    const text = page(body.join('\n'));
+    const table = parseTable(text, HEADERS.unknowns);
+    assert.deepEqual([table.found, table.line, statuses(text), splits(table)], [true, line, [['U-1', 'OPEN']], []], id);
+    assert.equal(tableHidden(text, HEADERS.unknowns), null, id);
+  }
+  // With no table, a table written at the end of the file could be hidden as well.
+  const end = page(['- <?x ?> <div x', `  a=${Q}b c`, '', '<div x="">'].join('\n'));
+  assert.deepEqual([parseTable(end, HEADERS.unknowns).found, tableHidden(end, HEADERS.unknowns)?.kind, tableHidden(end, HEADERS.unknowns)?.line], [false, 'doubt', 6]);
+  assert.equal(refusal(end), `refusing to write to research/DISCOVERY.md: the end of the file cannot be judged: ${tight()}, so no check can tell whether GitHub shows a table written there. Close the tag inside its block, then run again.`);
+});
+
+// The re-review of 04f91ef, C37c-F2: a carriage return alone ends a line on GitHub, so a text can stand on
+// the line of an HTML block or a fence, after it or before it. The inline scan took what hides a text from
+// its line's `at`, which named that block, so the text was read neither as the tag or the comment the
+// block left open hides it (CR1 to CR3) nor as shown (CR4, CR5), and the `<title>` in its raw HTML hid the
+// tables after it where the kit judged them and the writers wrote into them. And the comment's closer was
+// looked for only on a line whose `at` named the comment: a `-->` in such a text, which closes the comment
+// on GitHub, left the next block unread from text, and the `<title/x>` there hid the table (CR6). Now a
+// text is read under what hid it where the block pass read it, and the closer is looked for in every text
+// the comment hides (each body rendered by GitHub, modes gfm and markdown, 2026-11-09, with a sentence
+// after the table: CR6 hides the table in gfm alone, the other doubted bodies in both, and CR7 shows it in
+// both).
+test('a text a carriage return alone puts on the line of an HTML block or a fence is read under what hides it there, and the tables after its raw HTML are doubt', () => {
+  const T = liveTable('OPEN');
+  const CR = String.fromCharCode(13);
+  const PHP = 'Use <?php if ($a > 1) echo "<title>"; ?> here.';
+  const raw = (at) => `the raw HTML at line ${at} holds a \`<title>\` start tag that GitHub writes as it stands, and the browser reads what GitHub writes after it as that element's text`;
+  const INLINE = (at) => `write the raw HTML that starts at line ${at} in a code span, or escape each \`<\` in it`;
+  // [id, lines, the header in doubt, which the checks read, why, remedy]
+  const doubted = [
+    ['CR1', [`<div x${CR}${CR}${PHP}`, '', '<div x="">', '', T], 9, raw(5), INLINE(5)],
+    ['CR2', [`<?x > <!-- ?>${CR}Text <!-- a --> <?php if ($a > 1) echo "<title>"; ?> more.`, '', '<div>', '-->', '</div>', '', T], 11, raw(5), INLINE(5)],
+    ['CR3', ['<div x', '', FENCE, 'code', `${FENCE}${CR}${PHP}`, '', '<div x="">', '', T], 13, raw(9), INLINE(9)],
+    ['CR4', [`<div>${CR}${CR}${PHP}`, '', T], 7, raw(5), INLINE(5)],
+    ['CR5', [`${PHP}${CR}<div>`, '', T], 7, raw(5), INLINE(5)],
+    ['CR6', [`<?x > <!-- ?>${CR}Text <?x > --> ?> more.`, '', '<div>', '<title/x> -->', '</div>', '', T], 11,
+      'an HTML comment that starts at line 5 is left open where its HTML block ends, and GitHub may close it before the HTML block at line 7, which the browser would then read otherwise',
+      'close the comment inside its block'],
+  ];
+  for (const [id, body, line, why, remedy] of doubted) {
+    const text = page(body.join('\n'));
+    const table = parseTable(text, HEADERS.unknowns);
+    assert.deepEqual([table.found, table.line, splits(table).map((p) => p.line)], [true, line, [line]], id);
+    assert.ok(splits(table)[0].detail.endsWith(` cannot be judged: ${why}, so no check can tell whether GitHub shows it - ${remedy}`), `${id}: ${splits(table)[0].detail}`);
+    assert.deepEqual([tableHidden(text, HEADERS.unknowns)?.kind, tableHidden(text, HEADERS.unknowns)?.line], ['doubt', line], id);
+    assert.equal(refusal(text), `refusing to write to research/DISCOVERY.md: the table at line ${line} cannot be judged: ${why}, so no check can tell whether GitHub shows it. A row written now could go to a table GitHub hides. ${remedy[0].toUpperCase()}${remedy.slice(1)}, then run again.`, id);
+  }
+  // Raw HTML that leaves nothing open after the carriage return: both modes show the table, judged (CR7).
+  const shown = page([`<div x${CR}${CR}Use <b>bold</b> here.`, '', '<div x="">', '', T].join('\n'));
+  const table = parseTable(shown, HEADERS.unknowns);
+  assert.deepEqual([table.found, table.line, statuses(shown), splits(table), tableHidden(shown, HEADERS.unknowns)], [true, 9, [['U-1', 'OPEN']], [], null], 'CR7');
+  // With no table, a table written at the end of the file could be hidden as well.
+  const end = page([`<div x${CR}${CR}${PHP}`, '', '<div x="">'].join('\n'));
+  assert.deepEqual([parseTable(end, HEADERS.unknowns).found, tableHidden(end, HEADERS.unknowns)?.kind, tableHidden(end, HEADERS.unknowns)?.line], [false, 'doubt', 5]);
+  assert.equal(refusal(end), `refusing to write to research/DISCOVERY.md: the end of the file cannot be judged: ${raw(5)}, so no check can tell whether GitHub shows a table written there. Write the raw HTML that starts at line 5 in a code span, or escape each \`<\` in it, then run again.`);
+});
+
+// The re-review of 04f91ef, C37c-F3: where a block leaves markdown mode in a tag, a quoted value or a
+// comment, or the browser out of text where markdown mode is back in it, the remedy was "write the `<` at
+// line N that opens it as `&lt;`", which names a line, not which `<`: A5's line holds three, and escaping
+// the first or the third left the table hidden in markdown mode, the third with the same words again. It
+// now names the markup whose `<` left text, and which of its spelling where the line holds more than one
+// (E2W). Each block remedy followed, and that of the tight list item above (TL2), gets both modes to show
+// the table and the checks to judge it (each body rendered by GitHub, modes gfm and markdown, 2026-11-09,
+// with a sentence after the table: A5, B2, B4 and B5 hide it in markdown mode, TL2 in both, and E3P and
+// E2W, A4's class, show it in both, which no check follows; each body followed shows it in both).
+test('the block remedies name the markup whose `<` to escape, and followed, get the table judged', () => {
+  const T = liveTable('OPEN');
+  const Q = "'";
+  const ESC = (markup, at, which = '') => `write ${which}\`${markup}\` at line ${at} as \`&lt;${markup.slice(1)}\``;
+  const plain = ['', 'Plain words.', ''];
+  // [id, lines, the header in doubt, which the checks read, remedy, the lines with the remedy followed]
+  for (const [id, body, line, remedy, followed] of [
+    ['A5', ['<?= <br x="?>" <!--', ...plain, '<?= <title/x> --> ?>', '', T], 11, ESC('<br', 5), ['<?= &lt;br x="?>" <!--', ...plain, '<?= <title/x> --> ?>', '', T]],
+    ['B2', ['<?= <b x="', '?>', '', T], 8, ESC('<b', 5), ['<?= &lt;b x="', '?>', '', T]],
+    ['B4', ['<!DOCTYPE x SYSTEM "a>b', '', T], 7, ESC('<!DOCTYPE', 5), ['&lt;!DOCTYPE x SYSTEM "a>b', '', T]],
+    ['B5', ['<div>', '</a b="> <!-- " >', '</div>', '', T], 9, ESC('<!--', 6), ['<div>', '</a b="> &lt;!-- " >', '</div>', '', T]],
+    ['E3P', ['<div>', '</a b=">', ...plain, '<div x="">', '', T], 12, ESC('</a', 6), ['<div>', '&lt;/a b=">', ...plain, '<div x="">', '', T]],
+    ['E2W', ['<!-- x --> <?= <br x="?> <!-- " >', ...plain, '<div>', '-->', '</div>', '', T], 13, ESC('<!--', 5, 'the second '),
+      ['<!-- x --> <?= <br x="?> &lt;!-- " >', ...plain, '<div>', '-->', '</div>', '', T]],
+    ['TL2', ['- <?x ?> <div x', `  a=${Q}b c`, '', '<div x="">', '', T], 10, 'close the tag inside its block', ['- <?x ?> <div x>', `  a=${Q}b c`, '', '<div x="">', '', T]],
+  ]) {
+    const text = page(body.join('\n'));
+    const table = parseTable(text, HEADERS.unknowns);
+    assert.deepEqual([table.found, table.line, splits(table).map((p) => p.line)], [true, line, [line]], id);
+    assert.ok(splits(table)[0].detail.endsWith(` - ${remedy}`), `${id}: ${splits(table)[0].detail}`);
+    assert.ok(refusal(text).endsWith(`. ${remedy[0].toUpperCase()}${remedy.slice(1)}, then run again.`), id);
+    const fixed = page(followed.join('\n'));
+    const read = parseTable(fixed, HEADERS.unknowns);
+    assert.deepEqual([read.found, read.line, statuses(fixed), splits(read)], [true, line, [['U-1', 'OPEN']], []], `${id}F`);
+    assert.equal(tableHidden(fixed, HEADERS.unknowns), null, `${id}F`);
+  }
 });
 
 // The re-review of H: each text in doubt marked its owner's lines from its own line to the file's

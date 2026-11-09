@@ -5,6 +5,26 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a table GitHub hides past a paragraph it writes inside a tag, in a tight list item, or past a text a
+  carriage return alone puts on an HTML block's line, is no longer read as shown; and the remedy of a block that
+  leaves GitHub's two renderings apart names which `<` to escape** (the re-review of 04f91ef, C37c-F1 to
+  C37c-F3; ADR-0203, amended). In a list item GitHub writes a paragraph with no `<p>` before it where the list
+  is tight, so a tag an HTML block left open where it ended on the item's line - `- <?x ?> <div x` - reads the
+  item's next line as its attributes, and an `a='` there opens a value no later quote mark closes: GitHub hid
+  the tables after it in both modes, past a later block that brought the kit's readings back to text, while the
+  kit read the text as past the `>` of a `<p>`, judged the tables and the writers wrote into them. Whether a
+  list is tight depends on all of it, so the text of such a paragraph now makes what follows doubt, unless a
+  blank line stands between it and the block - not a heading or a table, which GitHub writes after their own
+  tags, nor link reference definitions alone; refused on purpose though GitHub shows the table: such a
+  paragraph whose text leaves the tag at the item's end, as plain words do. A carriage return alone ends a
+  line on GitHub, so a text can stand on the line of an HTML block or a closing fence; the kit took what hides
+  it from that line, which named the block, so the text was not read and a `<title>` in it hid the tables
+  after it in both modes, and a `-->` in it, which closes a comment the block left open, was not seen, so the
+  next block was not read from text. Each text is now read under what hid it where the kit read it. The
+  remedy "write the `<` at line N that opens it as `&lt;`" named a line, not which `<`: on a line holding
+  three, escaping either wrong one left the table hidden in markdown mode. It now names the markup and, where
+  its line holds more than one, which - "write the second `<!--` at line 5 as `&lt;!--`". Each shape rendered
+  in both modes, 2026-11-09; the repository's Markdown files read as before. Three tests.
 - **Fixed: doctor holds a Node to the floor the READMEs state, and selftest's comment names the commands
   that refuse an older one** (the review of #442, finding 1, its doctor half; independent audit 2026-11-04,
   section 14, item 30; ADR-0230, amending ADR-0159). Doctor's `node` finding failed a 22 only from 22.13.0
@@ -162,10 +182,12 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   the tables after it in both modes, past a later block that brought the kit's reading back to text, while
   the kit judged them and the writers wrote into them (each shape rendered in both modes, 2026-11-09). Now a
   block or a span that leaves the two renderings in different states makes what follows doubt, but for
-  markdown mode in a tag beside the browser's tag or quoted value, which GitHub's next `>` ends; a paragraph
-  a tag or a comment left open hides is read in its owner's order, from text past a tag and from the comment
-  in one, and one holding raw HTML past a quoted value is refused; and any `-->` past a `<` on a hidden line
-  may close the comment, where only the first `-->` counted. A line of many `<?` before a letter past ASCII
+  markdown mode in a tag beside the browser's tag or quoted value, which the `>` of a tag GitHub writes next
+  ends; a paragraph a tag or a comment left open hides is read in its owner's order, from text past a tag and
+  from the comment in one, and one holding raw HTML past a quoted value is refused - but for a paragraph
+  GitHub writes inside the tag, with no `<p>`, in a tight list item, and one a carriage return alone puts on a
+  block's line, which the entry at the top of this list fixes; and any `-->` past a `<` on a hidden line may
+  close the comment, where only the first `-->` counted. A line of many `<?` before a letter past ASCII
   is read in linear work (it was quadratic: about a second for 240,000 characters); past such a `<?`, a `<`
   the tagfilter writes out or one before no markup is text, so `<?é <title> ?>` as a block, which GitHub
   shows, is judged. The remedy for that `<?` in a block named its own `<`, which hands the hidden tag to both
@@ -313,8 +335,9 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   ASCII. There it opened a `<title>`, or was left in a quoted value or a comment, and hid the tables after it,
   which the kit judged and wrote into. Now the kit reads raw HTML that way too, beside the browser's reading, and
   a table either may hide past it cannot be judged - where a block or a span leaves the two readings apart, only
-  since the fix for the re-review of 09fba94 at the top of this list, which closes the false passes this sentence
-  left: `hygiene` fails it with the remedy, and the writers refuse with `TABLE_HIDDEN`. A `<title>` that
+  since the fix for the re-review of 09fba94 further up this list, which closes the false passes of this sentence
+  that re-review found, and since the fix for the re-review of 04f91ef at its top those that one found:
+  `hygiene` fails it with the remedy, and the writers refuse with `TABLE_HIDDEN`. A `<title>` that
   rendering reads inside `<a>`, `<b>`, a `<div>` or a table cell is refused too, though GitHub shows the table,
   and so is a `<?` before a letter past ASCII with a `<` before its `>` (fewer of them since that fix), as no
   check knows which characters that rendering takes for letters. The remedy for raw HTML in a paragraph said
