@@ -111,17 +111,32 @@ operator controls.
 **What the gate does not stop, so you know where to look.** Three overrides exist. `git commit
 --no-verify` skips the hook, and a hook git did not run cannot record anything, so that one
 leaves no trace beyond the commit itself. The other two are recorded in a local log that
-`doctor` counts: a `research/GATE_OFF` file, and a repository-local `core.hooksPath`, which tools such as
+`doctor` counts, and the gate says so, or says that the log could not be written: a `research/GATE_OFF` file, and a repository-local `core.hooksPath`, which tools such as
 husky set and which displaces the machine-wide hook in that repository: `install-hooks.mjs`
-reports it when run inside such a repository, and `doctor` reports and records it. The gate's
-default posture is fail-open: a gate that cannot start, fails before it has found a gated
-project, or is stopped by its watchdog lets a commit through with one line on stderr rather than
-locking you out of every repository on the machine, and `install-hooks.mjs --fail-closed` inverts
-that. A gate that fails while it judges a gated project blocks the commit either way.
+reports it when run inside such a repository, and `doctor` reports and records it.
 The ledger is self-attested: it proves nobody edited a capture by accident, and a chain
 recomputed consistently by someone with write access passes, which is why CI runs
 preflight on every commit and a forged chain has to survive review. The edit-time gate
 exists for Claude Code only; every other agent gets the commit gate.
+
+**When the commit gate cannot judge.** The gate's default posture is fail-open: a gate that
+cannot start, fails before it has found a gated project, or is stopped by its watchdog lets a
+commit through with one line on stderr rather than locking you out of every repository on the
+machine. A gate that fails while it judges a gated project blocks the commit either way.
+`install-hooks.mjs --fail-closed` writes `"failOpen": false` into the machine config, and the
+hook blocks those three cases too when it reads that file. It reads the posture when it runs:
+from the file `FETCHPROOF_CONFIG` names when that is set, else from
+`~/.agents/fetchproof.config.json`, even where `FETCHPROOF_HOME` has put the commands' config
+beside another kit. A file that is not there leaves it fail-open, as a config that leaves
+`failOpen` out does. On a fail-closed machine, then, a committer's environment can still let a
+commit through unjudged, with the same line on stderr and nothing recorded: `FETCHPROOF_CONFIG`
+naming such a file, together with `FETCHPROOF_HOME` naming a folder that holds no kit, a `PATH`
+without node, or a `FETCHPROOF_GATE_TIMEOUT` shorter than the gate takes. `FETCHPROOF_HOME`
+naming another copy of the kit hands the verdict to that copy's gate. Like `--no-verify`, these
+are the committer's to set. The watchdog's bound is 120 s unless `FETCHPROOF_GATE_TIMEOUT` sets
+one (the kit's own checkout adds its suite's budget, ADR-0142), and `doctor` warns,
+`gate-watchdog`, when the verdict of the project it runs in takes half that bound or more, and
+names the value to set (ADR-0220).
 
 ## Requirements
 
@@ -139,7 +154,12 @@ Nothing is required beyond Node and Git to run the kit with the free keyless tra
 ## Install
 
 **1. Clone and deploy.** The kit is copied to `~/.agents/fetchproof` once, and every
-project on the machine runs it from there.
+project on the machine runs it from there. `install.mjs` copies the `fetchproof/` folder it
+belongs to, as that folder is on disk - an edit or an untracked file in it included - and a
+later run, from any clone, replaces the copy; nothing checks it against a published release.
+`install-hooks.mjs` then installs that copy's two gates machine-wide, so every commit and every
+Claude Code edit on the machine runs the copy. Install from a clone you trust, and to deploy a
+release rather than the tip of `main`, check out its tag (`v<version>`) first.
 
 ```bash
 git clone https://github.com/StepenkoAnatoli/Fetchproof.git
@@ -150,7 +170,11 @@ node fetchproof/bin/doctor.mjs
 ```
 
 `doctor` must end with `READY`. Anything else names the problem and prints its fix. Run it,
-fix what it says, run it again.
+fix what it says, run it again. `READY` means no check failed - about the machine, its gates,
+or the project in the folder doctor runs in. A warning does not stop it, and some warnings
+matter: a gate that is not installed, or a deployed kit that differs from this clone, is one,
+so read them too. And it is about the files doctor read, which the variables under
+[Machine configuration](#machine-configuration) can point elsewhere.
 
 **2. Choose the transport.** With a Firecrawl login, nothing more to do. Without one, tell
 the machine to use the free route, and `doctor` stops asking for a key:
@@ -168,6 +192,7 @@ That file is `~/.agents/fetchproof.config.json`. The other keys it takes are und
 |---|---|
 | `~/.agents/fetchproof/` | the deployed kit; `install.mjs` overwrites it on every run |
 | `~/.agents/fetchproof.config.json` | this machine's settings: transport, role, evidence policy |
+| `~/.agents/fetchproof.install.json` | the install record: where the kit was deployed from and to, the `core.hooksPath` it replaced (`--uninstall` puts it back) and the projects bound with `--into`; `doctor` judges the deployment and the commit gate by it |
 | `~/.claude/skills/` | `research-first` and the shipped skill set, including `skill-router`, as siblings |
 | `~/.claude/settings.json` | the edit-time gate, a Claude Code hook |
 | git `core.hooksPath` | the commit gate, machine-wide, every agent and every human |
@@ -348,10 +373,21 @@ how each one finds `AGENTS.md`, and whether it gets the edit-time gate.
 
 ### Claude Code
 
-Nothing to configure. The install puts the `research-first` skill under
-`~/.claude/skills`, so Claude Code starts the protocol on its own when a task depends on
-external facts, reads `AGENTS.md` in the project, and is interrupted by the edit-time gate
-if it tries to write product code while the gate fails. Open the project folder and ask:
+The install puts the `research-first` skill under `~/.claude/skills`, so Claude Code starts
+the protocol on its own when a task depends on external facts, and is interrupted by the
+edit-time gate if it tries to write product code while the gate fails. The rules are in
+`AGENTS.md`, and Claude Code reads `CLAUDE.md`: by the kit's capture of the Claude Code hooks
+reference (E-23 in [`research/EVIDENCE.md`](research/EVIDENCE.md)), it reads `AGENTS.md`
+directly through its **Project instructions** setting, whose default the kit has not checked,
+and `new-project.mjs` writes no `CLAUDE.md`. So tell it where the rules are, as for Gemini.
+Either is enough: turn that setting on, or leave a one-line `CLAUDE.md` in the project folder:
+
+```
+Read AGENTS.md in this folder and follow it exactly.
+```
+
+By the same reference, a `CLAUDE.md` that imports `AGENTS.md`, or is a symlink to it, loads
+`AGENTS.md` itself. Then open the project folder and ask:
 
 > Research this before we design anything: `<the question>`. Follow AGENTS.md. Ask me at
 > most three questions about intent, fetch every fact, and stop at a passing preflight and
@@ -639,7 +675,14 @@ Every command runs from inside the project folder. The main ones:
 The full table, including the release-evidence validators and the artifact format, is in
 [`fetchproof/README.md`](fetchproof/README.md#every-command).
 
-**Reading a verdict.** Every validating command maps its status to an exit code.
+**Reading a verdict.** `preflight` exits 0 on `PASS` and 1 on `FAIL`, with or without
+`--json`, and 2 when it is called wrongly, such as with an option or a check name it does not
+know. A folder holding none of the four gate markers is not gated, and preflight exits 0 there
+too; with `--json` it says `"pass": false`, because nothing was judged and no permission to
+build was established.
+
+The release-evidence validators ([listed in the kit reference](fetchproof/README.md#what-is-built))
+map their status to an exit code, and exit 2 when they are called wrongly:
 
 | Status | Exit | Means |
 |---|---:|---|
@@ -648,9 +691,14 @@ The full table, including the release-evidence validators and the artifact forma
 | `INCOMPLETE` | 2 | could not be checked, which is not the same as wrong |
 | `BLOCKED` | 3 | refused to start |
 
+Other commands have codes of their own: `collect-remote`'s are under
+[Run the collector on GitHub](#run-the-collector-on-github), and `artifact`'s in the
+[kit reference](fetchproof/README.md#the-portable-artifact).
+
 ## Machine configuration
 
-`~/.agents/fetchproof.config.json`, read by every command. Every key is optional.
+`~/.agents/fetchproof.config.json`, or the file `FETCHPROOF_CONFIG` names (below), read by
+every command. Every key is optional.
 
 | Key | Values | Default | What it decides |
 |---|---|---|---|
@@ -661,13 +709,36 @@ The full table, including the release-evidence validators and the artifact forma
 | `serpapiKey` | a key | none | SerpAPI search; the environment variable `SERPAPI_API_KEY` works too |
 | `searxngUrl` | a URL | none | a SearXNG instance for search |
 | `browserPath` | a path | the usual install paths | the Chromium or Chrome the `browser` transport runs; read before `FETCHPROOF_BROWSER` (ADR-0088) |
-| `failOpen` | `true`, `false` | `true` | what a gate does when it cannot judge: the commit gate when it cannot start (node or the kit missing, a kit that cannot load), fails before it has found a gated project (a `research/` it cannot read included), or is stopped by its watchdog - an error while it judges a gated project blocks whatever this says; the edit gate when it cannot read the hook's payload, cannot tell whether the project is gated, or its verdict fails (`false`: answered by `editGate.mode`, not allowed) |
+| `failOpen` | `true`, `false` | `true` | what a gate does when it cannot judge: the commit gate when it cannot start (node or the kit missing, a kit that cannot load), fails before it has found a gated project (a `research/` it cannot read included), or is stopped by its watchdog - an error while it judges a gated project blocks whatever this says; the edit gate when it cannot read the hook's payload, cannot tell whether the project is gated, or its verdict fails (`false`: answered by `editGate.mode`, not allowed). The commit hook reads it at commit time, from `FETCHPROOF_CONFIG` when that is set, else `~/.agents/fetchproof.config.json`, so a committer's environment can turn `false` back, as [How it works](#how-it-works) says |
 | `editGate.mode` | `ask`, `hard-block`, `off` | `ask` | the Claude Code edit-time gate; `install-hooks.mjs --mode` sets it |
 | `editGate.settingsPath` | a path | `~/.claude/settings.json` | where the edit-time gate is registered |
 | `skillRoots` | a list of paths | `~/.claude/skills` | where the skill is installed |
 
-Environment variables take precedence where one exists: `FETCHPROOF_TRANSPORT`,
-`SERPAPI_API_KEY`, `SEARXNG_URL`, `FETCHPROOF_HOME` (where the kit is deployed).
+**Environment variables.** Each is read when a command or a hook runs, in that process's
+environment:
+
+| Variable | What it sets |
+|---|---|
+| `FETCHPROOF_TRANSPORT` | the fetch transport, before `transport`; a `--transport` flag comes before both |
+| `FETCHPROOF_SEARCH_TRANSPORT` | the search provider, before `searchTransport`; a `--search-transport` flag comes before both |
+| `SERPAPI_API_KEY` | the SerpAPI key, before `serpapiKey` |
+| `SEARXNG_URL` | the SearXNG instance, before `searxngUrl` |
+| `FETCHPROOF_BROWSER` | the browser the `browser` transport runs, when `browserPath` is unset or names no file |
+| `FETCHPROOF_ALLOW_INTERNAL_REDIRECTS` | `1` lifts the keyless and browser transports' refusal of a redirect into this machine's network; `0` holds every request to a public page's rule, so a name you asked for that resolves into it is refused too (ADR-0110, ADR-0155) |
+| `FETCHPROOF_GATE_TIMEOUT` | the commit hook's watchdog, default 120 s (more in the kit's own checkout): a number of seconds, or a number ending in `s`, `m`, `h` or `d`; `0` runs the gate unwatched, and any other value is named and ignored (ADR-0142) |
+| `FETCHPROOF_HOME` | the deployed kit, default `~/.agents/fetchproof`: where `install.mjs` deploys, where `install-hooks.mjs` points the gates, and the kit whose gate the commit hook runs |
+| `FETCHPROOF_CONFIG` | this config file. Unset, the commands and the edit-time gate read `fetchproof.config.json` beside the folder `FETCHPROOF_HOME` names, else `~/.agents/fetchproof.config.json`; the commit hook's posture reader reads that last one whatever `FETCHPROOF_HOME` says |
+| `FETCHPROOF_INSTALL_STATE` | the install record, default `~/.agents/fetchproof.install.json` |
+| `FETCHPROOF_EDIT_GATE_SETTINGS` | the Claude Code settings file `install-hooks.mjs` registers the edit-time gate in and `doctor` looks for it in, before `editGate.settingsPath` |
+
+`doctor` reads the files these name, and its `READY` is about them. `FETCHPROOF_HOME` moves
+the kit and the commands' config, not the install record, the Claude Code settings, the skill
+roots or git's `core.hooksPath`: a run meant to describe another installation sets
+`FETCHPROOF_INSTALL_STATE` and `FETCHPROOF_EDIT_GATE_SETTINGS` as well, with `skillRoots` in
+its config and git's own `GIT_CONFIG_GLOBAL`, and its `READY` then says nothing about the hooks
+installed for you. `FETCHPROOF_GITHUB_TOKEN` belongs to the collector on GitHub
+([above](#run-the-collector-on-github)), and the test suite's variables are in the
+[kit reference](fetchproof/README.md#tests).
 
 ## Troubleshooting
 

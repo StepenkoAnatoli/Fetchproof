@@ -5,6 +5,37 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: README.md says what a committer's environment can still do on a fail-closed machine, which
+  variables point the kit at other files and what `READY` means, when Claude Code reads `AGENTS.md`, what
+  installing deploys, which commands map their status to 0-3, and that doctor warns near the watchdog**
+  (independent audit 2026-11-04, FP-044 (D-2), R10 with the doctor note of its section 4.1, FP-023 (F-5),
+  FP-027 (G-4, D-10) and FP-014 (C-4, B-8); and a finding of fixing FP-082, ADR-0220). The README said
+  `install-hooks.mjs --fail-closed` "inverts" the fail-open posture, but the commit hook reads that posture
+  at commit time, from the file `FETCHPROOF_CONFIG` names when it is set, and a file that is not there is
+  fail-open: with it, a `FETCHPROOF_HOME` that holds no kit, a `PATH` without node or a short
+  `FETCHPROOF_GATE_TIMEOUT` let a commit through unjudged and unrecorded on a fail-closed machine, and a
+  `FETCHPROOF_HOME` naming another copy of the kit hands the verdict to that copy. Its list of
+  environment variables named four, where the kit also reads `FETCHPROOF_SEARCH_TRANSPORT`,
+  `FETCHPROOF_CONFIG`, `FETCHPROOF_INSTALL_STATE`, `FETCHPROOF_EDIT_GATE_SETTINGS`,
+  `FETCHPROOF_GATE_TIMEOUT`, `FETCHPROOF_BROWSER` and `FETCHPROOF_ALLOW_INTERNAL_REDIRECTS`, and it said
+  only that doctor must end with `READY`: an audit's doctor pointed at another kit by `FETCHPROOF_HOME`
+  still read the user's Claude Code settings, and failed. It said Claude Code needs nothing configured and
+  reads `AGENTS.md`, where by the kit's capture of the Claude Code hooks reference (E-23) it reads
+  `AGENTS.md` directly through its Project instructions setting, and the scaffold writes no `CLAUDE.md`.
+  It did not say that installing deploys the `fetchproof/` folder `install.mjs` belongs to, as it is on
+  disk and checked against nothing, as the hooks every commit and Claude Code edit on the machine run.
+  And it said every validating command maps `PASS`, `FAIL`, `INCOMPLETE` and `BLOCKED` to 0 to 3, which
+  the release-evidence validators do; preflight exits 0 or 1 - 0 for a folder that is not gated too - and
+  2 when called wrongly, and other commands keep codes of their own. Now the README names those environments
+  beside `--fail-closed` and in the `failOpen` row; gives each variable a row, with the files
+  `FETCHPROOF_HOME` does not move and the commit hook's posture reader, which reads
+  `~/.agents/fetchproof.config.json` whatever `FETCHPROOF_HOME` says; says `READY` means no check failed,
+  that a warning such as a gate not installed does not stop it, and that it is about the files doctor
+  read; states Claude Code's condition, with the setting or a one-line `CLAUDE.md`; says what installing
+  deploys and that nothing checks it against a release; scopes the exit table to the validators and gives
+  preflight its own line; lists the install record among what the install touches; and names doctor's
+  `gate-watchdog` warning. Documentation only. A usage error exiting 2 in every command, and a posture
+  baked into the deployed hook, are not done here.
 - **Fixed: a use of `research/GATE_OFF` says whether it was recorded; a recorded hooks folder that is not
   there is said at commit; a builder's refusal names the collector machine only; the gate and machine
   modules and the map say what holds** (independent audit 2026-11-04, FP-083 (H-2), FP-086 (H-4), FP-024
