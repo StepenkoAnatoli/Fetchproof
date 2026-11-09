@@ -3088,6 +3088,66 @@ test('a plan that will not parse is reported, never absorbed', () => {
   assert.ok(corpus.problems.some((p) => p.kind === 'plan-unparsed'));
 });
 
+// Independent audit 2026-11-04, its harness case S03 and open question 9: a plan.json holding an array
+// parsed, recorded no problem and passed the gate, while a truncated one failed - and research.mjs
+// refuses it ("the plan must be a JSON object"). A plan that parses to no object is `plan-unparsed`,
+// naming what it holds, and blocks as a plan that does not parse does (ADR-0233).
+test('a plan that parses to no object is reported as a plan that will not parse is, and blocks', () => {
+  for (const [text, held] of [['[]', 'a JSON array'], ['"a topic"', 'a JSON string'], ['42', 'a JSON number'], ['true', 'a JSON boolean'], ['null', 'JSON null']]) {
+    const dir = makePassingProject();
+    writeText(resolve(dir, PATHS.plan), `${text}\n`);
+    const problems = readCorpus(dir).problems.filter((p) => p.kind === 'plan-unparsed');
+    assert.equal(problems.length, 1, `${text}: ${JSON.stringify(problems)}`);
+    assert.ok(problems[0].detail.startsWith(`holds ${held}, not an object - `), problems[0].detail);
+    const verdict = runPreflight(dir);
+    assert.deepEqual(verdict.failures.map((f) => `${f.check}/${f.rule}`), ['corpus-shape/plan-unparsed'], `${text}: the gate passed it`);
+    assert.ok(verdict.failures[0].detail.startsWith(`${PATHS.plan} holds ${held}, not an object`), verdict.failures[0].detail);
+  }
+});
+
+// Found while fixing a residual of #442 (2026-11-09): `alignToHeader` refused a header column the
+// writer does not write, but dropped with no word a column the header lacks - an evidence table
+// without `Raw` took a row with no capture link, a source list without `Used for` a row without what
+// it was for, a contract without `Why it blocks the build` a request's unknown without it. Such a
+// header is refused too, as UNSUPPORTED_HEADER, and the file is left as it was (ADR-0233).
+test('a header that lacks a column the writer writes is refused, and no row is written without it', () => {
+  assert.throws(() => corpusLib.alignToHeader(['A', 'B', 'C'], ['1', '2', '3'], ['C', 'A']), (err) => err.code === 'UNSUPPORTED_HEADER'
+    && err.message === 'refusing to write: the table\'s header lacks "B", which the writer writes (the expected set is A, B, C). '
+      + 'Restore the column or migrate the table; a row written here would lose its "B" cell silently.');
+  // Beside a column it does not know, the refusal still opens with that one, as the run refusals print it.
+  assert.throws(() => corpusLib.alignToHeader(['A', 'B'], ['1', '2'], ['A', 'X']), (err) => err.code === 'UNSUPPORTED_HEADER'
+    && err.message.startsWith('refusing to write: the table\'s header holds "X", which is not in the expected set (A, B), and lacks "B", which the writer writes. '));
+  // The table in `text` holding `name`, without that column: its header, delimiter row and rows each lose the cell.
+  const withoutColumn = (text, name) => {
+    const lines = text.split('\n');
+    const at = lines.findIndex((line) => line.includes(`| ${name} |`));
+    const col = lines[at].split('|').map((cell) => cell.trim()).indexOf(name);
+    for (let i = at; i < lines.length && lines[i].trim().startsWith('|'); i += 1) {
+      const cells = lines[i].split('|');
+      cells.splice(col, 1);
+      lines[i] = cells.join('|');
+    }
+    return lines.join('\n');
+  };
+  for (const [rel, header, name, write] of [
+    [PATHS.evidence, HEADERS.evidence, 'Raw', (dir) => appendRow(dir, PATHS.evidence, HEADERS.evidence, ['E-02', '2026-11-09', 'P', 'https://x.invalid/b', 'a claim', 'research/raw/b.md'])],
+    [PATHS.sources, HEADERS.sources, 'Used for', (dir) => upsertRow(dir, PATHS.sources, HEADERS.sources, ['https://x.invalid/b', 'P', 'B', '2026-11-09', 'U-1'])],
+    // The fixture's own row, replaced: the upsert's other path.
+    [PATHS.sources, HEADERS.sources, 'Title', (dir) => upsertRow(dir, PATHS.sources, HEADERS.sources, ['https://example.invalid/docs/limits', 'P', 'Limits again', '2026-11-09', 'U-1'])],
+    [PATHS.discovery, HEADERS.unknowns, 'Why it blocks the build', (dir) => appendRow(dir, PATHS.discovery, HEADERS.unknowns, ['U-2', 'What else?', 'It decides the design', 'OPEN', ''])],
+  ]) {
+    const dir = makePassingProject();
+    const file = resolve(dir, rel);
+    writeText(file, withoutColumn(readText(file), name));
+    const before = readText(file);
+    const table = parseTable(before, header);
+    assert.ok(table.found && !table.header.includes(name), `${rel}: the table without ${name} is not read, so this proves nothing`);
+    assert.throws(() => write(dir), (err) => err.code === 'UNSUPPORTED_HEADER'
+      && err.message.startsWith(`refusing to write: the table's header lacks "${name}", which the writer writes`), `${rel} without ${name}`);
+    assert.equal(readText(file), before, `${rel}: a row was written without its ${name} cell`);
+  }
+});
+
 // Found 2026-09-27: a research/kit.json that did not parse raised nothing. The gate read it as
 // absent and fell back to the default code paths, so the paths the operator declared stopped
 // being guarded, silently.

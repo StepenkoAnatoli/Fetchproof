@@ -223,13 +223,14 @@ export function recentlyGone(root, url, { refreshDays = 30, force = false, now =
 /**
  * Refuses, before a collection spends anything, when the header of a table its rows go to - by
  * default the evidence and the sources tables, else the `[path, header]` pairs given - holds a
- * column the writer does not write. `alignToHeader` refuses such a header (`UNSUPPORTED_HEADER`),
- * but only as the row is written, after the fetch: the capture and its ledger entry stayed on
- * disk with no evidence row, the next run took the capture for a cache hit and never wrote one,
- * and research.mjs and decompose.mjs printed the refusal under a stack and exit 1 (a residual of
- * #442). Asked beside `assertTablesWritable` wherever that is asked before a collection
- * (ADR-0204, decision 3), and judged by `alignToHeader` itself, so the two refuse the same
- * headers; the refusal names the file, and is a named run refusal (core.mjs).
+ * column the writer does not write, or lacks one it writes (ADR-0233). `alignToHeader` refuses
+ * such a header (`UNSUPPORTED_HEADER`), but only as the row is written, after the fetch: the
+ * capture and its ledger entry stayed on disk with no evidence row, the next run took the capture
+ * for a cache hit and never wrote one, and research.mjs and decompose.mjs printed the refusal
+ * under a stack and exit 1 (a residual of #442). Asked beside `assertTablesWritable` wherever
+ * that is asked before a collection (ADR-0204, decision 3), and judged by `alignToHeader` itself,
+ * so the two refuse the same headers; the refusal names the file, and is a named run refusal
+ * (core.mjs).
  */
 export function assertHeadersWritable(root, tables = [[PATHS.evidence, HEADERS.evidence], [PATHS.sources, HEADERS.sources]]) {
   for (const [rel, header] of tables) {

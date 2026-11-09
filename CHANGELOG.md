@@ -5,6 +5,25 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a map or a source list that is there and holds no table the reader reads is named, a plan.json
+  that is not there or holds no object fails the gate, and a writer refuses a table header that lacks a
+  column it writes** (independent audit 2026-11-04, FP-011 (B-2)'s residual, its harness cases S02 to S04
+  and S21 and its open question 9; found while fixing a residual of #442; the owner's decision of
+  2026-11-08, D5 b; ADR-0233, extending ADR-0199). `readCorpus` read a missing or unreadable file as an
+  empty table, and only the evidence table's loss was named: a map whose table, a GAP row in it, was kept
+  in a fenced code block or an HTML comment passed on the one "no coverage claim" warning a project
+  without a map gets, and so did a map rewritten as prose, emptied or replaced by a directory; a lost
+  source list was not named;
+  and a `research/plan.json` holding an array, a string or null, or not there, passed while a truncated
+  one failed. `alignToHeader` refused a header column the writer does not write but dropped one the
+  header lacked, so a page collected into an evidence table without `Raw` got a row with no capture link,
+  after the fetch was paid for. Now `subtopic-coverage` fails a map that is there and unread
+  (`map-unparsed`, `map-unreadable`), pointing at the line hygiene names where a block never closed hides
+  the table, and a map that is not there keeps its warning; `corpus-shape` warns of a source list that is
+  there and unread (`sources-unparsed`, `sources-unreadable`) and fails a plan that is not there or not a
+  readable file (`plan-missing`); a plan that parses to no object is `plan-unparsed`, as one that does
+  not parse is; and a header lacking a canonical column is refused as `UNSUPPORTED_HEADER`, before a
+  collection spends, a dry run too, exit 2. None of the 44 committed corpora is judged differently.
 - **Fixed: a test file run on its own refuses where it passed having run nothing, no test passes having
   skipped its case on a platform, the suite reads this repository's own corpus where it is, and no test is
   judged against an absolute clock** (independent audit 2026-11-04, FP-013 (C-1), FP-039 (C-2), FP-040 (C-3)

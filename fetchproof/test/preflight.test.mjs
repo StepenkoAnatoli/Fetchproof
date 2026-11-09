@@ -38,6 +38,32 @@ test('a corpus that deserves it passes, with every check reporting', () => {
     'the fixture is single-sourced on purpose; any other warning here is a regression');
 });
 
+// Independent audit 2026-11-04, its harness cases S02, S03, S04 and S21 and its open question 9: a
+// truncated plan.json failed the gate, and one holding an array or not there at all passed it; a map
+// that was not there passed with one warning, and so did a map whose table was out of the reader's
+// sight. The plan's loss and an unread map now fail; a map that is not there keeps its warning
+// (ADR-0233; the owner's decision of 2026-11-08, D5 b, for the map).
+test('the verdict on the audit\'s harness cases: a plan missing or holding an array fails as a truncated one does, and only a map not there passes', () => {
+  const cases = [
+    ['S02 plan.json truncated', (dir) => writeText(resolve(dir, PATHS.plan), '{"topic": "Fixture topic", "queries": ['), ['corpus-shape/plan-unparsed']],
+    ['S03 plan.json an array', (dir) => writeText(resolve(dir, PATHS.plan), '[]\n'), ['corpus-shape/plan-unparsed']],
+    ['S04 plan.json missing', (dir) => fs.rmSync(resolve(dir, PATHS.plan)), ['corpus-shape/plan-missing']],
+    ['S21 MAP.md missing', (dir) => fs.rmSync(resolve(dir, PATHS.map)), []],
+    ['MAP.md kept in an HTML comment', (dir) => corrupt(dir, PATHS.map, (text) => `${text.replace('| ID |', '<!--\n| ID |')}-->\n`), ['subtopic-coverage/map-unparsed']],
+  ];
+  for (const [label, change, failing] of cases) {
+    const dir = makePassingProject();
+    change(dir);
+    const verdict = runPreflight(dir);
+    assert.deepEqual(verdict.failures.map((f) => `${f.check}/${f.rule}`), failing, label);
+    assert.equal(verdict.pass, failing.length === 0, label);
+  }
+  const unmapped = makePassingProject();
+  fs.rmSync(resolve(unmapped, PATHS.map));
+  assert.deepEqual(runPreflight(unmapped).warnings.map((f) => `${f.check}/${f.rule}`), ['subtopic-coverage/no-coverage-claim', 'corroboration/single-source'],
+    'a project with no map is told, once, that it makes no coverage claim');
+});
+
 test('the verdict names what blocks, and prints one fix', () => {
   const dir = makePassingProject();
   corrupt(dir, PATHS.discovery, (text) => text.replace('CLOSED', 'OPEN'));

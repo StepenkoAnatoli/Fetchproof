@@ -1935,6 +1935,42 @@ test('a collection refuses before it spends when a table\'s header holds a colum
   }
 });
 
+// Found while fixing that residual (2026-11-09): a header that LACKS a column the writer writes was
+// written into, the column's cell dropped with no word - a page collected into an evidence table
+// without `Raw` got a row with no capture link, after the fetch was paid for. The writer refuses such
+// a header now (ADR-0233), and so do the checks before a collection, which ask the writer's own rule.
+test('a collection refuses before it spends when a table\'s header lacks a column the writer writes', () => {
+  for (const [rel, name] of [[PATHS.evidence, 'Raw'], [PATHS.sources, 'Used for']]) {
+    const dir = makePassingProject();
+    const file = resolve(dir, rel);
+    const lines = readText(file).split('\n');
+    const at = lines.findIndex((line) => line.includes(`| ${name} |`));
+    const col = lines[at].split('|').map((cell) => cell.trim()).indexOf(name);
+    for (let i = at; i < lines.length && lines[i].trim().startsWith('|'); i += 1) {
+      const cells = lines[i].split('|');
+      cells.splice(col, 1);
+      lines[i] = cells.join('|');
+    }
+    writeText(file, lines.join('\n'));
+    const files = [PATHS.evidence, PATHS.sources, PATHS.ledger, PATHS.map];
+    const before = files.map((other) => readText(resolve(dir, other)));
+    let spent = 0;
+    const adapter = {
+      ...stubAdapter(),
+      search: (query) => { spent += 1; return stubAdapter({ results: [{ url: 'https://a.invalid/1' }] }).search(query); },
+      runScrape: (url) => { spent += 1; return stubAdapter().runScrape(url); },
+    };
+    const refused = (err) => err.code === 'UNSUPPORTED_HEADER'
+      && err.message.startsWith(`refusing to write to ${rel}: the table's header lacks "${name}", which the writer writes`);
+    assert.throws(() => collectOne(dir, 'https://a.invalid/new', { corpus: readCorpus(dir), runScrape: adapter.runScrape }), refused);
+    assert.throws(() => runResearch(dir, { adapter, force: true }), refused);
+    assert.throws(() => runResearch(dir, { adapter, dryRun: true }), refused);
+    assert.throws(() => decompose(dir, { topic: 'Fixture topic', adapter, maxScrapes: 1, force: true }), refused);
+    assert.equal(spent, 0, `${rel}: the collection spent before it learned its row would lose its ${name} cell`);
+    assert.deepEqual(files.map((other) => readText(resolve(dir, other))), before, `${rel}: the collection wrote`);
+  }
+});
+
 // The fresh-eyes review of #441 and #442 (2026-11-08), M-H1, a regression of #441: the keyless
 // converter decodes `&lt;` and `&gt;` in a page's prose, and the collector wrote the sentence into
 // the Finding cell as it stood - raw HTML that leaves the browser in a comment, so the reader put

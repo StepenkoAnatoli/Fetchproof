@@ -3177,6 +3177,13 @@ export function appendJsonLine(root, rel, value) {
 
 // ---------------------------------------------------------------- the snapshot
 
+// What a parsed JSON value is when it is not an object, in words ('a JSON array'), or '' for an object.
+function jsonKind(value) {
+  if (Array.isArray(value)) return 'a JSON array';
+  if (value === null) return 'JSON null';
+  return typeof value === 'object' ? '' : `a JSON ${typeof value}`;
+}
+
 /** Read the whole corpus as one value. Pure of judgement: it reports, never decides. */
 export function readCorpus(root) {
   const at = (rel) => resolve(root, rel);
@@ -3207,6 +3214,14 @@ export function readCorpus(root) {
       plan = parseJson(planText);
       const duplicate = duplicateKey(planText);
       if (duplicate) problems.push({ kind: 'plan-unparsed', artifact: PATHS.plan, detail: duplicate });
+      // A plan that parses to an array, a string, a number or null holds no topic, query or url, and
+      // research.mjs refuses it; the gate passed it while it failed a truncated one (independent audit
+      // 2026-11-04, its harness case S03 and open question 9; ADR-0233). Named as a parse error is.
+      const held = jsonKind(plan);
+      if (held) {
+        problems.push({ kind: 'plan-unparsed', artifact: PATHS.plan,
+          detail: `holds ${held}, not an object - the topic, queries and urls a run reads are keys of an object, and research.mjs refuses to run on anything else` });
+      }
     } catch (err) {
       problems.push({ kind: 'plan-unparsed', artifact: PATHS.plan, detail: err.message });
     }
@@ -3324,12 +3339,17 @@ export function readCorpus(root) {
     // `unreadable`: something stands at the path that could not be read as a file - a directory
     // in its place read as an absent file (independent audit 2026-11-04, FP-011; ADR-0199).
     evidenceFile: { present: evidenceText !== null, found: evidenceTable.found, unreadable: evidenceText === null && exists(at(PATHS.evidence)) },
+    // The map, the source list and the plan, as the evidence table: whether each is there, and for
+    // the two tables whether the file holds one the reader reads. Each was read as an empty table or
+    // an absent file, and its loss was not named (independent audit 2026-11-04, FP-011's residual;
+    // ADR-0233).
     map: {
-      present: mapText !== null, text: mapText ?? '', table: subtopicTable,
+      present: mapText !== null, unreadable: mapText === null && exists(at(PATHS.map)), text: mapText ?? '', table: subtopicTable,
       topic: sectionOf(mapText, 'Topic').split(/\r?\n/).filter(Boolean).join(' ').trim(),
     },
+    sourcesFile: { present: sourcesText !== null, found: sourcesTable.found, unreadable: sourcesText === null && exists(at(PATHS.sources)) },
     brief: { present: briefText !== null, text: briefText ?? '' },
-    plan, planPresent: planText !== null,
+    plan, planPresent: planText !== null, planUnreadable: planText === null && exists(at(PATHS.plan)),
     unknowns, evidence, sources, subtopics,
     captures, ledger,
     overrides: readOverrides(root),
@@ -3518,17 +3538,29 @@ export function claimOf(corpus, unknown) {
  * swapped, a collected row put the date in the URL cell and `P` in the retrieval cell,
  * and nothing complained. A header the canonical set does not cover is refused rather
  * than guessed at - the alternative is silent evidence corruption.
+ *
+ * So is a header that lacks a canonical column (ADR-0233): its cell was dropped with no word, so
+ * an evidence table without `Raw` took a row with no capture link, and a source list without
+ * `Used for` a row without what it was for (found while fixing a residual of #442, 2026-11-09).
+ * The checks before a collection ask this function (`assertHeadersWritable`), so they refuse it
+ * too, before anything is spent.
  */
 export function alignToHeader(canonical, cells, actual) {
   if (!actual || actual.length === 0) return cells;
   const byName = new Map(canonical.map((name, i) => [name.trim().toLowerCase(), cells[i] ?? '']));
   const unknown = actual.filter((name) => !byName.has(name.trim().toLowerCase()));
-  if (unknown.length) {
-    const err = new Error(
-      `refusing to write: the table's header holds ${unknown.map((n) => `"${n}"`).join(', ')}, `
-      + `which is not in the expected set (${canonical.join(', ')}). `
-      + 'Restore the header or migrate the table; a positional write here corrupts evidence silently.',
-    );
+  const onDisk = new Set(actual.map((name) => name.trim().toLowerCase()));
+  const missing = canonical.filter((name) => !onDisk.has(name.trim().toLowerCase()));
+  if (unknown.length || missing.length) {
+    const quoted = (names) => names.map((n) => `"${n}"`).join(', ');
+    const lacks = missing.length ? `lacks ${quoted(missing)}, which the writer writes` : '';
+    const err = new Error(unknown.length
+      ? `refusing to write: the table's header holds ${quoted(unknown)}, `
+        + `which is not in the expected set (${canonical.join(', ')})${lacks ? `, and ${lacks}` : ''}. `
+        + 'Restore the header or migrate the table; a positional write here corrupts evidence silently.'
+      : `refusing to write: the table's header ${lacks} (the expected set is ${canonical.join(', ')}). `
+        + `Restore the column${missing.length === 1 ? '' : 's'} or migrate the table; a row written here would lose its `
+        + `${quoted(missing)} cell${missing.length === 1 ? '' : 's'} silently.`);
     err.code = 'UNSUPPORTED_HEADER';
     throw err;
   }

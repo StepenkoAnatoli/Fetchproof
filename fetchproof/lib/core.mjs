@@ -642,8 +642,9 @@ export const NAMED_RUN_REFUSALS = Object.freeze(new Set([
   'TABLE_HIDDEN',
   // alignToHeader, and the checks before a collection (collect.mjs, `assertHeadersWritable`):
   // the table's header holds a column the writer does not write, so a row would be written
-  // into the wrong cells. It reached the operator as a stack under exit 1, and only once a
-  // page had been fetched (a residual of #442).
+  // into the wrong cells, or lacks one it writes, so a row would lose that cell (ADR-0233).
+  // It reached the operator as a stack under exit 1, and only once a page had been fetched
+  // (a residual of #442).
   'UNSUPPORTED_HEADER',
 ]));
 

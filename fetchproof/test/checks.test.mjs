@@ -310,6 +310,107 @@ test('preflight: a corpus of known-unknowns only does not pass with its EVIDENCE
   assert.deepEqual(verdict.failures.map((f) => `${f.check}/${f.rule}`), ['citations/evidence-missing', 'corpus-shape/evidence-missing']);
 });
 
+// Independent audit 2026-11-04, FP-011 (B-2)'s residual, its harness case S21 and its open question 9:
+// a MAP.md that is there and holds no subtopic table the reader reads - kept in a fence or a comment,
+// rewritten as prose, emptied - was read as no map at all, so its GAP rows went unjudged and the gate
+// passed on the one "no coverage claim" warning a project without a map gets. It fails now, named as
+// the cause; a MAP.md that is not there keeps that warning (the owner's decision of 2026-11-08, D5 b;
+// ADR-0233).
+const withGap = (dir) => corrupt(dir, PATHS.map, (text) => text.replace('| D-1 | Access model | Decides the collection design | COVERED | U-1 |',
+  '| D-1 | Access model | Decides the collection design | GAP | |'));
+
+test('subtopic-coverage: a MAP.md holding no subtopic table GitHub shows fails, naming the file, and its GAP rows do not pass under the no-map warning', () => {
+  const inBlock = (open, close) => (dir) => corrupt(dir, PATHS.map, (text) => {
+    const header = text.indexOf('| ID |');
+    const end = text.indexOf('\n', text.indexOf('| D-9 |'));
+    return `${text.slice(0, header)}${open}\n${text.slice(header, end)}\n${close}${text.slice(end)}`;
+  });
+  const cases = {
+    'kept in a fenced code block': inBlock('~~~', '~~~'),
+    'kept in an HTML comment': inBlock('<!--', '-->'),
+    'rewritten as prose': (dir) => writeText(resolve(dir, PATHS.map), '# MAP - topic decomposition\n\nThe subtopics were here.\n'),
+    emptied: (dir) => writeText(resolve(dir, PATHS.map), ''),
+  };
+  for (const [label, lose] of Object.entries(cases)) {
+    const dir = makePassingProject();
+    withGap(dir);
+    assert.deepEqual(runPreflight(dir).failures.map((f) => f.rule), ['gap'], `${label}: the GAP row does not fail while its table is read, so this proves nothing`);
+    lose(dir);
+    const findings = runCheck('subtopic-coverage', snapshot(dir));
+    assert.deepEqual(findings.map((f) => [f.severity, f.rule]), [['fail', 'map-unparsed']], `${label}: ${JSON.stringify(findings)}`);
+    assert.ok(findings[0].detail.startsWith(`${PATHS.map} holds no subtopic table (a header row of ${HEADERS.subtopics.join(' | ')}, outside a code block or an HTML comment)`), findings[0].detail);
+    assert.ok(findings[0].detail.endsWith('restore the table from git, or move it out of the code block or the comment that holds it'), findings[0].detail);
+    assert.deepEqual(runPreflight(dir).failures.map((f) => `${f.check}/${f.rule}`), ['subtopic-coverage/map-unparsed'], `${label}: the gate passed with the map unread`);
+  }
+});
+
+test('subtopic-coverage: a MAP.md whose table a block never closed hides sends the reader to the line hygiene names', () => {
+  const dir = makePassingProject();
+  corrupt(dir, PATHS.map, (text) => text.replace('## Subtopics', '## Subtopics\n\n~~~'));
+  const corpus = snapshot(dir);
+  const split = runCheck('hygiene', corpus).find((f) => f.rule === 'table-split');
+  assert.ok(split?.line, `hygiene names no line, so this proves nothing: ${JSON.stringify(runCheck('hygiene', corpus))}`);
+  const findings = runCheck('subtopic-coverage', corpus);
+  assert.deepEqual(findings.map((f) => [f.severity, f.rule]), [['fail', 'map-unparsed']], JSON.stringify(findings));
+  assert.ok(findings[0].detail.endsWith(`hygiene's table-split at ${PATHS.map}:${split.line} names what keeps that table from GitHub, and the fix`), findings[0].detail);
+});
+
+test('subtopic-coverage: a directory where MAP.md belongs is named as unreadable, and a MAP.md that is not there keeps its warning', () => {
+  const dir = makePassingProject();
+  withGap(dir);
+  fs.rmSync(resolve(dir, PATHS.map));
+  fs.mkdirSync(resolve(dir, PATHS.map));
+  const findings = runCheck('subtopic-coverage', snapshot(dir));
+  assert.deepEqual(findings.map((f) => [f.severity, f.rule]), [['fail', 'map-unreadable']], JSON.stringify(findings));
+  assert.ok(findings[0].detail.startsWith(`${PATHS.map} is not a readable file (a directory, or a file that could not be read)`), findings[0].detail);
+  fs.rmdirSync(resolve(dir, PATHS.map));
+  assert.deepEqual(runCheck('subtopic-coverage', snapshot(dir)).map((f) => [f.severity, f.rule]), [['warn', 'no-coverage-claim']]);
+});
+
+// The same residual, for SOURCES.md: a source list that is there and holds no table the reader reads
+// was not named. No check reads the list, so it is a warning, and a list that is not there is not
+// named (the owner's decision of 2026-11-08, D5 b; ADR-0233).
+test('corpus-shape: a SOURCES.md holding no source table is named as a warning, and a missing one is not named', () => {
+  const cases = {
+    'rewritten as prose': [(dir) => writeText(resolve(dir, PATHS.sources), '# Sources\n\nThe list was here.\n'), 'sources-unparsed',
+      `${PATHS.sources} holds no source table (a header row of ${HEADERS.sources.join(' | ')}, outside a code block or an HTML comment)`],
+    'kept in an HTML comment': [(dir) => corrupt(dir, PATHS.sources, (text) => `${text.replace('| URL |', '<!--\n| URL |')}-->\n`), 'sources-unparsed',
+      `${PATHS.sources} holds no source table`],
+    'a directory in its place': [(dir) => { fs.rmSync(resolve(dir, PATHS.sources)); fs.mkdirSync(resolve(dir, PATHS.sources)); }, 'sources-unreadable',
+      `${PATHS.sources} is not a readable file`],
+  };
+  for (const [label, [lose, rule, opening]] of Object.entries(cases)) {
+    const dir = makePassingProject();
+    lose(dir);
+    const findings = runCheck('corpus-shape', snapshot(dir));
+    assert.deepEqual(findings.map((f) => [f.severity, f.rule]), [['warn', rule]], `${label}: ${JSON.stringify(findings)}`);
+    assert.ok(findings[0].detail.startsWith(opening), findings[0].detail);
+    assert.equal(runPreflight(dir).pass, true, `${label}: a lost source list blocked the gate`);
+  }
+  const dir = makePassingProject();
+  fs.rmSync(resolve(dir, PATHS.sources));
+  assert.deepEqual(runCheck('corpus-shape', snapshot(dir)).map((f) => [f.severity, f.rule]), [['pass', 'shape']]);
+});
+
+// Independent audit 2026-11-04, its harness case S04 and open question 9: a plan.json that is not there
+// passed the gate, while a truncated one failed (`plan-unparsed`). The plan is required and a gate
+// marker, as the contract, the evidence table and raw/ are, and corpus-shape names its loss in every
+// gated project (ADR-0233).
+test('corpus-shape: a missing plan.json fails, named as the cause, and so does a directory in its place', () => {
+  for (const [label, lose, opening] of [
+    ['deleted', (dir) => fs.rmSync(resolve(dir, PATHS.plan)), `${PATHS.plan} does not exist`],
+    ['a directory in its place', (dir) => { fs.rmSync(resolve(dir, PATHS.plan)); fs.mkdirSync(resolve(dir, PATHS.plan)); },
+      `${PATHS.plan} is not a readable file (a directory, or a file that could not be read)`],
+  ]) {
+    const dir = makePassingProject();
+    lose(dir);
+    const findings = runCheck('corpus-shape', snapshot(dir));
+    assert.deepEqual(findings.map((f) => [f.severity, f.rule]), [['fail', 'plan-missing']], `${label}: ${JSON.stringify(findings)}`);
+    assert.ok(findings[0].detail.startsWith(`${opening} - a gated project keeps its collection plan there`), findings[0].detail);
+    assert.deepEqual(runPreflight(dir).failures.map((f) => `${f.check}/${f.rule}`), ['corpus-shape/plan-missing'], `${label}: the gate passed without its plan`);
+  }
+});
+
 // Found 2026-10-03 (output-reliability audit, G2): `U_99` was dropped by readCorpus and
 // runChecks reported nothing - a blocking question vanished on a typo.
 test('hygiene: a row whose ID does not match its table fails, naming the table, the ID and the line - once', () => {

@@ -498,8 +498,42 @@ function unknownClosure(corpus, options = {}) {
 
 // ---------------------------------------------------------------- 7. subtopic-coverage
 
+/**
+ * A file that is there and holds no table any check reads, as `{ rule, detail, remedy }`, or null
+ * (ADR-0233): something at the path that is not a readable file (`<name>-unreadable`), or a file
+ * holding no table with `header`'s columns outside a code block or an HTML comment
+ * (`<name>-unparsed`). `artifact` is the snapshot's `{ present, found, unreadable }` for it. Where
+ * the reader named why it found no table - a block above it never closed, a header GitHub makes no
+ * table of - hygiene fails it as a `table-split` at the header's line, with the fix, and the remedy
+ * sends the reader there rather than to git.
+ */
+function unreadTable(corpus, { name, rel, header, artifact = {}, what }) {
+  if (artifact.unreadable) {
+    return { rule: `${name}-unreadable`, detail: `${rel} is not a readable file (a directory, or a file that could not be read)`,
+      remedy: 'make it a readable file again, from git' };
+  }
+  if (!artifact.present || artifact.found) return null;
+  const why = corpus.problems.find((p) => p.kind === 'table-split' && p.artifact === rel);
+  return {
+    rule: `${name}-unparsed`,
+    detail: `${rel} holds no ${what} (a header row of ${header.join(' | ')}, outside a code block or an HTML comment)`,
+    remedy: why ? `hygiene's table-split at ${rel}:${why.line} names what keeps that table from GitHub, and the fix`
+      : 'restore the table from git, or move it out of the code block or the comment that holds it',
+  };
+}
+
 function subtopicCoverage(corpus) {
   const out = [];
+  // A map that is there and that no check reads is a coverage claim lost, not one never made: its GAP
+  // rows passed unjudged under the one warning a project with no map gets (independent audit
+  // 2026-11-04, FP-011's residual, its harness case S21 and open question 9; the owner's decision of
+  // 2026-11-08, D5 b; ADR-0233). A map that is not there keeps that warning (AGENTS.md, rule 1).
+  const lost = unreadTable(corpus, { name: 'map', rel: PATHS.map, header: HEADERS.subtopics, what: 'subtopic table',
+    artifact: { present: corpus.map.present, found: corpus.map.table?.found, unreadable: corpus.map.unreadable } });
+  if (lost) {
+    return [finding('fail', 'subtopic-coverage', lost.rule,
+      `${lost.detail} - the map is there, so its rows are a coverage claim, and no check reads them: a GAP among them passes unjudged; ${lost.remedy}`)];
+  }
   if (!corpus.map.present || !corpus.subtopics.length) {
     return [finding('warn', 'subtopic-coverage', 'no-coverage-claim',
       `no coverage claim: ${PATHS.map} has no subtopic rows, so the gate cannot tell a thorough contract from a shallow one`)];
@@ -1383,6 +1417,24 @@ function corpusShape(corpus) {
   if (lost) {
     out.push(finding('fail', 'corpus-shape', lost.rule,
       `${lost.detail} - a gated project keeps its evidence table there; restore the file rather than editing the citations that now point at nothing`));
+  }
+  // The plan is required and a gate marker, as the contract, the evidence table and raw/ are, and its
+  // loss was the one corpus-shape passed over: a truncated plan failed and a missing one passed
+  // (independent audit 2026-11-04, its harness case S04 and open question 9; ADR-0233). A plan that
+  // parses to no object is a `plan-unparsed` problem, above.
+  if (!corpus.planPresent) {
+    out.push(finding('fail', 'corpus-shape', 'plan-missing',
+      `${PATHS.plan} ${corpus.planUnreadable ? 'is not a readable file (a directory, or a file that could not be read)' : 'does not exist'}`
+      + ' - a gated project keeps its collection plan there, and research.mjs refuses to run without it; restore it from git, '
+      + 'or write one: an object with "topic", "queries" and "urls"'));
+  }
+  // The source list is not required, and no check reads it: one that is there and holds no table the
+  // reader reads is named, not blocked; one that is not there is not named (the owner's decision of
+  // 2026-11-08, D5 b; ADR-0233).
+  const sources = unreadTable(corpus, { name: 'sources', rel: PATHS.sources, header: HEADERS.sources, what: 'source table', artifact: corpus.sourcesFile });
+  if (sources) {
+    out.push(finding('warn', 'corpus-shape', sources.rule,
+      `${sources.detail} - the collector lists each page it fetched there, and that list is not read; ${sources.remedy}`));
   }
   if (!out.length) out.push(finding('pass', 'corpus-shape', 'shape', 'the corpus parses cleanly'));
   return out;
