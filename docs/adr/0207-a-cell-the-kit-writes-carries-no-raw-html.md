@@ -1,6 +1,6 @@
 # ADR-0207 — A cell the kit writes carries no raw HTML: each `<` is escaped, but a URL's
 
-- **Date:** 2026-11-08 (amended twice the same day, below)
+- **Date:** 2026-11-08 (amended twice the same day, and again on 2026-11-09, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/corpus.mjs` (`escapeRawHtml`; `escapedCells` behind `appendRow` and
   `upsertRow`), `fetchproof/lib/artifact-state.mjs` (`findingsReviewState`),
@@ -9,13 +9,17 @@
   `scaffold.mjs`, `decompose.mjs`, `brief.mjs`, `timeline.mjs`, `bin/new-project.mjs` and
   `template/research/MAP.md`; by the second amendment, `escapeAnywhere` and `unglued` in
   `corpus.mjs`, `renderGateWarnings` in `render.mjs`, the prior's and the known unknowns' quotes
-  in `brief.mjs`, and `collection-attempts` in `checks.mjs`
+  in `brief.mjs`, and `collection-attempts` in `checks.mjs`; by the third amendment, `escapeRawHtml`,
+  `escapeAroundCode`, `urlMatch` and `wwwMatch` in `corpus.mjs`, the known unknowns' parts in
+  `brief.mjs` and `renderGateWarnings` in `render.mjs`
 - **Prompted by:** the fresh-eyes review of #441 and #442 (2026-11-08), M-H1, high, a regression of
   #441: the kit's own collector wrote a page's text into a cell that put the cell's own table in
   doubt, and every later write to that table was refused. Amended for the fresh-eyes re-review of
   ab08129 (2026-11-08), F1 to F5, which found the class still open; and again for the re-review of
   c0bdbbf (2026-11-08), C36b-F1 to C36b-F4 and C36b-F6, which found it open in two more writers and
-  two regressions of the first amendment.
+  two regressions of the first amendment; and again for the re-review of e5d445e (2026-11-09),
+  C36c-F1 to C36c-F3, which found it open at a vertical tab or a form feed and two regressions of the
+  second amendment.
 - **Relates to:** ADR-0203 (decision 8: raw HTML in a cell that leaves the browser in a comment or a
   quoted value puts the cell's own table in doubt), ADR-0204 (the writers refuse such a table),
   ADR-0003 (one writer family), ADR-0087 and ADR-0192 (a quote is compared normalized), ADR-0016
@@ -362,9 +366,13 @@ Decision:
      warnings as printed (ADR-0143), so an audit printed before with such a warning earns a new
      version when printed again, and none is overwritten (`writeImmutable`);
    - the two parts of a KNOWN-UNKNOWN's Evidence cell the brief prints apart.
+   (The warnings and the parts keep the code spans they pair themselves: the third amendment,
+   C36c-F2 and C36c-F3.)
    A cell, a topic, a heading and the timeline's detail keep `escapeRawHtml`: each is one run of
    inline text GitHub reads as it reads a cell, where the reader's reading is exact and leaves no
-   backslash in a code span or a link's text.
+   backslash in a code span or a link's text. (Not at a vertical tab or a form feed, where the
+   reader's bare link stopped short of GitHub's and a cell the kit wrote was left glued: the third
+   amendment, C36c-F1.)
 2. **`unglued` does work in proportion to the text** (C36b-F4). One reading of the reader's undoes,
    in order, each glued link whose context the links undone before it leave as it was: what an
    undone link ran over, and the raw HTML the reader read after it, is read as text from then on, so
@@ -379,6 +387,7 @@ Decision:
    shapes below and one text nested deeper than four readings.
 3. **A link is judged by where GitHub's stops** (found here): at the first space, tab, line feed,
    carriage return or `<` after it, not where the reader's `urlMatch` and `wwwMatch` end it.
+   (Since the third amendment they end it there too.)
 4. **`collection-attempts` compares the cited row's URL with the ledger's as a URL** (`urlKey`), as
    its neighbours - `url-mismatch`, staleness, supersession - compare it (C36b-F3). A URL a
    KNOWN-UNKNOWN's Evidence cell names is still found in the cell's text as written.
@@ -419,7 +428,8 @@ Rejected alternatives:
   write otherwise; whether a URL was reached for is a question about the URL.
 - **End the reader's bare link where GitHub's ends** (`urlMatch`, `wwwMatch`). The reader is
   ADR-0203's and reads the six spaces there by its own record, and another commit is changing it;
-  the writers judging by GitHub's stop close their side, and the reader's is recorded below.
+  the writers judging by GitHub's stop close their side, and the reader's is recorded below. (Done
+  by the third amendment, once that commit had landed.)
 
 Consequences:
 
@@ -431,14 +441,143 @@ Consequences:
   unchanged corpus; the one before is untouched, and stays hidden on GitHub.
 - A prior's quote and a known unknown's parts may show a backslash inside a code span, before the
   `:` of a URL that runs into a `<` there; so may a crafted text past four readings, anywhere it
-  holds such a URL in a code span.
+  holds such a URL in a code span. (And before each `<` in a code span, which this did not name,
+  C36c-F2; a known unknown's parts show neither since the third amendment.)
 - Not covered: the kit's reader still ends a bare link at a vertical tab or a form feed, so a
   hand-written cell holding such a URL glued to raw HTML is judged while GitHub hides what follows
-  it.
+  it. (Not a hand-written cell only: a cell the kit wrote left a later URL glued, C36c-F1. Both are
+  closed by the third amendment.)
 
 Trigger to revisit: a file prints the gate's warnings other than through `renderGateWarnings` -
 route it there; a writer places text from outside where GitHub does not read it as one run of
 inline text - write it through `escapeAnywhere`; the reader's `urlMatch` and `wwwMatch` follow
 GitHub past a vertical tab and a form feed (an ADR-0203 change) - `unglued` may judge by the
-reader's stop again; GitHub links a bare URL `escapeAnywhere` does not try - a scheme or a `www`
-spelled otherwise - extend its pass.
+reader's stop again (fired 2026-11-09: the third amendment, which keeps `linkStop` and reads a text
+holding either out of context); GitHub links a bare URL `escapeAnywhere` does not try - a scheme or
+a `www` spelled otherwise - extend its pass.
+
+## Amendment, 2026-11-09 - a text holding a vertical tab or a form feed is undone out of context, the reader reads a bare link there as GitHub does, and a list item keeps the code spans it pairs itself
+
+The re-review of e5d445e (2026-11-09), the second amendment's commit, found the class still open at a
+vertical tab or a form feed (C36c-F1, medium; not a regression, as the parent wrote the same bytes)
+and two regressions of the second amendment (C36c-F2, medium; C36c-F3, low); its breaker's report
+holds each finding's probe and GitHub's renders. With them the reader's own stop at those two
+characters, which the second amendment left not covered (found while fixing the re-review of
+c0bdbbf), is closed. A bug fix under ADR-0117, done under the instruction and decisions this ADR
+cites: no check, flag, refusal, error code, configuration key or file format is added.
+
+- **C36c-F1, medium: a later URL left glued past a vertical tab or a form feed.** GitHub's bare link
+  runs on over both and takes in a `[` or a backtick after one; the reader's ended there, read a
+  bracket or a code span opened, and tried no later link inside it. `unglued` takes its links, and the
+  context after each, from the reader, so a page's title `Docs http://a.example/x`, a vertical tab,
+  `[y http://b.example/z<?x > <!-- ?> tail` was written into EVIDENCE.md's Finding and SOURCES.md's
+  title with its second URL glued to the escaped `<`. GitHub linked it, took the backslash in, and hid
+  the second row, the sources table and, through the brief's verified table, its judged sections, in
+  both modes, while the kit judged them. The second amendment's consequence named only a hand-written
+  cell as not covered, and its decision 1 called the reading of a cell exact; neither held at those
+  two characters. The Firecrawl route keeps a page's title as given, and the map writes search titles
+  and page headings through the same escape.
+- **C36c-F2, medium, a regression: a known unknown's day-one command in a code span.** The second
+  amendment wrote each part of a KNOWN-UNKNOWN's Evidence cell through `escapeAnywhere`, which escapes
+  a `<` inside a code span too and writes a backslash before the `:` of a URL that runs into one, and
+  GitHub shows both there. A day-one `curl -H "Authorization: Bearer <token>"
+  https://api.example.com/v1/users/<id>`, written by hand as AGENTS.md rule 3 asks, read with three
+  backslashes in the brief, and failed in curl when copied. The second amendment's consequence named
+  only the backslash before the `:`.
+- **C36c-F3, low, a regression: a warning quoting a code span.** A reviewer's short quote of
+  `<select>`, which `quote-too-short` copies into its warning, showed a backslash before the `<` in
+  the brief, the audits and the package's two files.
+- **Found fixing them.** The reader also began a `www.` link after a vertical tab or a form feed,
+  where GitHub begins none (`www_match` asks `cmark_isspace` of the character before it as well):
+  GitHub then pairs the backtick the reader's link had taken in, and a cell holding `a`, a vertical
+  tab, `www.x.example`, a backtick, `b `, a backtick, `<?x > <!-- ?>` and a backtick hid the rest of
+  its page in both modes while the kit judged the table, as did a paragraph opening with a vertical
+  tab or a form feed before the same text (rendered 2026-11-09). The second
+  amendment set aside ending the reader's bare link where GitHub's ends while another commit changed
+  the reader; that commit has landed, and the trigger above names this change.
+
+Decision:
+
+1. **A text holding a vertical tab or a form feed is undone out of context** (`escapeRawHtml`): its
+   bare links go through `unlinked`, as `unglued`'s go past four readings, with no reading of a
+   bracket or a backtick; any other text is read by `unglued` as before. The review's four shapes are
+   written with a backslash before the second URL's `:`, or the dot after its `www`, and GitHub shows
+   both rows, the sources table and what follows them in both modes (rendered 2026-11-09; the
+   breaker's remedy probe, the same bytes, was rendered so before). The cost is `unlinked`'s: a
+   backslash GitHub would not have needed, shown only inside a code span of such a text.
+2. **The reader reads a bare link at a vertical tab and a form feed as GitHub does** (`urlMatch` and
+   `wwwMatch`, through `LINK_SPACE`: a space, a tab, a line feed or a carriage return, the four of
+   `cmark_isspace`): a link runs on over both, and a `www.` one starts after neither. A cell written
+   by hand holding a URL glued to raw HTML across one, or a `www.` after one with a code span after
+   it, now puts its table in doubt, as GitHub hides what follows it; a host after `http://` that is a
+   vertical tab, which GitHub links, stays judged. ADR-0203 recorded no decision on those six spaces;
+   the reader's own record, the comment over its inline reading, is corrected. No corpus in this
+   repository holds either character (724 Markdown files read 2026-11-09), and the preflight verdict
+   of the root corpus and of each of the 43 projects under `docs/decisions/` reads as before.
+3. **A gate warning and each part of a known unknown's Evidence cell keep the code spans they pair
+   themselves** (`escapeAroundCode`, `corpus.mjs`; `knownUnknowns` in `brief.mjs` writes both parts
+   through it, and `renderGateWarnings` in `render.mjs` each warning, its list item and its Fix line
+   together, as GitHub reads them as one paragraph). The text is written as `escapeAnywhere` writes
+   it, but a code span is left as it stands where that would put a backslash inside one. The spans
+   are read as GitHub reads them once nothing else can take a backtick in, and nothing else is let
+   to: each `<` outside them is escaped, so no raw HTML is read; a backslash goes before the `:` or
+   the dot of each bare URL outside them whose run reaches an escaped `<` or the backticks that open a
+   span, which GitHub's link would take in; and a text holding a closing bracket followed by `(` or
+   `[`, where a link's destination, title or label may take backticks in, or a span over a line end,
+   is `escapeAnywhere`'s whole. What the brief writes before a part, the label `Known so far:` or
+   `Day-one verification:`, holds no backtick, bracket or `<`, and a warning is escaped whole, its
+   check, rule and rows with it. The result is read back by the reader (`footnoteRefs`), and where it
+   finds raw HTML or a link glued to an escaped `<` in it, the text is `escapeAnywhere`'s. A warning
+   or a part with nothing to escape inside a span is written as before.
+
+Rejected alternatives:
+
+- **For C36c-F1, collapse the white space of a Firecrawl title** (the review's narrower option), as
+  the keyless route's `titleOf` does. The map's search titles and page headings, and a route still to
+  come, take the same escape and would stay open, and a title would no longer be kept as given.
+- **For C36c-F1, the reader's fix alone** (decision 2), `unglued` judging by the reader's stop again
+  as the trigger above allowed. It closes the shapes rendered, but leaves the writer on a reading the
+  reviews found wrong twice at these two characters; out of context there is no reading to be wrong,
+  and a text holding either is rare.
+- **For C36c-F2 and C36c-F3, the review's other option: record the backslash in the consequence.** A
+  copied command stays broken, in the one file phase 2 must read.
+- **Leave a `<` alone inside every pair of backticks the text holds, part by part, and escape the
+  rest by `escapeAnywhere`** (the review's fix read literally). A bare URL glued to a span's opening
+  backticks takes them into its link on GitHub, so the span is none and its `<` is raw: split out of a
+  cell's bracket, `ask at http://x.example/a` and a code span holding `<?x > <!-- ?>` hid the item,
+  the Decision section and all after it in both modes, GitHub's link ending in the backtick (rendered
+  2026-11-09; the reader reads it so). Such a URL is undone instead.
+- **The reader's own code spans** (an output of `footnoteRefs`, as `unglued` takes its links): one
+  grammar for both, as this ADR's first trigger asks. It would add an output to the reader's inline
+  function for one writer, where, with the rest escaped and those links undone, the spans need only
+  backticks, backslashes and autolinks; and the reader reads the result back (decision 3), so where
+  the two readings part, every `<` is escaped.
+- **The same for the prior.** A prior is several blocks, which GitHub splits by its block grammar, and
+  a span is paired within one; the second amendment's reason against copying that grammar into the
+  writer stands. A prior's code spans keep `escapeAnywhere`'s backslashes.
+- **The same for a cell.** Decision 1 and its rejected alternative stand for a cell: no cell has been
+  reported for its backslash (this ADR's first trigger), and a cell the brief or the audit copies is
+  printed as written.
+
+Consequences:
+
+- The brief shows a known unknown's day-one command and a warning's quoted code span as written,
+  with nothing after them in doubt (rendered both modes, 2026-11-09), and the audits and the
+  package's two files print the warnings as the brief does. An audit printed before with such a
+  warning earns a new version when printed again; none is overwritten.
+- In a warning or a part, a bare URL glued to a code span's opening backticks loses its link, a
+  backslash before its `:`, where GitHub had linked it over the backticks.
+- A cell, a title or a heading holding a vertical tab or a form feed and a URL glued to raw HTML may
+  show a backslash inside a code span of it.
+- A cell written by hand holding a URL glued to raw HTML across a vertical tab or a form feed, or a
+  `www.` after one before a code span, puts its table in doubt, and the writers refuse that table
+  (ADR-0204) until it is escaped. For a URL glued so the refusal's remedy does not undo it, as the
+  first amendment's Not covered records for a row written before; a backslash before the URL's `:`
+  does.
+- Not covered: a prior's code spans (above).
+
+Trigger to revisit: GitHub's autolink extension reads a vertical tab or a form feed as a space - read
+the six again in `LINK_SPACE`; a code span of a warning or a part is reported with a backslash it
+should not show, or raw HTML is found after one - read the spans with the reader's grammar; a writer
+places text from outside as the whole text of a list item after a label of its own - write it
+through `escapeAroundCode`.

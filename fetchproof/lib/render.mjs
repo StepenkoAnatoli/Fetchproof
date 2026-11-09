@@ -1,7 +1,7 @@
 // render.mjs - terminal tables and Markdown findings. Presentation only (ADR-0143).
 
 import path from 'node:path';
-import { escapeAnywhere } from './corpus.mjs';
+import { escapeAroundCode } from './corpus.mjs';
 
 const SEVERITY_ORDER = { fail: 0, warn: 1, info: 2, pass: 3 };
 
@@ -42,14 +42,17 @@ export function renderFindings(findings, { showPass = false } = {}) {
  * its cell, where GitHub links nothing. Printed as given, `<?x > <!-- ?>` there hid all that followed
  * the list on GitHub - the brief's verified table, the audit's three tables, the package's review
  * steps (the re-review of c0bdbbf, C36b-F1; ADR-0207, amended). So a warning's detail, fix and
- * targets are written as text read anywhere (`escapeAnywhere`), their line ends as spaces so that
- * each stays one list item; one with no `<` and no line end prints as given.
+ * targets are written as text read anywhere, their line ends as spaces so that each stays one list
+ * item; one with no `<` and no line end prints as given. A code span the warning pairs itself is
+ * left as it stands (`escapeAroundCode`): a backslash before its `<` showed, as in a short quote of
+ * `<select>` in one (the re-review of e5d445e, C36c-F3). The item and its Fix line are one paragraph,
+ * where GitHub pairs backticks across the line, so the two are escaped together.
  */
 export function renderGateWarnings(verdict) {
   if (!verdict) return '**Gate warnings: not evaluated in this run.**';
   if (!Array.isArray(verdict.warnings)) return '**Gate warnings: not supplied with this evaluation.**';
   const warnings = verdict.warnings;
-  const shown = (value) => escapeAnywhere(String(value).replace(/\r\n?|\n/g, ' '));
+  const oneLine = (value) => String(value).replace(/\r\n?|\n/g, ' ');
   const lines = [
     `**Gate warnings from this evaluation: ${warnings.length}.**`,
     '',
@@ -63,9 +66,11 @@ export function renderGateWarnings(verdict) {
         ? `${finding.check}/${finding.rule}` : finding.check;
       const targets = [finding.row, finding.unknown]
         .filter((value) => value !== undefined && value !== null && String(value) !== '')
-        .map(shown);
-      lines.push(`- **${code}**${targets.length ? ` (${targets.join(', ')})` : ''}: ${shown(finding.detail)}`);
-      if (finding.fix) lines.push(`  Fix: ${shown(finding.fix)}`);
+        .map(oneLine);
+      const item = `**${code}**${targets.length ? ` (${targets.join(', ')})` : ''}: ${oneLine(finding.detail)}`;
+      const [head, fix] = escapeAroundCode(finding.fix ? `${item}\nFix: ${oneLine(finding.fix)}` : item).split('\n');
+      lines.push(`- ${head}`);
+      if (fix !== undefined) lines.push(`  ${fix}`);
     }
   }
   return lines.join('\n');

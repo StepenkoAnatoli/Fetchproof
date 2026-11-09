@@ -5,7 +5,7 @@
 // sections through it, so the writer and its readers cannot drift.
 
 import { PATHS, resolve, readText, writeText, today, documentCommand, sha256, foldLineEndings, keepBackup } from './core.mjs';
-import { readCorpus, sectionOf, claimOf, captureOf, escapeAnywhere, escapeLine } from './corpus.mjs';
+import { readCorpus, sectionOf, claimOf, captureOf, escapeAnywhere, escapeAroundCode, escapeLine } from './corpus.mjs';
 import { readPrior, onDiskOf, unrecordedDetail } from './prior.mjs';
 import { renderGateWarnings } from './render.mjs';
 
@@ -275,11 +275,13 @@ function knownUnknowns(corpus) {
     if (at < 0) return [`Day-one verification: ${text || '_not stated_'}`];
     // The author may have written the cell as the brief prints it: its own label is not doubled.
     // The two parts of the cell are each a list item of their own, read by GitHub apart from the
-    // brackets and backticks of the cell, so they are escaped as text read anywhere (`escapeAnywhere`;
-    // a part of a cell moved out of its brackets, as the re-review of c0bdbbf, C36b-F1, found a gate
-    // warning moving a quote).
-    const known = escapeAnywhere(text.slice(0, at).trim().replace(/^known so far\s*[:-]\s*/i, ''));
-    const stepText = escapeAnywhere(text.slice(at).replace(LABEL, '').trim());
+    // brackets and backticks of the cell, so they are escaped as text read anywhere (a part of a cell
+    // moved out of its brackets, as the re-review of c0bdbbf, C36b-F1, found a gate warning moving a
+    // quote), but for the code spans each part pairs itself, which its label leaves as GitHub pairs
+    // them: a day-one command in one is shown as written, its `<token>` and its URL with no backslash,
+    // and copies so (`escapeAroundCode`; the re-review of e5d445e, C36c-F2).
+    const known = escapeAroundCode(text.slice(0, at).trim().replace(/^known so far\s*[:-]\s*/i, ''));
+    const stepText = escapeAroundCode(text.slice(at).replace(LABEL, '').trim());
     return [...(known ? [`Known so far: ${known}`] : []), `Day-one verification: ${stepText || '_not stated_'}`];
   };
   return rows.map((u) => `- **${u.id}** - ${u.text}\n${lines(u.evidence).map((l) => `  - ${l}`).join('\n')}`).join('\n');

@@ -3131,3 +3131,100 @@ test('escapeAnywhere leaves no bare URL glued to an escaped `<`, however GitHub 
     assert.equal(escapeAnywhere(written), written, `${JSON.stringify(value)}: written again, it changed`);
   }
 });
+
+// The re-review of e5d445e (2026-11-09), C36c-F1: GitHub's bare link runs on over a vertical tab and a form feed,
+// and takes in a `[` or a backtick after one, where the reader's link stopped and the reader read a bracket or a
+// code span opened, in which it tried no later link; `unglued` works from the reader's links, so it left a later
+// URL glued to an escaped `<`. A page's title `Docs http://a.example/x`, a vertical tab, `[y http://b.example/z`
+// and `<?x > <!-- ?>`, written so into EVIDENCE.md and SOURCES.md, hid the second row, the sources table and the
+// brief's judged sections in both of GitHub's modes while the kit judged them. A text holding either is now read
+// out of context (`unlinked`), and the reader reads its link as GitHub does. On the code before, the second URL
+// was left glued.
+test('escapeRawHtml leaves no later URL glued past a vertical tab or a form feed and a bracket or a backtick', () => {
+  const BS = String.fromCharCode(92);
+  const BT = String.fromCharCode(96);
+  const { escapeRawHtml } = corpusLib;
+  const pi = `${BS}<?x > ${BS}<!-- ?>`;
+  for (const space of [String.fromCharCode(11), String.fromCharCode(12)]) {
+    for (const [value, written] of [
+      [`Docs http://a.example/x${space}[y http://b.example/z<?x > <!-- ?> tail`, `Docs http://a.example/x${space}[y http${BS}://b.example/z${pi} tail`],
+      [`Docs http://a.example/x${space}${BT}y http://b.example/z<?x > <!-- ?>${BT} tail`, `Docs http://a.example/x${space}${BT}y http${BS}://b.example/z${pi}${BT} tail`],
+      [`Docs www.a.example/x${space}[y www.b.example/z<?x > <!-- ?> tail`, `Docs www.a.example/x${space}[y www${BS}.b.example/z${pi} tail`],
+    ]) {
+      assert.equal(escapeRawHtml(value), written, JSON.stringify(value));
+      assert.equal(escapeRawHtml(written), written, `${JSON.stringify(value)}: written again, it changed`);
+      // Written as a cell, its row and the next are read: GitHub showed both, and what follows, in both modes.
+      const dir = makeProject();
+      appendRow(dir, PATHS.evidence, HEADERS.evidence, ['E-01', '2026-11-09', 'S', 'https://example.invalid/a', value, 'research/raw/a.md']);
+      appendRow(dir, PATHS.evidence, HEADERS.evidence, ['E-02', '2026-11-09', 'S', 'https://example.invalid/b', 'an ordinary row', 'research/raw/b.md']);
+      const text = readText(resolve(dir, PATHS.evidence));
+      assert.equal(tableHidden(text, HEADERS.evidence), null, JSON.stringify(value));
+      assert.deepEqual(parseTable(text, HEADERS.evidence).rows.map((r) => r.ID), ['E-01', 'E-02'], JSON.stringify(value));
+    }
+  }
+});
+
+// Found while fixing the re-review of c0bdbbf (2026-11-08), and its other half while fixing the re-review of
+// e5d445e (2026-11-09): the reader's `urlMatch` and `wwwMatch` read a vertical tab and a form feed as a space, and
+// `cmark_isspace` holds neither. So the reader ended a bare link at one where GitHub's runs on, up to a `<` and the
+// backslash before it, which it takes in; and it began a `www.` link after one where GitHub begins none, and pairs
+// the backtick the reader's link had taken in instead. Written by hand into a cell, a URL glued so across either,
+// or a `www.` after either with a code span after it, hid the rest of its page in both of GitHub's modes while the
+// kit judged the table (each rendered 2026-11-09). The reader now puts those tables in doubt. A `www.` after a
+// space, a host after `http://` that is a vertical tab, which GitHub links, and a URL a space ends, are judged as
+// before. On the code before, every table was judged.
+test('the reader runs a bare link past a vertical tab or a form feed, and starts a www one after neither, as GitHub does', () => {
+  const BS = String.fromCharCode(92);
+  const BT = String.fromCharCode(96);
+  const VT = String.fromCharCode(11);
+  const pi = '<?x > <!-- ?>';
+  const escaped = `${BS}<?x > ${BS}<!-- ?>`;
+  const page = (cell) => ['| ID | Text |', '|---|---|', `| R-1 | ${cell} |`, '| R-2 | after |', '', 'After the table.', ''].join('\n');
+  for (const space of [VT, String.fromCharCode(12)]) {
+    for (const cell of [`a http://x.example/a${space}b${escaped} c`, `a www.x.example/a${space}b${escaped} c`, `a${space}www.x.example${BT}b ${BT}${pi}${BT} c`]) {
+      assert.deepEqual([tableHidden(page(cell), ['ID', 'Text'])?.kind, tableHidden(page(cell), ['ID', 'Text'])?.line], ['doubt', 1], JSON.stringify(cell));
+    }
+  }
+  for (const cell of [`a www.x.example${BT}b ${BT}${pi}${BT} c`, `a http://${VT}${BT}b ${BT}${pi}${BT} c`, `a http://x.example/a b${escaped} c`]) {
+    assert.equal(tableHidden(page(cell), ['ID', 'Text']), null, JSON.stringify(cell));
+  }
+});
+
+// The re-review of e5d445e (2026-11-09), C36c-F2 and C36c-F3: `escapeAnywhere` writes a backslash before each `<`
+// in a code span too, and before the `:` of a URL that runs into one, and GitHub shows both there - in the brief,
+// a known unknown's day-one `curl` command, which then failed when copied, and a gate warning quoting `<select>`.
+// `escapeAroundCode` leaves each code span the text pairs itself as it stands, escapes the rest as `escapeAnywhere`
+// does, and undoes a bare link that would take a span's backticks in, as GitHub's would; a text holding `](` or
+// `][`, after which a link may take backticks in, is escaped whole. A table below each result stays judged. On
+// the code before, there was no such function.
+test('escapeAroundCode leaves the code spans a text pairs itself as they stand, with no raw HTML around them', () => {
+  const BS = String.fromCharCode(92);
+  const BT = String.fromCharCode(96);
+  const { escapeAroundCode } = corpusLib;
+  const pi = '<?x > <!-- ?>';
+  const esc = `${BS}<?x > ${BS}<!-- ?>`;
+  const curl = `${BT}curl -H "Authorization: Bearer <token>" https://api.example.com/v1/users/<id>${BT}`;
+  const cases = [
+    [`run ${curl} with a live key`, `run ${curl} with a live key`],
+    [`call ${BT}GET /v1/users/<id>${BT} and read ${BT}Retry-After${BT}`, `call ${BT}GET /v1/users/<id>${BT} and read ${BT}Retry-After${BT}`],
+    [`E-01 quotes "${BT}<select>${BT} element"\nFix: quote the sentence`, `E-01 quotes "${BT}<select>${BT} element"\nFix: quote the sentence`],
+    [`${BT}<b>${BT} and <c>`, `${BT}<b>${BT} and ${BS}<c>`],
+    [`${BT}${BT}a ${BT}${pi}${BT} b${BT}${BT} then ${pi}`, `${BT}${BT}a ${BT}${pi}${BT} b${BT}${BT} then ${esc}`],
+    [`${BT}http://x.example/a${BT}<b>`, `${BT}http://x.example/a${BT}${BS}<b>`],
+    // A bare URL glued to a span's backticks would take them in, and leave the span's `<` raw.
+    [`see http://x.example/a${BT}${pi}${BT} now`, `see http${BS}://x.example/a${BT}${pi}${BT} now`],
+    [`see www.x.example/a${BT}${pi}${BT} now`, `see www${BS}.x.example/a${BT}${pi}${BT} now`],
+    // A backtick a backslash escapes, or one no run of its length closes, opens no span.
+    [`${BS}${BT}${pi}${BT} x`, `${BS}${BT}${esc}${BT} x`],
+    [`a ${BT}b ${BT}${pi}${BT} c`, `a ${BT}b ${BT}${esc}${BT} c`],
+    // After `](` a link's destination may hold the backtick: escaped whole, as `escapeAnywhere` writes it.
+    [`[a](x${BT}y) ${BT}${pi}${BT}`, `[a](x${BT}y) ${BT}${esc}${BT}`],
+    [`no span http://x.example/${pi}`, `no span http${BS}://x.example/${esc}`],
+  ];
+  const below = ['', '| ID | Text |', '|---|---|', '| R-1 | after |', '', 'After the table.', ''].join('\n');
+  for (const [value, written] of cases) {
+    assert.equal(escapeAroundCode(value), written, JSON.stringify(value));
+    assert.equal(escapeAroundCode(written), written, `${JSON.stringify(value)}: written again, it changed`);
+    assert.equal(tableHidden(`${written}\n${below}`, ['ID', 'Text']), null, `${JSON.stringify(value)}: the table below it is in doubt`);
+  }
+});

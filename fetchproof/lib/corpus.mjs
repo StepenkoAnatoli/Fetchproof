@@ -48,6 +48,8 @@ export function escapeCell(value) {
 }
 
 const BACKSLASH = String.fromCharCode(92);
+const VERTICAL_TAB = String.fromCharCode(11);
+const FORM_FEED = String.fromCharCode(12);
 
 /**
  * `text` with a backslash written before every `<` that no backslash escapes yet, so that GitHub
@@ -61,12 +63,20 @@ const BACKSLASH = String.fromCharCode(92);
  * matches its capture, as the comparison drops backslashes on both sides (`normalizeForMatch`). The
  * writers write a cell so (`escapedCells`, ADR-0207). It reads `text` as one run of inline text - a
  * cell, a heading, a line - as GitHub reads a cell; text placed otherwise goes through `escapeAnywhere`.
+ * A text holding a vertical tab or a form feed is read out of context (`unlinked`), as `unglued` reads
+ * one past four readings: GitHub's bare link runs on over both where the reader's link stopped, so a
+ * `[` or a backtick after one opened a bracket or a code span in the reader's reading that GitHub's
+ * link took in, and a later URL glued to an escaped `<` was left glued - `Docs http://a.example/x`, a
+ * vertical tab, `[y http://b.example/z<?x > <!-- ?>` in a page's title hid the rest of EVIDENCE.md and
+ * SOURCES.md on GitHub while the kit judged both (the re-review of e5d445e, C36c-F1). The reader now
+ * reads a bare link as GitHub does there (`urlMatch`, `wwwMatch`); a text holding them is not left to it.
  */
 export function escapeRawHtml(text) {
   const s = String(text ?? '');
   if (!s.includes('<')) return s;
   const out = escapedAngles(s);
-  return out.includes('://') || out.includes('www.') ? unglued(out) : out;
+  if (!out.includes('://') && !out.includes('www.')) return out;
+  return out.includes(VERTICAL_TAB) || out.includes(FORM_FEED) ? unlinked(out) : unglued(out);
 }
 
 /**
@@ -103,6 +113,15 @@ function escapedAngles(s) {
 const NO_LABELS = new Map();
 // How many of the reader's readings may undo links in `unglued` before the rest is read out of context.
 const UNGLUE_READINGS = 4;
+
+/**
+ * Whether `c` is a space where GitHub's autolink extension asks `cmark_isspace` (cmark_ctype.c, read
+ * 2026-11-08): a space, a tab, a line feed or a carriage return, and no vertical tab and no form feed.
+ * A bare link runs up to the first of them or a `<`, and one that starts `www.` is made only at the
+ * text's start or after one of them, a `*`, a `_`, a `~` or a `(` (`url_match`, `www_match`; the
+ * reader's `urlMatch` and `wwwMatch`, rendered in both of GitHub's modes on 2026-11-09).
+ */
+const LINK_SPACE = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\r';
 
 /**
  * Where GitHub's bare link from `from` stops running: the first space, tab, line feed, carriage
@@ -153,9 +172,10 @@ function withBackslashes(text, at) {
  * them, inside the corpus lock (the re-review of c0bdbbf, C36b-F4); here one reading undoes them all.
  * Past `UNGLUE_READINGS` readings that undid something - a text built to uncover one link per
  * reading - the rest is undone out of context, in one pass (`unlinked`), so the work grows with the
- * text alone. The reader's link stops at a vertical tab or a form feed, and GitHub's runs on over
- * them to the `<` (rendered in both modes, 2026-11-08), so a link is judged by where GitHub's stops
- * (`linkStop`).
+ * text alone. A link is judged by where GitHub's stops (`linkStop`), past the punctuation
+ * `autolinkDelim` takes off its end. A text holding a vertical tab or a form feed, past which the
+ * reader's link once stopped short of GitHub's (rendered in both modes, 2026-11-08), is not read here:
+ * `escapeRawHtml` undoes its links out of context (the re-review of e5d445e, C36c-F1).
  */
 function unglued(text) {
   let out = text;
@@ -182,6 +202,17 @@ function unglued(text) {
 // What ends the scheme of a bare URL whose `:` comes next: http, https or ftp, in any case.
 const SCHEME_END = /(?:https?|ftp)$/i;
 
+// Where a backslash keeps GitHub from making the bare link that may be tried at `i`, or -1: the `:`
+// after an http, https or ftp scheme, or the dot after a `www`.
+const linkTarget = (text, i) => (text[i] === ':' && text[i + 1] === '/' && text[i + 2] === '/' && SCHEME_END.test(text.slice(Math.max(0, i - 5), i)) ? i
+  : text[i] === 'w' && text.startsWith('www.', i) ? i + 3 : -1);
+
+// The end of the autolink, `<scheme:...>` or `<address>`, that opens at the `<` at `p`, or -1.
+function autolinkEnd(text, p) {
+  for (const autolink of [AUTOLINK_URI, AUTOLINK_EMAIL]) if (sticky(autolink, text, p)) return autolink.lastIndex;
+  return -1;
+}
+
 /**
  * `text`, whose `<` are escaped as `escapedAngles` escapes them, with a backslash before the `:` after
  * the scheme of each bare http, https or ftp URL, and before the dot after each `www.`, whose run
@@ -203,13 +234,144 @@ function unlinked(text) {
     }
     run = c === BACKSLASH ? run + 1 : 0;
     if (i < skip) continue;
-    const target = c === ':' && text[i + 1] === '/' && text[i + 2] === '/' && SCHEME_END.test(text.slice(Math.max(0, i - 5), i)) ? i
-      : c === 'w' && text.startsWith('www.', i) ? i + 3 : -1;
+    const target = linkTarget(text, i);
     if (target < 0) continue;
     if (i >= stop) stop = linkStop(text, i);
     if (gluedAt(text, stop)) at.push(target);
   }
   return at.length ? withBackslashes(text, at) : text;
+}
+
+/**
+ * `text` as `escapeAnywhere` writes it, but with each code span it pairs itself as it stands, where
+ * the writer places it as the whole of one paragraph's text, or as its end after text holding no
+ * backtick, no bracket and no `<`: a gate warning's list item and its Fix line, each part of a
+ * KNOWN-UNKNOWN's Evidence cell after its label. `escapeAnywhere` writes a backslash before each `<`
+ * in a code span too, and before the `:` of a URL that runs into one, and GitHub shows both there:
+ * a day-one step `curl -H "Authorization: Bearer <token>" https://api.example.com/v1/users/<id>`,
+ * copied from the brief, failed in curl, and a warning quoting `<select>` showed a backslash before
+ * it (the re-review of e5d445e, C36c-F2 and C36c-F3). The text before the part pairs no backtick of it.
+ *
+ * Its code spans are read as GitHub reads them once nothing else can take a backtick in
+ * (`codeSpans`), and nothing else is let to: each `<` outside them is escaped as `escapedAngles`
+ * escapes it, so GitHub reads no raw HTML there, and a backslash goes before the `:` or the dot of
+ * each bare URL outside them whose run reaches an escaped `<`, as `unlinked` writes it, or the
+ * backticks that open a span, which its link would take in. GitHub then pairs the backticks as
+ * `codeSpans` does, and a `<` left inside a span is code. The text is `escapeAnywhere`'s whole where
+ * that puts no backslash inside a span; where it holds `](` or `][`, after which a link's destination,
+ * title or label takes backticks in; where a span holds a line end, at which the next line may open a
+ * block; and where the reader, reading the result, finds raw HTML or a link glued to an escaped `<` in
+ * it (`footnoteRefs`) - so where the writer's reading and the reader's part, every `<` is escaped.
+ * Written again, it is unchanged.
+ */
+export function escapeAroundCode(text) {
+  const s = String(text ?? '');
+  const anywhere = escapeAnywhere(s);
+  if (anywhere === s || !s.includes('`') || s.includes('](') || s.includes('][')) return anywhere;
+  const spans = codeSpans(s);
+  // A span over a line end is not read as one: a block the next line opened would end the paragraph in it.
+  if (spans.some((span) => /[\n\r]/.test(s.slice(span.start, span.end)))) return anywhere;
+  let next = 0;
+  const inside = insertedAt(s, anywhere).some((p) => {
+    while (next < spans.length && spans[next].end <= p) next += 1;
+    return next < spans.length && spans[next].start < p;
+  });
+  if (!inside) return anywhere;
+  // The `<` escaped outside the spans, then the bare links undone there; a span is passed over whole.
+  const angles = new Set();
+  for (let i = 0, k = 0, run = 0; i < s.length; i += 1) {
+    if (k < spans.length && i === spans[k].start) {
+      i = spans[k].end - 1;
+      k += 1;
+      run = 0;
+      continue;
+    }
+    if (s[i] === '<' && run % 2 === 0 && autolinkEnd(s, i) < 0) angles.add(i);
+    run = s[i] === BACKSLASH ? run + 1 : 0;
+  }
+  const at = [...angles];
+  let skip = 0;
+  let stop = -1;
+  for (let i = 0, k = 0, run = 0; i < s.length; i += 1) {
+    if (k < spans.length && i === spans[k].start) {
+      i = spans[k].end - 1;
+      k += 1;
+      run = 0;
+      continue;
+    }
+    const c = s[i];
+    if (c === '<' && run % 2 === 0 && i >= skip) skip = Math.max(skip, autolinkEnd(s, i));
+    run = c === BACKSLASH ? run + 1 : 0;
+    if (i < skip) continue;
+    const target = linkTarget(s, i);
+    if (target < 0) continue;
+    if (i >= stop) stop = linkStop(s, i);
+    const glued = s[stop] === '<' && (s[stop - 1] === BACKSLASH || angles.has(stop));
+    if (glued || (k < spans.length && spans[k].start < stop)) at.push(target);
+  }
+  const out = withBackslashes(s, at);
+  const raw = [];
+  const links = [];
+  footnoteRefs(out, NO_LABELS, raw, links);
+  return raw.length || links.some((link) => gluedAt(out, linkStop(out, link.end))) ? anywhere : out;
+}
+
+/**
+ * The code spans of `text`, `{ start, end }` each and in order, as GitHub reads them where no raw
+ * HTML and no bare link takes a backtick in (`escapeAroundCode`): a run of backticks that no
+ * backslash escapes opens one, and the next run of exactly its length closes it - over backslashes,
+ * which escape nothing inside (`scan_to_closing_backticks`); a run over 1000 closes none, as in
+ * `footnoteRefs`. An autolink is read first, as GitHub reads it, and holds none.
+ */
+function codeSpans(text) {
+  const runs = new Map();
+  for (let p = text.indexOf('`'); p >= 0;) {
+    let q = p + 1;
+    while (text[q] === '`') q += 1;
+    if (q - p <= 1000) {
+      if (runs.has(q - p)) runs.get(q - p).push(p);
+      else runs.set(q - p, [p]);
+    }
+    p = text.indexOf('`', q);
+  }
+  const passed = new Map();
+  const closer = (length, from) => {
+    const list = runs.get(length) ?? [];
+    let i = passed.get(length) ?? 0;
+    while (i < list.length && list[i] < from) i += 1;
+    passed.set(length, i);
+    return i < list.length ? list[i] : -1;
+  };
+  const spans = [];
+  for (let i = 0; i < text.length;) {
+    const c = text[i];
+    if (c === BACKSLASH) {
+      i += PUNCT.test(text[i + 1] ?? '') ? 2 : 1;
+    } else if (c === '<') {
+      const end = autolinkEnd(text, i);
+      i = end < 0 ? i + 1 : end;
+    } else if (c === '`') {
+      let q = i + 1;
+      while (text[q] === '`') q += 1;
+      const end = q - i <= 1000 ? closer(q - i, q) : -1;
+      if (end >= 0) spans.push({ start: i, end: end + (q - i) });
+      i = end < 0 ? q : end + (q - i);
+    } else {
+      i += 1;
+    }
+  }
+  return spans;
+}
+
+// The places in `text` before which `written`, `text` with backslashes written into it before
+// characters that are not backslashes, holds one more.
+function insertedAt(text, written) {
+  const at = [];
+  for (let i = 0, j = 0; j < written.length; j += 1) {
+    if (text[i] === written[j]) i += 1;
+    else at.push(i);
+  }
+  return at;
 }
 
 /**
@@ -435,7 +597,9 @@ const LIST_SPACE = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\f' ||
 // against `gh api markdown` on 2026-11-07 (re-review of dde656a, F-2 and F-3). A space here is one of
 // the six of HTML_SPACE, the scanners' `spacechar`. Where cmark-gfm asks `cmark_isspace` instead - to
 // trim a text, to end an autolink - it holds four of them, with no vertical tab and no form feed
-// (cmark_ctype.c, read 2026-11-08); the kit reads the six there as well.
+// (cmark_ctype.c, read 2026-11-08). The kit reads the four where a bare link ends and where a `www.` one
+// may start (`LINK_SPACE`, since 2026-11-09: read as six, both had judged tables GitHub hid), and the six
+// where a text is trimmed, as before.
 
 const trimSpace = (s) => {
   let a = 0;
@@ -764,19 +928,25 @@ function urlMatch(text, p) {
   const domain = checkDomain(text, p + 3, true);
   if (!domain) return -1;
   let end = p + 3 + domain;
-  while (end < text.length && !HTML_SPACE(text[end]) && text[end] !== '<') end += 1;
+  while (end < text.length && !LINK_SPACE(text[end]) && text[end] !== '<') end += 1;
   end = autolinkDelim(text, p, end);
   return end > p ? end : -1;
 }
 
-// The end of the www autolink at `p` (`www_match`), or -1: after a space, `*`, `_`, `~` or `(`.
+// The end of the www autolink at `p` (`www_match`), or -1: after a space, `*`, `_`, `~` or `(`. Both
+// bare links run on over a vertical tab and a form feed, and this one starts after neither, as
+// `cmark_isspace` holds neither (`LINK_SPACE`). Read as spaces there, a link ended at one where GitHub's
+// ran on and took in the backslash before a `<` (found while fixing the re-review of c0bdbbf, 2026-11-08),
+// and a link started after one where GitHub made none and paired a backtick the reader's link had taken in
+// (found while fixing the re-review of e5d445e, 2026-11-09): either way the reader judged a table GitHub
+// hid in both modes (rendered 2026-11-09).
 function wwwMatch(text, p) {
-  if (p > 0 && !'*_~('.includes(text[p - 1]) && !HTML_SPACE(text[p - 1])) return -1;
+  if (p > 0 && !'*_~('.includes(text[p - 1]) && !LINK_SPACE(text[p - 1])) return -1;
   if (!text.startsWith('www.', p)) return -1;
   const domain = checkDomain(text, p, false);
   if (!domain) return -1;
   let end = p + domain;
-  while (end < text.length && !HTML_SPACE(text[end]) && text[end] !== '<') end += 1;
+  while (end < text.length && !LINK_SPACE(text[end]) && text[end] !== '<') end += 1;
   end = autolinkDelim(text, p, end);
   return end > p ? end : -1;
 }

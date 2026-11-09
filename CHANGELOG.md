@@ -5,6 +5,27 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: no later URL is left glued past a vertical tab or a form feed, the reader reads a bare link there as
+  GitHub does, and the brief shows a code span a gate warning or a known unknown pairs itself as written** (the
+  re-review of e5d445e, C36c-F1 to C36c-F3, and a finding of fixing the re-review of c0bdbbf; ADR-0207, amended a
+  third time). GitHub's bare link runs on over a vertical tab and a form feed, which `cmark_isspace` does not
+  hold, and takes in a `[` or a backtick after one, where the kit's reader ended its link: a page's title
+  `Docs http://a.example/x`, a vertical tab, `[y http://b.example/z<?x > <!-- ?>` was written into EVIDENCE.md
+  and SOURCES.md with its second URL glued to the escaped `<`, and GitHub hid the next row, the sources table and
+  the brief's judged sections in both modes while the kit judged them; a cell written by hand with a URL glued
+  so across either character, or a `www.` after either before a code span, was judged as well. A text holding
+  either is now undone out of context (`unlinked`), and the reader's `urlMatch` and `wwwMatch` run a link past
+  both and start a `www.` one after neither, so such a hand-written table is in doubt. And the escape the
+  re-review of c0bdbbf gave the gate's warnings and a known unknown's split Evidence cell (the entry "the gate's
+  warnings in the brief, ..." below) wrote a backslash GitHub shows before each `<` in a code span, and before
+  the `:` of a URL running into one: a day-one
+  `curl -H "Authorization: Bearer <token>" https://api.example.com/v1/users/<id>` read with three backslashes in
+  the brief and failed when copied, and a warning quoting `<select>` showed one in the brief, the audits and the
+  package's two files. A code span the warning or the part pairs itself is now written as it stands
+  (`escapeAroundCode`): the rest is escaped, a bare URL that would take a span's backticks into its link is
+  undone, and the result is read back by the reader. An audit printed before with such a warning earns a new
+  version when printed again. No corpus in the repository holds either character, and every project's
+  preflight verdict is unchanged.
 - **Fixed: in the default `ask` mode the edit gate's reason reaches the agent, not only the operator**
   (independent audit 2026-11-04, FP-020 (F-1), and P0-2's `additionalContext` half; the owner's decision of
   2026-11-08, D3 a, keeps `ask`; ADR-0222). The hook put its reason - the failing checks and the fix - only in

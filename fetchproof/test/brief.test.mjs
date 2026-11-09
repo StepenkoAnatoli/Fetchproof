@@ -681,3 +681,78 @@ test('the brief writes each part of a known unknown\'s Evidence cell with no URL
   assert.ok(known.includes('  - Known so far: nothing public [the sales page;'), known);
   assert.ok(known.includes(`  - Day-one verification: ask at http${BS}://x.example/${BS}<?x > ${BS}<!-- ?> ]`), known);
 });
+
+// The re-review of e5d445e (2026-11-09), C36c-F2, a regression of e5d445e: each part of a KNOWN-UNKNOWN's Evidence
+// cell went through `escapeAnywhere`, which escapes a `<` inside a code span too, and GitHub showed the backslashes:
+// a day-one `curl -H "Authorization: Bearer <token>" https://api.example.com/v1/users/<id>`, written by hand into
+// the contract as AGENTS.md rule 3 asks, read with a backslash before each `<` and before the `:` of `https`, and
+// failed when copied. A code span each part pairs itself is now written as it stands, and nothing after the list
+// is in doubt - where a split part puts a URL glued to a span's backticks as well, which GitHub's link would take
+// in. On the code before, the spans held backslashes.
+test('the brief writes a known unknown\'s day-one command in a code span as written, with nothing after it in doubt', async () => {
+  const { makeProject } = await import('./harness.mjs');
+  const { appendRow, tableHidden, hiddenLines } = await import('../lib/corpus.mjs');
+  const { HEADERS } = await import('../lib/core.mjs');
+  const BS = String.fromCharCode(92);
+  const BT = String.fromCharCode(96);
+  const pi = '<?x > <!-- ?>';
+  const curl = `${BT}curl -H "Authorization: Bearer <token>" https://api.example.com/v1/users/<id>${BT}`;
+  const cells = {
+    'U-1': `Not on the public pricing page; day one: run ${curl} with a live key and read X-RateLimit-Limit`,
+    'U-2': `Day one: call ${BT}GET /v1/users/<id>${BT} and read the ${BT}Retry-After${BT} header`,
+    // Inside the cell's bracket GitHub links nothing; the day-one part is read without it.
+    'U-3': `nothing public [the sales page; day one: ask at http://x.example/a${BT}${pi}${BT}]`,
+  };
+  const dir = makeProject();
+  for (const id of Object.keys(cells)) {
+    appendRow(dir, PATHS.discovery, HEADERS.unknowns, [id, `What does the paid tier allow (${id})?`, 'It sizes the paid queue', 'KNOWN-UNKNOWN', `cell ${id}`]);
+  }
+  // Written by hand, as the reviewing agent writes them: the writers escape each `<` of a cell.
+  const file = resolve(dir, PATHS.discovery);
+  writeText(file, Object.entries(cells).reduce((text, [id, cell]) => text.replace(`cell ${id}`, cell), readText(file)));
+  assert.equal(tableHidden(readText(file), HEADERS.unknowns), null, 'the contract\'s table is in doubt');
+  renderBrief(dir, { force: true });
+  const brief = readText(resolve(dir, PATHS.brief));
+  const known = briefSection(brief, 'unknowns');
+  assert.ok(known.includes(`  - Day-one verification: run ${curl} with a live key and read X-RateLimit-Limit`), known);
+  assert.ok(known.includes(`  - Day-one verification: call ${BT}GET /v1/users/<id>${BT} and read the ${BT}Retry-After${BT} header`), known);
+  assert.ok(known.includes(`  - Day-one verification: ask at http${BS}://x.example/a${BT}${pi}${BT}]`), known);
+  const lines = brief.split('\n');
+  const read = hiddenLines(lines);
+  assert.equal(read.endUnsure, null, 'what follows the known unknowns is in doubt');
+  assert.deepEqual(lines.filter((_, i) => read.doubtOf(i)), [], 'lines in doubt');
+  assert.equal(read.at[lines.indexOf('## Decision')], null, 'the Decision section is hidden');
+});
+
+// The same re-review, C36c-F3, a regression of e5d445e: a gate warning that quotes a code span holding a `<` - a
+// reviewer's short quote of `<select>`, the kit's own example - showed a backslash before it in the brief, the
+// audits and the package's two files (`renderGateWarnings`). It is now shown as written, and nothing after the
+// list is in doubt. On the code before, the warning read with the backslash.
+test('the brief prints a gate warning quoting a code span as written, with nothing after it in doubt', async () => {
+  const { makeProject } = await import('./harness.mjs');
+  const { collectOne } = await import('../lib/collect.mjs');
+  const { appendRow, tableHidden, hiddenLines } = await import('../lib/corpus.mjs');
+  const { HEADERS } = await import('../lib/core.mjs');
+  const BT = String.fromCharCode(96);
+  const url = 'https://docs.example.com/select';
+  const markdown = `# Select\n\nThe ${BT}<select>${BT} element renders a closed control that can be styled, and an open list that cannot.\n`;
+  const dir = makeProject();
+  const runScrape = (u) => ({ ok: true, url: u, title: 'Select', markdown, statusCode: 200, transport: 'stub-transport',
+    completeness: 'full', omitted: '', cmd: `stub scrape ${u}` });
+  assert.equal(collectOne(dir, url, { runScrape, corpus: readCorpus(dir) }).status, 'collected');
+  // The Finding rewritten by hand, its quote's `<` raw inside a code span, as a reviewer writes it.
+  const file = resolve(dir, PATHS.evidence);
+  writeText(file, readText(file).replace(readCorpus(dir).evidence[0].finding, `Only the closed control can be styled [quote: ${BT}<select>${BT} element]`));
+  assert.equal(tableHidden(readText(file), HEADERS.evidence), null, 'the evidence table is in doubt');
+  appendRow(dir, PATHS.discovery, HEADERS.unknowns, ['U-1', 'Can the select element be styled?', 'It decides the widget', 'CLOSED', 'E-01']);
+  const verdict = runPreflight(dir, { corpus: readCorpus(dir), env: {} });
+  assert.ok(verdict.warnings.some((f) => f.rule === 'quote-too-short'), 'no quote-too-short warning');
+  renderBrief(dir, { verdict, force: true });
+  const brief = readText(resolve(dir, PATHS.brief));
+  assert.ok(brief.includes(`(E-01): E-01 quotes "${BT}<select>${BT} element" - `), brief.slice(0, 1500));
+  const lines = brief.split('\n');
+  const read = hiddenLines(lines);
+  assert.equal(read.endUnsure, null, 'what follows the gate\'s warnings is in doubt');
+  assert.deepEqual(lines.filter((_, i) => read.doubtOf(i)), [], 'lines in doubt');
+  assert.equal(tableHidden(brief, ['Claim', 'Source', 'Type']), null, 'the verified table is in doubt');
+});
