@@ -145,6 +145,17 @@ function printResult(result, { json = false, quiet = false } = {}) {
       process.stdout.write('\nThis package is VALID and does NOT authorize building.\n'
         + 'A collected corpus is evidence, not an approved brief. Read README-FIRST.md.\n');
     }
+    // The one warning printed here (ADR-0221): the others say how an approval was re-derived and
+    // stay in --json; this one says the package's verdict is its producer's, which a reader of
+    // this text could not otherwise tell (independent audit 2026-11-04, FP-085 (H-3)).
+    const below = result.warnings.find((w) => w.code === 'BELOW-PORTABLE-BASELINE');
+    if (below) process.stdout.write(`\nnote: ${printable(below.message)}\n`);
+    // A consumer can read PASS as authenticity, and it is integrity: an EVIDENCE.md rewritten with
+    // a manifest rewritten to match validates PASS (independent audit 2026-11-04, FP-084).
+    if (result.status === 'PASS') {
+      process.stdout.write('\nThe manifest is self-attested: PASS shows that nothing in this package changed after it was\n'
+        + 'written, not who wrote it or from what. Check it against the source commit it names.\n');
+    }
   }
   process.stdout.write(`\n${line}\n`);
 }

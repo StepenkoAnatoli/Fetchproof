@@ -256,6 +256,16 @@ const REVIEWER_PROSE = Object.freeze({
   undeclared: 'reviewed (the brief does not declare by whom)',
 });
 
+/**
+ * What every README-FIRST says about the manifest it ships beside (independent audit 2026-11-04,
+ * FP-084): its digests show the package unchanged since it was written, and nothing shows who
+ * wrote it - an EVIDENCE.md rewritten with a manifest rewritten to match validates PASS. The
+ * consumer reads this file and `validate`; the limit had been stated only on the collector's side.
+ */
+const SELF_ATTESTED = `The manifest is self-attested: its digests show that nothing in this package changed after
+it was written, not who wrote it or from what. Check it against the source commit it names
+(\`source.repository\` at \`source.commit\`) before you rely on it.`;
+
 function renderReadme(derived, source) {
   const { state } = derived;
   if (state === 'APPROVED_BRIEF') {
@@ -269,6 +279,8 @@ ${renderGateWarnings(derived.verdict)}
 \`manifest.json\` carries \`"state": "APPROVED_BRIEF"\`, \`"buildAuthorized": true\` and
 \`"gate": { "verdict": "PASS" }\`. Confirm all three before acting on this package —
 this file is prose and the manifest is the contract.
+
+${SELF_ATTESTED}
 
 Start by opening:
 
@@ -287,6 +299,8 @@ ${renderGateWarnings(derived.verdict)}
 
 ${first ? `First blocking finding: ${first.code} — ${first.message}\n` : ''}
 See \`reports/problems.json\` for the full list.
+
+${SELF_ATTESTED}
 `;
   }
 
@@ -331,6 +345,8 @@ the project as it now stands. Building is permitted only when that manifest says
 - \`manifest.json\` contains \`"state": "APPROVED_BRIEF"\`
 - \`manifest.json\` contains \`"buildAuthorized": true\`
 - \`manifest.json\` contains \`"gate": { "verdict": "PASS" }\`
+
+${SELF_ATTESTED}
 
 Start by opening:
 

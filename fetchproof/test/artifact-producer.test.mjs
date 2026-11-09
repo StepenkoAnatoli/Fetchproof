@@ -6,7 +6,7 @@
 // because the way this gets lost is somebody adding a convenient option later.
 
 import { execFileSync } from 'node:child_process';
-import { test, describe, assert, fs, path, os, cleanup, tempDir, requireSymlink, requirePython } from './harness.mjs';
+import { test, describe, assert, fs, path, os, cleanup, tempDir, requireSymlink, requirePython, makeProject } from './harness.mjs';
 import { sha256, canonicalJson, resolve, readText, writeText, today, PATHS, HEADERS } from '../lib/core.mjs';
 import {
   createArtifact, deriveState, collectProjectFiles, packageName, checkClientRef,
@@ -17,7 +17,7 @@ import { openZip } from '../lib/artifact-zip.mjs';
 import { readCorpus, appendRow, parseCapture } from '../lib/corpus.mjs';
 import { writeRaw } from '../lib/collect.mjs';
 import { firstFinding } from '../lib/finding.mjs';
-import { collectedProject, approvedProject, IDENTITY } from './artifact-fixtures.mjs';
+import { collectedProject, approvedProject, IDENTITY, withMachineConfig } from './artifact-fixtures.mjs';
 import { reviewedBy, renderBrief, TODO_MARK } from '../lib/brief.mjs';
 import { runPreflight } from '../lib/preflight.mjs';
 
@@ -210,6 +210,43 @@ test('the producer ignores an ambient GATE_OFF: the gate it runs is the real one
   assert.equal(built.manifest.buildAuthorized, false);
   assert.ok(['REVIEW_IN_PROGRESS', 'REVIEW_REQUIRED', 'PREFLIGHT_BLOCKED'].includes(built.manifest.state),
     `unexpected state ${built.manifest.state}`);
+});
+
+// Independent audit 2026-11-04, FP-002 (A-2): reading the package's verdict wrote
+// `fetchproof.config.json.last-good` beside the producer's machine config - a write as a side effect
+// of a read, on a CI runner or a read-only home too. The rest of A-2 is intended (the owner's
+// decision of 2026-11-08, D11 a; ADR-0221): the producer's machine policy decides its own package,
+// so a strict machine withholds the approval the portable baseline gives the same corpus.
+test('a strict machine decides its own package, and reading the verdict writes nothing in its home', () => {
+  const root = approvedProject();
+  const listed = (home) => fs.readdirSync(home, { recursive: true }).map(String).sort();
+  withMachineConfig({ evidencePolicy: 'strict' }, (home) => {
+    const before = listed(home);
+    const built = build(root);
+    assert.deepEqual(listed(home), before, 'deriving the package state wrote into the producer\'s home');
+    assert.equal(built.manifest.buildAuthorized, false, 'the machine\'s strict policy did not decide its package');
+    assert.equal(built.manifest.state, 'PREFLIGHT_BLOCKED');
+    assert.equal(built.manifest.gate.verdict, 'FAIL');
+    assert.ok(built.derived.verdict.failures.some((f) => f.check === 'corroboration' && f.promoted === 'evidencePolicy=strict'),
+      JSON.stringify(built.manifest.gate.blockingFindings));
+  });
+  assert.equal(build(root).manifest.buildAuthorized, true, 'the same corpus under the default policy is approved');
+});
+
+// Independent audit 2026-11-04, FP-084 (the A13 note, H 6c): nothing a consumer reads said the
+// manifest is self-attested - an EVIDENCE.md rewritten with a manifest rewritten to match validates
+// PASS with buildAuthorized true - and the limit was stated only for the ledger, on the collector's
+// side. Every README-FIRST says it, and what to check the manifest against.
+test('README-FIRST says the manifest is self-attested, whatever the package\'s state', () => {
+  for (const [state, root] of [
+    ['APPROVED_BRIEF', approvedProject()], ['REVIEW_IN_PROGRESS', collectedProject()], ['COLLECTION_FAILED', makeProject(undefined, { content: true })],
+  ]) {
+    const built = build(root);
+    assert.equal(built.manifest.state, state);
+    const readme = built.entries.find((e) => e.name === 'README-FIRST.md').data.toString('utf8');
+    assert.match(readme, /The manifest is self-attested/, `${state}:\n${readme}`);
+    assert.match(readme, /source\.commit/, `${state}: the sentence names no commit to check the manifest against`);
+  }
 });
 
 test('a reviewed corpus reaches APPROVED_BRIEF, and every dependent field agrees', () => {

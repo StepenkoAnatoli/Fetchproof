@@ -367,6 +367,26 @@ test('a read whose config was replaced under it does not overwrite the newer sna
   assert.equal(machineRole(env), 'builder', 'a config that later breaks is held to the role the operator saved');
 });
 
+// Independent audit 2026-11-04, FP-002 (A-2): deriving a package's state read the machine config and
+// wrote its last-good snapshot, a write as a side effect of a read. A read that only judges asks for
+// none (ADR-0221); it still holds a snapshot already there, and every other read still refreshes it (#370).
+test('a read that asks not to refresh the last-good snapshot reads the config and writes nothing', () => {
+  const { env, file } = envWith(JSON.stringify({ evidencePolicy: 'strict', role: 'builder' }));
+  const read = readMachineConfig(env, { refreshLastGood: false });
+  assert.equal(read.state, 'readable');
+  assert.equal(read.settings.evidencePolicy, 'strict');
+  assert.equal(loadConfig(env, { refreshLastGood: false }).role, 'builder');
+  assert.equal(fs.existsSync(`${file}.last-good`), false, 'a read that only judges wrote the snapshot');
+
+  writeText(`${file}.last-good`, JSON.stringify({ evidencePolicy: 'strict' }));
+  writeText(file, '{"evidencePolicy": "plur');
+  assert.equal(readMachineConfig(env, { refreshLastGood: false }).settings.evidencePolicy, 'strict', 'a broken config is still held to its snapshot');
+
+  writeText(file, JSON.stringify({ evidencePolicy: 'pluralist' }));
+  readMachineConfig(env);
+  assert.equal(JSON.parse(readText(`${file}.last-good`)).evidencePolicy, 'pluralist', 'an ordinary read no longer refreshes the snapshot');
+});
+
 test('posture carries where its answer came from, so no consumer has to guess', () => {
   assert.equal(posture(envWith(null).env).resolvedFrom, 'defaults');
   assert.equal(posture(envWith('{"failOpen": true}').env).resolvedFrom, 'config');

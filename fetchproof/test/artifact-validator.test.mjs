@@ -17,7 +17,7 @@ import { ZIP_LIMITS, openZip, checkEntryName, pathKey } from '../lib/artifact-zi
 import { crc32 } from '../lib/archive.mjs';
 import { entryHash } from '../lib/provenance.mjs';
 import {
-  rawZip, seal, basePackage, collectedProject, approvedProject, writeFixture,
+  rawZip, seal, basePackage, collectedProject, approvedProject, writeFixture, withMachineConfig,
 } from './artifact-fixtures.mjs';
 
 describe('artifact-validator');
@@ -130,6 +130,47 @@ test('a conservative false approval is never upgraded from a package the corpus 
   assert.equal(result.status, 'PASS');
   assert.equal(result.buildAuthorized, false);
   assert.ok(!result.warnings.some((warning) => warning.code === 'PORTABLE-BASELINE'));
+});
+
+// Independent audit 2026-11-04, FP-085 (H-3): the validator re-derived only a claimed approval, so a
+// package whose producer's strict policy had withheld one validated PASS without a word, and nobody
+// could tell that the producer's policy had decided its verdict. The owner's decision of 2026-11-08
+// (D11 a, ADR-0221): the verdict stands, and a note names the policy.
+test('a package that claims less than the portable baseline gives is noted, naming the policy, and is not upgraded', () => {
+  const root = approvedProject();
+  const strict = withMachineConfig({ evidencePolicy: 'strict' }, () => basePackage(root));
+  assert.equal(strict.manifest.buildAuthorized, false, 'precondition: the strict producer withheld the approval');
+  const result = validateArtifact({ file: writeFixture(scratch, 'strict-producer', seal(copyPayload(strict.payload), clone(strict.manifest))), tempRoot: scratch });
+  assert.equal(result.status, 'PASS', JSON.stringify(result.errors));
+  assert.equal(result.buildAuthorized, false, 'a validator never upgrades a package');
+  const note = result.warnings.find((warning) => warning.code === 'BELOW-PORTABLE-BASELINE');
+  assert.ok(note, `a package below the portable baseline carries no note: ${JSON.stringify(result.warnings)}`);
+  assert.match(note.message, /machine policy decided this package/);
+  assert.match(note.message, /evidencePolicy strict/);
+  assert.match(note.message, /corroboration\/single-source/);
+  assert.match(note.message, /APPROVED_BRIEF from the same corpus and would authorize building/);
+
+  // A producer whose gate did not run recorded NOT_RUN: noted too, without saying the policy decided,
+  // and the package's own blocking codes - package text - are never echoed.
+  const unrun = clone(approved.manifest);
+  unrun.state = 'PREFLIGHT_BLOCKED';
+  unrun.kind = 'COLLECTED_CORPUS';
+  unrun.buildAuthorized = false;
+  unrun.gate = { verdict: 'NOT_RUN', buildAuthorized: false, blockingFindings: [{ code: 'code-the-package-wrote', message: 'the gate could not run', remedy: null }] };
+  const noted = validateArtifact({ file: writeFixture(scratch, 'gate-not-run', seal(copyPayload(approved.payload), unrun)), tempRoot: scratch });
+  assert.equal(noted.status, 'PASS', JSON.stringify(noted.errors));
+  const generic = noted.warnings.find((warning) => warning.code === 'BELOW-PORTABLE-BASELINE');
+  assert.ok(generic, JSON.stringify(noted.warnings));
+  assert.match(generic.message, /records gate NOT_RUN/);
+  assert.match(generic.message, /evidencePolicy strict/);
+  assert.doesNotMatch(generic.message, /policy decided|code-the-package-wrote/);
+
+  // A package judged as the baseline judges it carries no note.
+  for (const [name, base] of [['collected', collected], ['approved', approved]]) {
+    const plain = validateArtifact({ file: writeFixture(scratch, `as-baseline-${name}`, seal(copyPayload(base.payload), clone(base.manifest))), tempRoot: scratch });
+    assert.equal(plain.status, 'PASS', name);
+    assert.ok(!plain.warnings.some((warning) => warning.code === 'BELOW-PORTABLE-BASELINE'), name);
+  }
 });
 
 test('a format-1 unstamped approved brief retains ADR-0138 compatibility with unknown currency', () => {

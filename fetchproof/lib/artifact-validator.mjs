@@ -36,6 +36,7 @@ import { readCorpus, parseTable } from './corpus.mjs';
 import { verifyHandoff } from './handoff.mjs';
 import { SECRET_PATTERNS } from './doctor.mjs';
 import { derivePortableState } from './artifact-state.mjs';
+import { EVIDENCE_POLICY_CHECKS } from './preflight.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const KIT_ROOT = path.resolve(here, '..');
@@ -517,6 +518,17 @@ export function validateArtifact({
           `PREFLIGHT-${finding.rule}`, String(finding.detail ?? finding.rule), { remedy: finding.fix ?? null },
         ));
       }
+    } else if (status === 'PASS' && claimsEvidence && manifest.gate?.verdict !== 'PASS') {
+      // A package that claims LESS than the portable baseline gives is never upgraded (ADR-0160),
+      // and it validated PASS without a word: a strict producer's package, unauthorized where the
+      // baseline approves the same corpus, read like any other, so nobody could tell the producer's
+      // policy had decided it (independent audit 2026-11-04, FP-085 (H-3)). That the producer's
+      // machine policy decides its package is intended (the owner's decision of 2026-11-08, D11 a;
+      // ADR-0221); this note says it happened. Only a gate the baseline passes is noted: the policy
+      // decides the gate, and the review conditions are the same on every machine.
+      if (!workdir) workdir = fs.mkdtempSync(path.join(tempRoot, 'fp-artifact-'));
+      const derived = derivePortableState(materializeProject(workdir, bodies), { formatMajor: major });
+      if (derived.gate.verdict === 'PASS') warnings.push(problem('BELOW-PORTABLE-BASELINE', belowBaseline(manifest, derived)));
     }
 
     return report();
@@ -614,6 +626,29 @@ export function authorizationProblems(manifest) {
   ];
   for (const [ok, message] of required) if (!ok) out.push(message);
   return out;
+}
+
+/**
+ * The note on a package whose gate is stricter than the portable baseline's, naming the policy
+ * that makes the difference (ADR-0221). Only the kit's own finding names are quoted: a manifest's
+ * blocking codes are package text, so they are matched against the baseline's, never echoed.
+ */
+function belowBaseline(manifest, derived) {
+  const codeOf = (finding) => `${finding.rule}${finding.kind ? `/${finding.kind}` : ''}`;
+  const policy = (derived.verdict?.warnings ?? []).filter((f) => EVIDENCE_POLICY_CHECKS.includes(f.check));
+  const recorded = (manifest.gate?.blockingFindings ?? []).map((f) => f.code);
+  const gives = derived.buildAuthorized
+    ? `${derived.state} from the same corpus and would authorize building`
+    : `${derived.state} from the same corpus, its gate passing`;
+  const stands = 'The package\'s own verdict stands: a validator never upgrades one (ADR-0160, ADR-0221).';
+  if (recorded.length && recorded.every((code) => policy.some((f) => codeOf(f) === code))) {
+    const named = [...new Set(policy.filter((f) => recorded.includes(codeOf(f))).map((f) => `${f.check}/${f.rule}`))];
+    return `its producer's machine policy decided this package: the gate failed on ${named.join(', ')}, `
+      + `which evidencePolicy strict fails and the portable baseline only reports, so the baseline derives ${gives}. ${stands}`;
+  }
+  return `the package records gate ${manifest.gate.verdict} where the portable baseline derives ${gives}: `
+    + 'its producer judged it by a stricter policy (evidencePolicy strict fails transport-provenance, capture-completeness '
+    + `and corroboration warnings the baseline only reports), by a gate that did not run, or by another kit version's checks. ${stands}`;
 }
 
 // ---------------------------------------------------------------- provenance

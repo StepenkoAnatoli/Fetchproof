@@ -7,7 +7,7 @@ import { PATHS, resolve, exists } from './core.mjs';
 import { readCorpus } from './corpus.mjs';
 import { verifyLedger } from './provenance.mjs';
 import { runChecks, CHECK_NAMES } from './checks.mjs';
-import { evidencePolicy, loadConfig, localHooksPathOverride } from './machine.mjs';
+import { loadConfig, localHooksPathOverride } from './machine.mjs';
 
 import { kitCommand } from './core.mjs';
 /**
@@ -18,8 +18,11 @@ import { kitCommand } from './core.mjs';
  * claim rests on. Each has a defensible lenient answer - an agent page-fetch is still a
  * fetch, a partial capture can still contain the sentence, and a vendor's own reference
  * is the authority on that vendor. `strict` is where an operator says otherwise.
+ * Exported for the package validator's note on a package its producer judged by `strict`
+ * (ADR-0221), so the two name the same checks.
  */
-const POLICY_CHECKS = new Set(['transport-provenance', 'capture-completeness', 'corroboration']);
+export const EVIDENCE_POLICY_CHECKS = Object.freeze(['transport-provenance', 'capture-completeness', 'corroboration']);
+const POLICY_CHECKS = new Set(EVIDENCE_POLICY_CHECKS);
 
 export function readGateState(root, env = process.env) {
   return {
@@ -32,16 +35,19 @@ export function readGateState(root, env = process.env) {
  * The corpus, the gate state, and the operator's evidence policy, read TOGETHER.
  * A caller that injects a corpus gets its gate state from the snapshot's own root -
  * never the process cwd - so the same snapshot cannot yield a different verdict.
+ * The machine config is read once, for the policy and the freshness horizon both;
+ * `refreshLastGood: false` reads it without refreshing its last-good snapshot, for a
+ * caller that only judges - the package verdict (ADR-0221).
  */
-export function verdictContext(root, { corpus = null, env = process.env } = {}) {
+export function verdictContext(root, { corpus = null, env = process.env, refreshLastGood = true } = {}) {
   const snapshot = corpus ?? readCorpus(root);
   if (!snapshot.chain) snapshot.chain = verifyLedger(snapshot.root, { corpus: snapshot });
-  const config = loadConfig(env);
+  const config = loadConfig(env, { refreshLastGood });
   return {
     root: snapshot.root,
     corpus: snapshot,
     gate: readGateState(snapshot.root, env),
-    evidencePolicy: evidencePolicy(env),
+    evidencePolicy: config.evidencePolicy,
     maxAgeDays: config.maxAgeDays,
   };
 }

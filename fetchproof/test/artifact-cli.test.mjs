@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { test, describe, assert, fs, path, cleanup, KIT_ROOT } from './harness.mjs';
 import { sha256 } from '../lib/core.mjs';
 import { createArtifact } from '../lib/artifact.mjs';
-import { collectedProject, approvedProject, seal, basePackage, IDENTITY } from './artifact-fixtures.mjs';
+import { collectedProject, approvedProject, seal, basePackage, IDENTITY, withMachineConfig } from './artifact-fixtures.mjs';
 import { tempDir, requireCapability, makePassingProject } from './harness.mjs';
 import { openZip } from '../lib/artifact-zip.mjs';
 
@@ -257,6 +257,28 @@ test('--quiet prints the verdict line and nothing else', () => {
   const lines = r.out.split('\n').filter((l) => l.trim());
   assert.equal(lines.length, 1, `--quiet printed ${lines.length} lines:\n${r.out}`);
   assert.ok(/^PASS\s+build NOT authorized/.test(lines[0]), lines[0]);
+});
+
+// Independent audit 2026-11-04, FP-084 (the A13 note, H 6c) and FP-085 (H-3): `validate` printed
+// nothing saying the manifest is self-attested, so a consumer could take PASS for authenticity, and
+// nothing when the producer's machine policy had withheld an approval the portable baseline gives
+// (the owner's decision of 2026-11-08, D11 a; ADR-0221). Its text says both; --quiet stays one line.
+test('validate says a PASS manifest is self-attested, and prints the note when the producer\'s policy decided', () => {
+  const plain = run(['validate', '--file', packageTo('attested', approvedProject()).file]);
+  assert.equal(plain.code, 0, `${plain.out}${plain.err}`);
+  assert.match(plain.out, /The manifest is self-attested/, plain.out);
+  assert.match(plain.out, /source commit/, plain.out);
+  assert.doesNotMatch(plain.out, /^note:/m, 'a package judged as the baseline judges it carries no note');
+
+  const root = approvedProject();
+  const { file } = withMachineConfig({ evidencePolicy: 'strict' }, () => packageTo('strict-producer', root));
+  const strict = run(['validate', '--file', file]);
+  assert.equal(strict.code, 0, `${strict.out}${strict.err}`);
+  assert.match(strict.out, /build NOT authorized/, strict.out);
+  assert.match(strict.out, /^note: its producer's machine policy decided this package: .*evidencePolicy strict/m, strict.out);
+  assert.match(strict.out, /The manifest is self-attested/, strict.out);
+  const quiet = run(['validate', '--file', file, '--quiet']);
+  assert.equal(quiet.out.split('\n').filter((l) => l.trim()).length, 1, quiet.out);
 });
 
 test('large validation reports drain piped stdout in JSON and text modes', () => {

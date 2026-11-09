@@ -1,9 +1,9 @@
-// Shared approval derivation: producer policy and portable package baseline (ADR-0160).
+// Shared approval derivation: producer policy and portable package baseline (ADR-0160, ADR-0221).
 import { PATHS, resolve, relative, projectFile, readText, sha256 } from './core.mjs';
 import { readCorpus, captureOf, parseCapture, requestedUrl } from './corpus.mjs';
 import { verifyLedger } from './provenance.mjs';
 import { verifyHandoff } from './handoff.mjs';
-import { runPreflight } from './preflight.mjs';
+import { runPreflight, verdictContext } from './preflight.mjs';
 import { briefState, reviewedBy, draftStamp, briefInputsHash, judgedSection, JUDGED_SECTIONS, sameAsDrafted } from './brief.mjs';
 import { firstFinding } from './finding.mjs';
 
@@ -44,13 +44,23 @@ function legacyMarker(text) {
 function derive(root, { corpus = null, env = {}, context = null, legacyFormat = false } = {}) {
   const snapshot = corpus ?? readCorpus(root);
 
-  // The gate. `env` defaults to an EMPTY object rather than process.env: a producer must
-  // not be able to inherit a GATE_OFF or an override from whatever shell it ran in, and
-  // reading the ambient environment is exactly how that would happen.
+  // The gate, judged by this machine's policy unless a context is given (the portable one is).
+  // `env` defaults to an EMPTY object rather than process.env, which keeps the packaging SHELL's
+  // overrides out, and only those: a FETCHPROOF_CONFIG or FETCHPROOF_HOME exported there cannot
+  // pick another config, and git is asked for the repository's hooksPath with none of the shell's
+  // GIT_* variables. The machine config in the OS home is read, so its `evidencePolicy` decides
+  // the package as it decides this machine's preflight: strict fails the transport-provenance,
+  // capture-completeness and corroboration warnings the portable baseline only reports. That is
+  // intended (the owner's decision of 2026-11-08, D11 a; ADR-0160, ADR-0221): the policy can only
+  // withhold approval, a validator re-derives every claimed one on the portable baseline, and it
+  // notes a package that claims less. GATE_OFF is a file in the project, read from there; it only
+  // warns, and it never travels (EXCLUDED in artifact.mjs). The read writes nothing: a verdict read
+  // leaves the config's last-good snapshot alone (independent audit 2026-11-04, FP-002 (A-2)).
   let verdict = null;
   let blockingFindings = [];
   try {
-    verdict = runPreflight(root, { corpus: snapshot, env, context });
+    const ctx = context ?? verdictContext(root, { corpus: snapshot, env, refreshLastGood: false });
+    verdict = runPreflight(root, { corpus: snapshot, env, context: ctx });
     blockingFindings = (verdict.findings ?? [])
       .filter((f) => f.severity === 'fail')
       .map((f) => ({

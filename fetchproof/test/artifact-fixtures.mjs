@@ -190,6 +190,33 @@ function answerSection(text, heading, body) {
   return [...lines.slice(0, start + 1), '', body, '', ...lines.slice(end)].join('\n');
 }
 
+// ---------------------------------------------------------------- the producing machine
+
+/**
+ * Run `fn(home)` with the OS home at a scratch folder whose machine config is `config`, and put the
+ * home back after. `createArtifact` reads the machine config with `env` left empty, so the OS home's
+ * `.agents/fetchproof.config.json` is the one it reads, as `artifact create` does (ADR-0221).
+ * `fn` must be synchronous: no other test may run while the home is moved.
+ */
+export function withMachineConfig(config, fn) {
+  const home = tempDir('fp-producer-home-');
+  fs.mkdirSync(path.join(home, '.agents'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.agents', 'fetchproof.config.json'), `${JSON.stringify(config)}\n`, 'utf8');
+  const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  process.env.HOME = home;
+  process.env.USERPROFILE = home;
+  try {
+    const result = fn(home);
+    if (result && typeof result.then === 'function') throw new Error('withMachineConfig takes a synchronous function');
+    return result;
+  } finally {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+}
+
 // ---------------------------------------------------------------- packaging
 
 /** Build a real package and hand back its parts, so a fixture can mutate any of them. */

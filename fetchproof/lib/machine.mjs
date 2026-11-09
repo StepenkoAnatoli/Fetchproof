@@ -279,7 +279,15 @@ function jsonKind(value) {
   return `a JSON ${typeof value}`;
 }
 
-export function readMachineConfig(env = process.env) {
+/**
+ * `refreshLastGood: false` reads the config as every read does and writes nothing: for a read that
+ * only judges, the package verdict (ADR-0221). Deriving a package's state had written
+ * `<config>.last-good` into the producer's home - a write as a side effect of a read, on a CI
+ * runner or a read-only home too (independent audit 2026-11-04, FP-002 (A-2)). Every other read
+ * still refreshes the snapshot, as #370 left it, so a config edited by hand is still held when it
+ * later breaks.
+ */
+export function readMachineConfig(env = process.env, { refreshLastGood = true } = {}) {
   const file = configPath(env);
   if (!exists(file)) {
     return { settings: shape({}).settings, state: 'absent', source: file, error: null, retiredKeys: [], illTypedKeys: [] };
@@ -295,7 +303,7 @@ export function readMachineConfig(env = process.env) {
       throw Object.assign(new Error(`${jsonKind(raw)}, not an object`), { code: 'CONFIG-NOT-OBJECT' });
     }
     const { settings, retired, illTyped } = shape(raw);
-    refreshSnapshot(file, text, versionBeforeRead);
+    if (refreshLastGood) refreshSnapshot(file, text, versionBeforeRead);
     return { settings, state: 'readable', source: file, error: null, retiredKeys: retired, illTypedKeys: illTyped };
   } catch (err) {
     // What is wrong with the file, in words that are true of it: JSON that parses is not
@@ -327,8 +335,8 @@ export function readMachineConfig(env = process.env) {
   }
 }
 
-export function loadConfig(env = process.env) {
-  return readMachineConfig(env).settings;
+export function loadConfig(env = process.env, { refreshLastGood = true } = {}) {
+  return readMachineConfig(env, { refreshLastGood }).settings;
 }
 
 /** Writing drops retired keys, so the migration happens through normal use. */

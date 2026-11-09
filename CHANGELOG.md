@@ -5,6 +5,28 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: reading a package's verdict no longer writes into the producer's home, the validator says when a
+  package claims less than the portable baseline gives, and a consumer is told the manifest is self-attested**
+  (independent audit 2026-11-04, FP-002 (A-2), FP-085 (H-3) and FP-084 (the A13 note, H 6c); the owner's
+  decision of 2026-11-08, D11 a; ADR-0221, amending ADR-0032, with the freeze lifted for the note). The
+  producer derived its package's state with `env: {}`, said to keep the packaging shell out of the verdict;
+  but `env` only chose the config file, so the producer's own `evidencePolicy` decided it: the same reviewed
+  corpus was `APPROVED_BRIEF` from a default machine and `PREFLIGHT_BLOCKED` from a `strict` one, both
+  validated PASS, and the strict one said nothing, because the validator re-derives only a claimed approval.
+  The owner decided that the machine's policy deciding its package is intended - it only ever withholds an
+  approval, and a claimed one is re-derived on the portable baseline - so the code comment, the map and
+  ADR-0032 now say that the empty `env` keeps out the shell's overrides (`FETCHPROOF_CONFIG`,
+  `FETCHPROOF_HOME`, its `GIT_*` variables) and not the machine's policy. A package that is valid, claims
+  evidence and records a gate other than PASS is now re-derived on the baseline, and when the baseline's gate
+  passes, `validate` adds the warning `BELOW-PORTABLE-BASELINE`, naming `evidencePolicy strict` and the
+  findings it failed, and prints it as a `note:` line; the verdict is never upgraded. Reading the verdict had
+  also refreshed `fetchproof.config.json.last-good` beside the machine config - a write as a side effect of a
+  read, on a CI runner or a read-only home too; the package verdict's read writes nothing now, and every
+  other config read still refreshes the snapshot. And nothing a consumer reads said that the manifest is
+  self-attested - an `EVIDENCE.md` rewritten with a manifest rewritten to match validates PASS - so every
+  README-FIRST and `validate`'s text for a PASS now say so, and to check the manifest against the source
+  commit it names. A strict machine's packages now carry one more warning, and every README-FIRST one more
+  paragraph.
 - **Fixed: ledger verification costs one look at each file, not one per entry, and doctor warns when a
   project's verdict nears the commit hook's watchdog** (independent audit 2026-11-04, FP-016 (E-2), FP-082
   (H-1) and P1-5; ADR-0220, the doctor warning a new check under the owner's lift of the freeze).
