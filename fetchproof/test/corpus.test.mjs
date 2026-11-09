@@ -3442,3 +3442,91 @@ test('escapeAroundCode leaves the code spans a text pairs itself as they stand, 
     assert.equal(tableHidden(`${written}\n${below}`, ['ID', 'Text']), null, `${JSON.stringify(value)}: the table below it is in doubt`);
   }
 });
+
+// The code spans GitHub does not pair, as cmark-gfm reads them (src/inlines.c, read 2026-11-09): none between runs of
+// more than 80 backticks (`MAXBACKTICKS`); and none its closer search refuses - after a lone backtick, whose search
+// reaches the end and notes the last run of each length, a span of two holding a run of three notes an earlier run of
+// three over it, so the next span of three is refused (q1); a run of three no run closes, then a span of two holding a
+// backtick, refuses the next span of one (q5); and in a LaTeX-style quote the first span's own closer refuses the
+// second. Beside each, a text GitHub pairs: runs of 80, and the same spans without what refuses them.
+const BT_ = String.fromCharCode(96);
+const SQ_ = String.fromCharCode(39);
+const ticks = (n) => BT_.repeat(n);
+const PI_ = '<?x > <!-- ?>';
+const unpaired = {
+  run81: (x) => `run ${ticks(81)} ${x} ${ticks(81)} now`,
+  q1: (x) => `${ticks(1)} x ${ticks(2)}a${ticks(3)}b${ticks(2)} ${ticks(3)}c ${x}${ticks(3)} d`,
+  q5: (x) => `Open a fence with ${ticks(3)}, quote a backtick as ${ticks(2)} ${ticks(1)} ${ticks(2)}, and write ${ticks(1)}${x}${ticks(1)} for a PI.`,
+  latex: (x) => `the docs say ${ticks(2)}use the tags${SQ_}${SQ_}: ${BT_}<b>${BT_} and ${BT_}${x}${BT_} here`,
+};
+const paired = {
+  run80: (x) => `run ${ticks(80)} ${x} ${ticks(80)} now`,
+  q1: (x) => `x ${ticks(2)}a${ticks(3)}b${ticks(2)} ${ticks(3)}c ${x}${ticks(3)} d`,
+  q5: (x) => `quote a backtick as ${ticks(2)} ${ticks(1)} ${ticks(2)}, and write ${ticks(1)}${x}${ticks(1)} for a PI.`,
+  latex: (x) => `the docs say "use the tags": ${BT_}<b>${BT_} and ${BT_}${x}${BT_} here`,
+};
+
+// The re-review of 86ffe70 (2026-11-09), C36d-F1, high, a regression of 86ffe70: `escapeAroundCode` kept a `<` raw in a
+// code span `codeSpans` paired and GitHub does not, `codeSpans` pairing runs up to cmark's 1000 with no closer search
+// memo, and the read-back, the reader pairing so too, passed it. A server's charset holding such a span, copied into
+// a gate warning, hid the brief's verified table and its judged sections in both of GitHub's modes while the kit
+// judged the brief. Each `<` GitHub reads outside a span is now escaped, and a span GitHub pairs is kept as written;
+// each output was rendered in both modes with the table below it shown (2026-11-09). On the code before, all four
+// spans GitHub does not pair were kept, their `<` raw.
+test('escapeAroundCode keeps a code span only where GitHub pairs one: none past 80 backticks, none its closer search refuses', () => {
+  const BS = String.fromCharCode(92);
+  const { escapeAroundCode } = corpusLib;
+  const esc = `${BS}<?x > ${BS}<!-- ?>`;
+  const cases = [
+    ...Object.values(unpaired).map((shape) => [shape(PI_), shape(esc)]),
+    ...Object.values(paired).map((shape) => [shape(PI_), shape(PI_)]),
+  ];
+  // The LaTeX-style quote's first span is GitHub's, and its `<b>` is kept.
+  assert.ok(cases[3][1].includes(`${BT_}<b>${BT_}`));
+  const below = ['', '| ID | Text |', '|---|---|', '| R-1 | after |', '', 'After the table.', ''].join('\n');
+  for (const [value, written] of cases) {
+    assert.equal(escapeAroundCode(value), written, JSON.stringify(value).slice(0, 120));
+    assert.equal(escapeAroundCode(written), written, `${JSON.stringify(value).slice(0, 120)}: written again, it changed`);
+    assert.equal(tableHidden(`${written}\n${below}`, ['ID', 'Text']), null, `${JSON.stringify(value).slice(0, 120)}: the table below it is in doubt`);
+  }
+});
+
+// The re-review of 86ffe70 (2026-11-09), C36d-F4: no test held `escapeAroundCode`'s line-end fallback, and taking it out
+// failed none. A code span over a line end is not kept: the next line may open a block before GitHub pairs the
+// backticks, and a `<!--` opening it there in a span kept hid the table below, as a paragraph and as a list item, in
+// both of GitHub's modes; written so, the table is shown (each rendered 2026-11-09). The text is `escapeAnywhere`'s
+// whole. With the fallback taken out of the code before, the `<` was kept raw, and the reader read both tables
+// hidden in a comment, as GitHub hid them.
+test('escapeAroundCode escapes a text whole where a code span it pairs holds a line end', () => {
+  const BS = String.fromCharCode(92);
+  const { escapeAroundCode, escapeAnywhere } = corpusLib;
+  const value = `${BT_}a\n<!-- b${BT_} c`;
+  const written = `${BT_}a\n${BS}<!-- b${BT_} c`;
+  assert.equal(escapeAroundCode(value), written);
+  assert.equal(escapeAnywhere(value), written);
+  assert.equal(escapeAroundCode(written), written, 'written again, it changed');
+  const below = ['', '| ID | Text |', '|---|---|', '| R-1 | after |', '', 'After the table.', ''].join('\n');
+  assert.equal(tableHidden(`${written}\n${below}`, ['ID', 'Text']), null, 'the table below the paragraph is in doubt');
+  assert.equal(tableHidden(`- ${written.replace('\n', '\n  ')}\n${below}`, ['ID', 'Text']), null, 'the table below the list item is in doubt');
+});
+
+// The re-review of 86ffe70 (2026-11-09), C36d-F2, medium, a false pass (the code before 86ffe70 read so too): the reader
+// paired code spans as cmark does, up to 1000 backticks and with no closer search memo, where GitHub pairs as cmark-gfm
+// does. Raw HTML written by hand between runs of 81, or in a span the search refuses, was read as code and its table
+// judged, while GitHub wrote it as HTML and hid the next row and all after it, in a cell and below a paragraph, in both
+// modes (each rendered 2026-11-09). The reader now pairs as cmark-gfm does (`backtickCloser`, which `codeSpans` shares),
+// and such a table is in doubt; one GitHub shows - runs of 80, the same spans without what refuses them - is judged as
+// before. On the code before, every table was judged.
+test('the reader pairs code spans as GitHub does: raw HTML between runs of 81 backticks or in a span the closer search refuses is read', () => {
+  const cell = (text) => ['| ID | Text |', '|---|---|', `| R-1 | ${text} |`, '| R-2 | after |', '', 'After the table.', ''].join('\n');
+  const para = (text) => [text, '', '| ID | Text |', '|---|---|', '| R-1 | after |', '', 'After the table.', ''].join('\n');
+  for (const [name, shape] of Object.entries(unpaired)) {
+    const inCell = tableHidden(cell(shape(PI_)), ['ID', 'Text']);
+    const below = tableHidden(para(shape(PI_)), ['ID', 'Text']);
+    assert.deepEqual([inCell?.kind, inCell?.line, below?.kind, below?.line], ['doubt', 1, 'doubt', 3], name);
+  }
+  for (const [name, shape] of Object.entries(paired)) {
+    assert.equal(tableHidden(cell(shape(PI_)), ['ID', 'Text']), null, `${name} in a cell`);
+    assert.equal(tableHidden(para(shape(PI_)), ['ID', 'Text']), null, `${name} in a paragraph`);
+  }
+});

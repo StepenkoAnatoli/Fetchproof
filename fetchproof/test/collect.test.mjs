@@ -2003,6 +2003,47 @@ test('a page sentence with a bare URL glued to raw HTML is collected, and so is 
   assert.deepEqual(findingsReviewState(dir, readCorpus(dir)).unrewritten, ['E-01', 'E-02'], 'a row nobody rewrote read as rewritten');
 });
 
+// The re-review of 86ffe70 (2026-11-09), C36d-F2, through a page's title (the code before 86ffe70 wrote the same): the
+// reader paired code spans GitHub does not - between runs of 81 backticks, and where cmark-gfm's closer search refuses
+// one - so `unglued`, which undoes the links the reader reads, read a URL inside such a span as code and left it
+// glued to the escaped `<`: `Docs`, 81 backticks, `http://b.example/z<?x > <!-- ?>`, 81 backticks. GitHub linked it,
+// took the backslash in, and hid the second row of EVIDENCE.md and of SOURCES.md and all after it, in both modes,
+// while the kit judged both tables (rendered 2026-11-09). The URL is now written with a backslash before its `:`,
+// both tables are shown and judged, and the next page is collected; between runs of 80, which GitHub pairs, the URL
+// is code, and the title is written as before. On the code before, each URL was written glued.
+test('a page title with a URL glued to raw HTML where GitHub pairs no code span is written with no URL glued', () => {
+  const BS = String.fromCharCode(92);
+  const BT = String.fromCharCode(96);
+  const SQ = String.fromCharCode(39);
+  const t = (n) => BT.repeat(n);
+  const pi = '<?x > <!-- ?>';
+  const esc = `${BS}<?x > ${BS}<!-- ?>`;
+  const glued = `http://b.example/z${pi}`;
+  const undone = `http${BS}://b.example/z${esc}`;
+  const shapes = [
+    (url) => `Docs ${t(81)} ${url} ${t(81)} tail`,
+    (url) => `Docs ${t(1)} x ${t(2)}a${t(3)}b${t(2)} ${t(3)}c ${url}${t(3)} d`,
+    (url) => `Open a fence with ${t(3)}, quote a backtick as ${t(2)} ${t(1)} ${t(2)}, and see ${t(1)}${url}${t(1)} here`,
+    (url, b = '<b>') => `the docs say ${t(2)}use the tags${SQ}${SQ}: ${BT}${b}${BT} and ${BT}${url}${BT} here`,
+  ];
+  const cases = [
+    ...shapes.map((shape) => [shape(glued), shape(undone, `${BS}<b>`)]),
+    [`Docs ${t(80)} ${glued} ${t(80)} tail`, `Docs ${t(80)} http://b.example/z${esc} ${t(80)} tail`],
+  ];
+  for (const [title, written] of cases) {
+    const dir = makeProject(undefined, { content: true });
+    const runScrape = (url) => ({ ok: true, url, title: url.endsWith('/one') ? title : 'Second page', markdown: '{}', statusCode: 200,
+      transport: 'stub-transport', completeness: 'full', omitted: '', cmd: `stub scrape ${url}` });
+    assert.equal(collectOne(dir, 'https://docs.example.com/one', { runScrape, corpus: readCorpus(dir) }).status, 'collected');
+    assert.equal(collectOne(dir, 'https://docs.example.com/two', { runScrape, corpus: readCorpus(dir) }).status, 'collected', 'the next page was refused');
+    const sources = parseTable(readText(resolve(dir, PATHS.sources)), HEADERS.sources);
+    const evidence = parseTable(readText(resolve(dir, PATHS.evidence)), HEADERS.evidence);
+    assert.deepEqual(sources.rows.map((r) => r.Title), [written, 'Second page'], title.slice(0, 40));
+    assert.deepEqual(evidence.rows.map((r) => [r.ID, r.Finding]), [['E-01', written], ['E-02', 'Second page']], title.slice(0, 40));
+    assert.deepEqual([...sources.problems, ...evidence.problems], [], title.slice(0, 40));
+  }
+});
+
 // The same re-review, F3: a URL reaches the collector as a builder's request, a remote agent's
 // `collect` or a search spelled it, and `https://docs.example.com/<?x><!--?>` was written into both
 // URL cells as given: both tables went in doubt and the next page was refused. The cells now hold it

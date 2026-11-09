@@ -319,29 +319,17 @@ export function escapeAroundCode(text) {
 /**
  * The code spans of `text`, `{ start, end }` each and in order, as GitHub reads them where no raw
  * HTML and no bare link takes a backtick in (`escapeAroundCode`): a run of backticks that no
- * backslash escapes opens one, and the next run of exactly its length closes it - over backslashes,
- * which escape nothing inside (`scan_to_closing_backticks`); a run over 1000 closes none, as in
- * `footnoteRefs`. An autolink is read first, as GitHub reads it, and holds none.
+ * backslash escapes opens one, and the run cmark-gfm's search finds closes it (`backtickCloser`, which
+ * the reader's `footnoteRefs` asks too) - the next run of exactly its length, over backslashes, which
+ * escape nothing inside, but none for an opener of more than 80 backticks, nor where the search's
+ * memo refuses one. An autolink is read first, as GitHub reads it, and holds none. This had taken
+ * cmark's 1000 and no memo, as the reader had, so a `<` in a span GitHub does not pair was written
+ * raw, and the read-back, pairing it too, passed it: a server's charset quoted between runs of 81
+ * backticks in a gate warning hid the brief's verified table and its judged sections on GitHub while
+ * preflight passed (the re-review of 86ffe70, C36d-F1).
  */
 function codeSpans(text) {
-  const runs = new Map();
-  for (let p = text.indexOf('`'); p >= 0;) {
-    let q = p + 1;
-    while (text[q] === '`') q += 1;
-    if (q - p <= 1000) {
-      if (runs.has(q - p)) runs.get(q - p).push(p);
-      else runs.set(q - p, [p]);
-    }
-    p = text.indexOf('`', q);
-  }
-  const passed = new Map();
-  const closer = (length, from) => {
-    const list = runs.get(length) ?? [];
-    let i = passed.get(length) ?? 0;
-    while (i < list.length && list[i] < from) i += 1;
-    passed.set(length, i);
-    return i < list.length ? list[i] : -1;
-  };
+  const closer = backtickCloser(text);
   const spans = [];
   for (let i = 0; i < text.length;) {
     const c = text[i];
@@ -353,7 +341,7 @@ function codeSpans(text) {
     } else if (c === '`') {
       let q = i + 1;
       while (text[q] === '`') q += 1;
-      const end = q - i <= 1000 ? closer(q - i, q) : -1;
+      const end = closer(q - i, q);
       if (end >= 0) spans.push({ start: i, end: end + (q - i) });
       i = end < 0 ? q : end + (q - i);
     } else {
@@ -985,6 +973,53 @@ function atxContent(s, from) {
   return from < end ? line.slice(from, end) : '';
 }
 
+// The longest run of backticks GitHub pairs (cmark-gfm's `MAXBACKTICKS`, src/inlines.c:34, read
+// 2026-11-09): a longer opener closes no code span. cmark's own is 1000, which the kit had taken.
+const MAX_BACKTICKS = 80;
+
+/**
+ * Where GitHub closes the code spans of `text`, a paragraph's, a heading's or a cell's text read from
+ * its start, as cmark-gfm's `scan_to_closing_backticks` finds each closer (src/inlines.c:309-349, read
+ * 2026-11-09): a function of an opening run's length and the index past it, asked for the openers in
+ * the order GitHub reads them, that gives the index of the run closing it, or -1. An opener of more
+ * than `MAX_BACKTICKS` closes none. Otherwise the search runs from it to the next run of its length,
+ * and notes where each run it passes starts, by length, the closer included; a search that reaches
+ * the end notes that it did, and from then on an opener of a length whose run last noted starts
+ * before it finds no closer - though a later run may have that length, as a later search noted an
+ * earlier run over the one the first search saw. So after a lone backtick, a span of two holding a
+ * run of three refuses the next span of three, and the raw HTML that span would hold is HTML to
+ * GitHub; and after a run that nothing closes - the two backticks that open a LaTeX-style quote - a
+ * span's own closer refuses the next span of its length (each rendered in both of GitHub's modes,
+ * 2026-11-09). The kit had paired up to 1000 with no memo: the reader judged a table GitHub hid past
+ * such a span, and `codeSpans` kept its raw HTML (the re-review of 86ffe70, C36d-F1 and C36d-F2).
+ * Linear, as cmark's: at most one search reaches the end, and every other stops at its own closer,
+ * past which the next opener lies.
+ */
+function backtickCloser(text) {
+  const starts = [];
+  const lengths = [];
+  for (let p = text.indexOf('`'); p >= 0;) {
+    let q = p + 1;
+    while (text[q] === '`') q += 1;
+    starts.push(p);
+    lengths.push(q - p);
+    p = text.indexOf('`', q);
+  }
+  const last = new Array(MAX_BACKTICKS + 1).fill(0);
+  let scanned = false;
+  let next = 0;
+  return (length, from) => {
+    if (length > MAX_BACKTICKS || (scanned && last[length] <= from)) return -1;
+    while (next < starts.length && starts[next] < from) next += 1;
+    for (let k = next; k < starts.length; k += 1) {
+      if (lengths[k] <= MAX_BACKTICKS) last[lengths[k]] = starts[k];
+      if (lengths[k] === length) return starts[k];
+    }
+    scanned = true;
+    return -1;
+  };
+}
+
 /**
  * The footnote references GitHub reads in `source`, a paragraph's, a heading's or a cell's text, in
  * the order it reads them (`parse_inline`, `handle_close_bracket`): `{ label, start, raw, unknown }` -
@@ -1004,23 +1039,9 @@ function footnoteRefs(source, refmap, spans = null, links = null) {
   const refsPossible = source.includes('[') && (source.includes('^') || source.includes('&#') || source.includes('&Hat;'));
   if (!refsPossible && !links && !(spans && source.includes('<'))) return [];
   const text = rtrimSpace(source);
-  // A code span closes at the next run of exactly its opener's backticks; a run over 1000 closes none.
-  const runs = new Map();
-  const passed = new Map();
-  for (let p = text.indexOf('`'); p >= 0;) {
-    let q = p + 1;
-    while (text[q] === '`') q += 1;
-    if (q - p <= 1000 && runs.has(q - p)) runs.get(q - p).push(p);
-    else if (q - p <= 1000) runs.set(q - p, [p]);
-    p = text.indexOf('`', q);
-  }
-  const closer = (length, from) => {
-    const list = runs.get(length) ?? [];
-    let i = passed.get(length) ?? 0;
-    while (i < list.length && list[i] < from) i += 1;
-    passed.set(length, i);
-    return i < list.length ? list[i] : -1;
-  };
+  // A code span closes where cmark-gfm's search closes it: no run of more than 80 backticks, and none
+  // its memo refuses (`backtickCloser`).
+  const closer = backtickCloser(text);
   // What was looked for once is not looked for again: a quote's next place, a marker not there.
   const quotes = new Map();
   const find = (c, from) => {
@@ -1073,7 +1094,7 @@ function footnoteRefs(source, refmap, spans = null, links = null) {
     } else if (c === '`') {
       let q = p + 1;
       while (text[q] === '`') q += 1;
-      const end = q - p <= 1000 ? closer(q - p, q) : -1;
+      const end = closer(q - p, q);
       if (end < 0) textNode(text.slice(p, q));
       else keep(OTHER);
       p = end < 0 ? q : end + (q - p);

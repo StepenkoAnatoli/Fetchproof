@@ -5,6 +5,27 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a code span is paired as GitHub pairs it, so a gate warning, a known unknown's part and a page's
+  title carry no raw HTML GitHub reads, and the reader judges no table GitHub hides past one** (the re-review of
+  86ffe70, C36d-F1 to C36d-F4; ADR-0207, amended a fourth time). GitHub's renderer, cmark-gfm, pairs no code span
+  whose opening run is longer than 80 backticks (cmark's own limit is 1000, which the kit had taken), and its
+  search for a closer keeps a memo that refuses more: after a run that nothing closes, a span holding a run of
+  another length, or a span's own closer, leaves the next span of that length unpaired - in a LaTeX-style quote,
+  or in a sentence that writes three backticks and then quotes one. The kit's writer and its reader each paired
+  both. So the escape that the entry "no later URL is left glued past a vertical tab ..." below gave a gate
+  warning and a known unknown's part kept a `<` raw in such a span: a server's `Content-Type` charset holding
+  one, copied into the `partial-only` warning, hid the brief's verified table, its judged sections and all after
+  them on GitHub in both modes, while preflight passed and the kit judged the brief, and the audits and the
+  package's two files print the same warnings. A table written by hand holding raw HTML in such a span was
+  judged while GitHub hid the next row; and a page's title with a URL glued to raw HTML in one was written into
+  EVIDENCE.md and SOURCES.md with the URL glued, as the reader read it as code, and GitHub hid the next row and
+  the sources table. The writer and the reader now pair through one function, as cmark-gfm does
+  (`backtickCloser`): that `<` is escaped, such a URL is undone, and such a hand-written table is in doubt; a
+  span GitHub pairs, between runs of 80 or without what refuses it, is kept as before. No Markdown file in the
+  repository holds a run of more than 7 backticks, the reader reads every one of them as before, and every
+  project's warnings print as before. Not changed: `codeSpan`, which writes a text from outside between runs one
+  longer than any it holds, gives a text holding a run of 80 or more a fence GitHub pairs none of; the reader
+  now puts that page in doubt.
 - **Fixed: a package write that fails names the `--out` folder as typed, and evidence-context escapes a
   collected page's text in its lines and its JSON** (the re-review of 2fe548f, C15-F1 to C15-F3; ADR-0218,
   amended). A package write can fail after the folder was checked - a folder at the package's name, or the
@@ -179,9 +200,11 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   the brief and failed when copied, and a warning quoting `<select>` showed one in the brief, the audits and the
   package's two files. A code span the warning or the part pairs itself is now written as it stands
   (`escapeAroundCode`): the rest is escaped, a bare URL that would take a span's backticks into its link is
-  undone, and the result is read back by the reader. An audit printed before with such a warning earns a new
-  version when printed again. No corpus in the repository holds either character, and every project's
-  preflight verdict is unchanged.
+  undone, and the result is read back by the reader - but the writer and the reader paired as code a run of more
+  than 80 backticks, and a span GitHub's closer search refuses, which GitHub writes as text, and the `<` in it
+  went out raw, until the fix for the re-review of 86ffe70 (the entry "a code span is paired as GitHub pairs it
+  ..." above). An audit printed before with such a warning earns a new version when printed again. No corpus in
+  the repository holds either character, and every project's preflight verdict is unchanged.
 - **Fixed: in the default `ask` mode the edit gate's reason reaches the agent, not only the operator**
   (independent audit 2026-11-04, FP-020 (F-1), and P0-2's `additionalContext` half; the owner's decision of
   2026-11-08, D3 a, keeps `ask`; ADR-0222). The hook put its reason - the failing checks and the fix - only in

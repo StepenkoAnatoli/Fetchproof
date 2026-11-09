@@ -756,3 +756,99 @@ test('the brief prints a gate warning quoting a code span as written, with nothi
   assert.deepEqual(lines.filter((_, i) => read.doubtOf(i)), [], 'lines in doubt');
   assert.equal(tableHidden(brief, ['Claim', 'Source', 'Type']), null, 'the verified table is in doubt');
 });
+
+// The re-review of 86ffe70 (2026-11-09), C36d-F1, through a known unknown's part: each part of a KNOWN-UNKNOWN's
+// Evidence cell keeps the code spans it pairs itself (`escapeAroundCode`), and it paired some GitHub does not: between
+// runs of 81 backticks, and, once the part stands alone as a list item of the brief, spans cmark-gfm's closer search
+// refuses there. Their `<` went out raw, and GitHub hid the rest of the brief, its Decision section with it, while the
+// kit read nothing in doubt. Each cell is shown whole in the contract - U-1's runs of 80 pair, and in each other cell a
+// run in its day-one part closes its first run, so GitHub pairs one span over the rest - and each part is now written
+// with that `<` escaped, but for the spans GitHub pairs: between runs of 80, and the LaTeX-style quote's `<b>` (the
+// contract and the brief rendered in both modes, 2026-11-09). On the code before, four parts held raw HTML.
+test("the brief escapes a known unknown's raw HTML where GitHub pairs no code span around it, with nothing after it in doubt", async () => {
+  const { makeProject } = await import('./harness.mjs');
+  const { appendRow, tableHidden, hiddenLines } = await import('../lib/corpus.mjs');
+  const { HEADERS } = await import('../lib/core.mjs');
+  const BS = String.fromCharCode(92);
+  const BT = String.fromCharCode(96);
+  const SQ = String.fromCharCode(39);
+  const t = (n) => BT.repeat(n);
+  const pi = '<?x > <!-- ?>';
+  const esc = `${BS}<?x > ${BS}<!-- ?>`;
+  const q1 = (x) => `${t(1)} x ${t(2)}a${t(3)}b${t(2)} ${t(3)}c ${x}${t(3)} d`;
+  const q5 = (x) => `Open a fence with ${t(3)}, quote a backtick as ${t(2)} ${t(1)} ${t(2)}, and write ${t(1)}${x}${t(1)} for a PI`;
+  const latex = (x) => `the docs say ${t(2)}use the tags${SQ}${SQ}: ${BT}<b>${BT} and ${BT}${x}${BT} here`;
+  // Each cell as written by hand, and the line of the brief its part GitHub shows the `<` of is written as.
+  const cells = {
+    'U-1': [`Day one: run ${t(80)} ${pi} ${t(80)} with a live key`, `  - Day-one verification: run ${t(80)} ${pi} ${t(80)} with a live key`],
+    'U-2': [`Not public: ${t(2)}x ${t(81)} ${pi} ${t(81)}; day one: run ${t(2)} now`, `  - Known so far: Not public: ${t(2)}x ${t(81)} ${esc} ${t(81)};`],
+    'U-3': [`Known so far: ${q1(pi)}; day one: run ${t(1)} now`, `  - Known so far: ${q1(esc)};`],
+    'U-4': [`${q5(pi)}; day one: run ${t(3)} now`, `  - Known so far: ${q5(esc)};`],
+    'U-5': [`${latex(pi)}; day one: ask sales ${t(2)} now`, `  - Known so far: ${latex(esc)};`],
+  };
+  const dir = makeProject();
+  for (const id of Object.keys(cells)) {
+    appendRow(dir, PATHS.discovery, HEADERS.unknowns, [id, `What does the paid tier allow (${id})?`, 'It sizes the paid queue', 'KNOWN-UNKNOWN', `cell ${id}`]);
+  }
+  // Written by hand, as the reviewing agent writes them: the writers escape each `<` of a cell.
+  const file = resolve(dir, PATHS.discovery);
+  writeText(file, Object.entries(cells).reduce((text, [id, [cell]]) => text.replace(`cell ${id}`, cell), readText(file)));
+  assert.equal(tableHidden(readText(file), HEADERS.unknowns), null, "the contract's table is in doubt");
+  renderBrief(dir, { force: true });
+  const brief = readText(resolve(dir, PATHS.brief));
+  const known = briefSection(brief, 'unknowns').split('\n');
+  for (const [id, [, line]] of Object.entries(cells)) assert.ok(known.includes(line), `${id}: ${known.join('\n')}`);
+  const lines = brief.split('\n');
+  const read = hiddenLines(lines);
+  assert.equal(read.endUnsure, null, 'what follows the known unknowns is in doubt');
+  assert.deepEqual(lines.filter((_, i) => read.doubtOf(i)), [], 'lines in doubt');
+  assert.equal(read.at[lines.indexOf('## Decision')], null, 'the Decision section is hidden');
+});
+
+// The re-review of 86ffe70 (2026-11-09), C36d-F1, high, a regression of 86ffe70, by the route from outside: a server's
+// `Content-Type` charset, which the keyless transport names in a partial capture's `omitted`, is copied into the
+// `partial-only` warning, which keeps the code spans it pairs itself. A label holding raw HTML between runs of 81
+// backticks, or in a span cmark-gfm's closer search refuses, went out raw, and GitHub hid the brief's verified table,
+// its judged sections and all after them in both modes, while the kit judged the brief (each brief rendered
+// 2026-11-09). That `<` is now escaped, and kept between runs of 80, a span GitHub pairs. On the code before, four
+// warnings held raw HTML.
+test('the brief prints a charset quoted where GitHub pairs no code span with its raw HTML escaped, and its verified table judged', async () => {
+  const { makeProject } = await import('./harness.mjs');
+  const { collectOne } = await import('../lib/collect.mjs');
+  const { appendRow, upsertRow, tableHidden, hiddenLines } = await import('../lib/corpus.mjs');
+  const { HEADERS } = await import('../lib/core.mjs');
+  const BS = String.fromCharCode(92);
+  const BT = String.fromCharCode(96);
+  const SQ = String.fromCharCode(39);
+  const t = (n) => BT.repeat(n);
+  const pi = '<?x > <!-- ?>';
+  const esc = `${BS}<?x > ${BS}<!-- ?>`;
+  const labels = [
+    (x) => `run ${t(81)} ${x} ${t(81)} now`,
+    (x) => `${t(1)} x ${t(2)}a${t(3)}b${t(2)} ${t(3)}c ${x}${t(3)} d`,
+    (x) => `Open a fence with ${t(3)}, quote a backtick as ${t(2)} ${t(1)} ${t(2)}, and write ${t(1)}${x}${t(1)} for a PI.`,
+    (x) => `the docs say ${t(2)}use the tags${SQ}${SQ}: ${BT}<b>${BT} and ${BT}${x}${BT} here`,
+  ];
+  const cases = [...labels.map((label) => [label(pi), label(esc)]), [`run ${t(80)} ${pi} ${t(80)} now`, `run ${t(80)} ${pi} ${t(80)} now`]];
+  const url = 'https://docs.example.com/limits';
+  const markdown = '# Limits\n\nThe free tier allows 10 requests per minute for each key, and the paid tier allows 100.\n';
+  for (const [label, shown] of cases) {
+    const dir = makeProject();
+    const omitted = `the page declares charset "${label}", which TextDecoder does not know - decoded as UTF-8`;
+    const runScrape = (u) => ({ ok: true, url: u, title: 'Limits', markdown, statusCode: 200, transport: 'stub-transport',
+      completeness: 'partial', omitted, cmd: `stub scrape ${u}` });
+    assert.equal(collectOne(dir, url, { runScrape, corpus: readCorpus(dir) }).status, 'collected');
+    const row = readCorpus(dir).evidence[0];
+    upsertRow(dir, PATHS.evidence, HEADERS.evidence, ['E-01', row.retrieved, 'P', url, 'The free tier allows 10 requests a minute for each key.', row.raw]);
+    appendRow(dir, PATHS.discovery, HEADERS.unknowns, ['U-1', 'What is the free tier rate limit?', 'It sizes the client queue', 'CLOSED', 'E-01']);
+    const verdict = runPreflight(dir, { corpus: readCorpus(dir), env: {} });
+    renderBrief(dir, { verdict, force: true });
+    const brief = readText(resolve(dir, PATHS.brief));
+    assert.ok(brief.includes(`partial captures (omitted: the page declares charset "${shown}", which`), `${label.slice(0, 40)}: ${brief.slice(0, 1500)}`);
+    const lines = brief.split('\n');
+    const read = hiddenLines(lines);
+    assert.equal(read.endUnsure, null, `${label.slice(0, 40)}: what follows the gate's warnings is in doubt`);
+    assert.deepEqual(lines.filter((_, i) => read.doubtOf(i)), [], `${label.slice(0, 40)}: lines in doubt`);
+    assert.equal(tableHidden(brief, ['Claim', 'Source', 'Type']), null, `${label.slice(0, 40)}: the verified table is in doubt`);
+  }
+});

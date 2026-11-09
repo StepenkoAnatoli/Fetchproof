@@ -1,6 +1,6 @@
 # ADR-0207 — A cell the kit writes carries no raw HTML: each `<` is escaped, but a URL's
 
-- **Date:** 2026-11-08 (amended twice the same day, and again on 2026-11-09, below)
+- **Date:** 2026-11-08 (amended twice the same day, and twice on 2026-11-09, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/corpus.mjs` (`escapeRawHtml`; `escapedCells` behind `appendRow` and
   `upsertRow`), `fetchproof/lib/artifact-state.mjs` (`findingsReviewState`),
@@ -11,7 +11,8 @@
   `corpus.mjs`, `renderGateWarnings` in `render.mjs`, the prior's and the known unknowns' quotes
   in `brief.mjs`, and `collection-attempts` in `checks.mjs`; by the third amendment, `escapeRawHtml`,
   `escapeAroundCode`, `urlMatch` and `wwwMatch` in `corpus.mjs`, the known unknowns' parts in
-  `brief.mjs` and `renderGateWarnings` in `render.mjs`
+  `brief.mjs` and `renderGateWarnings` in `render.mjs`; by the fourth amendment, `backtickCloser`,
+  `codeSpans` and the reader's `footnoteRefs` in `corpus.mjs`
 - **Prompted by:** the fresh-eyes review of #441 and #442 (2026-11-08), M-H1, high, a regression of
   #441: the kit's own collector wrote a page's text into a cell that put the cell's own table in
   doubt, and every later write to that table was refused. Amended for the fresh-eyes re-review of
@@ -19,7 +20,8 @@
   c0bdbbf (2026-11-08), C36b-F1 to C36b-F4 and C36b-F6, which found it open in two more writers and
   two regressions of the first amendment; and again for the re-review of e5d445e (2026-11-09),
   C36c-F1 to C36c-F3, which found it open at a vertical tab or a form feed and two regressions of the
-  second amendment.
+  second amendment; and again for the re-review of 86ffe70 (2026-11-09), C36d-F1 to C36d-F4, which
+  found the third amendment's code spans paired where GitHub pairs none, in the writer and the reader.
 - **Relates to:** ADR-0203 (decision 8: raw HTML in a cell that leaves the browser in a comment or a
   quoted value puts the cell's own table in doubt), ADR-0204 (the writers refuse such a table),
   ADR-0003 (one writer family), ADR-0087 and ADR-0192 (a quote is compared normalized), ADR-0016
@@ -581,3 +583,132 @@ the six again in `LINK_SPACE`; a code span of a warning or a part is reported wi
 should not show, or raw HTML is found after one - read the spans with the reader's grammar; a writer
 places text from outside as the whole text of a list item after a label of its own - write it
 through `escapeAroundCode`.
+
+## Amendment, 2026-11-09 - a code span is paired as cmark-gfm pairs it, by one function the writer and the reader share: none past 80 backticks, and none its closer search refuses
+
+The re-review of 86ffe70 (2026-11-09), the third amendment's commit, found the third amendment's
+decision 3 short of its claim in the writer and the reader alike: both paired code spans GitHub does
+not pair (C36d-F1, high, a regression of the third amendment; C36d-F2, medium, a false pass the parent
+shared), and the words and the tests that went with them were short too (C36d-F3 and C36d-F4, low);
+its breaker's report holds each finding's probe and GitHub's renders. The third amendment's trigger -
+raw HTML found after a code span of a warning or a part: read the spans with the reader's grammar -
+has fired, and the reader's grammar had the same two gaps. A bug fix under ADR-0117, done under the
+instruction and decisions this ADR cites: no check, flag, refusal, error code, configuration key or
+file format is added.
+
+- **The two gaps.** cmark-gfm, which GitHub runs, pairs no code span whose opening run is longer than
+  80 backticks (`MAXBACKTICKS`, `src/inlines.c` line 34, read 2026-11-09); cmark's own limit is 1000,
+  which `codeSpans` and the reader's `footnoteRefs` had taken, each in a copy of its own. And its
+  search for a closer keeps a memo (`scan_to_closing_backticks`, lines 309 to 349): a search that
+  reaches the end of the text with no closer says so, and every search notes where each run it
+  passes starts, by length, the closer included; from then on an opener of a length whose run last
+  noted starts before it finds no closer, though a run of that length may follow, because a later
+  search noted an earlier run over the one the first search saw. After a lone backtick, a span of two
+  holding a run of three refuses the next span of three; after a run of three that nothing closes, a
+  span of two quoting one backtick refuses the next span of one (a sentence a page about Markdown may
+  hold: open a fence with three backticks, quote a backtick between two, write a tag in a span of
+  one); and in a LaTeX-style quote, two backticks opening it and two apostrophes closing it, the first
+  span's own closer refuses the second. Each hid the rest of its page in a paragraph, a list item and
+  a table cell, in both of GitHub's modes (rendered 2026-11-09).
+- **C36d-F1, high, a regression: a `<` written raw in a span GitHub does not pair.** `escapeAroundCode`
+  kept a `<` inside each span `codeSpans` paired, and the read-back through `footnoteRefs` paired the
+  same spans and passed it. A server's `Content-Type` charset, which `charsetOf` keeps quoted with
+  spaces, backticks and `<`, is named in a partial capture's `omitted`, and the `partial-only` warning
+  copies it into the brief, the audits and the package's two files: a label holding `<?x > <!-- ?>`
+  between runs of 81 backticks, or in such a span, hid the brief's verified table, both judged
+  sections and all after them in both modes, while preflight passed and the kit judged the brief. The
+  parent had escaped every `<` there. A known unknown's part did the same from a contract written by
+  hand.
+- **C36d-F2, medium, a false pass: the reader judged what GitHub hides there.** A cell written by hand
+  holding raw HTML in such a span was judged while GitHub hid the next row and the end; and
+  `unglued`, which undoes the links the reader reads, read a URL in such a span as code and left it
+  glued: a page's title `Docs`, 81 backticks, `http://b.example/z<?x > <!-- ?>`, 81 backticks, was
+  written so into EVIDENCE.md's Finding and SOURCES.md's title, and GitHub linked the URL, took the
+  backslash in, and hid the second row and the sources table. The class C36c-F1 closed at a vertical
+  tab and a form feed was open at a second place where the reader parted from GitHub.
+- **C36d-F3 and C36d-F4, low.** The third amendment's decision 3 ("the spans are read as GitHub reads
+  them once nothing else can take a backtick in") named neither gap; `codeSpans`' comment said a run
+  over 1000 closes none; the CHANGELOG said a span the text pairs itself is written as it stands and
+  the rest escaped; and docs/ARCHITECTURE.md's corpus row kept the second amendment's "past a vertical
+  tab or a form feed, where the reader's `urlMatch` ends one" beside the third's "a link runs on past a
+  vertical tab and a form feed". No test held a run over 80 or a memo shape, and none held the third
+  amendment's line-end fallback: taking it out failed none.
+
+Decision:
+
+1. **A code span is paired as cmark-gfm pairs it, by one function the writer and the reader share**
+   (`backtickCloser`, `corpus.mjs`; `codeSpans` and `footnoteRefs` ask it for each opener's closer, in
+   the order they read the openers): an opener of more than 80 backticks closes none, and otherwise the
+   search runs to the next run of its length and keeps the memo as cmark-gfm keeps it, the closer noted
+   with the runs it passes. Two copies had held the same 1000; one, read against `inlines.c`, is what
+   this ADR's trigger asks of both. It stays linear, as cmark-gfm's does: at most one search reaches
+   the end, and each other stops at its own closer, past which the next opener lies. Checked against a
+   line-by-line port of cmark-gfm's search over 500,000 random texts of backtick runs and letters
+   (about 332,000 distinct, about 7% of them paired otherwise than before): none paired otherwise than
+   the port.
+2. **The writers follow from it** (the third amendment's decision 3, and `unglued` through the
+   reader): a `<` in what GitHub pairs as no span is escaped in a warning and in a part, and a span
+   GitHub pairs is kept - between runs of 80, and the LaTeX-style quote's first span; a URL in such a
+   non-span is read as the link GitHub makes of it, and undone. The review's shapes were rendered in
+   both modes in a cell, below a paragraph, in a page's title in EVIDENCE.md and SOURCES.md, in a
+   known unknown's part and in the warning of a charset, and the kit now writes and reads each as
+   GitHub shows it (62 pages, 2026-11-09); so were eight random texts whose pairing the memo or the
+   limit decides, and each span the kit kept was a span GitHub wrote.
+3. **The reader puts in doubt what GitHub hides there** (C36d-F2): a cell, a paragraph or a heading
+   written by hand holding raw HTML between runs of more than 80 backticks, or in a span the memo
+   refuses, as ADR-0203's decision 8 has it for raw HTML; the writers refuse such a table (ADR-0204)
+   until its `<` is escaped. No Markdown file of this repository holds a run of more than 7 backticks;
+   of its 1,213 Markdown files the memo pairs otherwise in 12 blocks, all in captures under
+   `research/raw/`, and the reader reads every file line for line as before; the warnings of the root
+   corpus and of the 43 projects under `docs/decisions/` print byte for byte as before.
+
+Rejected alternatives:
+
+- **80 alone** (the breaker's first remedy, tried on a copy): the memo's shapes need no long run, and
+  the sentence about Markdown above hides the rest of its page in both modes. With the memo taken out
+  of the fix, the new tests fail at the first memo shape.
+- **The memo without the closer noted** (the runs a search passes, but not the run that closes it):
+  in the LaTeX-style quote the first span's own closer is what refuses the second; with it not noted,
+  the new tests fail there.
+- **Each copy fixed in its place** (`codeSpans` and `footnoteRefs` keeping a pairing each): the two had
+  parted from GitHub together and agreed with each other, which is why the read-back passed; one
+  function read against `inlines.c` cannot part from itself, and where the writer's reading of a text
+  and the reader's still part (below), the read-back writes every `<` escaped.
+- **A stricter writer rule: keep no span in a text that holds a run over 80 or a run nothing closes.**
+  Simpler for the writer, but the reader must pair as GitHub does anyway to judge a table written by
+  hand, and with one function the writer has the same reading; the rule would also put backslashes
+  in a day-one command after any lone backtick.
+- **A refusal wherever the memo may apply** (any span after a run nothing closes), as ADR-0203's
+  decision 8 errs to one elsewhere: cmark-gfm's memo is a few lines and linear, and such a refusal
+  would put in doubt prose that quotes one backtick before writing code, which GitHub shows.
+
+Consequences:
+
+- A gate warning or a known unknown's part holding raw HTML between runs of more than 80 backticks,
+  or in a span the memo refuses, is written with a backslash before that `<`; GitHub reads that text as
+  text, so it shows the `<` alone, and nothing after it is hidden. The brief, the audits and the
+  package's two files print it so, and an audit printed before with such a warning earns a new version
+  when printed again.
+- A page's title or a Finding holding a URL glued to raw HTML in such a non-span is written with a
+  backslash before the URL's `:`, or the dot after its `www`; GitHub shows that character and makes no
+  link there.
+- A table written by hand holding raw HTML in such a non-span is in doubt, as GitHub hides what follows
+  it.
+- `codeSpans` still reads a backtick inside a bare URL the text keeps as an opener, which GitHub's link
+  takes in. Past a run nothing closes, the memo can then refuse a span GitHub pairs, and a `<` in it is
+  escaped (a backslash shown in a span), or the two readings part otherwise and the read-back writes the
+  text as `escapeAnywhere` does. Over 60,000 random texts, no output put a table below it in doubt.
+- ADR-0203's account of the reader's linear time names "a code span's closer by a pointer kept for each
+  length of backtick run"; that is now cmark-gfm's own search, which its memo keeps linear, and its
+  test's paragraph of 4,000 runs is read within the same bound.
+- Not covered: `codeSpan`, which writes a text from outside - `decompose`'s failed search query, a host,
+  an owner - between runs one longer than any it holds. A text holding a run of 80 backticks or more
+  gets a fence GitHub pairs none of, and its raw HTML is read: a query holding a run of 80 and
+  `<?x > <!-- ?>` hid the rest of its page in both modes (rendered 2026-11-09). The reader now puts that
+  page in doubt, where it judged it; the writer is not changed here.
+
+Trigger to revisit: a render of runs of 80 and 81, or of a memo shape above, that reads otherwise than
+`backtickCloser` (GitHub's renderer moved) - read `inlines.c` again; a code span of a warning or a part
+reported with a backslash it should not show, or raw HTML found after one - compare the writer's and
+the reader's reading of that text; a text from outside seen to reach `codeSpan` with a run of 80
+backticks or more - give `codeSpan` a fence GitHub pairs, or write the text as text.
