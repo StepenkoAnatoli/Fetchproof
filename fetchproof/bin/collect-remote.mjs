@@ -318,10 +318,16 @@ try {
   // when the package's write failed after the folder was checked - a folder at the package's name,
   // the old package held open by a ZIP viewer or a scan - naming the scratch and the target path in
   // it. Escaped there, a folder spelled with a joiner was named as one that does not exist (the
-  // re-review of 2fe548f, C15-F1). Such an error is in Node's own words: an answer's text reaches a
-  // message only through a DispatchError, so none of the network's is matched against the folder.
+  // re-review of 2fe548f, C15-F1). Over a package already there the write names the folder by its
+  // real path (`writeBytes` resolves a target that exists), which is another spelling when --out
+  // passes through a junction or a symbolic link, so that one is kept too (the re-review of 545851b,
+  // C15b-F2). The network's text does reach such an error: the package's file name, which is the
+  // artifact's as GitHub listed it. It stays escaped because only the absolute folder is kept, and a
+  // file name, which holds no separator, cannot hold it (C15b-F3).
+  let realOut = null;
+  try { realOut = fs.realpathSync(outDir); } catch { /* not there: nothing was written into it */ }
   die(EXIT.RUN_FAILED, { error: `${e.code}: ${e.message}`, code: e.code, remedy: downloadRemedy(e, pickUpAgain()), workflowRunId: started.workflowRunId },
-    { asGiven: e.code === 'OUT_DIR' || !(err instanceof DispatchError) ? [outDir] : [] });
+    { asGiven: e.code === 'OUT_DIR' || !(err instanceof DispatchError) ? [outDir, realOut].filter(Boolean) : [] });
 }
 const { file, validation: result } = got;
 // The name is the one the artifact was stored under: redacted, then escaped, as the package's

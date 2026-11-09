@@ -191,6 +191,14 @@ export function evidenceContext(corpus, unknownId, { limit = 420 } = {}) {
 }
 
 /**
+ * The contract's own text as its lines print it: escaped as a page's text is (`printable`), run by run
+ * between the joiners U+200C and U+200D, which print as typed. Split, not `printable`'s `asGiven`, whose
+ * search for its next match starts again at each one: over a long cell of joiners that is quadratic.
+ */
+const JOINER = /(\p{Join_Control})/u;
+const contractText = (text) => String(text).split(JOINER).map((part, at) => (at % 2 ? part : printable(part))).join('');
+
+/**
  * The human rendering. Deterministic: same corpus in, same bytes out.
  *
  * What a cited row shows came from the collected side - the source's title, the row's URL and
@@ -200,16 +208,24 @@ export function evidenceContext(corpus, unknownId, { limit = 420 } = {}) {
  * the re-review's probe a clipboard command, and lines beginning PASS for a reader that splits on
  * U+2028 or U+0085 (the re-review of 2fe548f, C15-F2; ADR-0218, amended). So each is escaped
  * (`printable`) where its line is built, each excerpt line after the split, and the excerpt keeps its
- * own line feeds. The unknown's own lines - its wording, why it blocks, its recorded status - are the
- * contract's, which the collector never writes, and print as typed.
+ * own line feeds.
+ *
+ * The unknown's own lines - its wording, why it blocks, its recorded status - are escaped the same way,
+ * their joiners aside. They had printed as typed, on the ground that the collector never writes the
+ * contract; but it does: auto-collect turns a builder's request, which arrives over git, into a contract
+ * row (`applyRequest`), whose intake asks of `fact` and `blocks` only text of at most 300 characters, so
+ * a request's U+2028, U+0085 and clipboard write reached the collector's reviewer as two lines beginning
+ * PASS (the re-review of 545851b, C15b-F1; ADR-0218, amended again). The joiners print as typed
+ * (`contractText`), as the operator's folder does: escaped, a contract worded in Persian, or holding an
+ * Indic conjunct or an emoji sequence, showed escapes in its words, in the one place it is read whole.
  */
 export function renderContext(context) {
   if (!context.ok) {
     return [`${context.reason}`, context.known?.length ? `known: ${context.known.join(', ')}` : ''].filter(Boolean).join('\n');
   }
   const { unknown, cited, related, gaps } = context;
-  const out = [`${unknown.id} — ${unknown.text}`, ''];
-  if (unknown.why) out.push(`Why it blocks: ${unknown.why}`, '');
+  const out = [`${unknown.id} — ${contractText(unknown.text)}`, ''];
+  if (unknown.why) out.push(`Why it blocks: ${contractText(unknown.why)}`, '');
   out.push(`${cited.length || 'no'} cited row${cited.length === 1 ? '' : 's'}`, '');
 
   for (const row of cited) {
@@ -259,7 +275,7 @@ export function renderContext(context) {
   // an anchor, and a reviewer who sees CLOSED first is reading to confirm rather than to
   // judge. The whole point of this command is that the judgement happens after the
   // reading, so the inherited answer waits until after it too.
-  out.push(`Recorded status in ${PATHS.discovery}: ${unknown.status || '(blank)'}`);
+  out.push(`Recorded status in ${PATHS.discovery}: ${unknown.status ? contractText(unknown.status) : '(blank)'}`);
   out.push('That is what the corpus says today, not a judgement by this command.');
   out.push('');
   out.push('This command reads. Whether the evidence closes the unknown is your call.');

@@ -5,6 +5,28 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: evidence-context escapes a builder's request in the contract as it escapes a page's text, its
+  joiners as typed; a sentence copied from its excerpt is found by the quote check; and a failed package write
+  names an `--out` folder reached through a link as typed** (the re-review of 545851b, C15b-F1 to C15b-F5;
+  ADR-0238, and ADR-0218 amended again). `evidence-context` printed an unknown's wording, why it blocks and its
+  recorded status as typed, on the ground that the collector never writes the contract; but auto-collect
+  writes a builder's request into it, and the intake asks of its `fact` and `blocks` only text of at most 300
+  characters. A request holding U+2028, U+0085, a clipboard write (ESC ] 52 ... BEL) and a tag character was
+  printed raw into the collector's reviewer's terminal and context, in the answer for that unknown and in
+  `--all`: two lines beginning PASS (C15b-F1). Those lines are escaped now as a page's text is, but for the
+  joiners U+200C and U+200D, so a contract worded in Persian still reads as typed; `--json` was clean and is
+  unchanged. Since the entry below for the re-review of 2fe548f, the excerpt, the Finding and the extractor's
+  pick show a page's hidden characters as escapes, and a sentence copied from them into `[quote: ...]` - a
+  zero-width space, a soft hyphen, a TAB, an emoji's variation selector or a Persian joiner in it - failed
+  `citations/quote-not-found`, a FAIL under every policy, where it had been found (C15b-F4, a regression of
+  that entry). The quote comparison now reads each escape the kit prints such a character as, on both sides,
+  as the character: the repository's 557 quotes compare as before, and the help says that a sentence copied
+  with its escapes is found. A package write that fails over a package already there names the folder by its
+  real path, so an `--out` or `out_dir` reached through a junction or a symbolic link still printed escaped
+  (C15b-F2): that spelling prints as typed too. A comment and ADR-0218 said the network's text reaches such an
+  error only through a DispatchError; the package's file name, the artifact's as GitHub listed it, is in
+  Node's error, and stays escaped because only the absolute folder is kept (C15b-F3). No test ran `--all` or
+  `--all --json` over such text (C15b-F5); one does. Six tests.
 - **Fixed: two processes can no longer both be admitted against the daily page meter, and no meter
   write puts back a meter another process changed** (independent audit 2026-11-04, FP-052 (E-9);
   ADR-0237). Auto-collect's reservation, its settlement, the settings save, Resume and the record of
@@ -364,21 +386,23 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   text holding a run of 80 or more a fence GitHub pairs none of; the reader now puts that page in doubt.
 - **Fixed: a package write that fails names the `--out` folder as typed, and evidence-context escapes a
   collected page's text in its lines and its JSON** (the re-review of 2fe548f, C15-F1 to C15-F3; ADR-0218,
-  amended). A package write can fail after the folder was checked - a folder at the package's name, or the
-  old package held open by a ZIP viewer or a scan when the run is picked up again - and Node's error, which
-  collect-remote and the MCP server report as `UNKNOWN`, names the scratch and the target path in the
-  folder: both printed it escaped, so a folder spelled with a joiner was named as one that does not exist
-  (C15-F1). It prints as typed there too now, and the MCP server names the system temp folder, its folder
+  amended). A package write can fail after the folder was checked - a folder at the package's name, or the old
+  package held open by a ZIP viewer or a scan when the run is picked up again - and Node's error, which
+  collect-remote and the MCP server report as `UNKNOWN`, names the scratch and the target path in the folder:
+  both printed it escaped, so a folder spelled with a joiner was named as one that does not exist (C15-F1). It
+  prints as typed there too now (where the folder is reached through a junction or a symbolic link, only by the
+  entry above for the re-review of 545851b), and the MCP server names the system temp folder, its folder
   without `out_dir`, as it is. `evidence-context` printed a collected page's text as the page had it - the
   source's title, the row's URL and Finding, the excerpt, the extractor's pick - into the terminal and the
   agent's context it is read in, and its `--json` left U+2028, C1, the bidirectional controls and the tag
   characters raw: a page could write a clipboard command there, and lines beginning PASS (C15-F2). Now each
-  field a cited row shows is escaped where its line is built, each excerpt line after the split, and
-  `--json` carries such characters as JSON's own escapes, its values unchanged; the unknown's own wording
-  prints as typed. A page's joiners show as escapes in its lines, as in research's progress lines. No test
-  ran collect-remote's result past the download, so `printable` moved into `say()` - which prints the blank
-  lines before the problems and the status as escapes - would have passed them all (C15-F3); one does now.
-  `audit --show`, which prints an audit as its file holds it, is named in ADR-0218 as not covered. Five
+  field a cited row shows is escaped where its line is built, each excerpt line after the split, and `--json`
+  carries such characters as JSON's own escapes, its values unchanged; the unknown's own wording printed as
+  typed (escaped but for its joiners, and a quote copied from the excerpt found again, by the entry above for
+  the re-review of 545851b). A page's joiners show as escapes in its lines, as in research's progress lines. No
+  test ran collect-remote's result past the download, so `printable` moved into `say()` - which prints the
+  blank lines before the problems and the status as escapes - would have passed them all (C15-F3); one does
+  now. `audit --show`, which prints an audit as its file holds it, is named in ADR-0218 as not covered. Five
   tests.
 - **Fixed: README.md says what a committer's environment can still do on a fail-closed machine, which
   variables point the kit at other files and what `READY` means, when Claude Code reads `AGENTS.md`, what

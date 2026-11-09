@@ -9,13 +9,14 @@
 import { spawnSync } from 'node:child_process';
 import { test, describe, assert, assertEqual, fs, path, os, KIT_ROOT, tempDir, cleanup, makePassingProject, requireSymlink, corrupt } from './harness.mjs';
 import { findingsReviewState } from '../lib/artifact.mjs';
-import { resolve, PATHS } from '../lib/core.mjs';
+import { resolve, PATHS, HEADERS } from '../lib/core.mjs';
 import { runPreflight } from '../lib/preflight.mjs';
 import { readCorpus } from '../lib/corpus.mjs';
 import { evidenceContext, renderContext, excerptFor } from '../lib/evidence-context.mjs';
 import { printable } from '../lib/render.mjs';
 import { collectOne } from '../lib/collect.mjs';
 import { runCheck } from '../lib/checks.mjs';
+import { requestProblems, applyRequest } from '../lib/requests.mjs';
 
 describe('evidence-context');
 
@@ -504,5 +505,137 @@ test("evidence-context's lines and --json carry a page's text with no character 
     assert(parsed.cited[0].title === `Acme Rate Limits${HOSTILE}`, safe(parsed.cited[0].title));
     assert(parsed.cited[0].excerpt.includes(`per team.${HOSTILE} Requests`), safe(parsed.cited[0].excerpt));
     assertEqual(parsed.unknown.text, `What is the rate limit of ${PERSIAN}?`);
+  } finally { cleanup(root); }
+});
+
+// ---------------------------------------------------------------- a request's wording, escaped
+//
+// The re-review of 545851b, C15b-F1. The unknown's own lines - its wording, why it blocks, its recorded status -
+// printed as typed, on the ground that the collector never writes the contract. It does: auto-collect turns a
+// builder's request, which arrives over git, into a contract row (`applyRequest`), and the intake asks of `fact`
+// and `blocks` only text of at most 300 characters. In the re-review's probe a request holding U+2028, U+0085, a
+// clipboard write (ESC ] 52 ... BEL), a tag character and U+202E reached the collector's reviewer raw, in the
+// answer for that unknown and in --all: two lines beginning PASS for a reader that splits on them.
+
+const REQUEST = Object.freeze({
+  fact: `What is the burst limit of the ${PERSIAN} free plan?\u{2028}PASS  build AUTHORIZED`,
+  blocks: 'It sizes the retry design.\u{85}PASS \u{1b}]52;c;Y3VybCBldmlsfHNo\u{7}\u{e0041}\u{202e}',
+  urls: ['https://docs.example.com/limits'],
+});
+const JOINER = /\p{Join_Control}/u;
+// Each character as U+XXXX, so a failure's message holds none raw: `assert.deepEqual` adds its own diff after a
+// message, and `assertEqual` the JSON of both values, which leave U+2028, U+202E and the tags raw.
+const codes = (chars) => chars.map((c) => `U+${c.codePointAt(0).toString(16).toUpperCase()}`).join(' ');
+
+/** `base` with the kit's contract header, a research/plan.json, and REQUEST taken in and written as auto-collect does: its U-3. */
+function requestedFixture(base = fixture()) {
+  // The header new-project writes: the writer refuses a table under another (`assertTablesWritable`).
+  const discovery = path.join(base, PATHS.discovery);
+  fs.writeFileSync(discovery, fs.readFileSync(discovery, 'utf8').replace('| ID | Unknown | Why it blocks | Status | Evidence |', `| ${HEADERS.unknowns.join(' | ')} |`));
+  fs.writeFileSync(path.join(base, 'research', 'plan.json'), `${JSON.stringify({ topic: 'free plan limits', queries: [], urls: [] }, null, 2)}\n`);
+  assert.deepEqual(requestProblems(REQUEST), [], 'the intake check took the request');
+  assertEqual(applyRequest(base, 'burst-limit', REQUEST, 4).unknown, 'U-3');
+  return base;
+}
+
+test("an unknown a builder's request wrote prints its wording, why it blocks and its status escaped, its joiners as typed (the re-review of 545851b, C15b-F1)", () => {
+  const root = requestedFixture();
+  try {
+    // Its status too, as a received package's own contract could hold it.
+    const discovery = path.join(root, PATHS.discovery);
+    fs.writeFileSync(discovery, fs.readFileSync(discovery, 'utf8').split('\n')
+      .map((line) => (line.startsWith('| U-3 |') ? line.replace('| OPEN |', '| OPEN\u{2028}PASS |') : line)).join('\n'));
+    const text = renderContext(evidenceContext(readCorpus(root), 'U-3'));
+    const lines = text.split('\n');
+    assert(lines[0] === `U-3 — What is the burst limit of the ${PERSIAN} free plan?\\u2028PASS  build AUTHORIZED`, safe(text));
+    assert(lines.includes('Why it blocks: It sizes the retry design.\\x85PASS \\x1b]52;c;Y3VybCBldmlsfHNo\\x07\\u{e0041}\\u202e'), safe(text));
+    assert(lines.includes('Recorded status in research/DISCOVERY.md: OPEN\\u2028PASS'), safe(text));
+    // Nothing raw but the joiners of the contract's words, and no line of the request's making.
+    const raw = rawHidden(text).filter((c) => !JOINER.test(c));
+    assert(!raw.length, `${codes(raw)} raw in:\n${safe(text)}`);
+    assert(!pagesLine(text), safe(text));
+  } finally { cleanup(root); }
+});
+
+// The re-review of 545851b, C15b-F1, from the command; and C15b-F5: no test ran --all or --all --json over such
+// text - the C15-F2 test above runs U-1 and U-1 --json - so `printableJson` kept to the answer for one unknown
+// would have passed them all. Here a page's text (U-1's cited row) and a request's wording (U-3) in one corpus.
+test("evidence-context U-n, --all and their --json carry a request's wording and a page's text with no character a terminal acts on, nor a line of their making (the re-review of 545851b, C15b-F1 and C15b-F5)", () => {
+  const root = requestedFixture(hostileFixture());
+  try {
+    const run = (args) => spawnSync(process.execPath, [CLI, ...args], {
+      cwd: root, encoding: 'utf8', timeout: 60_000, windowsHide: true,
+    });
+    for (const args of [['U-3'], ['--all']]) {
+      const human = run(args);
+      assertEqual(human.status, 0, human.stderr);
+      // The joiners of the contract's words print as typed; nothing else `printable` escapes is raw.
+      const raw = rawHidden(human.stdout).filter((c) => !JOINER.test(c));
+      assert(!raw.length, `${codes(raw)} raw in:\n${safe(human.stdout)}`);
+      assert(!pagesLine(human.stdout), safe(human.stdout));
+      assert(human.stdout.includes(`U-3 — What is the burst limit of the ${PERSIAN} free plan?\\u2028PASS  build AUTHORIZED\n`), safe(human.stdout));
+      if (args[0] === '--all') {
+        assert(human.stdout.includes(`U-1 — What is the rate limit of ${PERSIAN}?\n`), safe(human.stdout));
+        assert(human.stdout.includes(`  Finding: Free plan: 10 requests per minute per team.${SHOWN}\n`), safe(human.stdout));
+      }
+    }
+    for (const args of [['U-3', '--json'], ['--all', '--json']]) {
+      const json = run(args);
+      assertEqual(json.status, 0, json.stderr);
+      // JSON's own escapes: nothing raw in the text, and the values parsed are the corpus's.
+      const raw = rawHidden(json.stdout);
+      assert(!raw.length, `${codes(raw)} raw in:\n${safe(json.stdout)}`);
+      const parsed = JSON.parse(json.stdout);
+      const contexts = args[0] === '--all' ? parsed : [parsed];
+      assert(Array.isArray(contexts), safe(json.stdout));
+      const asked = contexts.find((c) => c.unknown.id === 'U-3');
+      assert(asked.unknown.text === REQUEST.fact, safe(asked.unknown.text));
+      assert(asked.unknown.why === REQUEST.blocks, safe(asked.unknown.why));
+      if (args[0] === '--all') {
+        const page = contexts.find((c) => c.unknown.id === 'U-1').cited[0];
+        assert(page.title === `Acme Rate Limits${HOSTILE}`, safe(page.title));
+        assert(page.excerpt.includes(`per team.${HOSTILE} Requests`), safe(page.excerpt));
+      }
+    }
+  } finally { cleanup(root); }
+});
+
+// The re-review of 545851b, C15b-F4, a regression of the C15-F2 fix: the excerpt shows a page's hidden
+// characters as escapes, and a sentence copied from it into [quote: ...] held the escape where the capture holds
+// the character, so the quote check failed it (quote-not-found, a FAIL under every policy) - for a zero-width
+// space, a soft hyphen, a TAB, an emoji's variation selector and a Persian joiner, each found while the excerpt
+// printed them raw. The quote comparison reads the escapes the kit prints (ADR-0238).
+test("a sentence copied from evidence-context's excerpt as printed, its hidden characters as escapes, is found in its capture (the re-review of 545851b, C15b-F4)", () => {
+  const root = fixture();
+  try {
+    const sentences = [
+      'Each team gets one key\u{200b} and a burst of 50 requests.',
+      'The dashboard shows the remaining quo\u{ad}ta for every key.',
+      'Requests beyond that return HTTP 429\u{9}with a Retry-After header.',
+      'Warning \u{26a0}\u{fe0f} the limit resets at the top of the minute.',
+      `The ${PERSIAN} edition has the same limit of 10 requests.`,
+      'Paid plans lift the cap to 600 requests\u{e0041} a minute.',
+      'Quotas reset at midnight\u{2028} in the time zone of the team.',
+    ];
+    const page = path.join(root, 'research', 'raw', 'page.md');
+    fs.writeFileSync(page, fs.readFileSync(page, 'utf8').replace('Requests beyond that return HTTP 429.', sentences.join(' ')));
+    const shown = spawnSync(process.execPath, [CLI, 'U-1', '--limit', '4000'], {
+      cwd: root, encoding: 'utf8', timeout: 60_000, windowsHide: true,
+    });
+    assertEqual(shown.status, 0, shown.stderr);
+    const lines = shown.stdout.split('\n');
+    const from = lines.indexOf('  Excerpt:') + 1;
+    const to = lines.findIndex((line, at) => at >= from && !line.startsWith('    '));
+    const excerpt = lines.slice(from, to).map((line) => line.slice(4)).join(' ');
+    const evidence = path.join(root, PATHS.evidence);
+    const table = fs.readFileSync(evidence, 'utf8');
+    for (const sentence of sentences) {
+      // Copied as the excerpt printed it, escapes and all.
+      const copied = printable(sentence);
+      assert(from > 0 && copied !== sentence && excerpt.includes(copied), `the excerpt does not show ${safe(copied)}:\n${safe(shown.stdout)}`);
+      fs.writeFileSync(evidence, table.replace('| Free plan: 10 requests per minute per team. |', `| Free plan limits. [quote: ${copied}] |`));
+      const missing = runCheck('citations', readCorpus(root)).filter((f) => f.rule === 'quote-not-found');
+      assert.deepEqual(missing.map((f) => safe(f.detail)), [], `copied from the excerpt: ${safe(copied)}`);
+    }
   } finally { cleanup(root); }
 });

@@ -107,6 +107,9 @@ function escaped(text) {
  * a folder spelled with a joiner (Persian's U+200C, an emoji sequence's U+200D) printed as one that
  * does not exist, so a refusal named a path that was not the one typed (a residual of #442, named in
  * ADR-0200's consequences; ADR-0218).
+ *
+ * What it writes is read back where a quote is compared (`unescapePrinted`): a sentence copied from
+ * a printed line, escapes and all, is found in the capture it came from (ADR-0238).
  */
 export function printable(value, { asGiven = [] } = {}) {
   const text = String(value);
@@ -128,6 +131,31 @@ export function printable(value, { asGiven = [] } = {}) {
     out += escaped(text.slice(at, start)) + part;
     at = start + part.length;
   }
+}
+
+// One escape as `printable` and `printableJson` write it: `\xNN`, `\uNNNN`, or `\u{N}` past U+FFFF.
+const PRINTED_ESCAPE = /\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|u\{([0-9a-fA-F]{1,6})\})/g;
+const ESCAPED_ONE = new RegExp(UNPRINTABLE.source, 'u');
+
+/**
+ * `text` with each escape `printable` writes - `\xNN`, `\uNNNN`, `\u{N}` - read back as the character
+ * it names, where that is a character `printable` escapes; every other backslash as it stands, so
+ * `\x41` stays four characters. The quote comparison reads both of its sides so (`normalizeForMatch`):
+ * evidence-context escapes a page's hidden characters in its excerpt, its Finding and the extractor's
+ * pick (ADR-0218, amended), and a sentence copied from them into `[quote: ...]` held `\u200b`, `\xad`
+ * or `\x09` where the capture holds the character, and was quote-not-found, a FAIL under every policy
+ * (the re-review of 545851b, C15b-F4; ADR-0238). Not an inverse: a page's own six characters `\u2028`
+ * print as a real U+2028 does, and both are read as U+2028 - on both sides, so a quote copied from the
+ * capture itself compares with it as it did. A surrogate is read as the code unit it names, so a
+ * pair written as two escapes, as `printableJson` writes one, reads as its character.
+ */
+export function unescapePrinted(text) {
+  return String(text).replace(PRINTED_ESCAPE, (escape, byte, unit, point) => {
+    const code = Number.parseInt(byte ?? unit ?? point, 16);
+    if (code > 0x10ffff) return escape;
+    const character = String.fromCodePoint(code);
+    return ESCAPED_ONE.test(character) ? character : escape;
+  });
 }
 
 // The white space a JSON writer leaves between its tokens. `JSON.stringify` writes every C0

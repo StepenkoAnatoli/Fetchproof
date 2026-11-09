@@ -1,6 +1,6 @@
 # ADR-0218 — A command's JSON carries the network's and a package's text redacted and as JSON's own escapes, its lines escape every field the network wrote, and the operator's own folder prints as typed
 
-- **Date:** 2026-11-08 (amended 2026-11-09, below)
+- **Date:** 2026-11-08 (amended twice on 2026-11-09, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/render.mjs` (`printable`'s `asGiven`; the new `printableJson` and
   `cleanStrings`), `fetchproof/bin/collect-remote.mjs` (`--json`, `die`, the run, status and retry
@@ -9,7 +9,8 @@
   `fetchproof/bin/research.mjs` (the run's log lines, the stopped line, the vendor meter); by the
   amendment, the download's catch in `collect-remote.mjs` and `fetch_corpus`'s in `mcp.mjs`,
   `fetchproof/lib/evidence-context.mjs` (`renderContext`) and `fetchproof/bin/evidence-context.mjs`
-  (`--json`)
+  (`--json`); by the second amendment, the same two catches again and `renderContext`'s lines for the
+  unknown itself
 - **Prompted by:** two residuals of #442, named in ADR-0200's consequences and carried into the
   brief of 2026-11-06 (`fetchproof-audit-rest-brief-2026-11-06.md`, the known open items from
   `fetchproof-p1-fixes-progress.md`, "Residuals"): `collect-remote --json` and the MCP server's
@@ -258,3 +259,89 @@ Consequences:
 Trigger to revisit, added: a failed write is found where `UNKNOWN` and the way back to the run are the
 wrong advice - a package held open that picking the run up again meets again: name the write in
 `fetchCorpus`, with a remedy of its own.
+
+## Amendment, 2026-11-09 - the unknown's own lines are escaped but for their joiners, a folder reached through a link prints as typed, and the network's text in a failed write is named
+
+The re-review of 545851b (2026-11-09), the first amendment's commit, found that amendment short in four
+places and the tests in a fifth: C15b-F1, medium and not a regression; C15b-F2 and C15b-F3, low; C15b-F4,
+low and a regression of the first amendment; C15b-F5, low. Its breaker's report holds each finding's
+probe. A bug fix under ADR-0117, done under the instruction and decisions this record cites: no flag,
+check, refusal, code, exit or file format is added.
+
+1. **evidence-context escapes the unknown's own lines as it escapes a page's text, but for the joiners
+   U+200C and U+200D** (C15b-F1). The first amendment's item 2 printed the unknown's wording, why it
+   blocks and its recorded status as typed, as "the contract's, which the collector never writes", and
+   its rejected alternative "every evidence-context line escaped" gave the same ground: "written by its
+   agent or operator and never by the collector". Both are false. auto-collect (ADR-0148) turns a
+   builder's request, which arrives over git and which `requests.mjs` calls untrusted input, into a
+   contract row (`applyRequest`), and the intake asks of its `fact` and `blocks` only non-blank text of
+   at most 300 characters; the cell writer changes only `<`, the line ends and `|`. In the re-review's
+   probe a request holding U+2028, U+0085, a clipboard write (ESC ] 52 ... BEL), a tag character and
+   U+202E was taken in, written as U-1, and printed raw by `evidence-context U-1` and by `--all`, into
+   the collector's reviewer's terminal and context: two lines beginning PASS for a reader that splits on
+   them. A received package's own contract, in the local review ADR-0052 keeps, is a second such source
+   (traced by the breaker, not run). `--json` was clean. Now `renderContext` prints the three lines
+   through `printable`, run by run between the two joiners (`contractText`): they print as typed - so a
+   contract worded in Persian, or holding an Indic conjunct or an emoji sequence, reads as it was
+   written, the rejected alternative's other reason, which holds - and every other character
+   `printable` escapes is escaped. Split on the joiners, not passed as decision 5's `asGiven`, whose
+   search starts again at each match: over a long cell of joiners, a received package's, that is
+   quadratic.
+2. **A failed package write over a package already there is named by the folder's real path as typed
+   too** (C15b-F2). `writeBytes` resolves a target that exists through `fs.realpathSync` and writes its
+   scratch beside the real path, so Node's error names the folder by it: where `--out` or `out_dir`
+   passes through a junction or a symbolic link, another spelling than the one typed, which `asGiven` did
+   not match, so it printed escaped, as before the first amendment. A target that exists is that
+   amendment's own scenario and its tests' trigger. Both catches now keep the folder's real path too,
+   when the folder exists; decision 5's printer takes several and keeps the longest at a place.
+3. **The network's text does reach such an error, and stays escaped** (C15b-F3). The first amendment's
+   item 1 said that an answer's text "reaches a message only through a DispatchError", its correction of
+   the earlier rejected alternative that the network's text reaches a message "only as a DispatchError",
+   and collect-remote's comment said the first. Node's write error names the package's file name, which
+   is the artifact's as api.github.com listed it, or a wrapper's entry name: in the re-review's probe a
+   name holding U+2028 and PASS stood in that message. It stays escaped for the reason this record gave
+   first, in its rejected alternative "the operator's text left as given wherever any message quotes it":
+   the folder kept is the absolute one, which a file name, holding no separator, cannot contain. The
+   comment says so now.
+4. **A sentence copied from the excerpt is found by the quote check** (C15b-F4, a regression). The first
+   amendment's escapes reach the excerpt, the Finding and the extractor's pick, the text an agent copies
+   a quote from, and a sentence copied with a zero-width space, a soft hyphen, a TAB, a variation
+   selector or a joiner escaped in it failed `quote-not-found`, where it had been found. Decided in
+   ADR-0238: the quote comparison reads each escape `printable` writes as the character it names. The
+   first amendment's consequence that the excerpt shows such characters as escapes "as research's and
+   collect-remote's lines do" left out that cost.
+5. **A test runs `--all` and `--all --json` over such text** (C15b-F5). The first amendment's tests ran
+   the answer for one unknown and its `--json` alone, so `printableJson` kept to that answer would have
+   passed them all.
+
+Rejected alternatives:
+
+- **The request refused at intake** (`requestProblems`: a `fact` or `blocks` holding a character
+  `printable` escapes, the joiners aside; the re-review's other fix). A refusal of its own, which the
+  freeze would have to lift; and it covers the request alone, not a received package's contract nor a
+  contract an agent misled by a page wrote. ADR-0200 escapes where text is printed because a check at
+  each writer misses the next writer.
+- **The joiners escaped too, the three lines through `printable` as they are.** The first amendment's
+  second reason stands: a contract worded in Persian would show escapes in its words, in the one place it
+  is read whole. A joiner begins no line, drives no terminal, and spells nothing alone.
+- **The docs qualified instead** ("unless the folder is reached through a link"; the re-review's other
+  fix for C15b-F2). The fix is one expression in each catch, and the case is the first amendment's own.
+- **Node's message rewritten with the folder as typed**, in `writeBytes` or in `fetchCorpus`. The message
+  names where the write went; rewritten in `writeBytes`, every caller's error would change, and in
+  either it would name the path through the link, which is not where the write went - where the two
+  printers can hold both spellings.
+
+Consequences:
+
+- evidence-context's lines hold no raw character `printable` escapes but the joiners of the contract's
+  words; the unknown's wording, why it blocks and its status show the rest as escapes, as a page's text
+  does. `--json` is unchanged.
+- A failed package write names the folder as typed, or as its real path, joiners included, whichever
+  spelling Node's error carries: the first amendment's consequence holds through a link too.
+- A quote copied from the excerpt as printed is found (ADR-0238).
+- Not covered, as before: the contract's other printers - preflight's findings quote DISCOVERY.md, as
+  this record's "the checks' quotes of corpus text" - and `audit --show`.
+
+Trigger to revisit, added: a contract is found that the escapes make unreadable beyond its joiners - a
+script that needs another default-ignorable character to be read: keep that one as typed too, with the
+case in hand.

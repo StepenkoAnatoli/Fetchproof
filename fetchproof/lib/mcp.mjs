@@ -43,6 +43,7 @@
 // discipline as pinning `X-GitHub-Api-Version` on the GitHub side, for the same reason:
 // this protocol has already broken compatibility once.
 
+import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { dispatchCollection, getRunSummary, fetchCorpus, tokenFromEnv, redact, DispatchError, queriesInput, usableOutDir } from './dispatch.mjs';
@@ -452,9 +453,15 @@ async function callTool(message, deps) {
     // a folder spelled with a joiner read as one that does not exist (ADR-0218). An error that is not a
     // DispatchError - Node's own, from a package's write that failed after the folder was checked - quotes
     // it too, and prints it so; with no out_dir the folder is the system temp folder, printed as it is (the
-    // re-review of 2fe548f, C15-F1).
-    const asGiven = name !== 'fetch_corpus' || (e && e.code !== 'OUT_DIR') ? []
-      : [args.out_dir === undefined ? tempBase() : path.resolve(args.out_dir)];
+    // re-review of 2fe548f, C15-F1). Over a package already there the write names the folder by its real
+    // path (`writeBytes`), another spelling where out_dir passes through a junction or a symbolic link, so
+    // that one is kept too (the re-review of 545851b, C15b-F2).
+    const asGiven = [];
+    if (name === 'fetch_corpus' && !(e && e.code !== 'OUT_DIR')) {
+      const folder = args.out_dir === undefined ? tempBase() : path.resolve(args.out_dir);
+      asGiven.push(folder);
+      try { asGiven.push(fs.realpathSync(folder)); } catch { /* not there: nothing was written into it */ }
+    }
     return ok(message.id, {
       isError: true,
       structuredContent: e ? { code: e.code, status: e.status } : { code: 'UNKNOWN' },

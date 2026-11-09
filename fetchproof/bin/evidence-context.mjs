@@ -34,6 +34,10 @@ Gathers, for one unknown: its wording and why it blocks, every evidence row it c
 each row's source title / URL / type / retrieval date, the Finding, a bounded excerpt of
 the captured page, and any row that supersedes it.
 
+A character a page hides - a zero-width space, a soft hyphen, a TAB, a joiner, a control -
+shows here as an escape, such as \\u200b for a zero-width space. A sentence copied from
+here into [quote: ...], escapes and all, is still found in its capture.
+
 It reads. Whether the evidence closes the unknown is your call - nothing here writes a
 status, and nothing here offers a verdict.
 `);

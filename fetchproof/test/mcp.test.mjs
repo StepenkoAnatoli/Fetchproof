@@ -691,6 +691,30 @@ test('a package write that fails names out_dir as the caller gave it, and a temp
   }
 });
 
+// The re-review of 545851b, C15b-F2. A write over a package already at the name goes beside the target's real
+// path (`writeBytes`), so Node's error names the folder by it: another spelling than out_dir when that passes
+// through a junction or a symbolic link, and the text printed it escaped, joiners and all.
+test('a package write that fails over a package already there names an out_dir reached through a link as given (the re-review of 545851b, C15b-F2)', async () => {
+  const dir = tempDir('fp-mcp-link-');
+  try {
+    const odd = '\u{67e}\u{631}\u{648}\u{698}\u{647}\u{200c}\u{647}\u{627} \u{1f469}\u{200d}\u{1f4bb}';
+    const real = path.join(dir, 'real');
+    fs.mkdirSync(path.join(real, odd, 'out', 'fetchproof-corpus-v1-a.zip'), { recursive: true });
+    // A junction needs no privilege on Windows; elsewhere the type is ignored and the link is a symbolic one.
+    fs.symlinkSync(real, path.join(dir, 'link'), 'junction');
+    const out_dir = path.join(dir, 'link', odd, 'out');
+    const listing = JSON.stringify({ artifacts: [{ id: 1, name: 'fetchproof-corpus-v1-a', expired: false }] });
+    const serve = async (url) => (String(url).endsWith('/artifacts')
+      ? { ok: true, status: 200, headers: new Headers(), json: async () => JSON.parse(listing), text: async () => listing }
+      : { ok: true, status: 200, headers: new Headers({ 'content-length': '1' }), arrayBuffer: async () => new Uint8Array([120]).buffer });
+    const r = await handle(call('fetch_corpus', { repository: 'o/r', workflow_run_id: 42, out_dir }), deps({ corpus: (a) => fetchCorpus({ ...a, fetch: serve }) }));
+    const shown = r.result.content[0].text;
+    assert.equal(r.result.structuredContent.code, 'UNKNOWN', shown);
+    assert.ok(shown.includes(`${fs.realpathSync(out_dir)}${path.sep}`) || shown.includes(`${path.resolve(out_dir)}${path.sep}`), shown);
+    assert.ok(!shown.includes('\\u200c') && !shown.includes('\\u200d'), shown);
+  } finally { cleanup(dir); }
+});
+
 test('a thrown transport failure never leaks the token', async () => {
   const leaked = TOKEN_ENV.FETCHPROOF_GITHUB_TOKEN;
   const d = deps({ dispatch: async () => { throw new Error(`bad credentials for ${leaked}`); } });

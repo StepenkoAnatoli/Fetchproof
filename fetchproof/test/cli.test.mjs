@@ -1088,6 +1088,26 @@ test("collect-remote's result past the download prints its blank lines and probl
   assert.ok(fs.existsSync(payload.file), payload.file);
 });
 
+// The re-review of 545851b, C15b-F2. A write over a package already at the name - the C15-F1 test's trigger, and
+// on a machine the old package held open when the run is picked up again - goes beside the target's real path
+// (`writeBytes`), so Node's error names the folder by it: another spelling than the --out typed when that passes
+// through a junction or a symbolic link, and it printed escaped, joiners and all, as before the C15-F1 fix.
+test('a package write that fails over a package already there names an --out reached through a link as typed (the re-review of 545851b, C15b-F2)', () => {
+  const root = project();
+  const odd = '\u{67e}\u{631}\u{648}\u{698}\u{647}\u{200c}\u{647}\u{627} \u{1f469}\u{200d}\u{1f4bb}';
+  const real = path.join(root, 'real');
+  fs.mkdirSync(path.join(real, odd, 'out', 'fetchproof-corpus-v1-a.zip'), { recursive: true });
+  // A junction needs no privilege on Windows; elsewhere the type is ignored and the link is a symbolic one.
+  fs.symlinkSync(real, path.join(root, 'link'), 'junction');
+  const out = path.join(root, 'link', odd, 'out');
+  const human = stubbedRemote(['--repository', 'o/r', '--run-id', '7', '--out', out], finished('x'), { root });
+  assert.equal(human.status, 2, human.all);
+  const first = human.err.split('\n')[0] ?? '';
+  assert.ok(first.startsWith('UNKNOWN: '), human.err);
+  assert.ok(first.includes(`${fs.realpathSync(out)}${path.sep}`) || first.includes(`${out}${path.sep}`), first);
+  assert.ok(!first.includes('\\u200c') && !first.includes('\\u200d'), first);
+});
+
 /** `run`, without blocking this process, so a server it answers can run beside it. */
 function runAsync(bin, args, { root, env = {} } = {}) {
   return new Promise((resolve) => {

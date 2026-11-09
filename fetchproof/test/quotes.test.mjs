@@ -8,6 +8,8 @@ import { readCorpus, parseCapture } from '../lib/corpus.mjs';
 import { runCheck } from '../lib/checks.mjs';
 import { runPreflight } from '../lib/preflight.mjs';
 import { quoteAnchors, normalizeForMatch, anchorFound, quoteTooShort, unreadableQuoteMarkers, MIN_QUOTE_CHARS } from '../lib/quotes.mjs';
+// As a namespace: on code without `unescapePrinted` the file still loads, and its test fails for its reason.
+import * as render from '../lib/render.mjs';
 
 describe('quotes');
 
@@ -817,4 +819,32 @@ test('a quote whose `<` is escaped still matches a capture that holds it raw, an
     assert.equal(judged.find((f) => f.rule === 'quote-not-found'), undefined, `${quote}: ${JSON.stringify(judged)}`);
     assert.ok(judged.some((f) => f.severity === 'pass' && /1 quote/.test(f.detail)), `${quote}: counted as found`);
   }
+});
+
+// The re-review of 545851b, C15b-F4 (ADR-0238). evidence-context prints a page's hidden characters as escapes
+// (`printable`), and a sentence copied from its excerpt held the escape - six or ten characters - where the
+// capture holds one character the comparison drops or folds: quote-not-found, a FAIL under every policy. Each
+// escape the kit prints such a character as now compares as that character, on both sides; no other does.
+test("a hidden character's escape, as the kit prints it, compares as that character, and no other escape does (the re-review of 545851b, C15b-F4)", () => {
+  const { printable, unescapePrinted } = render;
+  const sentence = (mark) => `The free plan allows${mark} 10 requests per minute per team.`;
+  const marks = [0x9, 0xad, 0x200b, 0x200c, 0x200d, 0x2060, 0xfeff, 0x200e, 0xfe0f, 0xe0041, 0x85, 0x2028, 0x1b, 0x7f];
+  for (const code of marks) {
+    const mark = String.fromCodePoint(code);
+    const copied = printable(sentence(mark));
+    const name = `U+${code.toString(16).toUpperCase()}`;
+    assert.notEqual(copied, sentence(mark), `${name} is escaped where it prints`);
+    assert.equal(anchorFound([copied], `Pricing. ${sentence(mark)} More.`), true, `${name}: copied as printed, found`);
+    assert.equal(normalizeForMatch(copied), normalizeForMatch(sentence(mark)), `${name} compares as the character`);
+    assert.equal(unescapePrinted(copied), sentence(mark), `${name} reads back as the character`);
+  }
+  // A pair of escapes, as `printableJson` writes a character past U+FFFF, reads as that character.
+  assert.equal(unescapePrinted('\\udb40\\udc41'), '\u{e0041}');
+  // An escape of a character `printable` prints as it is stays text, and an invented word stays invented.
+  assert.equal(unescapePrinted('\\x41 \\u00e9 \\u{1f600} \\u{110000}'), '\\x41 \\u00e9 \\u{1f600} \\u{110000}');
+  assert.equal(anchorFound(['The free plan allows 10 \\x41PI requests'], 'The free plan allows 10 API requests.'), false);
+  assert.equal(anchorFound([printable(sentence('\u{200b}')).replace('free', 'paid')], `Pricing. ${sentence('\u{200b}')} More.`), false);
+  // A page's own text of that shape, and a quote copied from it, compare as one.
+  const docs = 'Write \\u2028 in a JSON string where a line separator is meant.';
+  assert.equal(anchorFound([docs], `Escapes. ${docs} Done.`), true);
 });

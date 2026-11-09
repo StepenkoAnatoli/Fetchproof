@@ -9,6 +9,7 @@
 // quotations attached to real citations, and none of the six occurred in the corpus (E-01).
 
 import { UNSPACED_CHARACTER, CHARS_PER_WORD } from './similarity.mjs';
+import { unescapePrinted } from './render.mjs';
 
 /** A quote shorter than this proves almost nothing: "free plan" occurs on every pricing page. */
 export const MIN_QUOTE_WORDS = 3;
@@ -132,13 +133,22 @@ function unwrap(quote) {
 
 /**
  * Text as it is compared, and only compared - never stored (UAX #15: NFKC removes formatting
- * distinctions). It undoes what a capture does to a sentence and nothing more: compatibility
- * forms (the "fi" ligature), the invisible formatting characters a page's own tooling inserts,
- * curly quotes and long dashes, Markdown link syntax, emphasis, backticks and backslash escapes,
- * runs of whitespace, case, and the space a transport writes beside punctuation (ADR-0192).
+ * distinctions). It undoes what a capture, or the kit's printing of it, does to a sentence and
+ * nothing more: the escapes the kit prints a hidden character as, compatibility forms (the "fi"
+ * ligature), the invisible formatting characters a page's own tooling inserts, curly quotes and long
+ * dashes, Markdown link syntax, emphasis, backticks and backslash escapes, runs of whitespace, case,
+ * and the space a transport writes beside punctuation (ADR-0192).
  */
 export function normalizeForMatch(text) {
-  return String(text ?? '')
+  // First, each escape `printable` writes, read as the character it names (`unescapePrinted`), so
+  // that what follows treats it as the character. evidence-context prints a page's hidden
+  // characters as escapes in its excerpt, its Finding and the extractor's pick, and a sentence
+  // copied from them, as the kit's guidance has a quote copied, held the escape where the capture
+  // holds the character: a zero-width space, a soft hyphen, a TAB, an emoji's variation selector or
+  // a Persian joiner made it quote-not-found, a FAIL under every policy, which it had not been while
+  // the excerpt printed them raw (the re-review of 545851b, C15b-F4; ADR-0238). Read on both sides,
+  // so a capture's own text of that shape, and a quote copied from it, compare as one.
+  return unescapePrinted(String(text ?? ''))
     .normalize('NFKC')
     // Unicode's format characters (General_Category=Cf): the soft hyphen a PDF extractor
     // leaves at a line break, the zero-width space a docs site puts inside a heading's
