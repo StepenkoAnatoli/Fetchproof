@@ -5,6 +5,18 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: in the default `ask` mode the edit gate's reason reaches the agent, not only the operator**
+  (independent audit 2026-11-04, FP-020 (F-1), and P0-2's `additionalContext` half; the owner's decision of
+  2026-11-08, D3 a, keeps `ask`; ADR-0222). The hook put its reason - the failing checks and the fix - only in
+  `permissionDecisionReason`, which by the kit's own capture of the Claude Code hooks reference (E-23) reaches
+  the user and not the agent for an allow or an ask; only a deny's reaches the agent. So with
+  `editGate.mode: ask`, the default, the agent learned the operator's yes or no and nothing of why. Every
+  ask, a failing verdict's and a fail-closed machine's for a call it cannot judge, now also carries the
+  reason as `additionalContext`, which the same capture lists for PreToolUse as context beside the tool
+  result: one sentence saying the operator was asked, then the reason the operator sees, word for word. The
+  operator's prompt is unchanged, and an allow or a deny carries none. That the runtime honours the field
+  beside an ask is the document's word, not a live run. AGENTS.md says what the agent sees in each mode. A
+  `hard-block` default was not taken: it is the owner's to set.
 - **Fixed: reading a package's verdict no longer writes into the producer's home, the validator says when a
   package claims less than the portable baseline gives, and a consumer is told the manifest is self-attested**
   (independent audit 2026-11-04, FP-002 (A-2), FP-085 (H-3) and FP-084 (the A13 note, H 6c); the owner's

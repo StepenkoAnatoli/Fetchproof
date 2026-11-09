@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // hooks/edit-gate.mjs - the edit-time adapter (ADR-0012, E-05 semantics).
 //
-// Reads the runtime's PreToolUse payload on stdin and emits a permissionDecision. The
-// wire keys (`hookEventName`, `hookSpecificOutput`, `permissionDecision`) are the
-// RUNTIME's protocol, not the kit's vocabulary: the kit does not get to rename them.
+// Reads the runtime's PreToolUse payload on stdin and emits a permissionDecision, and beside
+// an ask the reason as additionalContext (ADR-0222). The wire keys (`hookEventName`,
+// `hookSpecificOutput`, `permissionDecision`, `additionalContext`) are the RUNTIME's
+// protocol, not the kit's vocabulary: the kit does not get to rename them.
 //
 // It exits 0 and emits the wrapper rather than exiting 2. Exit 2 routes the same as
 // deny with stderr as the reason, but a hook whose JSON fails schema validation used to
@@ -17,12 +18,27 @@ import { evaluate, isGated, gatedState, unreadableMarker, isProjectBelowTop, isP
 import { loadConfig } from '../lib/machine.mjs';
 import { PATHS } from '../lib/core.mjs';
 
+// An ask hands its reason to the agent too. By the kit's capture of the Claude Code hooks
+// reference (research/raw/2026-09-20-hooks-reference-claude-code-docs-claude-20106b0f.md, the
+// root corpus's E-23), `permissionDecisionReason` reaches the user and not the agent for an
+// allow or an ask, and the agent only for a deny (:1596): in the default mode the agent learned
+// the operator's answer and never which checks failed or the fix (independent audit 2026-11-04,
+// FP-020 (F-1)). `additionalContext` is a PreToolUse field the same page adds to the agent's
+// context beside the tool result (:1598, :900), so every ask carries the reason the operator is
+// shown, word for word, after one sentence of fact - the page advises facts in that field, not
+// instructions (:910). That the runtime honours it beside an ask is the document's word, not a
+// live run. An allow carries none - this hook answers every edit in every repository on the
+// machine - and neither does a deny, whose reason the agent reads already.
+const ASKED = 'The Fetchproof edit gate asked the operator to approve this call rather than allowing it, '
+  + 'and showed the operator this reason:';
+
 function emit(decision, reason) {
   process.stdout.write(`${JSON.stringify({
     hookSpecificOutput: {
       hookEventName: 'PreToolUse',
       permissionDecision: decision,
       permissionDecisionReason: reason,
+      ...(decision === 'ask' ? { additionalContext: `${ASKED}\n\n${reason}` } : {}),
     },
   })}\n`);
   process.exit(0);

@@ -868,6 +868,29 @@ test('the edit gate judges the file it edits by its project, not by where the ag
   assert.equal(editHook(project, {}).permissionDecision, 'ask', 'a call naming no file is judged by the cwd, as before');
 });
 
+// Independent audit 2026-11-04, FP-020 (F-1): in the default `editGate.mode: ask` the hook's
+// reason - the failing checks and the fix - went only in `permissionDecisionReason`, which the
+// kit's capture of the Claude Code hooks reference says reaches the user and not the agent for an
+// allow or an ask (research/raw/2026-09-20-hooks-reference-claude-code-docs-claude-20106b0f.md:1596),
+// so the agent learned the operator's answer and nothing of why. An ask now carries the same
+// reason as `additionalContext` (:1598), the project that judged it included: the document's
+// word, not a live run (ADR-0222). An allow and a deny carry none.
+test('an ask from the edit gate hands the agent the reason the operator sees; an allow and a deny do not', () => {
+  const { top, project } = nestedRepo();
+  const asked = editHook(top, { file_path: path.join(project, 'src', 'app.js'), content: 'x' });
+  assert.equal(asked.permissionDecision, 'ask', asked.permissionDecisionReason);
+  assert.equal(typeof asked.additionalContext, 'string', `the reason reached the operator alone: ${JSON.stringify(asked)}`);
+  assert.ok(asked.additionalContext.includes(asked.permissionDecisionReason),
+    `the agent was not given the reason the operator saw:\n${asked.additionalContext}`);
+  assert.ok(asked.additionalContext.includes(`Judged by the project at ${project}`), asked.additionalContext);
+  assert.match(asked.additionalContext, /asked the operator to approve this call/, 'the agent is not told the operator was asked');
+  for (const [rel, decision] of [['research/MAP.md', 'allow'], ['research/raw/typed.md', 'deny']]) {
+    const out = editHook(top, { file_path: path.join(project, ...rel.split('/')), content: 'x' });
+    assert.equal(out.permissionDecision, decision, `${rel}: ${out.permissionDecisionReason}`);
+    assert.equal(out.additionalContext, undefined, `${rel} (${decision}) put this in the agent's context: ${out.additionalContext}`);
+  }
+});
+
 // Review of #309 (2026-10-18), three findings in the edit gate's new lookup.
 test('a decoy research/research/ does not lift the research/raw/ and GATE_OFF refusals', () => {
   const { top, project } = nestedRepo();

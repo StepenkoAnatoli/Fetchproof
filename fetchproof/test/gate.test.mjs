@@ -1166,6 +1166,52 @@ test('the commit CLI hands a top level whose gate markers it cannot look at to t
   assert.match(r.stderr, /readable/, 'it says what to change');
 });
 
+// Independent audit 2026-11-04, FP-020 (F-1): every ask the edit gate gave kept its reason in
+// `permissionDecisionReason`, which the kit's capture of the Claude Code hooks reference says
+// reaches the user and not the agent for an allow or an ask, and the agent only for a deny
+// (research/raw/2026-09-20-hooks-reference-claude-code-docs-claude-20106b0f.md:1596). In the
+// default mode the agent learned the operator's answer and nothing of why. Each ask - a failing
+// verdict, and a fail-closed machine's for a call it cannot judge (FP-006, FP-033) - now carries
+// the same reason as `additionalContext`, which the capture lists for PreToolUse (:1598): the
+// document's word, not a live run (ADR-0222). A deny and an allow carry none.
+test('every ask the edit gate gives hands the agent its reason as additionalContext; a deny and an allow do not', () => {
+  const dir = makeProject();
+  const settings = (value) => {
+    const file = path.join(tempDir(), 'fp.json');
+    writeJson(file, value);
+    return file;
+  };
+  const hook = (input, config, preload) => {
+    const r = spawnSync(process.execPath, [...(preload ? ['--import', preload] : []), path.join(KIT_ROOT, 'hooks', 'edit-gate.mjs')], {
+      input, cwd: dir, encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: config },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout).hookSpecificOutput;
+  };
+  const code = JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Write', cwd: dir, tool_input: { file_path: path.join(dir, 'src', 'app.js'), content: 'x' } });
+  const asks = [
+    ['a failing verdict, in the default mode', hook(code, path.join(tempDir(), 'absent.json')), /the build is not ready[\s\S]+Close the unknown with fetched evidence, then: /],
+    ['a payload it cannot read, on a fail-closed machine', hook('{not json', settings({ failOpen: false })), /could not read this call's payload/],
+    ['a project whose markers it cannot look at, on a fail-closed machine',
+      hook(code, settings({ failOpen: false }), unreadablePreload(path.join(dir, 'research'))), /could not tell whether .+ is a gated project/],
+  ];
+  for (const [what, out, says] of asks) {
+    assert.equal(out.permissionDecision, 'ask', `${what}: ${out.permissionDecisionReason}`);
+    assert.equal(typeof out.additionalContext, 'string', `${what}: the reason reached the operator alone - ${JSON.stringify(out)}`);
+    assert.ok(out.additionalContext.includes(out.permissionDecisionReason),
+      `${what}: the agent was not given the reason the operator saw:\n${out.additionalContext}`);
+    assert.match(out.additionalContext, says, `${what}: ${out.additionalContext}`);
+    assert.match(out.additionalContext, /asked the operator to approve this call/, `${what}: the agent is not told the operator was asked`);
+  }
+  const denied = hook(code, settings({ editGate: { mode: 'hard-block' } }));
+  assert.equal(denied.permissionDecision, 'deny', denied.permissionDecisionReason);
+  assert.match(denied.permissionDecisionReason, /the build is not ready/, 'a deny\'s reason is the one the agent reads');
+  assert.equal(denied.additionalContext, undefined, 'a deny would hand the agent its reason twice');
+  const off = hook(code, settings({ editGate: { mode: 'off' } }));
+  assert.equal(off.permissionDecision, 'allow', off.permissionDecisionReason);
+  assert.equal(off.additionalContext, undefined, 'an allow puts nothing in the agent\'s context');
+});
+
 test('the edit gate lets phase-1 work through and still stops code', () => {
   const dir = makeProject();
   for (const rel of ['research/MAP.md', 'research/DISCOVERY.md', 'research/EVIDENCE.md', 'AGENTS.md']) {

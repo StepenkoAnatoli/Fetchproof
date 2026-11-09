@@ -196,6 +196,13 @@ The sequence is decompose -> contract -> collect -> gate -> brief.
    except the project's own scaffolding (`.gitattributes`, `.gitignore`, `AGENTS.md`,
    `START_HERE.md`, and `docs/ARCHITECTURE.md` while it is still the empty template,
    ADR-0048) - and the edit-time hook interrupts the agent's edits in the same state.
+   What the agent sees then depends on `editGate.mode` (ADR-0222): under `ask`, the
+   default, the operator is asked to approve the edit and reads the gate's reason in the
+   prompt, and the agent is handed the same reason beside the tool's result
+   (`additionalContext`; the word of the Claude Code hooks reference the kit captured,
+   not a tested run); under `hard-block` the edit is denied, and the reason is the denial
+   the agent reads; under `off` the edit is allowed. Either reason names the failing checks
+   and the fix - act on it rather than trying the edit again.
    Altered evidence is refused even inside `research/`: a capture edited after its fetch,
    a broken or unparseable chain, or a cited capture no fetch produced blocks every
    commit, whatever is staged (ADR-0093) - unfinished evidence is committable, altered
