@@ -752,6 +752,30 @@ test('an entry whose bytes do not match its CRC-32 is refused, in the manifest a
   assert.ok(broken.errors.some((e) => e.code === 'ZIP-READ' && e.message.includes('manifest.json') && e.message.includes('CRC-32')), JSON.stringify(broken.errors));
 });
 
+// The fresh-eyes review of #441 and #442, M-L1: a payload file whose body does not read is refused as
+// ZIP-READ ("download the artifact again"), and it is not written out - but the guard before the chain
+// check named only the hash and size mismatches, so the chain check ran over a corpus missing it and added
+// CAPTURE-MISSING and LEDGER-INVALID for a capture, LEDGER-MISSING ("the corpus arrived without its
+// ledger") for the ledger, each with the paid remedy to regenerate the package. Both CRC-32 fields agree,
+// so the container opens and only the body is wrong.
+test('a payload file whose body does not read is the one problem named: no chain check runs over a corpus without it (the fresh-eyes review of #441 and #442, M-L1)', () => {
+  const capture = collected.payload.find((e) => e.name.startsWith('project/research/raw/') && !e.name.endsWith('.jsonl')).name;
+  for (const name of [capture, 'project/research/raw/.fetches.jsonl']) {
+    const sealed = seal(copyPayload(collected.payload), clone(collected.manifest));
+    assert.equal(validateArtifact({ file: writeFixture(scratch, 'm-l1-base', sealed), tempRoot: scratch }).status, 'PASS', 'the package before its CRC-32 is broken');
+    const at = headersOf(sealed, name);
+    const wrong = (sealed.readUInt32LE(at.central + 16) ^ 1) >>> 0;
+    sealed.writeUInt32LE(wrong, at.local + 14);
+    sealed.writeUInt32LE(wrong, at.central + 16);
+    assert.deepEqual(openZip(sealed).problems, [], `${name}: the container must open, its body alone wrong`);
+    const result = validateArtifact({ file: writeFixture(scratch, 'm-l1', sealed), tempRoot: scratch });
+    assert.equal(result.status, 'FAIL', name);
+    assert.deepEqual(result.errors.map((e) => `${e.code} ${e.path}`), [`ZIP-READ ${name}`], `${name}: ${JSON.stringify(result.errors)}`);
+    assert.match(result.errors[0].message, /does not match its CRC-32/);
+    assert.equal(result.errors[0].remedy, 'download the artifact again');
+  }
+});
+
 test('a ZIP that defers its CRC-32 and sizes to a data descriptor is read, and its bytes are still checked (audit F05)', () => {
   const zip = rawZip([
     { name: 'stored.md', data: 'stored body', descriptor: true },

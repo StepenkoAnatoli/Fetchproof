@@ -152,3 +152,14 @@ answered. Each was reproduced on `2fe548f` with stub fetches (Node 24.20.0, 2026
 - A package that downloads whole elsewhere is cut off at its ten minutes: give the download a deadline
   by its declared length, or a stall deadline beside the total one, with the size and the link in hand.
 - A caller is found needing a watch with no end: accept it by name, not as Infinity.
+
+## Amendment, 2026-11-09 - two of the items not covered are covered (ADR-0232)
+
+Of the consequences' "not covered", a download whose connection fails while its body is read is now
+NETWORK, naming its status and its cause, with "download it again" as its remedy (`boundedDownload`),
+and the remedies that named `--run-id` - the NETWORK remedy of `getRun` and of `listArtifacts`, and
+`fetchCorpus`'s problem for a package inside the wrapper that does not read - name no flag, or carry
+their caller's own words. Decision 5's refusal now covers the watch's wait between polls too: an
+`intervalMs` that is not a positive, finite number is refused before the first poll, as `INTERVAL_MS`
+(found 2026-11-09, while this record's deadlines were written). `getRun` called directly with no signal
+is as it was. The rest of this record stands.

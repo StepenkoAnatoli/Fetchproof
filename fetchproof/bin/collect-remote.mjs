@@ -30,7 +30,7 @@ import { checkClientRef } from '../lib/artifact.mjs';
 import { printable, printableFile, printableJson, cleanStrings, renderProblems } from '../lib/render.mjs';
 import {
   dispatchCollection, waitForRun, MAX_POLL_RETRIES, fetchCorpus, downloadRemedy, queriesInput, usableOutDir,
-  tokenFromEnv, redact, DispatchError, API_VERSION, TOKEN_VARS,
+  tokenFromEnv, redact, DispatchError, API_VERSION, TOKEN_VARS, whatRemains,
 } from '../lib/dispatch.mjs';
 
 const HELP = `collect-remote - run the collector on GitHub Actions and bring the result back.
@@ -53,10 +53,11 @@ const HELP = `collect-remote - run the collector on GitHub Actions and bring the
                             can read the repository, like --topic: never a signed URL.
   --prior "<text>"          optional. What you EXPECT to find, chained ahead of the first
                             page. Only possible now; refused once collection starts.
-  --max-pages <1-25>        default 8. Each page costs at least one credit.
+  --max-pages <1-25>        default 8. Each page costs at least one credit. --depth caps it.
   --search-transport <name> auto | serpapi | firecrawl-cli. Default auto: a SerpApi key
                             wins, else the fetch provider. Pin one to compare them.
-  --depth probe|quick|normal  default quick
+  --depth probe|quick|normal|deep  default quick. The most pages a run collects:
+                            probe 2, quick 4, normal 10, deep 25.
   --client-ref <id>         optional. PUBLIC: it becomes the run and artifact name.
   --runner ubuntu-latest|windows-latest   default ubuntu-latest
   --workflow <file.yml>     default collect.yml
@@ -168,7 +169,9 @@ if (missing.length) {
 // against the literal file or branch "true".
 checkFlagValues(flags, {
   'max-pages': { int: true, min: 1, max: 25 },
-  depth: { choices: ['probe', 'quick', 'normal'] },
+  // research.mjs's tiers, deep included, as collect.yml offers them: without deep, --max-pages past
+  // 10 collected 10 (independent audit 2026-11-04, FP-055 (F-8); ADR-0232).
+  depth: { choices: ['probe', 'quick', 'normal', 'deep'] },
   runner: { choices: ['ubuntu-latest', 'windows-latest'] },
   'search-transport': { choices: ['auto', 'serpapi', 'firecrawl-cli'] },
   timeout: { int: true, min: 1 },
@@ -268,6 +271,10 @@ let run;
 try {
   run = await waitForRun({
     repository, runId: started.workflowRunId, token, timeoutMs,
+    // A run this command dispatched has the number GitHub answered with: a 404 before a poll read it
+    // may be GitHub not showing it yet, and is retried. A number the operator typed may be wrong
+    // (a residual of #442; ADR-0232).
+    dispatched: !pickUp,
     onStatus: (r) => say(r.status === 'waiting'
       // Worth naming rather than showing as a bare status: it means a protection rule is
       // holding the job, which is a person's decision and not a stall to retry through.
@@ -301,6 +308,8 @@ let got;
 try {
   got = await fetchCorpus({
     repository, runId: started.workflowRunId, token,
+    // The way back a problem of the download names, in this command's words (ADR-0232).
+    downloadAgain: `download it again with --run-id ${started.workflowRunId}`,
     outDir, expectedClientRef: inputs.client_ref ?? null,
   });
 } catch (err) {
@@ -342,7 +351,16 @@ else {
   say(`\n${result.status}  build ${result.buildAuthorized ? 'AUTHORIZED' : 'NOT authorized'}  state=${result.state}`);
   if (result.status === 'PASS' && !result.buildAuthorized) {
     say('\nThis is a COLLECTED CORPUS, not an approved brief. It does not authorize building.');
-    say('Three review steps remain, for the agent; README-FIRST.md inside the package lists them.');
+    // By the package's state: "Three review steps remain" went to every package (independent audit
+    // 2026-11-04, FP-074 (F-11); ADR-0232).
+    say(whatRemains(result.state));
+  }
+  // PASS is integrity, not authenticity, as validate says: an EVIDENCE.md rewritten with a manifest
+  // rewritten to match validates PASS (independent audit 2026-11-04, FP-084; ADR-0221). This command
+  // did not say it.
+  if (result.status === 'PASS') {
+    say('\nThe manifest is self-attested: PASS shows that nothing in this package changed after it was\n'
+      + 'written, not who wrote it or from what. Check it against the source commit it names.');
   }
 }
 

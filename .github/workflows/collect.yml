@@ -149,11 +149,11 @@ on:
         required: true
         default: '8'
       depth:
-        description: 'Collection tier'
+        description: 'Collection tier: the most pages a run collects - probe 2, quick 4, normal 10, deep 25. max_pages can only lower it.'
         required: true
         default: 'quick'
         type: choice
-        options: [probe, quick, normal]
+        options: [probe, quick, normal, deep]
       prefer:
         description: 'Domains that OWN the fact, comma-separated - e.g. "tavily.com,docs.github.com". On a shared host name the path: "github.com/actions/upload-artifact" ranks that repository, not all of GitHub. Ranked above pages merely about it. Optional, and it only bites because the candidate pool is now wider than the page budget.'
         required: false

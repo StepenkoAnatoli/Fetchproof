@@ -5,6 +5,33 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a remote collection's remedies are in its caller's words, a download that fails is named for what
+  failed, what remains after a PASS is said by the package's state, and the remote route offers `deep`** (three
+  residuals of #442; the fresh-eyes review of #441 and #442, C5-F3 and M-L1; independent audit 2026-11-04, FP-074
+  (F-11), FP-055 (F-8) and FP-084; two faults found 2026-11-09; ADR-0232, and ADR-0201 and ADR-0223 amended). The
+  library's remedy for a dropped connection, and its problem for a package inside GitHub's wrapper that does not
+  read, named collect-remote's `--run-id`, which the MCP server printed to a caller with no such flag: they name
+  none now, or carry the caller's own words - "call fetch_corpus again with workflow_run_id N" for the MCP server.
+  A 404 at the first poll of a run collect-remote dispatched ended the watch with "check the number the dispatch
+  printed", a number GitHub had answered with, and no way back, which left the command that dispatches, and pays
+  for, another run as the next step: it is retried as a 5xx is, then names the number as GitHub's, the workflow's
+  page and `--run-id`. An artifact name too long for a file name failed at the write as UNKNOWN, with a way back
+  whose next download meets the same name: a name over 255 bytes as UTF-8 is refused by name before anything is
+  written. A proxy's page in place of the download said to "regenerate" the package, which is a paid
+  re-collection; a 200 artifact list with no list in it was read as a run with no package, or threw a raw
+  TypeError; and a connection that dropped while the download's body was read came out as UNKNOWN: each now names
+  what failed and says to download again, with the way back. A payload file whose CRC-32 is wrong is the one
+  problem the validator names, without the chain check's derived errors and their remedy to regenerate the
+  package. `waitForRun`'s `intervalMs` of 0, a negative number, NaN or a value that is not a number - which only a
+  library caller can pass - made the watch poll as fast as GitHub answered; it is refused (`INTERVAL_MS`), and no
+  wait asks a timer for more than it holds. After a PASS, collect-remote and the MCP server said "Three review
+  steps remain" to every package, one whose collection stopped included: both say what remains by its state, and
+  collect-remote says, as `validate` does, that the manifest is self-attested. The MCP server's `isError` for a
+  PASS, an expression that could not be true, is `false`. collect.yml, collect-remote and the MCP server offered
+  three of research.mjs's four tiers, so a max_pages above 10 collected 10: they offer `deep` too, and each says
+  that the tier caps max_pages. Thirteen tests; older ones now expect a dropped connection's remedy without
+  `--run-id`, refuse `--depth thorough` where they refused `deep`, and give the watch an interval of 1 ms where
+  they gave 0.
 - **Fixed: the browser route launches the browser only for an http or https URL** (found while fixing the
   independent audit 2026-11-04, FP-045 and FP-046; ADR-0211, amended, a new refusal under the owner's lift of the
   freeze). The guard child judged the URL asked for only by its host, so a `file:`, `data:`, `chrome:`,

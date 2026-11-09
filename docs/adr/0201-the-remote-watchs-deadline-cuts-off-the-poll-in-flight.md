@@ -175,3 +175,22 @@ named a 403's, where it said "had no answer" (re-review of #442, a note of it). 
 not a positive, finite number is refused before the first poll (`TIMEOUT_MS`; the review of #442, its
 check of F06's edge values), and a deadline under a second is named in milliseconds, not "after 0s"
 (its finding 5). The rest of this record stands.
+
+## Amendment, 2026-11-09 - each caller's own words for the way back, and a dispatched run's first 404 (ADR-0232)
+
+Decision 7's "unless it names `--run-id` already (a dropped connection's does)" has lost its example:
+`getRun` is also the MCP server's read of a run, whose caller has no such flag, so its NETWORK remedy
+is now "check connectivity, then retry", and the watch adds its way back to it as to any other (a
+residual of #442). The decision's other exception, "the run's number is what is in doubt (a 404 before
+any poll read the run)", now holds for a number someone typed: a 404 before any poll read a run its
+caller dispatched - the number GitHub's dispatch answered with - is retried as a 5xx is, and then names
+the run as that number, the workflow's page and the way back (`waitForRun`'s `dispatched`, which
+collect-remote passes unless it was given `--run-id`; a residual of #442). Decision 8's "The MCP
+server's `fetch_corpus` is unchanged: its caller holds the run's number" now has a second half: the
+problems `fetchCorpus` adds to a validation carry its caller's words for a download to repeat
+(`downloadAgain`, "call fetch_corpus again with workflow_run_id N" for the MCP server), where they
+named `--run-id`, and `listArtifacts`' NETWORK remedy names no flag either. The artifact's own errors
+of decision 8 gain a name too long to be a file name, under the same ARTIFACT_NAME; a 200 list with no
+list of artifacts is BAD_BODY, not NO_ARTIFACT, and so gets the way back. The rejected alternative "the
+download's way back added in `fetchCorpus`" stands: it adds nothing to an error. The rest of this
+record stands.

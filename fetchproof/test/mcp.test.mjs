@@ -266,7 +266,7 @@ test('an unknown or mistyped argument is refused, not ignored', () => {
   assert.match(validateArgs(collect, { repository: 'o/r', topic: '' }) ?? '', /topic must not be empty/);
   assert.match(validateArgs(collect, { repository: 'o/r', topic: '   ' }) ?? '', /topic must not be empty/);
   assert.equal(collect.inputSchema.properties.topic.minLength, 1, 'the schema a client reads does not say so');
-  assert.match(validateArgs(collect, { repository: 'o/r', topic: 'x', depth: 'deep' }), /must be one of/);
+  assert.match(validateArgs(collect, { repository: 'o/r', topic: 'x', depth: 'thorough' }), /must be one of/);
   assert.equal(validateArgs(collect, { repository: 'o/r', topic: 'x', max_pages: 8, depth: 'quick' }), null);
 });
 
@@ -722,6 +722,63 @@ test('a run read or a dispatch that never answers ends its tool call in TIMEOUT,
   assert.equal(started.result.structuredContent.code, 'TIMEOUT', startedText);
   assert.ok(startedText.startsWith('TIMEOUT: the dispatch of collect.yml on o/r@main had no answer when its deadline of 1ms passed\n\nfix: the dispatch may have reached GitHub'), startedText);
   for (const text of [readText, startedText]) assert.doesNotMatch(text, /--run-id|--timeout|safe to repeat/, text);
+});
+
+// A residual of #442: the `--run-id` wording, a flag of collect-remote's, reached this server's text -
+// "check connectivity, then retry with --run-id 42" for a run read or an artifact list that did not
+// connect, and "download it again with --run-id 42" for a download to repeat - where its caller has no
+// such flag and calls fetch_corpus again with the run's number (ADR-0232). Through the real requests,
+// over a stubbed network, so the words are the library's as this server passes them on.
+test("fetch_corpus's text names no flag of collect-remote's, and a download to repeat is a call of fetch_corpus (a residual of #442)", async () => {
+  const dropped = () => { throw new TypeError('fetch failed'); };
+  const json = (body) => ({ ok: true, status: 200, headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) });
+  const done = json({ status: 'completed', conclusion: 'success', html_url: 'https://github.com/o/r/actions/runs/42' });
+  const listed = json({ artifacts: [{ id: 1, name: 'fetchproof-corpus-v1-ok', expired: false }] });
+  const page = Buffer.from('<!doctype html><title>Sign in to continue</title>');
+  const notZip = { ok: true, status: 200, headers: new Headers(), arrayBuffer: async () => page.buffer.slice(page.byteOffset, page.byteOffset + page.length) };
+  const dir = tempDir('fp-mcp-way-back-');
+  try {
+    for (const [what, responses, says] of [
+      ['a run read that did not connect', [dropped], /fix: check connectivity, then retry$/],
+      ['an artifact list that did not connect', [done, dropped], /fix: check connectivity, then retry$/],
+      ['a download that is not a ZIP', [done, listed, notZip], / - fix: call fetch_corpus again with workflow_run_id 42; if it comes back the same, /],
+    ]) {
+      const queue = [...responses];
+      const fetch = async () => {
+        const next = queue.length > 1 ? queue.shift() : queue[0];
+        return typeof next === 'function' ? next() : next;
+      };
+      const d = deps({ summary: (a) => getRunSummary({ ...a, fetch }), corpus: (a) => fetchCorpus({ ...a, fetch }) });
+      const r = await handle(call('fetch_corpus', { repository: 'o/r', workflow_run_id: 42, out_dir: dir }), d);
+      const shown = r.result.content.filter((item) => item.type === 'text').map((item) => item.text).join('\n');
+      assert.equal(r.result.isError, true, `${what}: ${shown}`);
+      assert.match(shown, says, `${what}: ${shown}`);
+      assert.doesNotMatch(shown, /--[a-z]/, `${what}: ${shown}`);
+    }
+  } finally { cleanup(dir); }
+});
+
+// Independent audit 2026-11-04, FP-074 (F-11): fetch_corpus's PASS text said "Three review steps remain"
+// whatever the package's state - one whose map was classified has two left, one whose review is done but
+// for the gate has the gate, and one whose collection stopped has nothing to review - and its isError was
+// an expression the early return above it made always false. The state says what remains (ADR-0232).
+test("fetch_corpus's PASS text says what remains by the package's state, and is not an error (independent audit 2026-11-04, FP-074 (F-11))", async () => {
+  const lead = (state) => `This is a COLLECTED CORPUS (${state}), not an approved brief. buildAuthorized is false: do not build from it. `;
+  const started = "README-FIRST.md inside the package lists the three review steps, and its manifest's nextActions names what is still to do.";
+  for (const [state, remains] of [
+    ['REVIEW_REQUIRED', 'Three review steps remain, and README-FIRST.md inside the package lists them.'],
+    ['REVIEW_IN_PROGRESS', started],
+    ['PREFLIGHT_BLOCKED', started],
+    ['COLLECTION_FAILED', 'Collection stopped before anything was collected, so there is nothing to review: reports/problems.json inside the package says why.'],
+  ]) {
+    const d = deps({ corpus: async () => ({
+      file: path.join(path.sep, 'tmp', 'x.zip'), validation: { status: 'PASS', buildAuthorized: false, state, packageId: 'FP-X', errors: [] },
+    }) });
+    const r = await handle(call('fetch_corpus', { repository: 'o/r', workflow_run_id: 42 }), d);
+    assert.equal(r.result.isError, false, state);
+    assert.equal(r.result.content[0].text, `${lead(state)}${remains}`);
+  }
+  assert.doesNotMatch(fs.readFileSync(path.join(KIT_ROOT, 'lib', 'mcp.mjs'), 'utf8'), /isError: validation\.status !== 'PASS'/, 'the expression that could not be true');
 });
 
 // ---------------------------------------------------------------- stdio framing

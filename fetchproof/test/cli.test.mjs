@@ -1148,7 +1148,7 @@ test("research prints a failed page's title with no character a terminal acts on
 test('collect-remote refuses a bad --max-pages, --depth, --runner or --timeout before it asks for a token', () => {
   for (const [flag, value, says] of [
     ['--max-pages', '8o', /--max-pages/], ['--max-pages', '0', /--max-pages/], ['--max-pages', '26', /--max-pages.*25/],
-    ['--depth', 'deep', /--depth must be one of probe, quick, normal/],
+    ['--depth', 'thorough', /--depth must be one of probe, quick, normal, deep/],
     ['--runner', 'macos-latest', /--runner must be one of/],
     ['--search-transport', 'tavily', /--search-transport must be one of/],
     ['--timeout', 'soon', /--timeout/],
@@ -1177,7 +1177,7 @@ test('collect-remote refuses a bare --out, --workflow or --ref before it creates
 // on stdout, and the flag checks themselves printed prose to stderr with an empty stdout.
 test('collect-remote --json refuses a bad flag value or an unknown flag with a JSON payload', () => {
   for (const [args, names] of [
-    [['--depth', 'deep'], /--depth/], [['--max-pages', '99'], /--max-pages/], [['--nope'], /--nope/],
+    [['--depth', 'thorough'], /--depth/], [['--max-pages', '99'], /--max-pages/], [['--nope'], /--nope/],
     [['--out', 'a', '--out', 'b'], /--out was given twice/], [['stray-word'], /stray-word/],
     [['--run-id', '12x'], /--run-id/], [['--client-ref', 'a/b'], /client_ref/],
   ]) {
@@ -1267,6 +1267,83 @@ test('every flag a collect-remote remedy names is a flag collect-remote has', ()
   assert.ok(named.has('run-id'), 'the remedies this test exists for are not being read');
   const missing = [...named].filter((flag) => !new RegExp(`--${flag}\\b`).test(help));
   assert.deepEqual(missing, [], 'a remedy tells the caller to use a flag collect-remote does not have');
+});
+
+// A residual of #442 (a 404 at a dispatch's first poll, unchecked offline): collect-remote dispatched
+// the run, and the 404 of its first poll ended the watch with "check the number the dispatch printed",
+// for the number GitHub had just answered with, and no way back - the next step was the command that
+// dispatches, and pays for, another run. It is retried now, then the way back is named; a run picked
+// up with --run-id, a number someone typed, is refused at once (ADR-0232). The stub's polls wait 1 ms.
+test('collect-remote retries a 404 at the first poll of the run it dispatched, then names the way back; a picked-up run is not retried (a residual of #442)', () => {
+  const root = project();
+  const answers = {
+    dispatch: { json: { workflow_run_id: 7, run_url: 'https://api.github.com/repos/o/r/actions/runs/7', html_url: 'https://github.com/o/r/actions/runs/7' } },
+    runs: [{ status: 404, json: { message: 'Not Found' } }],
+  };
+  const dispatched = stubbedRemote(['--repository', 'o/r', '--topic', 't'], answers, { root });
+  assert.equal(dispatched.status, 2, dispatched.all);
+  const retried = dispatched.out.split('\n').filter((line) => line.startsWith('poll failed (could not read run 7: HTTP 404) - retrying, '));
+  assert.equal(retried.length, 5, dispatched.out);
+  const [first, fix] = dispatched.err.split('\n');
+  assert.equal(first, 'HTTP: could not read run 7: HTTP 404', dispatched.err);
+  assert.ok((fix ?? '').startsWith("  fix: run 7 is the number GitHub's dispatch answered with, not one typed, but no poll could read it: "), dispatched.err);
+  assert.ok(fix.endsWith('; the run may be fine - pick it up again with --run-id 7 rather than dispatching another'), dispatched.err);
+  const typed = stubbedRemote(['--repository', 'o/r', '--run-id', '7'], answers, { root });
+  assert.equal(typed.status, 2, typed.all);
+  assert.ok(!typed.out.includes('poll failed'), typed.out);
+  assert.ok(typed.err.includes('  fix: no run 7 on o/r, or the token cannot see it - check the number the dispatch printed'), typed.err);
+});
+
+// Independent audit 2026-11-04, FP-084, here for collect-remote, which validates the package as validate
+// does and did not say what validate says of a PASS: the manifest is self-attested - an EVIDENCE.md
+// rewritten with a manifest rewritten to match validates PASS (ADR-0221). And FP-074 (F-11): it said
+// "Three review steps remain" whatever the package's state; this package's map is classified (ADR-0232).
+test("collect-remote's PASS says the manifest is self-attested, and what remains for the package's state (independent audit 2026-11-04, FP-084; FP-074 (F-11))", async () => {
+  const { basePackage, collectedProject, seal } = await import('./artifact-fixtures.mjs');
+  const { payload, manifest } = basePackage(collectedProject());
+  assert.equal(manifest.state, 'REVIEW_IN_PROGRESS', 'the fixture this test needs');
+  assert.deepEqual(manifest.nextActions.map((action) => action.id), ['REVIEW_FINDINGS', 'REVIEW_BRIEF']);
+  const root = project();
+  const r = stubbedRemote(['--repository', 'o/r', '--run-id', '7', '--out', path.join(root, 'out')], {
+    runs: [{ json: { id: 7, status: 'completed', conclusion: 'success', html_url: 'https://github.com/o/r/actions/runs/7' } }],
+    artifacts: { json: { artifacts: [{ id: 1, name: 'fetchproof-corpus-v1-a', expired: false }] } },
+    download: seal(payload, manifest),
+  }, { root });
+  assert.equal(r.status, 0, r.all);
+  const lines = r.out.split('\n');
+  const verdict = lines.indexOf('PASS  build NOT authorized  state=REVIEW_IN_PROGRESS');
+  assert.ok(verdict > 0, r.out);
+  assert.deepEqual(lines.slice(verdict + 1, verdict + 8), [
+    '',
+    'This is a COLLECTED CORPUS, not an approved brief. It does not authorize building.',
+    "README-FIRST.md inside the package lists the three review steps, and its manifest's nextActions names what is still to do.",
+    '',
+    'The manifest is self-attested: PASS shows that nothing in this package changed after it was',
+    'written, not who wrote it or from what. Check it against the source commit it names.',
+    '',
+  ], r.out);
+  assert.ok(!r.out.includes('Three review steps remain'), r.out);
+});
+
+// Independent audit 2026-11-04, FP-055 (F-8): the remote route offered probe, quick and normal - in
+// collect.yml, collect-remote and the MCP server alike - where research.mjs, the plan template and
+// max_pages up to 25 offer deep too, so a remote run collected at most normal's 10 pages whatever
+// --max-pages said, and an agent that asked for deep was refused. Each offers every tier (ADR-0232).
+test('collect.yml, collect-remote and the MCP server offer every depth research.mjs has, deep included (independent audit 2026-11-04, FP-055 (F-8))', async () => {
+  const { DEPTHS } = await import('../lib/research-run.mjs');
+  const { TOOLS, validateArgs } = await import('../lib/mcp.mjs');
+  assert.deepEqual([...DEPTHS], ['probe', 'quick', 'normal', 'deep']);
+  const collect = TOOLS.find((tool) => tool.name === 'collect');
+  assert.deepEqual(collect.inputSchema.properties.depth.enum, [...DEPTHS]);
+  assert.equal(validateArgs(collect, { repository: 'o/r', topic: 'x', depth: 'deep' }), null);
+  const yml = fs.readFileSync(path.join(KIT_ROOT, '..', '.github', 'workflows', 'collect.yml'), 'utf8');
+  const input = yml.slice(yml.indexOf('      depth:'), yml.indexOf('      prefer:'));
+  assert.ok(input.includes(`options: [${DEPTHS.join(', ')}]`), input);
+  assert.ok(run('collect-remote.mjs', ['--help'], { root: project() }).out.includes(`--depth ${DEPTHS.join('|')} `));
+  // Accepted: the run goes on to ask for the token this environment does not hold.
+  const r = run('collect-remote.mjs', ['--repository', 'o/r', '--topic', 't', '--depth', 'deep', '--no-wait'], { root: project() });
+  assert.equal(r.status, 3, r.all);
+  assert.match(r.err.split('\n')[0] ?? '', /^no GitHub token in the environment/, r.all);
 });
 
 test('collect-remote documents --url', () => {

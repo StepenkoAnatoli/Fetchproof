@@ -382,7 +382,7 @@ test('waiting reports "waiting" as a status rather than treating it as a stall',
   ]);
   const run = await waitForRun({
     repository: REPO, runId: 1, token: TOKEN, fetch: doFetch,
-    intervalMs: 0, sleep: async () => {}, onStatus: (r) => seen.push(r.status),
+    intervalMs: 1, sleep: async () => {}, onStatus: (r) => seen.push(r.status),
   });
   assert.equal(run.conclusion, 'success');
   assert.deepEqual(seen, ['waiting', 'in_progress', 'completed'],
@@ -423,7 +423,7 @@ test('a transient failure while polling is retried, and the watch goes on to the
     ]);
     const run = await waitForRun({
       repository: REPO, runId: 1, token: TOKEN, fetch: doFetch,
-      intervalMs: 0, sleep: async () => {}, onRetry: (err, n) => retries.push(n),
+      intervalMs: 1, sleep: async () => {}, onRetry: (err, n) => retries.push(n),
     });
     assert.equal(run.conclusion, 'success', `${what} ended the watch`);
     assert.deepEqual(retries, [1, 2], `${what}: each retry is reported, numbered`);
@@ -435,12 +435,12 @@ test('a poll that keeps failing gives up after five retries in a row, and a succ
   const ok = jsonResponse(200, { status: 'in_progress' });
   // Four failures, a success, four more: never five in a row, so the watch reaches the result.
   const recovering = stubFetch([fail, fail, fail, fail, ok, fail, fail, fail, fail, jsonResponse(200, { status: 'completed', conclusion: 'success' })]);
-  const run = await waitForRun({ repository: REPO, runId: 1, token: TOKEN, fetch: recovering, intervalMs: 0, sleep: async () => {} });
+  const run = await waitForRun({ repository: REPO, runId: 1, token: TOKEN, fetch: recovering, intervalMs: 1, sleep: async () => {} });
   assert.equal(run.conclusion, 'success', 'the count of failures in a row was not reset by a success');
 
   const down = stubFetch([fail]);
   await assert.rejects(
-    () => waitForRun({ repository: REPO, runId: 1, token: TOKEN, fetch: down, intervalMs: 0, sleep: async () => {} }),
+    () => waitForRun({ repository: REPO, runId: 1, token: TOKEN, fetch: down, intervalMs: 1, sleep: async () => {} }),
     (err) => { assert.equal(err.status, 503); return true; },
   );
   assert.equal(down.calls.length, 6, 'one poll and five retries, then the error');
@@ -450,11 +450,11 @@ test('a poll refused for the token or the run is not retried', async () => {
   for (const status of [401, 403, 404]) {
     const doFetch = stubFetch([jsonResponse(status, {})]);
     await assert.rejects(
-      () => waitForRun({ repository: REPO, runId: 1, token: TOKEN, fetch: doFetch, intervalMs: 0, sleep: async () => {} }),
+      () => waitForRun({ repository: REPO, runId: 1, token: TOKEN, fetch: doFetch, intervalMs: 1, sleep: async () => {} }),
       (err) => { assert.equal(err.status, status); return true; },
     );
     assert.equal(doFetch.calls.length, 1, `HTTP ${status} was retried: a retry cannot change the answer`);
-    await waitForRun({ repository: REPO, runId: 7, token: TOKEN, fetch: stubFetch([jsonResponse(status, {})]), intervalMs: 0, sleep: async () => {} })
+    await waitForRun({ repository: REPO, runId: 7, token: TOKEN, fetch: stubFetch([jsonResponse(status, {})]), intervalMs: 1, sleep: async () => {} })
       .catch((err) => assert.match(err.remedy ?? '', status === 404 ? /no run 7/ : /token/, `HTTP ${status} gave no way out of its own`));
   }
 });
@@ -475,7 +475,7 @@ test("an error that ends the watch is followed by the way back to the run, unles
     ['an HTML body on every retry', htmlPage, 'BAD_BODY', 200, /^a JSON API answering with HTML is usually a proxy or a maintenance page - retry/],
   ];
   const watch = (responses, options = {}) => waitForRun({
-    repository: REPO, runId: 7, token: TOKEN, fetch: stubFetch(responses), intervalMs: 0, sleep: async () => {}, ...options,
+    repository: REPO, runId: 7, token: TOKEN, fetch: stubFetch(responses), intervalMs: 1, sleep: async () => {}, ...options,
   }).then(() => null, (err) => err);
   const wayBack = /; the run may be fine - pick it up again with --run-id 7 rather than dispatching another$/;
   for (const [what, second, code, status, first] of cases) {
@@ -503,10 +503,61 @@ test("an error that ends the watch is followed by the way back to the run, unles
   assert.match(gone.remedy, /^run 7 was read at an earlier poll, so its number is right: /, gone.remedy);
   assert.doesNotMatch(gone.remedy, /check the number/, gone.remedy);
   assert.match(gone.remedy, wayBack, gone.remedy);
-  // A dropped connection's remedy names the way back already.
+  // A dropped connection's remedy is getRun's, which names no flag - getRun is the MCP server's read of
+  // a run too (a residual of #442) - and the watch adds the way back to it, once.
   const unreachable = await watch([queued, dropped]);
   assert.equal(unreachable?.code, 'NETWORK', unreachable?.message);
+  assert.match(unreachable.remedy, /^check connectivity, then retry; the run may be fine/, unreachable.remedy);
+  assert.match(unreachable.remedy, wayBack, unreachable.remedy);
   assert.equal(unreachable.remedy.split('--run-id').length - 1, 1, unreachable.remedy);
+});
+
+// A residual of #442 (a 404 at a dispatch's first poll, unchecked offline). Its number came from GitHub's
+// own dispatch answer, one request earlier, so "check the number the dispatch printed" pointed at nothing
+// to check, and no way back was named: the command that was run - the one that dispatches, and pays for,
+// another run - was all that was left. GitHub may not show a run yet that it has just started, so the
+// watch retries such a 404 as it retries a 5xx, then names the way back (ADR-0232). A number someone
+// typed (`--run-id`) may be wrong, and its 404 still ends the watch at once.
+test('a 404 at the first poll of a run its caller dispatched is retried, then names the way back; one picked up by number is not retried (a residual of #442)', async () => {
+  const missing = jsonResponse(404, { message: 'Not Found' }, { headers: new Headers() });
+  const watch = (responses, options = {}) => {
+    const fetch = stubFetch(responses);
+    const retries = [];
+    const ended = waitForRun({
+      repository: REPO, runId: 7, token: TOKEN, fetch, intervalMs: 1, sleep: async () => {}, onRetry: (err, n) => retries.push(n), ...options,
+    }).then((run) => ({ run }), (error) => ({ error }));
+    return ended.then((outcome) => ({ ...outcome, polls: fetch.calls.length, retries }));
+  };
+  // GitHub shows the run at the third poll: the watch goes on to the result.
+  const shown = await watch([missing, missing, jsonResponse(200, { status: 'in_progress' }), jsonResponse(200, { status: 'completed', conclusion: 'success' })], { dispatched: true });
+  assert.equal(shown.error, undefined, shown.error?.message);
+  assert.equal(shown.run.conclusion, 'success');
+  assert.deepEqual(shown.retries, [1, 2], 'each 404 retried is reported, numbered');
+  // It never does: five retries, then the 404 with the way back, and no number to check.
+  const never = await watch([missing], { dispatched: true });
+  assert.equal(never.error?.status, 404, never.error?.message);
+  assert.equal(never.polls, 1 + dispatchModule.MAX_POLL_RETRIES);
+  assert.equal(never.error.message, 'could not read run 7: HTTP 404');
+  assert.match(never.error.remedy, /^run 7 is the number GitHub's dispatch answered with, not one typed, but no poll could read it: GitHub may not show the run yet, /, never.error.remedy);
+  assert.match(never.error.remedy, /; the run may be fine - pick it up again with --run-id 7 rather than dispatching another$/, never.error.remedy);
+  assert.doesNotMatch(never.error.remedy, /check the number/, never.error.remedy);
+  // The deadline overtakes the retries: the same words.
+  let clock = 0;
+  const late = await watch([missing], { dispatched: true, timeoutMs: 1_000, sleep: async () => { clock += 2_000; }, now: () => clock });
+  assert.equal(late.error?.status, 404, late.error?.message);
+  assert.equal(late.polls, 1);
+  assert.match(late.error.remedy, /pick it up again with --run-id 7 rather than dispatching another$/, late.error.remedy);
+  // A 404 after a poll read the run is about a number that is right, retried or not: it ends the watch.
+  const gone = await watch([jsonResponse(200, { status: 'queued' }), missing], { dispatched: true });
+  assert.equal(gone.polls, 2);
+  assert.match(gone.error?.remedy ?? '', /^run 7 was read at an earlier poll/, gone.error?.remedy);
+  // A run picked up by a number someone typed: one poll, and the number is what to check.
+  for (const options of [{}, { dispatched: false }]) {
+    const typed = await watch([missing], options);
+    assert.equal(typed.polls, 1, JSON.stringify(options));
+    assert.deepEqual(typed.retries, []);
+    assert.match(typed.error?.remedy ?? '', /check the number the dispatch printed$/, typed.error?.remedy);
+  }
 });
 
 test('retrying a failing poll does not outlast the deadline', async () => {
@@ -637,7 +688,7 @@ const hung = {
 test("a 200 whose body is cut off at the watch's deadline is named as answered, not as no answer (re-review of #442)", async () => {
   const doFetch = stubFetch([jsonResponse(200, { status: 'queued' }), hung.json]);
   const error = await waitForRun({
-    repository: REPO, runId: 7, token: TOKEN, fetch: doFetch, intervalMs: 0, sleep: async () => {}, timeoutMs: 1, now: () => 0,
+    repository: REPO, runId: 7, token: TOKEN, fetch: doFetch, intervalMs: 1, sleep: async () => {}, timeoutMs: 1, now: () => 0,
   }).then(() => null, (err) => err);
   assert.equal(error?.code, 'TIMEOUT', error?.message);
   assert.equal(error.message, 'the status poll for run 7 answered HTTP 200, but its body was still being read when the watch ended after 1ms; it was queued at the poll before');
@@ -675,7 +726,7 @@ test('a timeoutMs that is not a positive, finite number of milliseconds is refus
     [null, 'null'], ['1000', 'a value of type string']]) {
     const doFetch = stubFetch([jsonResponse(200, { status: 'completed', conclusion: 'success', workflow_run_id: 7, artifacts: [] })]);
     for (const [what, request] of [
-      ['waitForRun', () => waitForRun({ repository: REPO, runId: 7, token: TOKEN, fetch: doFetch, intervalMs: 0, sleep: async () => {}, timeoutMs })],
+      ['waitForRun', () => waitForRun({ repository: REPO, runId: 7, token: TOKEN, fetch: doFetch, intervalMs: 1, sleep: async () => {}, timeoutMs })],
       ['dispatchCollection', () => dispatchCollection({ repository: REPO, token: TOKEN, fetch: doFetch, timeoutMs })],
       ['getRunSummary', () => getRunSummary({ repository: REPO, runId: 7, token: TOKEN, fetch: doFetch, timeoutMs })],
       ['listArtifacts', () => listArtifacts({ repository: REPO, runId: 7, token: TOKEN, fetch: doFetch, timeoutMs })],
@@ -688,6 +739,33 @@ test('a timeoutMs that is not a positive, finite number of milliseconds is refus
     }
     assert.equal(doFetch.calls.length, 0, `timeoutMs ${got}: a request was made`);
   }
+});
+
+// Found 2026-11-09, while the deadlines of ADR-0223 were written: the watch's intervalMs was taken as
+// given. NaN, a negative number, 0, null or a string made each wait a 1 ms timer - NaN and a negative
+// number with a warning - so the watch polled as fast as GitHub answered and spent the token's rate limit
+// on one run. It is refused as timeoutMs is (ADR-0232). And a wait longer than a timer holds fired after
+// 1 ms the same way, beside a deadline longer still: no wait asks for more than 2^31-1 ms. Every answer is
+// a run in progress, so the old code polls until the 50 ms deadline instead of refusing.
+test("a watch's intervalMs that is not a positive, finite number of milliseconds is refused before its first poll (found 2026-11-09)", async () => {
+  for (const [intervalMs, got] of [[0, '0'], [-5, '-5'], [NaN, 'NaN'], [Infinity, 'Infinity'], [null, 'null'], ['1000', 'a value of type string']]) {
+    const doFetch = stubFetch([jsonResponse(200, { status: 'in_progress' })]);
+    const error = await waitForRun({ repository: REPO, runId: 7, token: TOKEN, fetch: doFetch, intervalMs, timeoutMs: 50 })
+      .then(() => null, (err) => err);
+    assert.equal(error?.code, 'INTERVAL_MS', `intervalMs ${got}: ${error ? `${error.code} ${error.message}` : 'it returned'}`);
+    assert.equal(error.message, `intervalMs must be a positive, finite number of milliseconds, got ${got}`);
+    assert.match(error.remedy, /^pass the wait between polls in milliseconds, more than 0, or leave it out for the default/);
+    assert.equal(doFetch.calls.length, 0, `intervalMs ${got}: a poll was made`);
+  }
+  // A long one is asked of a timer only as far as one holds: 2^31-1 ms, about 24.8 days.
+  let clock = 0;
+  const slept = [];
+  const day = 24 * 60 * 60_000;
+  await waitForRun({
+    repository: REPO, runId: 7, token: TOKEN, fetch: stubFetch([jsonResponse(200, { status: 'in_progress' })]),
+    intervalMs: 30 * day, timeoutMs: 60 * day, sleep: async (ms) => { slept.push(ms); clock += ms; }, now: () => clock,
+  }).then(() => null, (err) => err);
+  assert.ok(slept.length >= 2 && slept.every((ms) => ms <= 2 ** 31 - 1), JSON.stringify(slept));
 });
 
 // Independent audit 2026-11-04, F06, the residual ADR-0201 named (the review of #442, its check of F06):
@@ -785,6 +863,29 @@ test('listArtifacts returns the array, not the envelope', async () => {
   const out = await listArtifacts({ repository: REPO, runId: 1, token: TOKEN, fetch: doFetch });
   assert.equal(out.length, 1);
   assert.equal(out[0].id, 5);
+});
+
+// The fresh-eyes review of #441 and #442, C5-F3 (b): a 200 whose JSON held no `artifacts` array was read
+// as an empty list, so a run with a package was said to have none - NO_ARTIFACT, "check the upload step,
+// or re-collect", and the artifact's own error, so no way back was offered - and a `null` body or a list
+// that is not an array threw a raw TypeError, reported as UNKNOWN. GitHub's answer always holds the list,
+// so one without it is BAD_BODY, as an answer that is not JSON is, and the way back follows (ADR-0232).
+test('a 200 artifact list with no list of artifacts is BAD_BODY with the way back, not a run with no package (the fresh-eyes review of #441 and #442, C5-F3)', async () => {
+  const dir = tempDir('fp-no-list-');
+  try {
+    for (const body of [{}, { total_count: 1 }, null, { artifacts: 'none' }, { artifacts: { id: 1 } }]) {
+      const listed = await listArtifacts({ repository: REPO, runId: 3, token: TOKEN, fetch: stubFetch([jsonResponse(200, body)]) }).then(() => null, (err) => err);
+      const what = JSON.stringify(body);
+      assert.ok(listed instanceof DispatchError, `${what}: ${listed ? `${listed.name}: ${listed.message}` : 'it returned a list'}`);
+      assert.equal(listed.code, 'BAD_BODY', `${what}: ${listed.message}`);
+      assert.equal(listed.status, 200, what);
+      assert.equal(listed.message, 'could not list artifacts for run 3: HTTP 200 returned JSON with no list of artifacts', what);
+      assert.match(listed.remedy, /retry, then check api\.github\.com$/, what);
+      const fetched = await fetchCorpus({ repository: REPO, runId: 3, token: TOKEN, outDir: dir, fetch: stubFetch([jsonResponse(200, body)]) }).then(() => null, (err) => err);
+      assert.equal(fetched?.code, 'BAD_BODY', `${what}: ${fetched?.message}`);
+      assert.equal(downloadRemedy(fetched, 'pick it up again: --run-id 3'), `${fetched.remedy}; pick it up again: --run-id 3`, what);
+    }
+  } finally { cleanup(dir); }
 });
 
 test("GitHub's outer ZIP is unwrapped, and a bare package is left alone", () => {
@@ -959,6 +1060,46 @@ test('a downloaded package cannot be written outside the directory asked for', a
   } finally { cleanup(parent); }
 });
 
+// A residual of #442: an artifact name too long to be a file name was not refused, so its write failed -
+// as UNKNOWN on Windows (the rename's ENOENT), as OUT_DIR "could not inspect" on Linux (ENAMETOOLONG) - and
+// either way the remedy named the way back to the run, whose next download meets the same name. It is the
+// artifact's own ARTIFACT_NAME now, judged in UTF-8 bytes on every host (ADR-0232): a name of 141
+// characters and 257 bytes is one NTFS writes and ext4 refuses.
+test('an artifact name longer than a file name may be is refused by name before anything is written, with no way back offered (a residual of #442)', async () => {
+  const dir = tempDir('fp-long-name-');
+  const download = (name, body = Buffer.from('not a zip')) => stubFetch([
+    jsonResponse(200, { artifacts: [{ id: 1, name, expired: false }] }),
+    { ok: true, status: 200, arrayBuffer: async () => body.buffer.slice(body.byteOffset, body.byteOffset + body.length) },
+  ]);
+  const prefix = 'fetchproof-corpus-v1-';
+  try {
+    for (const [what, name, bytes] of [
+      ['300 characters', `${prefix}${'x'.repeat(279)}`, 304],
+      ['141 characters, 257 bytes', `${prefix}${String.fromCharCode(0xe9).repeat(116)}`, 257],
+    ]) {
+      const error = await fetchCorpus({ repository: REPO, runId: 3, token: TOKEN, outDir: dir, fetch: download(name) }).then(() => null, (err) => err);
+      assert.ok(error instanceof DispatchError, `${what}: ${error ? `${error.name} ${error.code} ${error.message}` : 'it was written'}`);
+      assert.equal(error.code, 'ARTIFACT_NAME', `${what}: ${error.message}`);
+      assert.equal(error.message, `the artifact's name is too long to be a file name: ${bytes} bytes as UTF-8, where a file name holds at most 255; `
+        + `it begins ${JSON.stringify([...name].slice(0, 40).join(''))}`);
+      assert.match(error.remedy, /^nothing was written\. .* check what uploaded it$/);
+      assert.equal(downloadRemedy(error, 'pick it up again: --run-id 3'), error.remedy, `${what}: another download meets the same name`);
+      assert.deepEqual(fs.readdirSync(dir), [], `${what}: something was written`);
+    }
+    // So is the one package in GitHub's wrapper, whose name the file takes; and a name of 255 bytes is written.
+    const inner = `${prefix}${'y'.repeat(300)}.zip`;
+    const wrapped = await fetchCorpus({ repository: REPO, runId: 3, token: TOKEN, outDir: dir, fetch: download(`${prefix}ok`, rawZip([{ name: inner, data: 'the package' }])) })
+      .then(() => null, (err) => err);
+    assert.equal(wrapped?.code, 'ARTIFACT_NAME', wrapped?.message);
+    assert.deepEqual(fs.readdirSync(dir), []);
+    const fits = `${prefix}${'z'.repeat(230)}`;
+    const written = await fetchCorpus({ repository: REPO, runId: 3, token: TOKEN, outDir: dir, fetch: download(fits) });
+    assert.equal(written.file, path.join(dir, `${fits}.zip`));
+    assert.equal(Buffer.byteLength(path.basename(written.file)), 255);
+    assert.ok(fs.existsSync(written.file), written.file);
+  } finally { cleanup(dir); }
+});
+
 // Found 2026-10-01 (break-test, PR #178): unwrapArtifact caught a wrapper it could not open,
 // but not an inner entry it could not READ - an invalid deflate stream threw ZIP-READ out of
 // fetchCorpus, past the validator that exists to judge exactly such bytes.
@@ -1005,7 +1146,8 @@ test('a wrapper whose package fails its CRC-32 is reported as that, with a downl
 
   const dir = tempDir('fp-badcrc-');
   try {
-    const result = await fetchCorpus({ repository: REPO, runId: 3, token: TOKEN, outDir: dir, fetch: stubFetch([
+    // In collect-remote's words for the way back, which it passes (ADR-0232).
+    const result = await fetchCorpus({ repository: REPO, runId: 3, token: TOKEN, outDir: dir, downloadAgain: 'download it again with --run-id 3', fetch: stubFetch([
       jsonResponse(200, { artifacts: [{ id: 1, name: 'fetchproof-corpus-v1-ok', expired: false }] }),
       { ok: true, status: 200, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length) },
     ]) });
@@ -1018,6 +1160,39 @@ test('a wrapper whose package fails its CRC-32 is reported as that, with a downl
     assert.match(problem.remedy, /^download it again with --run-id 3; /);
     assert.equal(result.file, path.join(dir, 'fetchproof-corpus-v1-ok.zip'), "the wrapper is kept, under the artifact's name");
     assert.deepEqual(fs.readFileSync(result.file), bytes);
+  } finally { cleanup(dir); }
+});
+
+// The fresh-eyes review of #441 and #442, C5-F3 (a): a proxy's or a captive portal's 200 HTML page where
+// the artifact was due was written and judged as it came, and the validator's ZIP-READ said to download
+// the artifact again "or regenerate it from the original corpus" - a paid re-collection, for bytes that
+// never were the artifact. GitHub sends an artifact as a ZIP, so a download that does not read as one is
+// a download to repeat, in its caller's words (ADR-0232); it is still written and judged.
+test("a download that does not read as a ZIP is named as the download, with its caller's way back, not as a package to regenerate (the fresh-eyes review of #441 and #442, C5-F3)", async () => {
+  const page = Buffer.from('<!doctype html><html><head><title>Sign in to continue</title></head><body>Proxy</body></html>');
+  const r = unwrapArtifact(page);
+  assert.equal(r.unwrapped, false);
+  assert.equal(r.bytes, page, 'the bytes are handed on as they came');
+  assert.equal(r.unreadable?.entry, null, JSON.stringify(r.unreadable));
+  assert.equal(r.unreadable.code, 'ZIP-READ');
+  assert.match(r.unreadable.message, /end-of-central-directory/);
+  const dir = tempDir('fp-not-zip-');
+  try {
+    const fetch = () => stubFetch([
+      jsonResponse(200, { artifacts: [{ id: 1, name: 'fetchproof-corpus-v1-ok', expired: false }] }),
+      { ok: true, status: 200, arrayBuffer: async () => page.buffer.slice(page.byteOffset, page.byteOffset + page.length) },
+    ]);
+    for (const [downloadAgain, first] of [[undefined, 'download it again from run 3'], ['call fetch_corpus again with workflow_run_id 3', 'call fetch_corpus again with workflow_run_id 3']]) {
+      const result = await fetchCorpus({ repository: REPO, runId: 3, token: TOKEN, outDir: dir, fetch: fetch(), downloadAgain });
+      assert.equal(result.validation.status, 'FAIL');
+      assert.deepEqual(result.validation.errors.map((e) => e.code), ['ZIP-READ'], JSON.stringify(result.validation.errors));
+      const [problem] = result.validation.errors;
+      assert.match(problem.message, /^the download does not read as a ZIP, and GitHub sends an artifact as one \(no end-of-central-directory/, problem.message);
+      assert.equal(problem.path, null);
+      assert.ok(problem.remedy.startsWith(`${first}; if it comes back the same, check the connection or the proxy`), problem.remedy);
+      assert.doesNotMatch(problem.remedy, /regenerate/, problem.remedy);
+      assert.deepEqual(fs.readFileSync(result.file), page, 'the download is kept as it came');
+    }
   } finally { cleanup(dir); }
 });
 
@@ -1047,16 +1222,58 @@ test("a download's error names the way back to its run, unless another download 
       assert.ok(error.remedy, `${what}: no remedy of its own`);
       assert.equal(downloadRemedy(error, way), joined ? `${error.remedy}; ${way}` : error.remedy, what);
     }
-    // A remedy that names the way back already, and an error with none.
+    // A list that could not be reached names no flag of its own - listArtifacts is the MCP server's too
+    // (a residual of #442) - so the way back follows it, as for a dropped download; an error with none
+    // gets the way back alone.
     const unreachable = await fail([dropped], dir);
-    assert.match(unreachable.remedy, /--run-id 3$/);
-    assert.equal(downloadRemedy(unreachable, way), unreachable.remedy);
+    assert.equal(unreachable.code, 'NETWORK', unreachable.message);
+    assert.doesNotMatch(unreachable.remedy, /--/, unreachable.remedy);
+    assert.equal(downloadRemedy(unreachable, way), `${unreachable.remedy}; ${way}`);
     assert.equal(downloadRemedy(new DispatchError('HTTP', 'could not list artifacts for run 3: HTTP 502', { status: 502 }), way), way);
   } finally { cleanup(dir); }
   // collect-remote reaches a download only over the network: what is pinned offline is that its
   // download stage takes its remedy from here.
   const source = fs.readFileSync(path.join(KIT_ROOT, 'bin', 'collect-remote.mjs'), 'utf8');
   assert.match(source, /got = await fetchCorpus\([^]*?remedy: downloadRemedy\(e, pickUpAgain\(\)\)/);
+});
+
+// A residual of #442: the `--run-id` wording, a flag of collect-remote's, reached the MCP server's text,
+// whose caller has no such flag and calls fetch_corpus with the run's number - getRun's and
+// listArtifacts' "check connectivity, then retry with --run-id N", and the remedy fetchCorpus gives a
+// package inside the wrapper that does not read. getRun and listArtifacts serve both callers, so their
+// remedies name no flag, and fetchCorpus's own problems carry the words its caller gives (ADR-0232).
+// The watch is collect-remote's alone, and names `--run-id` as before (above).
+test("the remedies collect-remote and the MCP server share name no flag, and fetchCorpus's own problem carries its caller's way back (a residual of #442)", async () => {
+  for (const [what, call] of [
+    ['getRun', () => getRun({ repository: REPO, runId: 3, token: TOKEN, fetch: dropped })],
+    ['getRunSummary', () => getRunSummary({ repository: REPO, runId: 3, token: TOKEN, fetch: dropped })],
+    ['listArtifacts', () => listArtifacts({ repository: REPO, runId: 3, token: TOKEN, fetch: dropped })],
+  ]) {
+    const error = await call().then(() => null, (err) => err);
+    assert.equal(error?.code, 'NETWORK', `${what}: ${error?.message}`);
+    assert.equal(error.remedy, 'check connectivity, then retry', what);
+  }
+  const entry = 'fetchproof-corpus-v1-ok.zip';
+  const bytes = rawZip([{ name: entry, data: 'the package, as the runner packed it' }]);
+  const eocd = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  const wrong = (bytes.readUInt32LE(14) ^ 1) >>> 0;
+  bytes.writeUInt32LE(wrong, 14);
+  bytes.writeUInt32LE(wrong, bytes.readUInt32LE(eocd + 16) + 16);
+  const dir = tempDir('fp-own-words-');
+  try {
+    for (const [downloadAgain, first] of [
+      [undefined, 'download it again from run 3'],
+      ['call fetch_corpus again with workflow_run_id 3', 'call fetch_corpus again with workflow_run_id 3'],
+    ]) {
+      const result = await fetchCorpus({ repository: REPO, runId: 3, token: TOKEN, outDir: dir, downloadAgain, fetch: stubFetch([
+        jsonResponse(200, { artifacts: [{ id: 1, name: 'fetchproof-corpus-v1-ok', expired: false }] }),
+        { ok: true, status: 200, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length) },
+      ]) });
+      const [problem] = result.validation.errors;
+      assert.match(problem.message, /^the package inside GitHub's wrapper does not read: /, problem.message);
+      assert.equal(problem.remedy, `${first}; if it fails the same way, the stored artifact is damaged - re-collect`);
+    }
+  } finally { cleanup(dir); }
 });
 
 function require_read(bytes) {
@@ -1131,6 +1348,38 @@ test('#329 a chunked download that grows past the ceiling is cut mid-stream and 
   const small = streamedResponse({ chunk: Buffer.from('package bytes'), chunks: 3 });
   const bytes = await downloadArtifact({ repository: REPO, artifactId: 9, token: TOKEN, fetch: stubFetch([small.response]) });
   assert.equal(bytes.toString(), 'package bytes'.repeat(3));
+});
+
+// Found 2026-11-09, while the deadlines of ADR-0223 were written: a download whose connection failed
+// before its body ended came out as fetch's raw TypeError ("terminated"), which collect-remote reported as
+// UNKNOWN and the MCP server as an error with no code or remedy. It is NETWORK, naming its status and the
+// cause, with nothing written, and the way back follows it (ADR-0232). Undici writes the cause as a
+// SocketError under `cause`, as here.
+test('a download whose connection fails while its body is read is NETWORK naming the cause, with the way back, not UNKNOWN (found 2026-11-09)', async () => {
+  const cutMidway = () => {
+    let sent = false;
+    const body = new ReadableStream({
+      pull(controller) {
+        if (!sent) { sent = true; controller.enqueue(new Uint8Array([0x50, 0x4b, 0x03, 0x04])); return; }
+        controller.error(Object.assign(new TypeError('terminated'), { cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }) }));
+      },
+    });
+    return { ok: true, status: 200, headers: new Headers({ 'content-length': '4096' }), body };
+  };
+  const failed = await downloadArtifact({ repository: REPO, artifactId: 9, token: TOKEN, fetch: stubFetch([cutMidway()]) }).then(() => null, (err) => err);
+  assert.ok(failed instanceof DispatchError, failed ? `${failed.name}: ${failed.message}` : 'it returned');
+  assert.equal(failed.code, 'NETWORK');
+  assert.equal(failed.status, 200);
+  assert.equal(failed.message, 'could not download artifact 9: HTTP 200 came, but the connection failed while its body was read (terminated (other side closed))');
+  assert.equal(failed.remedy, 'nothing was written, and the artifact is not affected: check the connection or the proxy, then download it again');
+  const dir = tempDir('fp-cut-download-');
+  try {
+    const listed = jsonResponse(200, { artifacts: [{ id: 9, name: 'fetchproof-corpus-v1-ok', expired: false }] });
+    const error = await fetchCorpus({ repository: REPO, runId: 3, token: TOKEN, outDir: dir, fetch: stubFetch([listed, cutMidway()]) }).then(() => null, (err) => err);
+    assert.equal(error?.code, 'NETWORK', error?.message);
+    assert.equal(downloadRemedy(error, 'pick it up again: --run-id 3'), `${error.remedy}; pick it up again: --run-id 3`);
+    assert.deepEqual(fs.readdirSync(dir), [], 'something was written');
+  } finally { cleanup(dir); }
 });
 
 // #329: unwrapArtifact took any download holding exactly one `.zip` anywhere for GitHub's

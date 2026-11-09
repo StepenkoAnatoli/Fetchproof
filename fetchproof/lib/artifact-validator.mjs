@@ -157,6 +157,13 @@ const SEVERITY = Object.freeze({ BLOCKED: 3, FAIL: 2, INCOMPLETE: 1, PASS: 0 });
 
 function worse(a, b) { return SEVERITY[a] >= SEVERITY[b] ? a : b; }
 
+/**
+ * The problems of a payload file's bytes, after any of which the chain check is not run: what it
+ * found would follow from them, and bury them under remedies of its own (ZIP-READ: the fresh-eyes
+ * review of #441 and #442, M-L1).
+ */
+const DERIVED_AFTER = new Set(['FILE-HASH-MISMATCH', 'FILE-SIZE-MISMATCH', 'ZIP-READ']);
+
 // ---------------------------------------------------------------- the check
 
 /**
@@ -502,12 +509,16 @@ export function validateArtifact({
       if (!zip.has(LEDGER_PATH)) {
         reject('FAIL', 'LEDGER-MISSING', `${LEDGER_PATH} is not in the package, but the package claims collected evidence - a corpus without its chain proves nothing`,
           { path: LEDGER_PATH, remedy: 'the ledger is a dotfile; a producer that copied the corpus by hand probably skipped it' });
-      } else if (!errors.some((e) => e.code === 'FILE-HASH-MISMATCH' || e.code === 'FILE-SIZE-MISMATCH') && !spelledOtherwise) {
+      } else if (!errors.some((e) => DERIVED_AFTER.has(e.code)) && !spelledOtherwise) {
         // Only materialise once the declared bytes are known to be the packaged bytes.
         // Running the chain check over content that already failed its own digest would
         // report a second, derived failure and bury the first. Nor once a path the kit reads
         // is spelled another way: what the chain check found would depend on this machine's
-        // filesystem, and the report on the machine that wrote it (ADR-0215).
+        // filesystem, and the report on the machine that wrote it (ADR-0215). Nor once a body
+        // did not read (ZIP-READ: its CRC-32, its length or its deflate stream wrong): it is not
+        // written out, so the chain check found its capture missing, or said the corpus arrived
+        // without its ledger, and added a remedy to regenerate a package that another download may
+        // well read (the fresh-eyes review of #441 and #442, M-L1).
         workdir = fs.mkdtempSync(path.join(tempRoot, 'fp-artifact-'));
         const projectRoot = materializeProject(workdir, bodies);
         for (const finding of provenanceProblems(projectRoot)) reject('FAIL', finding.code, finding.message, finding);

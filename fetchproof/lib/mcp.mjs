@@ -50,6 +50,9 @@ import { KIT_VERSION, tempBase } from './core.mjs';
 import { checkClientRef } from './artifact.mjs';
 import { printable, printableJson, cleanStrings } from './render.mjs';
 
+// What remains after a PASS, in the words collect-remote prints too (ADR-0232).
+import { whatRemains } from './dispatch.mjs';
+
 /**
  * DUAL-ERA, and the reason is that the specification is ahead of every client.
  *
@@ -126,8 +129,11 @@ export const TOOLS = Object.freeze([
         queries: { type: 'array', items: { type: 'string' }, description: 'Optional. The actual search queries. Without them the topic is used verbatim, which matches the words rather than the subject when the topic is made of common ones.' },
         urls: { type: 'array', items: { type: 'string' }, description: 'Optional. Pages you already know (http or https), fetched directly instead of searched - an API response, a changelog post. Each counts against max_pages. With urls and no queries, nothing is searched. Visible to anyone who can read that repository, like the topic: never a signed or token-bearing URL.' },
         prior: { type: 'string', description: 'Optional. What you EXPECT the evidence to say, and what you know you cannot know yet. Registered on the runner and chained ahead of the first page, so it can only be supplied now. Nothing grades it - being wrong is the point (ADR-0039).' },
-        max_pages: { type: 'integer', minimum: 1, maximum: 25, description: 'Pages to collect. Each costs at least one credit. Default 8.' },
-        depth: { type: 'string', enum: ['probe', 'quick', 'normal'], description: 'Collection tier. Default quick.' },
+        max_pages: { type: 'integer', minimum: 1, maximum: 25, description: 'Pages to collect, at most what depth allows. Each costs at least one credit. Default 8.' },
+        // Every tier research.mjs has, as collect.yml and collect-remote offer them: without deep a
+        // remote run collected at most normal's 10 pages, whatever max_pages said (independent audit
+        // 2026-11-04, FP-055 (F-8); ADR-0232).
+        depth: { type: 'string', enum: ['probe', 'quick', 'normal', 'deep'], description: 'Collection tier: the most pages a run collects - probe 2, quick 4, normal 10, deep 25; max_pages can only lower it. Default quick.' },
         client_ref: { type: 'string', description: 'Optional caller reference. PUBLIC: it becomes the run and artifact name, so never put the subject in it.' },
         runner: { type: 'string', enum: ['ubuntu-latest', 'windows-latest'] },
       },
@@ -392,7 +398,12 @@ async function callTool(message, deps) {
       });
     }
 
-    const got = await deps.corpus({ repository: args.repository, runId: args.workflow_run_id, token, outDir });
+    // A problem the download adds names the way back in this server's words: "--run-id" is
+    // collect-remote's flag, and this caller has none (a residual of #442; ADR-0232).
+    const got = await deps.corpus({
+      repository: args.repository, runId: args.workflow_run_id, token, outDir,
+      downloadAgain: `call fetch_corpus again with workflow_run_id ${args.workflow_run_id}`,
+    });
     const { validation, file } = got;
     const structuredContent = {
       status: validation.status,
@@ -415,6 +426,10 @@ async function callTool(message, deps) {
         isError: true,
       });
     }
+    // A PASS, the only status left: the early return above answers every other one, so its `isError`
+    // was an expression that could not be true. And what remains is said by the package's state - it
+    // said three review steps to every package, one whose collection stopped included (independent
+    // audit 2026-11-04, FP-074 (F-11); ADR-0232).
     return ok(message.id, {
       // The whole point of the format, restated where an agent cannot miss it.
       structuredContent,
@@ -423,13 +438,13 @@ async function callTool(message, deps) {
           ? `This package is an APPROVED brief: the gate passed, and the brief declares it was reviewed by: ${validation.reviewedBy}. `
             + 'Read README-FIRST.md and project/research/BRIEF.md for gate warnings and known unknowns before building.'
           : `This is a COLLECTED CORPUS (${validation.state}), not an approved brief. buildAuthorized is false: `
-            + 'do not build from it. Three review steps remain, and README-FIRST.md inside the package lists them.'),
+            + `do not build from it. ${whatRemains(validation.state)}`),
         resourceLink(file, {
           name: shown(String(file).split(/[\\/]/).pop()),
           description: `Fetchproof corpus from run ${args.workflow_run_id}, validated ${validation.status}`,
         }),
       ],
-      isError: validation.status !== 'PASS',
+      isError: false,
     });
   } catch (error) {
     const e = error instanceof DispatchError ? error : null;

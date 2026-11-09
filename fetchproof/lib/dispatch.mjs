@@ -193,11 +193,20 @@ function duration(ms) {
  * least one - so it is refused at the library's boundary (ADR-0223).
  */
 function checkTimeout(timeoutMs) {
-  if (typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0) return;
-  const got = typeof timeoutMs === 'number' || timeoutMs === null ? String(timeoutMs) : `a value of type ${typeof timeoutMs}`;
-  throw new DispatchError('TIMEOUT_MS', `timeoutMs must be a positive, finite number of milliseconds, got ${got}`, {
-    remedy: 'pass the deadline in milliseconds, more than 0, or leave it out for the default',
-  });
+  checkMs(timeoutMs, { name: 'timeoutMs', code: 'TIMEOUT_MS', remedy: 'pass the deadline in milliseconds, more than 0, or leave it out for the default' });
+}
+
+/**
+ * A number of milliseconds a library caller passes, refused unless it is positive and finite - the
+ * deadline above, and the watch's wait between polls (`INTERVAL_MS`). That wait was taken as given:
+ * NaN, a negative number, 0, null or a string made each wait a 1 ms timer, the first two with a
+ * warning, so the watch polled as fast as GitHub answered and spent the token's rate limit on one run
+ * (found 2026-11-09, while the deadlines of ADR-0223 were written; ADR-0232).
+ */
+function checkMs(value, { name, code, remedy }) {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return;
+  const got = typeof value === 'number' || value === null ? String(value) : `a value of type ${typeof value}`;
+  throw new DispatchError(code, `${name} must be a positive, finite number of milliseconds, got ${got}`, { remedy });
 }
 
 /**
@@ -436,11 +445,17 @@ async function callApi(doFetch, url, init, { api = GITHUB_API, remedy = 'check c
   }
 }
 
-/** `signal`, when given, cuts the request and the reading of its body short once it aborts. */
+/**
+ * `signal`, when given, cuts the request and the reading of its body short once it aborts.
+ *
+ * Its remedies name no flag: it is the MCP server's read of a run as well as the watch's poll, and
+ * "retry with --run-id" reached the server's caller, who has no such flag and calls fetch_corpus with
+ * the run's number (a residual of #442; ADR-0232). The watch adds collect-remote's way back.
+ */
 export async function getRun({ repository, runId, token, fetch: doFetch = globalThis.fetch, api = GITHUB_API, signal }) {
   const [owner, name] = splitRepository(repository);
   const response = await callApi(doFetch, `${api}/repos/${owner}/${name}/actions/runs/${runId}`,
-    { headers: headers(token), ...(signal && { signal }) }, { api, remedy: `check connectivity, then retry with --run-id ${runId}` });
+    { headers: headers(token), ...(signal && { signal }) }, { api });
   if (!response.ok) {
     // A refusal names its own way out; the caller's generic "pick it up again" would send
     // somebody back to a run number that does not exist, with a token that cannot see it.
@@ -465,7 +480,8 @@ export async function getRun({ repository, runId, token, fetch: doFetch = global
  * JSON - is retried, up to MAX_POLL_RETRIES in a row, each reported through `onRetry`. A watch
  * lasts up to 30 minutes, and every failed poll used to be fatal: one dropped connection ended
  * it with RUN_FAILED while the run went on unwatched (found 2026-10-01, break-test). A refusal
- * a retry cannot change - 401, 403, 404 - still ends it at once, and no retry outlasts the deadline.
+ * a retry cannot change - 401, 403, 404 - still ends it at once, but for the one 404 below, and no
+ * retry outlasts the deadline.
  *
  * The deadline bounds the polls as well as the waits between them (ADR-0201). It used to be
  * checked only once a poll had answered, so a request that never answered - no headers, or a
@@ -477,6 +493,16 @@ export async function getRun({ repository, runId, token, fetch: doFetch = global
  * itself, as before. A poll cut off while its body was read answered: its status is named, a
  * 200's as a 403's was (ADR-0223). `timeoutMs` is refused unless it is a positive, finite number
  * of milliseconds, before the first poll, and a deadline under a second is named in milliseconds.
+ *
+ * A 404 before any poll read a run its caller dispatched - `dispatched`, which collect-remote passes
+ * unless it was given `--run-id` - is retried as those are: the number is the one GitHub's dispatch
+ * answered with, not one typed, and GitHub may not show a run yet that it has just started. It ended
+ * the watch at once with "check the number the dispatch printed" and no way back to a run that may be
+ * fine, which left the command that dispatches, and pays for, another run as the next step (a
+ * residual of #442; ADR-0232). A run picked up by a number someone typed still ends at once: there the
+ * number is what is in doubt. `intervalMs` is refused as `timeoutMs` is, and no wait asks a timer for
+ * more than one holds. The remedies are collect-remote's words, `--run-id` and `--timeout` its flags:
+ * it is the one caller of the watch (ADR-0232).
  */
 export const MAX_POLL_RETRIES = 5;
 
@@ -492,12 +518,17 @@ export async function waitForRun({
   api = GITHUB_API,
   intervalMs = 10_000,
   timeoutMs = 30 * 60_000,
+  dispatched = false,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   now = () => Date.now(),
   onStatus = () => {},
   onRetry = () => {},
 } = {}) {
   checkTimeout(timeoutMs);
+  checkMs(intervalMs, {
+    name: 'intervalMs', code: 'INTERVAL_MS',
+    remedy: 'pass the wait between polls in milliseconds, more than 0, or leave it out for the default of ten seconds',
+  });
   const deadline = now() + timeoutMs;
   const watch = abortAfter(timeoutMs);
   let last = null;
@@ -518,17 +549,22 @@ export async function waitForRun({
   // number (re-review of #442's follow-up, 2026-11-06). A 404 after a poll read the run is about a
   // number that is right - the token lost sight of the run, or it was deleted - and "check the
   // number" with no way back sent the operator to the command that dispatches another (second pass).
+  // Nor is a run's number in doubt before any poll read it when its caller dispatched it: GitHub's
+  // dispatch answered with it (a residual of #442; ADR-0232).
   const wayBack = (err) => {
     if (!(err instanceof DispatchError) || !err.remedy || err.remedy.includes('--run-id')) return err;
-    if (err.status === 404 && !seen) return err;
-    const own = err.status === 404
-      ? `run ${runId} was read at an earlier poll, so its number is right: the token may have lost access to ${repository}, or the run was deleted - check ${seen.html_url ?? `run ${runId}`}`
-      : err.remedy;
+    if (err.status === 404 && !seen && !dispatched) return err;
+    const own = err.status !== 404 ? err.remedy
+      : seen ? `run ${runId} was read at an earlier poll, so its number is right: the token may have lost access to ${repository}, or the run was deleted - check ${seen.html_url ?? `run ${runId}`}`
+        : `run ${runId} is the number GitHub's dispatch answered with, not one typed, but no poll could read it: GitHub may not show the run yet, `
+          + `or the token cannot see ${repository}'s runs - look for it on the workflow's page on GitHub`;
     return new DispatchError(err.code, err.message, {
       status: err.status,
       remedy: `${own}; the run may be fine - pick it up again with --run-id ${runId} rather than dispatching another`,
     });
   };
+  // A 404 before any poll read a run its caller dispatched may pass on its own, as a 5xx may.
+  const notShownYet = (err) => dispatched && !seen && err instanceof DispatchError && err.code === 'HTTP' && err.status === 404;
   try {
     for (;;) {
       if (watch.signal.aborted || now() >= deadline) {
@@ -551,7 +587,7 @@ export async function waitForRun({
           throw timedOut(`the status poll for run ${runId} had no answer when the watch ended after ${after}${before}`);
         }
         failures += 1;
-        if (!transientPoll(err) || failures > MAX_POLL_RETRIES || now() >= deadline) throw wayBack(err);
+        if (!(transientPoll(err) || notShownYet(err)) || failures > MAX_POLL_RETRIES || now() >= deadline) throw wayBack(err);
         failed = err;
         onRetry(err, failures);
       }
@@ -563,7 +599,9 @@ export async function waitForRun({
         // An answer in hand is taken: a poll the deadline did not cut off answered in time.
         if (run.status === 'completed') return run;
       }
-      if (now() < deadline) await sleep(Math.min(intervalMs, deadline - now()));
+      // A timer holds at most MAX_TIMER_MS: asked for more, it fires after 1 ms, so a long interval
+      // beside a longer deadline polled as fast as GitHub answered (ADR-0232).
+      if (now() < deadline) await sleep(Math.min(intervalMs, deadline - now(), MAX_TIMER_MS));
     }
   } finally {
     watch.clear();
@@ -572,7 +610,16 @@ export async function waitForRun({
 
 // ---------------------------------------------------------------- the artifact
 
-/** Within `timeoutMs`, a minute unless the caller says (ADR-0223). */
+/**
+ * Within `timeoutMs`, a minute unless the caller says (ADR-0223). Its remedies name no flag, as
+ * getRun's do: it is the MCP server's as well as collect-remote's (ADR-0232).
+ *
+ * A 200 whose JSON holds no `artifacts` array is BAD_BODY, with its status. GitHub's answer always
+ * holds the list, and one without it - a proxy's or a cache's - was read as an empty list, so the run
+ * was said to have no package, with "re-collect" as the remedy and no way back to a run that has one;
+ * a `null` body or a list that is not an array threw a raw TypeError (the fresh-eyes review of #441 and
+ * #442, C5-F3).
+ */
 export async function listArtifacts({ repository, runId, token, fetch: doFetch = globalThis.fetch, api = GITHUB_API, timeoutMs = REQUEST_TIMEOUT_MS }) {
   const [owner, name] = splitRepository(repository);
   checkTimeout(timeoutMs);
@@ -581,10 +628,16 @@ export async function listArtifacts({ repository, runId, token, fetch: doFetch =
     remedy: () => `nothing was downloaded, and the run is not affected: check the connection or the proxy to ${api}, then try again`,
   }, async (signal) => {
     const response = await callApi(doFetch, `${api}/repos/${owner}/${name}/actions/runs/${runId}/artifacts`,
-      { headers: headers(token), signal }, { api, remedy: `check connectivity, then retry with --run-id ${runId}` });
+      { headers: headers(token), signal }, { api });
     if (!response.ok) throw new DispatchError('HTTP', `could not list artifacts for run ${runId}: HTTP ${response.status}`, { status: response.status });
     const body = await readJsonBody(response, `could not list artifacts for run ${runId}`, signal);
-    return body.artifacts ?? [];
+    if (!Array.isArray(body?.artifacts)) {
+      throw new DispatchError('BAD_BODY', `could not list artifacts for run ${runId}: HTTP ${response.status} returned JSON with no list of artifacts`, {
+        status: response.status,
+        remedy: 'GitHub answers with the list, so this answer is likely a proxy\'s or a cache\'s - retry, then check api.github.com',
+      });
+    }
+    return body.artifacts;
   });
 }
 
@@ -602,6 +655,12 @@ export const MAX_ARTIFACT_BYTES = ZIP_LIMITS.maxEntryBytes + 1024 * 1024;
  * a stream on every real fetch; one without it (an empty body, a test double) is read whole
  * and judged after. Either is read within `signal`'s deadline: a real fetch's body ends when it
  * aborts, and one that does not is no longer waited for (ADR-0223).
+ *
+ * A body whose connection fails before it ends - reset, closed by the other side - is NETWORK, naming
+ * its status and the cause: it came out as fetch's raw TypeError ("terminated"), which collect-remote
+ * reported as UNKNOWN and the MCP server as an error with no code or remedy (found 2026-11-09, while
+ * the deadlines of ADR-0223 were written; ADR-0232). Nothing was written, and another download is the
+ * way: collect-remote adds its way back to the run (`downloadRemedy`).
  */
 async function boundedDownload(response, artifactId, signal) {
   const tooLarge = (size) => new DispatchError('TOO_LARGE', `artifact ${artifactId} is ${size} bytes, over the ${MAX_ARTIFACT_BYTES}-byte limit for a corpus package - not read`, {
@@ -631,8 +690,13 @@ async function boundedDownload(response, artifactId, signal) {
   try {
     return await unlessAborted(read(), signal);
   } catch (err) {
-    if (signal?.aborted && !(err instanceof DispatchError)) throw bodyCutOff(response, `could not download artifact ${artifactId}`);
-    throw err;
+    if (err instanceof DispatchError) throw err;
+    if (signal?.aborted) throw bodyCutOff(response, `could not download artifact ${artifactId}`);
+    throw new DispatchError('NETWORK',
+      `could not download artifact ${artifactId}: HTTP ${response.status} came, but the connection failed while its body was read (${redact(fetchFailure(err))})`, {
+        status: response.status,
+        remedy: 'nothing was written, and the artifact is not affected: check the connection or the proxy, then download it again',
+      });
   }
 }
 
@@ -668,10 +732,18 @@ export async function downloadArtifact({ repository, artifactId, token, fetch: d
  * package that carries an audit bundle (`audit --zip`) also holds exactly one `.zip`, three
  * folders down beside its manifest - and taking that for the wrapper wrote the bundle as the
  * corpus.
+ *
+ * A download that does not open as a ZIP at all is handed on as it came too, with why, `unreadable`
+ * naming no entry: GitHub sends an artifact as a ZIP, so such bytes - a proxy's or a captive portal's
+ * page answering in its place - are a download to repeat. The validator's own words for them were to
+ * download the artifact again "or regenerate it", and regenerating is a paid re-collection (the
+ * fresh-eyes review of #441 and #442, C5-F3).
  */
 export function unwrapArtifact(bytes) {
   let zip;
-  try { zip = openZip(bytes); } catch { return { bytes, unwrapped: false }; }
+  try { zip = openZip(bytes); } catch (err) {
+    return { bytes, unwrapped: false, unreadable: { entry: null, code: err instanceof ZipError ? err.code : 'ZIP-READ', message: err.message } };
+  }
   if (zip.problems.length) return { bytes, unwrapped: false };
   if (zip.has(MANIFEST_PATH)) return { bytes, unwrapped: false };
   const inner = zip.names.filter((n) => n.endsWith('.zip'));
@@ -754,6 +826,32 @@ export function downloadRemedy(err, wayBack) {
 }
 
 /**
+ * `whatRemains(state)` -> what is left to do with a package that validated PASS and does not
+ * authorize building, by the state its manifest gives: the sentence collect-remote and the MCP
+ * server print after it. Both said "Three review steps remain" whatever the state, so a package
+ * whose map was classified, one whose review was done but for the gate, and one whose collection
+ * stopped before it collected anything were each sent to three steps (independent audit 2026-11-04,
+ * FP-074 (F-11); ADR-0232). A count is given where the state fixes it - REVIEW_REQUIRED is a package
+ * none of whose review is done - and elsewhere the manifest's `nextActions` names what remains: the
+ * validation result does not carry it.
+ */
+export function whatRemains(state) {
+  if (state === 'COLLECTION_FAILED') {
+    return 'Collection stopped before anything was collected, so there is nothing to review: reports/problems.json inside the package says why.';
+  }
+  if (state === 'REVIEW_REQUIRED') return 'Three review steps remain, and README-FIRST.md inside the package lists them.';
+  return 'README-FIRST.md inside the package lists the three review steps, and its manifest\'s nextActions names what is still to do.';
+}
+
+/**
+ * The most bytes a file name may hold, counted as UTF-8: ext4, the usual Linux filesystem, holds
+ * 255, and a name within them is within the 255 UTF-16 units NTFS holds too, since no character
+ * takes fewer UTF-8 bytes than UTF-16 units. Judged the same on every host, as the separators are
+ * (ADR-0232).
+ */
+const MAX_FILE_NAME_BYTES = 255;
+
+/**
  * `fetchCorpus(...)` -> `{ file, validation, artifact }`.
  *
  * Download, unwrap GitHub's outer ZIP, write it down, and judge it with the validator a
@@ -761,11 +859,18 @@ export function downloadRemedy(err, wayBack) {
  * MCP server - the approved brief is explicit that a second copy of this is how the
  * vendor package name came to be wrong in two workflows at once. The list and the download
  * each end within their own deadline (ADR-0223).
+ *
+ * `downloadAgain` is its caller's words for downloading this run's artifact again, which the
+ * problems it adds to a validation carry - a package inside the wrapper that does not read, a
+ * download that is not a ZIP. They named `--run-id`, collect-remote's flag, which the MCP server
+ * printed to a caller who has none and calls fetch_corpus again with the run's number (a residual
+ * of #442; ADR-0232). Its errors name no flag: collect-remote adds its way back to them.
  */
 export async function fetchCorpus({
   repository, runId, token, outDir = null,
   fetch: doFetch = globalThis.fetch, api = GITHUB_API,
   expectedClientRef = null,
+  downloadAgain = `download it again from run ${runId}`,
 } = {}) {
   // The folder is checked first: the download is the slow, rate-limited part, and an
   // unusable folder found after it would waste it and surface as a raw ENOTDIR. It is
@@ -806,10 +911,18 @@ export async function fetchCorpus({
   // entry is flattened to its file name; an artifact name that is not a plain file name is
   // refused. Both separators and ':' everywhere - a name is judged the same on every host.
   const fileName = unwrapped ? String(name).split(/[\\/]/).pop() : `${wanted[0].name}.zip`;
+  const ownName = { remedy: 'nothing was written. The corpus artifact must be named fetchproof-corpus-v1-<id> - check what uploaded it' };
   if (!fileName || fileName === '.' || fileName === '..' || /[\\/:\x00-\x1f]/.test(fileName)) {
-    throw new DispatchError('ARTIFACT_NAME', `the artifact's name is not a plain file name: ${JSON.stringify(unwrapped ? name : wanted[0].name)}`, {
-      remedy: 'nothing was written. The corpus artifact must be named fetchproof-corpus-v1-<id> - check what uploaded it',
-    });
+    throw new DispatchError('ARTIFACT_NAME', `the artifact's name is not a plain file name: ${JSON.stringify(unwrapped ? name : wanted[0].name)}`, ownName);
+  }
+  // Nor is a name longer than a file name may be (a residual of #442; ADR-0232): its write failed,
+  // as UNKNOWN on Windows and as OUT_DIR "could not inspect" on Linux, and both pointed back to the
+  // run, whose next download meets the same name. The artifact's own error: no way back is offered.
+  const length = Buffer.byteLength(fileName, 'utf8');
+  if (length > MAX_FILE_NAME_BYTES) {
+    throw new DispatchError('ARTIFACT_NAME',
+      `the artifact's name is too long to be a file name: ${length} bytes as UTF-8, where a file name holds at most ${MAX_FILE_NAME_BYTES}; `
+        + `it begins ${JSON.stringify([...fileName].slice(0, 40).join(''))}`, ownName);
   }
   const file = path.join(dir, fileName);
   let target;
@@ -831,12 +944,21 @@ export async function fetchCorpus({
   // The wrapper is judged, and FAILs, but for the wrong reason: "manifest.json is not in the
   // package", whose remedy is to regenerate a package the damage may not be in. Why the package
   // inside did not read is the finding, and a download is the cheap thing to repeat (review of
-  // #442, 2026-11-06).
-  const problem = {
+  // #442, 2026-11-06). So for a download that is not a ZIP, whose own problem the validator gave
+  // with "or regenerate it" (the fresh-eyes review of #441 and #442, C5-F3): it replaces that one.
+  const notZip = unreadable.entry === null;
+  const problem = notZip ? {
+    code: unreadable.code,
+    message: `the download does not read as a ZIP, and GitHub sends an artifact as one (${unreadable.message})`,
+    path: null,
+    remedy: `${downloadAgain}; if it comes back the same, check the connection or the proxy - one answering in GitHub's place, `
+      + 'or a captive page, sends a page instead - and re-collect only if a download over another network fails the same way',
+  } : {
     code: unreadable.code,
     message: `the package inside GitHub's wrapper does not read: ${unreadable.message}`,
     path: unreadable.entry,
-    remedy: `download it again with --run-id ${runId}; if it fails the same way, the stored artifact is damaged - re-collect`,
+    remedy: `${downloadAgain}; if it fails the same way, the stored artifact is damaged - re-collect`,
   };
-  return { file, artifact: wanted[0], validation: { ...validation, errors: [problem, ...validation.errors.filter((e) => e.code !== 'MANIFEST-MISSING')] } };
+  const replaced = (e) => (notZip ? e.code === unreadable.code && e.message === unreadable.message : e.code === 'MANIFEST-MISSING');
+  return { file, artifact: wanted[0], validation: { ...validation, errors: [problem, ...validation.errors.filter((e) => !replaced(e))] } };
 }
