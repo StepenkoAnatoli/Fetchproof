@@ -63,7 +63,9 @@ export function findBrowser({ config = {}, env = process.env, exists = isFile, p
  * request would otherwise go through the guard too. `--no-sandbox` only as root, where
  * Chromium refuses to start with its sandbox (U-03, a known unknown). There is no flag that
  * weakens TLS: a TLS-intercepting proxy is trusted by adding its CA to the browser's store,
- * never by `--ignore-certificate-errors`.
+ * never by `--ignore-certificate-errors`. The URL is the last word, with no `--` before it: the
+ * guard child launches the browser only for an http or https URL, and none begins with `-`
+ * (ADR-0211, amended 2026-11-09).
  */
 export function browserArgs(url, { uid = typeof process.getuid === 'function' ? process.getuid() : -1, timeout = TIMEOUT_MS } = {}) {
   // Chromium's own deadline, under the transport's kill timeout. With --virtual-time-budget
@@ -401,9 +403,10 @@ export function scrape(url, { render = renderGuarded, browserPath = null, env = 
     return { ok: false, url: target, transport: name, cmd, error: `the browser was killed by ${result.signal}${said}${denied}` };
   }
   // The guard child refused the URL asked for before launching anything: a caller that said
-  // `false` and a target inside this machine's network (ADR-0155). The refusal, not a launch
-  // failure, is what happened.
-  if (result.error?.code === 'EINTERNAL') return { ok: false, url: target, transport: name, cmd, error: result.error.message };
+  // `false` and a target inside this machine's network (ADR-0155), or a URL that is not http or
+  // https (`ESCHEME`, ADR-0211 amended 2026-11-09). The refusal, not a launch failure, is what
+  // happened.
+  if (result.error?.code === 'EINTERNAL' || result.error?.code === 'ESCHEME') return { ok: false, url: target, transport: name, cmd, error: result.error.message };
   if (result.error && !timedOut) return { ok: false, url: target, transport: name, cmd, error: `the browser could not start: ${result.error.message}` };
   if (result.status !== 0 && !timedOut) {
     return { ok: false, url: target, transport: name, cmd, error: `the browser exited ${result.status}${said}` };

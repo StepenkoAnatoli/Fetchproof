@@ -5,6 +5,17 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: the browser route launches the browser only for an http or https URL** (found while fixing the
+  independent audit 2026-11-04, FP-045 and FP-046; ADR-0211, amended, a new refusal under the owner's lift of the
+  freeze). The guard child judged the URL asked for only by its host, so a `file:`, `data:`, `chrome:`,
+  `view-source:` or `javascript:` URL reached Chromium's command line after `--dump-dom`, under every
+  internal-address policy - a browser loads the first three itself, where the guard sees nothing - and `scrape`
+  kept the page that came back as a capture graded `partial`. No shipped caller sends one: each holds its URLs to http or https
+  first. The child now refuses any other scheme before its policy's lookup and before any launch, as the keyless
+  child refuses its first URL - `a file: URL is not rendered - the browser transport renders only http and https
+  pages` - and the transport reports that as the refusal, not as a browser that could not start. A value that
+  begins with `-` never reached the command line: no such value parses as a URL, and the child parsed the URL
+  before launching, so it was refused as `Invalid URL`, and still is.
 - **Fixed: a table GitHub hides past a paragraph it writes inside a tag, in a tight list item, or past a text a
   carriage return alone puts on an HTML block's line, is no longer read as shown; and the remedy of a block that
   leaves GitHub's two renderings apart names which `<` to escape** (the re-review of 04f91ef, C37c-F1 to

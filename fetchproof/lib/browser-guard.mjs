@@ -574,6 +574,19 @@ async function child() {
     return;
   }
   try {
+    // The URL asked for is held to the rule the keyless child holds its own to: http and https,
+    // nothing else, in the same words (ADR-0211, amended 2026-11-09). Only its host was judged,
+    // so a `file:`, `data:` or `chrome:` URL - one a browser loads itself, never through the
+    // guard - reached the browser's command line after `--dump-dom` under every policy, and
+    // `scrape` kept the page as a partial capture (found while fixing the independent
+    // audit 2026-11-04, FP-045 and FP-046). Every shipped caller filters ^https?:// first; this
+    // is the one process that launches the browser, and it reads its job off a pipe. So it is
+    // refused here, before the policy's lookup below and before any launch. A value that begins
+    // with "-" is no URL, and this parse refuses it too.
+    const first = new URL(job.url);
+    if (!/^https?:$/.test(first.protocol)) {
+      throw Object.assign(new Error(`a ${first.protocol} URL is not rendered - the browser transport renders only http and https pages`), { code: 'ESCHEME' });
+    }
     // ADR-0110: an internal URL the operator asked for is theirs, redirects and all, unless the
     // caller decided otherwise; FETCHPROOF_ALLOW_INTERNAL_REDIRECTS=1 lifts the check.
     const allowInternal = job.allowInternalRedirects === true

@@ -1401,3 +1401,45 @@ test('a CONNECT the browser resets while the guard answers it does not take the 
     assert.deepEqual(r.refused, []);
   } finally { pages.close(); }
 });
+
+// Found while fixing the independent audit 2026-11-04, FP-045 (D-5) and FP-046 (D-7), which
+// closed two gaps on the keyless and Firecrawl routes. The browser route had the first: the
+// guard child judged the URL asked for only by its host, so a `file:`, `data:`, `chrome:`,
+// `view-source:` or `javascript:` URL reached the browser's command line after `--dump-dom`,
+// under every policy, and through `scrape` the stand-in's page came back as a partial capture. It
+// is held to the keyless child's rule, in its words, before any lookup or launch (ADR-0211,
+// amended 2026-11-09). The second did not hold, and is pinned here: a value that begins with
+// "-" is no URL, and the child's parse refused it before any launch. The stand-in browser
+// writes its argv if it is launched at all.
+test('the guard child launches the browser only for an http or https URL, and never with a value that begins with "-"', () => {
+  const marker = path.join(tempDir('fp-guard-launch-'), 'launched');
+  const writer = path.join(tempDir('fp-guard-writer-'), 'browser.mjs');
+  fs.writeFileSync(writer, `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(marker)}, JSON.stringify(process.argv.slice(2))); process.stdout.write('<html><body>rendered</body></html>');`);
+  const env = { PATH: process.env.PATH ?? '', SystemRoot: process.env.SystemRoot ?? '' };
+  const run = (job) => JSON.parse(childProcess.spawnSync(process.execPath, [path.join(KIT_ROOT, 'lib', 'browser-guard.mjs')],
+    { input: JSON.stringify(job), encoding: 'utf8', env, timeout: 20_000, windowsHide: true }).stdout || '{}');
+  const launched = () => (fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8') : '');
+  const policy = (allowInternalRedirects) => (allowInternalRedirects === undefined ? {} : { allowInternalRedirects });
+  // Under each policy: the default, the operator's opt-out, an explicit refusal.
+  for (const [url, allow] of [['file:///etc/passwd', undefined], ['DATA:text/html,<h1>SECRET</h1>', undefined],
+    ['chrome://version', true], ['view-source:http://127.0.0.1:9/', true], ['javascript:alert(1)', false]]) {
+    const answer = run({ binary: process.execPath, args: [writer, '--dump-dom', url], url, timeout: 20_000, ...policy(allow) });
+    assert.equal(launched(), '', `the browser was launched for ${url}`);
+    assert.equal(answer.errorCode, 'ESCHEME', `${url}: ${JSON.stringify(answer)}`);
+    assert.equal(answer.errorMessage, `a ${new URL(url).protocol} URL is not rendered - the browser transport renders only http and https pages`);
+    assert.equal(answer.stdout, undefined, `${url}: a page came back`);
+  }
+  for (const [value, allow] of [['--remote-debugging-port=9222', undefined], [' --remote-debugging-port=9222', true]]) {
+    const answer = run({ binary: process.execPath, args: [writer, '--dump-dom', value], url: value, timeout: 20_000, ...policy(allow) });
+    assert.equal(launched(), '', `the browser was launched with ${JSON.stringify(value)} on its command line`);
+    assert.ok(answer.errorCode, `${JSON.stringify(value)}: ${JSON.stringify(answer)}`);
+  }
+  // Through the transport: the refusal, in the child's words, not a browser that could not start.
+  const render = (binary, args, opts) => renderGuarded(process.execPath, [writer, ...args], opts);
+  const page = browser.scrape('file:///etc/passwd', { render, browserPath: 'chromium', env, timeout: 20_000, uid: 1000 });
+  assert.equal(page.ok, false, 'a file: URL became a capture');
+  assert.equal(page.error, 'a file: URL is not rendered - the browser transport renders only http and https pages');
+  assert.equal(page.markdown, undefined);
+  assert.equal(browser.scrape('--remote-debugging-port=9222', { render, browserPath: 'chromium', env, timeout: 20_000, uid: 1000 }).ok, false);
+  assert.equal(launched(), '', 'the browser was launched through the transport');
+});

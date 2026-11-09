@@ -132,3 +132,60 @@ Three inputs reached the transports unjudged.
   reaching an internal address: decode it the same way.
 - The Firecrawl CLI's handling of `--` is checked (the audit's open question 17): if it honours
   the terminator, put `--` before the positional and let a query that begins with `-` through.
+
+## Amendment, 2026-11-09 - the browser route's first URL
+
+Found while fixing the independent audit of 2026-11-04, FP-045 and FP-046: the browser route takes
+the inputs decisions 2 and 3 refuse in the same shape - the URL asked for is the last word of
+Chromium's command line, after `--dump-dom`, with no `--` before it (`browserArgs`) - and only the
+first was open. Checked at `86ffe70` by driving the guard child with a stand-in browser that
+records its argv; no browser was launched.
+
+1. **The guard child launches the browser only for an http or https URL** (decision 2, on the
+   browser route). The child judged the URL asked for only by its host, so a `file:`, `data:`,
+   `chrome:`, `view-source:`, `javascript:`, `about:`, `blob:` or `ws:` URL reached the browser's
+   command line under every policy - the default, the operator's opt-out, an explicit refusal -
+   the first and the last after looking its host up (an empty one, for most); through `scrape`
+   the stand-in's page came back `ok: true`, a capture graded `partial`. A browser loads `file:`, `data:` and
+   `chrome:` URLs itself, not through its proxy, so the guard would not have seen what a real
+   Chromium made of them; that was not run here. Every shipped caller holds its URLs to http or
+   https first (a plan's URL check, `isWebUrl` for a vendor's result, a dispatch's and a builder
+   request's URL checks). The guard child - the one process that launches the browser, and it
+   reads its job off a pipe - now refuses any other scheme before anything else, before the
+   policy's lookup, before the guard listens and before any launch, as `a file: URL is not
+   rendered - the browser transport renders only http and https pages`: decision 2's rule and
+   words, for this route. It answers the code `ESCHEME`, which the transport reports as the
+   refusal it is, in the child's words, as it reports `EINTERNAL` (ADR-0155).
+2. **A value that begins with `-` never reached the browser** (decision 3's input; this half did
+   not hold). The guard child parses the URL asked for before it launches anything - for the
+   policy, and in `renderThroughGuard` for the exemption of the host and port asked for - and no
+   value whose first character is `-` parses: the URL parser strips only leading control
+   characters and spaces, and a scheme begins with a letter (1,368 values tried, each a `-` after
+   up to two leading control characters or spaces, Unicode spaces among them; none parsed). So `--remote-debugging-port=9222`, a leading space or not, was refused
+   before any launch, as `Invalid URL`, which the transport reports as "the browser could not
+   start: Invalid URL". It still is, by decision 1's parse, which now comes first. No `-` check is
+   added: a URL that passes decision 1 begins, after any leading control characters or spaces,
+   with its scheme's first letter.
+
+Rejected alternatives:
+- **Check the scheme in the transport's `scrape`, before the guard child is spawned.** It saves a
+  process start, for a URL no shipped caller sends; but the guard child launches the browser and
+  reads its job off a pipe - decision 2's reason for the keyless child - and a second copy of the
+  rule is a second place for it to drift.
+- **Check it in `renderThroughGuard`, the function that spawns the browser.** The child resolves
+  the URL asked for before it calls that function (the policy of ADR-0110 and ADR-0155), so a
+  `chrome:` URL's host would be looked up before the refusal.
+- **Put `--` before the URL in `browserArgs`.** Whether Chromium's command line honours a
+  terminator was not checked here, and after decision 1 no value that begins with `-` reaches the
+  command line to need one.
+- **Report the refusal as "the browser could not start", as the child's other errors are.**
+  Nothing failed to start: it is a refusal before launch, which the transport already reports in
+  the child's words for `EINTERNAL`.
+
+Freeze: a new refusal on the browser route, where nothing legitimate went; lifted for this item as
+for decisions 2 and 3, by the owner's instruction of 2026-11-06 and the decisions of 2026-11-08
+(D4). No flag, configuration key or file format is added.
+
+Trigger to revisit: an operator who needs a page another scheme serves - a local `file:` page -
+rendered and kept. Reopen with the case in hand: rendering one is a new capability under
+ADR-0117, and the guard sees nothing such a page loads from disk.
