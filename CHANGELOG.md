@@ -5,6 +5,23 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: the commit hook reads its posture from the file the kit's modules read, also when only
+  `FETCHPROOF_HOME` is set** (a finding of 2026-11-09, made writing the README's "When the commit gate
+  cannot judge"; ADR-0234, a bug fix under the freeze). The hook decides a commit by the machine's posture
+  when node or the kit is missing, the watchdog kills the gate or the gate cannot start, and it read that
+  posture from `FETCHPROOF_CONFIG`, else `~/.agents/fetchproof.config.json` - skipping the config beside
+  the folder `FETCHPROOF_HOME` names, which `lib/machine.mjs`'s `configPath` puts between the two. So
+  `FETCHPROOF_HOME=... install-hooks.mjs --fail-closed` saved a posture the hook never read, and with no
+  kit at `FETCHPROOF_HOME` the hook allowed a commit fail-open while doctor and `gate.mjs --posture` said
+  fail-closed. No test saw it: every pin of the hook against the module set `FETCHPROOF_CONFIG`. Now the
+  hook names `configPath`'s file, resolving `FETCHPROOF_HOME` in sh as node does - a relative value
+  against the top level git runs it from, `.`, `..` and repeated separators in the text, either
+  separator and a drive letter in a Windows sh - and four tests pin it: end to end against
+  `gate.mjs --posture` (fail-closed, fail-open, and no config beside the folder), and three tables of
+  spellings against `configPath`. The README's sentence and two rows that stated the old reading (the
+  entry below) now state this one. A committer's `FETCHPROOF_HOME` naming a folder that holds no kit and
+  has no config beside it now leaves the hook fail-open by itself, as the modules already read that
+  environment; the README says so.
 - **Fixed: a map or a source list that is there and holds no table the reader reads is named, a plan.json
   that is not there or holds no object fails the gate, and a writer refuses a table header that lacks a
   column it writes** (independent audit 2026-11-04, FP-011 (B-2)'s residual, its harness cases S02 to S04

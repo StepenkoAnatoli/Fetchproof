@@ -8,7 +8,7 @@ import { spawnSync, execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { test, describe, assert, makePassingProject, corrupt, tempDir, fs, path, KIT_ROOT, requireCapability, requireGit, fixtureCommitArgs, fixtureInitArgs } from './harness.mjs';
 import { PATHS, resolve, writeText, readText } from '../lib/core.mjs';
-import { posture } from '../lib/machine.mjs';
+import { posture, saveConfig } from '../lib/machine.mjs';
 import { hookExecutability, scaffoldProject } from '../lib/scaffold.mjs';
 import { readStagedPaths, SUITE_TIMEOUT_MS } from '../lib/gate.mjs';
 // Read off the namespace, so a missing helper fails its own test, not the file.
@@ -547,6 +547,119 @@ test('posture agreement (relative FETCHPROOF_CONFIG): the module from a subdirec
   writeText(scriptFile, `${readText(HOOK).split('# --- can we run the gate')[0]}\nposture_without_kit "$CONFIG"\nexit $?\n`);
   const shell = spawnSync(SH, [scriptFile], { cwd: top, encoding: 'utf8', timeout: 30_000, env: { ...process.env, FETCHPROOF_CONFIG: 'fp.json' } });
   assert.equal(shell.status, 1, `the hook's reader, run from the top level as git runs it, disagreed: ${shell.stderr}`);
+});
+
+// Found 2026-11-09, writing the README's "When the commit gate cannot judge" (ADR-0234): with
+// FETCHPROOF_HOME set and FETCHPROOF_CONFIG unset, the hook read its posture from
+// $HOME/.agents/fetchproof.config.json, while configPath - and so doctor, `gate.mjs --posture`,
+// the edit gate, and the saveConfig that `install-hooks.mjs --fail-closed` runs - names the
+// config beside the folder FETCHPROOF_HOME names. Every pin above sets FETCHPROOF_CONFIG, so none
+// saw it: a kit missing from FETCHPROOF_HOME was allowed on a machine doctor called fail-closed.
+// Every direction is pinned: the hook follows the module also where the profile's config is the
+// stricter one, and where the config beside FETCHPROOF_HOME's folder is not there at all.
+test('with FETCHPROOF_HOME alone set, the hook decides a missing kit by the posture gate.mjs --posture reports', () => {
+  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
+  const dir = plainRepo();
+  const root = tempDir('fp-hook-home-only-');
+  const home = path.join(root, 'home');
+  const env = { ...process.env, HOME: home, USERPROFILE: home, FETCHPROOF_HOME: path.join(root, 'kits', 'fetchproof') };
+  delete env.FETCHPROOF_CONFIG;
+  const beside = path.join(root, 'kits', 'fetchproof.config.json');
+  for (const { failOpen, profile, code, said } of [
+    { failOpen: false, profile: true, code: 1, said: /the kit is not deployed at .* - BLOCKING \(fail-closed\)/ },
+    { failOpen: true, profile: false, code: 0, said: /the kit is not deployed at .* - allowing this commit \(fail-open\)/ },
+    { failOpen: null, profile: false, code: 0, said: /the kit is not deployed at .* - allowing this commit \(fail-open\)/ },
+  ]) {
+    // What `install-hooks.mjs --fail-closed` and `--fail-open` run; null: no config there at all.
+    if (failOpen === null) for (const file of [beside, `${beside}.last-good`]) fs.rmSync(file, { force: true });
+    else saveConfig({ failOpen }, env);
+    writeText(path.join(home, '.agents', 'fetchproof.config.json'), `${JSON.stringify({ failOpen: profile })}\n`);
+    const asked = spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'gate.mjs'), '--posture'], { cwd: dir, encoding: 'utf8', windowsHide: true, env });
+    assert.equal(asked.status, code, `gate.mjs --posture did not read the config saved beside FETCHPROOF_HOME: ${asked.stdout}${asked.stderr}`);
+    const result = spawnSync(SH, [HOOK], { cwd: dir, encoding: 'utf8', timeout: 60_000, env });
+    assert.equal(result.status, code, `the hook read another posture than gate.mjs --posture's "${asked.stdout.trim()}":\n${result.stdout}${result.stderr}`);
+    assert.match(result.stderr, said);
+  }
+});
+
+/**
+ * The same finding, one spelling at a time. For each env (FETCHPROOF_CONFIG unset unless the row
+ * sets it), the file configPath names - asked of a node run in `top`, as the gate runs from the
+ * top level git runs the hook from - and the hook's reader run there, with a fail-closed config
+ * at that file alone: one line per spelling the two readers disagree on.
+ */
+function homeSpellingsDisagree(rows) {
+  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
+  const root = tempDir('fetchproof-posture-home-');
+  const top = path.join(root, 'a', 'b');
+  const home = path.join(root, 'home');
+  fs.mkdirSync(top, { recursive: true });
+  const base = { ...process.env, HOME: home, USERPROFILE: home };
+  delete base.FETCHPROOF_HOME;
+  delete base.FETCHPROOF_CONFIG;
+  const spelled = rows.map(([name, env]) => [name, env(root)]);
+  const probe = `import(${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib', 'machine.mjs')).href)}).then((m) => process.stdout.write(JSON.stringify(JSON.parse(process.env.FP_ROWS).map((env) => m.configPath({ ...process.env, ...env })))));`;
+  const asked = spawnSync(process.execPath, ['--input-type=module', '-e', probe], {
+    cwd: top, encoding: 'utf8', windowsHide: true, env: { ...base, FP_ROWS: JSON.stringify(spelled.map(([, env]) => env)) },
+  });
+  assert.equal(asked.status, 0, asked.stderr);
+  const files = JSON.parse(asked.stdout);
+  const scriptFile = path.join(root, 'posture.sh');
+  writeText(scriptFile, `${readText(HOOK).split('# --- can we run the gate')[0]}\nprintf '%s' "$CONFIG" >&2\nposture_without_kit "$CONFIG"\nexit $?\n`);
+  // The folder by either name: node's working directory is the physical one (macOS's /var is a link).
+  const inside = (file) => [root, fs.realpathSync(root)].some((folder) => {
+    const within = path.relative(folder, file);
+    return within && !within.startsWith('..') && !path.isAbsolute(within);
+  });
+  const disagree = [];
+  spelled.forEach(([name, env], i) => {
+    const file = files[i];
+    assert.ok(inside(file), `configPath named a file outside the test's folder: ${file}`);
+    writeText(file, '{"failOpen": false}\n');
+    const shell = spawnSync(SH, [scriptFile], { cwd: top, encoding: 'utf8', timeout: 30_000, env: { ...base, ...env } });
+    fs.rmSync(file);
+    if (shell.status !== 1) disagree.push(`${name} ${JSON.stringify(env)}: configPath names ${file}, the hook read ${shell.stderr.trim() || '(nothing)'} (exit ${shell.status})`);
+  });
+  return disagree;
+}
+
+// A backslash, built rather than typed (the spellings below are Windows' as well as POSIX's).
+const BS = String.fromCharCode(92);
+const kitIn = (root) => path.join(root, 'kit', 'fetchproof');
+
+test('posture agreement (FETCHPROOF_HOME alone, written absolute): the hook reads the file configPath names', () => {
+  const disagree = homeSpellingsDisagree([
+    ['as path.join writes it', (root) => ({ FETCHPROOF_HOME: kitIn(root) })],
+    ['with / between folders and a final backslash', (root) => {
+      const parts = kitIn(root).split(path.sep);
+      return { FETCHPROOF_HOME: `${parts.slice(0, -1).join('/')}${BS}${parts.at(-1)}` };
+    }],
+    ['with a trailing /', (root) => ({ FETCHPROOF_HOME: `${kitIn(root)}/` })],
+    ['with a trailing backslash', (root) => ({ FETCHPROOF_HOME: `${kitIn(root)}${BS}` })],
+    ['through a folder that is not there and back', (root) => ({ FETCHPROOF_HOME: [root, 'kit', 'none', '..', 'fetchproof'].join(path.sep) })],
+    ['with . and a doubled separator', (root) => ({ FETCHPROOF_HOME: [root, '', 'kit', '.', 'fetchproof'].join(path.sep) })],
+    ['beside an empty FETCHPROOF_CONFIG', (root) => ({ FETCHPROOF_HOME: kitIn(root), FETCHPROOF_CONFIG: '' })],
+  ]);
+  assert.deepEqual(disagree, [], `the hook's reader read another file than lib/machine.mjs:\n  ${disagree.join('\n  ')}`);
+});
+
+test('posture agreement (FETCHPROOF_HOME alone, written relative): the hook, from the top level, reads the file configPath names', () => {
+  const disagree = homeSpellingsDisagree([
+    ['kit/fetchproof', () => ({ FETCHPROOF_HOME: 'kit/fetchproof' })],
+    ['kit, a backslash, fetchproof', () => ({ FETCHPROOF_HOME: `kit${BS}fetchproof` })],
+    ['./sub/../kit/fetchproof', () => ({ FETCHPROOF_HOME: './sub/../kit/fetchproof' })],
+    ['.', () => ({ FETCHPROOF_HOME: '.' })],
+    ['..', () => ({ FETCHPROOF_HOME: '..' })],
+  ]);
+  assert.deepEqual(disagree, [], `the hook's reader read another file than lib/machine.mjs:\n  ${disagree.join('\n  ')}`);
+});
+
+test('posture agreement (FETCHPROOF_HOME empty or unset): the hook reads the profile\'s config, as configPath does', () => {
+  const disagree = homeSpellingsDisagree([
+    ['empty', () => ({ FETCHPROOF_HOME: '' })],
+    ['unset', () => ({})],
+  ]);
+  assert.deepEqual(disagree, [], `the hook's reader read another file than lib/machine.mjs:\n  ${disagree.join('\n  ')}`);
 });
 
 test('the staged path list is DATA, not arguments: argv stays bounded', () => {

@@ -4,8 +4,9 @@
 # Three properties this file exists to hold:
 #
 #   1. FAIL-OPEN, LOUDLY, when node or the kit is missing. A broken gate must not brick
-#      the machine. The posture reader below is the ONE deliberate duplication of
-#      lib/machine.mjs, and a test pins it to that module in every state.
+#      the machine. The posture reader below - the file it reads, and the states it reads
+#      it in - is the ONE deliberate duplication of lib/machine.mjs, and tests pin it to
+#      that module: in every state, and to configPath's file for each variable that names it.
 #
 #   2. THE STAGED PATH LIST IS DATA, NOT ARGUMENTS. It arrives on a pipe. The old loop
 #      appended two arguments per path to the positional parameters, re-copying the whole
@@ -32,10 +33,63 @@ if [ -z "${HOME:-}" ]; then
 fi
 
 KIT_HOME="${FETCHPROOF_HOME:-$HOME/.agents/fetchproof}"
-CONFIG="${FETCHPROOF_CONFIG:-$HOME/.agents/fetchproof.config.json}"
-# lib/machine.mjs drops trailing separators of both kinds from this path (#367); tested as
-# typed, `fp.json/` - or `fp.json\` on Windows - named no file here and the posture fell to the
-# absent default. A relative value resolves against the top level git runs this hook from,
+
+# The posture is read from the file lib/machine.mjs's configPath names, in its order - the
+# path-precedence contract, under which a higher authority is never silently replaced by a lower
+# one: FETCHPROOF_CONFIG; else fetchproof.config.json in the `.agents` root FETCHPROOF_HOME
+# selects, the folder that holds the kit's (agentsHome there); else the profile's `.agents`.
+# This hook skipped the second, so with FETCHPROOF_HOME set `install-hooks.mjs --fail-closed`
+# wrote, and doctor and `gate.mjs --posture` read, a file it never read, and a commit the gate
+# could not judge was allowed on a machine doctor called fail-closed (found 2026-11-09, writing
+# the README's "When the commit gate cannot judge"; ADR-0234).
+#
+# agents_config prints path.dirname(path.resolve($1)) with the file's name, as node resolves
+# them: a relative folder against the working directory - git runs this hook from the top level,
+# and the gate below runs from there too - and `.`, `..` and repeated separators resolved in the
+# text, whether the folders exist or not. In a Windows sh (`uname -s` says *_NT*: Git for
+# Windows, MSYS2, Cygwin), where node splits at either separator and a drive letter or a leading
+# `//` begins an absolute path, so does this.
+agents_config() {
+  _p="$1" _win= _root=/ _out=
+  case "$(uname -s 2>/dev/null)" in *_NT*) _win=yes ;; esac
+  if [ -n "$_win" ]; then
+    _bs=$(printf '\134')
+    while :; do
+      case "$_p" in
+        *"$_bs"*) _p="${_p%%"$_bs"*}/${_p#*"$_bs"}" ;;
+        *) break ;;
+      esac
+    done
+  fi
+  case "$_p" in
+    /*) ;;
+    [A-Za-z]:/*) if [ -n "$_win" ]; then _root="${_p%%/*}/"; else _p="$(pwd -P)/$_p"; fi ;;
+    *) _p="$(pwd -P)/$_p" ;;
+  esac
+  case "$_p" in //*) [ -z "$_win" ] || _root=// ;; esac
+  _p="${_p#"$_root"}"
+  while [ -n "$_p" ]; do
+    _seg="${_p%%/*}"
+    case "$_p" in */*) _p="${_p#*/}" ;; *) _p= ;; esac
+    case "$_seg" in
+      ''|.) ;;
+      ..) case "$_out" in */*) _out="${_out%/*}" ;; *) _out= ;; esac ;;
+      *) _out="${_out:+$_out/}$_seg" ;;
+    esac
+  done
+  case "$_out" in */*) _out="${_out%/*}/" ;; *) _out= ;; esac
+  printf '%s' "$_root${_out}fetchproof.config.json"
+}
+if [ -n "${FETCHPROOF_CONFIG:-}" ]; then
+  CONFIG="$FETCHPROOF_CONFIG"
+elif [ -n "${FETCHPROOF_HOME:-}" ]; then
+  CONFIG=$(agents_config "$FETCHPROOF_HOME")
+else
+  CONFIG="$HOME/.agents/fetchproof.config.json"
+fi
+# lib/machine.mjs drops trailing separators of both kinds from FETCHPROOF_CONFIG (#367); tested
+# as typed, `fp.json/` - or `fp.json\` on Windows - named no file here and the posture fell to
+# the absent default. A relative value resolves against the top level git runs this hook from,
 # which is where lib/machine.mjs resolves it from any subdirectory.
 while :; do
   case "$CONFIG" in
