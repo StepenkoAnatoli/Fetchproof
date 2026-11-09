@@ -5,6 +5,21 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: on Windows the commit hook looks for the kit and its config under `USERPROFILE`, the home
+  node reads, where `HOME` names another folder** (the question ADR-0234 left open, probed 2026-11-09;
+  ADR-0242, a bug fix under the freeze). With `FETCHPROOF_HOME` unset the hook looked under
+  `$HOME/.agents`, while node's `os.homedir()` - and so the install, `core.hooksPath`, doctor, the edit
+  gate and `gate.mjs --posture` - reads `USERPROFILE` on Windows and never `HOME`. The two part when an
+  operator sets `HOME`, and when Git for Windows hands its hooks `HOMEDRIVE` and `HOMEPATH` as `HOME`
+  because the environment has none and that folder exists (a domain's home share). There the hook said
+  "the kit is not deployed" on every commit, so the gate judged none, and decided each by `HOME`'s
+  posture file: a commit was allowed where `gate.mjs --posture` said fail-closed. Now, in a Windows sh,
+  the hook takes `USERPROFILE` when it is a home `os.homedir()` returns and `homeDir()` keeps, else
+  node's own answer, else `HOME` - for the kit it runs and for the posture it reads; `HOME` itself is
+  left for git. Linux and macOS are unchanged. Three tests pin it, each with `HOME` and `USERPROFILE`
+  apart and held to what node answers in that environment: end to end against `gate.mjs --posture` and
+  the kit that runs, spelling by spelling against `configPath`, and by name for a `USERPROFILE` node
+  does not keep. The README's "When the commit gate cannot judge" says which home `~` is.
 - **Fixed: a package may not carry a folder git takes for a repository, and the validator writes no
   package that carries a repository out for its chain check** (the shape ADR-0205 named and left, found
   2026-11-08 while fixing a candidate finding of #441; ADR-0241, extending ADR-0205). A folder holding

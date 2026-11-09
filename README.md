@@ -127,7 +127,9 @@ machine. A gate that fails while it judges a gated project blocks the commit eit
 hook blocks those three cases too when it reads that file. It reads the posture when it runs,
 from the file the commands read: the one `FETCHPROOF_CONFIG` names when that is set, else
 `fetchproof.config.json` beside the folder `FETCHPROOF_HOME` names when that is set, else
-`~/.agents/fetchproof.config.json`. A file that is not there leaves it fail-open, as a config
+`~/.agents/fetchproof.config.json`. There, as for the kit the hook runs, `~` is the folder node
+calls home: on Windows `USERPROFILE`, whatever `HOME` holds. A file that is not there leaves it
+fail-open, as a config
 that leaves `failOpen` out does. On a fail-closed machine, then, a committer's environment can
 still let a commit through unjudged, with the same line on stderr and nothing recorded: either
 variable pointing the posture at a file that is not there, together with `FETCHPROOF_HOME`

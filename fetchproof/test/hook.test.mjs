@@ -662,6 +662,120 @@ test('posture agreement (FETCHPROOF_HOME empty or unset): the hook reads the pro
   assert.deepEqual(disagree, [], `the hook's reader read another file than lib/machine.mjs:\n  ${disagree.join('\n  ')}`);
 });
 
+// Found 2026-11-09, probing the question ADR-0234 left open (ADR-0242): with FETCHPROOF_HOME unset
+// the hook looked for the kit and its config under $HOME, while node's homedir() - so kitHome,
+// configPath, the install, doctor and `gate.mjs --posture` - reads USERPROFILE on Windows and never
+// HOME. git hands a hook HOMEDRIVE and HOMEPATH as HOME when that folder exists, and an operator may
+// set HOME: where the two named two folders, the hook said the kit was not deployed on every commit
+// and decided each by a posture file nothing else reads - fail-open where `gate.mjs --posture` said
+// fail-closed. The tests below set HOME and USERPROFILE apart, under their own folder, and hold the
+// hook to what node answers in that environment: USERPROFILE's folder on Windows, HOME's elsewhere.
+
+/** kitHome and configPath as a node started with `env` names them: homedir() reads its own process's variables. */
+function nodeHomeNames(env, cwd) {
+  const probe = `import(${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib', 'machine.mjs')).href)}).then((m) => process.stdout.write(JSON.stringify({ kit: m.kitHome(), config: m.configPath() })));`;
+  const asked = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { cwd, encoding: 'utf8', windowsHide: true, env });
+  assert.equal(asked.status, 0, asked.stderr);
+  return JSON.parse(asked.stdout);
+}
+
+/** The environment with HOME and USERPROFILE as `spell` writes two folders under `root`, and FETCHPROOF_HOME and FETCHPROOF_CONFIG unset. */
+function homesApart(root, spell = (home, profile) => ({ HOME: home, USERPROFILE: profile })) {
+  const env = { ...process.env, ...spell(path.join(root, 'home'), path.join(root, 'profile')) };
+  delete env.FETCHPROOF_HOME;
+  delete env.FETCHPROOF_CONFIG;
+  return env;
+}
+
+const inFolder = (folder, file) => {
+  const rel = path.relative(folder, file);
+  return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel);
+};
+
+test('with HOME and USERPROFILE apart, the hook runs the kit and reads the posture under the home node reads', () => {
+  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
+  const dir = plainRepo();
+  const root = tempDir('fp-hook-homes-apart-');
+  const env = homesApart(root);
+  const { kit, config } = nodeHomeNames(env, dir);
+  for (const named of [kit, config]) assert.ok(inFolder(root, named), `node named a place outside the test's folder: ${named}`);
+  // The home node does not read holds the opposite posture, so a hook that reads it shows.
+  const unread = inFolder(env.USERPROFILE, config) ? env.HOME : env.USERPROFILE;
+  for (const { failOpen, code, said } of [
+    { failOpen: false, code: 1, said: /the kit is not deployed at .* - BLOCKING \(fail-closed\)/ },
+    { failOpen: true, code: 0, said: /the kit is not deployed at .* - allowing this commit \(fail-open\)/ },
+  ]) {
+    writeText(config, `${JSON.stringify({ failOpen })}\n`);
+    writeText(path.join(unread, '.agents', 'fetchproof.config.json'), `${JSON.stringify({ failOpen: !failOpen })}\n`);
+    const asked = spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'gate.mjs'), '--posture'], { cwd: dir, encoding: 'utf8', windowsHide: true, env });
+    assert.equal(asked.status, code, `gate.mjs --posture did not read the config under the home node reads: ${asked.stdout}${asked.stderr}`);
+    const result = spawnSync(SH, [HOOK], { cwd: dir, encoding: 'utf8', timeout: 60_000, env });
+    assert.equal(result.status, code, `the hook read another posture than gate.mjs --posture's "${asked.stdout.trim()}":\n${result.stdout}${result.stderr}`);
+    assert.match(result.stderr, said);
+  }
+  // The kit where the install puts it, under the home node reads: the hook runs it.
+  writeText(path.join(kit, 'bin', 'gate.mjs'), "console.error('the kit under the home node reads judged this commit');");
+  const ran = spawnSync(SH, [HOOK], { cwd: dir, encoding: 'utf8', timeout: 60_000, env });
+  assert.match(ran.stderr, /the kit under the home node reads judged this commit/, `the hook did not run the kit under the home node reads:\n${ran.stdout}${ran.stderr}`);
+  assert.equal(ran.status, 0, `${ran.stdout}${ran.stderr}`);
+});
+
+/**
+ * The same, spelling by spelling: for each way of writing HOME and USERPROFILE (FETCHPROOF_HOME and
+ * FETCHPROOF_CONFIG unset), the file configPath names in that environment, and the hook's reader run
+ * in it with a fail-closed config at that file alone: one line per spelling the two readers disagree on.
+ */
+function profileSpellingsDisagree(rows) {
+  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
+  const root = tempDir('fetchproof-posture-profile-');
+  const scriptFile = path.join(root, 'posture.sh');
+  writeText(scriptFile, `${readText(HOOK).split('# --- can we run the gate')[0]}\nprintf '%s' "$CONFIG" >&2\nposture_without_kit "$CONFIG"\nexit $?\n`);
+  const disagree = [];
+  for (const [name, spell] of rows) {
+    const env = homesApart(root, spell);
+    const { config } = nodeHomeNames(env, root);
+    assert.ok(inFolder(root, config), `configPath named a file outside the test's folder: ${config}`);
+    writeText(config, '{"failOpen": false}\n');
+    const shell = spawnSync(SH, [scriptFile], { cwd: root, encoding: 'utf8', timeout: 30_000, env });
+    fs.rmSync(config);
+    if (shell.status !== 1) disagree.push(`${name} ${JSON.stringify({ HOME: env.HOME, USERPROFILE: env.USERPROFILE })}: configPath names ${config}, the hook read ${shell.stderr.trim() || '(nothing)'} (exit ${shell.status})`);
+  }
+  return disagree;
+}
+
+test('posture agreement (HOME and USERPROFILE apart, FETCHPROOF_HOME unset): the hook reads the file configPath names', () => {
+  const disagree = profileSpellingsDisagree([
+    ['as path.join writes them', (home, profile) => ({ HOME: home, USERPROFILE: profile })],
+    ['USERPROFILE with / between folders', (home, profile) => ({ HOME: home, USERPROFILE: profile.split(path.sep).join('/') })],
+    ['USERPROFILE with a trailing separator', (home, profile) => ({ HOME: home, USERPROFILE: `${profile}${path.sep}` })],
+    ['USERPROFILE with a doubled separator', (home, profile) => ({ HOME: home, USERPROFILE: profile.replace(`${path.sep}profile`, `${path.sep}${path.sep}profile`) })],
+  ]);
+  assert.deepEqual(disagree, [], `the hook's reader read another file than lib/machine.mjs:\n  ${disagree.join('\n  ')}`);
+});
+
+// The same finding where USERPROFILE holds no home homedir() keeps - empty, two characters (below
+// three it throws) or not absolute: lib/core.mjs's homeDir() then takes the account's own folder, and
+// the hook asks node for it, as it does for an empty HOME (ADR-0072). Compared by name alone: that
+// folder is the machine's own profile, so nothing there is read or written.
+test('with a USERPROFILE homedir() does not keep, the hook names the kit and the config node falls back to', () => {
+  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
+  const root = tempDir('fp-hook-profile-fallback-');
+  const scriptFile = path.join(root, 'names.sh');
+  writeText(scriptFile, `${readText(HOOK).split('# --- can we run the gate')[0]}\nprintf '%s|%s' "$KIT_HOME" "$CONFIG"\n`);
+  const disagree = [];
+  for (const [name, USERPROFILE] of [['empty', ''], ['two characters', 'C:'], ['relative', 'profile']]) {
+    const env = homesApart(root, (home) => ({ HOME: home, USERPROFILE }));
+    const fromNode = nodeHomeNames(env, root);
+    const shell = spawnSync(SH, [scriptFile], { cwd: root, encoding: 'utf8', timeout: 30_000, env });
+    assert.equal(shell.status, 0, shell.stderr);
+    const [kit, config] = shell.stdout.split('|');
+    if (path.resolve(kit) !== path.resolve(fromNode.kit) || path.resolve(config) !== path.resolve(fromNode.config)) {
+      disagree.push(`${name} (USERPROFILE ${JSON.stringify(USERPROFILE)}): node names ${fromNode.kit} and ${fromNode.config}, the hook ${kit} and ${config}`);
+    }
+  }
+  assert.deepEqual(disagree, [], `the hook named another kit or config than lib/machine.mjs:\n  ${disagree.join('\n  ')}`);
+});
+
 test('the staged path list is DATA, not arguments: argv stays bounded', () => {
   const many = Array.from({ length: 5000 }, (_, i) => `src/file-${i}.js`);
   // The structural pin is an argument count, not a clock: 10,005 arguments before,

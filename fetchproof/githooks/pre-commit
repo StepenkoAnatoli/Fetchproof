@@ -22,6 +22,14 @@
 
 set -u
 
+# The home folder lib/core.mjs's homeDir() names - the one kitHome and configPath join `.agents`
+# to when FETCHPROOF_HOME is unset - as node itself answers: os.homedir() when that is absolute,
+# else the account's own folder. Asked where the variable os.homedir() reads holds no home node
+# keeps as it is; empty with no node.
+node_home() {
+  node -e 'const os = require("os"), path = require("path"); let h = ""; try { h = os.homedir(); } catch {} process.stdout.write(h && path.isAbsolute(h) ? h : os.userInfo().homedir)' 2>/dev/null
+}
+
 # HOME can be unset (a cron job, a systemd unit, some CI agents), and under `set -u` the
 # lines below then stopped the hook with "parameter not set" - every commit refused by a
 # shell error. dash does not expand `~` without HOME, so the home directory comes from
@@ -29,10 +37,49 @@ set -u
 # returns an EMPTY HOME as it is, 2026-09-28). With no node
 # either, it stays empty and the fail-open path below says the kit is not deployed.
 if [ -z "${HOME:-}" ]; then
-  HOME=$(node -e 'const os = require("os"); let h = ""; try { h = os.homedir(); } catch {} process.stdout.write(h || os.userInfo().homedir)' 2>/dev/null) || HOME=
+  HOME=$(node_home) || HOME=
 fi
 
-KIT_HOME="${FETCHPROOF_HOME:-$HOME/.agents/fetchproof}"
+# A Windows sh - Git for Windows, MSYS2, Cygwin: `uname -s` says *_NT* - starts a win32 node,
+# which reads paths by win32's rules and the home from USERPROFILE.
+windows_sh() {
+  case "$(uname -s 2>/dev/null)" in *_NT*) return 0 ;; esac
+  return 1
+}
+
+# Sets _slashed to $1 with each backslash a slash: the same separator to a win32 node, and no
+# escape to dash's echo, which the messages below print paths with.
+slashed() {
+  _slashed="$1"
+  _bs=$(printf '\134')
+  while :; do
+    case "$_slashed" in
+      *"$_bs"*) _slashed="${_slashed%%"$_bs"*}/${_slashed#*"$_bs"}" ;;
+      *) break ;;
+    esac
+  done
+}
+
+# HOME is that folder only where node reads HOME. In a Windows sh os.homedir() reads USERPROFILE
+# and never HOME, and the two can name two folders: git hands its hooks HOMEDRIVE and HOMEPATH as
+# HOME when the environment has no HOME and that folder exists (a domain's home share), and an
+# operator may set HOME. The hook then looked for the kit and its config under HOME while the
+# install, doctor and `gate.mjs --posture` used USERPROFILE's: it said the kit was not deployed on
+# every commit and decided each by a posture file nothing else reads (found 2026-11-09, the
+# question ADR-0234 left open; ADR-0242). So there the folder is USERPROFILE, each backslash a
+# slash, when it is one os.homedir() returns and homeDir() keeps - absolute, and three characters
+# or more, below which os.homedir() throws - else node's own answer, else HOME. HOME itself is
+# left as it is: git reads it there, the hand-on's `git config --global` included.
+PROFILE_HOME=$HOME
+if [ -z "${FETCHPROOF_HOME:-}" ] && windows_sh; then
+  slashed "${USERPROFILE:-}"
+  case "$_slashed" in
+    /??*|[A-Za-z]:/*) PROFILE_HOME=$_slashed ;;
+    *) _asked=$(node_home) && [ -n "$_asked" ] && slashed "$_asked" && PROFILE_HOME=$_slashed ;;
+  esac
+fi
+
+KIT_HOME="${FETCHPROOF_HOME:-$PROFILE_HOME/.agents/fetchproof}"
 
 # The posture is read from the file lib/machine.mjs's configPath names, in its order - the
 # path-precedence contract, under which a higher authority is never silently replaced by a lower
@@ -51,15 +98,10 @@ KIT_HOME="${FETCHPROOF_HOME:-$HOME/.agents/fetchproof}"
 # `//` begins an absolute path, so does this.
 agents_config() {
   _p="$1" _win= _root=/ _out=
-  case "$(uname -s 2>/dev/null)" in *_NT*) _win=yes ;; esac
-  if [ -n "$_win" ]; then
-    _bs=$(printf '\134')
-    while :; do
-      case "$_p" in
-        *"$_bs"*) _p="${_p%%"$_bs"*}/${_p#*"$_bs"}" ;;
-        *) break ;;
-      esac
-    done
+  if windows_sh; then
+    _win=yes
+    slashed "$_p"
+    _p=$_slashed
   fi
   case "$_p" in
     /*) ;;
@@ -85,7 +127,7 @@ if [ -n "${FETCHPROOF_CONFIG:-}" ]; then
 elif [ -n "${FETCHPROOF_HOME:-}" ]; then
   CONFIG=$(agents_config "$FETCHPROOF_HOME")
 else
-  CONFIG="$HOME/.agents/fetchproof.config.json"
+  CONFIG="$PROFILE_HOME/.agents/fetchproof.config.json"
 fi
 # lib/machine.mjs drops trailing separators of both kinds from FETCHPROOF_CONFIG (#367); tested
 # as typed, `fp.json/` - or `fp.json\` on Windows - named no file here and the posture fell to
