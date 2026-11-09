@@ -5,6 +5,30 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a table GitHub hides past raw HTML is no longer read as shown where an HTML block or a span leaves
+  GitHub's two renderings apart, or where a paragraph the kit held hidden holds the raw HTML** (the re-review of
+  09fba94, C37b-F1 to C37b-F6; ADR-0203, amended). The markdown-mode fix below weighed that rendering only
+  where the browser was in text. A block that left the browser in a comment and markdown mode in a tag or a
+  quoted value carried that mode's state as it stood to the next block, though the `<p>`, an apostrophe or a
+  link's quote mark GitHub writes between ends it there; and a paragraph the browser hides, which markdown
+  mode reads, was read by neither reading. Read as a class, the browser's own reading had the same hole: the
+  raw HTML of a paragraph after a tag left open, which the `>` of the `<p>` GitHub writes ends, or after a
+  comment the paragraph's own `-->` closes, was read by no check, and a `<title>` or a `<select>` there hid
+  the tables after it in both modes, past a later block that brought the kit's reading back to text, while
+  the kit judged them and the writers wrote into them (each shape rendered in both modes, 2026-11-09). Now a
+  block or a span that leaves the two renderings in different states makes what follows doubt, but for
+  markdown mode in a tag beside the browser's tag or quoted value, which GitHub's next `>` ends; a paragraph
+  a tag or a comment left open hides is read in its owner's order, from text past a tag and from the comment
+  in one, and one holding raw HTML past a quoted value is refused; and any `-->` past a `<` on a hidden line
+  may close the comment, where only the first `-->` counted. A line of many `<?` before a letter past ASCII
+  is read in linear work (it was quadratic: about a second for 240,000 characters); past such a `<?`, a `<`
+  the tagfilter writes out or one before no markup is text, so `<?é <title> ?>` as a block, which GitHub
+  shows, is judged. The remedy for that `<?` in a block named its own `<`, which hands the hidden tag to both
+  renderings, and now names each `<` between it and its `>`; the remedy for raw HTML in a paragraph asks for
+  each of its `<` escaped, as escaping the first alone can leave a `<title` before a vertical tab hidden in
+  markdown mode. Refused on purpose though GitHub shows the table: a block that leaves the two readings apart
+  where the next block brings them together, and a comment a hidden paragraph's raw HTML leaves open that a
+  later block's `-->` closes.
 - **Fixed: a table header the collector cannot write is refused before the run, with exit 2; decompose
   judges a map by the rows the gate reads; `preflight --json` names a failure a promotion made** (a residual
   of #442; the review of #441, F01's other readers, and ADR-0224; independent audit 2026-11-04, FP-066
@@ -141,13 +165,15 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   ends a `<!DOCTYPE` past a quoted identifier, and opens a processing instruction at a `<?` before a letter past
   ASCII. There it opened a `<title>`, or was left in a quoted value or a comment, and hid the tables after it,
   which the kit judged and wrote into. Now the kit reads raw HTML that way too, beside the browser's reading, and
-  a table either may hide cannot be judged: `hygiene` fails it with the remedy, and the writers refuse with
-  `TABLE_HIDDEN`. A `<title>` that rendering reads inside `<a>`, `<b>`, a `<div>` or a table cell is refused too,
-  though GitHub shows the table, and so is a `<?` before a letter past ASCII with a `<` before its `>`, as no
-  check knows which characters that rendering takes for letters. The remedy for raw HTML in a paragraph
-  said "escape its `<`" after naming a tag, and a backslash before that tag is written as it stands: it now names
-  the `<` the HTML starts with, and its line. The tagfilter fix's entry gave a shape GitHub shows as its example,
-  and left one deliberate refusal out of its list; both are corrected.
+  a table either may hide past it cannot be judged - where a block or a span leaves the two readings apart, only
+  since the fix for the re-review of 09fba94 at the top of this list, which closes the false passes this sentence
+  left: `hygiene` fails it with the remedy, and the writers refuse with `TABLE_HIDDEN`. A `<title>` that
+  rendering reads inside `<a>`, `<b>`, a `<div>` or a table cell is refused too, though GitHub shows the table,
+  and so is a `<?` before a letter past ASCII with a `<` before its `>` (fewer of them since that fix), as no
+  check knows which characters that rendering takes for letters. The remedy for raw HTML in a paragraph said
+  "escape its `<`" after naming a tag, and a backslash before that tag is written as it stands: it now names the
+  line the HTML starts at, and (since that fix) asks for each of its `<` escaped. The tagfilter fix's entry gave
+  a shape GitHub shows as its example, and left one deliberate refusal out of its list; both are corrected.
 - **Fixed: the gate's warnings in the brief, the audits and a package's README-FIRST.md and collection
   summary, a prior of several paragraphs and a known unknown's split Evidence cell no longer hide what
   follows them on GitHub; a page fetched from a URL holding a `<` is no longer warned as never reached

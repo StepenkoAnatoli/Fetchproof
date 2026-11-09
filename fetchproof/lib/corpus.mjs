@@ -1410,10 +1410,14 @@ function feedMarkdown(md, text, line, filter) {
       i = k;
       leave(0);
     } else if (state === 12) {
-      // Read both ways, the two agree up to a `>` before any `<`: a `<` before it is part of the
-      // instruction or HTML, so what follows may be read apart, and it is refused as raw text is.
-      const g = text.indexOf('>', i);
-      const l = text.indexOf('<', i);
+      // Read both ways, the two agree up to a `>` before any `<` that starts markup: a `<` before it is
+      // part of the instruction or HTML, so what follows may be read apart, and it is refused as raw
+      // text is. A `<` the tagfilter writes out (`filter`), or one before anything but a letter, `!`,
+      // `?` or `/`, is text to both (the re-review of 09fba94, C37b-F5). The next `>` and `<` are
+      // remembered, so a line of many `<?` is read in linear time (C37b-F3).
+      const g = next('>', i);
+      let l = next('<', i);
+      while (l >= 0 && (g < 0 || l < g) && ((filter && sticky(FILTERED, text, l)) || !/[A-Za-z!?/]/.test(text[l + 1] ?? ''))) l = next('<', l + 1);
       if (l >= 0 && (g < 0 || l < g)) {
         md.raw ??= { line: md.since, name: '?', start: md.sinceSpan, pi: true };
         state = 0;
@@ -1558,10 +1562,15 @@ function feedMarkdown(md, text, line, filter) {
  *   raw, inline }` (`raw` the tag's name, `inline` unless in a block), and `after` its line (G-1, G-5;
  *   the fresh-eyes review of #441 and #442, I-F1 and I-F2). So too where GitHub's markdown rendering,
  *   read beside the browser (`feedMarkdown`), opens raw text, or is left in a tag, a quoted value or a
- *   comment the browser is out of, in a span or where an HTML block ends (`why` 'raw' or 'inline', with
- *   `markdown` and, for a value, `quoted`; the re-review of 934a194, C37-F1), or holds a `<?` before a
- *   character past ASCII with a `<` before its `>` (`why` 'raw', with `pi`). An inline record carries
- *   `start`, the line of its span's first `<` (C37-F2).
+ *   comment where the browser is in another state, in a span or where an HTML block ends (`why` 'raw'
+ *   or 'inline', with `markdown` and, for a value, `quoted`; the re-review of 934a194, C37-F1, and of
+ *   09fba94, C37b-F1) - but for a tag beside the browser's tag or quoted value, read on - or where an
+ *   HTML block leaves the browser in one and that rendering in text (`apart`, C37b-F2), or holds a `<?`
+ *   before a character past ASCII with a `<` before its `>` (`why` 'raw', with `pi`). So too past a
+ *   text that a tag or a comment an HTML block left open hides, as GitHub may close it before the text:
+ *   its raw HTML is read from where it may (the inline scan's `threads`), and a text holding raw HTML
+ *   past a quoted value is refused (`why` 'value', the tag's own `record`; C37b-F2). An inline record
+ *   carries `start`, the line of its span's first `<` (C37-F2).
  * - `endUnsure` the first of those that leaves the body in doubt, `{ record, line, why }`, so the end
  *   of the file and a table written there too - or null.
  */
@@ -1605,8 +1614,10 @@ export function hiddenLines(lines) {
   // an HTML block that starts where the browser may already be out of what an earlier one left open,
   // `alt` reads it from text as well (`left`, that record; `line`, the block's 1-based line); where
   // the two readings end it apart, `unsure` names them for every line the owner reads after it.
+  // `leftOpen` holds, for each record, whose texts it hides and whether a quoted value is left open.
   const body = { state: 0, since: 0, record: null };
   const owners = new Map();
+  const leftOpen = new Map();
   const innermost = () => {
     const record = footnotes[footnotes.length - 1];
     if (!record) return body;
@@ -1641,12 +1652,22 @@ export function hiddenLines(lines) {
       owner.unsure ??= { record: { kind: 'tag', line: at, raw: name, ...(markdown ? { markdown } : {}), ...(pi ? { pi } : {}) }, line: at, why: 'raw' };
       owner.raw = null;
     }
-    // So does a tag, a quoted value or a comment GitHub's markdown rendering is left in where the
-    // browser is out of all of them: it ends it at a `>`, a quote mark or a `-->` GitHub writes later,
-    // which no check follows (the re-review of 934a194, C37-F1).
+    // So does an HTML block that leaves GitHub's markdown rendering and the browser in different states:
+    // what GitHub writes after it - a `>`, a quote mark, a `-->`, a paragraph's raw HTML - ends what one
+    // is left in and not the other's, or is read by one in text and hidden from the other, which no
+    // check follows. Markdown mode left in a tag, a quoted value or a comment is named so (the re-review
+    // of 934a194, C37-F1), wherever the browser is; the browser left in one where markdown mode is back
+    // in text, in the browser's words (`apart`; the re-review of 09fba94, C37b-F1 and F2). But markdown
+    // mode in a tag, which the `>` of the first tag GitHub writes after the block ends, beside the
+    // browser in a tag or a quoted value, reads on as the owner's record has it: what GitHub writes
+    // next is read from text past a tag, and refused where it holds raw HTML past a quoted value (the
+    // inline scan's `threads`), and the next HTML block is read on by both and from text as well.
     const { md, alt } = owner;
-    if (md?.state && !owner.state) {
-      owner.unsure ??= { record: { kind: md.state === 1 ? 'comment' : 'tag', line: md.since, inline: false, markdown: true, quoted: MD_QUOTED(md.state) }, line: md.since, why: 'inline' };
+    const mdTag = md && md.state > 1 && md.state !== 12 && !MD_QUOTED(md.state);
+    if (md && md.state !== owner.state && !(mdTag && owner.state > 1)) {
+      owner.unsure ??= md.state
+        ? { record: { kind: md.state === 1 ? 'comment' : 'tag', line: md.since, inline: false, markdown: true, quoted: MD_QUOTED(md.state), ...(md.state === 12 ? { pi: true } : {}) }, line: md.since, why: 'inline' }
+        : { record: { kind: owner.state === 1 ? 'comment' : 'tag', line: owner.since, inline: false, apart: true, quoted: owner.state === 4 || owner.state === 5 }, line: owner.since, why: 'inline' };
       owner.md = null;
     }
     if (alt) {
@@ -1654,11 +1675,19 @@ export function hiddenLines(lines) {
       if (alt.state || owner.state || alt.select || alt.raw || alt.md) owner.unsure ??= { record: alt.left, line: alt.line };
     }
     if (owner.state === 0) owner.record = null;
-    else if (owner.since < tip.record.line && owner.record) return;
-    else if (owner.state !== 1) owner.record = { kind: 'tag', line: owner.since };
-    else if (tip.htmlType === 2 && how === 'marker') owner.record = { kind: 'comment', line: tip.record.line, reopened: line + 1 };
-    else if (tip.htmlType === 2 && owner.since === tip.record.line) owner.record = tip.record;
-    else owner.record = { kind: 'comment', line: owner.since };
+    else if (owner.since >= tip.record.line || !owner.record) {
+      if (owner.state !== 1) owner.record = { kind: 'tag', line: owner.since };
+      else if (tip.htmlType === 2 && how === 'marker') owner.record = { kind: 'comment', line: tip.record.line, reopened: line + 1 };
+      else if (tip.htmlType === 2 && owner.since === tip.record.line) owner.record = tip.record;
+      else owner.record = { kind: 'comment', line: owner.since };
+    }
+    // The texts the record hides GitHub may write after it is closed, and the inline scan reads them
+    // (`threads`): whose they are, and whether the browser was left in a quoted value (C37b-F2).
+    if (owner.record) {
+      const left = leftOpen.get(owner.record) ?? { key: footnotes[footnotes.length - 1] ?? null, quoted: false };
+      left.quoted ||= owner.state === 4 || owner.state === 5;
+      leftOpen.set(owner.record, left);
+    }
   };
   let line = 0;
   let prevLine = 0;
@@ -2059,8 +2088,8 @@ export function hiddenLines(lines) {
       prevLine = line;
       gseg += 1;
       // What an HTML block left open, once it has ended, hides the lines its owner reads after it. A
-      // `-->` past a `<` in what it hides may close a comment on GitHub: a paragraph's raw HTML, which
-      // the kit does not read where it is hidden, is written as it stands (`closer`, `doubtOf`). Past an HTML block the
+      // `-->` past a `<` in what it hides may close a comment on GitHub: a paragraph's raw HTML is written
+      // as it stands (`closer`, `doubtOf`), and the inline scan reads it (`threads`). Past an HTML block the
       // browser may read otherwise, nothing the owner reads can be judged (`unsure`).
       const owner = innermost();
       if (owner.unsure) unsure[line] ??= owner.unsure;
@@ -2068,10 +2097,12 @@ export function hiddenLines(lines) {
         at[line] ??= owner.record;
         const r = owner.record;
         if (r.kind === 'comment' && r.closer === undefined && at[line] === r) {
+          // Any `-->` past a `<`, on this line or an earlier one: one past a `-->` that is text was
+          // missed, and the next HTML block was not read from text (the re-review of 09fba94, C37b-F2).
           const t = parts[seg];
-          const k = t.search(/--!?>/);
-          if (k >= 0 && (r.lt || t.lastIndexOf('<', k) >= 0)) r.closer = line;
-          else if (!r.lt && t.includes('<')) r.lt = true;
+          const from = r.lt ? 0 : t.indexOf('<');
+          if (from >= 0 && (t.indexOf('-->', from) >= 0 || t.indexOf('--!>', from) >= 0)) r.closer = line;
+          else if (from >= 0) r.lt = true;
         }
       }
     }
@@ -2146,18 +2177,37 @@ export function hiddenLines(lines) {
   // browser reads it as it reads an HTML block: what leaves it in a comment or a quoted value, in raw
   // text, or in a `<select>` outside a cell, whose end closes one, leaves the owner `unsure` from that
   // line on, and the table the cell is in (G-1, G-5, I-F1), and so does what leaves GitHub's markdown
-  // rendering, read beside it, in raw text, a quoted value or a comment (C37-F1). Each text is read from
-  // text: a line hidden reads none.
+  // rendering, read beside it, in raw text, a quoted value or a comment, or in another state than the
+  // browser (C37-F1; the re-review of 09fba94, C37b-F1). A text shown is read from text. A text that a
+  // tag or a comment an HTML block left open hides is read too, in its owner's order (`threads`), as
+  // GitHub may close what hides it before its raw HTML, which both renderings then read (C37b-F2): past
+  // a tag, which the `>` of the first tag GitHub writes after its block ends, from text; in a comment,
+  // which only a `-->` in raw HTML ends, from the comment, so a reading still in it leaves nothing new;
+  // past a quoted value, which a quote mark GitHub writes may end anywhere, a text holding raw HTML is
+  // refused (`why` 'value'). A text GitHub drops or writes elsewhere is not read.
   const earliest = new Map();
   const rowMarks = [];
+  const threads = new Map();
   for (const { text, lines: where, spans, cell } of pending) {
-    if (!spans?.length || at[where[0]]) continue;
+    if (!spans?.length) continue;
     const holder = note[where[0]];
-    const scratch = { state: 0, since: 0, record: null, select: 0, raw: null };
+    const hider = at[where[0]];
+    let scratch = { state: 0, since: 0, record: null, select: 0, raw: null };
     let u = null;
     let row = 0;
     let nl = text.indexOf('\n');
-    for (const { start, end } of spans) {
+    if (hider) {
+      const left = leftOpen.get(hider);
+      if (left?.key !== (holder || null)) continue;
+      if (!threads.has(hider)) threads.set(hider, { ...scratch, state: hider.kind === 'comment' ? 1 : 0, done: false });
+      scratch = threads.get(hider);
+      if (scratch.done) continue;
+      if (left.quoted) {
+        while (nl >= 0 && nl < spans[0].start) { row += 1; nl = text.indexOf('\n', nl + 1); }
+        u = { record: hider, line: where[row] + 1, why: 'value' };
+      }
+    }
+    for (const { start, end } of u ? [] : spans) {
       while (nl >= 0 && nl < start) { row += 1; nl = text.indexOf('\n', nl + 1); }
       // The tagfilter weighs a span at its first `<` only and writes the rest as it stands, so a filtered
       // name further in is a tag to the browser (cmark-gfm's html.c; the fresh-eyes review of #441 and
@@ -2171,15 +2221,22 @@ export function hiddenLines(lines) {
       const { raw, md } = scratch;
       if (raw) { u = { kind: 'tag', line: raw.line, why: 'raw', raw: raw.name, start: raw.start, markdown: raw.markdown, pi: raw.pi }; break; }
       if (scratch.state === 4 || scratch.state === 5) { u = { kind: 'tag', line: scratch.since, why: 'inline', start: scratch.sinceSpan }; break; }
-      // GitHub's markdown rendering left in a tag or a quoted value the browser is out of (C37-F1).
-      if (md?.state > 1 && !scratch.state) { u = { kind: 'tag', line: md.since, why: 'inline', start: md.sinceSpan, markdown: true, quoted: MD_QUOTED(md.state) }; break; }
+      // GitHub's markdown rendering left in a tag or a quoted value, where the browser is in another
+      // state: in text (C37-F1), or in a comment, which no quote mark ends (C37b-F1).
+      if (md?.state > 1 && md.state !== scratch.state) { u = { kind: 'tag', line: md.since, why: 'inline', start: md.sinceSpan, markdown: true, quoted: MD_QUOTED(md.state) }; break; }
     }
-    if (!u && scratch.state === 1) u = { kind: 'comment', line: scratch.since, why: 'inline', start: scratch.sinceSpan };
+    // A comment this reading opened (`since`): one a hidden text is read in from its start is the
+    // record's own.
+    if (!u && scratch.state === 1 && scratch.since) u = { kind: 'comment', line: scratch.since, why: 'inline', start: scratch.sinceSpan };
     if (!u && scratch.md?.state === 1 && !scratch.state) u = { kind: 'comment', line: scratch.md.since, why: 'inline', start: scratch.md.sinceSpan, markdown: true };
     if (!u && scratch.select && !cell) u = { kind: 'tag', line: scratch.select, why: 'select' };
+    // A cell's end closes a `<select>` (G-5); a thread reads on, past a text in doubt no more.
+    if (cell) scratch.select = 0;
     if (!u) continue;
+    if (hider) scratch.done = true;
     const { raw, start, markdown, quoted, pi } = u;
-    const mark = { record: { kind: u.kind, line: u.line, inline: true, start, ...(raw ? { raw } : {}), ...(markdown ? { markdown, quoted } : {}), ...(pi ? { pi } : {}) }, line: u.line, why: u.why };
+    const mark = u.record ? { record: u.record, line: u.line, why: u.why }
+      : { record: { kind: u.kind, line: u.line, inline: true, start, ...(raw ? { raw } : {}), ...(markdown ? { markdown, quoted } : {}), ...(pi ? { pi } : {}) }, line: u.line, why: u.why };
     const key = holder || null;
     if (!earliest.has(key) || u.line < earliest.get(key).line) earliest.set(key, mark);
     if (wasRowOf[where[0]] >= 0) rowMarks.push([wasRowOf[where[0]], mark]);
@@ -3390,16 +3447,20 @@ function blockNamed(record) {
 // opens raw text (`why` 'raw', inline or in an HTML block), its own (G-1, G-5, I-F1, I-F2) - and in
 // the words of GitHub's markdown rendering where only its reading is in doubt (`markdown`, and `pi`
 // for a `<?` it may read two ways; the re-review of 934a194, C37-F1). Inside a raw HTML span a
-// backslash is written as it stands, so the remedy names the `<` the span starts with, and its line
-// (`start`; C37-F2).
+// backslash is written as it stands, and an inner tag a backslash before the span's first `<` leaves
+// whole may be a span of its own the tagfilter does not weigh (`<title` before a vertical tab), so the
+// remedy names the line the span starts at and asks for each of its `<` escaped (`start`; C37-F2, the
+// re-review of 09fba94, C37b-F4). Past an HTML block that leaves the two renderings in different
+// states, the browser out of text and markdown mode in it (`apart`), or a quoted value a quote mark
+// GitHub writes may end before a text's raw HTML (`why` 'value'), in words of their own (C37b-F1, F2).
 function doubtWords({ record, closer, after, why }) {
   const reader = record.markdown ? "GitHub's markdown rendering" : 'the browser';
-  const escape = `write that HTML in a code span, or escape the \`<\` it starts with at line ${record.start ?? record.line}`;
+  const escape = `write the raw HTML that starts at line ${record.start ?? record.line} in a code span, or escape each \`<\` in it`;
   if (why === 'raw') {
     const where = record.inline ? `the raw HTML at line ${record.line} holds` : `an HTML block holds, at line ${record.line},`;
     if (record.pi) {
       return [`${where} a \`<?\` before a character past ASCII, and a \`<\` before its \`>\` that ${reader} reads as part of a `
-        + 'processing instruction if it takes that character for a letter, and as HTML if not', record.inline ? escape : 'write the `<` of that `<?` as `&lt;`'];
+        + 'processing instruction if it takes that character for a letter, and as HTML if not', record.inline ? escape : 'write each `<` between that `<?` and the next `>` as `&lt;`'];
     }
     return [`${where} a \`<${record.raw}>\` start tag that GitHub writes as it stands, and ${reader} reads what GitHub writes `
       + 'after it as that element\'s text', record.inline ? escape : 'write its `<` as `&lt;`'];
@@ -3408,12 +3469,18 @@ function doubtWords({ record, closer, after, why }) {
     return [`a \`<select>\` at line ${record.line} is left open where its block ends, and the browser drops the tables GitHub `
       + 'writes after it until the select is closed', 'close the select inside its block'];
   }
+  if (why === 'value') {
+    return [`${blockNamed(record)} is left open in a quoted value where its HTML block ends, and a quote mark GitHub writes may `
+      + `end the value before the raw HTML at line ${after}, which is then read as HTML`, 'close the tag inside its block'];
+  }
   if (why === 'inline') {
-    const reason = record.kind === 'comment'
-      ? `leaves an HTML comment open in ${reader}, which hides what GitHub writes after it up to the next \`-->\``
-      : !record.markdown ? 'leaves a quoted attribute value open, and the browser ends it at the next quote mark GitHub writes, which can come before the table'
-        : record.quoted ? `leaves a quoted value open in ${reader}, which ends it at the next quote mark GitHub writes, which can come before the table`
-          : `leaves a tag open in ${reader}, which ends it at the next \`>\` GitHub writes, which can come before the table`;
+    const left = record.kind === 'comment' ? 'an HTML comment' : record.quoted ? 'a quoted attribute value' : 'a tag';
+    const reason = record.apart ? `leaves ${left} open in the browser, where GitHub's markdown rendering is back in text and reads the raw HTML GitHub writes after it`
+      : record.kind === 'comment' ? `leaves an HTML comment open in ${reader}, which hides what GitHub writes after it up to the next \`-->\``
+        : !record.markdown ? 'leaves a quoted attribute value open, and the browser ends it at the next quote mark GitHub writes, which can come before the table'
+          : record.pi ? `leaves a \`<?\` open in ${reader}, which reads what GitHub writes after it as part of a processing instruction or as HTML`
+            : record.quoted ? `leaves a quoted value open in ${reader}, which ends it at the next quote mark GitHub writes, which can come before the table`
+              : `leaves a tag open in ${reader}, which ends it at the next \`>\` GitHub writes, which can come before the table`;
     return [`the raw HTML at line ${record.line} ${reason}`, record.inline ? escape : `write the \`<\` at line ${record.line} that opens it as \`&lt;\``];
   }
   if (after) {

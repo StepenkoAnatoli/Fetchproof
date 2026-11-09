@@ -651,3 +651,89 @@ Trigger to revisit: as the amendment above - GitHub's two renderings come to rea
 the one that renders a repository's file is known: read it as that one does, and drop the other
 reading; or a project meets a table GitHub shows refused past a `<title>` inside an element that
 closes it, or a libxml2 or GitHub change makes markdown mode read a shape above as the browser does.
+
+## Amendment, 2026-11-09 - the two readings are compared where a block or a span ends, and a hidden text is read
+
+The re-review of 09fba94 (2026-11-09) found the amendment above short of its claim again: its second
+reading was weighed only where the browser is in text (C37b-F1 and F2, medium, false passes), its reading
+of a `<?` before a character past ASCII cost work in the square of a line where it said no more than
+before (C37b-F3), two remedies leave the table hidden in a mode when followed (C37b-F4), two refusals were
+new over-refusals (C37b-F5), and words were untrue (C37b-F6). Read as a class, the browser's own reading had
+the same hole. Every shape below was rendered in both of `gh api markdown`'s modes on 2026-11-09. A bug fix
+under ADR-0117: no new check, flag, error code or format; the refusal is decision 8's (`table-split`, and
+`TABLE_HIDDEN` from the writers), in words of its own.
+
+- **Where an HTML block or a span ends, the two readings are compared.** The amendment above refused where
+  markdown mode was left in a tag, a quoted value or a comment and the browser in text. Where the browser was
+  in a comment, markdown mode's state was kept as it stood to the owner's next block, though markdown mode
+  reads what GitHub writes between: the `>` of a paragraph's `<p>` ends its tag, an apostrophe or a link's
+  quote mark its value, and a `<title>` it then read in text hid the tables after it, which the kit judged
+  (`<?= <br x="?>" <!--`, a paragraph, then `<?= <title/x> --> ?>`; the same over two spans of a paragraph).
+  Where the browser was left in a comment or a quoted value and markdown mode in text, the paragraph after,
+  which markdown mode reads, was read by neither (`<?= <br x="?> <!-- " >`, `</a b=">`). Now an HTML block
+  that leaves the two in different states leaves its owner `unsure` from there, and so does a span that
+  leaves markdown mode in a tag or a value where the browser is in a comment: in markdown mode's words, or,
+  where the browser is out of text and markdown mode in it, the browser's (`apart`), with `&lt;` as the
+  remedy. Markdown mode left in a tag, which the `>` of the first tag GitHub writes after the block ends,
+  beside the browser in a tag or a quoted value, reads on: the browser's tag is read so already
+  (decision 8's `first`), and the texts after it as below.
+- **A text an HTML block left hidden is read where GitHub may write it after what hides it is closed.**
+  Decision 8 weighed a tag left open by `first` and a comment by `closer`, and read the next HTML block
+  from text as well (`alt`), but no check read the raw HTML of the texts between, which the reading held
+  hidden. GitHub writes them, and both renderings read them once what hides them is closed: the `>` of the
+  `<p>` GitHub writes ends a tag, a `-->` in a text's raw HTML a comment. A `<title>` in a paragraph after
+  `<div`, or after `<!-- a -->` in a paragraph below a comment left open, hid the tables after it in both
+  modes, past a later block that brought the kit's reading back to text, and the kit judged them; so did a
+  `<select>` there, and a `<b x="> <title> ">` after `<div title="`. Now the inline scan reads such texts in
+  their owner's order (`threads`): past a tag from text; in a comment from the comment, so a text that does
+  not close it leaves nothing new; and past a quoted value, which a quote mark GitHub writes may end
+  anywhere, a text holding raw HTML is refused (`why` 'value', in the tag's words, with decision 8's
+  remedy: close the tag inside its block). What leaves a reading open there leaves the owner `unsure` from
+  that text on, as for a text shown. A comment's `closer` is now any `-->` past a `<` on a hidden line: one
+  in raw HTML after a first `-->` that was text had kept the next block from being read from text.
+- **The `<?` reading** (C37b-F3 and F5). Past a `<?` before a character past ASCII the next `>` and `<` are
+  remembered, as the comment reading's are, so a line of many costs linear work: 20,000 of them had made
+  `indexOf` pass over 600 million characters, 320,000 now. A `<` the tagfilter writes out in an HTML
+  block, or one before anything but a letter, `!`, `?` or `/`, is text to both readings and no longer
+  counts: `<?é <title> ?>` as a block, and `<?é a < b ?>`, which both modes show, are judged.
+- **The remedies** (C37b-F4). For such a `<?` in a block the remedy was to write its `<` as `&lt;`, which
+  hands the tag the instruction hid to both readings: a body both modes showed became one gfm hides. It is
+  now "write each `<` between that `<?` and the next `>` as `&lt;`". For raw HTML in a paragraph, escaping
+  the `<` the span starts with can leave an inner `<title` before a vertical tab a span of its own, which
+  the tagfilter does not weigh and markdown mode reads as raw text: the remedy is now "write the raw HTML
+  that starts at line N in a code span, or escape each `<` in it", which leaves no raw HTML; decision 8's,
+  ADR-0204's and ADR-0207's "escape its `<`" read so. Followed, each got both modes to show the table, and
+  the reader to judge it.
+- **Read more strictly than GitHub, and named here** (decision 8's "errs to a refusal"), beside the
+  amendment above's: a block that leaves the two readings in different states where what GitHub writes
+  before the next block ends both, or the next block brings them together (`<?= <br x='?> <!--`, a
+  paragraph, then `<div>`, `-->`, `</div>`), which no check follows; and raw HTML in a hidden text that
+  leaves a comment open, which a later block's `-->` closes, refused as for a text shown (`<div`, then
+  `Text <?x > <!-- ?> more.`). The repository's 778 Markdown files read as before, and of the 1,997 pages
+  the rounds rendered, none is judged where a mode hides the table; the verdicts that changed are
+  refusals where a mode hides it, two pages of the second of those shapes, and the three `<?` bodies now
+  judged.
+- **The words** (C37b-F6). The amendment above reads as closing the claim that the reader refuses wherever
+  either rendering may hide the table, and says its second reading costs no more than before; the false
+  passes and the `<?` reading above made both untrue, and it stands as written, amended here. The
+  CHANGELOG's entry for it said a table either may hide cannot be judged; it is corrected in place.
+
+Rejected alternatives:
+
+- **The re-review's rule alone: refuse wherever a block or a span leaves the two readings in different
+  states.** It closes the review's shapes, but not the texts no check read: a `<title>` past `<div` or past
+  a paragraph's `-->` was still judged where both modes hide the table. And taken state by state it refused
+  tables both modes show where markdown mode and the browser are in tags at different steps (`<div title`,
+  `</div title="x`, a `<!DOCTYPE` never closed), five pages of the rounds before that the reader had judged.
+- **Feed the hidden texts to markdown mode's reading alone.** The browser reads them too, once what hides
+  them is closed: the shapes above hid the table in gfm as well.
+- **Read every hidden text from text.** In a comment no `-->` closes, its raw HTML is in the comment for both
+  readings, and a table both modes show below `<div>`, `<!-- hidden`, `</div>` and
+  `Text <?x > <title> ?> more.` would be refused. Past a quoted value, read from text it misses a quote a span
+  holds: `<b x="> <title> ">` after `<div title="`, which hides the table in both modes, would be judged.
+- **Follow GitHub's own quote marks past a quoted value** - a link's, an image's, an autolink's, a footnote
+  reference's attributes: modelled exactly, it is the renderer itself, as decision 8 says; a text holding
+  raw HTML there is refused instead.
+
+Trigger to revisit: as the amendments above; or a project meets a table GitHub shows refused past a hidden
+text's raw HTML, or past a block that leaves the two readings apart which the next block brings together.
