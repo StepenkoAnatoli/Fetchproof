@@ -445,6 +445,37 @@ test('a .fetches.lock that is a DIRECTORY is named, not a hang', () => {
   assert.equal(attempt.entered, false, 'a directory is not a lock, and it is not the section either');
   assert.equal(attempt.error?.code, 'LOCK_STUCK', `a directory where the lock goes was not named: ${JSON.stringify(attempt.error)}`);
   assert.ok(attempt.ms < 10_000, `${attempt.ms}ms: the run spun instead of refusing`);
+  // Independent audit 2026-11-04, FP-051 (E-8): it was refused as a stale lock whose removal
+  // failed (EPERM), with a `del` that cannot remove a directory.
+  assert.match(attempt.error.message, /is a directory, not a lock file/, attempt.error.message);
+  assert.match(attempt.error.message, process.platform === 'win32' ? /rmdir "/ : /rm -r "/, 'the remedy removes a directory');
+  assert.doesNotMatch(attempt.error.message, /del "/, 'del cannot remove a directory');
+});
+
+// Independent audit 2026-11-04, FP-051 (E-8). A directory where the lock goes read as a holder
+// naming no pid - `readText` reads only a regular file - so the stub rule took it for a lock in
+// its create/write window: the run waited out the whole 120 s and ended LOCK_HELD, "possibly
+// mid-write" (the audit measured that shape with a 3 s wait). Proven by the refusal and its
+// words, not by a timer: the attempt has the full wait, and any pause at all throws, so a
+// refusal reached by waiting cannot pass.
+test('a .fetches.lock that is a DIRECTORY is refused at once however fresh, with the command that removes a directory', () => {
+  const dir = makeProject();
+  const lock = resolve(dir, PATHS.lock);
+  fs.mkdirSync(lock, { recursive: true });
+
+  let attempt = null;
+  try {
+    attempt = lockAttempt(dir, `
+      Atomics.wait = () => { const err = new Error('the run paused on the directory as on a holder mid-write'); err.code = 'WAITED'; throw err; };
+    `);
+  } finally {
+    fs.rmSync(lock, { recursive: true, force: true });
+  }
+
+  assert.equal(attempt.entered, false, 'a directory is not a lock, and it is not the section either');
+  assert.equal(attempt.error?.code, 'LOCK_STUCK', `waited on, or not named: ${JSON.stringify(attempt.error)}`);
+  assert.match(attempt.error.message, /is a directory, not a lock file/, attempt.error.message);
+  assert.match(attempt.error.message, process.platform === 'win32' ? /rmdir "/ : /rm -r "/, 'the remedy removes a directory');
 });
 
 test('a lock held by a live process names itself when the wait runs out', () => {
@@ -465,4 +496,236 @@ test('a lock held by a live process names itself when the wait runs out', () => 
   assert.match(error.message, /still held/, 'the message is the diagnosis');
   assert.match(error.message, /delete the lock file/, 'and it says the way out');
   assert.ok(Date.now() - started < 10_000, 'the seam did not shorten the wait');
+});
+
+// --- two contenders recovering one stale lock ----------------------------------------
+//
+// Independent audit 2026-11-04, U01 (and its R08 and E3, which asked for exactly these
+// barriers: a stress loop proves nothing). `acquire` read the holder, judged it and unlinked
+// the PATH, with nothing between the judgement and the act. Two contenders that judged one
+// dead holder: the first unlinked it and took a fresh lock, then the second's unlink - decided
+// before that lock existed - deleted it, and both were inside the section: two writers paying
+// for one cache miss, one E-## allocated twice, two tails for one ledger. Each schedule below
+// is set by flag files; the barrier is a stub in the paused contender's own process, and no
+// time decides an outcome.
+
+const DEAD_PID = 999_999;
+
+/**
+ * A collector in a process of its own, `x` or `y`, contending for the lock of `dir`. It records
+ * whether it entered the section and whether the other was inside when it did (`beside`), then
+ * stays inside until its `leave` flag exists. `stub` runs first in its process: the barrier,
+ * which marks `paused` and waits for `go`.
+ */
+function contender(dir, scratch, name, { stub = '', waitMs } = {}) {
+  const other = name === 'x' ? 'y' : 'x';
+  const script = `
+import fs from 'node:fs';
+import path from 'node:path';
+const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const flag = (who, what) => path.join(${JSON.stringify(scratch)}, who + '.' + what);
+const mark = (what) => fs.writeFileSync(flag(${JSON.stringify(name)}, what), '');
+const seen = (who, what) => fs.existsSync(flag(who, what));
+const until = (who, what) => { while (!seen(who, what)) nap(5); };
+${stub}
+const { withLock } = await import(${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib', 'provenance.mjs')).href)});
+const result = { entered: false, beside: false, error: null };
+try {
+  withLock(${JSON.stringify(dir)}, () => {
+    result.entered = true;
+    result.beside = seen(${JSON.stringify(other)}, 'in') && !seen(${JSON.stringify(other)}, 'out');
+    mark('in');
+    until(${JSON.stringify(name)}, 'leave');
+    mark('out');
+  }${waitMs === undefined ? '' : `, { waitMs: ${waitMs} }`});
+} catch (err) {
+  result.error = { code: err.code ?? null, message: String(err.message ?? err) };
+}
+process.stdout.write(JSON.stringify(result));
+`;
+  const file = path.join(scratch, `${name}.mjs`);
+  writeText(file, script);
+  const proc = spawn(process.execPath, [file], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  let out = '';
+  let err = '';
+  let ended = false;
+  proc.stdout.on('data', (d) => { out += d; });
+  proc.stderr.on('data', (d) => { err += d; });
+  // Containment, not a verdict: a contender that never answers is killed before the harness's
+  // watchdog fires, so it fails this test instead of outliving it, polling for a flag.
+  const guard = setTimeout(() => proc.kill(), 45_000);
+  const done = new Promise((settle) => proc.on('close', (status) => { ended = true; clearTimeout(guard); settle({ status }); }));
+  return {
+    done,
+    ended: () => ended,
+    stderr: () => err,
+    async result() {
+      const { status } = await done;
+      assert.equal(status, 0, `${name} died instead of answering: ${err.slice(0, 300)}`);
+      return JSON.parse(out);
+    },
+  };
+}
+
+/** Until `ready()` holds; a contender that ended first, or a schedule that never came, fails the test. */
+async function reached(ready, what, child = null) {
+  const bound = Date.now() + 30_000;
+  while (!ready()) {
+    if (child?.ended() && !ready()) assert.fail(`${what}: it ended first - ${child.stderr().slice(0, 300)}`);
+    assert.ok(Date.now() < bound, `${what} within 30 s: the schedule never came, and this test proves nothing`);
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
+/** A lock whose holder crashed on this machine: a plausible file naming a pid that is gone. */
+function deadHolder(dir) {
+  const lock = resolve(dir, PATHS.lock);
+  writeText(lock, JSON.stringify({ pid: DEAD_PID, host: os.hostname(), nonce: 'dead', at: new Date().toISOString() }));
+  return lock;
+}
+
+/** The lock and every recovery claim beside it, by name. */
+function lockLeftovers(dir) {
+  return fs.readdirSync(resolve(dir, PATHS.raw)).filter((name) => name.startsWith('.fetches.lock'));
+}
+
+test('two contenders that judged one dead holder: the one paused after judging it neither removes the new owner\'s lock nor enters beside it', async () => {
+  const dir = makeProject();
+  const scratch = tempDir('fp-u01-judged-');
+  const lock = deadHolder(dir);
+  const flag = (name) => path.join(scratch, name);
+  writeText(flag('x.leave'), ''); // x leaves at once if it ever enters
+  // x stops at the last step of its judgement - asking the kernel whether the dead pid lives -
+  // with the verdict "gone" decided and not yet acted on.
+  const x = contender(dir, scratch, 'x', {
+    waitMs: 100,
+    stub: `
+const kill = process.kill.bind(process);
+let paused = false;
+process.kill = (pid, signal) => {
+  if (!paused && pid === ${DEAD_PID} && signal === 0) { paused = true; mark('paused'); until('x', 'go'); }
+  return kill(pid, signal);
+};`,
+  });
+  let y = null;
+  try {
+    await reached(() => fs.existsSync(flag('x.paused')), 'x judging the dead holder', x);
+    y = contender(dir, scratch, 'y');
+    await reached(() => fs.existsSync(flag('y.in')), 'y taking the lock the dead holder left', y);
+    const owner = readText(lock);
+    writeText(flag('x.go'), '');
+    const second = await x.result();
+    const after = readText(lock);
+    writeText(flag('y.leave'), '');
+    const first = await y.result();
+
+    assert.equal(second.beside, false, 'the paused contender entered the section beside the new owner: two writers');
+    assert.equal(after, owner, "the paused contender's unlink, decided before the new owner existed, deleted the new owner's live lock");
+    assert.equal(second.entered, false, 'the paused contender entered while the new owner held the lock');
+    assert.equal(second.error?.code, 'LOCK_HELD', `the wait did not end as a held lock: ${JSON.stringify(second.error)}`);
+    assert.equal(first.entered, true);
+    assert.deepEqual(lockLeftovers(dir), [], 'a lock or a recovery claim was left behind');
+  } finally {
+    for (const name of ['x.go', 'y.leave']) writeText(flag(name), '');
+    await Promise.all([x.done, y?.done]);
+  }
+});
+
+test('two contenders that judged one dead holder: while one is removing it, the other waits instead of taking a lock it would lose', async () => {
+  const dir = makeProject();
+  const scratch = tempDir('fp-u01-removing-');
+  deadHolder(dir);
+  const flag = (name) => path.join(scratch, name);
+  writeText(flag('x.leave'), '');
+  // x stops just before it removes the dead holder - the removal it has decided on.
+  const x = contender(dir, scratch, 'x', {
+    stub: `
+const unlink = fs.unlinkSync;
+let paused = false;
+fs.unlinkSync = (target, ...rest) => {
+  if (!paused && String(target).endsWith('.fetches.lock')) { paused = true; mark('paused'); until('x', 'go'); }
+  return unlink(target, ...rest);
+};`,
+  });
+  let y = null;
+  try {
+    await reached(() => fs.existsSync(flag('x.paused')), 'x coming to remove the dead holder', x);
+    y = contender(dir, scratch, 'y', { waitMs: 100 });
+    // y either takes the lock or gives up waiting; either way it has acted before x goes on.
+    await reached(() => fs.existsSync(flag('y.in')) || y.ended(), 'y taking the lock or giving up');
+    writeText(flag('x.go'), '');
+    const first = await x.result();
+    writeText(flag('y.leave'), '');
+    const second = await y.result();
+
+    assert.equal(first.beside, false, "x's removal, decided before y took the lock, deleted y's live lock, and x entered beside it");
+    assert.equal(second.entered, false, 'y took the lock while x was removing the dead holder - the removal x had decided then deletes it');
+    assert.equal(second.error?.code, 'LOCK_HELD', `y's wait did not end as a held lock: ${JSON.stringify(second.error)}`);
+    assert.match(second.error.message, /recovering it/, 'the refusal names the recovery it waited on');
+    assert.equal(first.entered, true, 'x, alone in the recovery, did not enter');
+    assert.deepEqual(lockLeftovers(dir), [], 'a lock or a recovery claim was left behind');
+  } finally {
+    for (const name of ['x.go', 'y.leave']) writeText(flag(name), '');
+    await Promise.all([x.done, y?.done]);
+  }
+});
+
+// The fix's pre-mortem (independent audit 2026-11-04, U01): a recovery claim is a file, so a
+// process killed while it holds one leaves it behind. It is judged as a holder is, and the next
+// recovery removes it: a claim that held every recovery shut after a crash would trade the race
+// for a wedge.
+test('a recovery claim left by a process that died is not waited on, and the next recovery removes it', () => {
+  const dir = makeProject();
+  const lock = deadHolder(dir);
+  const claim = `${lock}.recover-00000000deadbeef`;
+  writeText(claim, JSON.stringify({ pid: DEAD_PID - 1, host: os.hostname(), thread: 0, nonce: '00000000deadbeef', at: new Date().toISOString() }));
+
+  let entered = false;
+  withLock(dir, () => { entered = true; }, { waitMs: 100 });
+  assert.equal(entered, true, "a dead recoverer's claim held the section shut");
+  assert.equal(fs.existsSync(claim), false, "the dead recoverer's claim was left in research/raw/");
+  assert.deepEqual(lockLeftovers(dir), []);
+});
+
+test('a recovery claim that names no pid is waited on while it may be mid-write, and removed once past the stub bound', () => {
+  const dir = makeProject();
+  const lock = deadHolder(dir);
+  const claim = `${lock}.recover-00000000feedface`;
+  writeText(claim, ''); // a recoverer between creating its claim and writing it
+
+  let entered = false;
+  let error = null;
+  try { withLock(dir, () => { entered = true; }, { waitMs: 100 }); } catch (err) { error = err; }
+  assert.equal(entered, false, 'a claim in its create/write window was taken for a dead one');
+  assert.ok(fs.existsSync(lock), 'the stale lock was removed while another recovery may hold it');
+  assert.equal(error?.code, 'LOCK_HELD', `the wait did not end as a held lock: ${error?.message ?? 'no error at all'}`);
+  assert.match(error.message, /recovering it/, 'the refusal names the recovery it waited on');
+  assert.ok(error.message.includes(claim), 'and the claim to remove if that recovery is gone');
+
+  // Past the stub bound it is what a crash left.
+  const old = new Date(Date.now() - 60_000);
+  fs.utimesSync(claim, old, old);
+  withLock(dir, () => { entered = true; });
+  assert.equal(entered, true, 'an abandoned claim held the section shut');
+  assert.deepEqual(lockLeftovers(dir), []);
+});
+
+// The daily page meter's lock is to reuse this recovery (independent audit 2026-11-04, FP-052
+// (E-9)): it is a function of the lock file alone, not of the collector's.
+test('the stale-lock recovery serves any lock file, not only the collector\'s', async () => {
+  const { recoverStaleLock } = await import('../lib/provenance.mjs');
+  assert.equal(typeof recoverStaleLock, 'function', 'the recovery is not there for a second lock to reuse');
+  const folder = tempDir('fp-any-lock-');
+  const lock = path.join(folder, 'meter.lock');
+  writeText(lock, JSON.stringify({ pid: DEAD_PID, host: os.hostname(), nonce: 'dead', at: new Date().toISOString() }));
+  assert.deepEqual(recoverStaleLock(lock), { freed: true });
+  assert.equal(fs.existsSync(lock), false, 'a dead holder was not removed');
+
+  const live = JSON.stringify({ pid: process.pid, host: os.hostname(), nonce: 'live', at: new Date().toISOString() });
+  writeText(lock, live);
+  const kept = recoverStaleLock(lock);
+  assert.equal(kept.freed, false, 'a live holder was removed');
+  assert.match(kept.why, /is alive/);
+  assert.equal(readText(lock), live);
+  assert.deepEqual(fs.readdirSync(folder), ['meter.lock'], 'a recovery claim was left behind');
 });

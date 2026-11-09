@@ -2341,7 +2341,9 @@ test('research.mjs names the refusals the kit wrote, instead of dumping a stack'
   noStack(first, 'a torn ledger tail');
 
   // And a lock the run cannot take: a directory where the lock file goes, aged past the stub
-  // bound so it is judged recoverable and the removal is attempted (EISDIR, not ENOENT).
+  // bound, where it was judged recoverable and its removal failed (EISDIR or EPERM, not ENOENT).
+  // It is now named for what it is, at once, whatever its age (independent audit 2026-11-04,
+  // FP-051 (E-8)).
   const stuck = onePage(planned());
   const lock = path.join(stuck, 'research', 'raw', '.fetches.lock');
   fs.mkdirSync(lock, { recursive: true });
@@ -2350,9 +2352,9 @@ test('research.mjs names the refusals the kit wrote, instead of dumping a stack'
   const second = run('research.mjs', ['--transport', 'http-keyless'], { root: stuck });
   fs.rmSync(lock, { recursive: true, force: true });
   assert.equal(second.status, 2, `expected a named refusal, got ${second.status}: ${second.all.slice(0, 300)}`);
-  assert.match(second.err, /could not be removed/, second.err.slice(0, 300));
+  assert.match(second.err, /is a directory, not a lock file/, second.err.slice(0, 300));
   assert.match(second.err, /Nothing was collected/);
-  noStack(second, 'a lock that could not be removed');
+  noStack(second, 'a lock that is a directory');
 
   // And a chain whose hashes no longer link (ADR-0122): refused before the first fetch, named.
   const broken = onePage(planned());

@@ -905,15 +905,19 @@ function runPrinted(dir, text) {
   }
 }
 
-function collectorCheckout() {
+function collectorCheckout({ hideDotfiles = true } = {}) {
   requireGit('running the printed corpus commands');
   const dir = makePassingProject();
   fs.copyFileSync(path.join(TEMPLATE_DIR, '.gitignore'), path.join(dir, '.gitignore'));
   spawnSync('git', fixtureInitArgs(), { cwd: dir });
-  // A global-style rule that hides every dotfile: the case the ledger must survive.
-  fs.mkdirSync(path.join(dir, '.git', 'info'), { recursive: true });   // no template copied it (fixtureInitArgs)
-  fs.appendFileSync(path.join(dir, '.git', 'info', 'exclude'), '.*\n!.gitignore\n');
-  for (const byproduct of ['.usage.jsonl', '.failures.jsonl', '.diagnostics.jsonl', '.fetches.lock']) {
+  if (hideDotfiles) {
+    // A global-style rule that hides every dotfile: the case the ledger must survive.
+    fs.mkdirSync(path.join(dir, '.git', 'info'), { recursive: true });   // no template copied it (fixtureInitArgs)
+    fs.appendFileSync(path.join(dir, '.git', 'info', 'exclude'), '.*\n!.gitignore\n');
+  }
+  // The last is a recovery claim a process killed inside a stale-lock recovery leaves beside the
+  // lock (ADR-0226).
+  for (const byproduct of ['.usage.jsonl', '.failures.jsonl', '.diagnostics.jsonl', '.fetches.lock', '.fetches.lock.recover-0123456789abcdef']) {
     fs.writeFileSync(resolve(dir, `research/raw/${byproduct}`), '{}\n');
   }
   fs.writeFileSync(resolve(dir, PATHS.overrides), 'override\n');
@@ -924,6 +928,8 @@ function tracked(dir) {
   return spawnSync('git', ['ls-files'], { cwd: dir, encoding: 'utf8' }).stdout.split('\n').filter(Boolean);
 }
 
+const MACHINE_LOCAL = /(^|\/)\.(usage|diagnostics|failures)\.jsonl$|\.fetches\.lock(\.recover-[^/]*)?$|overrides\.log$/;
+
 for (const [label, printed] of [
   ['the handoff push remedy', () => HANDOFF_REMEDY],
   ['the commit gate\'s fix for an untracked corpus', (dir) => evaluate(dir, { gate: 'commit', stagedPaths: ['README.md'], record: false }).fix],
@@ -933,7 +939,20 @@ for (const [label, printed] of [
     runPrinted(dir, printed(dir));
     const files = tracked(dir);
     assert.ok(files.includes(PATHS.ledger), `the ledger was not added:\n${files.join('\n')}`);
-    const leaked = files.filter((f) => /(^|\/)\.(usage|diagnostics|failures)\.jsonl$|\.fetches\.lock$|overrides\.log$/.test(f));
+    const leaked = files.filter((f) => MACHINE_LOCAL.test(f));
     assert.deepEqual(leaked, [], 'machine-local byproducts were committed');
   });
 }
+
+// ADR-0226's own open item (2026-11-09): a recovery claim, `.fetches.lock.recover-<nonce>`, is
+// machine-local as the lock beside it is, and the template's rules named the lock alone - so the
+// printed `git add research/` committed a claim a killed recovery left. Here no rule hides
+// dotfiles, as the two tests above add one: the template's own lines decide.
+test('a recovery claim left beside the lock is kept out of the corpus commit by the template\'s rules alone, as the lock is', () => {
+  const dir = collectorCheckout({ hideDotfiles: false });
+  runPrinted(dir, HANDOFF_REMEDY);
+  const files = tracked(dir);
+  assert.ok(files.includes(PATHS.ledger), `the ledger was not added:\n${files.join('\n')}`);
+  const leaked = files.filter((f) => MACHINE_LOCAL.test(f));
+  assert.deepEqual(leaked, [], 'machine-local byproducts were committed');
+});

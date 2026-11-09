@@ -456,6 +456,10 @@ test('machine-local state and credentials never travel', () => {
     fs.mkdirSync(path.dirname(resolve(root, rel)), { recursive: true });
     writeText(resolve(root, rel), 'local-only\n');
   }
+  // A recovery claim beside the lock, left by a process killed inside a stale-lock recovery, is
+  // machine-local as the lock is (ADR-0226's own open item, 2026-11-09): it was packaged.
+  const claim = 'research/raw/.fetches.lock.recover-0123456789abcdef';
+  writeText(resolve(root, claim), 'local-only\n');
   writeText(resolve(root, '.env'), 'FIRECRAWL_API_KEY=fc-should-never-travel\n');
   // Assembled rather than written, like every other credential-shaped fixture here: a
   // literal PEM header in this file would trip the kit's own secret scan, and a scanner
@@ -464,12 +468,13 @@ test('machine-local state and credentials never travel', () => {
 
   const names = collectProjectFiles(root);
   for (const rel of EXCLUDED) assert.ok(!names.includes(rel), `${rel} must not be packaged`);
+  assert.ok(!names.includes(claim), `${claim} must not be packaged`);
   assert.ok(!names.some((n) => n.endsWith('.env')), '.env must not be packaged');
   assert.ok(!names.some((n) => n.endsWith('.pem')), 'a private key must not be packaged');
 
   const built = build(root);
   const packed = built.manifest.files.map((f) => f.path);
-  assert.ok(!packed.some((p) => p.includes('.usage.jsonl') || p.includes('GATE_OFF') || p.endsWith('.env') || p.endsWith('.pem')),
+  assert.ok(!packed.some((p) => p.includes('.usage.jsonl') || p.includes('GATE_OFF') || p.includes('.fetches.lock') || p.endsWith('.env') || p.endsWith('.pem')),
     `excluded file reached the package: ${packed.join(', ')}`);
 });
 
@@ -501,7 +506,7 @@ test('a .git, node_modules or .firecrawl segment never travels', () => {
 // are matched by `pathKey` now, as a file and as a folder (ADR-0215).
 test('another spelling of a machine-local path never travels, as a file or as a folder', () => {
   const spelled = ['research/gate_off', 'research/Overrides.log', 'research/raw/.USAGE.jsonl', 'research/raw/.Fetches.LOCK',
-    'research/raw/.failures.JSONL', 'research/raw/.Diagnostics.jsonl'];
+    'research/raw/.failures.JSONL', 'research/raw/.Diagnostics.jsonl', 'research/raw/.Fetches.Lock.Recover-0123456789abcdef'];
   const asFile = collectedProject();
   for (const rel of spelled) writeText(resolve(asFile, rel), 'local-only\n');
   const asFolder = collectedProject();
@@ -509,7 +514,9 @@ test('another spelling of a machine-local path never travels, as a file or as a 
 
   for (const [label, root] of [['as files', asFile], ['as a folder', asFolder]]) {
     const names = collectProjectFiles(root);
-    const travelled = names.filter((n) => EXCLUDED.some((rel) => n.toLowerCase() === rel.toLowerCase() || n.toLowerCase().startsWith(`${rel.toLowerCase()}/`)));
+    // A recovery claim beside the lock is named by a prefix, its writer's nonce after it (ADR-0226).
+    const travelled = names.filter((n) => EXCLUDED.some((rel) => n.toLowerCase() === rel.toLowerCase() || n.toLowerCase().startsWith(`${rel.toLowerCase()}/`))
+      || n.toLowerCase().startsWith('research/raw/.fetches.lock.recover-'));
     assert.deepEqual(travelled, [], `${label}: another spelling of a never-packaged path would travel`);
     const file = path.join(scratch, `spelled-local-${label.replace(/\W+/g, '-')}.zip`);
     fs.writeFileSync(file, build(root).bytes);

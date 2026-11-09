@@ -35,6 +35,7 @@ import {
 import { buildZip } from './archive.mjs';
 import { checkEntryName, pathKey, forbiddenSegment } from './artifact-zip.mjs';
 import { readCorpus } from './corpus.mjs';
+import { recoveryClaimPrefix } from './provenance.mjs';
 import { deriveState, findingsReviewState } from './artifact-state.mjs';
 export { deriveState, findingsReviewState };
 import {
@@ -126,6 +127,11 @@ export const EXCLUDED = Object.freeze([
 // override itself where case folds - was packaged, and refused by the package's own
 // read-back, as was every other spelling of these paths.
 const EXCLUDED_KEYS = new Set(EXCLUDED.map(pathKey));
+// Named by a prefix: a recovery claim a process killed inside a stale-lock recovery leaves beside
+// the lock, its writer's nonce after it - machine-local as the lock is (ADR-0226), and packaged
+// until 2026-11-09. Matched by `pathKey` too, as a file and as a folder.
+const EXCLUDED_PREFIXES = Object.freeze([recoveryClaimPrefix(PATHS.lock)]);
+const EXCLUDED_PREFIX_KEYS = EXCLUDED_PREFIXES.map(pathKey);
 
 // Credential files by name; the repository, dependency and vendor-cache segments a package
 // must never carry are `forbiddenSegment`'s one list, shared with the validator (ADR-0205).
@@ -161,7 +167,7 @@ export function collectProjectFiles(root) {
     for (const name of listFiles(dir).sort()) {
       const childRel = rel ? `${rel}/${name}` : name;
       const abs = path.join(dir, name);
-      if (EXCLUDED_KEYS.has(pathKey(childRel))) continue;
+      if (EXCLUDED_KEYS.has(pathKey(childRel)) || EXCLUDED_PREFIX_KEYS.some((prefix) => pathKey(childRel).startsWith(prefix))) continue;
       if (EXCLUDED_NAME.test(childRel)) continue;
       if (forbiddenSegment(childRel)) continue;
       if (name === '.gitkeep') continue;

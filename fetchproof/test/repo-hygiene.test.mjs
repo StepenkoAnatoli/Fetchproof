@@ -168,6 +168,25 @@ test('lib/gate.mjs names this repository\'s folder for the kit once, as the suit
   assert.match(named[0], /\sconst KIT_DIR = 'fetchproof';$/, named[0]);
 });
 
+// ADR-0226's own open item (2026-11-09): a process killed inside a stale-lock recovery leaves its
+// claim beside the lock, `.fetches.lock.recover-<nonce>` - machine-local state as the lock is, and
+// no rule here named it, so `git add research/` would commit one. Asked of git, not read from the
+// files: at the root, and in every nested project, where the root's any-depth rule and the
+// project's own one both cover it.
+test('a recovery claim beside the collector\'s lock is ignored here, at the root and in every nested project', () => {
+  if (!inRepository()) return;
+  const decisions = path.join(REPO, 'docs', 'decisions');
+  const claim = 'research/raw/.fetches.lock.recover-0123456789abcdef';
+  const paths = [claim, ...fs.readdirSync(decisions)
+    .filter((d) => fs.existsSync(path.join(decisions, d, 'research')))
+    .map((d) => `docs/decisions/${d}/${claim}`)];
+  assert.ok(paths.length > 1, 'no nested project was found to ask about');
+  // check-ignore prints each ignored path as given, and exits 1 when none is.
+  const ignored = new Set((git(['check-ignore', '--', ...paths]) ?? '').split('\n').map((l) => l.trim()).filter(Boolean));
+  const kept = paths.filter((p) => !ignored.has(p));
+  assert.deepEqual(kept, [], 'a recovery claim left here would be committed by `git add research/`');
+});
+
 test('the kit README has no parent-relative link, because it ships standalone', () => {
   // `install.mjs` deploys fetchproof/ to ~/.agents/fetchproof with its README. There
   // is no ~/.agents/README.md, so a `](../README.md)` link is broken for everybody using
@@ -197,10 +216,11 @@ test('no collector byproduct is tracked at any depth', () => {
   // the nested ignore file yet then commits it.
   //
   // This asserts the invariant rather than the rules: these four are machine-local state,
-  // they are never evidence, and they must not be in the index anywhere.
+  // they are never evidence, and they must not be in the index anywhere - nor is a recovery
+  // claim beside the lock (ADR-0226).
   if (!inRepository()) return;
 
-  const byproducts = /(^|\/)\.(usage|diagnostics|failures)\.jsonl$|(^|\/)\.fetches\.lock$|(^|\/)overrides\.log$/;
+  const byproducts = /(^|\/)\.(usage|diagnostics|failures)\.jsonl$|(^|\/)\.fetches\.lock(\.recover-[^/]*)?$|(^|\/)overrides\.log$/;
   const index = git(['ls-files']);
   // Same guard as above: null is "git could not answer", not "the index is empty".
   assert.notEqual(index, null,

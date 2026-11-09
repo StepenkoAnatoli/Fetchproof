@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { threadId } from 'node:worker_threads';
 import {
   PATHS, GENESIS, resolve, exists, projectFile, readText, ensureDir, appendLine,
   canonicalJson, sha256, nowIso, writeText,
@@ -171,6 +172,234 @@ export function lockRecoverable(file, holder) {
     : { recoverable: false, why: `held by ${holder.host}, which this machine cannot ask about` };
 }
 
+/** The holder a lock file names, or null when what it holds does not parse. */
+function readHolder(file) {
+  try {
+    return JSON.parse(readText(file, ''));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * What stands at a lock's path, its link not followed: `'file'`, `'directory'`, `'symbolic link'`,
+ * `'named pipe'`, `'socket'` or `'device'`, and null when nothing does. A lock is a file, and
+ * `acquire` refuses anything else at once (independent audit 2026-11-04, FP-051 (E-8)). A path that
+ * cannot be looked at for another reason reads as a file, and the holder's own read decides, as it
+ * did before the look.
+ */
+export function lockKind(file) {
+  let stat;
+  try {
+    stat = fs.lstatSync(file);
+  } catch (err) {
+    return err.code === 'ENOENT' ? null : 'file';
+  }
+  if (stat.isFile()) return 'file';
+  if (stat.isDirectory()) return 'directory';
+  if (stat.isSymbolicLink()) return 'symbolic link';
+  if (stat.isFIFO()) return 'named pipe';
+  if (stat.isSocket()) return 'socket';
+  return 'device';
+}
+
+/**
+ * Create `file` with `wx` and write `token` into it: the lock, and a recovery's claim. A write that
+ * fails (a full disk) must not leak the descriptor or leave the EMPTY file just created, which the
+ * next run would find as a lock it cannot read (2026-09-28). It is ours - 'wx' made it - so removing
+ * it races with nobody.
+ */
+function createExclusive(file, token) {
+  const fd = fs.openSync(file, 'wx');
+  try {
+    fs.writeSync(fd, JSON.stringify(token));
+  } catch (writeErr) {
+    try { fs.closeSync(fd); } catch { /* already gone */ }
+    try { fs.unlinkSync(file); } catch { /* already gone */ }
+    throw writeErr;
+  }
+  fs.closeSync(fd);
+}
+
+/**
+ * Remove a file this process may remove; true once it is gone. Windows refuses to remove a file that
+ * another program holds open without sharing its deletion - EBUSY, measured 2026-11-09 against a
+ * .NET handle, where a handle Node opened shares it and the name goes at once - which a sync client
+ * or a scanner does for a moment, so EBUSY and EPERM are tried again, `tries` times in all.
+ */
+function removeQuietly(file, tries = 1) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      fs.unlinkSync(file);
+      return true;
+    } catch (err) {
+      if (err.code === 'ENOENT') return true;
+      if (attempt >= tries || (err.code !== 'EBUSY' && err.code !== 'EPERM')) return false;
+      sleep(20);
+    }
+  }
+}
+
+/**
+ * The start of every recovery claim's name beside `lock` - a lock's path or its name: then comes its
+ * writer's nonce. A claim is machine-local state as the lock is (ADR-0226): the template's ignore
+ * rules name it beside the lock, the producer never packages one and the validator refuses one,
+ * each by this prefix.
+ */
+export function recoveryClaimPrefix(lock) {
+  return `${lock}.recover-`;
+}
+
+/**
+ * Remove a lock judged stale, inside a second exclusive step, so that two contenders that judged
+ * one dead holder cannot both act on it (independent audit 2026-11-04, U01; ADR-0226).
+ *
+ * `acquire` read the holder, judged it and unlinked the PATH, with nothing between the judgement
+ * and the act. Two contenders judged one dead holder; the first unlinked it and took a fresh lock;
+ * the second's unlink, decided before that lock existed, deleted it - and both were inside the
+ * section. A second read before the unlink only moves that window, as ADR-0020 (C2) says of every
+ * added condition, so the removal is made exclusive by its shape:
+ *
+ *   1. the contender writes a CLAIM of its own beside the lock, `<lock>.recover-<nonce>`, with wx;
+ *   2. then it looks for every other claim. One whose writer may be alive - judged by
+ *      `lockRecoverable`, as a holder is - is a recovery under way: it stands back, and the claim
+ *      is the `blocker`. Two that each wrote a claim before either looked both stand back, and
+ *      the caller's random pause parts them; two cannot both miss each other, because the second
+ *      to write looked after the first had written;
+ *   3. alone, it reads the holder again, judges it again, and removes the lock only if it is still
+ *      recoverable. Nothing else can remove it meanwhile: a gone holder does not release, and every
+ *      other recovery stands back from this claim until it is removed, after the lock.
+ *
+ * A claim names its writer as a lock does, so one left by a process that died is judged by the same
+ * rules - at once when its pid is gone, after the stub bound when it names none - and removed by
+ * the next recovery. Its name is its writer's alone, so removing a dead one can never remove a live
+ * one: the recovery's own crash recovery holds no check-then-act. One this thread left itself, when
+ * its removal failed, is removed too: the step runs to its end before `acquire` goes on, so one
+ * thread never has two claims under way.
+ *
+ * For any lock the kit takes with `wx`, not only the collector's: the daily page meter's
+ * (independent audit 2026-11-04, FP-052 (E-9)) is expected to be the next. Returns
+ * `{ freed: true }` when the path is to be tried again at once - the holder removed here, gone
+ * already, or no longer a file, which the caller's own look then refuses - and
+ * `{ freed: false, why, blocker }` when the caller is to wait: `blocker` is `{ file, holder, claim }`,
+ * the claim recovering it or the holder found in the lock's place. A claim that cannot be written,
+ * a folder that cannot be read and a lock that cannot be removed throw the system's own error, for
+ * the caller to word.
+ */
+export function recoverStaleLock(file) {
+  const dir = path.dirname(file);
+  const prefix = recoveryClaimPrefix(path.basename(file));
+  const self = { pid: process.pid, host: os.hostname(), thread: threadId, nonce: crypto.randomBytes(8).toString('hex'), at: nowIso() };
+  const own = `${prefix}${self.nonce}`;
+  createExclusive(path.join(dir, own), self);
+  try {
+    for (const name of fs.readdirSync(dir)) {
+      if (!name.startsWith(prefix) || name === own) continue;
+      const other = path.join(dir, name);
+      const writer = readHolder(other);
+      const left = writer?.pid === self.pid && writer?.host === self.host && writer?.thread === self.thread;
+      if (!left) {
+        const verdict = lockRecoverable(other, writer);
+        if (!verdict.recoverable) {
+          return { freed: false, why: `another process is recovering it: ${verdict.why}`, blocker: { file: other, holder: writer, claim: true } };
+        }
+      }
+      removeQuietly(other);
+    }
+    if (lockKind(file) !== 'file') return { freed: true };
+    const holder = readHolder(file);
+    const verdict = lockRecoverable(file, holder);
+    if (!verdict.recoverable) return { freed: false, why: verdict.why, blocker: { file, holder, claim: false } };
+    try {
+      fs.unlinkSync(file);
+    } catch (err) {
+      // Already gone is not a failure: the path is free, and the next open takes it or finds who did.
+      if (err.code !== 'ENOENT') throw err;
+    }
+    return { freed: true };
+  } finally {
+    removeQuietly(path.join(dir, own), 5);
+  }
+}
+
+/** A lock judged stale that could not be removed: LOCK_STUCK, with the command that removes it. */
+function stuckRefusal(file, why, err) {
+  const stuck = new Error(
+    `the collector's lock looks stale (${why}) but could not be removed (${err.code}): ${file}. Nothing was collected.\n`
+    + `No collector is holding it, so remove it by hand: ${process.platform === 'win32' ? `del "${file}"` : `rm ${file}`}`,
+  );
+  stuck.code = 'LOCK_STUCK';
+  return stuck;
+}
+
+/**
+ * Something other than a file where the lock goes: LOCK_STUCK at once, with the command that removes
+ * what it is (independent audit 2026-11-04, FP-051 (E-8)). No `rmdir /s`: PowerShell, where `rmdir`
+ * is `Remove-Item`, reads the `/s` as a path.
+ */
+function notALockFile(file, kind) {
+  const win = process.platform === 'win32';
+  let remove = win ? `del "${file}"` : `rm "${file}"`;
+  if (kind === 'directory') remove = win ? `rmdir "${file}"` : `rm -r "${file}"`;
+  else if (win && kind === 'symbolic link' && pointsAtFolder(file)) remove = `rmdir "${file}"`;
+  const refusal = new Error(
+    `the collector's lock is a ${kind}, not a lock file: ${file}. Nothing was collected.\n`
+    + `A collector only ever writes a file there, so no collector made this ${kind} and none will remove it. `
+    + `Look at it, then remove it by hand: ${remove}`,
+  );
+  refusal.code = 'LOCK_STUCK';
+  return refusal;
+}
+
+function pointsAtFolder(file) {
+  try {
+    return fs.statSync(file).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The wait ran out: LOCK_HELD, naming what was waited on - the lock's holder, or another process's
+ * recovery of it.
+ *
+ * Names pid reuse explicitly, because the operator is the only one who can tell. `pidAlive` asks
+ * whether a process with that NUMBER exists, not whether it is the one that took the lock - and
+ * operating systems reuse numbers. A collector that died and whose pid was later handed to an
+ * unrelated process leaves a lock that reads as held forever, and nothing in a bare "still held"
+ * message would suggest the holder is now a text editor.
+ *
+ * Eviction is deliberately NOT the answer (ADR-0025): any bound short enough to catch a reused pid
+ * would evict a legitimately long collection, which is worse. So the message hands over the one
+ * check a person can make and a machine cannot. A recovery waited on is named by its claim, and the
+ * remedy is the claim, never the lock: a live recovery that resumed after the lock was deleted by
+ * hand and taken again would remove the new one.
+ *
+ * Coded, so an entrypoint can tell a refusal the kit wrote from a bug: this message already carries
+ * the diagnosis, the pid check and the remedy, and re-throwing it as an uncaught error buried all
+ * three under a stack trace (found 2026-10-01).
+ */
+function heldRefusal(file, why, blocker) {
+  const what = blocker.claim ? 'recovery claim' : 'lock';
+  const pid = blocker.holder?.pid;
+  const age = Math.round(lockAge(blocker.file) / 60_000);
+  const refusal = new Error(
+    `the collector's exclusive section is still held (${why}): ${file}. Nothing was collected.\n`
+    + (blocker.claim ? `The lock looks stale, and another process's recovery of it is under way: ${blocker.file}\n` : '')
+    + `The ${what} is ${age}m old.\n`
+    + (pid
+      ? `If pid ${pid} is not a fetchproof run, its number has been REUSED and the ${what} is stale:\n`
+        + `  ${process.platform === 'win32' ? `tasklist /FI "PID eq ${pid}"` : `ps -p ${pid} -o pid,lastcomm,args`}\n`
+        + 'A live pid is never evicted automatically, because a long collection looks identical to a hung one.\n'
+      : '')
+    + (blocker.claim
+      ? `If that recovery is genuinely gone, delete its claim, not the lock: ${blocker.file} - the next run recovers the lock itself.`
+      : 'If that holder is genuinely gone, delete the lock file.'),
+  );
+  refusal.code = 'LOCK_HELD';
+  return refusal;
+}
+
 function acquire(root, { waitMs = LOCK_WAIT_MS } = {}) {
   const file = lockFile(root);
   ensureDir(path.dirname(file));
@@ -181,85 +410,48 @@ function acquire(root, { waitMs = LOCK_WAIT_MS } = {}) {
   const deadline = Date.now() + waitMs;
   for (;;) {
     try {
-      const fd = fs.openSync(file, 'wx');
-      try {
-        fs.writeSync(fd, JSON.stringify(token));
-      } catch (writeErr) {
-        // A write that fails (a full disk) must not leak the descriptor or leave the EMPTY
-        // lock just created, which the next run would find as a lock it cannot read
-        // (2026-09-28). It is ours - 'wx' made it - so removing it races with nobody.
-        try { fs.closeSync(fd); } catch { /* already gone */ }
-        try { fs.unlinkSync(file); } catch { /* already gone */ }
-        throw writeErr;
-      }
-      fs.closeSync(fd);
+      createExclusive(file, token);
       return token;
     } catch (err) {
       if (err.code !== 'EEXIST') throw err;
-      const body = readText(file, '');
-      let holder = null;
-      try { holder = JSON.parse(body); } catch { holder = null; }
-
-      // An unidentifiable holder reaches the staleness test too. It used to be waited on
-      // forever: the branch that could not read a pid never got there, so an abandoned
-      // empty lock timed out instead of being recovered.
-      const { recoverable, why } = lockRecoverable(file, holder);
-      if (recoverable) {
-        try {
-          fs.unlinkSync(file);
-        } catch (err) {
-          // Already gone is the race this loop exists to retry: another process recovered it
-          // a moment ago, and the next open either takes the section or finds who did.
-          if (err.code !== 'ENOENT') {
-            // Anything else is a lock this process has judged stale and CANNOT remove - and
-            // the `continue` below skipped both the deadline check and the sleep, so the run
-            // spun forever: a whole core, nothing printed, no exit, and not even reachable by
-            // `--report-on-signal`, because a synchronous loop never returns to the event loop
-            // (found 2026-10-01, break-test: a read-only research/raw holding a stale lock, and
-            // a .fetches.lock that is a DIRECTORY, each hung until they were killed from
-            // outside - 250 s and 8 s measured, at 100% of a core).
-            const stuck = new Error(
-              `the collector's lock looks stale (${why}) but could not be removed (${err.code}): ${file}. Nothing was collected.\n`
-              + `No collector is holding it, so remove it by hand: ${process.platform === 'win32' ? `del "${file}"` : `rm ${file}`}`,
-            );
-            stuck.code = 'LOCK_STUCK';
-            throw stuck;
-          }
-        }
-        continue;
-      }
-
-      if (Date.now() > deadline) {
-        // Names pid reuse explicitly, because the operator is the only one who can tell.
-        //
-        // `pidAlive` asks whether a process with that NUMBER exists, not whether it is the
-        // one that took the lock - and operating systems reuse numbers. A collector that
-        // died and whose pid was later handed to an unrelated process leaves a lock that
-        // reads as held forever, and nothing in a bare "still held" message would suggest
-        // the holder is now a text editor.
-        //
-        // Eviction is deliberately NOT the answer (ADR-0025): any bound short enough to
-        // catch a reused pid would evict a legitimately long collection, which is worse.
-        // So the message hands over the one check a person can make and a machine cannot.
-        const age = Math.round(lockAge(file) / 60_000);
-        const held = new Error(
-          `the collector's exclusive section is still held (${why}): ${file}. Nothing was collected.\n`
-          + `The lock is ${age}m old.\n`
-          + (holder?.pid
-            ? `If pid ${holder.pid} is not a fetchproof run, its number has been REUSED and the lock is stale:\n`
-              + `  ${process.platform === 'win32' ? `tasklist /FI "PID eq ${holder.pid}"` : `ps -p ${holder.pid} -o pid,lastcomm,args`}\n`
-              + 'A live pid is never evicted automatically, because a long collection looks identical to a hung one.\n'
-            : '')
-          + 'If that holder is genuinely gone, delete the lock file.',
-        );
-        // Coded, so an entrypoint can tell a refusal the kit wrote from a bug: this message
-        // already carries the diagnosis, the pid check and the remedy, and re-throwing it as
-        // an uncaught error buried all three under a stack trace (found 2026-10-01).
-        held.code = 'LOCK_HELD';
-        throw held;
-      }
-      sleep(50);
     }
+
+    // What stands at the path is looked at before what it says (independent audit 2026-11-04,
+    // FP-051 (E-8)). A directory there read as a holder naming no pid - `readText` reads only a
+    // regular file - so the stub rule waited the whole 120 s on it as "possibly mid-write", and
+    // once it was 30 s old its removal failed (EPERM) with a `del` that cannot remove a directory.
+    const kind = lockKind(file);
+    if (kind === null) continue; // released since the open: the next open takes it or finds who did
+    if (kind !== 'file') throw notALockFile(file, kind);
+    const holder = readHolder(file);
+
+    // An unidentifiable holder reaches the staleness test too. It used to be waited on
+    // forever: the branch that could not read a pid never got there, so an abandoned
+    // empty lock timed out instead of being recovered.
+    const judged = lockRecoverable(file, holder);
+    let { why } = judged;
+    let blocker = { file, holder, claim: false };
+    if (judged.recoverable) {
+      let outcome;
+      try {
+        outcome = recoverStaleLock(file);
+      } catch (err) {
+        // A lock this process has judged stale and CANNOT remove. A removal that failed used to
+        // fall through to `continue`, which skipped both the deadline check and the sleep, so the
+        // run spun forever: a whole core, nothing printed, no exit, and not even reachable by
+        // `--report-on-signal`, because a synchronous loop never returns to the event loop (found
+        // 2026-10-01, break-test: a read-only research/raw holding a stale lock, and a
+        // .fetches.lock that is a DIRECTORY, each hung until they were killed from outside -
+        // 250 s and 8 s measured, at 100% of a core).
+        throw stuckRefusal(file, why, err);
+      }
+      if (outcome.freed) continue;
+      ({ why, blocker } = outcome);
+    }
+
+    if (Date.now() > deadline) throw heldRefusal(file, why, blocker);
+    // Two recoveries that saw each other's claims both stood back; a pause of its own parts them.
+    sleep(blocker.claim ? 10 + Math.floor(Math.random() * 90) : 50);
   }
 }
 

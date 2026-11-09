@@ -19,6 +19,8 @@ research/raw/.usage.jsonl
 research/raw/.failures.jsonl
 research/raw/.diagnostics.jsonl
 research/raw/.fetches.lock
+# A recovery claim left beside the lock by a process killed while recovering it (ADR-0226).
+research/raw/.fetches.lock.recover-*
 # The gate's override log is this machine's record of a bypass (ADR-0081); doctor reads it here.
 research/overrides.log
 

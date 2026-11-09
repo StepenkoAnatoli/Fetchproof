@@ -30,6 +30,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sha256, tempBase, looksBinary, HEADERS, PATHS } from './core.mjs';
 import { openZip, pathKey, forbiddenSegment, ZipError, ZIP_LIMITS } from './artifact-zip.mjs';
+import { recoveryClaimPrefix } from './provenance.mjs';
 import { parseJsonNoDuplicates } from './release/json.mjs';
 import { validateJsonSchema } from './release/schema.mjs';
 import { readCorpus, parseTable } from './corpus.mjs';
@@ -61,6 +62,13 @@ const FORBIDDEN_PAYLOAD = Object.freeze([
   'project/research/overrides.log',
   'project/research/GATE_OFF',
 ]);
+
+/**
+ * Machine-local files a package must never carry, named by a prefix: a recovery claim beside the
+ * collector's lock, its writer's nonce after it (ADR-0226). An approved package carrying one
+ * validated PASS until 2026-11-09.
+ */
+const FORBIDDEN_PREFIX = Object.freeze([`project/${recoveryClaimPrefix(PATHS.lock)}`]);
 
 /** Secret-bearing filenames, refused by NAME as well as by content. */
 const FORBIDDEN_NAME = /(^|\/)\.env(\.|$)|\.pem$|\.key$/i;
@@ -348,12 +356,15 @@ export function validateArtifact({
     // extractor on Windows or macOS writes `research/gate_off` onto GATE_OFF, a folder of that
     // name answers the gate's `exists()` as a file does, and a file below it makes the folder.
     const forbidden = new Map(FORBIDDEN_PAYLOAD.map((name) => [pathKey(name), name]));
+    const forbiddenPrefixes = FORBIDDEN_PREFIX.map(pathKey);
     for (const name of [...zip.names, ...zip.directories]) {
       const key = pathKey(name.replace(/\/$/, ''));
       let hit = forbidden.get(key);
       for (const [forbiddenKey, forbiddenName] of forbidden) {
         if (hit === undefined && key.startsWith(`${forbiddenKey}/`)) hit = forbiddenName;
       }
+      // A recovery claim, as a file or a folder, under any spelling: named as it is spelled.
+      if (hit === undefined && forbiddenPrefixes.some((prefix) => key.startsWith(prefix))) hit = name;
       if (hit === undefined) continue;
       let named = name;
       if (name !== hit && key === pathKey(hit)) named = `${name} is ${hit} ${name.endsWith('/') ? 'as a folder' : 'where case or Unicode form is folded'}, and ${hit}`;

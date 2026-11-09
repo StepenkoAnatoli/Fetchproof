@@ -5,6 +5,24 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: two collectors recovering one stale lock can no longer both enter the section, and a
+  `.fetches.lock` that is a directory is refused at once** (independent audit 2026-11-04, U01 with its R08
+  and E3, and FP-051 (E-8); ADR-0226). A collector that found the lock left by a process that had died
+  judged it and removed the path with nothing in between, so two that judged one dead holder at once could
+  both enter: the first removed it and took a fresh lock, and the second's removal, decided before that lock
+  existed, deleted it - two writers paying for one cache miss, one `E-##` given twice, two tails for one
+  ledger. Driven with barriers, that happened in every run. Now a stale lock is removed only inside a
+  recovery claim of the collector's own beside it (`.fetches.lock.recover-<nonce>`): the collector stands
+  back while another claim's writer may be alive, and reads and judges the holder again before removing it;
+  a claim left by a process that died is removed by the next recovery. A recovery waited on until the wait
+  runs out is named, with its claim to delete - never the lock. A claim is machine-local state as the lock
+  is: git ignores it (`research/raw/.fetches.lock.recover-*`, a new line in the template's `.gitignore`,
+  which `new-project` appends to an older project when run there again - until then doctor warns
+  `shape-kit-rules-missing`), the package producer never packages one, and the validator refuses a
+  package that carries one, as it refuses the lock. A `.fetches.lock` that is a directory read
+  as a lock in mid-write and was waited on for the whole 120 s, or, once 30 s old, refused with a `del` that
+  cannot remove a directory; it is now refused at once as a directory, with `rmdir "<file>"` (Windows) or
+  `rm -r` to remove it.
 - **Fixed: `doctor --fix-arity` drops a torn ledger tail whatever else the ledger's verification finds,
   names what it left, and ends a whole last entry that lacks only its newline** (independent audit
   2026-11-04, FP-017 (E-3), and one found beside it on 2026-11-09; ADR-0227). `repairLedgerTail` kept the drop

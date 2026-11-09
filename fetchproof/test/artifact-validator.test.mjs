@@ -1043,6 +1043,40 @@ test('an approved package carrying a .git, node_modules or .firecrawl segment is
   }
 });
 
+// ADR-0226: a process killed inside a stale-lock recovery leaves its claim beside the lock,
+// `.fetches.lock.recover-<nonce>` - machine-local state as the lock is, which the validator refuses
+// by name. A claim was accepted as an ordinary dotfile: an approved package carrying one validated
+// PASS and authorized building. Refused now as the lock is, by `pathKey`, as a file and as a folder,
+// and it authorizes nothing; a name that only looks like one, or one away from the lock, still
+// travels (ADR-0226's own open item, 2026-11-09).
+test('an approved package carrying a recovery claim from beside the lock is refused and authorizes nothing', () => {
+  const run = (label, entry) => {
+    const file = writeFixture(scratch, `claim-${label.replace(/\W+/g, '-')}`, seal([...copyPayload(approved.payload), entry], clone(approved.manifest)));
+    return validateArtifact({ file, tempRoot: scratch });
+  };
+  const claim = text('{"pid":4242,"host":"collector","thread":0,"nonce":"0123456789abcdef","at":"2026-11-09T00:00:00.000Z"}');
+  const refused = [
+    ['a recovery claim', { name: 'project/research/raw/.fetches.lock.recover-0123456789abcdef', data: claim }],
+    ['a recovery claim spelled another way', { name: 'project/research/raw/.Fetches.Lock.Recover-0123456789abcdef', data: claim }],
+    ['a folder named as a recovery claim', { name: 'project/research/raw/.fetches.lock.recover-0123456789abcdef/note.md', data: text('a note\n') }],
+  ];
+  for (const [label, entry] of refused) {
+    const result = run(label, entry);
+    const said = result.errors.map((e) => `${e.code}: ${e.message}`).join('\n');
+    assert.equal(result.status, 'FAIL', `${label}: expected FAIL, got ${result.status}\n${said}`);
+    assert.equal(result.buildAuthorized, false, `${label}: must not authorize a build`);
+    assert.ok(result.errors.some((e) => e.code === 'FILE-UNDECLARED'), `${label}: expected FILE-UNDECLARED\n${said}`);
+    assert.match(said, /must never be packaged - it is machine-local state/, `${label}: refused for the wrong reason\n${said}`);
+  }
+
+  // The near misses: no dash after `recover`, and the claim's name away from the lock's folder.
+  for (const name of ['project/research/raw/.fetches.lock.recovered.md', 'project/docs/.fetches.lock.recover-0123456789abcdef']) {
+    const result = run(`allowed ${name}`, { name, data: text('ok\n') });
+    assert.equal(result.status, 'PASS', `${name} should travel: ${result.errors.map((e) => `${e.code}: ${e.message}`).join('\n')}`);
+    assert.equal(result.buildAuthorized, true, `${name} should still authorize`);
+  }
+});
+
 // Independent audit 2026-11-04, F03, the residual ADR-0197 named and left: a path the kit reads
 // by name, packaged only under another spelling, was judged by the validating machine's
 // filesystem. `project/Research/brief.md` was the brief on Windows and macOS, which approved the
