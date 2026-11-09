@@ -8,7 +8,7 @@ import { parseFlags, refuseUnknownFlags, checkFlagValues, operatorPath, kitComma
 import { readLedger } from '../lib/corpus.mjs';
 import { readPrior, readPriorSource, registerPrior, unrecordedDetail, MIN_PRIOR, PRIOR_PATH } from '../lib/prior.mjs';
 import { heading } from '../lib/render.mjs';
-import { isGated } from '../lib/gate.mjs';
+import { isGatedOrRefuse } from '../lib/gate.mjs';
 import { GATE_MARKERS } from '../lib/scaffold.mjs';
 const { flags, positional } = parseFlags(process.argv.slice(2));
 // The prior is the words given, or --file's contents; beside --file, words are stray.
@@ -39,7 +39,7 @@ where it is labelled as hindsight.
 
 // As brief and timeline: outside a project there is nothing to register a prior FOR, and
 // registering one wrote research/PRIOR.md and a ledger - which made the folder gated.
-if (!isGated(root)) {
+if (!isGatedOrRefuse('prior', root, { done: 'Nothing was read or written.' })) {
   process.stderr.write(`prior: ${root} is not a research project - it holds none of ${GATE_MARKERS.join(', ')}. Nothing was written.\n`
     + `Run this from the project folder, or make one: ${kitCommand('new-project.mjs', '<dir> --topic "<topic>"')}\n`);
   process.exit(2);

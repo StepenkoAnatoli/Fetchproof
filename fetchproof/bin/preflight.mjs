@@ -9,7 +9,7 @@ import { parseFlags, flagList, refuseUnknownFlags, checkFlagValues, readText, re
 import { draftStamp } from '../lib/brief.mjs';
 import { runPreflight, fixCommand } from '../lib/preflight.mjs';
 import { CHECKS, CHECK_NAMES } from '../lib/checks.mjs';
-import { isGated } from '../lib/gate.mjs';
+import { isGatedOrRefuse } from '../lib/gate.mjs';
 import { renderFindings, heading } from '../lib/render.mjs';
 
 const { flags } = parseFlags(process.argv.slice(2));
@@ -49,7 +49,9 @@ try {
   throw err;
 }
 
-if (!isGated(root)) {
+// A gate marker it cannot look at is not "none of the four": it said so and exited 0, the
+// inspection not done, and exits 2 now, naming the folder, the marker and the error (ADR-0235).
+if (!isGatedOrRefuse('preflight', root, { done: 'Nothing was judged.' })) {
   // This adapter scope notice is not a research judgment or a registry warning to
   // promote. Exit 0 means inspection completed; pass:false grants no build approval.
   if (flags.json) {

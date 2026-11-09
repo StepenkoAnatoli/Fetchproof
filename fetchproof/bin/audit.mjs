@@ -7,7 +7,7 @@
 import { parseFlags, refuseUnknownFlags, checkFlagValues, PATHS, kitCommand, writeFailure, exitAfterFlush } from '../lib/core.mjs';
 import { writeAudit, listVersions, resolveVersion, zipAudit, readAuditFile } from '../lib/audit.mjs';
 import { heading } from '../lib/render.mjs';
-import { isGated } from '../lib/gate.mjs';
+import { isGatedOrRefuse } from '../lib/gate.mjs';
 import { GATE_MARKERS } from '../lib/scaffold.mjs';
 const { flags } = parseFlags(process.argv.slice(2));
 refuseUnknownFlags(flags, ['force', 'help', 'list', 'show', 'topic', 'version', 'zip']);
@@ -42,6 +42,10 @@ snapshot of a claim nobody checked.
 `);
   process.exit(0);
 }
+
+// Every branch below reads research/, and --list said "no audits yet" over a research/ it could not
+// look at: a gate marker it cannot look at is a refusal, naming the folder and the error (ADR-0235).
+const gated = isGatedOrRefuse('audit', root, { done: 'Nothing was read or written.' });
 
 if (flags.zip) {
   // --zip refuses these rather than ignoring them: they promise a regenerate or a
@@ -101,7 +105,7 @@ if (typeof flags.show === 'string') {
 // to judge, where gate.mjs and preflight.mjs both say "not gated" and exit 0
 // (found 2026-09-30, break-test). A writer refuses instead, in the words the other
 // writers use.
-if (!isGated(root)) {
+if (!gated) {
   process.stderr.write(`audit: ${root} is not a research project - it holds none of ${GATE_MARKERS.join(', ')}. Nothing was written.\n`
     + `Run this from the project folder, or make one: ${kitCommand('new-project.mjs', '<dir> --topic "<topic>"')}\n`);
   process.exit(2);

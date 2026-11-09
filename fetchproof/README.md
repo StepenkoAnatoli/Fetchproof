@@ -20,7 +20,10 @@ it is not gated and exits 0 in either output mode. With `--json`, this unjudged 
 `pass:false`, counts `{ "pass": 0, "warn": 1, "fail": 0 }`, and one `warn/gate/not-gated`
 notice; no research verdict or permission to build was established. Strict settings do
 not promote this scope notice. This is the ungated CLI exception to the judged verdict's
-`pass === (counts.fail === 0)` relationship (ADR-0153); gated verdicts retain it.
+`pass === (counts.fail === 0)` relationship (ADR-0153); gated verdicts retain it. A gate
+marker preflight cannot look at - a `research/` this user may not search, an I/O error - is
+not "none of the four": it names the folder, the marker and the error on stderr, prints
+nothing on stdout in either mode, and exits 2 (ADR-0235).
 
 **The gate stops forgetful agents, not adversarial ones.** The edit hook matches
 `Edit|Write|MultiEdit|NotebookEdit`, so shell redirection, `sed -i` and `tee` bypass it.
@@ -570,7 +573,7 @@ node fetchproof/bin/selftest.mjs            # all of it
 node fetchproof/bin/selftest.mjs gate hook  # just these files
 ```
 
-2585 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
+2591 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
 the assertions settled (ADR-0021), and each test is raced against a watchdog
 (`FETCHPROOF_TEST_TIMEOUT`, default 60s; a test that says so is given up to ten periods).
 

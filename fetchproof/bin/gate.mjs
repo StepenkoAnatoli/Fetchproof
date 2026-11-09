@@ -2,9 +2,9 @@
 // bin/gate.mjs - the CLI adapter over lib/gate.mjs's verdict.
 //
 // Exit codes: 0 allow, 1 block, 2 internal error. An error thrown while a gated project is
-// judged is a block, exit 1, on every machine; 2 is left to a gate that cannot start and to an
-// error before it has found a gated project, which the hook hands to the machine's posture
-// (ADR-0214).
+// judged is a block, exit 1, on every machine; 2 is left to a gate that cannot start, to an
+// error before it has found a gated project, and to a folder it cannot tell is one when nothing
+// it judged blocks, which the hook hands to the machine's posture (ADR-0214, ADR-0235).
 // `--posture` answers the machine's posture without making any shell parse JSON:
 //   0 allow / 1 a config that parses says fail-closed / 2 unreadable and resolved to blocking.
 
@@ -120,6 +120,21 @@ const UNLISTED = 'research gate: git could not list the staged paths - staged sc
 const announceSuite = () => process.stderr.write(
   'research gate: the rest of the gate passes; this is the kit\'s own checkout and the commit touches fetchproof/, so the suite runs before the commit is allowed (ADR-0120) ...\n');
 
+// A folder below the top level whose research/ the gate could not look at is not "no project"
+// (ADR-0235): a project above it still judges the paths below it, and a block stands; when every
+// project judged allows, or none was found, nothing gated has been found for those paths, and the
+// posture decides, as for a top level the gate cannot look at (ADR-0214). It had been "not gated",
+// on a fail-closed machine too, when git could not list the tracked contracts (a finding of fixing
+// FP-033 (A-9), independent audit 2026-11-04, named in ADR-0214).
+const unsure = [];
+const cannotTell = (group) => `could not tell whether ${group.project} is a gated project - ${unreadableMarker(group)}`;
+function undecided() {
+  if (!unsure.length) return;
+  const one = unsure.length === 1;
+  cannotStart(`${unsure.map(cannotTell).join('; ')}; make ${one ? 'its research/' : 'those research/ folders'} readable `
+    + `to the user the gate runs as, and the gate can judge ${one ? 'it' : 'them'}`);
+}
+
 // What is judged: the cwd when it is a gated project; otherwise (#309) each gated project
 // below it that a staged path belongs to - git runs the hook at the repository's top level,
 // and a project scaffolded below it was never judged. `project` names it in what is printed.
@@ -141,8 +156,13 @@ function projectsToJudge() {
   const atTop = taken && !taken.whole ? [{ root: cwd, project: null, stagedPaths: staged }] : [];
   // One git ls-files names every tracked research/DISCOVERY.md, so a repository with no project
   // pays one call and no per-folder disk reads (#309); null falls back to asking the disk.
-  const found = [...atTop, ...stagedProjects(cwd, staged, { contracts: trackedContracts(cwd) }).map((group) => ({ ...group, top: cwd }))];
-  if (!found.length) notGated();
+  const below = stagedProjects(cwd, staged, { contracts: trackedContracts(cwd) });
+  unsure.push(...below.filter((group) => group.unreadable));
+  const found = [...atTop, ...below.filter((group) => !group.unreadable).map((group) => ({ ...group, top: cwd }))];
+  if (!found.length) {
+    undecided();
+    notGated();
+  }
   return found;
 }
 
@@ -200,6 +220,9 @@ for (const one of judged) {
 
 const blocked = verdicts.filter((v) => !v.verdict.allow);
 const where = (v) => (v.project ? ` in ${v.project}` : '');
+// What the gate could not tell is the posture's only when nothing judged blocks; beside a block it is named.
+if (!blocked.length) undecided();
+for (const group of unsure) process.stderr.write(`research gate: ${cannotTell(group)}, so it was not judged\n`);
 
 if (flags.json) {
   // One verdict: the first that blocks, or the first. `project` only when it is below the cwd.

@@ -12,7 +12,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { PATHS, resolve, exists, isDirectory, readText, tempBase, looksBinary } from './core.mjs';
 import { verdictContext, runPreflight } from './preflight.mjs';
-import { isGated, isProjectBelowTop, gateTimeoutSeconds, GATE_REST_S, SUITE_TIMEOUT_MS } from './gate.mjs';
+import { isGated, gatedState, unreadableMarker, isProjectBelowTop, gateTimeoutSeconds, GATE_REST_S, SUITE_TIMEOUT_MS } from './gate.mjs';
 import { verifyHandoff, handoffRemedy } from './handoff.mjs';
 import { validateProject, hookExecutability, GATE_MARKERS, KIT_ROOT } from './scaffold.mjs';
 import { settingsState, deployedDrift, driftNote, handOnState, boundDrift } from './installer.mjs';
@@ -316,9 +316,16 @@ export function gateHealth(root, { env = process.env, gitPaths = {}, record = tr
       // itself gated, and then its verdict is the one asked, never this project's. doctor said a
       // bare pass from packages/a.
       const below = isGated(root) ? topLevelAbove(root, gitPaths) : null;
-      if (below && isGated(below)) {
+      const rootState = below ? gatedState(below) : null;
+      if (below && rootState.gated) {
         out.push(f('warn', 'gate-commit',
           `${global} (pre-commit ${state.mode.reason}) - but this project is below the repository root (${below}), where git runs the commit gate, and that root is itself a gated project: the commit gate judges every staged path by the root's verdict, never by this project's`));
+      } else if (below && rootState.gated === null) {
+        // The commit gate cannot tell whether that root is gated, and hands every commit there to
+        // the machine's posture (ADR-0214); doctor said it judged this project (ADR-0235).
+        out.push(f('warn', 'gate-commit',
+          `${global} (pre-commit ${state.mode.reason}) - but this project is below the repository root (${below}), where git runs the commit gate, and the gate cannot tell whether that root is gated (${unreadableMarker(rootState)}): every commit there goes to the machine's posture, and this project's gate is not asked`,
+          `make ${path.join(below, 'research')} readable to the user git runs as`));
       } else if (below && !isProjectBelowTop(root)) {
         out.push(f('warn', 'gate-commit',
           `${global} (pre-commit ${state.mode.reason}) - but this project is below the repository root (${below}), where git runs the commit gate, and it is not recognised there: below the root the commit gate judges a folder holding ${PATHS.discovery} together with ${PATHS.raw}/ or the contract new-project writes`,
@@ -572,10 +579,18 @@ export function runDoctor(root, { env = process.env, gitPaths = {}, probe = prob
   const findings = [...machineHealth({ env, gitPaths, probe })];
   const role = machineRole(env);
 
-  // project shape
-  const gated = isGated(root);
-  findings.push(f(gated ? 'pass' : 'warn', 'project-gated',
-    gated ? `gated by ${GATE_MARKERS.filter((m) => exists(resolve(root, m)) || isDirectory(resolve(root, m))).join(', ')}` : 'no gate marker here - this project is not gated'));
+  // project shape. A marker doctor cannot look at is not "no gate marker here", which it said, READY,
+  // for a research/ it could not search - the command the commit hook's fail-open line names (a
+  // finding of fixing FP-033 (A-9), independent audit 2026-11-04, named in ADR-0214). Nothing in its
+  // research/ can be checked then - the overrides and handoff findings below are left out, where they
+  // said "none recorded" and "does not exist yet" - and the gates cannot judge it: a blocker (ADR-0235).
+  const marked = gatedState(root);
+  const gated = marked.gated;
+  findings.push(gated === null
+    ? f('fail', 'project-gated', `could not tell whether this project is gated - ${unreadableMarker(marked)}; what research/ holds was not checked`,
+      'make research/ readable to the user this runs as (or fix the fault the error names), then run doctor again')
+    : f(gated ? 'pass' : 'warn', 'project-gated',
+      gated ? `gated by ${GATE_MARKERS.filter((m) => exists(resolve(root, m)) || isDirectory(resolve(root, m))).join(', ')}` : 'no gate marker here - this project is not gated'));
 
   if (gated) {
     for (const finding of validateProject(root).findings) {
@@ -619,7 +634,7 @@ export function runDoctor(root, { env = process.env, gitPaths = {}, probe = prob
   if (counts.size) {
     findings.push(f('warn', 'overrides',
       [...counts].map(([kind, n]) => `${kind} x${n}`).join(', ')));
-  } else {
+  } else if (gated !== null) {
     findings.push(f('pass', 'overrides', 'none recorded'));
   }
 
@@ -641,7 +656,7 @@ export function runDoctor(root, { env = process.env, gitPaths = {}, probe = prob
 
   // the arrival question - composed ONCE, from the corpus already read
   const handoff = verifyHandoff(root, { corpus });
-  if (!handoff.ok) {
+  if (!handoff.ok && gated !== null) {
     // On a collector these are what a BUILDER would meet, so they are information, and
     // they say so. They used to be graded `pass` with the builder's wording, which on a
     // fresh collector project read "pass ... the corpus arrived without its ledger" when

@@ -175,3 +175,16 @@ staged here: this Windows host has no such folder mode.
   then has a platform side, and decision 4's edit-gate line is to be read again with it.
 - A marker error other than permission, I/O or a link loop met in practice (EBUSY on Windows for a
   marker held open, say): whether it is unknown or absent.
+
+## Amendment, 2026-11-09 - below the top level, doctor and the commands (ADR-0235)
+
+Decision 3's last sentence - the seven commands and doctor read null as no, as before - and two
+Consequences - doctor's "no gate marker here", and `isProjectBelowTop` reading an unreadable
+research/ as absent - no longer hold. ADR-0235 makes `isProjectBelowTop` answer null too, with
+`projectBelowTopState` naming the marker and the error; below the top level a project the gates
+judged keeps its block or ask, and when nothing judged answers other than allow, the posture
+decides, naming the folder, as decision 4 does at the top level. doctor fails its project-gated
+finding for such a folder, and the seven commands refuse it, exit 2, through `isGatedOrRefuse`.
+And the Context's "it is not staged here: this Windows host has no such folder mode" holds of
+mode bits only: an inheritable deny of list and read-attributes on research/ stages it on Windows,
+EPERM inside the folder (ADR-0235, Context).

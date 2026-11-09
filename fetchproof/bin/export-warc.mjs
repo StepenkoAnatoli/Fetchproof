@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { parseFlags, refuseUnknownFlags, checkFlagValues, kitCommand, operatorPath, writeBytes, writeFailure } from '../lib/core.mjs';
 import { exportWarc, readWarc } from '../lib/warc.mjs';
 import { evidenceAt } from '../lib/corpus.mjs';
-import { isGated } from '../lib/gate.mjs';
+import { isGatedOrRefuse } from '../lib/gate.mjs';
 import { GATE_MARKERS } from '../lib/scaffold.mjs';
 
 const { flags } = parseFlags(process.argv.slice(2));
@@ -30,7 +30,7 @@ ledger remain the evidence; this is a copy.
 }
 
 const root = process.cwd();
-if (!isGated(root)) {
+if (!isGatedOrRefuse('export-warc', root)) {
   process.stderr.write(`export-warc: ${root} is not a research project - it holds none of ${GATE_MARKERS.join(', ')}.\n`
     + `Run this from the project folder, or make one: ${kitCommand('new-project.mjs', '<dir> --topic "<topic>"')}\n`);
   process.exit(2);

@@ -129,6 +129,59 @@ test('evaluate blocks a project whose gate markers it cannot look at, and names 
   }
 });
 
+// A finding of fixing FP-033 (A-9), independent audit 2026-11-04, named in ADR-0214: below the top
+// level `isProjectBelowTop` and `stagedProjects` still read a research/ they could not look at as no
+// project - the edit gate there, and the commit gate when git could not list the tracked contracts,
+// answered "not gated". Unknown stays apart from absent below the top too, and a project above such
+// a folder still takes the paths below it (ADR-0235).
+test('below the top level, a folder whose research/ the gate cannot look at is unknown, never "no project"', () => {
+  const top = tempDir('fp-below-unreadable-');
+  const a = makeProject(path.join(top, 'packages', 'a'));
+  const research = path.join(a, 'research');
+  assert.equal(gateLib.isProjectBelowTop(a), true, 'the fixture is not a project below the top level, so this test proves nothing');
+  const staged = ['packages/a/src/app.js', 'README.md'];
+  for (const code of ['EACCES', 'EPERM', 'EIO']) {
+    withFailingCalls(insideOf(research), code, () => {
+      assert.equal(gateLib.isProjectBelowTop(a), null, `${code} inside research/ answered ${gateLib.isProjectBelowTop(a)}`);
+      // git could not list the tracked contracts, so each folder is asked of the disk
+      const groups = gateLib.stagedProjects(top, staged);
+      assert.deepEqual(groups.map((g) => [g.project, g.stagedPaths]), [['packages/a', ['src/app.js']]], `${code}: ${JSON.stringify(groups)}`);
+      assert.ok(gateLib.unreadableMarker(groups[0]).startsWith(`research/DISCOVERY.md: ${code}: `), gateLib.unreadableMarker(groups[0]));
+      const named = gateLib.stagedProjects(top, [...staged, 'packages/a/research/DISCOVERY.md']);
+      assert.equal(named[0]?.unreadable?.marker, PATHS.discovery, `a contract the staged list names is still unknown: ${JSON.stringify(named)}`);
+      // listed by git, but a contract new-project did not render, beside a research/raw/ the disk will not show
+      const listed = gateLib.stagedProjects(top, staged, { contracts: ['packages/a'], readContract: () => '# Notes on the survey\n' });
+      assert.equal(listed[0]?.unreadable?.marker, PATHS.raw, JSON.stringify(listed));
+      // the contract new-project rendered, read from the index, still makes it a project to judge
+      const rendered = gateLib.stagedProjects(top, staged, { contracts: ['packages/a'], readContract: () => '# Discovery Contract - a fixture\n' });
+      assert.deepEqual(rendered.map((g) => [g.project, Boolean(g.unreadable)]), [['packages/a', false]]);
+    });
+  }
+  for (const code of ['ENOENT', 'ENOTDIR']) {
+    withFailingCalls(insideOf(research), code, () => {
+      assert.equal(gateLib.isProjectBelowTop(a), false, `${code} is absence`);
+      assert.deepEqual(gateLib.stagedProjects(top, staged), [], `${code} is absence`);
+    });
+  }
+  // A project above such a folder still takes the paths below it, and the folder is named beside it.
+  const x = makeProject(path.join(a, 'vendor', 'x'));
+  withFailingCalls(insideOf(path.join(x, 'research')), 'EACCES', () => {
+    const groups = gateLib.stagedProjects(top, ['packages/a/vendor/x/src/f.js']);
+    assert.deepEqual(groups.map((g) => [g.project, g.stagedPaths, Boolean(g.unreadable)]),
+      [['packages/a', ['vendor/x/src/f.js'], false], ['packages/a/vendor/x', ['src/f.js'], true]], JSON.stringify(groups));
+  });
+  // The real thing, where a platform has it (the ubuntu CI jobs), as for the top level.
+  if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+    fs.chmodSync(research, 0o000);
+    try {
+      assert.equal(gateLib.isProjectBelowTop(a), null, 'a research/ this user may not search');
+      assert.equal(gateLib.stagedProjects(top, staged)[0]?.unreadable?.error?.code, 'EACCES');
+    } finally {
+      fs.chmodSync(research, 0o755);
+    }
+  }
+});
+
 test('diff-scope: a commit confined to research/ is allowed while the verdict fails', () => {
   const dir = makePassingProject();
   corrupt(dir, PATHS.discovery, (text) => text.replace('CLOSED', 'OPEN'));
@@ -1236,6 +1289,118 @@ test('the commit CLI hands a top level whose gate markers it cannot look at to t
   assert.equal(r.status, 2, `exit ${r.status}:\n${r.stdout}${r.stderr}`);
   assert.match(r.stderr, /gate: internal error - could not tell whether .+ is a gated project - research\/DISCOVERY\.md: EACCES/, r.stderr);
   assert.match(r.stderr, /readable/, 'it says what to change');
+});
+
+// A finding of fixing FP-033 (A-9), independent audit 2026-11-04, named in ADR-0214, at edit time
+// below the top level: a file in a project there whose research/ the edit gate could not look at was
+// "not a gated project", allowed on a fail-closed machine too. That folder may be the project that
+// judges the file, so the posture decides - unless a project above it answers other than allow,
+// which stands (ADR-0235).
+test('the edit gate sends a file below the top level whose project it cannot look at to the posture, and a project above it still judges', () => {
+  requireGit('a project below the repository root');
+  const top = tempDir('fp-edit-below-unreadable-');
+  assert.equal(spawnSync('git', fixtureInitArgs(), { cwd: top }).status, 0);
+  const hook = (file, preload, settings = null) => {
+    const config = path.join(tempDir(), 'fp.json');
+    if (settings) writeJson(config, settings);
+    const r = spawnSync(process.execPath, ['--import', preload, path.join(KIT_ROOT, 'hooks', 'edit-gate.mjs')], {
+      input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Write', cwd: top, tool_input: { file_path: file, content: 'x' } }),
+      encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: config },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout).hookSpecificOutput;
+  };
+  const a = makeProject(path.join(top, 'packages', 'a'));
+  const unreadableA = unreadablePreload(path.join(a, 'research'));
+  const app = path.join(a, 'src', 'app.js');
+  const open = hook(app, unreadableA);
+  assert.equal(open.permissionDecision, 'allow', 'a fail-open machine allows, with a note, a call it cannot judge');
+  assert.match(open.permissionDecisionReason, /could not tell whether .+packages.a is a gated project \(research\/DISCOVERY\.md: EACCES/,
+    `the folder was read as no project: ${open.permissionDecisionReason}`);
+  const asked = hook(app, unreadableA, { failOpen: false });
+  assert.equal(asked.permissionDecision, 'ask', asked.permissionDecisionReason);
+  assert.match(asked.permissionDecisionReason, /failOpen: false/, 'and names the posture that decided');
+  assert.equal(hook(app, unreadableA, { failOpen: false, editGate: { mode: 'hard-block' } }).permissionDecision, 'deny');
+  // A failing project above the folder is asked, on a fail-open machine too.
+  const x = makeProject(path.join(a, 'vendor', 'x'));
+  const failing = hook(path.join(x, 'src', 'f.js'), unreadablePreload(path.join(x, 'research')));
+  assert.equal(failing.permissionDecision, 'ask', `the project above the folder did not judge the file: ${failing.permissionDecisionReason}`);
+  assert.match(failing.permissionDecisionReason, /the build is not ready/);
+  // A passing one above it allows only as far as the posture does.
+  const b = makePassingProject(path.join(top, 'packages', 'b'));
+  const y = makeProject(path.join(b, 'vendor', 'y'));
+  const unreadableY = unreadablePreload(path.join(y, 'research'));
+  const passed = hook(path.join(y, 'src', 'f.js'), unreadableY);
+  assert.equal(passed.permissionDecision, 'allow', passed.permissionDecisionReason);
+  assert.match(passed.permissionDecisionReason, /could not tell whether .+vendor.y is a gated project/, passed.permissionDecisionReason);
+  assert.equal(hook(path.join(y, 'src', 'f.js'), unreadableY, { failOpen: false }).permissionDecision, 'ask');
+});
+
+// The same finding at commit time: where git could not list the tracked contracts each folder is
+// asked of the disk, and a research/ the gate could not look at was no project - "not gated", exit 0,
+// on a fail-closed machine too; and where git lists them, a tracked contract new-project did not
+// render was no project beside a research/raw/ the disk would not show. Nothing gated has been found
+// for those paths, so the posture decides, exit 2, unless a project the gate judged blocks (ADR-0235).
+test('the commit CLI does not read a project below the top level that it cannot look at as no project', () => {
+  requireGit('a project below the repository root');
+  const top = tempDir('fp-commit-below-unreadable-');
+  const git = (args) => {
+    const r = spawnSync('git', args, { cwd: top, encoding: 'utf8' });
+    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
+  };
+  git(fixtureInitArgs());
+  git(['config', 'user.email', 'fixture@example.invalid']);
+  git(['config', 'user.name', 'Fixture']);
+  const a = makeProject(path.join(top, 'packages', 'a'), { content: true });
+  const data = makeProject(path.join(top, 'data'));
+  writeText(path.join(data, 'research', 'DISCOVERY.md'), '# Notes on the survey\n');
+  git(['add', '-A', '-f']);
+  git(fixtureCommitArgs('a monorepo'));
+  const gate = (preload, staged, extraEnv = {}) => spawnSync(process.execPath, ['--import', preload, path.join(KIT_ROOT, 'bin', 'gate.mjs'),
+    '--gate', 'commit', ...staged.flatMap((p) => ['--staged', p])], {
+    cwd: top, encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: path.join(tempDir(), 'absent.json'), ...extraEnv },
+  });
+  // An index git cannot read: `git ls-files` fails, so no contract is listed.
+  const index = path.join(tempDir(), 'index');
+  writeText(index, 'not an index\n');
+  const unlisted = gate(unreadablePreload(path.join(a, 'research')), ['packages/a/src/app.js'], { GIT_INDEX_FILE: index });
+  assert.equal(unlisted.status, 2, `exit ${unlisted.status}:\n${unlisted.stdout}${unlisted.stderr}`);
+  assert.match(unlisted.stderr, /gate: internal error - could not tell whether packages\/a is a gated project - research\/DISCOVERY\.md: EACCES/, unlisted.stderr);
+  assert.match(unlisted.stderr, /readable/, 'it says what to change');
+  const unreadableData = unreadablePreload(path.join(data, 'research'));
+  const listed = gate(unreadableData, ['data/model.py']);
+  assert.equal(listed.status, 2, `exit ${listed.status}:\n${listed.stdout}${listed.stderr}`);
+  assert.match(listed.stderr, /could not tell whether data is a gated project - research\/raw: EACCES/, listed.stderr);
+  // A project the gate judged and that blocks keeps its block, and the folder is named beside it.
+  const both = gate(unreadableData, ['data/model.py', 'packages/a/src/app.js']);
+  assert.equal(both.status, 1, `exit ${both.status}:\n${both.stdout}${both.stderr}`);
+  assert.match(both.stderr, /BLOCKED in packages\/a/);
+  assert.match(both.stderr, /research gate: could not tell whether data is a gated project - research\/raw: EACCES.*, so it was not judged/, both.stderr);
+});
+
+// A finding of documenting preflight's exit codes, FP-014 (C-4, B-8), independent audit 2026-11-04:
+// preflight read a gate marker it could not look at as none of the four and exited 0, "not gated", in
+// both output modes; `brief --state` said "template (not a research project - no gate)" and
+// `audit --list` "no audits yet", exit 0; the commands that refuse outside a project said it held
+// none of the markers and offered new-project. Each names the folder, the marker and the error, writes
+// nothing on stdout, and exits 2 (ADR-0235).
+test('preflight and the commands that need a research project refuse one whose gate markers they cannot look at', () => {
+  const dir = makeProject();
+  const preload = unreadablePreload(path.join(dir, 'research'));
+  const runs = [['preflight'], ['preflight', '--json'], ['audit'], ['audit', '--list'], ['brief'], ['brief', '--state'],
+    ['export-warc'], ['measure'], ['prior'], ['timeline']];
+  for (const [command, ...args] of runs) {
+    const r = spawnSync(process.execPath, ['--import', preload, path.join(KIT_ROOT, 'bin', `${command}.mjs`), ...args], {
+      cwd: dir, encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: path.join(tempDir(), 'absent.json') },
+    });
+    const said = `${[command, ...args].join(' ')}: exit ${r.status}\n${r.stdout}${r.stderr}`;
+    assert.equal(r.status, 2, said);
+    assert.ok(r.stderr.startsWith(`${command}: could not tell whether `), said);
+    assert.match(r.stderr, /is a research project - research\/DISCOVERY\.md: EACCES/, said);
+    assert.match(r.stderr, /readable/, said);
+    assert.doesNotMatch(r.stdout + r.stderr, /holds none of|new-project/, said);
+    assert.equal(r.stdout, '', `nothing on stdout, so a --json reader has no verdict to misread - ${said}`);
+  }
 });
 
 // Independent audit 2026-11-04, FP-020 (F-1): every ask the edit gate gave kept its reason in

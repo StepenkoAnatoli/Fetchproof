@@ -14,7 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { evaluate, isGated, gatedState, unreadableMarker, isProjectBelowTop, isPhaseOneEdit, stdinIsReadable } from '../lib/gate.mjs';
+import { evaluate, isGated, gatedState, unreadableMarker, projectBelowTopState, isPhaseOneEdit, stdinIsReadable } from '../lib/gate.mjs';
 import { loadConfig } from '../lib/machine.mjs';
 import { PATHS } from '../lib/core.mjs';
 
@@ -141,11 +141,13 @@ const within = (dir, file) => {
 // unreadable research/ outside the repository decides nothing.
 function gated(dir) {
   const state = gatedState(dir);
-  if (state.gated !== null) return state.gated;
+  return state.gated !== null ? state.gated : cannotTell(dir, state);
+}
+function cannotTell(dir, state) {
   const why = `the edit gate could not tell whether ${dir} is a gated project (${unreadableMarker(state)})`;
   if (failOpen()) {
     process.stderr.write(`edit gate: ${why} - allowing\n`);
-    emit('allow', `${why}, so it did not judge this call`);
+    emit('allow', `${why}, so it could not judge this call`);
   }
   process.stderr.write(`edit gate: ${why} - not allowing (failOpen: false)\n`);
   return failClosed(why);
@@ -175,6 +177,14 @@ function projectRoot(dir) {
 // of research/research/plan.json had made research/ the nearest "project", and every later
 // write to the real research/raw/ and research/GATE_OFF asked instead of being denied (review
 // of #309, 2026-10-18). null: the file belongs to no project.
+//
+// A folder below the top level whose research/ could not be looked at had read as no project, and
+// with none above it the edit was "not a gated project", on a fail-closed machine too (a finding of
+// fixing FP-033 (A-9), independent audit 2026-11-04, named in ADR-0214). It may be the project that
+// judges the file, so it is `unsure` (ADR-0235): the farthest such folder below the nearest project -
+// for a file inside a research/ that cannot be read, every folder between is unreadable because that
+// one is. The walk still goes on to a project above it, whose verdict stands; below a gated top
+// level, which judges alone (ADR-0182), it decides nothing.
 function projectsOf(file) {
   const ancestors = [];
   for (let d = path.dirname(file); ; d = path.dirname(d)) {
@@ -189,10 +199,17 @@ function projectsOf(file) {
   const bound = repositoryTop(existing) ?? (within(cwdRoot(), file) ? cwdRoot() : null);
   if (!bound) return null;
   const boundGated = gated(bound);
-  const below = ancestors.filter((d) => d !== bound && within(bound, d) && isProjectBelowTop(d));
+  const below = [];
+  let unsure = null;
+  for (const d of ancestors) {
+    if (d === bound || !within(bound, d)) continue;
+    const state = projectBelowTopState(d);
+    if (state.project) below.push(d);
+    else if (state.project === null && !below.length && !boundGated) unsure = { dir: d, state };
+  }
   const guards = boundGated ? [...below, bound] : below;
-  if (!guards.length) return null;
-  return { root: boundGated ? bound : below[0], guards };
+  if (!guards.length) return unsure ? { unsure } : null;
+  return { root: boundGated ? bound : below[0], guards, unsure };
 }
 let cwdProject;
 const cwdRoot = () => (cwdProject ??= projectRoot(cwd));
@@ -202,11 +219,16 @@ const cwdRoot = () => (cwdProject ??= projectRoot(cwd));
 const input = payload.tool_input && typeof payload.tool_input === 'object' ? payload.tool_input : {};
 const targets = [input.file_path, input.notebook_path].filter((t) => typeof t === 'string' && t)
   .map((t) => path.resolve(cwd, t));
+const placed = targets.map((file) => ({ file, ...projectsOf(file) }));
 const judged = targets.length
-  ? targets.map((file) => ({ file, ...projectsOf(file) })).filter((t) => t.root)
+  ? placed.filter((t) => t.root)
   : (isGated(cwdRoot()) ? [{ file: null, root: cwdRoot(), guards: [] }] : []);
+// A folder a target may belong to and the gate could not look at: a deny or an ask from the
+// projects found still stands, and an allow is the posture's to give (ADR-0235).
+const unsure = placed.find((t) => t.unsure)?.unsure ?? null;
+const allow = (reason) => (unsure ? cannotTell(unsure.dir, unsure.state) : emit('allow', reason));
 
-if (!judged.length) emit('allow', 'not a gated project');
+if (!judged.length) allow('not a gated project');
 
 // research/raw/ is written by the collector and nothing else: captures and the ledger are
 // fetched, never typed (AGENTS.md), and a ledger line forged with a correct hash and chain
@@ -230,7 +252,7 @@ if (judged.some((t) => guarded(t, gateOffIn))) {
 }
 const owed = judged.filter((t) => !t.file || !isPhaseOneEdit(t.root, t.file));
 if (!owed.length) {
-  emit('allow', 'phase-1 work: research/ and the project\'s own scaffolding are what phase 1 edits');
+  allow('phase-1 work: research/ and the project\'s own scaffolding are what phase 1 edits');
 }
 
 let verdict;
@@ -251,7 +273,7 @@ try {
   failClosed(`the edit gate failed (${err.message}) and could not judge this call`);
 }
 
-if (verdict.allow) emit('allow', verdict.reason);
+if (verdict.allow) allow(verdict.reason);
 
 const mode = loadConfig().editGate.mode;
 if (mode === 'off') emit('allow', `the edit gate is off (editGate.mode=off); the verdict was: ${verdict.reason}`);

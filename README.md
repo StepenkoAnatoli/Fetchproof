@@ -680,7 +680,10 @@ The full table, including the release-evidence validators and the artifact forma
 `--json`, and 2 when it is called wrongly, such as with an option or a check name it does not
 know. A folder holding none of the four gate markers is not gated, and preflight exits 0 there
 too; with `--json` it says `"pass": false`, because nothing was judged and no permission to
-build was established.
+build was established. A gate marker it cannot look at - a `research/` this user may not search,
+an I/O error - is not "none": preflight names the folder, the marker and the error on stderr,
+prints nothing on stdout, and exits 2, as audit, brief, export-warc, measure, prior and timeline
+do (ADR-0235).
 
 The release-evidence validators ([listed in the kit reference](fetchproof/README.md#what-is-built))
 map their status to an exit code, and exit 2 when they are called wrongly:

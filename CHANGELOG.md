@@ -5,6 +5,31 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a `research/` the kit cannot look at is named, not read as no project - below the top level,
+  in doctor, and in preflight and the six other commands that need a project** (two findings of fixing
+  FP-033 (A-9), independent audit 2026-11-04, named in ADR-0214's Consequences, and a finding of
+  documenting FP-014 (C-4, B-8) of the same audit; ADR-0235, ADR-0214 amended). ADR-0214 made a gate
+  marker the filesystem will not show unknown at the top level and left three readers as they were.
+  Below the top level `isProjectBelowTop` read a `research/` this user may not search, or an I/O
+  error, as no project: the edit gate allowed a file in such a project as "not a gated project", on a
+  fail-closed machine too, and so did the commit gate when git could not list the tracked contracts,
+  or when a contract it lists is not one new-project rendered and `research/raw/` would not show.
+  doctor said "no gate marker here - this project is not gated", READY, with "none recorded" and "does
+  not exist yet" about the folder it had not read. preflight said the folder "holds none of the four
+  gate markers" and exited 0 in both output modes, as `brief --state` and `audit --list` did in their
+  words; audit, brief, export-warc, measure, prior and timeline refused, exit 2, with that false
+  reason and new-project as the fix. Now such a folder below the top level is unknown: a project above
+  it still judges what is below it, and its block or ask stands; when nothing judged answers other
+  than allow, the machine's posture decides, naming the folder, the marker and the error - the commit
+  gate exits 2, the edit gate allows with that note on a fail-open machine and answers in
+  `editGate.mode` on a fail-closed one. doctor fails its project-gated finding, naming them, claims
+  nothing of `research/`, and from a project below a root the gate cannot look at warns that the
+  posture decides every commit there. The seven commands refuse, exit 2, naming the folder, the marker
+  and the error, with nothing on stdout - preflight's `--json` included - through one function,
+  `isGatedOrRefuse`; for preflight, 2 now also means no verdict was formed. Probed on Windows with an
+  inheritable deny of list and read-attributes on `research/`, which fails access and stat inside it
+  with EPERM; the tests make it unreadable through a preload or an in-process patch everywhere, and
+  with chmod 000 on the ubuntu CI jobs. Six tests.
 - **Fixed: the commit hook reads its posture from the file the kit's modules read, also when only
   `FETCHPROOF_HOME` is set** (a finding of 2026-11-09, made writing the README's "When the commit gate
   cannot judge"; ADR-0234, a bug fix under the freeze). The hook decides a commit by the machine's posture

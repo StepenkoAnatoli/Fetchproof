@@ -399,6 +399,41 @@ test('an ungated project is reported as such rather than judged', () => {
   assert.equal(find(report.findings, 'preflight'), undefined, 'there is nothing to judge');
 });
 
+/**
+ * Run `fn` while access(2) and stat(2) fail with EACCES for every path inside `folder`: what a
+ * research/ this user may not search gives on POSIX, made where any platform can make it.
+ */
+function withUnreadable(folder, fn) {
+  const inside = `${path.resolve(folder)}${path.sep}`;
+  const real = { accessSync: fs.accessSync, statSync: fs.statSync };
+  for (const name of Object.keys(real)) {
+    fs[name] = function unreadable(target, ...rest) {
+      if (path.resolve(String(target)).startsWith(inside)) throw Object.assign(new Error(`EACCES: synthetic, ${name} '${target}'`), { code: 'EACCES' });
+      return real[name].call(this, target, ...rest);
+    };
+  }
+  try { return fn(); } finally { Object.assign(fs, real); }
+}
+
+// A finding of fixing FP-033 (A-9), independent audit 2026-11-04, named in ADR-0214: doctor read a
+// research/ it could not look at as no marker and said "no gate marker here - this project is not
+// gated", READY - the command the commit hook's fail-open line names - with "none recorded" and "does
+// not exist yet" about the folder it had not read. It says it could not look, names the marker and the
+// error, claims nothing of research/, and is not READY (ADR-0235).
+test('doctor says it could not look at a research/ the filesystem will not show, names the marker, and is not READY', () => {
+  const dir = makePassingProject();
+  const { env } = machine({});
+  const report = withUnreadable(path.join(dir, 'research'), () => runDoctor(dir, { env, probe: READY, record: false }));
+  const gated = find(report.findings, 'project-gated');
+  assert.equal(gated.severity, 'fail', `${gated.severity}: ${gated.detail}`);
+  assert.match(gated.detail, /could not tell whether this project is gated - research\/DISCOVERY\.md: EACCES/);
+  assert.doesNotMatch(gated.detail, /no gate marker/);
+  assert.match(gated.fix, /readable/);
+  assert.equal(report.ok, false, 'READY over a project doctor could not look at');
+  assert.equal(find(report.findings, 'overrides'), undefined, `"none recorded" of a log it could not read: ${JSON.stringify(find(report.findings, 'overrides'))}`);
+  assert.equal(report.findings.filter((x) => x.name.startsWith('handoff')).length, 0, 'no handoff finding is about a folder it could not read');
+});
+
 test('doctor is read-only about the corpus', () => {
   const dir = makePassingProject();
   const before = readText(resolve(dir, PATHS.ledger));
@@ -802,6 +837,29 @@ test('gateHealth from a project below the repository root says where the commit 
   assert.equal(shadowed.severity, 'warn', shadowed.detail);
   assert.match(shadowed.detail, /itself a gated project/);
   assert.ok(shadowed.detail.includes(path.basename(top)), shadowed.detail);
+});
+
+// The same finding below the root: a root whose research/ the commit gate cannot look at hands every
+// commit there to the machine's posture (ADR-0214), and doctor, from a project below it, said "pass ...
+// it judges the staged paths under this project by this project's gate" (ADR-0235).
+test('gateHealth from a project below a root whose gate markers it cannot look at says the posture decides there', () => {
+  requireGit('a project below the repository root');
+  const { dir, env } = machine({ settings: {} });
+  writeText(env.FETCHPROOF_INSTALL_STATE, JSON.stringify({ kitHome: KIT_ROOT }));
+  const gitEnv = { ...env, GIT_CONFIG_GLOBAL: path.join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
+  writeText(gitEnv.GIT_CONFIG_GLOBAL, `[core]\n hooksPath = ${JSON.stringify(path.join(KIT_ROOT, 'githooks').replace(/\\/g, '/'))}\n`);
+  const top = tempDir('fp-doctor-mono-unreadable-');
+  assert.equal(spawnSync('git', fixtureInitArgs(), { cwd: top, env: gitEnv }).status, 0);
+  const project = makeProject(path.join(top, 'packages', 'a'), { content: true });
+  assert.equal(spawnSync('git', ['add', 'packages/a/research/DISCOVERY.md'], { cwd: top, env: gitEnv }).status, 0);
+  fs.mkdirSync(path.join(top, 'research', 'raw'), { recursive: true });
+  const finding = withUnreadable(path.join(top, 'research'),
+    () => find(gateHealth(project, { env: gitEnv, gitPaths: { env: gitEnv, cwd: project }, record: false }), 'gate-commit'));
+  assert.equal(finding.severity, 'warn', finding.detail);
+  assert.match(finding.detail, /cannot tell whether that root is gated \(research\/DISCOVERY\.md: EACCES/, finding.detail);
+  assert.match(finding.detail, /machine's posture/);
+  assert.doesNotMatch(finding.detail, /judges the staged paths under this project/);
+  assert.match(finding.fix, /readable/);
 });
 
 // --- what do the hooks hand on to? ---------------------------------------------------

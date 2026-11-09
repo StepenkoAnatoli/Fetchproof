@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { PATHS, resolve, exists, isDirectory, presence, readJson, readText, tempBase, foldLineEndings } from './core.mjs';
+import { PATHS, resolve, exists, isRegularFile, presence, readJson, readText, tempBase, foldLineEndings } from './core.mjs';
 import { GATE_MARKERS, TEMPLATE_DIR } from './scaffold.mjs';
 import { runPreflight, verdictContext, readGateState, fixCommand } from './preflight.mjs';
 import { readCorpus } from './corpus.mjs';
@@ -100,6 +100,22 @@ export function unreadableMarker(state) {
   return marker ? `${marker}: ${error?.message ?? error}` : 'a gate marker could not be looked at';
 }
 
+/**
+ * For a command that works in a research project, asked after its usage checks: `isGated`'s true or
+ * false, or - when it is null - a refusal on stderr naming the folder, the marker and the error, and
+ * exit 2, with nothing on stdout, so a `--json` reader has no verdict to misread. These commands read
+ * null as no: on a research/ this user may not search, preflight said "holds none of the four gate
+ * markers" and exited 0, and the commands that refuse outside a project said the same and offered
+ * new-project (a finding of documenting FP-014 (C-4, B-8), independent audit 2026-11-04; ADR-0235).
+ */
+export function isGatedOrRefuse(command, root, { done = 'Nothing was written.' } = {}) {
+  const state = gatedState(root);
+  if (state.gated !== null) return state.gated;
+  process.stderr.write(`${command}: could not tell whether ${root} is a research project - ${unreadableMarker(state)}. ${done}\n`
+    + `Make ${RESEARCH}/ readable to the user this runs as (or fix the fault the error names), then run it again.\n`);
+  process.exit(2);
+}
+
 /** The project's path from the top level, as git spells it, with a trailing slash; '' at the top. */
 function projectPrefix(top, root) {
   if (!top) return '';
@@ -129,13 +145,47 @@ export function isKitContract(text) {
  * both gates on the builder's machine (second review, the same day). The top level keeps the
  * four markers. `named` is the set of paths a caller already knows of, such as the staged list,
  * whose deletions are still this project's: `git rm research/DISCOVERY.md` does not ungate it.
+ *
+ * true, false, or null when it could not tell: the contract, research/raw/ or the contract's text
+ * would not show - a research/ this user may not search, an I/O error. Every such failure had read
+ * as absent, so a project below the top level that the filesystem would not show was no project to
+ * the edit gate, nor to the commit gate when git could not list the tracked contracts (a finding of
+ * fixing FP-033 (A-9), independent audit 2026-11-04, named in ADR-0214; ADR-0235).
  */
-export function isProjectBelowTop(dir, { named = null, rel = null } = {}) {
+export function isProjectBelowTop(dir, options = {}) {
+  return projectBelowTopState(dir, options).project;
+}
+
+/** `isProjectBelowTop`'s answer as `{ project, unreadable }`, `unreadable` the marker and the error when it is null. */
+export function projectBelowTopState(dir, { named = null, rel = null } = {}) {
+  const has = (set) => Boolean(named && rel !== null && named[set].has(rel));
   const contract = resolve(dir, PATHS.discovery);
-  const namedContract = Boolean(named && rel !== null && named.contracts.has(rel));
-  if (!exists(contract) && !namedContract) return false;
-  if (isDirectory(resolve(dir, PATHS.raw)) || Boolean(named && rel !== null && named.rawDirs.has(rel))) return true;
-  return isKitContract(readText(contract));
+  const seen = presence(contract);
+  let unreadable = seen.present === null ? { marker: PATHS.discovery, error: seen.error } : null;
+  const answer = () => ({ project: unreadable ? null : false, unreadable });
+  if (seen.present !== true && !has('contracts')) return answer();
+  if (has('rawDirs')) return A_PROJECT;
+  const raw = presence(resolve(dir, PATHS.raw), { directory: true });
+  if (raw.present === true) return A_PROJECT;
+  const read = contractOnDisk(contract);
+  if (isKitContract(read.text)) return A_PROJECT;
+  unreadable ??= raw.present === null ? { marker: PATHS.raw, error: raw.error }
+    : read.error ? { marker: PATHS.discovery, error: read.error } : null;
+  return answer();
+}
+
+const A_PROJECT = Object.freeze({ project: true, unreadable: null });
+const NO_PROJECT = Object.freeze({ project: false, unreadable: null });
+
+/** A contract's text as `readText` reads it, or the error that kept a file that is there from being read. */
+function contractOnDisk(file) {
+  const text = readText(file);
+  if (text !== null || !isRegularFile(file)) return { text };
+  try {
+    return { text: fs.readFileSync(file, 'utf8') };
+  } catch (error) {
+    return { text: null, error };
+  }
 }
 
 /**
@@ -149,6 +199,14 @@ export function isProjectBelowTop(dir, { named = null, rel = null } = {}) {
  * watchdog, in a repository that has no project at all. A candidate with no research/raw/ on
  * disk has its contract read (`contractText`). Without `contracts` (git could not list them)
  * each directory with a research/ folder is asked of the disk, one stat for one without.
+ *
+ * A folder whose research/ could not be looked at (`isProjectBelowTop` null) is not "no project"
+ * either (ADR-0235): it comes back as a group of its own, carrying `unreadable` - the marker and the
+ * error - and the staged paths it may be the project of, which still go on to any project above it.
+ * Its paths had gone on as if it were no project, and when there was none above them the commit
+ * was "not gated", on a fail-closed machine too. A path names the farthest such folder below the
+ * project it belongs to: for a path inside a research/ that cannot be read, every folder between
+ * is unreadable because that one is.
  *
  * Found 2026-10-13: git runs pre-commit with the top level as cwd, which carried no marker, so
  * the gate answered "not-gated" before it read a staged path - code staged in a failing
@@ -170,36 +228,49 @@ export function stagedProjects(top, stagedPaths, { contracts = null, readContrac
     for (let at = n.indexOf(rawMark); at > 0; at = n.indexOf(rawMark, at + 1)) named.rawDirs.add(n.slice(0, at));
   }
   const candidates = Array.isArray(contracts) ? new Set([...contracts, ...named.contracts]) : null;
+  // raw/ when it is there; otherwise the contract itself, read from the index - a clone whose
+  // repository ignores raw/ folders has none, and the project is still one.
+  const tracked = (rel) => {
+    if (named.rawDirs.has(rel)) return A_PROJECT;
+    const raw = presence(resolve(resolve(top, rel), PATHS.raw), { directory: true });
+    if (raw.present === true || isKitContract(readContract(rel))) return A_PROJECT;
+    return raw.present === null ? { project: null, unreadable: { marker: PATHS.raw, error: raw.error } } : NO_PROJECT;
+  };
   const known = new Map();
-  const isProject = (rel) => {
-    let answer = known.get(rel);
-    if (answer === undefined) {
+  const stateOf = (rel) => {
+    let state = known.get(rel);
+    if (state === undefined) {
       if (candidates) {
-        // raw/ when it is there; otherwise the contract itself, read from the index - a clone
-        // whose repository ignores raw/ folders has none, and the project is still one.
-        answer = candidates.has(rel) && (named.rawDirs.has(rel) || isDirectory(resolve(resolve(top, rel), PATHS.raw))
-          || isKitContract(readContract(rel)));
+        state = candidates.has(rel) ? tracked(rel) : NO_PROJECT;
       } else {
         const dir = resolve(top, rel);
-        answer = (isDirectory(resolve(dir, 'research')) || named.contracts.has(rel) || named.rawDirs.has(rel))
-          && isProjectBelowTop(dir, { named, rel });
+        state = presence(resolve(dir, 'research'), { directory: true }).present === false
+          && !named.contracts.has(rel) && !named.rawDirs.has(rel) ? NO_PROJECT : projectBelowTopState(dir, { named, rel });
       }
-      known.set(rel, answer);
+      known.set(rel, state);
     }
-    return answer;
+    return state;
   };
   const groups = new Map();
+  const unknown = new Map();
+  const add = (into, dir, rest, extra = {}) => {
+    if (!into.has(dir)) into.set(dir, { project: dir, root: resolve(top, dir), stagedPaths: [], ...extra });
+    into.get(dir).stagedPaths.push(rest);
+  };
   for (const n of names) {
+    let unsure = null;
     // Each parent of the path, nearest first; the top level itself ('') is never one.
     for (let cut = n.lastIndexOf('/'); cut > 0; cut = n.lastIndexOf('/', cut - 1)) {
       const dir = n.slice(0, cut);
-      if (!isProject(dir)) continue;
-      if (!groups.has(dir)) groups.set(dir, { project: dir, root: resolve(top, dir), stagedPaths: [] });
-      groups.get(dir).stagedPaths.push(n.slice(cut + 1));
+      const state = stateOf(dir);
+      if (state.project === null) unsure = { dir, state, rest: n.slice(cut + 1) };
+      if (!state.project) continue;
+      add(groups, dir, n.slice(cut + 1));
       break;
     }
+    if (unsure) add(unknown, unsure.dir, unsure.rest, { unreadable: unsure.state.unreadable });
   }
-  return [...groups.values()];
+  return [...groups.values(), ...unknown.values()];
 }
 
 /**

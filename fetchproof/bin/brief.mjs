@@ -5,7 +5,7 @@ import { parseFlags, PATHS, refuseUnknownFlags, checkFlagValues, kitCommand, wri
 import { renderBrief, briefState, JUDGED_SECTIONS, judgedSection } from '../lib/brief.mjs';
 import { readCorpus } from '../lib/corpus.mjs';
 import { runPreflight } from '../lib/preflight.mjs';
-import { isGated } from '../lib/gate.mjs';
+import { isGatedOrRefuse } from '../lib/gate.mjs';
 import { GATE_MARKERS } from '../lib/scaffold.mjs';
 
 const { flags } = parseFlags(process.argv.slice(2));
@@ -30,12 +30,17 @@ means the next agent re-researches everything you just verified.
   process.exit(0);
 }
 
+// `--state` said "template (not a research project - no gate)", exit 0, of a research/ it could not
+// look at: a gate marker it cannot look at is a refusal on both paths, naming the folder and the
+// error (ADR-0235).
+const gated = isGatedOrRefuse('brief', root, { done: 'Nothing was read or written.' });
+
 // The verdict `--state` prints beside the brief's state. The brief comes after PASS, yet it
 // reads `authored` however the gate stands, and `--state` printed no verdict, so "brief
 // authored" could be reported as progress on a project with blocking findings (independent
 // audit 2026-11-04, FP-057 (F-10)). The same call as the drafting path below.
 function gateReading() {
-  if (!isGated(root)) return { label: 'not a research project - no gate', fails: false };
+  if (!gated) return { label: 'not a research project - no gate', fails: false };
   try {
     const verdict = runPreflight(root, { corpus });
     return verdict.pass ? { label: 'gate PASS', fails: false }
@@ -68,7 +73,7 @@ if (flags.state) {
 // Outside a research project there is nothing to draft a brief from, and writing research/ there
 // litters a folder that is not a project - a later new-project in it kept the stray file
 // (found 2026-09-28). preflight already says "not gated"; a writer refuses instead.
-if (!isGated(root)) {
+if (!gated) {
   process.stderr.write(`brief: ${root} is not a research project - it holds none of ${GATE_MARKERS.join(', ')}. Nothing was written.\n`
     + `Run this from the project folder, or make one: ${kitCommand('new-project.mjs', '<dir> --topic "<topic>"')}\n`);
   process.exit(2);
