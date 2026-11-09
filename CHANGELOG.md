@@ -5,6 +5,22 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a capture no ledger entry records and no evidence row cites is no cache hit, and its page is
+  fetched again** (independent audit 2026-11-04, FP-019 (E-5); ADR-0240). The collector writes a capture,
+  then appends its ledger entry, and the cache was built from the files on disk by their date alone, so a
+  collector stopped between the two - killed, out of disk, or refused by a ledger whose tail was torn or
+  whose chain was broken - left a capture that every later run took for a cache hit for `refreshDays`:
+  after `doctor --fix-arity` had repaired a torn ledger, the next run answered `cached` for the very page
+  the refused append had paid for, a run's budget gave the page no slot, a search held it as captured, and
+  phase 0 counted it cached. It could never be cited (`fetch-entry-exists`), and only
+  `hygiene/uncited-capture` warned. `cacheDecision` now asks the record - the ledger's entries and the
+  evidence rows - and answers `unrecorded` for such a stray, and the collector, its dry run, the run's
+  budget, a search and phase 0 all ask so. The page is fetched again: the same bytes on the same day are
+  written to the stray's own name and recorded there; a page that changed is written beside it, recorded
+  and current, and hygiene still names the stray. A capture a row cites stays a hit though no entry names
+  it - that ledger lost entries, which handoff names with its remedy - so a corpus whose ledger was lost is
+  not fetched again page by page once a new fetch starts a ledger. The log says why a stray's page was
+  fetched: "refreshed: no ledger entry records the last capture, <file>".
 - **Fixed: a table GitHub hides past a paragraph it writes inside a tag, after footnote definitions or link
   reference definitions in a tight list item, or past a text that shares its line with a footnote definition, is
   no longer judged; a block's remedy counts the markup over the whole line; and a bogus comment left open is named

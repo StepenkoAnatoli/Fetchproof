@@ -282,6 +282,33 @@ test('F12: after the documented repair, collection resumes', () => {
   assert.equal(readLedger(dir).entries.length, 2);
 });
 
+// Independent audit 2026-11-04, FP-019 (E-5): the refusal above is at the record - after the fetch
+// and after the capture was written - so it leaves a capture no entry records. Once the ledger was
+// repaired, that capture was a cache hit for `refreshDays`: the page paid for was never recorded
+// and could never be cited. It is fetched again, and the same bytes land on the capture's own
+// name, which the new entry records (ADR-0240). The day is fixed, so the two writes share a name.
+test('F12: after the repair, the page whose record the damaged ledger refused is fetched again and recorded', () => {
+  const day = { date: '2026-10-01', now: new Date('2026-10-02T12:00:00Z') };
+  const dir = makePassingProject(undefined, { date: day.date });
+  const file = resolve(dir, PATHS.ledger);
+  writeText(file, `${readText(file)}{"seq":2,"at":"2026-01-0`);
+  const url = 'https://x.invalid/refused';
+  let fetched = 0;
+  const scrape = (u) => { fetched += 1; return adapter(u); };
+  assert.throws(() => collectOne(dir, url, { corpus: readCorpus(dir), runScrape: scrape, ...day }),
+    (err) => err.code === 'LEDGER_TORN_TAIL' || err.code === 'LEDGER_DAMAGED');
+  const left = readCorpus(dir).captures.byUrl.get(url)?.file;
+  assert.ok(left, 'the refused append left no capture behind, so this proves nothing');
+  assert.equal(repairLedgerTail(dir).repaired, true);
+
+  const outcome = collectOne(dir, url, { corpus: readCorpus(dir), runScrape: scrape, ...day });
+  assert.equal(fetched, 2, `the capture the refused append left was taken for the page: ${outcome.status} (${outcome.reason})`);
+  assert.equal(outcome.status, 'collected');
+  const entries = readLedger(dir).entries;
+  assert.deepEqual([entries.length, entries[entries.length - 1].raw], [2, left], 'the new entry records the capture on disk');
+  assert.equal(verifyLedger(dir).ok, true);
+});
+
 // ---------------------------------------------------------------- lock ownership
 //
 // Added 2026-09-21. `release()` read the lock, and if it could not PARSE it, unlinked it

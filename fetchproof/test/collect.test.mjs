@@ -132,6 +132,64 @@ test('a cache hit spends nothing and never touches the adapter', () => {
   assert.equal(called, 0);
 });
 
+// A fixed day, and a moment within the refresh window of it, so a capture planted here and the
+// one the collector writes land on one name whatever the clock says.
+const STRAY_DAY = '2026-10-01';
+const STRAY_NOW = new Date('2026-10-02T12:00:00Z');
+
+// Independent audit 2026-11-04, FP-019 (E-5): collectOne writes the capture, then appends its
+// ledger entry, and the cache is built from the files on disk - so a collector stopped between
+// the two (killed, out of disk, or refused by a damaged ledger) left a capture no entry records,
+// which every later run took for a cache hit for `refreshDays`: the page was never fetched again
+// and could never be cited. writeRaw alone leaves exactly that file. Such a stray is no hit now:
+// the page is fetched again, and the same bytes on the same day land on the stray's own name,
+// which the new entry records (ADR-0240).
+test('a capture no ledger entry records and no row cites is fetched again, and the same page is recorded under its name', () => {
+  const dir = makeProject();
+  collectOne(dir, 'https://x.invalid/a', { corpus: readCorpus(dir), runScrape: stubAdapter().runScrape, date: STRAY_DAY, now: STRAY_NOW });
+  const url = 'https://x.invalid/b';
+  const stray = writeRaw(dir, stubAdapter().runScrape(url), { date: STRAY_DAY });
+  const corpus = readCorpus(dir);
+  const preview = collectOne(dir, url, { corpus, dryRun: true, now: STRAY_NOW });
+  assert.equal(preview.reason, `would collect (refreshed: no ledger entry records the last capture, ${stray.file})`,
+    `the dry run took the stray for the page: ${preview.status}`);
+
+  let called = 0;
+  const outcome = collectOne(dir, url, {
+    corpus, date: STRAY_DAY, now: STRAY_NOW, runScrape: (u) => { called += 1; return stubAdapter().runScrape(u); },
+  });
+  assert.equal(called, 1, `the stray was taken for the page: ${outcome.status} (${outcome.reason})`);
+  assert.equal(outcome.status, 'collected');
+  assert.equal(outcome.entry.file, stray.file, 'the same bytes on the same day are the stray\'s own name');
+  const after = readCorpus(dir);
+  const last = after.ledger.entries[after.ledger.entries.length - 1];
+  assert.deepEqual([last.op, last.url, last.raw], ['scrape', url, stray.file], 'the new entry records the capture that was on disk');
+  assert.equal(verifyLedger(dir).ok, true);
+  assert.equal(after.evidence[1]?.raw, stray.file, 'and a row cites it');
+  assert.deepEqual(checksModule.runCheck('hygiene', after).filter((f) => f.rule === 'uncited-capture'), [], 'no stray is left');
+  const again = collectOne(dir, url, { corpus: after, now: STRAY_NOW, runScrape: () => ({ ok: false, error: 'fetched a recorded page again' }) });
+  assert.equal(again.status, 'cached', again.reason);
+});
+
+// The same finding: a stray whose page has changed since is not overwritten - no capture is - so
+// the new capture is written beside it, recorded and current, and the stray stays for hygiene to
+// name as a file no fetch recorded.
+test('a stray whose page changed since is left beside the new capture, which is recorded and current', () => {
+  const dir = makeProject();
+  collectOne(dir, 'https://x.invalid/a', { corpus: readCorpus(dir), runScrape: stubAdapter().runScrape, date: STRAY_DAY, now: STRAY_NOW });
+  const url = 'https://x.invalid/b';
+  const stray = writeRaw(dir, stubAdapter().runScrape(url), { date: STRAY_DAY });
+  const changed = (u) => ({ ...stubAdapter().runScrape(u), markdown: `${PAGE}\n\nUpdated: the free plan now allows 20.` });
+  const outcome = collectOne(dir, url, { corpus: readCorpus(dir), runScrape: changed, date: STRAY_DAY, now: STRAY_NOW });
+  assert.equal(outcome.status, 'collected', `the stray was taken for the page: ${outcome.reason}`);
+  assert.equal(outcome.entry.file, stray.file.replace(/\.md$/, '.r2.md'), 'a capture is never overwritten');
+  const after = readCorpus(dir);
+  assert.equal(after.captures.byUrl.get(url).file, outcome.entry.file, 'the recorded capture is current on reopen');
+  assert.deepEqual(checksModule.runCheck('hygiene', after).filter((f) => f.rule === 'uncited-capture').map((f) => f.file), [stray.file]);
+  const again = collectOne(dir, url, { corpus: after, now: STRAY_NOW, runScrape: () => ({ ok: false, error: 'fetched a recorded page again' }) });
+  assert.equal(again.status, 'cached', again.reason);
+});
+
 test('a page whose fetch redirected is a cache hit under the URL the plan asked for', () => {
   // The capture records where the bytes came from (the landed URL); the plan keeps naming
   // the URL it asked for. Without the alias the next run missed the cache and paid for the
@@ -568,6 +626,60 @@ test('a plan naming one page in several spellings fetches it once, and the other
   const again = runResearch(dir, { adapter: stubAdapter() });
   assert.equal(again.spent, 0, 'a page in the corpus under another spelling is a cache hit');
   assert.equal(again.results[0].status, 'cached');
+});
+
+// Independent audit 2026-11-04, FP-019 (E-5), through the run coordinator: its budget and a
+// search's choice ask the same cache, so a capture no ledger entry recorded cost no budget slot
+// and was never fetched, and a search holding it as captured never picked it. The coordinator
+// asks with the record the run read (ADR-0240).
+test('a run takes a stray\'s page for the fetch it is: a plan URL takes a budget slot, and a search picks it', () => {
+  const dir = makeProject();
+  collectOne(dir, 'https://x.example/a', { corpus: readCorpus(dir), runScrape: stubAdapter().runScrape, date: STRAY_DAY, now: STRAY_NOW });
+  const stray = writeRaw(dir, stubAdapter().runScrape('https://x.example/stray'), { date: STRAY_DAY });
+  writeJson(resolve(dir, PATHS.plan), {
+    topic: 'Fixture', depth: 'quick', refreshDays: 30, limit: 8, perQuery: 1, maxScrapes: 1, prefer: [], queries: [],
+    urls: ['https://x.example/stray', 'https://x.example/new'],
+  });
+  const preview = runResearch(dir, { adapter: stubAdapter(), dryRun: true, date: STRAY_DAY, now: STRAY_NOW });
+  assert.deepEqual(preview.results.map((r) => [r.url, r.status]), [['https://x.example/stray', 'skipped'], ['https://x.example/new', 'skipped']]);
+  assert.equal(preview.results[0].reason, `would collect (refreshed: no ledger entry records the last capture, ${stray.file})`);
+  assert.match(preview.results[1].reason, /budget exhausted/, 'the stray took no budget slot');
+  const run = runResearch(dir, { adapter: stubAdapter(), date: STRAY_DAY, now: STRAY_NOW });
+  assert.deepEqual(run.results.map((r) => [r.url, r.status]), [['https://x.example/stray', 'collected'], ['https://x.example/new', 'skipped']]);
+  assert.equal(readCorpus(dir).ledger.entries.at(-1).raw, stray.file, 'the page is recorded under the stray\'s own name');
+
+  const searched = makeProject();
+  collectOne(searched, 'https://x.example/a', { corpus: readCorpus(searched), runScrape: stubAdapter().runScrape, date: STRAY_DAY, now: STRAY_NOW });
+  const found = 'https://docs.example.com/free-plan-limits';
+  const held = writeRaw(searched, stubAdapter().runScrape(found), { date: STRAY_DAY });
+  writeJson(resolve(searched, PATHS.plan), {
+    topic: 'Fixture', depth: 'quick', refreshDays: 30, limit: 8, perQuery: 1, maxScrapes: 10, prefer: [], urls: [],
+    queries: [{ q: 'free plan limits', why: 'context' }],
+  });
+  const search = runResearch(searched, { adapter: stubAdapter({ results: [{ url: found, title: 'Free plan limits' }] }), date: STRAY_DAY, now: STRAY_NOW });
+  assert.deepEqual(search.results.map((r) => [r.url, r.status]), [[found, 'collected']], 'the search held a stray as captured');
+  assert.equal(readCorpus(searched).ledger.entries.at(-1).raw, held.file);
+});
+
+// Independent audit 2026-11-04, FP-019 (E-5), the side effect it named for its own remedy: a corpus
+// whose ledger was lost must not be fetched again page by page. A guard (ADR-0240): a row citing a
+// capture puts it on record though the ledger lost its entry - which handoff names, with its remedy
+// (restore the ledger, or re-collect with --force) - so the cache keeps it. A rule asking the
+// ledger alone, once it is present and not empty, fetched every such page again as soon as one new
+// fetch had started a ledger.
+test('a corpus whose ledger was lost does not fetch its cited pages again once a new fetch starts a ledger', () => {
+  const dir = makeProject();
+  const corpus = readCorpus(dir);
+  for (const page of ['a', 'b']) collectOne(dir, `https://x.example/${page}`, { corpus, runScrape: stubAdapter().runScrape, date: STRAY_DAY, now: STRAY_NOW });
+  fs.rmSync(resolve(dir, PATHS.ledger));
+  writeJson(resolve(dir, PATHS.plan), {
+    topic: 'Fixture', depth: 'quick', refreshDays: 30, limit: 8, perQuery: 1, maxScrapes: 10, prefer: [], queries: [],
+    urls: ['https://x.example/new', 'https://x.example/a', 'https://x.example/b'],
+  });
+  const run = runResearch(dir, { adapter: stubAdapter(), date: STRAY_DAY, now: STRAY_NOW });
+  assert.deepEqual(run.results.map((r) => [r.url, r.status]),
+    [['https://x.example/new', 'collected'], ['https://x.example/a', 'cached'], ['https://x.example/b', 'cached']]);
+  assert.equal(runResearch(dir, { adapter: stubAdapter(), date: STRAY_DAY, now: STRAY_NOW }).spent, 0, 'the next run fetched a lost ledger\'s pages again');
 });
 
 // Found 2026-10-02 running the kit five times over MoonAliza's seven finished projects: one

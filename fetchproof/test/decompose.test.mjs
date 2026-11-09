@@ -7,6 +7,7 @@ import { PATHS, HEADERS, resolve, readText, listFiles, writeText } from '../lib/
 import { decompose, parseRecipe, loadRecipe, docsHosts, scrapeOrder, ownerOf, topicQueries, RECIPE_DIR, searchSummary, outlineOf, resolveTopic } from '../lib/decompose.mjs';
 import { UNIVERSAL_DIMENSIONS, seedRows, coverageOfUniversals } from '../lib/dimensions.mjs';
 import { readCorpus, tableHidden } from '../lib/corpus.mjs';
+import { writeRaw } from '../lib/collect.mjs';
 import { searchUsage } from '../lib/research-run.mjs';
 import { runCheck } from '../lib/checks.mjs';
 
@@ -369,6 +370,20 @@ test('--max-scrapes bounds what phase 0 may cost, and a cache hit is not an atte
 
   const second = decompose(dir, { topic: 'Example', adapter: stubAdapter(results), maxScrapes: 2, force: true });
   assert.equal(second.spent, 1, 'the two already collected are cache hits and cost nothing');
+});
+
+// Independent audit 2026-11-04, FP-019 (E-5): phase 0 asks the cache before it spends, and a
+// capture no ledger entry recorded - a collector stopped before its append leaves one - was a hit
+// there too, so its page was counted cached and never fetched. Asked with the record, the page
+// is fetched, and the same bytes land on the capture's own name (ADR-0240).
+test('phase 0 fetches the page of a capture no ledger entry records, rather than counting it cached', () => {
+  const dir = makeProject();
+  const url = 'https://docs.example.com/b';
+  const day = { date: '2026-10-01', now: new Date('2026-10-02T12:00:00Z') };
+  const stray = writeRaw(dir, stubAdapter().runScrape(url), { date: day.date });
+  const result = decompose(dir, { topic: 'Example', adapter: stubAdapter([{ url, title: 'B' }]), maxScrapes: 1, force: true, ...day });
+  assert.equal(result.spent, 1, 'a capture no ledger entry records was counted cached');
+  assert.deepEqual(readCorpus(dir).ledger.entries.map((e) => [e.op, e.raw]), [['scrape', stray.file]]);
 });
 
 test('a map that already holds judged rows is not redrafted over without --force', () => {

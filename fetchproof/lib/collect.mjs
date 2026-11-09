@@ -170,6 +170,7 @@ function whyFetched(decision) {
   if (decision.reason === 'forced') return 'refreshed: --force';
   if (decision.reason === 'stale') return `refreshed: the last capture was ${decision.age} days old`;
   if (decision.reason === 'undated') return 'refreshed: the last capture carries no date';
+  if (decision.reason === 'unrecorded') return `refreshed: no ledger entry records the last capture, ${decision.entry.file}`;
   return decision.reason;
 }
 
@@ -272,7 +273,7 @@ export function collectOne(root, url, {
 } = {}) {
   // A dry run decides and writes nothing, so it needs no exclusive section.
   if (dryRun) {
-    const preview = cacheDecision(corpus.captures, url, { refreshDays, force, now });
+    const preview = cacheDecision(corpus.captures, url, { refreshDays, force, now, ledger: corpus.ledger?.entries, rows: corpus.evidence });
     if (preview.hit) {
       return { status: 'cached', url, entry: preview.entry, reason: `fresh capture from ${preview.entry.retrieved}`, spent: 0 };
     }
@@ -290,8 +291,11 @@ export function collectOne(root, url, {
   // The cache is re-read INSIDE the section, so a URL another collector finished while
   // we queued is a hit here rather than a second paid fetch.
   return withLock(root, () => {
-    const fresh = refreshCaptures(root, corpus);
-    const decision = cacheDecision(fresh, url, { refreshDays, force, now });
+    // The ledger as it stands, read once: the refresh ranks by it, and the decision asks it
+    // whether the capture it would reuse is on record - a stray is fetched again (ADR-0240).
+    const ledger = readLedger(root).entries;
+    const fresh = refreshCaptures(root, corpus, ledger);
+    const decision = cacheDecision(fresh, url, { refreshDays, force, now, ledger, rows: corpus.evidence });
     if (decision.hit) {
       return { status: 'cached', url, entry: decision.entry, reason: `fresh capture from ${decision.entry.retrieved}`, spent: 0 };
     }
@@ -446,12 +450,13 @@ export function collectOne(root, url, {
  * first read means a page another collector finished in the meantime is fetched again and
  * paid for again.
  */
-function refreshCaptures(root, corpus) {
+function refreshCaptures(root, corpus, entries) {
   // Only what the snapshot does not hold, and no sketches: those are the gate's (ADR-0036).
   // With the ledger's rank, so a capture another collector wrote since the snapshot is
   // current only if its fetch came later - the one ordering rule the reopen uses (`newer`,
-  // 2026-10-03). The ledger is read here as `recentlyGone` already reads it per page.
-  const rank = ledgerRank(readLedger(root).entries);
+  // 2026-10-03). The ledger's entries are the ones `collectOne` read under the lock, as
+  // `recentlyGone` reads them per page.
+  const rank = ledgerRank(entries);
   const known = new Set(corpus.captures.byFile.keys());
   const current = readCaptures(root, { known, sketches: false, rank });
   for (const entry of current.entries) rememberCapture(corpus.captures, entry, { rank });

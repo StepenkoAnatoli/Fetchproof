@@ -3236,8 +3236,22 @@ export function rememberCapture(captures, entry, { rank = null, latest = false }
 /**
  * The one freshness predicate. A cache hit never spends scrape budget, so the collector,
  * the run coordinator, and phase 0 all ask here rather than each keeping a rule.
+ *
+ * Asked with the record - `ledger`, the ledger's entries, and `rows`, the evidence rows - a
+ * fresh capture is a hit only when it is on record: a `scrape` entry names it, or a row cites
+ * it. A capture with neither is a stray (hygiene's `uncited-capture`: no ledger entry records a
+ * fetch of it and no evidence row cites it) - a collector stopped between writing the page and
+ * recording its fetch (killed, out of disk, or refused by a ledger the append found damaged),
+ * or a file put there by hand. A stray was a hit for `refreshDays`, so its page was not fetched
+ * again and could never be cited (independent audit 2026-11-04, FP-019 (E-5)). Now the page is
+ * fetched again, and the same bytes on the same day land on the stray's own name (`writeRaw`
+ * reuses an identical file), which the new entry then records. A capture a row cites stays a
+ * hit though no entry names it: that ledger lost entries, handoff names the loss with its
+ * remedy (restore the ledger, or re-collect with --force), and the cache neither spends to
+ * second-guess that remedy nor fetches a lost ledger's pages again once one new fetch starts a
+ * ledger (ADR-0240). Without both arrays nothing is known of the record: the date decides.
  */
-export function cacheDecision(captures, url, { refreshDays = 30, force = false, now = new Date() } = {}) {
+export function cacheDecision(captures, url, { refreshDays = 30, force = false, now = new Date(), ledger = null, rows = null } = {}) {
   // The exact spelling first; failing that, the page under any spelling (`urlKey`).
   const entry = captures?.byUrl?.get(url) ?? captures?.byKey?.get(urlKey(url)) ?? null;
   if (!entry) return { hit: false, reason: 'not-collected', entry: null, age: null };
@@ -3245,7 +3259,16 @@ export function cacheDecision(captures, url, { refreshDays = 30, force = false, 
   const age = ageInDays(entry.retrieved, now);
   if (age === null) return { hit: false, reason: 'undated', entry, age: null };
   if (refreshDays >= 0 && age > refreshDays) return { hit: false, reason: 'stale', entry, age };
+  if (Array.isArray(ledger) && Array.isArray(rows) && strayCapture(captures, entry.file, ledger, rows)) {
+    return { hit: false, reason: 'unrecorded', entry, age };
+  }
   return { hit: true, reason: 'fresh', entry, age };
+}
+
+/** No `scrape` entry names `file`, and no row cites it - by its Raw cell, or an empty one by URL, as hygiene reads a row. */
+function strayCapture(captures, file, ledger, rows) {
+  if (ledger.some((e) => e?.op === 'scrape' && e.raw === file)) return false;
+  return !rows.some((row) => (row?.raw || captures?.byUrl?.get(row?.url)?.file) === file);
 }
 
 // ---------------------------------------------------------------- ledger and logs

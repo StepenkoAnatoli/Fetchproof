@@ -593,7 +593,7 @@ export function decompose(root, {
         log(`  skipped   ${row.url} - it does not carry "${row.foundBy}"${topOwners.has(owner) ? ` (on the likely owner ${owner} - named in the map)` : ''}`);
         continue;
       }
-      const decision = cacheDecision(corpus.captures, row.url, { refreshDays, now });
+      const decision = cacheDecision(corpus.captures, row.url, { refreshDays, now, ledger: corpus.ledger.entries, rows: corpus.evidence });
       if (decision.hit) { cached += 1; log(`  cached    ${row.url}`); continue; }
       const outcome = collectOne(root, row.url, {
         runScrape: (url) => adapter.runScrape(url),

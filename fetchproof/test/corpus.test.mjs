@@ -263,6 +263,32 @@ test('cacheDecision: fresh hits, stale misses, force always misses, undated neve
   assert.equal(cacheDecision(undated, 'u', { now }).reason, 'undated');
 });
 
+// Independent audit 2026-11-04, FP-019 (E-5): a capture no ledger entry recorded - a collector
+// stopped between writing the page and appending its fetch - was a fresh cache hit for
+// `refreshDays`, so its page was never fetched again and never became evidence. Asked with the
+// record, a fresh capture no `scrape` entry names and no row cites is no hit (ADR-0240). A row
+// citing it - by its Raw cell, or an empty cell by URL, as hygiene reads a row - keeps it a hit:
+// that is a ledger that lost the entry, which handoff names. Without the record the date decides.
+test('cacheDecision asked with the record: a fresh capture no scrape entry names and no row cites is no hit', () => {
+  const capture = captureEntry({ file: 'research/raw/f.md', url: 'u', retrieved: '2026-09-01' });
+  const captures = { byUrl: new Map([['u', capture]]), byFile: new Map([[capture.file, capture]]) };
+  const now = new Date('2026-09-17T00:00:00Z');
+  const ask = (ledger, rows, extra = {}) => cacheDecision(captures, 'u', { refreshDays: 30, now, ledger, rows, ...extra });
+  const scrape = { op: 'scrape', url: 'u', raw: capture.file };
+  assert.deepEqual([ask([], []).hit, ask([], []).reason], [false, 'unrecorded'], 'a capture nothing records was taken for the page');
+  assert.equal(ask([], []).entry, capture, 'the decision names the capture it would not reuse');
+  assert.equal(ask([{ op: 'fail', url: 'u', raw: '' }, { op: 'prior', raw: 'research/PRIOR.md' }], []).reason, 'unrecorded', 'only a scrape records a capture');
+  assert.equal(ask([{ ...scrape, raw: 'research/raw/other.md' }], []).reason, 'unrecorded', 'an entry naming another file');
+  assert.equal(ask([scrape], []).reason, 'fresh', 'a scrape entry names it');
+  assert.equal(ask([], [{ id: 'E-01', url: 'u', raw: capture.file }]).reason, 'fresh', 'a row cites it: the ledger lost the entry, and handoff says so');
+  assert.equal(ask([], [{ id: 'E-01', url: 'u', raw: '' }]).reason, 'fresh', 'an empty Raw cell cites the capture of its URL');
+  assert.equal(ask([], [{ id: 'E-01', url: 'other', raw: '' }]).reason, 'unrecorded', 'an empty Raw cell of another URL cites nothing here');
+  assert.equal(ask([], [], { refreshDays: 5 }).reason, 'stale', 'a stale capture is stale first, as before');
+  assert.equal(ask([], [], { force: true }).reason, 'forced');
+  assert.equal(cacheDecision(captures, 'u', { now }).reason, 'fresh', 'without the record the date decides, as before');
+  assert.equal(cacheDecision(captures, 'u', { now, ledger: [] }).reason, 'fresh', 'and without the rows nothing is known of the record');
+});
+
 test('traceOf joins a row to its fetch and its capture', () => {
   const dir = makePassingProject();
   const corpus = readCorpus(dir);

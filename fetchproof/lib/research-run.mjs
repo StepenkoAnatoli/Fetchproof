@@ -609,7 +609,7 @@ ${compatibility.remedy}`);
       discovered.push({ query: text, results: found.results, provider: found.provider, searchId: found.searchId });
       noteOutcome(found.results, found.provider);
     }
-    const captured = (row) => cacheDecision(corpus.captures, row.url, { refreshDays: freshness, force, now }).hit;
+    const captured = (row) => cacheDecision(corpus.captures, row.url, { refreshDays: freshness, force, now, ledger: corpus.ledger.entries, rows: corpus.evidence }).hit;
     const eligible = found.results.filter((row) => isWebUrl(row?.url) && !captured(row));
     const picked = selectCandidates(eligible, { prefer, perQuery: settings.perQuery, seen, query: text });
     // The captured results this search would have picked, by the same rule.
@@ -655,7 +655,11 @@ ${compatibility.remedy}`);
       continue;
     }
     seen.add(urlKey(target.url));
-    const decision = cacheDecision(corpus.captures, target.url, { refreshDays: freshness, force, now });
+    // With the record as the run read it, so a stray takes a budget slot as the fetch it is
+    // (ADR-0240). A capture this run writes is cited by the row `collectOne` adds to
+    // `corpus.evidence`, so it never reads as a stray here; one another collector recorded since
+    // may, and costs a slot `collectOne` then answers from the cache.
+    const decision = cacheDecision(corpus.captures, target.url, { refreshDays: freshness, force, now, ledger: corpus.ledger.entries, rows: corpus.evidence });
     // A page that answered 404/410 within the window, or that the kit refused for what it is
     // (ADR-0174), is not fetched and takes no budget slot: the slot is for a page that may
     // exist (found 2026-09-29, a remembered 404 had crowded out the one real page a
