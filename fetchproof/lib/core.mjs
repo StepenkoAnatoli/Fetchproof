@@ -200,10 +200,15 @@ export function tempFreeSpace() {
  * (ADR-0076.) `isInside` compares spellings; git stores symlinks, so a cloned corpus can
  * spell research/raw/x.md and land on ~/.ssh/id_rsa. Anything that cannot be resolved -
  * a dangling link, a vanished file - is not inside.
+ *
+ * `realRoot` is `fs.realpathSync(root)`, for a caller that asks about many files under one root
+ * and has resolved it once: `verifyLedger` resolved the root again for every entry, each time a
+ * walk of every folder above it (independent audit 2026-11-04, FP-016 (E-2); ADR-0220). Without
+ * it the root is resolved here, as before.
  */
-export function realInside(root, abs) {
+export function realInside(root, abs, { realRoot = null } = {}) {
   try {
-    return isInside(fs.realpathSync(root), fs.realpathSync(abs));
+    return isInside(realRoot ?? fs.realpathSync(root), fs.realpathSync(abs));
   } catch {
     return false;
   }
@@ -302,12 +307,14 @@ export function looksBinary(data) {
  *   'not-file' a directory, fifo or device: no end to read to (ADR-0076, 2026-09-28)
  * One helper, because provenance and warc each re-implemented these steps and each had
  * missed one until 2026-09-30 - a ledger naming ../elsewhere was verified and exported.
+ * `realRoot`: the root's real path, resolved once by a caller that asks about many files
+ * (`realInside`, ADR-0220).
  */
-export function projectFile(root, rel) {
+export function projectFile(root, rel, { realRoot = null } = {}) {
   const abs = resolve(root, String(rel ?? ''));
   if (!isInside(root, abs)) return { abs, problem: 'outside' };
   if (!exists(abs)) return { abs, problem: 'missing' };
-  if (!realInside(root, abs)) return { abs, problem: 'outside' };
+  if (!realInside(root, abs, { realRoot })) return { abs, problem: 'outside' };
   if (!isRegularFile(abs)) return { abs, problem: 'not-file' };
   return { abs, problem: null };
 }

@@ -5,6 +5,21 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: ledger verification costs one look at each file, not one per entry, and doctor warns when a
+  project's verdict nears the commit hook's watchdog** (independent audit 2026-11-04, FP-016 (E-2), FP-082
+  (H-1) and P1-5; ADR-0220, the doctor warning a new check under the owner's lift of the freeze).
+  `verifyLedger` resolved, read and hashed the file behind every entry - about 7 ms each on NTFS - and, given
+  no snapshot, read and sketched every capture for nothing: 10,000 entries took 75 s, and with 25,033 entries
+  over the repository's 27 captures preflight took 131 s, the hook's default 120 s watchdog killed the commit
+  gate, and the default, fail-open posture allowed the commit with one line on stderr - every commit from then
+  on. Doctor neither measured it nor said so. Now each file is looked at once per call, keyed on the exact name
+  an entry spells, and every entry is still judged against its own recorded hash; the project's real path is
+  resolved once; given no snapshot only the ledger is read, while preflight's snapshot keeps its sketches. On
+  the operator's host 5,000 entries over 20 captures verify in about a quarter of a second, where 1,000 took
+  about 5 s. A corpus whose entries each name a capture of their own still costs time for each, so doctor now
+  times the verdict it computes and warns (`gate-watchdog`) when a gated project's takes half the hook's
+  budget or more - `FETCHPROOF_GATE_TIMEOUT` when set, else 120 s - saying what the posture does at the kill
+  and naming the timeout to set for the commit.
 - **Fixed: a table GitHub's markdown rendering hides past raw HTML it reads otherwise than the browser is no longer
   read as shown** (the re-review of 934a194, C37-F1 to C37-F3; ADR-0203, amended). The tagfilter fix further down
   (I-F1, I-F2) weighs a `<title>`, `<style>` or `<script>` where the browser reads one, but GitHub's markdown

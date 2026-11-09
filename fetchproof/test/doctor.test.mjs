@@ -6,6 +6,7 @@ import { test, describe, assert, makePassingProject, makeProject, corrupt, tempD
 import { TESTED_CLI_VERSION } from '../lib/firecrawl.mjs';
 import { PATHS, resolve, readText, writeText, readJson } from '../lib/core.mjs';
 import { runDoctor, machineHealth, gateHealth, editGateState, scanForSecrets } from '../lib/doctor.mjs';
+import * as doctorLib from '../lib/doctor.mjs';
 import { installEditGate, removeEditGate, installCommitGate, removeCommitGate, settingsState, retiredRepairNote, MATCHER } from '../lib/installer.mjs';
 import { EDIT_GATE_HOOK, RETIRED_EDIT_GATE_HOOKS, hooksPath, previousHooksPath } from '../lib/machine.mjs';
 
@@ -404,6 +405,42 @@ test('doctor is read-only about the corpus', () => {
   const { env } = machine({});
   runDoctor(dir, { env, probe: READY, record: false });
   assert.equal(readText(resolve(dir, PATHS.ledger)), before);
+});
+
+// Independent audit 2026-11-04, FP-082 (H-1), with FP-016 (E-2): the hook's watchdog, 120 s by
+// default, kills a gate that overruns it and the posture decides the commit, so on a default,
+// fail-open machine a corpus whose verdict had outgrown it - 25,033 entries took preflight 131 s -
+// had every commit allowed with one line on stderr, and doctor neither timed the verdict nor said
+// so. The clock is injected: the rule is tested, never this machine's speed (FP-042's flake class).
+test('doctor warns when the verdict takes half the commit hook\'s watchdog or more, and says what the posture then does', () => {
+  const dir = makePassingProject();
+  const env = { ...machine({}).env };
+  delete env.FETCHPROOF_GATE_TIMEOUT;
+  const took = (ms) => { let calls = 0; return () => (calls++ === 0 ? 0 : ms); };
+  const timed = (root, ms) => find(runDoctor(root, { env, probe: READY, record: false, clock: took(ms) }).findings, 'gate-watchdog');
+
+  const warned = timed(dir, 61_000);
+  assert.equal(warned?.severity, 'warn', 'a verdict of 61 s under the default 120 s watchdog was not warned about');
+  assert.match(warned.detail, /took 61\.0 s here, half or more of the 120 s the commit hook's watchdog gives the gate \(its default; FETCHPROOF_GATE_TIMEOUT is not set\)/);
+  assert.match(warned.detail, /on this fail-open machine the commit is then allowed, unjudged/);
+  assert.match(warned.fix, /FETCHPROOF_GATE_TIMEOUT=180 git commit/, 'the fix names twice the time, rounded up to a minute');
+  assert.equal(timed(tempDir('fetchproof-plain-'), 3_600_000), undefined, 'an ungated folder has no verdict for the gate to time');
+  // The default clock is real time: no verdict runs in half a millisecond.
+  const real = find(runDoctor(dir, { env: { ...env, FETCHPROOF_GATE_TIMEOUT: '0.001' }, probe: READY, record: false }).findings, 'gate-watchdog');
+  assert.equal(real?.severity, 'warn', 'doctor did not time the verdict it ran');
+
+  // The rule: half the hook's budget, read in the hook's grammar; 0 runs the gate unwatched.
+  const { gateWatchdog } = doctorLib;
+  assert.equal(gateWatchdog(59_000, env), null, 'under half the watchdog is not a warning');
+  assert.equal(gateWatchdog(61_000, { ...env, FETCHPROOF_GATE_TIMEOUT: '600' }), null);
+  assert.match(gateWatchdog(61_000, { ...env, FETCHPROOF_GATE_TIMEOUT: '100' })?.detail ?? '', /of the 100 s .*\(FETCHPROOF_GATE_TIMEOUT\)/);
+  assert.match(gateWatchdog(61_000, { ...env, FETCHPROOF_GATE_TIMEOUT: '2m' })?.detail ?? '', /of the 120 s .*\(FETCHPROOF_GATE_TIMEOUT\)/);
+  assert.equal(gateWatchdog(3_600_000, { ...env, FETCHPROOF_GATE_TIMEOUT: '0' }), null, 'a watchdog of 0 kills nothing');
+  assert.match(gateWatchdog(61_000, { ...env, FETCHPROOF_GATE_TIMEOUT: '2 minutes' })?.detail ?? '',
+    /of the 120 s .*\(its default; FETCHPROOF_GATE_TIMEOUT is not a duration the hook reads\)/);
+  const closed = { ...machine({ config: { failOpen: false } }).env };
+  delete closed.FETCHPROOF_GATE_TIMEOUT;
+  assert.match(gateWatchdog(61_000, closed)?.detail ?? '', /on this fail-closed machine the commit is then blocked/);
 });
 
 // --- the edit-time gate ------------------------------------------------------------

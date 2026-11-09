@@ -272,3 +272,59 @@ test('a ledger entry that leads outside the project is a raw-outside failure, no
   assert.equal(chain.ok, false, 'a chain naming files outside the project verified');
   assert.deepEqual(chain.problems.filter((p) => p.rule === 'raw-outside').map((p) => p.file), raws);
 });
+
+// Independent audit 2026-11-04, FP-016 (E-2), and the consequence its skeptic review drew, FP-082
+// (H-1): verifyLedger resolved, read and hashed the file behind every ENTRY - about 7 ms each on
+// NTFS - and, given no snapshot, read the whole corpus and sketched every capture, so 25,000
+// entries over a few dozen captures took the commit gate past the hook's 120 s watchdog and a
+// default machine allowed every commit. Counted, never timed (a time bound is FP-042's flake
+// class): each file is read once and the root resolved once. The memo must not stand in for the
+// comparison: an entry naming a file already verified is judged against its own hash, by its name.
+test('a 5,000-entry chain over 20 files reads each file once and resolves the root once, and still judges every entry', () => {
+  const dir = makeProject();
+  const files = [];
+  for (let i = 0; i < 20; i += 1) {
+    const raw = `${PATHS.raw}/2026-11-08-page-${String(i).padStart(2, '0')}.md`;
+    writeText(resolve(dir, raw), `---\nurl: https://example.invalid/page-${i}\nretrieved: 2026-11-08\n---\n\n${`Page ${i} says what it says. `.repeat(40)}\n`);
+    files.push({ raw, url: `https://example.invalid/page-${i}`, hash: sha256(fs.readFileSync(resolve(dir, raw))) });
+  }
+  let prev = '0'.repeat(64);
+  const lines = [];
+  for (let seq = 1; seq <= 5000; seq += 1) {
+    const { raw, url, hash } = files[(seq - 1) % files.length];
+    const entry = { seq, at: '2026-11-08T00:00:00.000Z', op: 'scrape', url, type: 'P', raw, bodySha256: hash,
+      transport: 'http-keyless', completeness: 'full', cmd: '', prev };
+    entry.entrySha256 = entryHash(entry);
+    prev = entry.entrySha256;
+    lines.push(JSON.stringify(entry));
+  }
+  writeText(resolve(dir, PATHS.ledger), `${lines.join('\n')}\n`);
+
+  const reads = new Map();
+  const resolved = new Map();
+  const count = (seen, p) => seen.set(String(p), (seen.get(String(p)) ?? 0) + 1);
+  const { readFileSync, realpathSync } = fs;
+  fs.readFileSync = (p, ...rest) => { count(reads, p); return readFileSync(p, ...rest); };
+  fs.realpathSync = Object.assign((p, ...rest) => { count(resolved, p); return realpathSync(p, ...rest); }, { native: realpathSync.native });
+  let chain;
+  try { chain = verifyLedger(dir); } finally { fs.readFileSync = readFileSync; fs.realpathSync = realpathSync; }
+
+  assert.equal(chain.ok, true, chain.problems.slice(0, 3).map((p) => p.detail).join('; '));
+  assert.equal(chain.entries.length, 5000);
+  for (const { raw } of files) {
+    const abs = resolve(dir, raw);
+    assert.equal(reads.get(abs) ?? 0, 1, `${raw}, named by 250 entries, was read ${reads.get(abs) ?? 0} times`);
+    assert.equal(resolved.get(abs) ?? 0, 1, `${raw}'s real path was resolved ${resolved.get(abs) ?? 0} times`);
+  }
+  assert.equal(resolved.get(dir) ?? 0, 1, `the project's real path was resolved ${resolved.get(dir) ?? 0} times`);
+
+  // A capture verified by 250 entries, named again with a hash of its own; another named a
+  // second way: each entry is judged against the hash it recorded, under the name it spells.
+  const wrong = 'f'.repeat(64);
+  appendFetch(dir, { op: 'scrape', url: files[4].url, raw: files[4].raw, bodySha256: wrong, transport: 'http-keyless' });
+  const second = files[3].raw.replace(`${PATHS.raw}/`, `${PATHS.raw}/./`);
+  appendFetch(dir, { op: 'scrape', url: files[3].url, raw: second, bodySha256: wrong, transport: 'http-keyless' });
+  const after = verifyLedger(dir);
+  assert.deepEqual(after.problems.map((p) => [p.rule, p.kind, p.file, p.line]),
+    [['body-unmodified', 'modified', files[4].raw, 5001], ['body-unmodified', 'modified', second, 5002]]);
+});

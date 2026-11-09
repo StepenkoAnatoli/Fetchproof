@@ -19,7 +19,7 @@ import {
   PATHS, GENESIS, resolve, exists, projectFile, readText, ensureDir, appendLine,
   canonicalJson, sha256, nowIso, writeText,
 } from './core.mjs';
-import { readCorpus, readLedger } from './corpus.mjs';
+import { readLedger } from './corpus.mjs';
 
 import { kitCommand } from './core.mjs';
 // LIVENESS, not age (ADR-0025).
@@ -61,14 +61,27 @@ export function hashText(text) {
  */
 export function isLineEndingRewrite(bytes, recordedHash) {
   if (!recordedHash) return false;
+  return unsmudgedHash(bytes) === recordedHash;
+}
+
+const CRLF = Buffer.from([13, 10]);
+
+/**
+ * The hash these bytes would have with git's autocrlf smudge undone, or null when they hold no
+ * CRLF: what `isLineEndingRewrite` compares with the recorded hash. `verifyLedger` takes it once
+ * for each file, however many entries name the file (ADR-0220), and bytes holding no CRLF are not
+ * decoded at all.
+ */
+function unsmudgedHash(bytes) {
+  if (Buffer.isBuffer(bytes) && !bytes.includes(CRLF)) return null;
   const text = Buffer.isBuffer(bytes) ? bytes.toString('utf8') : String(bytes);
-  if (!text.includes('\r\n')) return false;
+  if (!text.includes('\r\n')) return null;
   // CRLF only, deliberately NOT core's `foldLineEndings` (2026-10-03): the question here is
   // whether git's autocrlf smudge explains the mismatch, and that smudge turns LF into CRLF
   // and nothing else. A capture written before e99d0ad could hold a lone CR of the page's
   // own, hashed as such; folding it too would turn a true "rewritten on checkout" into a
   // false "altered after fetch".
-  return hashText(text.replace(/\r\n/g, '\n')) === recordedHash;
+  return hashText(text.replace(/\r\n/g, '\n'));
 }
 
 // ---------------------------------------------------------------- the exclusive section
@@ -444,10 +457,20 @@ export function recordOverride(root, kind, detail = '') {
  * Walk the chain and the captures behind it.
  * Problems: `ledger-unparsed`, `seq`, `prev`, `entry-hash`, `body-unmodified`
  * (each carrying `kind: 'line-endings' | 'modified'`), `raw-missing`.
+ *
+ * Each file is looked at once, however many entries name it - where it is, by `projectFile`,
+ * then its bytes, read and hashed - and every entry is still judged against the hash it
+ * recorded. The walk did both for every ENTRY, about 7 ms each on NTFS, so a ledger of 25,000
+ * entries over a few dozen captures took the commit gate past the hook's 120 s watchdog, which
+ * a default machine answers by allowing the commit (independent audit 2026-11-04, FP-016 (E-2)
+ * and FP-082 (H-1); ADR-0220). The key is the name exactly as the entry spells it, so two
+ * spellings of one file are each looked at: a key folded for case or separators would let one
+ * file's bytes answer for another's on a filesystem that keeps the two apart.
  */
 export function verifyLedger(root, { corpus = null } = {}) {
-  const snapshot = corpus ?? readCorpus(root);
-  const ledger = snapshot.ledger;
+  // With no snapshot given, the ledger alone is read: `readCorpus` also read, parsed and
+  // sketched every capture, for an index and a fingerprint this walk never looks at (FP-016).
+  const ledger = corpus ? corpus.ledger : readLedger(root);
   const problems = [...ledger.problems.map((p) => ({ rule: 'ledger-unparsed', ...p }))];
 
   if (!ledger.present) {
@@ -464,8 +487,29 @@ export function verifyLedger(root, { corpus = null } = {}) {
     named.push({ entry, file: entry.raw, hash: entry.bodySha256, what: 'capture' });
     if (entry.source) named.push({ entry, file: entry.source, hash: entry.sourceSha256, what: 'source' });
   }
+  // The project's real path once, not once a file. If it cannot be resolved, projectFile
+  // resolves it for each file and judges each as it always did.
+  let realRoot = null;
+  try { realRoot = fs.realpathSync(root); } catch { /* left to projectFile */ }
+  const looked = new Map();   // the name as an entry spells it -> where it is, then what its bytes hash to
+  const look = (file) => {
+    if (!looked.has(file)) looked.set(file, { ...projectFile(root, file, { realRoot }), read: null });
+    return looked.get(file);
+  };
+  const read = (at) => {
+    if (!at.read) {
+      try {
+        const bytes = fs.readFileSync(at.abs);
+        at.read = { digest: sha256(bytes), unsmudged: unsmudgedHash(bytes) };
+      } catch (err) {
+        at.read = { error: err };
+      }
+    }
+    return at.read;
+  };
   for (const { entry, file, hash, what } of named) {
-    const { abs, problem } = projectFile(root, file);
+    const at = look(file);
+    const { problem } = at;
     if (problem === 'outside') {
       problems.push({ rule: 'raw-outside', line: entry.line, file,
         detail: `${file}, named by seq ${entry.seq}, is outside the project - not read` });
@@ -499,16 +543,15 @@ export function verifyLedger(root, { corpus = null } = {}) {
     }
     // A capture that cannot be read (permissions, a directory in its place) is a named
     // failure, not a crash: it threw out of preflight with a raw stack trace (2026-09-28).
-    let bytes;
-    try {
-      bytes = fs.readFileSync(abs);
-    } catch (err) {
+    const { digest, unsmudged, error } = read(at);
+    if (error) {
       problems.push({ rule: 'raw-unreadable', line: entry.line, file,
-        detail: `${file}, named by seq ${entry.seq}, could not be read (${err.code ?? err.message}) - check its permissions` });
+        detail: `${file}, named by seq ${entry.seq}, could not be read (${error.code ?? error.message}) - check its permissions` });
       continue;
     }
-    if (sha256(bytes) === hash) continue;
-    const rewrite = isLineEndingRewrite(bytes, hash);
+    if (digest === hash) continue;
+    // isLineEndingRewrite's question, from the fold taken once for the file.
+    const rewrite = unsmudged !== null && unsmudged === hash;
     if (rewrite) lineEndings.push({ file, seq: entry.seq });
     problems.push({
       rule: 'body-unmodified',

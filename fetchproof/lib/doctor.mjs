@@ -12,7 +12,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { PATHS, resolve, exists, isDirectory, readText, tempBase, looksBinary } from './core.mjs';
 import { verdictContext, runPreflight } from './preflight.mjs';
-import { isGated, isProjectBelowTop } from './gate.mjs';
+import { isGated, isProjectBelowTop, gateTimeoutSeconds, GATE_REST_S, SUITE_TIMEOUT_MS } from './gate.mjs';
 import { verifyHandoff, handoffRemedy } from './handoff.mjs';
 import { validateProject, hookExecutability, GATE_MARKERS, KIT_ROOT } from './scaffold.mjs';
 import { settingsState, deployedDrift, driftNote, handOnState, boundDrift } from './installer.mjs';
@@ -521,14 +521,54 @@ export function scanForSecrets(root, { maxFiles = 2000 } = {}) {
   };
 }
 
+// ---------------------------------------------------------------- the gate's time
+
+/**
+ * The share of the commit hook's watchdog at which doctor warns. Doctor times the verdict over
+ * the working tree; the gate also starts node, reads the staged list, copies the staged research/
+ * out of the index before it judges and removes the copy after, so it takes longer than what is
+ * timed here - and a corpus keeps growing between two runs of doctor.
+ */
+const WATCHDOG_WARN_SHARE = 0.5;
+
+/**
+ * A warning when this project's verdict takes half the commit hook's watchdog or more, else null
+ * (independent audit 2026-11-04, FP-082 (H-1); ADR-0220). The watchdog kills a gate that overruns
+ * it and the posture decides the commit, so on a default, fail-open machine a corpus that had grown
+ * past the budget was no longer gated - every commit allowed with one line on stderr - and doctor
+ * said nothing. The budget is the hook's: `FETCHPROOF_GATE_TIMEOUT` when it is a duration the hook
+ * reads (0 runs the gate unwatched), else the hook's default, `GATE_REST_S`.
+ */
+export function gateWatchdog(verdictMs, env = process.env) {
+  const set = gateTimeoutSeconds(env.FETCHPROOF_GATE_TIMEOUT);
+  if (set === 0) return null;
+  const budget = set ?? GATE_REST_S;
+  const took = verdictMs / 1000;
+  if (!(took >= budget * WATCHDOG_WARN_SHARE)) return null;
+  const source = set !== null ? 'FETCHPROOF_GATE_TIMEOUT'
+    : `its default; FETCHPROOF_GATE_TIMEOUT is ${env.FETCHPROOF_GATE_TIMEOUT ? 'not a duration the hook reads' : 'not set'}`;
+  const decided = posture(env).failOpen
+    ? 'on this fail-open machine the commit is then allowed, unjudged, with one line on stderr'
+    : 'on this fail-closed machine the commit is then blocked';
+  const enough = Math.ceil((2 * took) / 60) * 60;
+  return f('warn', 'gate-watchdog',
+    `reading this corpus, verifying its ledger and running the checks took ${took.toFixed(1)} s here, half or more of the ${budget} s `
+      + `the commit hook's watchdog gives the gate (${source}). The gate does that work over the staged research/, which it first copies `
+      + `out of the index, so it takes longer; past the watchdog the hook kills it, and ${decided}`,
+    `set FETCHPROOF_GATE_TIMEOUT to at least ${enough} for the commit (FETCHPROOF_GATE_TIMEOUT=${enough} git commit ...) - twice this time, `
+      + `rounded up to a minute, and the suite's ${SUITE_TIMEOUT_MS / 1000} s more for a commit that runs the kit's own suite (ADR-0142); `
+      + 'a corpus that keeps growing needs it raised again');
+}
+
 // ---------------------------------------------------------------- the report
 
 /**
  * `runDoctor(root, opts)` -> `{ findings, ok, blocking }`.
  * Explicit Git/config/settings paths and a child environment let diagnostics run
- * against disposable fixtures without consulting host state.
+ * against disposable fixtures without consulting host state. `clock` (ms, monotonic) times
+ * the verdict for the watchdog warning, and is a test seam.
  */
-export function runDoctor(root, { env = process.env, gitPaths = {}, probe = probeFirecrawl, record = true } = {}) {
+export function runDoctor(root, { env = process.env, gitPaths = {}, probe = probeFirecrawl, record = true, clock = () => performance.now() } = {}) {
   const findings = [...machineHealth({ env, gitPaths, probe })];
   const role = machineRole(env);
 
@@ -543,12 +583,14 @@ export function runDoctor(root, { env = process.env, gitPaths = {}, probe = prob
     }
   }
 
-  // the verdict and the chain, from one snapshot
+  // the verdict and the chain, from one snapshot - timed, as the commit gate's watchdog times it
+  const started = clock();
   const context = verdictContext(root, { env });
   const corpus = context.corpus;
 
   if (gated) {
     const verdict = runPreflight(root, { context, env });
+    const verdictMs = clock() - started;
     findings.push(verdict.pass
       ? f('pass', 'preflight', `PASS (${verdict.counts.warn} warning(s))`)
       : f('fail', 'preflight', `${verdict.counts.fail} blocking finding(s): ${verdict.failures.slice(0, 3).map((x) => `${x.check}/${x.rule}`).join(', ')}`,
@@ -566,6 +608,9 @@ export function runDoctor(root, { env = process.env, gitPaths = {}, probe = prob
     for (const problem of corpus.problems.filter((p) => p.kind === 'raw-dangling')) {
       findings.push(f('fail', 'raw-dangling', `${problem.row} cites ${problem.file}, which is not on disk`));
     }
+
+    const watchdog = gateWatchdog(verdictMs, env);
+    if (watchdog) findings.push(watchdog);
   }
 
   // overrides, counted
