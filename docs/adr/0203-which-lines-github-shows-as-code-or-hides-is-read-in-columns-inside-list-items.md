@@ -818,3 +818,68 @@ Rejected alternatives:
 
 Trigger to revisit: as the amendments above; or a project meets a table GitHub shows refused past a paragraph
 on a list item's next line whose HTML block left a tag open.
+
+## Amendment, 2026-11-09 - an inline comment, CDATA and a processing instruction end where cmark-gfm's scanners end them
+
+The re-review of a638fba (2026-11-09), the commit of ADR-0207's fourth amendment, found decision 2's and decision 8's
+inline HTML - "a tag, a comment, a processing instruction, a declaration or CDATA, whole to cmark-gfm" - ended where
+cmark-gfm does not end it (C36e-F1, medium, a false pass; a regression of that commit in two shapes, and a new
+over-refusal in one): the reader ended an inline comment at its first `-->`, CDATA at its first `]]>` and a processing
+instruction at its first `?>`. cmark-gfm's `src/scanners.re` (lines 57 to 63) and `src/inlines.c` (`handle_pointy_brace`,
+lines 913 to 1001, and its flags, lines 47 to 50) were read on 2026-11-09, fetched from github/cmark-gfm at 27d942c, the
+head of master, whose two files are byte for byte those of the tag 0.29.0.gfm.13. Every shape below was rendered in both
+of `gh api markdown`'s modes on 2026-11-09, below a paragraph and in a cell. A bug fix under ADR-0117: no new check,
+flag, error code or format; the refusal is decision 8's (`table-split`, and `TABLE_HIDDEN` from the writers).
+
+- **Where cmark-gfm ends them.** Each scanner eats a run of its closing character in steps that leave no end inside it.
+  A comment - two dashes, then any of a run of non-dashes, a dash and a non-dash, or two dashes and a non-`>`, then
+  `-->` - ends only at the first `>` after a run of dashes of 2, 5, 8 ..., counted past its opening `<!--`: not at
+  `--->` or `---->`, a common way to close one, past which it runs on to a later `-->`. CDATA ends only at a run of `]`
+  of the same lengths, not at `]]]>`; a processing instruction only at an odd run of `?`, not at `??>`. `<!-->` and
+  `<!--->` end at once, as before. Where one finds no end its `<` is text, and a flag keeps any later one of its kind
+  from being tried in the same text (`FLAG_SKIP_HTML_*`); the comment's flag is asked at every `<!`, so after a comment
+  with no end, CDATA and a declaration are text too.
+- **What the reader read otherwise.** A backtick run GitHub reads past such an end, or inside where GitHub ends one
+  later, was an opener to one reading and not to the other. Before ADR-0207's fourth amendment that moved only its own
+  pairing; since, the closer search's memo carries a search that reached the end, and the runs it noted, to every later
+  span of the text. GitHub hid the next row and all after it, in both modes, where the reader judged the table: a
+  comment opened with `<!---` and closed with `--->` that quotes a phrase between two backticks and two apostrophes, and
+  then a span holding `<?x > <!-- ?>` (the review's fpA); the same after a processing instruction closed with `??>` or
+  CDATA closed with `]]]>` holding a run of two (fpP, fpQ); and two shapes the code before that amendment had put in
+  doubt - fpA's comment before spans the memo then refuses (fpB), and a comment GitHub runs on to a later `-->` over a
+  run of two (fpC). The same two comments around a run of two, then a span GitHub pairs, put a table GitHub shows in
+  doubt (ovr). With no backtick at all, a comment GitHub runs on past an attribute's quote mark -
+  `Note <!-- a ---> <a title=' --> end` - left the browser in the value and hid the rest, while the reader read the
+  comment to its first `-->` and judged the table, before that amendment too. Found while fixing, and shared by the
+  code before: after a comment with no end, CDATA or a declaration holding a run of two, then such a span, hid the rest
+  where the reader read the CDATA or the declaration as raw HTML.
+- **Now** `rawHtmlAt`, in `footnoteRefs`, ends each where its scanner does (`scannedEnd`) and keeps cmark-gfm's four
+  flags, the comment's asked at every `<!`. Each kind reads to the end of a text once at most, so the reading stays
+  linear, as the memo of a `-->` not there, which the Consequences above remember, kept it; the paragraph of 200,000
+  `<!--` the tests time is read within the same bound. (The code span's closer those Consequences find by a pointer
+  for each length of run has been cmark-gfm's own search since ADR-0207's fourth amendment, `backtickCloser`.) Checked
+  against a line-by-line port of `handle_pointy_brace`, of its scanners as re2c reads them (the longest match) and of
+  the backtick search, over 300,000 random texts of comments, processing instructions, CDATA, declarations and tags
+  with every end the scanners weigh, quote marks, backtick runs, backslashes and line ends (about 93,000 distinct in
+  each of three seeds): the raw HTML the reader reads is the port's in every one, where the code before read otherwise
+  in about one in seven. Of the 20 shapes rendered - the review's, and those that tell the run lengths and the
+  comment's flag apart - each is read as GitHub showed it; the code before read 14 of them otherwise. The repository's
+  1,217 Markdown files read line for line as before, and the 44 projects' preflight verdicts and printed warnings, read
+  in-process, are unchanged.
+
+Rejected alternatives:
+
+- **The flags kept per kind** (the re-review's "no later construct of that kind is tried"): cmark-gfm asks the
+  comment's flag before it looks past the `<!`, and GitHub, rendered, read CDATA and a declaration after a comment with
+  no end as text. Kept per kind, the reader would read them as raw HTML and judge a table GitHub hides.
+- **The review's three shapes alone** - a comment that does not end at `--->` or `---->`, a processing instruction not
+  at `??>`, CDATA not at `]]]>`: a comment also ends at a run of five or eight dashes, and runs on past one of six or
+  seven, and a processing instruction runs on past `????>` (each rendered). The counting rule is the scanner's own; the
+  shapes alone leave the rest of it.
+- **A refusal of any table past a comment, a processing instruction or CDATA that holds a backtick, or with one between
+  two** (decision 8's way where the reader cannot follow GitHub): the scanners are a few lines and linear, and such a
+  refusal would put in doubt prose GitHub shows, a `<!-- note -->` beside a span of code.
+
+Trigger to revisit: a render of a comment, a processing instruction or CDATA ended at a run of its closing character,
+or of a `<!` after a comment with no end, that reads otherwise than `scannedEnd` and the flags (GitHub's renderer
+moved): read `scanners.re` and `handle_pointy_brace` again.

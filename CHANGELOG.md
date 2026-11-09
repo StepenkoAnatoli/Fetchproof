@@ -5,6 +5,25 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: an inline comment, a processing instruction and CDATA end where GitHub's renderer ends them, so the
+  code spans after one pair as GitHub pairs them; and a code span after a bare link holding a backtick is kept
+  as it stands** (the re-review of a638fba, C36e-F1 to C36e-F3; ADR-0203 and ADR-0207, amended). cmark-gfm ends
+  an inline comment only at a run of dashes of 2, 5, 8 ... before its `>` - not at `--->` or `---->`, a common
+  way to close one, past which it runs on to a later `-->` - CDATA only at a run of `]` of those lengths, not at
+  `]]]>`, and a processing instruction only at an odd run of `?`, not at `??>`; where one finds no end its `<` is
+  text, and after a comment with none, CDATA and a declaration are text too. The reader ended each at its first
+  `-->`, `]]>` or `?>`, so a backtick GitHub reads past such an end, or inside where GitHub ends one later, was
+  read otherwise, and since the entry "a code span is paired as GitHub pairs it ..." below the closer search's
+  memo carried that to every later span of the text: a table written by hand below a paragraph or in a cell
+  holding a comment closed with `--->` and then raw HTML in a span was judged while GitHub hid it and all after
+  it in both modes - two such shapes the reader before that entry had put in doubt - and one GitHub shows was
+  refused. A comment GitHub runs on past an attribute's quote mark hid a table with no backtick at all
+  (`Note <!-- a ---> <a title=' --> end`). The reader now ends each as cmark-gfm does. And the writer read a
+  backtick inside a bare URL GitHub links as an opener, so its search reached the end and refused a later span
+  GitHub pairs: a gate warning or a known unknown's part wrote a backslash before the `<` of `<token>` in a
+  day-one command's span, which GitHub showed. It now reads a bare link as the reader does. Each shape rendered
+  in both modes, 2026-11-09; the repository's Markdown files read as before, and every project's preflight
+  verdict and warnings are unchanged. Three tests.
 - **Fixed: the research sequence is one line in both AGENTS.md copies and the skill, the prior named as
   optional; the template says which standing rule the commit gate enforces; and the comments, help
   texts, warnings and records that said more than happens say what does** (independent audit
@@ -298,12 +317,15 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   judged while GitHub hid the next row; and a page's title with a URL glued to raw HTML in one was written into
   EVIDENCE.md and SOURCES.md with the URL glued, as the reader read it as code, and GitHub hid the next row and
   the sources table. The writer and the reader now pair through one function, as cmark-gfm does
-  (`backtickCloser`): that `<` is escaped, such a URL is undone, and such a hand-written table is in doubt; a
-  span GitHub pairs, between runs of 80 or without what refuses it, is kept as before. No Markdown file in the
-  repository holds a run of more than 7 backticks, the reader reads every one of them as before, and every
-  project's warnings print as before. Not changed: `codeSpan`, which writes a text from outside between runs one
-  longer than any it holds, gives a text holding a run of 80 or more a fence GitHub pairs none of; the reader
-  now puts that page in doubt.
+  (`backtickCloser`): that `<` is escaped, such a URL is undone, and such a hand-written table is in doubt - but
+  past an inline comment, a processing instruction or CDATA the reader ended where GitHub does not, the memo
+  carried that reading to every later span, and a table GitHub hid was still judged, until the entry "an inline
+  comment, a processing instruction and CDATA end where GitHub's renderer ends them ..." above; a span GitHub
+  pairs, between runs of 80 or without what refuses it, is kept as before - but not one after a bare link holding
+  a backtick, whose `<` was escaped, until that entry. No Markdown file in the repository holds a run of more
+  than 7 backticks, the reader reads every one of them as before, and every project's warnings print as before.
+  Not changed: `codeSpan`, which writes a text from outside between runs one longer than any it holds, gives a
+  text holding a run of 80 or more a fence GitHub pairs none of; the reader now puts that page in doubt.
 - **Fixed: a package write that fails names the `--out` folder as typed, and evidence-context escapes a
   collected page's text in its lines and its JSON** (the re-review of 2fe548f, C15-F1 to C15-F3; ADR-0218,
   amended). A package write can fail after the folder was checked - a folder at the package's name, or the

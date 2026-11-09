@@ -1,6 +1,6 @@
 # ADR-0207 — A cell the kit writes carries no raw HTML: each `<` is escaped, but a URL's
 
-- **Date:** 2026-11-08 (amended twice the same day, and twice on 2026-11-09, below)
+- **Date:** 2026-11-08 (amended twice the same day, and three times on 2026-11-09, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/corpus.mjs` (`escapeRawHtml`; `escapedCells` behind `appendRow` and
   `upsertRow`), `fetchproof/lib/artifact-state.mjs` (`findingsReviewState`),
@@ -12,7 +12,7 @@
   in `brief.mjs`, and `collection-attempts` in `checks.mjs`; by the third amendment, `escapeRawHtml`,
   `escapeAroundCode`, `urlMatch` and `wwwMatch` in `corpus.mjs`, the known unknowns' parts in
   `brief.mjs` and `renderGateWarnings` in `render.mjs`; by the fourth amendment, `backtickCloser`,
-  `codeSpans` and the reader's `footnoteRefs` in `corpus.mjs`
+  `codeSpans` and the reader's `footnoteRefs` in `corpus.mjs`; by the fifth, `codeSpans`
 - **Prompted by:** the fresh-eyes review of #441 and #442 (2026-11-08), M-H1, high, a regression of
   #441: the kit's own collector wrote a page's text into a cell that put the cell's own table in
   doubt, and every later write to that table was refused. Amended for the fresh-eyes re-review of
@@ -21,7 +21,10 @@
   two regressions of the first amendment; and again for the re-review of e5d445e (2026-11-09),
   C36c-F1 to C36c-F3, which found it open at a vertical tab or a form feed and two regressions of the
   second amendment; and again for the re-review of 86ffe70 (2026-11-09), C36d-F1 to C36d-F4, which
-  found the third amendment's code spans paired where GitHub pairs none, in the writer and the reader.
+  found the third amendment's code spans paired where GitHub pairs none, in the writer and the reader;
+  and again for the re-review of a638fba (2026-11-09), C36e-F2 and C36e-F3, which found the fourth
+  amendment's writer refusing a span GitHub pairs after a bare link holding a backtick (C36e-F1, the
+  reader's, is ADR-0203's amendment of that date).
 - **Relates to:** ADR-0203 (decision 8: raw HTML in a cell that leaves the browser in a comment or a
   quoted value puts the cell's own table in doubt), ADR-0204 (the writers refuse such a table),
   ADR-0003 (one writer family), ADR-0087 and ADR-0192 (a quote is compared normalized), ADR-0016
@@ -712,3 +715,49 @@ Trigger to revisit: a render of runs of 80 and 81, or of a memo shape above, tha
 reported with a backslash it should not show, or raw HTML found after one - compare the writer's and
 the reader's reading of that text; a text from outside seen to reach `codeSpan` with a run of 80
 backticks or more - give `codeSpan` a fence GitHub pairs, or write the text as text.
+
+## Amendment, 2026-11-09 - the writer reads a bare link GitHub makes, so a backtick inside one opens no code span
+
+The re-review of a638fba (2026-11-09), the fourth amendment's commit, found that amendment's decision 2 - a span GitHub
+pairs is kept - short after a bare link holding a backtick (C36e-F2, low, a regression of that commit), and
+docs/ARCHITECTURE.md stating the closer search's refusal without its condition (C36e-F3, low). It also found the reader
+ending an inline comment, CDATA or a processing instruction where GitHub does not end it, which the memo carried to
+every later span, so its decision 3 - the reader puts in doubt what GitHub hides there - did not hold past one
+(C36e-F1, medium); ADR-0203's amendment of this date records that fix, as ADR-0203's decisions 2 and 8 hold what the
+reader reads as inline HTML. A bug fix under ADR-0117, done under the instruction and decisions this ADR cites: no check, flag, refusal,
+error code, configuration key or file format is added.
+
+- **C36e-F2.** `codeSpans` read a backtick inside a bare URL that GitHub's autolink extension links, and takes in, as an
+  opener. With no later run of its length, its search reached the end, and the memo then refused a span GitHub pairs:
+  `Docs at https://api.example.com/v1/x`, a backtick, a fence quoted as two, three and two backticks, then
+  `curl -H "Authorization: Bearer <token>"` in a span of three. `escapeAroundCode` wrote a backslash before that `<`,
+  and GitHub showed it in the span of a gate warning and of a known unknown's part, in both modes; the read-back
+  passed it, as the `<` was escaped. The fourth amendment named this in its Consequences, and its decision 2 and the
+  CHANGELOG said such a span is kept.
+- **Decision.** `codeSpans` reads a bare link as the reader does - `urlMatch` at a `:`, `wwwMatch` at a `w`, outside
+  every bracket, where cmark-gfm's autolink extension makes one - and asks no closer about a backtick the link takes
+  in, unless the link's run stops at a `<` that opens no autolink: `escapeAroundCode` undoes that link, as the `<` is
+  escaped or a span its backticks open holds it, and GitHub reads them as openers. The search still notes the runs
+  inside a link as it passes them, as cmark-gfm's does. So the fourth amendment's Consequences on a bare URL's backtick
+  no longer hold. Rendered in both modes, in a warning's item and a part's line: the review's URL and a `www.` link
+  holding a backtick are kept with the span after them, no backslash in it; a URL inside a bracket, where GitHub makes
+  no bare link, and one glued to the `<` a span holds are written as before, and GitHub pairs the span their backtick
+  opens. Over 40,000 random texts of bare links holding backticks, glued or not and in brackets or not, comments, code
+  spans and raw HTML, no output put a table below it in doubt, and none held a backslash the writer wrote inside a span
+  the reader pairs, outside the texts written whole as `escapeAnywhere` writes them; the code before wrote 5 such.
+- **C36e-F3.** docs/ARCHITECTURE.md's corpus row said every search notes the runs it passes, "so a later opener of a
+  length whose run last noted starts before it finds no closer" - which, as written, leaves the second span of two
+  unpaired where no search reached the end; the code's comment and the fourth amendment said "from then on". The row
+  now says once a search has reached the end.
+
+Rejected alternatives:
+
+- **Keep the behaviour and qualify decision 2 and the CHANGELOG** (the re-review's second remedy): a day-one command
+  after a bare URL holding a backtick would show, and copy with, a backslash before its `<`, the class the third
+  amendment closed (C36c-F2); reading the link as the reader does costs one call where the reader makes the same one.
+- **Read every bare URL as a link, inside a bracket and glued too**: GitHub makes no bare link inside a bracket, and the
+  writer undoes one glued to a `<`; read as links, their backticks would open nothing to the writer where GitHub pairs
+  them, and the span GitHub writes would hold the `<` escaped.
+
+Trigger to revisit: as the fourth amendment's; or a code span after a bare link is reported with a backslash it should
+not show - compare `codeSpans` with the reader's reading of that text.

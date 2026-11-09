@@ -3809,3 +3809,109 @@ test('the override log is read as records of three tab-separated fields, and eve
   assert.deepEqual(corpusLib.readOverrides(dir), corpus.overrides, 'readOverrides returns the snapshot\'s records');
   assert.equal(fs.readFileSync(resolve(dir, PATHS.overrides), 'utf8'), text, 'reading must not edit the log');
 });
+
+// The re-review of a638fba (2026-11-09), C36e-F1, medium, a false pass, and a regression of a638fba in two shapes: the
+// reader ended an inline comment at its first `-->`, CDATA at its first `]]>` and a processing instruction at its first
+// `?>`. cmark-gfm's scanners (src/scanners.re, read 2026-11-09) end a comment only at a run of dashes of 2, 5, 8 ...
+// before its `>` - not at `--->` or `---->` - and run on to a later `-->`; CDATA only at a run of `]` of those lengths;
+// a processing instruction only at an odd run of `?`; with no end, the `<` is text. A backtick GitHub reads past such
+// an end, or inside where GitHub ends one later, was read otherwise, and the closer search's memo carried that to every
+// later span: GitHub hid the next row and all after it, in a cell and below a paragraph, in both modes, where the kit
+// judged the table (the review's fpA, fpB, fpC, fpP and fpQ, a run of four `]` and one of four `?`), and showed a table
+// the kit put in doubt (its ovr, a new over-refusal, and the same with four or six dashes). A comment GitHub runs on to
+// a later `-->` takes in an attribute's quote mark, past which the browser is left in its value, with no backtick at all
+// (the review's attr). Runs of five and eight dashes end a comment, of five `]` CDATA and of three `?` a processing
+// instruction, as GitHub showed. Each page rendered in both modes, 2026-11-09. On the code before, eight of the ten
+// GitHub hides were judged and three of the five it shows were in doubt; on its parent, 545851b, which kept no memo,
+// fpB and fpC were in doubt and ovr judged.
+test('the reader ends an inline comment, CDATA and a processing instruction where cmark-gfm ends them, and pairs the code spans after them as GitHub does', () => {
+  const cell = (text) => ['| ID | Text |', '|---|---|', `| R-1 | ${text} |`, '| R-2 | after |', '', 'After the table.', ''].join('\n');
+  const para = (text) => [text, '', '| ID | Text |', '|---|---|', '| R-1 | after |', '', 'After the table.', ''].join('\n');
+  const B = BT_;
+  const then = `then ${B}a${B} and ${B}${PI_}${B} end`;
+  const hidden = {
+    fpA: `Note <!--- TODO: quote ${ticks(2)}like this${SQ_}${SQ_} ---> ${then}`,
+    fpB: `Note <!--- ${ticks(2)} ---> then ${B}j ${ticks(3)} k${B} and ${ticks(4)} and ${B}m${B} and ${B}x ${ticks(3)} y${B} ${PI_} ${ticks(3)} end`,
+    fpC: `Note <!-- a ---> ${ticks(2)} <!-- b --> then ${B}a${B} and ${B}x ${ticks(3)} y${B} ${PI_} ${ticks(3)} end`,
+    fpP: `Note <? a ${ticks(2)}??> ${then}`,
+    fpQ: `Note <![CDATA[ ${ticks(2)} ]]]> ${then}`,
+    cdata4: `Note <![CDATA[ ${ticks(2)} ]]]]> ${then}`,
+    attr: `Note <!-- a ---> <a title=${SQ_} --> end`,
+    dashes5: `Note <!-- a -----> ${ticks(2)} <!-- b --> ${then}`,
+    dashes8: `Note <!-- a --------> ${ticks(2)} <!-- b --> ${then}`,
+    pi4: `Note <? a ${ticks(2)}????> ${then}`,
+  };
+  const shown = {
+    ovr: `Note <!-- a ---> ${ticks(2)} <!-- b --> ${then}`,
+    dashes4: `Note <!-- a ----> ${ticks(2)} <!-- b --> ${then}`,
+    dashes6: `Note <!-- a ------> ${ticks(2)} <!-- b --> ${then}`,
+    pi3: `Note <? a ${ticks(2)}???> ${then}`,
+    cdata5: `Note <![CDATA[ ${ticks(2)} ]]]]]> ${then}`,
+  };
+  for (const [name, text] of Object.entries(hidden)) {
+    const inCell = tableHidden(cell(text), ['ID', 'Text']);
+    const below = tableHidden(para(text), ['ID', 'Text']);
+    assert.deepEqual([inCell?.kind, inCell?.line, below?.kind, below?.line], ['doubt', 1, 'doubt', 3], name);
+  }
+  for (const [name, text] of Object.entries(shown)) {
+    assert.equal(tableHidden(cell(text), ['ID', 'Text']), null, `${name} in a cell`);
+    assert.equal(tableHidden(para(text), ['ID', 'Text']), null, `${name} in a paragraph`);
+  }
+});
+
+// Found while fixing the re-review of a638fba (2026-11-09), C36e-F1, a false pass the code before shared: cmark-gfm asks
+// the flag an inline comment with no end sets (`FLAG_SKIP_HTML_COMMENT`, src/inlines.c, read 2026-11-09) at every `<!`,
+// so after one in the same text it reads CDATA and a declaration as text too, and the backticks inside them open spans.
+// GitHub hid the next row and all after it, in a cell and below a paragraph, in both modes, where the reader read the
+// CDATA or the declaration as raw HTML and judged the table; with no comment before them, GitHub reads both as raw HTML
+// and shows the table, and the reader judges it (each rendered 2026-11-09). On the code before, all four were judged.
+test('after an inline comment with no end, the reader reads CDATA and a declaration as text, as cmark-gfm does', () => {
+  const cell = (text) => ['| ID | Text |', '|---|---|', `| R-1 | ${text} |`, '| R-2 | after |', '', 'After the table.', ''].join('\n');
+  const para = (text) => [text, '', '| ID | Text |', '|---|---|', '| R-1 | after |', '', 'After the table.', ''].join('\n');
+  const B = BT_;
+  const then = `then ${B}a${B} and ${B}${PI_}${B} end`;
+  for (const [name, text] of Object.entries({
+    cdata: `Note <!-- open and <![CDATA[ ${ticks(2)} ]]> ${then}`,
+    declaration: `Note <!-- open and <!DOCTYPE ${ticks(2)}> ${then}`,
+  })) {
+    const inCell = tableHidden(cell(text), ['ID', 'Text']);
+    const below = tableHidden(para(text), ['ID', 'Text']);
+    assert.deepEqual([inCell?.kind, inCell?.line, below?.kind, below?.line], ['doubt', 1, 'doubt', 3], name);
+  }
+  for (const [name, text] of Object.entries({
+    cdata: `Note <![CDATA[ ${ticks(2)} ]]> ${then}`,
+    declaration: `Note <!DOCTYPE ${ticks(2)}> ${then}`,
+  })) {
+    assert.equal(tableHidden(cell(text), ['ID', 'Text']), null, `${name} alone in a cell`);
+    assert.equal(tableHidden(para(text), ['ID', 'Text']), null, `${name} alone in a paragraph`);
+  }
+});
+
+// The re-review of a638fba (2026-11-09), C36e-F2, low, a regression of a638fba: `codeSpans` read a backtick inside a bare
+// URL GitHub links as an opener. No run of one followed it, so its search reached the end, the memo then refused a span
+// of three that GitHub pairs, and `escapeAroundCode` wrote a backslash before the `<` in it, which GitHub showed in the
+// span of a gate warning and of a known unknown's part, in both modes; the read-back passed it. A bare link GitHub makes
+// outside every bracket is now read as the reader reads it, and its backticks open nothing; inside a bracket, where
+// GitHub makes no bare link, and glued to a `<` the writer escapes, which undoes the link, they open a span as before.
+// Each output was rendered in both modes, in a warning's item and a part's line: no span holds a backslash, and every
+// table and sentinel is shown (2026-11-09). On the code before, the first two were written with a backslash before
+// `<token>`.
+test('escapeAroundCode keeps the code spans GitHub pairs after a bare link that holds a backtick', () => {
+  const BS = String.fromCharCode(92);
+  const { escapeAroundCode } = corpusLib;
+  const B = BT_;
+  const tail = `(typo); quote a fence as ${ticks(2)} ${ticks(3)} ${ticks(2)} then run ${ticks(3)} curl -H "Authorization: Bearer <token>" ${ticks(3)} now`;
+  const cases = [
+    [`Docs at https://api.example.com/v1/x${B} ${tail}`, `Docs at https://api.example.com/v1/x${B} ${tail}`],
+    [`Docs at www.example.com/v1/x${B} ${tail}`, `Docs at www.example.com/v1/x${B} ${tail}`],
+    [`Docs at https://api.example.com/v1/x ${tail}`, `Docs at https://api.example.com/v1/x ${tail}`],
+    [`[see http://x.example/a${B} and <b>${B} end`, `[see http${BS}://x.example/a${B} and <b>${B} end`],
+    [`see https://x.example/a${B}<b>${B} end`, `see https${BS}://x.example/a${B}<b>${B} end`],
+  ];
+  const below = ['', '| ID | Text |', '|---|---|', '| R-1 | after |', '', 'After the table.', ''].join('\n');
+  for (const [value, written] of cases) {
+    assert.equal(escapeAroundCode(value), written, JSON.stringify(value).slice(0, 120));
+    assert.equal(escapeAroundCode(written), written, `${JSON.stringify(value).slice(0, 120)}: written again, it changed`);
+    assert.equal(tableHidden(`${written}\n${below}`, ['ID', 'Text']), null, `${JSON.stringify(value).slice(0, 120)}: the table below it is in doubt`);
+  }
+});

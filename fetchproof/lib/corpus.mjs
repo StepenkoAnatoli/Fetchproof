@@ -252,17 +252,17 @@ function unlinked(text) {
  * copied from the brief, failed in curl, and a warning quoting `<select>` showed a backslash before
  * it (the re-review of e5d445e, C36c-F2 and C36c-F3). The text before the part pairs no backtick of it.
  *
- * Its code spans are read as GitHub reads them once nothing else can take a backtick in
- * (`codeSpans`), and nothing else is let to: each `<` outside them is escaped as `escapedAngles`
- * escapes it, so GitHub reads no raw HTML there, and a backslash goes before the `:` or the dot of
- * each bare URL outside them whose run reaches an escaped `<`, as `unlinked` writes it, or the
- * backticks that open a span, which its link would take in. GitHub then pairs the backticks as
- * `codeSpans` does, and a `<` left inside a span is code. The text is `escapeAnywhere`'s whole where
- * that puts no backslash inside a span; where it holds `](` or `][`, after which a link's destination,
- * title or label takes backticks in; where a span holds a line end, at which the next line may open a
- * block; and where the reader, reading the result, finds raw HTML or a link glued to an escaped `<` in
- * it (`footnoteRefs`) - so where the writer's reading and the reader's part, every `<` is escaped.
- * Written again, it is unchanged.
+ * Its code spans are read as GitHub reads them once nothing but a bare link it keeps can take a
+ * backtick in (`codeSpans`, which reads such a link as the reader does), and nothing else is let to:
+ * each `<` outside them is escaped as `escapedAngles` escapes it, so GitHub reads no raw HTML there,
+ * and a backslash goes before the `:` or the dot of each bare URL outside them whose run reaches an
+ * escaped `<`, as `unlinked` writes it, or the backticks that open a span, which its link would take
+ * in. GitHub then pairs the backticks as `codeSpans` does, and a `<` left inside a span is code. The
+ * text is `escapeAnywhere`'s whole where that puts no backslash inside a span; where it holds `](` or
+ * `][`, after which a link's destination, title or label takes backticks in; where a span holds a line
+ * end, at which the next line may open a block; and where the reader, reading the result, finds raw
+ * HTML or a link glued to an escaped `<` in it (`footnoteRefs`) - so where the writer's reading and the
+ * reader's part, every `<` is escaped. Written again, it is unchanged.
  */
 export function escapeAroundCode(text) {
   const s = String(text ?? '');
@@ -318,19 +318,32 @@ export function escapeAroundCode(text) {
 
 /**
  * The code spans of `text`, `{ start, end }` each and in order, as GitHub reads them where no raw
- * HTML and no bare link takes a backtick in (`escapeAroundCode`): a run of backticks that no
- * backslash escapes opens one, and the run cmark-gfm's search finds closes it (`backtickCloser`, which
- * the reader's `footnoteRefs` asks too) - the next run of exactly its length, over backslashes, which
- * escape nothing inside, but none for an opener of more than 80 backticks, nor where the search's
- * memo refuses one. An autolink is read first, as GitHub reads it, and holds none. This had taken
- * cmark's 1000 and no memo, as the reader had, so a `<` in a span GitHub does not pair was written
- * raw, and the read-back, pairing it too, passed it: a server's charset quoted between runs of 81
- * backticks in a gate warning hid the brief's verified table and its judged sections on GitHub while
- * preflight passed (the re-review of 86ffe70, C36d-F1).
+ * HTML takes a backtick in (`escapeAroundCode`): a run of backticks that no backslash escapes opens
+ * one, and the run cmark-gfm's search finds closes it (`backtickCloser`, which the reader's
+ * `footnoteRefs` asks too) - the next run of exactly its length, over backslashes, which escape
+ * nothing inside, but none for an opener of more than 80 backticks, nor where the search's memo
+ * refuses one. An autolink is read first, as GitHub reads it, and holds none. This had taken cmark's
+ * 1000 and no memo, as the reader had, so a `<` in a span GitHub does not pair was written raw, and
+ * the read-back, pairing it too, passed it: a server's charset quoted between runs of 81 backticks in
+ * a gate warning hid the brief's verified table and its judged sections on GitHub while preflight
+ * passed (the re-review of 86ffe70, C36d-F1).
+ *
+ * A bare link GitHub makes outside every bracket (`urlMatch`, `wwwMatch`, read as the reader reads
+ * them) takes its backticks in, so they open nothing - unless its run stops at a `<` that opens no
+ * autolink: `escapeAroundCode` undoes that link, as the `<` is escaped or a span its backticks open
+ * holds it, and GitHub reads them as openers. Asked about a backtick such a link keeps, the search
+ * reached the end and its memo refused a span GitHub pairs later in the text, and the `<` in it was
+ * escaped, a backslash GitHub showed in the span: `https://api.example.com/v1/x` and a backtick, then a
+ * fence quoted as two, three and two backticks, then `curl -H "Authorization: Bearer <token>"` in a
+ * span of three (the re-review of a638fba, C36e-F2; rendered in both modes, 2026-11-09). The search
+ * still notes the runs inside such a link as it passes them, as cmark-gfm's does.
  */
 function codeSpans(text) {
   const closer = backtickCloser(text);
   const spans = [];
+  let brackets = 0;
+  // Where a link is undone so, every link that starts in its run stops at the same `<`, and is undone too.
+  let glued = 0;
   for (let i = 0; i < text.length;) {
     const c = text[i];
     if (c === BACKSLASH) {
@@ -345,7 +358,19 @@ function codeSpans(text) {
       if (end >= 0) spans.push({ start: i, end: end + (q - i) });
       i = end < 0 ? q : end + (q - i);
     } else {
-      i += 1;
+      // Such a text holds no `](` or `][`, and no label is defined for it, so a `]` makes no link and closes
+      // the bracket last opened; inside one, GitHub's autolink extension makes no link.
+      if (c === '[') brackets += 1;
+      else if (c === ']' && brackets) brackets -= 1;
+      let link = brackets || i < glued ? -1 : c === ':' ? urlMatch(text, i) : c === 'w' ? wwwMatch(text, i) : -1;
+      if (link >= 0) {
+        const stop = linkStop(text, i);
+        if (text[stop] === '<' && (text[stop - 1] === BACKSLASH || autolinkEnd(text, stop) < 0)) {
+          glued = stop;
+          link = -1;
+        }
+      }
+      i = link >= 0 ? link : i + 1;
     }
   }
   return spans;
@@ -1021,6 +1046,29 @@ function backtickCloser(text) {
 }
 
 /**
+ * The index past the `>` that ends an inline comment, CDATA section or processing instruction whose
+ * body starts at `from` in `text`, as cmark-gfm's scanners end one (`htmlcomment`, `cdata` and
+ * `processinginstruction`, src/scanners.re lines 57, 63 and 59, read 2026-11-09), or -1: the first `>`
+ * after a run of `c`, counted from `from`, whose length leaves `rest` over a multiple of `every`. Each
+ * scanner eats a run of its character in steps that leave no end inside: a comment ends at a run of
+ * dashes of 2, 5, 8 ... before its `>`, so not at `--->` or `---->`, and runs on to a later `-->`; CDATA
+ * at a run of `]` of the same lengths, not at `]]]>`; a processing instruction at an odd run of `?`, not
+ * at `??>`. The reader had ended each at its first `-->`, `]]>` or `?>`: a backtick GitHub reads past
+ * such an end, or inside where GitHub ends it later, was read otherwise, and the closer search's memo
+ * carried that to every later span of the text, so a table GitHub hid was judged; a comment GitHub ran
+ * on to a later `-->`, over an attribute's quote mark the browser was then left in, too (the re-review
+ * of a638fba, C36e-F1; rendered in both of GitHub's modes, 2026-11-09).
+ */
+function scannedEnd(text, from, c, every, rest) {
+  let run = 0;
+  for (let i = from; i < text.length; i += 1) {
+    if (text[i] === '>' && run % every === rest) return i + 1;
+    run = text[i] === c ? run + 1 : 0;
+  }
+  return -1;
+}
+
+/**
  * The footnote references GitHub reads in `source`, a paragraph's, a heading's or a cell's text, in
  * the order it reads them (`parse_inline`, `handle_close_bracket`): `{ label, start, raw, unknown }` -
  * the label as GitHub compares it, before it is normalized; the index of its `[` and its text as
@@ -1042,7 +1090,7 @@ function footnoteRefs(source, refmap, spans = null, links = null) {
   // A code span closes where cmark-gfm's search closes it: no run of more than 80 backticks, and none
   // its memo refuses (`backtickCloser`).
   const closer = backtickCloser(text);
-  // What was looked for once is not looked for again: a quote's next place, a marker not there.
+  // What was looked for once is not looked for again: a quote's next place.
   const quotes = new Map();
   const find = (c, from) => {
     const held = quotes.get(c);
@@ -1051,27 +1099,50 @@ function footnoteRefs(source, refmap, spans = null, links = null) {
     quotes.set(c, { from, found });
     return found;
   };
-  const absent = new Set();
-  const through = (marker, from) => {
-    const end = absent.has(marker) ? -1 : text.indexOf(marker, from);
-    if (end < 0) absent.add(marker);
-    return end < 0 ? -1 : end + marker.length;
-  };
+  // cmark-gfm's `FLAG_SKIP_HTML_*` (src/inlines.c lines 47 to 50 and 937 to 994, read 2026-11-09): a
+  // comment, CDATA, a declaration or a processing instruction that finds no end in the text is text, and
+  // none of its kind is tried again in the text. The comment's flag is asked at every `<!`, so after a
+  // comment with no end CDATA and a declaration are text too: their backticks are openers, and GitHub hid
+  // the rest of the page past a span that then refused, in both modes (2026-11-09). Each kind reads to the
+  // end once at most, so the reading stays linear.
+  const skip = { comment: false, cdata: false, declaration: false, pi: false };
   // The end of an autolink at the `<` at `p` (`handle_pointy_brace`), or -1; and of raw HTML there - a
-  // comment, CDATA, a declaration (`<!`, capitals, then a space), a processing instruction or a tag.
+  // comment (`<!-->` and `<!--->` end at once), CDATA, a declaration (`<!`, capitals, then a space), a
+  // processing instruction or a tag.
   const autolinkAt = (p) => {
     for (const autolink of [AUTOLINK_URI, AUTOLINK_EMAIL]) if (sticky(autolink, text, p)) return autolink.lastIndex;
     return -1;
   };
   const rawHtmlAt = (p) => {
-    if (text.startsWith('<!--', p)) return text[p + 4] === '>' ? p + 5 : text.startsWith('->', p + 4) ? p + 6 : through('-->', p + 4);
-    if (text.startsWith('<![CDATA[', p)) return through(']]>', p + 9);
     if (text[p + 1] === '!') {
+      if (skip.comment) return -1;
+      if (text[p + 2] === '-' && text[p + 3] === '-') {
+        if (text[p + 4] === '>') return p + 5;
+        if (text[p + 4] === '-' && text[p + 5] === '>') return p + 6;
+        const end = scannedEnd(text, p + 4, '-', 3, 2);
+        skip.comment = end < 0;
+        return end;
+      }
+      if (text[p + 2] === '[') {
+        if (skip.cdata || !text.startsWith('CDATA[', p + 3)) return -1;
+        const end = scannedEnd(text, p + 9, ']', 3, 2);
+        skip.cdata = end < 0;
+        return end;
+      }
+      if (skip.declaration) return -1;
       let k = p + 2;
       while (/[A-Z]/.test(text[k] ?? '')) k += 1;
-      return k > p + 2 && HTML_SPACE(text[k]) ? through('>', k + 1) : -1;
+      if (k === p + 2 || !HTML_SPACE(text[k])) return -1;
+      const end = text.indexOf('>', k + 1);
+      skip.declaration = end < 0;
+      return end < 0 ? -1 : end + 1;
     }
-    if (text[p + 1] === '?') return through('?>', p + 2);
+    if (text[p + 1] === '?') {
+      if (skip.pi) return -1;
+      const end = scannedEnd(text, p + 2, '?', 2, 1);
+      skip.pi = end < 0;
+      return end;
+    }
     return htmlTagEnd(text, p, find);
   };
   // The nodes GitHub makes, as far as a label depends on them: text (`v`, with the name of an entity
