@@ -73,7 +73,15 @@ if (flags.json) {
     pass: verdict.pass,
     counts: verdict.counts,
     evidencePolicy: verdict.evidencePolicy,
-    findings: verdict.findings.map(({ severity, check, rule, detail }) => ({ severity, check, rule, detail })),
+    // A failure a promotion made says so (independent audit 2026-11-04, FP-066 (B-14)): the
+    // verdict marks it `promoted` - `strict` for --strict, `evidencePolicy=strict` for the
+    // operator's policy - and this map kept only the four fields below, so under either a
+    // warning read as a failure of its own. It carries the mark and the severity it was raised
+    // from, `warn`, the only one a promotion raises (lib/preflight.mjs, `promote`); a finding
+    // nothing promoted keeps its four fields.
+    findings: verdict.findings.map(({ severity, check, rule, detail, promoted }) => ({
+      severity, check, rule, detail, ...(promoted ? { promoted, promotedFrom: 'warn' } : {}),
+    })),
   }, null, 2)}\n`);
   await exitAfterFlush(verdict.pass ? 0 : 1);
 }

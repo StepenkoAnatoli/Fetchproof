@@ -13,6 +13,7 @@ import { findingsReviewState } from '../lib/artifact-state.mjs';
 import * as checksModule from '../lib/checks.mjs';
 import { supersededRows } from '../lib/checks.mjs';
 import { runResearch, readPlan, rankCandidate, selectCandidates, parsePreference, urlKey, DEPTH_SCRAPES, usageSummary, planProblems, planWarnings, contractUnknownIds, isWebUrl } from '../lib/research-run.mjs';
+import { decompose } from '../lib/decompose.mjs';
 
 describe('collect');
 
@@ -1901,6 +1902,37 @@ test('a collection refuses before it spends when GitHub shows a second evidence 
   assert.throws(() => runResearch(dir, { adapter, dryRun: true }), second);
   assert.equal(spent, 0, 'the collection spent before it learned its row would be numbered past a table no check reads');
   assert.deepEqual(files.map((rel) => readText(resolve(dir, rel))), before, 'the collection wrote');
+});
+
+// A residual of #442 (2026-11-06): a table whose header holds a column the writer does not write is
+// refused by `alignToHeader` (UNSUPPORTED_HEADER), but only as the row is written, after the fetch:
+// the capture and its ledger entry stayed on disk with no evidence row, the next run took the capture
+// for a cache hit and never wrote one, and research.mjs printed the refusal under a stack, exit 1. The
+// collection is refused before it searches or fetches, dry runs too, under the lock before the fetch,
+// and in phase 0, naming the file; nothing is written.
+test('a collection refuses before it spends when a table\'s header holds a column the writer does not write', () => {
+  for (const [rel, from, to] of [[PATHS.evidence, '| Finding |', 'Claim'], [PATHS.sources, '| Used for |', 'Notes']]) {
+    const dir = makePassingProject();
+    const file = resolve(dir, rel);
+    writeText(file, readText(file).replace(from, `| ${to} |`));
+    const files = [PATHS.evidence, PATHS.sources, PATHS.ledger, PATHS.map];
+    const before = files.map((name) => readText(resolve(dir, name)));
+    let spent = 0;
+    const adapter = {
+      ...stubAdapter(),
+      search: (query) => { spent += 1; return stubAdapter({ results: [{ url: 'https://a.invalid/1' }] }).search(query); },
+      runScrape: (url) => { spent += 1; return stubAdapter().runScrape(url); },
+    };
+    const refused = (err) => err.code === 'UNSUPPORTED_HEADER'
+      && err.message.startsWith(`refusing to write to ${rel}: the table's header holds "${to}", which is not in the expected set`);
+    assert.throws(() => collectOne(dir, 'https://a.invalid/new', { corpus: readCorpus(dir), runScrape: adapter.runScrape }), refused);
+    assert.throws(() => runResearch(dir, { adapter, force: true }), refused);
+    assert.throws(() => runResearch(dir, { adapter, dryRun: true }), refused);
+    // Phase 0 spends too; --force past the fixture's judged map, so the refusal is the one asked.
+    assert.throws(() => decompose(dir, { topic: 'Fixture topic', adapter, maxScrapes: 1, force: true }), refused);
+    assert.equal(spent, 0, `${rel}: the collection spent before it learned its row could not be written`);
+    assert.deepEqual(files.map((name) => readText(resolve(dir, name))), before, `${rel}: the collection wrote`);
+  }
 });
 
 // The fresh-eyes review of #441 and #442 (2026-11-08), M-H1, a regression of #441: the keyless

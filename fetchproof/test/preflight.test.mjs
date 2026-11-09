@@ -1,7 +1,8 @@
 // The verdict: which findings block, which warn, and whether the answer is PASS.
 // Severity policy is the OPERATOR's machine config, not the agent's pick.
 
-import { test, describe, assert, makePassingProject, corrupt, tempDir, fs, path } from './harness.mjs';
+import { spawnSync } from 'node:child_process';
+import { test, describe, assert, makePassingProject, corrupt, tempDir, fs, path, KIT_ROOT } from './harness.mjs';
 import { PATHS, resolve, writeText } from '../lib/core.mjs';
 import { runPreflight, verdictContext, readGateState, fixCommand } from '../lib/preflight.mjs';
 import { readCorpus } from '../lib/corpus.mjs';
@@ -57,6 +58,37 @@ test('--strict promotes every warning to a failure', () => {
   const strict = runPreflight(dir, { strict: true });
   assert.equal(strict.pass, false);
   assert.ok(strict.failures.every((f) => f.promoted === 'strict' || f.severity === 'fail'));
+});
+
+// Independent audit 2026-11-04, FP-066 (B-14): `--json` mapped each finding to its severity, check, rule
+// and detail, and dropped the `promoted` mark the verdict sets, so under --strict or evidencePolicy=strict
+// a warning a promotion made a failure read as a failure of its own. Such a finding carries the mark and
+// the severity it was raised from; a finding nothing promoted keeps its four fields.
+test('preflight --json names a failure a promotion made, and the warning it was', () => {
+  const dir = makePassingProject();
+  const home = tempDir('fetchproof-promoted-home-');
+  const json = (args, config) => {
+    const file = path.join(home, `${config.evidencePolicy}.json`);
+    writeText(file, JSON.stringify(config));
+    const r = spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'preflight.mjs'), '--json', ...args], {
+      cwd: dir, encoding: 'utf8', windowsHide: true, timeout: 60_000,
+      env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: home, USERPROFILE: home, APPDATA: home, FETCHPROOF_CONFIG: file },
+    });
+    const verdict = JSON.parse(r.stdout);
+    for (const finding of verdict.findings) {
+      assert.deepEqual(Object.keys(finding), finding.promoted
+        ? ['severity', 'check', 'rule', 'detail', 'promoted', 'promotedFrom'] : ['severity', 'check', 'rule', 'detail'], JSON.stringify(finding));
+    }
+    return { status: r.status, single: verdict.findings.find((f) => f.check === 'corroboration' && f.rule === 'single-source') };
+  };
+  // The fixture's one warning (the first test above), which nothing promotes here.
+  const plain = json([], { evidencePolicy: 'pluralist' });
+  assert.deepEqual([plain.status, plain.single?.severity, plain.single?.promoted], [0, 'warn', undefined]);
+  for (const [args, policy, promoted] of [[['--strict'], 'pluralist', 'strict'], [[], 'strict', 'evidencePolicy=strict']]) {
+    const { status, single } = json(args, { evidencePolicy: policy });
+    assert.equal(status, 1, `${args.join(' ')} over evidencePolicy=${policy} passed`);
+    assert.deepEqual(single && [single.severity, single.promoted, single.promotedFrom], ['fail', promoted, 'warn'], JSON.stringify(single));
+  }
 });
 
 test('evidencePolicy=strict fails transport and completeness findings; pluralist warns', () => {

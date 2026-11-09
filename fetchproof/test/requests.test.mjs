@@ -1491,6 +1491,32 @@ test('auto-collect refuses a request into a project whose evidence table is hidd
   assert(!fs.existsSync(path.join(w.collector, 'research', 'requests', 'burst-limit.plan.json')), 'the request plan was written');
 });
 
+// A residual of #442 (2026-11-06), the same way: with the evidence table's header holding a column the
+// writer does not write, research.mjs refuses (UNSUPPORTED_HEADER) and writes no accounting, which
+// auto-collect reads as an accounting failure - the reserved pages charged, the queue paused, the
+// request failed. It is refused before anything is reserved, run or written.
+test('auto-collect refuses a request into a project whose evidence header holds a column the collector does not write, before it reserves, runs or writes', async () => {
+  const w = world();
+  saveAutoCollect({ mode: 'auto' }, w.m.env);
+  const evidence = path.join(w.builder, 'research', 'EVIDENCE.md');
+  writeText(evidence, readText(evidence).replace('| Finding |', '| Claim |'));
+  git(w.builder, w.m.env, 'add', 'research/EVIDENCE.md');
+  git(w.builder, w.m.env, '-c', 'core.hooksPath=', 'commit', '-q', '--no-verify', '-m', 'rename an evidence column');
+  git(w.builder, w.m.env, 'push', '-q');
+  builderPushes(w, 'burst-limit', GOOD);
+  const discovery = path.join(w.collector, 'research', 'DISCOVERY.md');
+  const contract = readText(discovery);
+  const status = await loop(w).cycle();
+  const row = status.requests.find((r) => r.id === 'burst-limit');
+  assertEqual(row.status, 'refused', JSON.stringify(row));
+  assert(/research\/EVIDENCE\.md: the table's header holds .Claim., which is not in the expected set/.test(row.detail), row.detail);
+  assertEqual(calls(w).length, 0, 'research.mjs ran');
+  assertEqual(readAutoCollect(w.m.env).spent.pages, 0, 'pages were charged');
+  assertEqual(status.paused, '');
+  assertEqual(readText(discovery), contract, 'the request was written into the contract');
+  assert(!fs.existsSync(path.join(w.collector, 'research', 'requests', 'burst-limit.plan.json')), 'the request plan was written');
+});
+
 test('partial delivery retries before pause checks and does not spend another page', async () => {
   const w = world({ STANDIN_MODE: 'stopped' });
   saveAutoCollect({ mode: 'auto' }, w.m.env);

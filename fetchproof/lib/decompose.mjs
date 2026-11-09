@@ -16,7 +16,7 @@ import {
   escapeRawHtml, escapeUrl, escapeLine, codeSpan,
 } from './corpus.mjs';
 import { seedRows, UNIVERSAL_DIMENSIONS } from './dimensions.mjs';
-import { collectOne, DEFAULT_SOURCE_TYPE } from './collect.mjs';
+import { collectOne, assertHeadersWritable, DEFAULT_SOURCE_TYPE } from './collect.mjs';
 import { assertAppendable } from './provenance.mjs';
 import { urlKey, matchesQuery, isWebUrl } from './research-run.mjs';
 import { searchSession } from './search-session.mjs';
@@ -269,6 +269,31 @@ function mapHoldsContent(text) {
     || /^\s*-\s+\S/m.test(sectionOf(text, 'Candidate material'));
 }
 
+/** The statuses `subtopic-coverage` reads as a row's judgement. */
+const JUDGED_STATUSES = new Set(['COVERED', 'DISMISSED', 'GAP']);
+
+/**
+ * Whether a map holds judged rows: `{ judged, keep }`. `judged`, which a redraft needs --force
+ * over, is a row the reader reads - the subtopic table, parsed as `readCorpus` parses it - whose
+ * Status cell is COVERED, DISMISSED or GAP in any case, as the gate reads a status. It was the
+ * text: `| ID |` and such a cell anywhere. So a judged row in a fence or a comment, which GitHub
+ * shows as code or hides and no check reads, refused the redraft without --force, and a status
+ * written `Covered`, which the gate reads as COVERED, let the redraft write over the judged rows
+ * and keep nothing (the review of #441, 2026-11-06, F01's other readers). Where the reader does
+ * not read the table whole (a `table-split`), the rows it leaves unread may be judged, so the
+ * text decides there, as before. `keep` is either test: a redraft keeps the map it replaces
+ * whenever the text looks judged, so a judged table someone commented out, which refused the
+ * redraft until now, is kept beside it as a judged one is (ADR-0224).
+ */
+function judgedRows(text) {
+  const table = parseTable(text, HEADERS.subtopics);
+  const statusAt = table.header.findIndex((name) => name.trim().toLowerCase() === HEADERS.subtopics[3].toLowerCase());
+  const read = statusAt >= 0 && table.rows.some((row) => JUDGED_STATUSES.has(String(row.cells[statusAt] ?? '').trim().toUpperCase()));
+  const looks = text.includes('| ID |') && /\|\s*(COVERED|DISMISSED|GAP)\s*\|/.test(text);
+  const unsure = table.problems.some((problem) => problem.kind === 'table-split');
+  return { judged: read || (unsure && looks), keep: read || looks };
+}
+
 /**
  * The map. What it holds from outside - the topic, a search's titles and URLs, a vendor's error, the
  * headings of a captured page - is written as Markdown that shows it, as the row writers write a
@@ -457,7 +482,7 @@ export function decompose(root, {
 
   const file = resolve(root, PATHS.map);
   const existing = readText(file, '');
-  const judged = existing.includes('| ID |') && /\|\s*(COVERED|DISMISSED|GAP)\s*\|/.test(existing);
+  const { judged, keep } = judgedRows(existing);
   if (judged && !force && !dryRun) {
     return { written: false, reason: `${PATHS.map} already holds judged rows - re-run with --force to redraft over them (the judged map is kept as ${PATHS.map}.bak-<date>)` };
   }
@@ -489,8 +514,10 @@ export function decompose(root, {
   // searches and one fetch before `collectOne` threw (outside audit, 2026-10-03). The dry run
   // is refused the same way.
   assertAppendable(root);
-  // And a row it would record where no reader reads it (ADR-0204), as runResearch refuses it.
+  // And a row it would record where no reader reads it (ADR-0204), as runResearch refuses it,
+  // or into a table whose header holds a column the writer does not write (a residual of #442).
   assertTablesWritable(root);
+  assertHeadersWritable(root);
   const corpus = readCorpus(root);
 
   let material = [];
@@ -611,7 +638,8 @@ export function decompose(root, {
   const outlines = material.length ? outlinesOf(root, corpus.captures, material) : null;
   // --force over judged rows keeps them beside the redraft, as `brief --force` keeps a brief:
   // the redraft wrote blank statuses over every COVERED / DISMISSED / GAP and kept nothing (#301).
-  const backup = judged ? keepBackup(root, PATHS.map, existing, date) : undefined;
+  // So does a redraft over rows that only look judged (`judgedRows`).
+  const backup = keep ? keepBackup(root, PATHS.map, existing, date) : undefined;
   writeText(file, mapBody({ topic, rows, hosts, material: material.slice(0, 20), date, recipe: loaded.name || recipe, failures, dryRun: dryRun || !adapter, outlines, ownerSkipped }));
   return {
     written: true,

@@ -348,6 +348,25 @@ test('an evidence table hidden below a fence never closed is refused with its li
   }
 });
 
+// A residual of #442 (2026-11-06): `alignToHeader` refuses a header holding a column the writer does
+// not write (UNSUPPORTED_HEADER), and that was not a named run refusal: research.mjs and decompose.mjs
+// printed it under a stack and exited 1, which reads as FAIL - and only once a page had been fetched.
+// It is refused before anything is spent, a dry run too, with its message and exit 2.
+test('an evidence table whose header holds a column the collector does not write is refused before the run, exit 2, not a stack', () => {
+  const root = planned('foreign header');
+  const evidence = path.join(root, 'research', 'EVIDENCE.md');
+  writeText(evidence, fs.readFileSync(evidence, 'utf8').replace('| Finding |', '| Claim |'));
+  for (const [bin, args, said] of [
+    ['research.mjs', ['--plan', 'research/plan.json'], /^research: refusing to write to research\/EVIDENCE\.md: the table's header holds "Claim", which is not in the expected set/m],
+    ['decompose.mjs', [], /^decompose: refusing to write to research\/EVIDENCE\.md: the table's header holds "Claim", which is not in the expected set/m],
+  ]) {
+    const r = run(bin, [...args, '--dry-run', '--transport', 'http-keyless'], { root });
+    assert.equal(r.status, 2, `${bin}: ${r.all}`);
+    assert.match(r.err, said, `${bin}: ${r.err}`);
+    assert.doesNotMatch(r.err, /^\s+at /m, `${bin} printed a stack:\n${r.err}`);
+  }
+});
+
 // ADR-0086, ADR-0129: the fallback is announced before a run, `--fallback` opts into it and
 // `--no-fallback` still means the default. A run already on http-keyless has nothing to fall
 // back to, so nothing is announced either way.

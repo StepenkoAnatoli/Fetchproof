@@ -10,7 +10,7 @@ import { PATHS, HEADERS, resolve, readJson, readText, today, hostOf, uniq, sleep
 import * as firecrawl from './firecrawl.mjs';
 import { readCorpus, cacheDecision, appendJsonLine, parseTable, assertTablesWritable } from './corpus.mjs';
 import { assertAppendable } from './provenance.mjs';
-import { collectOne, recentlyGone, DEFAULT_SOURCE_TYPE } from './collect.mjs';
+import { collectOne, recentlyGone, assertHeadersWritable, DEFAULT_SOURCE_TYPE } from './collect.mjs';
 import { creditsPolicy } from './credits.mjs';
 import { searchSession, searchPatiently, mergeByRank } from './search-session.mjs';
 import * as wayback from './witness.mjs';
@@ -456,6 +456,9 @@ ${compatibility.remedy}`);
   // And an evidence or sources table no reader reads, which the writer would refuse only
   // after the fetch, leaving the capture with no row (ADR-0204). A dry run too, as above.
   assertTablesWritable(root);
+  // And a header holding a column the writer does not write, refused the same way and for the
+  // same reason (a residual of #442).
+  assertHeadersWritable(root);
 
   const settings = plan ?? readPlan(root);
   const tier = depth || settings.depth;

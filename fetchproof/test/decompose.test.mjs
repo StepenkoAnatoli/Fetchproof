@@ -413,6 +413,40 @@ test('--force over a judged map keeps it as MAP.md.bak-<date>, and a second one 
   assert.equal(third.backup, undefined, 'an unjudged map was backed up');
 });
 
+// The review of #441 (2026-11-06), F01's other readers: decompose decided that MAP.md "already holds
+// judged rows" from its whole text - `| ID |` and a COVERED, DISMISSED or GAP cell anywhere - so a judged
+// row in a fence or a comment, which GitHub shows as code or hides and no check reads, refused the
+// redraft without --force; and a row the gate reads as COVERED, written `Covered`, let the redraft write
+// over it and keep nothing. The rows are read as the gate reads them, and a map whose text looks judged
+// is still kept beside the redraft.
+test('a redraft is refused over the judged rows the gate reads, not over a judged row in a fence or a comment', () => {
+  const fence = '```';
+  const head = `| ${HEADERS.subtopics.join(' | ')} |\n|${HEADERS.subtopics.map(() => '---').join('|')}|`;
+  const row = '| D-1 | Access model | how the data is reached | COVERED | U-1 |';
+  for (const [name, block] of [['a fence', `${fence}\n${head}\n${row}\n${fence}`], ['a comment', `<!-- the map as judged before the redraft\n${head}\n${row}\n-->`]]) {
+    const dir = makeProject(undefined, { content: true });
+    const file = resolve(dir, PATHS.map);
+    writeText(file, readText(file).replace('## Candidate material', `${block}\n\n## Candidate material`));
+    assert.deepEqual(readCorpus(dir).subtopics, [], `the row in ${name} is read by the gate`);
+    const before = readText(file);
+    const out = decompose(dir, { topic: 'Fixture topic', adapter: stubAdapter([]), date: '2026-11-09' });
+    assert.equal(out.written, true, `a judged row in ${name} refused the redraft: ${out.reason}`);
+    assert.equal(out.backup, `${PATHS.map}.bak-2026-11-09`, `the map holding a judged row in ${name} was not kept`);
+    assert.equal(readText(resolve(dir, out.backup)), before);
+  }
+  // A status the gate reads as COVERED, written in another case: the redraft is refused.
+  const dir = makeProject(undefined, { content: true });
+  const file = resolve(dir, PATHS.map);
+  const sep = `|${HEADERS.subtopics.map(() => '---').join('|')}|\n`;
+  writeText(file, readText(file).replace(sep, `${sep}${row.replace('COVERED', 'Covered')}\n`));
+  assert.equal(readCorpus(dir).subtopics[0]?.status, 'COVERED', 'the gate reads the status in any case');
+  const judged = readText(file);
+  const refused = decompose(dir, { topic: 'Fixture topic', adapter: stubAdapter([]) });
+  assert.equal(refused.written, false, 'the redraft wrote over a row the gate reads as COVERED');
+  assert.match(refused.reason, /already holds judged rows - re-run with --force/);
+  assert.equal(readText(file), judged, 'the judged map changed');
+});
+
 // ---------------------------------------------------------------- failed searches
 //
 // Found 2026-09-26: `decompose` kept its failures in the result (F20) and then dropped them

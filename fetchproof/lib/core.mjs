@@ -640,6 +640,11 @@ export const NAMED_RUN_REFUSALS = Object.freeze(new Set([
   // appendRow, and the checks before a collection: a row would be written where no reader
   // reads it, inside a fence or a comment (ADR-0204).
   'TABLE_HIDDEN',
+  // alignToHeader, and the checks before a collection (collect.mjs, `assertHeadersWritable`):
+  // the table's header holds a column the writer does not write, so a row would be written
+  // into the wrong cells. It reached the operator as a stack under exit 1, and only once a
+  // page had been fetched (a residual of #442).
+  'UNSUPPORTED_HEADER',
 ]));
 
 /** Append one line, creating the file and its directory when absent. */

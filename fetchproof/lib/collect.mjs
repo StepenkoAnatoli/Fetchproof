@@ -17,7 +17,7 @@ import { retryWaitMs } from './firecrawl.mjs';
 import { standingFailure } from './fetch-failure.mjs';
 import {
   captureEntry, cacheDecision, rememberCapture, appendRow, upsertRow, nextId,
-  readCaptures, parseTable, readLedger, ledgerRank, CAPTURE_MAX_BYTES, assertTablesWritable, escapeUrl,
+  readCaptures, parseTable, readLedger, ledgerRank, CAPTURE_MAX_BYTES, assertTablesWritable, escapeUrl, alignToHeader,
 } from './corpus.mjs';
 import { appendFetch, withLock } from './provenance.mjs';
 import { firstFinding } from './finding.mjs';
@@ -220,6 +220,33 @@ export function recentlyGone(root, url, { refreshDays = 30, force = false, now =
     reason: standing.status === 'gone' ? `${standing.why} on ${on} - ${tail}` : `refused on ${on}: ${standing.why} - ${tail}` };
 }
 
+/**
+ * Refuses, before a collection spends anything, when the header of a table its rows go to - by
+ * default the evidence and the sources tables, else the `[path, header]` pairs given - holds a
+ * column the writer does not write. `alignToHeader` refuses such a header (`UNSUPPORTED_HEADER`),
+ * but only as the row is written, after the fetch: the capture and its ledger entry stayed on
+ * disk with no evidence row, the next run took the capture for a cache hit and never wrote one,
+ * and research.mjs and decompose.mjs printed the refusal under a stack and exit 1 (a residual of
+ * #442). Asked beside `assertTablesWritable` wherever that is asked before a collection
+ * (ADR-0204, decision 3), and judged by `alignToHeader` itself, so the two refuse the same
+ * headers; the refusal names the file, and is a named run refusal (core.mjs).
+ */
+export function assertHeadersWritable(root, tables = [[PATHS.evidence, HEADERS.evidence], [PATHS.sources, HEADERS.sources]]) {
+  for (const [rel, header] of tables) {
+    const table = parseTable(readText(resolve(root, rel), ''), header);
+    // No table: the writer starts one with this header, which holds nothing to refuse.
+    if (!table.found) continue;
+    try {
+      alignToHeader(header, header, table.header);
+    } catch (err) {
+      if (err?.code !== 'UNSUPPORTED_HEADER') throw err;
+      const refusal = new Error(`refusing to write to ${rel}: ${String(err.message).replace(/^refusing to write: /, '')}`);
+      refusal.code = err.code;
+      throw refusal;
+    }
+  }
+}
+
 
 
 export function collectOne(root, url, {
@@ -274,6 +301,8 @@ export function collectOne(root, url, {
     // and the capture it leaves with no row is a cache hit the next run never writes a row
     // for (ADR-0204). Asked here, under the lock, a file changed during a run is caught.
     assertTablesWritable(root);
+    // And a header the writer would refuse only once the page is paid for (a residual of #442).
+    assertHeadersWritable(root);
 
     // A rate limit is not a failure, it is an instruction to wait. Bounded, because a
     // vendor that keeps refusing is a different problem from a busy minute, and a

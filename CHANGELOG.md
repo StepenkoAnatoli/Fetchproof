@@ -5,6 +5,27 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a table header the collector cannot write is refused before the run, with exit 2; decompose
+  judges a map by the rows the gate reads; `preflight --json` names a failure a promotion made** (a residual
+  of #442; the review of #441, F01's other readers, and ADR-0224; independent audit 2026-11-04, FP-066
+  (B-14)).
+  `alignToHeader` refuses a table header holding a column the writer does not write (`UNSUPPORTED_HEADER`),
+  but only as a row was written, after the fetch: the capture and its ledger entry stayed on disk with no
+  evidence row, the next run took the capture for a cache hit and never wrote one, and `research.mjs` and
+  `decompose.mjs` printed the refusal under a stack trace and exited 1, which reads as FAIL. The evidence and
+  sources headers are now judged by that rule before anything is spent - beside the hidden-table check, in a
+  research run and in phase 0 (dry runs too), under the lock before each fetch, and in auto-collect before it
+  reserves a request's pages - and the refusal, which now names the file, is a named run refusal: its message
+  and exit 2. A script that ran `research.mjs` or `decompose.mjs` over such a header got exit 1, and now gets
+  exit 2. `decompose` decided that `MAP.md` already holds judged rows from its whole text, so a judged row in
+  a fenced code block or an HTML comment refused the redraft without `--force`, and a status written
+  `Covered`, which the gate reads as COVERED, let the redraft write over the judged rows and keep no backup.
+  It now reads the subtopic table as the gate does, lets the text decide where the reader does not read the
+  table whole, and keeps the map it replaces whenever the text looks judged. `preflight --json` mapped each
+  finding to its severity, check, rule and detail, and dropped the `promoted` mark the verdict sets, so under
+  `--strict` or `evidencePolicy=strict` a promoted warning read as a failure of its own; such a finding now
+  carries two new fields, `promoted` (`strict` or `evidencePolicy=strict`) and `promotedFrom: "warn"`, and a
+  finding nothing promoted keeps its four. Five tests.
 - **Fixed: the dispatch, the artifact list and download, and the MCP server's read of a run end at a deadline
   of their own; a watch names a 200 cut off as answered, refuses a timeout that is not a positive number, and
   names a deadline under a second in milliseconds** (independent audit 2026-11-04, F06, the residual ADR-0201
