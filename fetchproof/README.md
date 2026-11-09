@@ -114,7 +114,7 @@ node "$HOME/.agents/fetchproof/bin/handoff.mjs"     # did the corpus arrive whol
 
 | Command | What it answers |
 |---|---|
-| `doctor.mjs` | machine + project + gate + chain health, with the exact fix per problem (`--fix-arity` drops a torn ledger tail) |
+| `doctor.mjs` | machine + project + gate + chain health, with the exact fix per problem (`--fix-arity` finishes the ledger's last line: drops a torn one, or adds the newline a whole one lacks) |
 | `preflight.mjs` | the verdict (`--checks`, `--check <name>`, `--strict`, `--json`) |
 | `gate.mjs` | the verdict for a hook (`--gate commit\|edit`, `--staged-stdin`, `--posture`) |
 | `research.mjs` | collect (`--depth`, `--refresh-days`, `--force`, `--dry-run`, `--status`, `--transport`, `--fallback`, `--witness`); stops and exits 2 when the account runs out (ADR-0129) |
@@ -570,7 +570,7 @@ node fetchproof/bin/selftest.mjs            # all of it
 node fetchproof/bin/selftest.mjs gate hook  # just these files
 ```
 
-2529 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
+2534 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
 the assertions settled (ADR-0021), and each test is raced against a watchdog
 (`FETCHPROOF_TEST_TIMEOUT`, default 60s).
 

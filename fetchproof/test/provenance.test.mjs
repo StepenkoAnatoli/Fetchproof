@@ -142,6 +142,96 @@ test('a torn tail is repairable; a chain broken in the middle is not', () => {
   assert.equal(refused.reason, 'chain-broken-before-tail');
 });
 
+// Independent audit 2026-11-04, FP-017 (E-3): the repair kept the drop only when the whole verify
+// was ok, so one edited or deleted capture, or captures checked out with CRLF line endings, refused a
+// genuine torn tail as "chain-broken-before-tail" while preflight and handoff sent the operator back
+// to `doctor --fix-arity`. The chain decides; what the drop did not touch is handed back, not repaired.
+test('a torn tail beside an edited, deleted or CRLF capture is dropped, and the capture is all verify still reports', () => {
+  for (const [state, damage, rule, kind] of [
+    ['an edited capture', (dir, file) => corrupt(dir, file, (text) => `${text} edited\n`), 'body-unmodified', 'modified'],
+    ['a deleted capture', (dir, file) => fs.rmSync(resolve(dir, file)), 'raw-missing', undefined],
+    ['a CRLF checkout', (dir, file) => corrupt(dir, file, (text) => text.replace(/\n/g, '\r\n')), 'body-unmodified', 'line-endings'],
+  ]) {
+    const dir = makePassingProject();
+    const capture = readCorpus(dir).captures.entries[0].file;
+    const file = resolve(dir, PATHS.ledger);
+    const whole = fs.readFileSync(file, 'utf8');
+    damage(dir, capture);
+    fs.appendFileSync(file, '{"seq":2,"at":"2026-11-0');
+
+    const repair = repairLedgerTail(dir);
+    assert.equal(repair.repaired, true, `${state}: the torn tail was not dropped (${repair.reason})`);
+    assert.equal(repair.line, 2);
+    assert.equal(fs.readFileSync(file, 'utf8'), whole, `${state}: the repair must remove the torn append and nothing else`);
+    const named = (problems) => problems.map((p) => [p.rule, p.kind, p.file]);
+    assert.deepEqual(named(verifyLedger(dir).problems), [[rule, kind, capture]], `${state}: verify reports more than the capture`);
+    assert.deepEqual(named(repair.remaining ?? []), [[rule, kind, capture]], `${state}: what the repair left is not named`);
+  }
+});
+
+// The same finding's other half: the refusal stays for a chain that does not link once the tail is
+// gone - here a prev broken at line 20 - and it names that break, not the edited capture beside it.
+test('a torn tail after a prev broken at line 20 is not dropped, and the refusal names line 20 alone', () => {
+  const dir = makePassingProject();
+  for (let seq = 2; seq <= 20; seq += 1) {
+    appendFetch(dir, { op: 'scrape', url: `https://example.invalid/page-${seq}`, raw: '', bodySha256: '', transport: 'http-keyless' });
+  }
+  corrupt(dir, PATHS.ledger, (text) => {
+    const lines = text.split('\n').filter(Boolean);
+    // Rehashed, so line 20 is a whole entry whose link alone is wrong.
+    const entry = JSON.parse(lines[19]);
+    entry.prev = 'f'.repeat(64);
+    entry.entrySha256 = entryHash(entry);
+    lines[19] = JSON.stringify(entry);
+    return `${lines.join('\n')}\n{"seq":21,"at":"2026-11-0`;
+  });
+  corrupt(dir, readCorpus(dir).captures.entries[0].file, (text) => `${text} edited\n`);
+  const file = resolve(dir, PATHS.ledger);
+  const before = fs.readFileSync(file, 'utf8');
+
+  const refused = repairLedgerTail(dir);
+  assert.equal(refused.repaired, false);
+  assert.equal(refused.reason, 'chain-broken-before-tail');
+  assert.deepEqual((refused.problems ?? []).map((p) => [p.rule, p.line]), [['prev', 20]],
+    'the refusal names where the chain breaks, and only that');
+  assert.equal(fs.readFileSync(file, 'utf8'), before, 'a refused repair leaves the ledger as it was, torn tail included');
+});
+
+// Found 2026-11-09, beside the independent audit 2026-11-04's FP-017 (E-3): a ledger whose last line
+// is a whole entry with no newline after it - a write cut at its last byte, an editor that strips the
+// final newline - was refused by every append (LEDGER_TORN_TAIL, "Repair it first: doctor
+// --fix-arity"), and the repair answered "tail-parses" and changed nothing: a loop. The newline is
+// added and nothing else, so no entry, hash or link changes, and the collector records again; a chain
+// that does not link is refused as a torn tail's is (ADR-0227).
+test('a whole last entry that lacks only its newline is ended with it, and the collector can append again', () => {
+  const two = { op: 'scrape', url: 'https://example.invalid/two', raw: '', bodySha256: '', transport: 'http-keyless' };
+  const dir = makePassingProject();
+  appendFetch(dir, two);
+  const file = resolve(dir, PATHS.ledger);
+  const whole = fs.readFileSync(file, 'utf8');
+  fs.writeFileSync(file, whole.slice(0, -1));
+  assert.throws(() => appendFetch(dir, { ...two, url: 'https://example.invalid/three' }), (err) => err.code === 'LEDGER_TORN_TAIL');
+
+  const repair = repairLedgerTail(dir);
+  assert.deepEqual([repair.repaired, repair.reason, repair.line], [true, 'newline-added', 2], JSON.stringify(repair));
+  assert.equal(fs.readFileSync(file, 'utf8'), whole, 'the newline was written, and not one byte of any entry');
+  assert.deepEqual(repair.remaining, []);
+  assert.equal(appendFetch(dir, { ...two, url: 'https://example.invalid/three' }).seq, 3);
+  assert.equal(verifyLedger(dir).ok, true);
+
+  // One rule for both repairs: a chain that does not link is not ended either, and the break is named.
+  const broken = makePassingProject();
+  appendFetch(broken, two);
+  corrupt(broken, PATHS.ledger, (text) => text
+    .replace('"url":"https://example.invalid/docs/limits"', '"url":"https://example.invalid/rewritten"').slice(0, -1));
+  const before = fs.readFileSync(resolve(broken, PATHS.ledger), 'utf8');
+  assert.match(before, /rewritten/, 'the fixture did not edit the first entry');
+  const refused = repairLedgerTail(broken);
+  assert.deepEqual([refused.repaired, refused.reason], [false, 'chain-broken-before-tail'], JSON.stringify(refused));
+  assert.deepEqual((refused.problems ?? []).map((p) => [p.rule, p.line]), [['entry-hash', 1]]);
+  assert.equal(fs.readFileSync(resolve(broken, PATHS.ledger), 'utf8'), before, 'a refused repair leaves the ledger as it was');
+});
+
 test('the entry hash omits entrySha256 and is order-independent', () => {
   const a = { seq: 1, at: 'x', op: 'scrape', url: 'u', prev: '0'.repeat(64) };
   const b = { prev: '0'.repeat(64), url: 'u', op: 'scrape', at: 'x', seq: 1 };

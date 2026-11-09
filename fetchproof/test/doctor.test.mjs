@@ -3,7 +3,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { test, describe, assert, makePassingProject, makeProject, corrupt, tempDir, fs, path, KIT_ROOT, requireCapability, requireGit, fixtureInitArgs } from './harness.mjs';
-import { TESTED_CLI_VERSION } from '../lib/firecrawl.mjs';
+import { TESTED_CLI_VERSION, resolveProgramPath } from '../lib/firecrawl.mjs';
 import { PATHS, resolve, readText, writeText, readJson } from '../lib/core.mjs';
 import { runDoctor, machineHealth, gateHealth, editGateState, scanForSecrets } from '../lib/doctor.mjs';
 import * as doctorLib from '../lib/doctor.mjs';
@@ -441,6 +441,68 @@ test('doctor warns when the verdict takes half the commit hook\'s watchdog or mo
   const closed = { ...machine({ config: { failOpen: false } }).env };
   delete closed.FETCHPROOF_GATE_TIMEOUT;
   assert.match(gateWatchdog(61_000, closed)?.detail ?? '', /on this fail-closed machine the commit is then blocked/);
+});
+
+/**
+ * `doctor --fix-arity` in a project, on a machine of its own. PATH holds node's and git's folders
+ * only, so the report doctor runs after a repair does not probe this host's Firecrawl CLI - seconds
+ * here, and a call on the operator's account - and nothing asserted below reads that report.
+ */
+function fixArity(root) {
+  const { dir, env } = machine({ config: { role: 'collector' } });
+  const git = resolveProgramPath('git');
+  const own = Object.fromEntries(Object.entries(env).filter(([name]) => name.toUpperCase() !== 'PATH'));
+  own.PATH = [path.dirname(process.execPath), ...(git ? [path.dirname(git)] : [])].join(path.delimiter);
+  return spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'doctor.mjs'), '--fix-arity'], {
+    cwd: root, env: { ...own, GIT_CONFIG_GLOBAL: path.join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' },
+    encoding: 'utf8', timeout: 60_000, windowsHide: true,
+  });
+}
+
+// Independent audit 2026-11-04, FP-017 (E-3): with the captures checked out with CRLF line endings
+// - core.autocrlf and no `.gitattributes` pin, the common case on Windows - every capture fails
+// body-unmodified/line-endings, and `doctor --fix-arity` answered a genuine torn tail with "no repair
+// made: chain-broken-before-tail", exit 1, while preflight and handoff sent the operator back to it.
+// It drops the tail, and names what it left as not repaired here; the refusal it keeps for a chain
+// that does not link without its tail says where it breaks.
+test('doctor --fix-arity drops a torn tail beside a CRLF checkout and names what it left', () => {
+  const root = makePassingProject();
+  const file = resolve(root, PATHS.ledger);
+  const whole = fs.readFileSync(file, 'utf8');
+  const capture = JSON.parse(whole.split('\n')[0]).raw;
+  corrupt(root, capture, (text) => text.replace(/\n/g, '\r\n'));
+  fs.appendFileSync(file, '{"seq":2,"at":"2026-11-0');
+  const result = fixArity(root);
+  const said = `${result.stdout}${result.stderr}`;
+  assert.match(result.stdout, /^repaired: dropped the torn tail at line 2$/m, said);
+  assert.doesNotMatch(said, /chain-broken-before-tail|invent a link/, said);
+  assert.equal(fs.readFileSync(file, 'utf8'), whole, 'the repair must remove the torn append and nothing else');
+  const left = result.stdout.split('\n').find((line) => line.startsWith('remaining, not repaired here: ')) ?? '';
+  assert.ok(left.includes(`body-unmodified/line-endings: ${capture} differs only by CRLF line endings`), said);
+
+  // The first entry edited after the fact, then a torn tail: the chain does not link without it.
+  const broken = makePassingProject();
+  corrupt(broken, PATHS.ledger, (text) => `${text.replace('"url":"https://example.invalid/docs/limits"', '"url":"https://example.invalid/rewritten"')}{"seq":2,"at":"2026-11-0`);
+  const before = fs.readFileSync(resolve(broken, PATHS.ledger), 'utf8');
+  assert.match(before, /"url":"https:\/\/example\.invalid\/rewritten"/, 'the fixture did not edit the first entry');
+  const refused = fixArity(broken);
+  assert.equal(refused.status, 1, `${refused.stdout}${refused.stderr}`);
+  assert.match(refused.stderr, /^the chain is broken before its tail \(line 1: entrySha256 does not recompute for seq 1\) - /m, refused.stderr);
+  assert.equal(fs.readFileSync(resolve(broken, PATHS.ledger), 'utf8'), before, 'a refused repair leaves the ledger as it was');
+});
+
+// Found 2026-11-09, beside the independent audit 2026-11-04's FP-017 (E-3): a whole last entry with
+// no newline after it was refused by every append with "Repair it first: doctor --fix-arity", and
+// the repair answered "no repair made: tail-parses" (ADR-0227).
+test('doctor --fix-arity ends a whole last entry that lacks only its newline, and says so', () => {
+  const root = makePassingProject();
+  const file = resolve(root, PATHS.ledger);
+  const whole = fs.readFileSync(file, 'utf8');
+  fs.writeFileSync(file, whole.slice(0, -1));
+  const result = fixArity(root);
+  const said = `${result.stdout}${result.stderr}`;
+  assert.match(result.stdout, /^repaired: added the newline the ledger lacked after its last entry, line 1$/m, said);
+  assert.equal(fs.readFileSync(file, 'utf8'), whole, 'the newline, and nothing else, was written');
 });
 
 // --- the edit-time gate ------------------------------------------------------------

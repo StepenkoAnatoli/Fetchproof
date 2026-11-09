@@ -4,7 +4,7 @@
 // It describes WHEREVER IT IS RUN. A clean report from the wrong directory is a clean
 // report about the wrong project.
 
-import { parseFlags, refuseUnknownFlags, checkFlagValues, writeFailure, exitAfterFlush, KIT_VERSION } from '../lib/core.mjs';
+import { parseFlags, refuseUnknownFlags, checkFlagValues, writeFailure, exitAfterFlush, KIT_VERSION, kitCommand } from '../lib/core.mjs';
 import { runDoctor } from '../lib/doctor.mjs';
 import { repairLedgerTail } from '../lib/provenance.mjs';
 import { renderTable, heading } from '../lib/render.mjs';
@@ -20,7 +20,8 @@ if (flags.help) {
 
   node fetchproof/bin/doctor.mjs [--json] [--fix-arity]
 
-  --fix-arity   drop a trailing partial ledger line, and only that
+  --fix-arity   finish the ledger's last line, and only that: drop it when it is partial,
+                or add the newline a whole one lacks
 
 Run it, fix what it says, run it again. Stop at READY.
 `);
@@ -37,11 +38,26 @@ if (flags['fix-arity']) {
     process.stderr.write(`${why} No repair was made.\n`);
     process.exit(2);
   }
-  process.stdout.write(repair.repaired
-    ? `repaired: dropped the torn tail at line ${repair.line}\n`
-    : `no repair made: ${repair.reason}\n`);
+  process.stdout.write(!repair.repaired
+    ? `no repair made: ${repair.reason}\n`
+    : repair.reason === 'newline-added'
+      ? `repaired: added the newline the ledger lacked after its last entry, line ${repair.line}\n`
+      : `repaired: dropped the torn tail at line ${repair.line}\n`);
+  // What the repair did not touch is named as such: a capture that no longer matches its hash, or
+  // is gone, is not the tail's doing, and the report below still fails it (independent audit
+  // 2026-11-04, FP-017 (E-3)).
+  const left = repair.remaining ?? [];
+  if (left.length) {
+    const named = (p) => `${p.rule}${p.kind ? `/${p.kind}` : ''}: ${p.detail}${p.file && !p.detail.includes(p.file) ? ` (${p.file})` : ''}`;
+    process.stdout.write(`remaining, not repaired here: ${left.slice(0, 3).map(named).join('; ')}`
+      + `${left.length > 3 ? `; and ${left.length - 3} more - ${kitCommand('preflight.mjs')} names each` : ''}\n`);
+  }
   if (!repair.repaired && repair.reason === 'chain-broken-before-tail') {
-    process.stderr.write('the chain is broken before its tail - this is not a torn write, and no repair may invent a link\n');
+    const [first, ...more] = repair.problems ?? [];
+    const where = first
+      ? ` (line ${first.line}${first.rule === 'ledger-unparsed' ? ' does not parse' : `: ${first.detail}`}${more.length ? `, and ${more.length} more` : ''})`
+      : '';
+    process.stderr.write(`the chain is broken before its tail${where} - this is not a torn write, and no repair may invent a link\n`);
     process.exit(1);
   }
 }

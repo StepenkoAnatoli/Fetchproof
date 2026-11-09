@@ -5,6 +5,24 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: `doctor --fix-arity` drops a torn ledger tail whatever else the ledger's verification finds,
+  names what it left, and ends a whole last entry that lacks only its newline** (independent audit
+  2026-11-04, FP-017 (E-3), and one found beside it on 2026-11-09; ADR-0227). `repairLedgerTail` kept the drop
+  only when the whole of `verifyLedger` was ok, so a genuine torn tail beside one edited or missing
+  capture - or beside captures checked out with CRLF line endings, the common case on Windows without the
+  `.gitattributes` pins - was refused with "no repair made: chain-broken-before-tail" and "the chain is
+  broken before its tail", exit 1, while preflight and handoff kept sending the operator back to
+  `--fix-arity`: a loop with no way out but editing the ledger by hand. Now, once the tail is gone, the
+  chain alone decides - every line parses and `seq`, `prev` and `entrySha256` link, what an append asks -
+  and what the drop did not touch is printed as "remaining, not repaired here", for preflight to fail as
+  it did. A chain that does not link without its tail is still refused, the ledger written back as it
+  was, and the refusal now names where it breaks: "(line 20: prev does not link to entry 19)". The same
+  loop had a second door: a write cut at an entry's last byte, or an editor that strips the final newline,
+  leaves a whole entry with no newline after it, which every append refused with `LEDGER_TORN_TAIL`,
+  naming `--fix-arity`, while the repair answered "no repair made: tail-parses" and preflight, handoff and
+  doctor passed the ledger. The repair now writes that one newline, keeping every byte before it - the
+  chain hashes each entry's canonical JSON, so no entry, hash or link changes - under the same rule as a
+  dropped tail, and says so: "repaired: added the newline the ledger lacked after its last entry".
 - **Fixed: a code span is paired as GitHub pairs it, so a gate warning, a known unknown's part and a page's
   title carry no raw HTML GitHub reads, and the reader judges no table GitHub hides past one** (the re-review of
   86ffe70, C36d-F1 to C36d-F4; ADR-0207, amended a fourth time). GitHub's renderer, cmark-gfm, pairs no code span

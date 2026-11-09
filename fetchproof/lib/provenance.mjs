@@ -570,8 +570,20 @@ export function verifyLedger(root, { corpus = null } = {}) {
 // ---------------------------------------------------------------- repair and migration
 
 /**
- * Drop a trailing partial line, and only that. A chain broken in the middle is not a
- * torn tail, and inventing a link is the one thing a repair must never do.
+ * Finish the ledger's last line, and only that: drop it when it does not parse (a torn tail), or
+ * end it with the newline it lacks when it is a whole entry (ADR-0227). A chain broken in the
+ * middle is not a torn tail, and inventing a link is the one thing a repair must never do.
+ *
+ * Whether the chain still links once the repair is made is the chain's own question - every line
+ * parses, and `seq`, `prev` and `entrySha256` link (`chainProblems`), which is what
+ * `assertAppendable` asks before an append - and the repair is kept exactly when the answer is yes.
+ * When it is no, the ledger is written back as it was and the break is handed back (`problems`).
+ * A capture that no longer matches its hash, or is missing, outside or unreadable, is not the
+ * tail's doing, and nothing here mends it: what `verifyLedger` still reports once the repair is
+ * made comes back as `remaining`, for the caller to name as not repaired here. The whole verify's `ok`
+ * decided, so one edited or missing capture, or captures checked out with CRLF line endings,
+ * refused the one safe repair as "chain-broken-before-tail" while preflight and handoff sent the
+ * operator back to it (independent audit 2026-11-04, FP-017 (E-3)).
  */
 export function repairLedgerTail(root) {
   const file = resolve(root, PATHS.ledger);
@@ -590,16 +602,19 @@ export function repairLedgerTail(root) {
     // A one-entry ledger can carry the same leading editor BOM readLedger tolerates.
     // It is not a torn append; later-line BOMs remain invalid and the file is untouched.
     try { JSON.parse(lines.length === 1 ? tail.replace(/^\uFEFF/, '') : tail); } catch { torn = true; }
-    if (!torn) return { repaired: false, reason: 'tail-parses' };
+    if (!torn && text.endsWith('\n')) return { repaired: false, reason: 'tail-parses' };
 
+    // A last line that parses, in a ledger that does not end with a newline, is a whole entry whose
+    // newline was never written: it is ended with one, and every byte before it is kept (ADR-0227).
     const head = lines.slice(0, -1).join('\n');
-    writeText(file, head ? `${head}\n` : '');
-    const after = verifyLedger(root);
-    if (!after.ok) {
+    writeText(file, torn ? (head ? `${head}\n` : '') : `${text}\n`);
+    const ledger = readLedger(root);
+    const broken = [...ledger.problems.map((p) => ({ rule: 'ledger-unparsed', ...p })), ...chainProblems(ledger.entries)];
+    if (broken.length) {
       writeText(file, text);
-      return { repaired: false, reason: 'chain-broken-before-tail' };
+      return { repaired: false, reason: 'chain-broken-before-tail', problems: broken };
     }
-    return { repaired: true, reason: 'tail-dropped', line: lines.length };
+    return { repaired: true, reason: torn ? 'tail-dropped' : 'newline-added', line: lines.length, remaining: verifyLedger(root).problems };
   });
 }
 
