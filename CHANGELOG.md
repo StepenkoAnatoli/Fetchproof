@@ -5,6 +5,28 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a meter write refused after a research run no longer loses the run's result, a daily page meter
+  the kit cannot read is never written over, and the panel recovers a meter lock its own release left**
+  (the phase-2 review of the locks and the daily page meter, 2026-11-09, F1 to F6; ADR-0237, amended, and
+  ADR-0152 and ADR-0149 with it). Once the research child had run, a settlement or a trusted-result record the
+  meter refused - its lock held past the 10 s wait - stopped the cycle before the run's result was written or
+  committed, and after a restart, Resume and a commit the request was collected again, its searches paid
+  again. Now the settlement is kept and written by a later check, the reservation's charge and pause standing
+  until then, and the record waits in a file beside the meter, which the next meter write takes in. A meter
+  with a syntax error, or one another program would not let the kit read, was read as an empty one, and the
+  next write saved that: today's spend and the cap back to the defaults, the pause gone, and every request the
+  collector had answered collected again. Every writer now refuses it, `METER_UNREADABLE` with its file and the
+  remedy, and a check starts nothing until it is repaired or deleted. A release refused by a program holding
+  the lock file gave up after about 100 ms, and at once when its reading was refused, and the panel then
+  refused every meter write of its own, naming its own pid as one reused, until a restart. A refused reading is
+  now tried again, for about 0.6 s; a lock this process's release left is recovered by its next write; and a
+  lock naming its pid that it did not leave is refused in words that say the holder is this process and name
+  the restart. A reservation refused after a topic's scaffold or a request's writes left them behind, and the
+  topic was then refused for good as one that "already exists": the reservation now comes before the first
+  write, and a failure before the research child starts settles it at 0. A refusal research.mjs made before
+  its first provider call - a search provider with no key, a ledger missing its last newline - was charged as
+  an unmeasured run and paused the queue; it now reports a measured 0. And two runs whose pauses had the same
+  words no longer clear each other's: each pause carries a nonce of its own and names its project.
 - **Fixed: a capture no ledger entry records and no evidence row cites is no cache hit, and its page is
   fetched again** (independent audit 2026-11-04, FP-019 (E-5); ADR-0240). The collector writes a capture,
   then appends its ledger entry, and the cache was built from the files on disk by their date alone, so a

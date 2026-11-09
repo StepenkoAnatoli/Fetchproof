@@ -59,10 +59,7 @@ Every scrape spends a credit. Plan the queries before collecting.
 
 const spends = !flags['dry-run'] && !flags.status;
 const policy = collectionPolicy();
-if (spends && !policy.mayCollect) {
-  process.stderr.write(`${collectionRefusal(policy)}\n`);
-  process.exit(2);
-}
+if (spends && !policy.mayCollect) await refuseUnspent(`${collectionRefusal(policy)}\n`);
 
 if (flags.status) {
   const plan = readPlan(root, typeof flags.plan === 'string' ? flags.plan : '');
@@ -135,12 +132,10 @@ function vendorMeter(search) {
   // trailing comma was reported as "no queries and no urls" (found 2026-09-27).
   const planText = readText(operatorPath(root, planPath));
   if (planText === null) {
-    process.stderr.write(`${planPath} does not exist - nothing to collect. new-project writes research/plan.json.\n`);
-    process.exit(2);
+    await refuseUnspent(`${planPath} does not exist - nothing to collect. new-project writes research/plan.json.\n`);
   }
   try { parseJson(planText); } catch (err) {
-    process.stderr.write(`${planPath} does not parse as JSON (${err.message}) - fix it, then run this again.\n`);
-    process.exit(2);
+    await refuseUnspent(`${planPath} does not parse as JSON (${err.message}) - fix it, then run this again.\n`);
   }
   // A duplicate key keeps only the LAST value in JSON.parse, so the entry the operator
   // pasted is not the entry that would be collected - and this is the command that spends.
@@ -148,15 +143,13 @@ function vendorMeter(search) {
   // (found 2026-09-30, break-test).
   const duplicate = duplicateKey(planText);
   if (duplicate) {
-    process.stderr.write(`${planPath} ${duplicate} - fix it, then run this again.\n`);
-    process.exit(2);
+    await refuseUnspent(`${planPath} ${duplicate} - fix it, then run this again.\n`);
   }
   // A `why` is judged against the contract's own unknowns (#291) here, before the spend,
   // rather than in preflight after it.
   const problems = planProblems(parseJson(planText), { unknowns: contractUnknownIds(root) });
   if (problems.length) {
-    process.stderr.write(`${planPath} has ${problems.length} problem(s) - fix them, then run this again:\n${problems.map((p) => `  ${p}`).join('\n')}\n`);
-    process.exit(2);
+    await refuseUnspent(`${planPath} has ${problems.length} problem(s) - fix them, then run this again:\n${problems.map((p) => `  ${p}`).join('\n')}\n`);
   }
   for (const warning of planWarnings(parseJson(planText))) process.stdout.write(`note:      ${planPath} ${warning}\n`);
   const planned = readPlan(root, typeof flags.plan === 'string' ? flags.plan : '');
@@ -164,16 +157,14 @@ function vendorMeter(search) {
   const only = flagList(flags.only);
   const queryText = (q) => String(typeof q === 'string' ? q : q?.q ?? '').toLowerCase();
   if (only.length && !planned.queries.some((q) => only.some((needle) => queryText(q).includes(needle.toLowerCase())))) {
-    process.stderr.write(`--only matched none of the plan's ${planned.queries.length} quer${planned.queries.length === 1 ? 'y' : 'ies'}: `
+    await refuseUnspent(`--only matched none of the plan's ${planned.queries.length} quer${planned.queries.length === 1 ? 'y' : 'ies'}: `
       + `${only.map((n) => JSON.stringify(n)).join(', ')}. It matches text inside a query's "q", ignoring case.\n`);
-    process.exit(2);
   }
   if (!planned.queries.length && !planned.urls.length) {
-    process.stderr.write(`${planPath} has no queries and no urls - nothing to collect.
+    await refuseUnspent(`${planPath} has no queries and no urls - nothing to collect.
 Add them from the unknowns in research/DISCOVERY.md: each query is { "q": "...", "why": "U-1", "prefer": ["official.domain"] },
 and each url is { "url": "https://...", "why": "U-1", "type": "P" }. Then run this again.
 `);
-    process.exit(2);
   }
 }
 
@@ -184,17 +175,13 @@ try {
     explicitSearch: typeof flags['search-transport'] === 'string' ? flags['search-transport'] : '',
   });
 } catch (err) {
-  process.stderr.write(`${err.message}\n`);
-  process.exit(2);
+  await refuseUnspent(`${err.message}\n`);
 }
 // An explicit search provider that cannot run (no key, no instance) is refused before anything
 // is searched. selectSearch reports it on the SELECTION; this passed only the provider module
 // to runResearch, whose own check therefore never fired (found 2026-09-30). The dry run is
 // refused the same way (#311): it previewed searches on a provider that cannot run, exit 0.
-if (chosen.search.notReady) {
-  process.stderr.write(`${chosen.search.notReady}\n`);
-  process.exit(2);
-}
+if (chosen.search.notReady) await refuseUnspent(`${chosen.search.notReady}\n`);
 
 // The last moment a prediction can still be a prediction. Printed rather than enforced:
 // a prior is optional, and a collector that refused without one would make the habit a
@@ -244,6 +231,9 @@ try {
     log: (line) => process.stdout.write(`${printable(line)}\n`),
   });
 } catch (err) {
+  // A refusal runResearch made before anything was spent - the CLI, the search provider, the
+  // ledger, the tables - is a measured 0 on the private channel (F5 below).
+  if (err?.beforeSpending === true) await sendAccounting(0, '');
   const why = writeFailure(err, root);
   if (why) {
     process.stderr.write(`${why}\n`);
@@ -262,10 +252,23 @@ try {
 
 // Only auto-collect opens this private Node IPC channel (ADR-0149). A query or URL may
 // appear in diagnostics, so neither its text nor the human summary is an accounting API.
-// Wait for the callback and channel closure before an explicit exit. The parent still
-// requires actual receipt and validation; this callback is not its acknowledgment.
-if (typeof process.send === 'function') {
-  const sendError = await new Promise((resolve) => {
+{
+  const sendError = await sendAccounting(run.spent, run.stopped?.provider ?? '');
+  if (sendError) {
+    process.stderr.write(`research: could not send collection accounting: ${sendError.message}\n`);
+    process.exit(2);
+  }
+}
+
+/**
+ * Send the collection accounting on auto-collect's private channel (ADR-0149), when it is open:
+ * resolves null once sent, or the error. Waits for the callback and the channel's closure before
+ * the caller's explicit exit. The parent still requires actual receipt and validation; this
+ * callback is not its acknowledgment.
+ */
+function sendAccounting(spent, stoppedOn) {
+  if (typeof process.send !== 'function') return Promise.resolve(null);
+  return new Promise((resolve) => {
     if (!process.connected) { resolve(new Error('IPC channel is closed')); return; }
     let callbackRan = false;
     let error = null;
@@ -283,7 +286,7 @@ if (typeof process.send === 'function') {
       }
     };
     try {
-      process.send({ type: 'fetchproof-accounting', spent: run.spent, stoppedOn: run.stopped?.provider ?? '' }, (err) => {
+      process.send({ type: 'fetchproof-accounting', spent, stoppedOn }, (err) => {
         callbackRan = true;
         error = err ?? null;
         closeChannel();
@@ -293,10 +296,20 @@ if (typeof process.send === 'function') {
       closeChannel();
     }
   });
-  if (sendError) {
-    process.stderr.write(`research: could not send collection accounting: ${sendError.message}\n`);
-    process.exit(2);
-  }
+}
+
+/**
+ * Refuse with `text` and exit 2, before the first provider call. Under auto-collect the refusal is
+ * a measured 0 on the private channel: research.mjs exited without any report, auto-collect read
+ * the run as unmeasured, and the request's pages were charged, the queue paused and the request
+ * failed as "collection accounting unavailable", for a run that never reached a provider (the
+ * phase-2 review of the locks, 2026-11-09, F5). A report that cannot be sent leaves the run
+ * unmeasured, as before.
+ */
+async function refuseUnspent(text) {
+  process.stderr.write(text);
+  await sendAccounting(0, '');
+  process.exit(2);
 }
 
 // Which cap bound the run, and what lifts it (found 2026-09-28): a scaffolded plan says depth

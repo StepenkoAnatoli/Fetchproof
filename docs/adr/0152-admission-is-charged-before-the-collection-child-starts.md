@@ -5,7 +5,8 @@ Status: accepted. Repairs the existing auto-collect daily page cap under ADR-014
 ADR-0149. Supersedes only ADR-0149's claim that durable admission is unnecessary. Its
 private IPC measurement channel and rejection of a new public measurement interface
 remain in force. No public flag, configuration key, request/result field or persisted
-format is added under ADR-0117.
+format is added under ADR-0117. Amended by ADR-0237 (2026-11-09; decision 1, last
+sentence: a scaffolding or preparation failure acquires the reservation and settles it at 0).
 
 ## Context
 
@@ -31,6 +32,11 @@ records together; another durable file or measurement format is not needed.
    atomically add its entire newly admitted allowance to the existing daily meter and
    save an in-flight pause. A failed admission write prevents that child from starting.
    Pre-collection validation or scaffolding failures do not acquire this reservation.
+   *(Amended by ADR-0237, 2026-11-09: the reservation comes before the first write, after
+   the checks that only read, because one refused after the scaffold and the request's
+   writes left them behind; a scaffolding or preparation failure now acquires it and settles
+   it at 0 pages at once, which refunds the pages and clears its pause. A validation failure
+   still acquires none.)*
 2. Keep an internal in-memory reservation token with the admission day, allowance, exact
    owned pause reason and settlement state. It is not written as a new JSON field. The
    private receipt validator from ADR-0149 remains the authority for measured spend.

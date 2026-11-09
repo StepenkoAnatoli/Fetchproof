@@ -5,6 +5,8 @@ Status: accepted. Repairs ADR-0148's existing page cap and exhaustion pause. The
 Node IPC report is the one scoped internal format admitted under ADR-0117; no public
 command, flag, configuration field, provider, transport, request/result field or check is
 added. ADR-0010's collector boundary and ADR-0129's operator decision remain in force.
+Amended by ADR-0237 (2026-11-09; decision 1: the report is also sent, a measured 0, when
+research.mjs refuses before its first provider call).
 
 ## Context
 
@@ -31,6 +33,11 @@ claimed for every Node version.
    page-attempt count; `stoppedOn` is its exhaustion provider or an empty string. The child
    waits for its send callback and disconnect before an explicit exit. A send callback is
    not an acknowledgment of parent receipt.
+   *(Amended by ADR-0237, 2026-11-09: a refusal before the first provider call - the
+   collection policy, the plan, the transport, the search provider, the Firecrawl CLI, the
+   ledger, a table or header - sends the one report too, `spent: 0`, before it exits; with
+   none, the run was charged as unmeasured and the queue paused for a run that spent
+   nothing.)*
 2. Auto-collect counts only the parent's actual received, validated object. It requires
    exactly the three fields, the fixed type, a nonnegative safe integer no larger than
    the admitted allowance, and a bounded single provider name. A missing, malformed,

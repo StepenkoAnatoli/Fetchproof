@@ -2,6 +2,7 @@
 // diagnostics. These children are offline; the CLI cases are dry runs of the real bin.
 import { test, describe, assert, assertEqual, tempDir, fs, path, KIT_ROOT, makeProject } from './harness.mjs';
 import { execFile, RUN_OUTPUT_BYTES } from '../lib/auto-collect.mjs';
+import { appendFetch } from '../lib/provenance.mjs';
 
 describe('auto-accounting');
 
@@ -106,6 +107,36 @@ test('the real research CLI sends a measured dry-run result before closing and e
   assertEqual(result.accounting?.stoppedOn, '');
   assertEqual(result.accountingError, '');
   assert(/spent\s+0/.test(result.output), result.output);
+});
+
+// The phase-2 review of the locks and the daily page meter (2026-11-09), F5: research.mjs refused before its
+// first provider call - an explicit search provider with no key, a ledger whose last line lacks its
+// newline - and exited with no accounting, which auto-collect read as an unmeasured run: the request's
+// pages charged, the queue paused, the request failed as "collection accounting unavailable". It now
+// reports a measured 0. Offline: the search refusal comes before any request, and the ledger's before
+// any provider is asked.
+test('the real research CLI reports a measured 0 when it refuses before its first provider call', async () => {
+  const { root, env } = cliProject();
+  const bin = path.join(KIT_ROOT, 'bin', 'research.mjs');
+  const unready = await execFile(process.execPath, [bin, '--transport', 'http-keyless', '--search-transport', 'serpapi'], {
+    cwd: root, env, timeout: 15_000, accountingPages: 2,
+  });
+  assertEqual(unready.code, 2, unready.output);
+  assert(/SERPAPI_API_KEY/.test(unready.output), unready.output);
+  assertEqual(unready.accountingError, '', JSON.stringify(unready));
+  assertEqual(unready.accounting?.spent, 0, `a refusal before any search sent no measurement: ${JSON.stringify(unready)}`);
+  appendFetch(root, { op: 'fail', url: 'https://example.invalid/offline-entry', error: 'offline fixture entry' });
+  const ledger = path.join(root, 'research', 'raw', '.fetches.jsonl');
+  const bytes = fs.readFileSync(ledger);
+  fs.writeFileSync(ledger, bytes.subarray(0, bytes.length - 1));
+  const torn = await execFile(process.execPath, [bin, '--transport', 'http-keyless', '--search-transport', 'http-keyless'], {
+    cwd: root, env, timeout: 15_000, accountingPages: 2,
+  });
+  assertEqual(torn.code, 2, torn.output);
+  assert(/does not end with a newline/.test(torn.output), torn.output);
+  assertEqual(torn.accountingError, '', JSON.stringify(torn));
+  assertEqual(torn.accounting?.spent, 0, `a refusal before any provider call sent no measurement: ${JSON.stringify(torn)}`);
+  assertEqual(torn.accounting?.stoppedOn, '');
 });
 
 test('the real research CLI reports IPC send failure and does not claim a delivered measurement', async () => {

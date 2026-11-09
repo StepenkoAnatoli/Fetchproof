@@ -418,48 +418,58 @@ export function runResearch(root, {
     }),
   });
 
-  // Refuse an incompatible vendor CLI BEFORE anything is spent.
-  //
-  // The Firecrawl CLI is the one dependency outside this repository's control: no
-  // lockfile pins it, it is installed globally, and it can change under a working
-  // install. Every adapter test drives a stub, so a payload-shape change is exactly what
-  // the suite cannot see - and the place it would surface is mid-collection, after
-  // credits are gone. A dry run is checked too: a preview that says "this will work" on a
-  // CLI that cannot is worse than no preview.
-  //
-  // Only a different MAJOR refuses. An unreadable or unparseable version proceeds, because
-  // a CLI that prints its version differently is not evidence that scraping is broken.
-  if (adapter?.name === firecrawl.name) {
-    const compatibility = firecrawl.cliCompatibility();
-    if (!compatibility.supported) {
-      const err = new Error(`${compatibility.detail}
+  // Every refusal in this block is made before anything is spent, and says so: the error carries
+  // `beforeSpending: true`, so research.mjs can report a measured 0 to auto-collect, whose queue
+  // read the missing report as an unmeasured run - the request's pages charged, the queue paused
+  // and the request failed, for a run that never reached a provider (the phase-2 review of the
+  // locks, 2026-11-09, F5).
+  try {
+    // Refuse an incompatible vendor CLI BEFORE anything is spent.
+    //
+    // The Firecrawl CLI is the one dependency outside this repository's control: no
+    // lockfile pins it, it is installed globally, and it can change under a working
+    // install. Every adapter test drives a stub, so a payload-shape change is exactly what
+    // the suite cannot see - and the place it would surface is mid-collection, after
+    // credits are gone. A dry run is checked too: a preview that says "this will work" on a
+    // CLI that cannot is worse than no preview.
+    //
+    // Only a different MAJOR refuses. An unreadable or unparseable version proceeds, because
+    // a CLI that prints its version differently is not evidence that scraping is broken.
+    if (adapter?.name === firecrawl.name) {
+      const compatibility = firecrawl.cliCompatibility();
+      if (!compatibility.supported) {
+        const err = new Error(`${compatibility.detail}
 ${compatibility.remedy}`);
-      err.code = 'CLI_INCOMPATIBLE';
-      err.compatibility = compatibility;
-      throw err;
+        err.code = 'CLI_INCOMPATIBLE';
+        err.compatibility = compatibility;
+        throw err;
+      }
+      if (compatibility.level !== 'supported') log(`note: ${compatibility.detail}`);
     }
-    if (compatibility.level !== 'supported') log(`note: ${compatibility.detail}`);
+
+    // A search provider that cannot run refuses here, beside the CLI check, for the same
+    // reason: this is the last point before anything is spent. selectSearch REPORTS the
+    // problem rather than throwing, so --dry-run and doctor can describe it; the refusal
+    // belongs where the money is.
+    session.assertReady();
+
+    // A ledger that cannot record a fetch refuses here too, for the same reason (ADR-0122):
+    // a chain whose hashes no longer link, a torn tail, an unparsed line. Every fetch recorded
+    // after a break is refused by handoff and preflight, so the credits it would cost are not
+    // spent. `appendFetch` asks again under the lock; this is the copy that runs before the
+    // money. A dry run is refused the same way, as the CLI check above is: a preview that
+    // says "this will collect" onto a chain that cannot record it is worse than no preview.
+    assertAppendable(root);
+    // And an evidence or sources table no reader reads, which the writer would refuse only
+    // after the fetch, leaving the capture with no row (ADR-0204). A dry run too, as above.
+    assertTablesWritable(root);
+    // And a header holding a column the writer does not write, refused the same way and for the
+    // same reason (a residual of #442).
+    assertHeadersWritable(root);
+  } catch (err) {
+    if (err && typeof err === 'object') err.beforeSpending = true;
+    throw err;
   }
-
-  // A search provider that cannot run refuses here, beside the CLI check, for the same
-  // reason: this is the last point before anything is spent. selectSearch REPORTS the
-  // problem rather than throwing, so --dry-run and doctor can describe it; the refusal
-  // belongs where the money is.
-  session.assertReady();
-
-  // A ledger that cannot record a fetch refuses here too, for the same reason (ADR-0122):
-  // a chain whose hashes no longer link, a torn tail, an unparsed line. Every fetch recorded
-  // after a break is refused by handoff and preflight, so the credits it would cost are not
-  // spent. `appendFetch` asks again under the lock; this is the copy that runs before the
-  // money. A dry run is refused the same way, as the CLI check above is: a preview that
-  // says "this will collect" onto a chain that cannot record it is worse than no preview.
-  assertAppendable(root);
-  // And an evidence or sources table no reader reads, which the writer would refuse only
-  // after the fetch, leaving the capture with no row (ADR-0204). A dry run too, as above.
-  assertTablesWritable(root);
-  // And a header holding a column the writer does not write, refused the same way and for the
-  // same reason (a residual of #442).
-  assertHeadersWritable(root);
 
   const settings = plan ?? readPlan(root);
   const tier = depth || settings.depth;

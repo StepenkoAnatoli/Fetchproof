@@ -1,8 +1,9 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { test, describe, assert, assertEqual, tempDir, fs, path, os, KIT_ROOT, makeProject } from './harness.mjs';
-import { readAutoCollect, saveAutoCollect, reserveCollection, settleCollection, autoCollectPath, recordSpend, setPaused } from '../lib/requests.mjs';
+import { readAutoCollect, saveAutoCollect, reserveCollection, settleCollection, autoCollectPath, recordSpend, setPaused, isTrustedResult } from '../lib/requests.mjs';
 import { createAutoCollect, execFile } from '../lib/auto-collect.mjs';
+import { appendFetch } from '../lib/provenance.mjs';
 import { today, writeJson } from '../lib/core.mjs';
 
 describe('auto-reservation');
@@ -192,7 +193,7 @@ test('settlement preserves a distinct pause and pauses an over-cap cross-day com
   assert(readAutoCollect(env).paused, 'an over-cap completion resumed unattended');
 });
 
-function offlineQueue(env, project, research) {
+function offlineQueue(env, project, research, { preflight = () => {} } = {}) {
   return createAutoCollect({ project: () => project, kitRoot: KIT_ROOT, env, exec(command, args, options) {
     if (command === 'git') {
       if (args[0] === 'rev-parse' && args[1] === '--show-toplevel') return Promise.resolve({ code: 0, output: project });
@@ -200,21 +201,28 @@ function offlineQueue(env, project, research) {
       return Promise.resolve({ code: 0, output: '' });
     }
     if (path.basename(args[0]) === 'research.mjs') return research(command, args, options);
+    preflight();
     return Promise.resolve({ code: 0, output: 'PASS (offline preflight stand-in)' });
   } });
 }
 
+// A directory at the meter's path is now a meter the kit cannot read, refused before anything is written
+// (the phase-2 review of the locks, 2026-11-09, F2, below), so the write that fails here is the rename
+// onto the meter, refused as Windows refuses it while another program holds the file.
 test('a failed durable admission write prevents the research child from starting', async () => {
   const { env, projects } = fixture();
-  const file = autoCollectPath(env);
-  fs.renameSync(file, `${file}.saved`);
-  fs.mkdirSync(file);
+  const file = path.resolve(autoCollectPath(env));
   let launched = false;
   const collector = offlineQueue(env, projects[0], () => { launched = true; throw new Error('must not launch'); });
+  const rename = fs.renameSync;
+  fs.renameSync = (from, to, ...rest) => {
+    if (path.resolve(String(to)) === file) throw Object.assign(new Error(`EPERM: operation not permitted, rename '${from}' -> '${to}'`), { code: 'EPERM' });
+    return rename(from, to, ...rest);
+  };
   let refusal;
-  try { await collector.cycle({ force: true }); } catch (error) { refusal = error; }
+  try { await collector.cycle({ force: true }); } catch (error) { refusal = error; } finally { fs.renameSync = rename; }
   assert(refusal, 'a failed meter write did not refuse collection');
-  assert(['EISDIR', 'EPERM', 'EEXIST'].includes(refusal.code), `unexpected failure before admission: ${refusal?.stack}`);
+  assertEqual(refusal.code, 'EPERM', `unexpected failure before admission: ${refusal?.stack}`);
   assert(!launched, 'research started before its durable admission write succeeded');
 });
 
@@ -352,7 +360,8 @@ test('two processes reserving against a meter with room for one page: exactly on
     assert(/auto-collect is paused/.test(b.error?.message ?? ''), `the second was not held back by the first's in-flight pause: ${JSON.stringify(b.error)}`);
     const meter = readAutoCollect(env);
     assertEqual(meter.spent.pages, 1, 'the meter does not count the one admission once');
-    assertEqual(meter.paused, 'first run in flight', 'the in-flight pause is not the admitted run\'s');
+    // The pause is the run's words and its reservation's own nonce (the phase-2 review of the locks, F6).
+    assert(meter.paused.startsWith('first run in flight (reservation '), `the in-flight pause is not the admitted run's: ${meter.paused}`);
     assertEqual(meterLeftovers(env).join(), '', 'a meter lock or recovery claim was left behind');
   } finally {
     fs.writeFileSync(path.join(scratch, 'first.go'), '');
@@ -506,4 +515,333 @@ test('a lock another process took between two tries of a refused removal is left
   assertEqual(out.refused, 1, 'the premise: the first removal was not refused');
   assert(fs.existsSync(lock), "the release's next try deleted the lock another process had taken");
   assertEqual(JSON.parse(fs.readFileSync(lock, 'utf8')).nonce, 'another-holder');
+});
+
+// ---------------------------------------------------------------- the phase-2 review of the locks
+//
+// The phase-2 review of the locks and the daily page meter (2026-11-09, fresh eyes on the meter's lock),
+// findings F1 to F6, each probed against the code before this change.
+
+/** While `fn` runs, this process's clock moves a minute at every reading: a meter lock's wait ends at its first look. */
+async function minuteClock(fn) {
+  const real = Date.now;
+  let now = real();
+  Date.now = () => (now += 60_000);
+  try { return await fn(); } finally { Date.now = real; }
+}
+
+/** The records of results waiting beside the meter, by name. */
+function waitingRecords(env) {
+  return fs.readdirSync(path.dirname(autoCollectPath(env))).filter((name) => name.startsWith('fetchproof.autocollect.trust-'));
+}
+
+/** A request of four pages against a cap of ten; the stand-in research measures one. */
+function measuredFixture() {
+  const { env, projects } = fixture();
+  saveAutoCollect({ perRequestPages: 4, dailyPages: 10 }, env);
+  fs.writeFileSync(path.join(projects[0], 'research/requests/attempt.json'), JSON.stringify({
+    fact: 'Offline attempt accounting', blocks: 'daily admission', queries: ['offline synthetic query'], maxPages: 4,
+  }));
+  return { env, dir: projects[0], lock: path.join(path.dirname(autoCollectPath(env)), 'fetchproof.autocollect.lock') };
+}
+
+const ONE_PAGE = Object.freeze({ code: 0, output: 'offline research stand-in', accounting: { type: 'fetchproof-accounting', spent: 1, stoppedOn: '' } });
+
+/** A holder of the meter's lock that no wait outlasts and that this step never took: it names this live process. */
+const holdMeter = (lock) => fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, host: os.hostname(), nonce: 'not this step', at: new Date().toISOString() }));
+
+// F1: a meter write refused after the research child had run - its settlement, or the record that its
+// result is the collector's - threw out of the cycle. With the settlement refused no result was written,
+// recorded or committed; with the record refused the result stood untrusted. After a restart (with
+// Resume, and a commit of research/) the next check trusted no result and collected the request again,
+// its searches paid again. Now the result is written and committed, its record waits beside the meter
+// until a meter write takes it in, and a refused settlement leaves the whole charge and the in-flight
+// pause standing (ADR-0152's answer for a run it cannot settle) until it is written.
+test('a meter write refused after the research child ran loses nothing: after a restart the request is not collected again', async () => {
+  for (const refused of ['settlement', 'record']) {
+    const { env, dir, lock } = measuredFixture();
+    let runs = 0;
+    const research = () => {
+      runs += 1;
+      if (refused === 'settlement') holdMeter(lock);
+      return Promise.resolve(ONE_PAGE);
+    };
+    // The record is refused: the lock is taken after the settlement, while preflight runs.
+    const preflight = () => { if (refused === 'record' && runs === 1 && !fs.existsSync(lock)) holdMeter(lock); };
+    try {
+      let status = null;
+      try {
+        status = await minuteClock(() => offlineQueue(env, dir, research, { preflight }).cycle());
+      } catch (err) {
+        assert(false, `${refused}: the refused meter write threw out of the cycle: ${err.message}`);
+      }
+      assertEqual(runs, 1, refused);
+      const result = JSON.parse(fs.readFileSync(path.join(dir, 'research/requests/attempt.result.json'), 'utf8'));
+      assertEqual(result.status, 'collected', `${refused}: ${JSON.stringify(result)}`);
+      assert(isTrustedResult(dir, 'attempt', env), `${refused}: the result is not recorded as the collector's`);
+      assertEqual(waitingRecords(env).length, 1, `${refused}: no record waits beside the meter`);
+      const said = refused === 'settlement' ? /did not take its settlement/ : /did not take the record of its result/;
+      assert(status.notes.some((line) => said.test(line)), `${refused}: ${status.notes.join(' | ')}`);
+      const meter = readAutoCollect(env);
+      if (refused === 'settlement') {
+        assertEqual(meter.spent.pages, 4, 'the unsettled run is not charged its whole reservation');
+        assert(/^collection is in flight for request attempt in /.test(meter.paused), `the unsettled run's pause is gone: ${meter.paused}`);
+      } else {
+        assertEqual(meter.spent.pages, 1, 'the run was not settled at its one measured page');
+        assertEqual(meter.paused, '');
+      }
+    } finally {
+      fs.rmSync(lock, { force: true });
+    }
+    // The panel restarts, so nothing it held in memory survives; the operator presses Resume and checks.
+    const restarted = offlineQueue(env, dir, research);
+    restarted.resume();
+    const after = await restarted.cycle();
+    assertEqual(runs, 1, `${refused}: the request was collected again after a restart`);
+    assertEqual(after.requests[0].status, 'collected', JSON.stringify(after.requests[0]));
+    assert(isTrustedResult(dir, 'attempt', env), refused);
+    assertEqual(waitingRecords(env).join(), '', `${refused}: the next meter write did not take the waiting record in`);
+    assertEqual(meterLeftovers(env).join(), '', `${refused}: a meter lock or claim was left`);
+  }
+});
+
+// F1, in the same panel: the settlement the meter refused is kept, and the next check writes it, once.
+test('a settlement the meter refused is written by the same panel\'s next check, exactly once', async () => {
+  const { env, dir, lock } = measuredFixture();
+  let runs = 0;
+  const queue = offlineQueue(env, dir, () => { runs += 1; holdMeter(lock); return Promise.resolve(ONE_PAGE); });
+  try {
+    await minuteClock(() => queue.cycle());
+  } finally {
+    fs.rmSync(lock, { force: true });
+  }
+  assertEqual(readAutoCollect(env).spent.pages, 4, 'the premise: the settlement was refused');
+  let status = await queue.cycle();
+  assertEqual(status.spent.pages, 1, 'the next check did not settle the run at its one measured page');
+  assertEqual(status.paused, '', 'the settled run\'s pause still holds the queue');
+  assert(status.notes.some((line) => line.includes('attempt: settled once the daily page meter took the write (1 page(s) measured)')), status.notes.join(' | '));
+  status = await queue.cycle();
+  assertEqual(status.spent.pages, 1, 'the settlement was written twice');
+  assertEqual(runs, 1, 'the request was collected again');
+});
+
+// F2: a meter that does not parse - a hand edit's trailing comma - was read as an empty one: every result
+// the collector had written turned untrusted, the next check collected each such request again, and
+// the next write saved the empty meter, its cap and today's spend back to the defaults. The check now
+// starts nothing and names the file and the remedy, and the file stays as it is.
+test('a meter that does not parse stops the check with its file and remedy, and no answered request is collected again', async () => {
+  const { env, projects } = fixture();
+  const dir = projects[0];
+  let runs = 0;
+  const research = () => { runs += 1; return Promise.resolve(ONE_PAGE); };
+  await offlineQueue(env, dir, research).cycle();
+  assertEqual(runs, 1, 'the premise: the request was collected');
+  const meter = autoCollectPath(env);
+  const broken = fs.readFileSync(meter, 'utf8').replace(/\n}\n$/, ',\n}\n');
+  assert(broken !== fs.readFileSync(meter, 'utf8'), 'the premise: the trailing comma was not written');
+  fs.writeFileSync(meter, broken);
+  const status = await offlineQueue(env, dir, research).cycle({ force: true });
+  assertEqual(runs, 1, 'a request this collector had answered was collected again');
+  const named = `the daily page meter cannot be read: ${meter} does not parse as JSON`;
+  assert(status.notes.some((line) => line.includes(named)), status.notes.join(' | '));
+  assert(status.blocked.includes(named) && /Repair it/.test(status.blocked), status.blocked);
+  assertEqual(fs.readFileSync(meter, 'utf8'), broken, 'the meter was written over');
+});
+
+// F3: the release read the lock before each try, and a reading refused by another program's handle -
+// one sharing no reads - ended it on its first pass with no removal tried. The lock it left named this
+// live process, so every later meter write of its own waited out the wait and was refused, until the
+// panel restarted. A refused reading is a refused removal, and is tried again.
+test('a meter lock whose reading is refused for a moment at its release is still released, and the next write goes ahead', () => {
+  const { env } = fixture();
+  const script = `
+    import fs from 'node:fs';
+    const read = fs.readFileSync;
+    let refused = 0;
+    fs.readFileSync = (target, ...rest) => {
+      if (String(target).endsWith('fetchproof.autocollect.lock') && refused < 1) {
+        refused += 1;
+        throw Object.assign(new Error('EBUSY: resource busy or locked, open'), { code: 'EBUSY' });
+      }
+      return read(target, ...rest);
+    };
+    let now = Date.now();
+    Date.now = () => (now += 60_000);
+    const { setPaused } = await import(${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib', 'requests.mjs')).href)});
+    const out = { writes: 0, refused: 0, error: null };
+    try {
+      setPaused('first pause', ${JSON.stringify(env)});
+      out.writes += 1;
+      setPaused('second pause', ${JSON.stringify(env)});
+      out.writes += 1;
+    } catch (err) { out.error = { code: err.code ?? null, message: String(err.message ?? err) }; }
+    out.refused = refused;
+    process.stdout.write(JSON.stringify(out));
+  `;
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: 45_000, windowsHide: true });
+  assertEqual(child.status, 0, `the writer died instead of answering: ${String(child.stderr).slice(0, 300)}`);
+  const out = JSON.parse(child.stdout);
+  assertEqual(out.refused, 1, 'the premise: no reading of the lock was refused');
+  assertEqual(out.error, null, `the next write was held back by the lock its own release left: ${out.error?.message}`);
+  assertEqual(out.writes, 2);
+  assertEqual(readAutoCollect(env).paused, 'second pause');
+  assertEqual(meterLeftovers(env).join(), '', 'the lock was left beside the meter');
+});
+
+// F3, the rule it sets: a lock this process provably left - the acquisition whose release could not
+// remove it - is this process's to remove at its next acquisition. A lock naming its pid that it never
+// left - another thread's, another copy of the kit loaded in it - is not, and its refusal says the pid
+// is this process and names the restart or the deletion, where it sent the operator to look the panel's
+// own pid up as a reused one.
+test('a meter lock this process left when its release was refused is recovered by its next write; one naming its pid that it never left is refused, naming the restart', () => {
+  const { env } = fixture();
+  const lock = path.join(path.dirname(autoCollectPath(env)), 'fetchproof.autocollect.lock');
+  const script = `
+    import fs from 'node:fs';
+    import os from 'node:os';
+    const lock = ${JSON.stringify(lock)};
+    const env = ${JSON.stringify(env)};
+    const unlink = fs.unlinkSync;
+    let refusing = true;
+    let refused = 0;
+    fs.unlinkSync = (target, ...rest) => {
+      if (refusing && String(target).endsWith('fetchproof.autocollect.lock')) {
+        refused += 1;
+        throw Object.assign(new Error('EBUSY: resource busy or locked, unlink'), { code: 'EBUSY' });
+      }
+      return unlink(target, ...rest);
+    };
+    let now = Date.now();
+    Date.now = () => (now += 60_000);
+    const { setPaused } = await import(${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib', 'requests.mjs')).href)});
+    const out = { pid: process.pid, refused: 0, left: null, recovered: null, foreign: null };
+    setPaused('first pause', env);
+    refusing = false;
+    out.refused = refused;
+    out.left = fs.existsSync(lock) ? JSON.parse(fs.readFileSync(lock, 'utf8')).pid : null;
+    try { setPaused('second pause', env); out.recovered = 'written'; } catch (err) { out.recovered = String(err.message ?? err); }
+    fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, host: os.hostname(), nonce: 'another copy of the kit', at: new Date().toISOString() }));
+    try { setPaused('third pause', env); out.foreign = { written: true }; }
+    catch (err) { out.foreign = { code: err.code ?? null, status: err.status ?? null, message: String(err.message ?? err) }; }
+    process.stdout.write(JSON.stringify(out));
+  `;
+  try {
+    const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: 45_000, windowsHide: true });
+    assertEqual(child.status, 0, `the writer died instead of answering: ${String(child.stderr).slice(0, 300)}`);
+    const out = JSON.parse(child.stdout);
+    assert(out.refused >= 1, 'the premise: no removal of the meter\'s lock was refused');
+    assertEqual(out.left, out.pid, 'the premise: the refused release left no lock naming this process');
+    assertEqual(out.recovered, 'written', 'the next write was held back by the lock this process\'s own release left');
+    assertEqual(out.foreign?.code, 'LOCK_HELD', `a lock naming this pid that this process never left was broken: ${JSON.stringify(out.foreign)}`);
+    assertEqual(out.foreign.status, 409);
+    const message = out.foreign.message;
+    assert(message.includes(`Pid ${out.pid} is this process itself`), message);
+    assert(message.includes('Restart this process'), message);
+    assert(message.includes(process.platform === 'win32' ? `del "${lock}"` : `rm "${lock}"`), message);
+    assert(!/REUSED/.test(message), `the refusal sends the operator to look this process's own pid up: ${message}`);
+    assertEqual(JSON.parse(fs.readFileSync(lock, 'utf8')).nonce, 'another copy of the kit', 'a live holder\'s lock was broken');
+    assertEqual(readAutoCollect(env).paused, 'second pause');
+  } finally {
+    fs.rmSync(lock, { force: true });
+  }
+});
+
+// F4: collect() wrote before it reserved - a topic request's scaffold, any request's contract row and
+// plans - and nothing undid them when the reservation was refused: the pause of another panel's run on
+// this machine config (the outcome of every two overlapping reservations since the meter's lock), a
+// lowered cap, the meter's lock. The next check refused the topic request for good, as a folder that
+// "already exists", and a plain request waited on "uncommitted changes" that were the collector's own.
+// And Check now answered the refusal only with "the panel hit an error". The reservation now comes
+// before the first write, and carries status 409.
+test('a reservation refused by another panel\'s run leaves nothing behind: a new topic is not refused as already there, and research/ is as it was', async () => {
+  for (const topic of [true, false]) {
+    const { env, projects } = fixture();
+    const dir = projects[0];
+    saveAutoCollect({ topicsFolder: 'topics', dailyPages: 5 }, env);
+    fs.mkdirSync(path.join(dir, 'topics'));
+    fs.writeFileSync(path.join(dir, 'research/requests/attempt.json'), JSON.stringify({
+      fact: 'Offline attempt accounting', blocks: 'daily admission', queries: ['offline synthetic query'], maxPages: 1,
+      ...(topic ? { topic: 'an offline topic' } : {}),
+    }));
+    const contract = fs.readFileSync(path.join(dir, 'research/DISCOVERY.md'), 'utf8');
+    const plan = fs.readFileSync(path.join(dir, 'research/plan.json'), 'utf8');
+    let other = null;
+    let runs = 0;
+    // Another panel on this machine config admits its own run at the last await before this one reserves.
+    const otherPanel = () => { if (!other) other = reserveCollection(1, 'another panel: collection in flight', env); };
+    const queue = createAutoCollect({ project: () => dir, kitRoot: KIT_ROOT, env, exec(command, args) {
+      if (command === 'git') {
+        if (args[0] === 'rev-parse' && args[1] === '--show-toplevel') return Promise.resolve({ code: 0, output: dir });
+        if (args[0] === 'rev-parse' && args[1] === '--absolute-git-dir') {
+          if (topic) otherPanel();
+          return Promise.resolve({ code: 0, output: path.join(dir, '.git') });
+        }
+        if (args[0] === 'rev-parse') return Promise.resolve({ code: 1, output: 'offline fixture has no upstream' });
+        if (!topic && args[0] === 'status' && args[1] === '--porcelain') otherPanel();
+        return Promise.resolve({ code: 0, output: '' });
+      }
+      const script = path.basename(args[0]);
+      if (script === 'new-project.mjs') { makeProject(args[1], { content: true, topic: 'an offline topic' }); return Promise.resolve({ code: 0, output: 'scaffolded' }); }
+      if (script === 'research.mjs') { runs += 1; return Promise.resolve(ONE_PAGE); }
+      return Promise.resolve({ code: 0, output: 'PASS (offline stand-in)' });
+    } });
+    const label = topic ? 'a topic request' : 'a plain request';
+    let refusal = null;
+    try { await queue.cycle(); } catch (err) { refusal = err; }
+    assert(/auto-collect is paused; collection was not started/.test(refusal?.message ?? ''), `${label}: ${refusal?.stack ?? 'no refusal'}`);
+    assertEqual(runs, 0, label);
+    assertEqual(fs.readdirSync(path.join(dir, 'topics')).join(), '', `${label}: the refused check left a topic folder`);
+    assertEqual(fs.readFileSync(path.join(dir, 'research/DISCOVERY.md'), 'utf8'), contract, `${label}: the refused check wrote a contract row`);
+    assertEqual(fs.readFileSync(path.join(dir, 'research/plan.json'), 'utf8'), plan, `${label}: the refused check rewrote plan.json`);
+    assert(!fs.existsSync(path.join(dir, 'research/requests/attempt.plan.json')), `${label}: the refused check wrote the request's plan`);
+    assert(!fs.existsSync(path.join(dir, 'research/requests/attempt.result.json')), `${label}: the refused check wrote a result`);
+    assertEqual(refusal.status, 409, `${label}: Check now would answer only "the panel hit an error"`);
+    settleCollection(other, 1, '', env); // the other panel's run ends
+    const status = await queue.cycle();
+    assertEqual(runs, 1, label);
+    assertEqual(status.requests[0].status, 'collected', `${label}: ${JSON.stringify(status.requests[0])}`);
+  }
+});
+
+// F5: research.mjs refused before its first provider call - here a ledger whose last line lacks its
+// newline, which the gate passes - and exited with no accounting. The queue read that as an unmeasured
+// run: the pages charged, the queue paused, the request failed as "collection accounting unavailable".
+// The child now reports a measured 0: nothing is charged or paused, and the failure is its own words.
+// The real child, offline: both transports are pinned to http-keyless, and it refuses before a request.
+test('a research child that refuses before its first provider call is settled at 0: nothing charged or paused, and the failure is its words', async () => {
+  const { env, projects } = fixture();
+  const dir = projects[0];
+  Object.assign(env, { FETCHPROOF_TRANSPORT: 'http-keyless', FETCHPROOF_SEARCH_TRANSPORT: 'http-keyless' });
+  appendFetch(dir, { op: 'fail', url: 'https://example.invalid/offline', error: 'offline fixture entry' });
+  const ledger = path.join(dir, 'research', 'raw', '.fetches.jsonl');
+  const bytes = fs.readFileSync(ledger);
+  fs.writeFileSync(ledger, bytes.subarray(0, bytes.length - 1));
+  const status = await offlineQueue(env, dir, (command, args, options) => execFile(command, args, { ...options, timeout: 60_000 })).cycle();
+  const row = status.requests[0];
+  assertEqual(row.status, 'failed', JSON.stringify(row));
+  assert(/does not end with a newline/.test(row.detail), row.detail);
+  assert(!/accounting unavailable/.test(row.detail), row.detail);
+  assertEqual(status.spent.pages, 0, 'pages were charged for a run that never reached a provider');
+  assertEqual(status.paused, '', 'the queue paused for a run that never reached a provider');
+});
+
+// F6: the in-flight pause was the run's words alone - request id and pages - and a settlement clears
+// the pause only while it is its reservation's. Two panels' runs of one request id and page count, the
+// operator pressing Resume between them, shared one pause, and the first to settle cleared the other's
+// while that one still ran; had that panel died, nothing held the queue for the operator. Each
+// reservation's pause is now its own.
+test('two reservations given the same words each keep a pause of their own: settling one never clears the other\'s', () => {
+  const { env } = fixture();
+  saveAutoCollect({ perRequestPages: 4, dailyPages: 10 }, env);
+  const words = 'collection is in flight for request q1; 1 page(s) reserved for the daily cap. Inspect the run before pressing Resume.';
+  const first = reserveCollection(1, words, env);
+  setPaused('', env); // the operator presses Resume while it runs, and another panel admits its own run
+  const second = reserveCollection(1, words, env);
+  assert(first.pauseReason !== second.pauseReason, `the two reservations share one pause: ${first.pauseReason}`);
+  assert(second.pauseReason.startsWith(words), second.pauseReason);
+  settleCollection(first, 1, '', env);
+  assertEqual(readAutoCollect(env).paused, second.pauseReason, 'the first settlement cleared the second run\'s pause while it ran');
+  settleCollection(second, 1, '', env);
+  assertEqual(readAutoCollect(env).paused, '');
+  assertEqual(readAutoCollect(env).spent.pages, 2);
 });

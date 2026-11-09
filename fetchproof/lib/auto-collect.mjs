@@ -172,8 +172,18 @@ export function createAutoCollect({
   const notes = [];
   const runs = new Map();
   const delivered = new Set();
+  // What the daily page meter refused after a research child had run (the phase-2 review of the
+  // locks, 2026-11-09, F1; ADR-0237's amendment): settlements, kept as ADR-0152's in-memory token is,
+  // and results whose record could not be written even beside the meter. Each check tries them
+  // again before it pulls; a restart forgets them, and then the reservation's charge and pause stand.
+  const unsettled = [];
+  const unrecorded = new Map();
+  // The meter refused a write in this check: the writes after it keep what they carry without
+  // sitting out the lock's whole wait again, each blocking the panel for it (F1).
+  let meterRefused = false;
 
   const note = (line) => { notes.push(`${new Date().toISOString()} ${redact(line)}`); if (notes.length > 50) notes.shift(); };
+  const firstLine = (err) => String(err?.message ?? err).split('\n')[0];
   const kit = (script, args, cwd, commandEnv = env, accountingPages = null) => exec(nodePath, [path.join(kitRoot, 'bin', script), ...args],
     { cwd, env: commandEnv, ...(accountingPages === null ? {} : { accountingPages }) });
   const git = (args, cwd) => exec('git', args, { cwd, env });
@@ -453,10 +463,94 @@ export function createAutoCollect({
     return { ...resume, target };
   }
 
+  /**
+   * Settle `reservation` (ADR-0152). A refusal of the meter's write is kept and tried again at each
+   * check, never thrown: once the research child has run, a thrown refusal stopped the cycle before
+   * the run's result was written, recorded or committed, and after a restart, Resume and a commit
+   * the request was collected again, its searches paid again (the phase-2 review of the locks,
+   * 2026-11-09, F1). Until the settlement is written the full charge and the in-flight pause stand,
+   * which is ADR-0152's own answer for a run it cannot settle.
+   */
+  function settle(item, reservation, measured, pauseReason = '') {
+    let why = 'the meter refused a write a moment ago';
+    if (!meterRefused) {
+      try {
+        settleCollection(reservation, measured, pauseReason, env);
+        return;
+      } catch (err) {
+        meterRefused = true;
+        why = firstLine(err);
+      }
+    }
+    unsettled.push({ id: item.id, reservation, measured, pauseReason });
+    note(`${item.id}: the daily page meter did not take its settlement (${why}); its ${reservation.pages} reserved page(s) stay charged and its pause stands until a later check settles it`);
+  }
+
+  /**
+   * Record the result beside request `item` as this collector's (`recordTrustedResult`). A refusal of
+   * the meter's write is reported, never thrown: the record waits beside the meter, so the result is
+   * not lost, and the run goes on to its commit (F1, as `settle`). A record that could not be written
+   * even there is kept here, the request held back, and written again at each check.
+   */
+  function trust(dir, item) {
+    const key = cacheKey(dir, item.id);
+    let why = 'the meter refused a write a moment ago';
+    try {
+      recordTrustedResult(dir, item.id, env, { besideOnly: meterRefused });
+      if (!meterRefused) { unrecorded.delete(key); return; }
+    } catch (err) {
+      meterRefused = true;
+      why = firstLine(err);
+    }
+    if (isTrustedResult(dir, item.id, env)) {
+      unrecorded.delete(key);
+      note(`${item.id}: the daily page meter did not take the record of its result (${why}); the record waits beside the meter, and the next meter write takes it in`);
+    } else {
+      unrecorded.set(key, { dir, id: item.id });
+      note(`${item.id}: its result could not be recorded as this collector's (${why}); the request is held back, and each check tries again`);
+    }
+  }
+
+  /** What the meter refused after a run, tried again before the pull brings anything else in. */
+  function catchUp() {
+    meterRefused = false;
+    for (const [key, { dir, id }] of [...unrecorded]) {
+      try { recordTrustedResult(dir, id, env, { besideOnly: meterRefused }); } catch { meterRefused = true; }
+      if (isTrustedResult(dir, id, env)) { unrecorded.delete(key); note(`${id}: its result is recorded as this collector's`); }
+    }
+    for (const pending of [...unsettled]) {
+      if (meterRefused) break; // the charge and the pause stand, and the next check tries again
+      try {
+        settleCollection(pending.reservation, pending.measured, pending.pauseReason, env);
+      } catch {
+        meterRefused = true;
+        break;
+      }
+      unsettled.splice(unsettled.indexOf(pending), 1);
+      note(`${pending.id}: settled once the daily page meter took the write (${pending.measured === null
+        ? `${pending.reservation.pages} page(s) stay charged, actual spend unknown` : `${pending.measured} page(s) measured`})`);
+    }
+  }
+
+  /**
+   * What research.mjs refuses before it spends anything, asked before a request's pages are reserved
+   * or anything is written: research.mjs refused each only once the pages were reserved, and with no
+   * accounting to settle them by, so the pages were charged, the queue paused and the request failed
+   * for a run that never reached a provider. A table GitHub hides (review of #441) and a header
+   * holding a column the writer does not write (a residual of #442). Its other refusals before the
+   * first provider call - the CLI, the search provider, a ledger that cannot record a fetch - now
+   * report a measured 0 (the phase-2 review of the locks, 2026-11-09, F5), so they charge nothing and
+   * pause nothing, and the request is failed with research.mjs's own words.
+   */
+  function assertCollectable(target) {
+    assertTablesWritable(target);
+    assertHeadersWritable(target);
+  }
+
   async function refuse(top, dir, item, problems) {
     problems = problems.map((problem) => redact(String(problem)));
     writeResult(dir, item.id, { status: 'refused', problems });
-    recordTrustedResult(dir, item.id, env);
+    trust(dir, item);
     const committed = await commitAndPush(top, [path.posix.join(relTo(top, dir), REQUESTS_DIR, `${item.id}.result.json`)],
       report(`research: refuse request ${item.id}`, `recorded request ${item.id} as refused`,
         'the request failed collector validation', `request validation named ${problems.length} problem(s)`));
@@ -468,7 +562,10 @@ export function createAutoCollect({
   async function collect(top, dir, item, settings, pages, resume) {
     const request = item.request;
     let target = resume?.target ?? dir;
-    if (!resume && request.topic) {
+    const topic = !resume && Boolean(request.topic);
+    const planFile = `${REQUESTS_DIR}/${item.id}.plan.json`;
+    let resumePlan = null;
+    if (topic) {
       // The cycle holds such a request back; never scaffold at the repository's top instead.
       if (!settings.topicsFolder) { runs.set(cacheKey(dir, item.id), { status: 'waiting', detail: NO_TOPICS_FOLDER }); return; }
       const candidate = path.join(top, ...settings.topicsFolder.split('/'), `${today()}-${item.id}`);
@@ -476,36 +573,57 @@ export function createAutoCollect({
       if (safe.problem) return refuse(top, dir, item, [safe.problem]);
       target = safe.target;
       if (fs.existsSync(target)) return refuse(top, dir, item, [`${relTo(top, target)} already exists; a new topic never goes over an existing project`]);
+    } else if (!fs.existsSync(path.join(dir, 'research', 'plan.json')) || !fs.existsSync(path.join(dir, 'research', 'DISCOVERY.md'))) {
+      return refuse(top, dir, item, ['this project has no research/plan.json and research/DISCOVERY.md to add the fact to']);
+    } else {
+      try {
+        assertCollectable(target);
+        if (resume) {
+          resumePlan = readJson(path.join(target, planFile), null);
+          if (!resumePlan || typeof resumePlan !== 'object' || Array.isArray(resumePlan)) throw new Error('partial request plan is invalid');
+        }
+      } catch (err) { return refuse(top, dir, item, [err.message]); }
+    }
+
+    // Admitted before the first write (ADR-0152), after every check that reads only: the scaffold,
+    // the contract row and the plans were written first, and a reservation refused after them - the
+    // pause of another panel's run on this machine config, a lowered cap, the meter's lock - left them
+    // behind. A topic request was then refused for good, as a folder that "already exists", the
+    // collector's own, and a plain one waited on "uncommitted changes" in research/ that were the
+    // collector's too (the phase-2 review of the locks, 2026-11-09, F4). From here every way out
+    // settles the reservation: at 0 pages until the research child has run. The pause names the
+    // project, so the operator of two panels can tell whose run it is (F6 of the same review).
+    const reservation = reserveCollection(pages,
+      redact(`collection is in flight for request ${item.id} in ${dir}; ${pages} page(s) reserved for the daily cap. Inspect the run before pressing Resume.`), env);
+    meterRefused = false; // the meter took this write: whatever it refused earlier in this check is past
+    if (topic) {
       const made = await kit('new-project.mjs', [target, `--topic=${request.topic}`], top);
-      if (made.code !== 0) return fail(top, dir, item, target, `new-project failed: ${lastLine(made.output)}`, made.output);
+      if (made.code !== 0) {
+        settle(item, reservation, 0);
+        return fail(top, dir, item, target, `new-project failed: ${lastLine(made.output)}`, made.output);
+      }
       // The map's seeded checklist, searched but no page scraped: classifying it is the
       // builder's review step, and the pages are the request's to name.
       const mapped = await kit('decompose.mjs', ['--max-scrapes', '0'], target);
-      if (mapped.code !== 0) return fail(top, dir, item, target, `decompose failed: ${lastLine(mapped.output)}`, mapped.output);
-    } else if (!fs.existsSync(path.join(dir, 'research', 'plan.json')) || !fs.existsSync(path.join(dir, 'research', 'DISCOVERY.md'))) {
-      return refuse(top, dir, item, ['this project has no research/plan.json and research/DISCOVERY.md to add the fact to']);
+      if (mapped.code !== 0) {
+        settle(item, reservation, 0);
+        return fail(top, dir, item, target, `decompose failed: ${lastLine(mapped.output)}`, mapped.output);
+      }
     }
-
     let applied;
     try {
-      // research.mjs refuses a row a hidden table would swallow, but only once the pages are
-      // reserved, and with no accounting to settle them by (review of #441): refused here instead,
-      // before anything is reserved, run or written. A header holding a column the writer does not
-      // write is refused the same way, for the same reason (a residual of #442).
-      assertTablesWritable(target);
-      assertHeadersWritable(target);
+      if (topic) assertCollectable(target);
       if (resume) {
-        const planFile = `${REQUESTS_DIR}/${item.id}.plan.json`;
-        const planPath = path.join(target, planFile);
-        const plan = readJson(planPath, null);
-        if (!plan || typeof plan !== 'object' || Array.isArray(plan)) throw new Error('partial request plan is invalid');
-        plan.maxScrapes = pages;
-        writeJson(planPath, plan);
+        resumePlan.maxScrapes = pages;
+        writeJson(path.join(target, planFile), resumePlan);
         applied = { unknown: resume.unknown, planFile };
       } else {
         applied = applyRequest(target, item.id, request, pages);
       }
-    } catch (err) { return refuse(top, dir, item, [err.message]); }
+    } catch (err) {
+      settle(item, reservation, 0);
+      return refuse(top, dir, item, [err.message]);
+    }
     runs.set(cacheKey(dir, item.id), { status: 'collecting', detail: `${pages} page(s) for ${applied.unknown}` });
     note(`collecting ${item.id}: up to ${pages} page(s) for ${applied.unknown}`);
 
@@ -513,14 +631,14 @@ export function createAutoCollect({
     const ledgerBefore = readLedger(target).entries.length;
     const usageBefore = byteSize(path.join(target, USAGE));
     const requestEnv = { ...env, FETCHPROOF_ALLOW_INTERNAL_REDIRECTS: '0' };
-    const reservation = reserveCollection(pages,
-      redact(`collection is in flight for request ${item.id}; ${pages} page(s) reserved for the daily cap. Inspect the run before pressing Resume.`), env);
     const run = await kit('research.mjs', ['--plan', applied.planFile], target, requestEnv, pages);
+    // The child has run and may have spent: from here no refused meter write may lose its result.
+    // `settle` and `trust` keep what the meter refuses and never throw it (F1).
     const paths = collectionPaths(top, dir, target);
     const measurementProblem = run.accountingError || accountingProblem(run.accounting, pages);
     if (measurementProblem) {
       const detail = `collection accounting unavailable (${measurementProblem}); ${pages} page(s) reserved for the daily cap, actual spend unknown`;
-      settleCollection(reservation, null, redact(`${detail} during request ${item.id}. Inspect the run before pressing Resume.`), env);
+      settle(item, reservation, null, redact(`${detail} during request ${item.id}. Inspect the run before pressing Resume.`));
       return fail(top, dir, item, target, detail, run.output, paths, (resume?.pagesSpent ?? 0) + pages, 'reserved');
     }
     const spent = run.accounting.spent;
@@ -530,7 +648,7 @@ export function createAutoCollect({
         + 'or finish it in a terminal - auto-collect never switches to the free transports by itself.'
       : run.timedOut || run.signal
         ? `research.mjs was interrupted during request ${item.id}; ${spent} page(s) measured this attempt. Inspect the run before pressing Resume.` : '';
-    settleCollection(reservation, spent, redact(pauseReason), env);
+    settle(item, reservation, spent, redact(pauseReason));
     const output = `Accounting: ${spent} page(s) measured this attempt${stoppedOn ? `; credits ran out on ${stoppedOn}` : ''}.\n\nDiagnostic output (not accounting):\n${redact(tail(run.output))}`;
 
     if (stoppedOn) {
@@ -548,7 +666,7 @@ export function createAutoCollect({
       });
       // A fingerprint refusal must not turn a collector-written partial result into an
       // untrusted builder result after restart and spend the same allowance again.
-      recordTrustedResult(dir, item.id, env);
+      trust(dir, item);
       const resultRelative = path.posix.join(relTo(top, dir), REQUESTS_DIR, `${item.id}.result.json`);
       let fingerprint;
       try { fingerprint = await deliveryFingerprint(top, paths, resultRelative); } catch (err) {
@@ -564,7 +682,7 @@ export function createAutoCollect({
         resume: { target: relTo(top, target), unknown: applied.unknown, remainingPages, pagesSpent: totalSpent },
         deliveryFingerprint: fingerprint,
       });
-      recordTrustedResult(dir, item.id, env);
+      trust(dir, item);
       const committed = await commitAndPush(top, paths, report(
         `research: request ${item.id} partly collected`,
         `recorded partial collection for ${item.id} (${spent} page(s))`,
@@ -687,11 +805,11 @@ export function createAutoCollect({
    */
   async function recordResult(top, dir, item, result, paths) {
     writeResult(dir, item.id, result);
-    recordTrustedResult(dir, item.id, env);
+    trust(dir, item);
     try {
       const fingerprint = await deliveryFingerprint(top, paths, path.posix.join(relTo(top, dir), REQUESTS_DIR, `${item.id}.result.json`));
       writeResult(dir, item.id, { ...result, deliveryFingerprint: fingerprint });
-      recordTrustedResult(dir, item.id, env);
+      trust(dir, item);
     } catch (err) {
       note(`${item.id}: no delivery fingerprint (${err.message}); a failed delivery will wait for the operator`);
     }
@@ -723,10 +841,17 @@ export function createAutoCollect({
     return policy.mayCollect ? '' : `${policy.reason} - auto-collect runs only on the collector`;
   }
 
-  /** One pass. `force` runs it while the mode is off (the panel's "Check now"). */
+  /**
+   * One pass. `force` runs it while the mode is off (the panel's "Check now").
+   *
+   * A meter the kit cannot read starts nothing, and the note says why (the phase-2 review of the
+   * locks, 2026-11-09, F2): read as the defaults, it made every result this collector had written
+   * untrusted, and each such request was processed again.
+   */
   async function cycle({ force = false } = {}) {
     if (busy) return status();
     const state = readAutoCollect(env);
+    if (state.problem) { note(state.problem); return status(); }
     if (state.settings.mode === 'off' && !force) return status();
     const why = blocked();
     if (why) { note(why); return status(); }
@@ -734,6 +859,7 @@ export function createAutoCollect({
     busy = true;
     try {
       lastCheck = new Date().toISOString();
+      catchUp();
       const dir = canonical(project());
       const top = await repoTop(dir);
       if (!top) { note(`${dir} is not in a git repository; requests travel by git`); return status(); }
@@ -743,6 +869,13 @@ export function createAutoCollect({
 
       for (const item of requests) {
         if (item.ignored) continue;
+        const current = readAutoCollect(env);
+        if (current.problem) { note(current.problem); break; }
+        if (unrecorded.has(cacheKey(dir, item.id))) {
+          // Its result is this collector's, and no record of that could be written yet (F1, `trust`).
+          runs.set(cacheKey(dir, item.id), { status: 'waiting', detail: 'its result could not be recorded as this collector\'s yet; each check tries again' });
+          continue;
+        }
         if (item.result && !isTrustedResult(dir, item.id, env)) {
           note(`ignored untrusted result for ${item.id}; the collector will process the request`);
           item.result = null;
@@ -821,7 +954,6 @@ export function createAutoCollect({
           }
           continue;
         }
-        const current = readAutoCollect(env);
         if (item.parseError) { await refuse(top, dir, item, [item.parseError]); continue; }
         const problems = await requestProblemsResolved(item.request, current.settings);
         if (problems.length) { await refuse(top, dir, item, problems); continue; }
@@ -929,7 +1061,8 @@ export function createAutoCollect({
       settings: state.settings,
       spent: state.spent,
       paused: redact(state.paused),
-      blocked: redact(blocked()),
+      // A meter the kit cannot read is named here, where the panel shows BLOCKED (F2, as `cycle`).
+      blocked: redact([blocked(), state.problem].filter(Boolean).join('; ')),
       busy,
       lastCheck,
       folder: posix(path.join(dir, REQUESTS_DIR)),
@@ -938,12 +1071,16 @@ export function createAutoCollect({
     };
   }
 
-  /** (Re)arm the timer from the settings; off clears it. */
+  /**
+   * (Re)arm the timer from the settings; off clears it. A meter the kit cannot read keeps a timer, at
+   * the default interval: each check says why it starts nothing, and the first after the repair
+   * runs as the repaired file says (F2).
+   */
   function schedule() {
     if (timer) clearInterval(timer);
     timer = null;
-    const { settings } = readAutoCollect(env);
-    if (settings.mode === 'off') return;
+    const { settings, problem } = readAutoCollect(env);
+    if (settings.mode === 'off' && !problem) return;
     timer = setInterval(() => { cycle().catch((err) => note(`cycle failed: ${err.message}`)); }, settings.intervalMinutes * 60 * 1000);
     timer.unref?.();
   }

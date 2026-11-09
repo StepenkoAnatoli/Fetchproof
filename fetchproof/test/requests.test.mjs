@@ -128,9 +128,56 @@ test('every writer of the daily page meter takes its lock, and a lock path that 
       assertEqual(readText(meter), before, `${name} changed the meter`);
     }
     assertEqual(readAutoCollect(env).settings.dailyPages, 5, 'a reader needed the lock');
-    assertEqual(isTrustedResult(project, 'held', env), false, 'a reader needed the lock');
+    // The record the meter refused waits beside it, and a reader finds it there without the lock (the
+    // phase-2 review of the locks, 2026-11-09, F1): a refusal no longer loses it.
+    assertEqual(isTrustedResult(project, 'held', env), true, 'the refused record was lost, or a reader needed the lock');
   } finally {
     fs.rmSync(lock, { recursive: true, force: true });
+  }
+});
+
+// The phase-2 review of the locks and the daily page meter (2026-11-09), F2: the meter was read through
+// `readJson(file, {})`, which answers alike for no file, one that cannot be read and one that does not
+// parse, so a meter with a trailing comma was read as an empty one and the next write saved that - the
+// cap and today's spend back to the defaults, the pause gone, every trusted result dropped. A meter the
+// kit cannot read is now refused by every writer, with the file and the remedy, and left as it is.
+test('a daily page meter the kit cannot read is never written over: every writer refuses with its file and remedy', () => {
+  for (const [label, make, says] of [
+    ['a trailing comma', (file) => writeText(file, '{\n  "mode": "auto",\n  "dailyPages": 3,\n}\n'), /does not parse as JSON/],
+    ['a JSON array', (file) => writeText(file, '[1, 2]\n'), /holds a JSON array, not a JSON object/],
+    ['a directory', (file) => fs.mkdirSync(file), /is a directory/],
+  ]) {
+    const home = tempDir('fp-meter-unread-');
+    const env = { HOME: home, USERPROFILE: home, APPDATA: home, FETCHPROOF_CONFIG: path.join(home, 'config.json') };
+    const meter = autoCollectPath(env);
+    make(meter);
+    const before = fs.statSync(meter).isFile() ? readText(meter) : null;
+    const project = makeProject(undefined, { content: true });
+    writeText(path.join(project, 'research', 'requests', 'held.json'), JSON.stringify(GOOD));
+    writeResult(project, 'held', { status: 'refused', problems: ['a fixture refusal'] });
+    const reservation = { day: readAutoCollect(env).spent.day, pages: 1, pauseReason: 'an earlier run in flight', settled: false };
+    const writers = {
+      saveAutoCollect: () => saveAutoCollect({ mode: 'auto' }, env),
+      recordSpend: () => recordSpend(1, env),
+      reserveCollection: () => reserveCollection(1, 'a run in flight', env),
+      settleCollection: () => settleCollection(reservation, 0, '', env),
+      setPaused: () => setPaused('', env),
+      recordTrustedResult: () => recordTrustedResult(project, 'held', env),
+    };
+    for (const [name, write] of Object.entries(writers)) {
+      let error = null;
+      try { write(); } catch (err) { error = err; }
+      assert(error, `${label}: ${name} wrote over a meter it could not read`);
+      assertEqual(error.code, 'METER_UNREADABLE', `${label}, ${name}: ${error.message}`);
+      assertEqual(error.status, 409, `${label}, ${name}: the panel would not show the refusal's words`);
+      assert(error.message.startsWith(`the daily page meter cannot be read: ${meter} `), `${label}, ${name}: ${error.message}`);
+      assert(says.test(error.message) && error.message.includes('The meter was not changed.'), `${label}, ${name}: ${error.message}`);
+      assert(/Repair it/.test(error.message) && /delete it to start again from the defaults/.test(error.message), `${label}, ${name}: no remedy: ${error.message}`);
+      if (before !== null) assertEqual(readText(meter), before, `${label}: ${name} changed the meter`);
+      else assert(fs.statSync(meter).isDirectory(), `${label}: ${name} replaced what stands at the meter's path`);
+    }
+    const read = readAutoCollect(env);
+    assert(says.test(read.problem) && read.problem.startsWith(`the daily page meter cannot be read: ${meter} `), `${label}: the reader does not name the problem: ${read.problem}`);
   }
 });
 

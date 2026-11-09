@@ -327,6 +327,85 @@ const METER_WORDS = Object.freeze({
 const METER_WAIT_MS = 10_000;
 
 /**
+ * The start of the name of a trusted-result record waiting beside the meter: one the meter refused
+ * to take in, or one a write is about to take in (ADR-0237's amendment). Machine-local where the
+ * meter is.
+ */
+const PENDING_TRUST = 'fetchproof.autocollect.trust-';
+
+/** Where the record trusting `key`'s result waits beside the meter: one file a key, so a later record replaces an earlier one. */
+function pendingTrustPath(env, key) {
+  const name = `${PENDING_TRUST}${crypto.createHash('sha256').update(key).digest('hex').slice(0, 16)}.json`;
+  return path.join(path.dirname(configPath(env)), name);
+}
+
+/** The records a waiting file holds, `{ key: { requestHash, resultHash } }`, or null when it holds none the kit can read. */
+function trustRecords(text) {
+  let parsed;
+  try { parsed = parseJson(text ?? ''); } catch { return null; }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const records = {};
+  for (const [key, value] of Object.entries(parsed)) {
+    if (value && typeof value.requestHash === 'string' && typeof value.resultHash === 'string') {
+      records[key] = { requestHash: value.requestHash, resultHash: value.resultHash };
+    }
+  }
+  return Object.keys(records).length ? records : null;
+}
+
+/** Every record waiting beside the meter, with the text it was read from. A file that holds none is left alone. */
+function waitingTrust(env) {
+  const dir = path.dirname(configPath(env));
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch { return []; }
+  const out = [];
+  for (const name of names.filter((n) => n.startsWith(PENDING_TRUST) && n.endsWith('.json')).sort()) {
+    const file = path.join(dir, name);
+    const text = readText(file, null);
+    const records = trustRecords(text);
+    if (records) out.push({ file, text, records });
+  }
+  return out;
+}
+
+/**
+ * The meter as stored, or why the kit cannot read it. No file is the defaults: `{ stored: {} }`. A
+ * file that is there and cannot be read - not a file, refused, not JSON, JSON that is not an object
+ * - is `{ stored: {}, unreadable: { line, remedy } }`, and is never written over (the phase-2 review
+ * of the locks, 2026-11-09, F2; ADR-0237's amendment): `readJson(file, {})` read all of them as an
+ * empty meter, and the next write saved that - the cap and today's spend back to the defaults, the
+ * pause gone, and every trusted result dropped, so each request the collector had answered was
+ * processed again.
+ */
+function readStoredMeter(env) {
+  const file = autoCollectPath(env);
+  const unreadable = (what, held = false) => ({
+    stored: {},
+    unreadable: {
+      line: `the daily page meter cannot be read: ${file} ${what}`,
+      remedy: `Auto-collect writes nothing to it and collects nothing until it can be read. ${held
+        ? 'Another program may be holding it, or this account may not be allowed to read it; nothing in it is lost, and the next write tries again.'
+        : 'Repair it - one JSON object, as the panel saves it - or delete it to start again from the defaults: deleting it forgets today\'s spend, the pause and which results this collector wrote, and those requests are then collected again.'}`,
+    },
+  });
+  let stat;
+  try {
+    stat = fs.statSync(file);
+  } catch (err) {
+    return err.code === 'ENOENT' ? { stored: {}, unreadable: null } : unreadable(`(${err.code ?? err.message})`, true);
+  }
+  if (!stat.isFile()) return unreadable(`is ${stat.isDirectory() ? 'a directory' : 'not a file'}, not the meter's JSON file`);
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch (err) { return unreadable(`(${err.code ?? err.message})`, true); }
+  let stored;
+  try { stored = parseJson(text); } catch (err) { return unreadable(`does not parse as JSON (${err.message})`); }
+  if (!stored || typeof stored !== 'object' || Array.isArray(stored)) {
+    return unreadable(`holds ${Array.isArray(stored) ? 'a JSON array' : stored === null ? 'JSON null' : `a JSON ${typeof stored}`}, not a JSON object`);
+  }
+  return { stored, unreadable: null };
+}
+
+/**
  * Read the meter, change it and write it back as one step against every other process
  * (independent audit 2026-11-04, FP-052 (E-9); ADR-0237). Every writer of the file goes through
  * here, and `writeAutoCollect` has no other caller: two processes reserving at once were both
@@ -337,13 +416,27 @@ const METER_WAIT_MS = 10_000;
  * waits for `running`. A refusal of the lock carries status 409, so the panel shows its words.
  * Readers take no lock: `writeText` replaces the file whole, so a reader sees the meter before a
  * change or after it.
+ *
+ * A meter the kit cannot read is refused, `METER_UNREADABLE` with status 409, and nothing is
+ * written (F2 above). Every trusted-result record waiting beside the meter is taken in by the write,
+ * then removed - unless a later record replaced it meanwhile, which the next write takes in.
  */
 function changeMeter(env, change) {
   try {
     return withLockFile(meterLockPath(env), () => {
-      const state = readAutoCollect(env);
+      const read = readStoredMeter(env);
+      if (read.unreadable) {
+        throw Object.assign(new Error(`${read.unreadable.line}. The meter was not changed.\n${read.unreadable.remedy}`), { code: 'METER_UNREADABLE', status: 409 });
+      }
+      const state = shapeMeter(read);
+      const waiting = waitingTrust(env);
+      for (const { records } of waiting) Object.assign(state.trustedResults, records);
       const result = change(state);
       writeAutoCollect(state, env);
+      for (const { file, text } of waiting) {
+        if (readText(file, null) !== text) continue;
+        try { fs.rmSync(file, { force: true }); } catch { /* left: the next write takes it in again, which changes nothing */ }
+      }
       return result;
     }, { words: METER_WORDS, waitMs: METER_WAIT_MS });
   } catch (err) {
@@ -374,8 +467,17 @@ export function settingsProblem(patch) {
   return '';
 }
 
+/**
+ * The settings and the meter. `problem` is '' when the file is read, or there is none; otherwise it
+ * names the file, why the kit cannot read it and the remedy, the rest are the defaults, and every
+ * writer refuses (`changeMeter`). Readers do not throw: the panel shows the problem, and a cycle
+ * stops on it.
+ */
 export function readAutoCollect(env = process.env) {
-  const stored = readJson(autoCollectPath(env), {}) ?? {};
+  return shapeMeter(readStoredMeter(env));
+}
+
+function shapeMeter({ stored, unreadable }) {
   const settings = { ...AUTO_COLLECT_DEFAULTS };
   for (const key of Object.keys(AUTO_COLLECT_DEFAULTS)) {
     if (stored[key] !== undefined && !settingsProblem({ [key]: stored[key] })) settings[key] = stored[key];
@@ -384,7 +486,10 @@ export function readAutoCollect(env = process.env) {
   const spent = stored.spent && stored.spent.day === day && Number.isInteger(stored.spent.pages) ? stored.spent.pages : 0;
   const trustedResults = stored.trustedResults && typeof stored.trustedResults === 'object' && !Array.isArray(stored.trustedResults)
     ? stored.trustedResults : {};
-  return { settings, spent: { day, pages: spent }, paused: typeof stored.paused === 'string' ? stored.paused : '', trustedResults };
+  return {
+    settings, spent: { day, pages: spent }, paused: typeof stored.paused === 'string' ? stored.paused : '', trustedResults,
+    problem: unreadable ? `${unreadable.line}. ${unreadable.remedy}` : '',
+  };
 }
 
 function writeAutoCollect(state, env) {
@@ -402,22 +507,47 @@ function fileHash(file) {
     : '';
 }
 
-/** Remember collector-written results outside the shared repository, bound to their request. */
-export function recordTrustedResult(project, id, env = process.env) {
+/**
+ * Remember collector-written results outside the shared repository, bound to their request.
+ *
+ * The record is written beside the meter first, as a file of its own, and then taken into the meter
+ * (`changeMeter`). A meter write refused after the research child ran - its lock held past the wait,
+ * the meter unreadable - threw away the record, and with it the only proof that the collector wrote
+ * the result: a later cycle read the result as a builder's, ignored it and collected the request
+ * again, its searches paid again (the phase-2 review of the locks, 2026-11-09, F1; ADR-0237's
+ * amendment). Now the record waits beside the meter, `isTrustedResult` reads it there, and the next
+ * meter write takes it in. The meter's refusal is still thrown, for the caller to report; a record
+ * that could not be written beside the meter either is lost with it, and `isTrustedResult` says so.
+ *
+ * `besideOnly` writes the record beside the meter and stops there, throwing nothing: for a caller
+ * whose meter write was refused a moment ago, which would otherwise sit out the lock's whole wait
+ * again for a record the next write takes in anyway.
+ */
+export function recordTrustedResult(project, id, env = process.env, { besideOnly = false } = {}) {
   const request = path.join(project, REQUESTS_DIR, `${id}.json`);
   const result = path.join(project, REQUESTS_DIR, `${id}.result.json`);
   const requestHash = fileHash(request);
   const resultHash = fileHash(result);
   if (!requestHash || !resultHash) return false;
-  changeMeter(env, (state) => { state.trustedResults[resultTrustKey(project, id)] = { requestHash, resultHash }; });
+  const key = resultTrustKey(project, id);
+  let kept = true;
+  try { writeJson(pendingTrustPath(env, key), { [key]: { requestHash, resultHash } }); } catch { kept = false; /* the meter's write below is all there is */ }
+  if (besideOnly) return kept;
+  changeMeter(env, (state) => { state.trustedResults[key] = { requestHash, resultHash }; });
   return true;
 }
 
-/** A result arriving over git is not authoritative unless this collector recorded it locally. */
+/**
+ * A result arriving over git is not authoritative unless this collector recorded it locally: in the
+ * meter, or in a record still waiting beside it. A meter the kit cannot read holds no record here.
+ */
 export function isTrustedResult(project, id, env = process.env) {
-  const trusted = readAutoCollect(env).trustedResults[resultTrustKey(project, id)];
-  return Boolean(trusted && trusted.requestHash === fileHash(path.join(project, REQUESTS_DIR, `${id}.json`))
-    && trusted.resultHash === fileHash(path.join(project, REQUESTS_DIR, `${id}.result.json`)));
+  const key = resultTrustKey(project, id);
+  const requestHash = fileHash(path.join(project, REQUESTS_DIR, `${id}.json`));
+  const resultHash = fileHash(path.join(project, REQUESTS_DIR, `${id}.result.json`));
+  if (!requestHash || !resultHash) return false;
+  const matches = (trusted) => Boolean(trusted && trusted.requestHash === requestHash && trusted.resultHash === resultHash);
+  return matches(readAutoCollect(env).trustedResults[key]) || matches(trustRecords(readText(pendingTrustPath(env, key), null))?.[key]);
 }
 
 export function saveAutoCollect(patch, env = process.env) {
@@ -442,15 +572,25 @@ export function recordSpend(pages, env = process.env) {
  * Admit `pages` against today's cap and pause the queue until they are settled. The pause is what
  * holds a second collection back while this one runs; the meter's lock makes reading it and
  * setting it one step, so two processes cannot both find it clear (ADR-0237).
+ *
+ * The pause is this reservation's own: `pauseReason` and a nonce. `settleCollection` clears the
+ * pause only while it is its reservation's, and two reservations given the same words - a request
+ * of one id and page count in two projects, collected by two panels while the operator pressed
+ * Resume - shared it, so the first to settle cleared the other's while that one still ran (the
+ * phase-2 review of the locks, 2026-11-09, F6). A refusal carries status 409, so the panel shows
+ * its words, where Check now answered only "the panel hit an error" (F4 of the same review).
  */
 export function reserveCollection(pages, pauseReason, env = process.env) {
   if (!Number.isSafeInteger(pages) || pages < 0 || pages > REQUEST_LIMITS.maxPages || !pauseReason) {
     throw new Error('invalid collection reservation');
   }
+  const nonce = crypto.randomBytes(4).toString('hex');
   return changeMeter(env, (state) => {
-    if (state.paused) throw new Error('auto-collect is paused; collection was not started');
-    if (state.spent.pages + pages > state.settings.dailyPages) throw new Error('the daily page allowance changed; collection was not started');
-    const reservation = { day: state.spent.day, pages, pauseReason: String(pauseReason), settled: false };
+    if (state.paused) throw Object.assign(new Error('auto-collect is paused; collection was not started'), { status: 409 });
+    if (state.spent.pages + pages > state.settings.dailyPages) {
+      throw Object.assign(new Error('the daily page allowance changed; collection was not started'), { status: 409 });
+    }
+    const reservation = { day: state.spent.day, pages, pauseReason: `${String(pauseReason)} (reservation ${nonce})`, settled: false };
     state.spent.pages += pages;
     state.paused = reservation.pauseReason;
     return reservation;
