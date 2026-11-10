@@ -245,6 +245,64 @@ test('the step summary reports hosts and counts, never URLs', () => {
     'the summary prints a whole URL; a path or query string discloses what was being researched');
 });
 
+/** The summary step's script, as the shell hands it to node. */
+function summaryScript() {
+  const lines = yaml.split('\n');
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!/node\s+-e\s+'\s*$/.test(lines[i])) continue;
+    const end = lines.findIndex((line, j) => j > i && (line.trim() === "'" || /^\s*'\s*\S/.test(line)));
+    const script = lines.slice(i + 1, end).join('\n');
+    if (script.includes('GITHUB_STEP_SUMMARY')) return script;
+  }
+  return null;
+}
+
+// Found 2026-11-09, while ADR-0232's words were written: the run's public summary ended "This artifact is a
+// COLLECTED CORPUS, not an approved brief ... Three review steps remain, for the agent" for every run - one
+// that wrote no package and no ledger, one whose collection stopped, one with two steps left, one whose
+// package did not validate - and named the artifact before one was written. It follows the package now,
+// read by the consumer's validator for its status and state alone, never its problems, and says what
+// remains in collect-remote's and the MCP server's words (ADR-0243). Run as the shell hands it to node.
+test("the step summary's last words follow the package: none written, one whose collection stopped, a collected one, one that does not validate (found 2026-11-09)", async () => {
+  const script = summaryScript();
+  assert.ok(script, 'the summary script was not found in collect.yml - this test is vacuous');
+  const { basePackage, collectedProject, seal } = await import('./artifact-fixtures.mjs');
+  const { makeProject } = await import('./harness.mjs');
+  const { whatRemains } = await import('../lib/dispatch.mjs');
+  const sealed = (root, options) => { const { payload, manifest } = basePackage(root); return seal(payload, manifest, options); };
+  const summary = (pkg) => {
+    const dir = tempDir('collect-summary-');
+    const file = path.join(dir, 'fetchproof-corpus-v1-run-123.zip');
+    if (pkg) fs.writeFileSync(file, pkg);
+    const out = path.join(dir, 'summary.md');
+    const run = spawnSync(process.execPath, ['-e', script], {
+      cwd: dir, encoding: 'utf8',
+      env: {
+        ...process.env, GITHUB_STEP_SUMMARY: out, GITHUB_RUN_ID: '123', RUNNER_OS: 'Linux', KIT: KIT_ROOT,
+        ARTIFACT_NAME: 'fetchproof-corpus-v1-run-123', ARTIFACT_PATH: file,
+      },
+    });
+    assert.equal(run.status, 0, `the summary script failed: ${run.stderr}`);
+    return fs.readFileSync(out, 'utf8');
+  };
+  const none = summary(null);
+  assert.ok(none.includes('| artifact | (no package was written) |'), none);
+  assert.ok(none.endsWith('\n**No package was written.** The run stopped before its package step, and its log names the step that failed: '
+    + 'there is nothing to review or build from.\n'), none);
+  const stopped = summary(sealed(makeProject(undefined, { content: true })));
+  assert.ok(stopped.includes('| artifact | fetchproof-corpus-v1-run-123 |'), stopped);
+  assert.ok(stopped.endsWith(`\n**This package holds no usable corpus.** It does not authorize building. ${whatRemains('COLLECTION_FAILED')} `
+    + '`manifest.json` carries the authorization state.\n'), stopped);
+  const collected = summary(sealed(collectedProject()));
+  assert.ok(collected.endsWith(`\n**This artifact is a COLLECTED CORPUS, not an approved brief.** It does not authorize building. ${whatRemains('REVIEW_IN_PROGRESS')} `
+    + '`manifest.json` carries the authorization state.\n'), collected);
+  const broken = summary(sealed(collectedProject(), { breakDigest: true }));
+  assert.ok(broken.endsWith('\n**The package did not validate (FAIL).** The step that validates it names its problems: do not review or build from it.\n'), broken);
+  assert.doesNotMatch(broken, /MANIFEST-|does not match/, 'a problem of the package reached the public summary');
+  for (const text of [none, stopped, collected, broken]) assert.doesNotMatch(text, /review steps remain, for the agent/, text);
+  for (const text of [none, stopped, broken]) assert.doesNotMatch(text, /COLLECTED CORPUS/, text);
+});
+
 test('the caller reference is declared PUBLIC where a dispatcher will read it', () => {
   // Everything this workflow does to keep the topic out of the run and artifact names is
   // undone by a caller who puts the subject in the reference - `layoff-plan-q3` fits the

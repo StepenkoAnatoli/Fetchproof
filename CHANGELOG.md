@@ -5,6 +5,30 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a dispatch whose answer was lost names its run as started and where to find it, never "retry";
+  and the remote route's other words and remedies follow what happened** (what ADR-0232 named as not
+  covered, among it the MCP server's half of independent audit 2026-11-04, FP-084; three faults found the
+  same day while ADR-0232's words were written; ADR-0243, extending ADR-0232 and ADR-0223, one refusal
+  under the freeze). A dispatch GitHub answered 200, whose answer the connection then dropped, was
+  BAD_BODY "returned a body that is not JSON (terminated)" with "retry, then check api.github.com": the
+  retry dispatched, and paid for, a second run, and nothing said the first had started. It is NO_RUN_ID
+  now, "the run it started cannot be identified", and says that GitHub accepted the dispatch, where to find
+  the run and which number picks it up. A 200 that is a page or names no run says the dispatch may have
+  reached GitHub, where it said "retry" or "pin X-GitHub-Api-Version", which the kit always does; and every
+  dispatch that may have started - the two a deadline cut off included - names the workflow's page, its
+  address on github.com, and the number to pick the run up by, the one its own page's address ends with. A
+  run read or an artifact list whose body the connection dropped is NETWORK naming the cause, not "not
+  JSON". An artifact list entry with no name, a name that is not text, or an id that is not a whole number
+  is BAD_BODY naming the entry, where a raw TypeError came out (collect-remote's UNKNOWN, the MCP server's
+  error with no code). A 404 for a run picked up by its number names the run's page and what to do if the
+  token cannot see it or no run has that number, where it said "check the number the dispatch printed"; a
+  payload file whose body does not read says what to do if another download reads the same. The MCP
+  server's PASS text says the manifest is self-attested, as `validate` and collect-remote do; neither calls
+  a package whose collection stopped a COLLECTED CORPUS. collect.yml's public summary said "Three review
+  steps remain" for every run, one that wrote no package included: it now reads the package, when there is
+  one, with the consumer's validator, for its status and state alone, and says what is so. The search seam's
+  RR-4 test stood in for spawnSync's timeout with an error that carries no code, so it never reached the
+  named timeout it is about; its stand-in carries the code now.
 - **Fixed: a tag of a table's part written raw in a cell, and a footnote definition that ends in a thematic break or
   an empty list item, no longer let the reader judge a table GitHub hides; the markup a remedy names is counted
   once; and the gate's frozen corpus takes the reader gate's first batch and the re-review's pages** (the reader

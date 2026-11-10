@@ -642,6 +642,13 @@ test('RR-4: a hung socket cannot outlive the timeout, so it cannot hold the corp
   // Driven through the real rendezvous with a child that deliberately never answers. The stand-in
   // answers at once, so the call's promptness is counted rather than timed - one spawn, the one the
   // timeout bounds - where a 5 s bound stood (independent audit 2026-11-04, FP-042 (C-6)).
+  //
+  // The stand-in's error carries the code spawnSync's does when its timeout kills the child (seen
+  // 2026-11-09 on Windows: code ETIMEDOUT, syscall "spawnSync <node>", status null, signal SIGTERM, and
+  // the platform's errno, which nothing reads). Without the code, the call took the branch for any other
+  // spawn error and returned "spawnSync node ETIMEDOUT", which the old /ETIMEDOUT/ matched, so the named
+  // timeout this test is about was not the one it reached (found 2026-11-09, while this test's clock was
+  // taken out for FP-042 (C-6)). serpapi-live reaches it end to end, through a real spawnSync timeout.
   let spawned = 0;
   const answer = serpapi.runJob(
     { kind: 'serpapi-search', query: 'x', apiKey: 'a'.repeat(40), timeout: 50 },
@@ -650,11 +657,12 @@ test('RR-4: a hung socket cannot outlive the timeout, so it cannot hold the corp
       // Stand in for a child that hangs: report what spawnSync reports when it kills one.
       assert.ok(Number.isFinite(opts.timeout), 'no timeout was passed to spawnSync - nothing bounds the wait');
       assert.equal(opts.timeout, 300);
-      return { error: new Error('spawnSync node ETIMEDOUT'), stdout: '', stderr: '' };
+      const killed = Object.assign(new Error(`spawnSync ${cmd} ETIMEDOUT`), { code: 'ETIMEDOUT', syscall: `spawnSync ${cmd}`, path: cmd, spawnargs: args });
+      return { status: null, signal: 'SIGTERM', error: killed, stdout: '', stderr: '' };
     } },
   );
   assert.equal(answer.ok, false);
-  assert.match(answer.error, /ETIMEDOUT/);
+  assert.equal(answer.error, 'SerpAPI did not answer within 0.3s - the request was abandoned; a retry may succeed');
   assert.equal(spawned, 1, `the call made ${spawned} spawns of the child, not the one its timeout bounds`);
 });
 

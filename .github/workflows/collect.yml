@@ -691,18 +691,30 @@ jobs:
       # HOSTNAMES AND COUNTS ONLY. This summary is public on a public repository, and a
       # URL path or query string discloses what was being researched - which is the one
       # thing the naming rules above exist to keep out of listings.
+      #
+      # Its last words follow the package. They said "Three review steps remain" for every
+      # run, one that wrote no package and no ledger included, and called a package whose
+      # collection stopped a COLLECTED CORPUS (found 2026-11-09, while ADR-0232's words were
+      # written; ADR-0243). The package, when there is one, is read by the validator a
+      # consumer runs, for its status and state alone - never its problems, whose paths can
+      # name what was researched - and what remains is said in collect-remote's and the MCP
+      # server's words (`whatRemains`). The artifact's name is shown only once it is written:
+      # it is decided before anything is collected.
       - name: sanitized summary
         if: always()
         run: |
           cd "$SCRATCH" 2>/dev/null || exit 0
           node -e '
             const fs = require("node:fs");
+            const { pathToFileURL } = require("node:url");
             const led = "research/raw/.fetches.jsonl";
+            const pkg = process.env.ARTIFACT_PATH ?? "";
+            const written = pkg !== "" && fs.existsSync(pkg);
             const out = [];
             out.push("| setting | value |", "|---|---|");
             out.push(`| run | ${process.env.GITHUB_RUN_ID} |`);
             out.push(`| runner | ${process.env.RUNNER_OS} |`);
-            out.push(`| artifact | ${process.env.ARTIFACT_NAME ?? "(not written)"} |`);
+            out.push(`| artifact | ${written ? process.env.ARTIFACT_NAME : "(no package was written)"} |`);
             out.push("");
             if (!fs.existsSync(led)) { out.push("no ledger written"); }
             else {
@@ -715,8 +727,22 @@ jobs:
                 out.push(`| ${r.op ?? "-"} | ${r.statusCode ?? "-"} | ${r.transport ?? "-"} | ${r.completeness ?? "-"} | ${host} |`);
               }
             }
-            out.push("", "**This artifact is a COLLECTED CORPUS, not an approved brief.** It does not",
-                     "authorize building. Three review steps remain, for the agent; `README-FIRST.md` inside",
-                     "the package lists them, and `manifest.json` carries the authorization state.");
-            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${out.join("\n")}\n`);
+            const kit = (file) => import(pathToFileURL(`${process.env.KIT}/lib/${file}`).href);
+            const verdict = async () => {
+              if (!written) {
+                return "**No package was written.** The run stopped before its package step, and its log names the step that failed: there is nothing to review or build from.";
+              }
+              const [{ validateArtifact }, { whatRemains }] = await Promise.all([kit("artifact-validator.mjs"), kit("dispatch.mjs")]);
+              const result = validateArtifact({ file: pkg });
+              if (result.status !== "PASS") {
+                return `**The package did not validate (${result.status}).** The step that validates it names its problems: do not review or build from it.`;
+              }
+              if (result.buildAuthorized) return "**This package is an APPROVED brief.** `README-FIRST.md` inside it says what to read before building.";
+              const what = result.state === "COLLECTION_FAILED" ? "**This package holds no usable corpus.**"
+                : "**This artifact is a COLLECTED CORPUS, not an approved brief.**";
+              return `${what} It does not authorize building. ${whatRemains(result.state)} \`manifest.json\` carries the authorization state.`;
+            };
+            verdict()
+              .catch(() => "The package could not be read for this summary: the step that validates it says why.")
+              .then((last) => fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${[...out, "", last].join("\n")}\n`));
           ' || true

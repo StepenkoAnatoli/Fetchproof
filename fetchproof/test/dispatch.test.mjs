@@ -343,9 +343,46 @@ test('a 200 whose body is not JSON is a dispatch error, not a SyntaxError', asyn
     });
   }
   // And a body that IS json still reads.
-  const good = async () => ({ ok: true, status: 200, json: async () => ({ id: 7, artifacts: [{ id: 7 }] }) });
-  assert.deepEqual(await listArtifacts({ repository: REPO, runId: 1, token: TOKEN, fetch: good }), [{ id: 7 }]);
+  const good = async () => ({ ok: true, status: 200, json: async () => ({ id: 7, artifacts: [{ id: 7, name: 'fetchproof-corpus-v1-a' }] }) });
+  assert.deepEqual(await listArtifacts({ repository: REPO, runId: 1, token: TOKEN, fetch: good }), [{ id: 7, name: 'fetchproof-corpus-v1-a' }]);
   assert.equal((await getRun({ repository: REPO, runId: 1, token: TOKEN, fetch: good })).id, 7);
+});
+
+/**
+ * A 200 whose body the connection drops after `prefix`, as undici reports it: a TypeError, "terminated",
+ * whose cause is the socket's "other side closed" (seen 2026-11-09 over loopback, Node 24). Read through
+ * a real Response, so `json()` is fetch's own.
+ */
+function cutBody(prefix = '{"workflow_run_id": 4') {
+  const dropped = Object.assign(new TypeError('terminated'), { cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }) });
+  return () => new Response(new ReadableStream({
+    start(controller) { controller.enqueue(new TextEncoder().encode(prefix)); controller.error(dropped); },
+  }), { status: 200, headers: { 'content-type': 'application/json' } });
+}
+
+// Found 2026-11-09, while ADR-0232's remedies were written, and named there as not covered: readJsonBody
+// called every body that failed mid-way "not JSON" - "could not read run 1: HTTP 200 returned a body that
+// is not JSON (terminated)", with the proxy's remedy - though the parser never saw it. A body whose
+// connection fails is NETWORK, naming its status and the cause, as a download's is (ADR-0232; ADR-0243).
+test('a 200 whose body the connection drops is named as cut, not as a body that is not JSON (found 2026-11-09)', async () => {
+  for (const [what, request, said] of [
+    ['getRun', (fetch) => getRun({ repository: REPO, runId: 1, token: TOKEN, fetch }), 'could not read run 1'],
+    ['getRunSummary', (fetch) => getRunSummary({ repository: REPO, runId: 1, token: TOKEN, fetch }), 'could not read run 1'],
+    ['listArtifacts', (fetch) => listArtifacts({ repository: REPO, runId: 1, token: TOKEN, fetch }), 'could not list artifacts for run 1'],
+  ]) {
+    const error = await request(stubFetch([cutBody('{"status": "in_pro')])).then(() => null, (err) => err);
+    assert.ok(error instanceof DispatchError, `${what}: ${error ? `${error.name}: ${error.message}` : 'it returned'}`);
+    assert.equal(error.code, 'NETWORK', `${what}: ${error.message}`);
+    assert.equal(error.status, 200, what);
+    assert.equal(error.message, `${said}: HTTP 200 came, but the connection failed while its body was read (terminated (other side closed))`, what);
+    assert.equal(error.remedy, 'check connectivity, then retry', what);
+  }
+  // The watch retries it, as it retries any failed poll that may pass on its own.
+  const run = await waitForRun({
+    repository: REPO, runId: 1, token: TOKEN, intervalMs: 1, sleep: async () => {},
+    fetch: stubFetch([cutBody('{"status": "in_pro'), jsonResponse(200, { status: 'completed', conclusion: 'success' })]),
+  });
+  assert.equal(run.conclusion, 'success');
 });
 
 test('a malformed repository is refused before any request is made', async () => {
@@ -495,7 +532,7 @@ test("an error that ends the watch is followed by the way back to the run, unles
   // the token lost sight of the run, or it was deleted - and the way back is named (second pass).
   const unknown = await watch([jsonResponse(404, {}, { headers: new Headers() })]);
   assert.equal(unknown?.status, 404, unknown?.message);
-  assert.match(unknown.remedy, /check the number the dispatch printed$/, unknown.remedy);
+  assert.match(unknown.remedy, /^no run 7 on example-org\/example-project that the token can see - open the run's page, /, unknown.remedy);
   assert.doesNotMatch(unknown.remedy, /--run-id/, unknown.remedy);
   const gone = await watch([queued, jsonResponse(404, {}, { headers: new Headers() })]);
   assert.equal(gone?.status, 404, gone?.message);
@@ -510,6 +547,31 @@ test("an error that ends the watch is followed by the way back to the run, unles
   assert.match(unreachable.remedy, /^check connectivity, then retry; the run may be fine/, unreachable.remedy);
   assert.match(unreachable.remedy, wayBack, unreachable.remedy);
   assert.equal(unreachable.remedy.split('--run-id').length - 1, 1, unreachable.remedy);
+});
+
+// Named as not covered in ADR-0232 (found 2026-11-09, while its remedies were written): a 404 for a run
+// picked up by number said "check the number the dispatch printed" - no next step either way, and a
+// dispatch the MCP server's caller never saw print. A 404 is a number with no run behind it or a run the
+// token cannot see; the run's page tells which, and each has its way on (ADR-0243). Through getRun, the
+// watch over a typed number, and getRunSummary, the MCP server's read: the same words, naming no flag.
+test("a 404 for a run picked up by number names the run's page and a way on for either cause (found 2026-11-09)", async () => {
+  const notFound = () => stubFetch([jsonResponse(404, { message: 'Not Found' }, { headers: new Headers() })]);
+  const expected = 'no run 7 on example-org/example-project that the token can see - open the run\'s page, '
+    + 'https://github.com/example-org/example-project/actions/runs/7: if it shows a run, the token cannot see it, and needs "Actions" set to read and write '
+    + 'on example-org/example-project; if not, 7 is no run of example-org/example-project: pick up the run meant by the number its own page\'s address ends with';
+  for (const [what, read] of [
+    ['getRun', (fetch) => getRun({ repository: REPO, runId: 7, token: TOKEN, fetch })],
+    ['the watch, over a typed number', (fetch) => waitForRun({ repository: REPO, runId: 7, token: TOKEN, fetch, intervalMs: 1, sleep: async () => {} })],
+    ['getRunSummary', (fetch) => getRunSummary({ repository: REPO, runId: 7, token: TOKEN, fetch })],
+  ]) {
+    const error = await read(notFound()).then(() => null, (err) => err);
+    assert.equal(error?.status, 404, `${what}: ${error?.message}`);
+    assert.equal(error.remedy, expected, what);
+  }
+  // An API that is not GitHub's own has no address to give: the page is named by what its address ends with.
+  const elsewhere = await getRun({ repository: REPO, runId: 7, token: TOKEN, fetch: notFound(), api: 'https://ghe.example/api/v3' }).then(() => null, (err) => err);
+  assert.match(elsewhere?.remedy ?? '', /^no run 7 on example-org\/example-project that the token can see - open the run's page on GitHub, whose address ends \/actions\/runs\/7: /);
+  assert.doesNotMatch(elsewhere.remedy, /https:/, elsewhere.remedy);
 });
 
 // A residual of #442 (a 404 at a dispatch's first poll, unchecked offline). Its number came from GitHub's
@@ -551,12 +613,13 @@ test('a 404 at the first poll of a run its caller dispatched is retried, then na
   const gone = await watch([jsonResponse(200, { status: 'queued' }), missing], { dispatched: true });
   assert.equal(gone.polls, 2);
   assert.match(gone.error?.remedy ?? '', /^run 7 was read at an earlier poll/, gone.error?.remedy);
-  // A run picked up by a number someone typed: one poll, and the number is what to check.
+  // A run picked up by a number someone typed: one poll, and the run's page says whether the number or the
+  // token is wrong (ADR-0243).
   for (const options of [{}, { dispatched: false }]) {
     const typed = await watch([missing], options);
     assert.equal(typed.polls, 1, JSON.stringify(options));
     assert.deepEqual(typed.retries, []);
-    assert.match(typed.error?.remedy ?? '', /check the number the dispatch printed$/, typed.error?.remedy);
+    assert.match(typed.error?.remedy ?? '', /^no run 7 on example-org\/example-project that the token can see - open the run's page, /, typed.error?.remedy);
   }
 });
 
@@ -819,6 +882,53 @@ test('a dispatch cut off at its deadline is never called safe to repeat: its run
   assert.match(unsent.remedy, /safe to repeat/);
 });
 
+// Named as not covered in ADR-0232 (found 2026-11-09, while its remedies were written): a dispatch whose 200
+// came and whose body the connection then dropped was BAD_BODY, "returned a body that is not JSON
+// (terminated)", with "retry, then check api.github.com" - and GitHub's 200 is GitHub accepting the
+// dispatch, so the retry started, and paid for, a second run. Its neighbours said the same: a 200 that is
+// a proxy's page, "retry", and a 200 with no workflow_run_id, "pin X-GitHub-Api-Version", which this module
+// always does. Now the cut answer is NO_RUN_ID, the run named as started; the others say the dispatch may
+// have reached GitHub; and every remedy of a dispatch that may have started - a deadline's two included
+// (ADR-0223) - names where the run is found and which number picks it up, the one its own page's address
+// ends with (ADR-0243). The library never dispatches twice: each is one request.
+test('a dispatch whose 200 answer was lost or was not GitHub\'s names the run as started or maybe started, never "retry" (found 2026-11-09)', async () => {
+  const page = "the workflow's page on GitHub (https://github.com/example-org/example-project/actions/workflows/collect.yml)"
+    + " and pick it up by its number, the one its own page's address ends with";
+  const started = `; dispatching again starts, and pays for, a second run`;
+  const maybe = `; dispatch again only if none started, since a second dispatch starts, and pays for, a second run`;
+  const dispatch = (answer, extra = {}) => {
+    const doFetch = stubFetch([answer]);
+    return dispatchCollection({ repository: REPO, token: TOKEN, fetch: doFetch, ...extra })
+      .then(() => assert.fail('the dispatch returned'), (err) => ({ err, calls: doFetch.calls.length }));
+  };
+  const cut = await dispatch(cutBody());
+  assert.equal(cut.err.code, 'NO_RUN_ID', cut.err.message);
+  assert.equal(cut.err.status, 200);
+  assert.equal(cut.err.message, 'the dispatch was answered HTTP 200, but the connection failed while the answer naming its run was read '
+    + '(terminated (other side closed)), so the run it started cannot be identified');
+  assert.equal(cut.err.remedy, 'GitHub answered HTTP 200: it accepted the dispatch, and the run has started, but the answer naming it was lost '
+    + `with the connection - find the run on ${page}${started}`);
+  const html = await dispatch(htmlPage);
+  assert.equal(html.err.code, 'BAD_BODY', html.err.message);
+  assert.match(html.err.message, /^dispatch: HTTP 200 returned a body that is not JSON \(/);
+  assert.equal(html.err.remedy, 'a JSON API answering with HTML is usually a proxy or a maintenance page, and one may answer in GitHub\'s place '
+    + `after the dispatch has reached it: look for a new run on ${page}${maybe}`);
+  const noId = await dispatch(jsonResponse(200, { something_else: true }));
+  assert.equal(noId.err.code, 'NO_RUN_ID', noId.err.message);
+  assert.ok(noId.err.remedy.endsWith(`, and the dispatch may have reached GitHub: look for a new run on ${page}${maybe}`), noId.err.remedy);
+  const unanswered = await dispatch(hung.answer, { timeoutMs: 1 });
+  assert.equal(unanswered.err.remedy, `the dispatch may have reached GitHub before it was cut off: look for a new run on ${page}${maybe}`);
+  const accepted = await dispatch(hung.json, { timeoutMs: 1 });
+  assert.equal(accepted.err.remedy, `GitHub answered HTTP 200: it accepted the dispatch, and the run has started, but the answer naming it was cut off - find the run on ${page}${started}`);
+  for (const { err, calls } of [cut, html, noId, unanswered, accepted]) {
+    assert.equal(calls, 1, `${err.code}: dispatched ${calls} times`);
+    assert.doesNotMatch(err.remedy, /retry|safe to repeat|pin X-GitHub/, err.remedy);
+  }
+  // An API that is not GitHub's own has no page address to give; the number to pick the run up by stays.
+  const elsewhere = await dispatch(cutBody(), { api: 'https://ghe.example/api/v3' });
+  assert.ok(elsewhere.err.remedy.includes("find the run on the workflow's page on GitHub and pick it up by its number, the one its own page's address ends with;"), elsewhere.err.remedy);
+});
+
 // Independent audit 2026-11-04, F06, the residual ADR-0201 named. collect-remote and the MCP server
 // name no deadline, so each request's own default is the one they get (ADR-0223).
 test('a request outside the watch has a deadline when its caller names none: a minute, and ten for the download (audit F06)', async () => {
@@ -884,6 +994,42 @@ test('a 200 artifact list with no list of artifacts is BAD_BODY with the way bac
       const fetched = await fetchCorpus({ repository: REPO, runId: 3, token: TOKEN, outDir: dir, fetch: stubFetch([jsonResponse(200, body)]) }).then(() => null, (err) => err);
       assert.equal(fetched?.code, 'BAD_BODY', `${what}: ${fetched?.message}`);
       assert.equal(downloadRemedy(fetched, 'pick it up again: --run-id 3'), `${fetched.remedy}; pick it up again: --run-id 3`, what);
+    }
+  } finally { cleanup(dir); }
+});
+
+// Named as not covered in ADR-0232 (found 2026-11-09, while its remedies were written): an entry of the
+// list with no string `name` threw a raw TypeError where fetchCorpus matched the name - collect-remote's
+// UNKNOWN, with a way back that met the same list, and the MCP server's error with no code or remedy. Every
+// entry of GitHub's list is an object with a string name and a whole-number id, so a list holding another
+// is BAD_BODY, as a list with no list is (ADR-0232), naming the entry; an id that is not a whole number
+// would have gone into the download's address (ADR-0243). Nothing is downloaded, and no folder is left.
+test('an artifact list holding an entry that is not an artifact is BAD_BODY naming the entry, not a raw TypeError (found 2026-11-09)', async () => {
+  const ours = { id: 1, name: 'fetchproof-corpus-v1-ok', expired: false };
+  const dir = tempDir('fp-bad-entry-');
+  try {
+    for (const [entry, problem] of [
+      [{ id: 2, expired: false }, 'has no name'],
+      [{ id: 2, name: 42, expired: false }, 'has a name that is not text'],
+      [null, 'is not an object'],
+      ['fetchproof-corpus-v1-ok', 'is not an object'],
+      [[ours], 'is not an object'],
+      [{ name: 'fetchproof-corpus-v1-ok', expired: false }, 'has no whole-number id'],
+      [{ id: '1/../../../user', name: 'fetchproof-corpus-v1-ok', expired: false }, 'has no whole-number id'],
+      [{ id: 0, name: 'fetchproof-corpus-v1-ok', expired: false }, 'has no whole-number id'],
+    ]) {
+      const what = JSON.stringify(entry);
+      const out = path.join(dir, 'out');
+      const doFetch = stubFetch([jsonResponse(200, { artifacts: [ours, entry] })]);
+      const error = await fetchCorpus({ repository: REPO, runId: 3, token: TOKEN, outDir: out, fetch: doFetch }).then(() => null, (err) => err);
+      assert.ok(error instanceof DispatchError, `${what}: ${error ? `${error.name}: ${error.message}` : 'it returned'}`);
+      assert.equal(error.code, 'BAD_BODY', `${what}: ${error.message}`);
+      assert.equal(error.status, 200, what);
+      assert.equal(error.message, `could not list artifacts for run 3: HTTP 200 returned a list of artifacts whose entry 2 ${problem}`, what);
+      assert.match(error.remedy, /likely a proxy's or a cache's - retry, then check api\.github\.com$/, what);
+      assert.equal(downloadRemedy(error, 'pick it up again: --run-id 3'), `${error.remedy}; pick it up again: --run-id 3`, what);
+      assert.equal(doFetch.calls.length, 1, `${what}: a download was asked for`);
+      assert.equal(fs.existsSync(out), false, `${what}: a folder was left behind`);
     }
   } finally { cleanup(dir); }
 });

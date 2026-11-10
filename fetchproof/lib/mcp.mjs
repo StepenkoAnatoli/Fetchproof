@@ -430,16 +430,24 @@ async function callTool(message, deps) {
     // A PASS, the only status left: the early return above answers every other one, so its `isError`
     // was an expression that could not be true. And what remains is said by the package's state - it
     // said three review steps to every package, one whose collection stopped included (independent
-    // audit 2026-11-04, FP-074 (F-11); ADR-0232).
+    // audit 2026-11-04, FP-074 (F-11); ADR-0232). A package whose collection stopped is not called a
+    // COLLECTED CORPUS either, beside "before anything was collected" (found 2026-11-09, while
+    // ADR-0232's words were written). And every PASS says what `validate` and collect-remote say of
+    // one, which this text did not: the manifest is self-attested (independent audit 2026-11-04,
+    // FP-084, named as not covered in ADR-0232; ADR-0243).
+    const what = validation.state === 'COLLECTION_FAILED'
+      ? `This package holds no usable corpus (${validation.state}).`
+      : `This is a COLLECTED CORPUS (${validation.state}), not an approved brief.`;
+    const selfAttested = 'The manifest is self-attested: PASS shows that nothing in this package changed after it was written, '
+      + 'not who wrote it or from what. Check it against the source commit it names.';
     return ok(message.id, {
       // The whole point of the format, restated where an agent cannot miss it.
       structuredContent,
       content: [
-        text(validation.buildAuthorized
+        text(`${validation.buildAuthorized
           ? `This package is an APPROVED brief: the gate passed, and the brief declares it was reviewed by: ${validation.reviewedBy}. `
             + 'Read README-FIRST.md and project/research/BRIEF.md for gate warnings and known unknowns before building.'
-          : `This is a COLLECTED CORPUS (${validation.state}), not an approved brief. buildAuthorized is false: `
-            + `do not build from it. ${whatRemains(validation.state)}`),
+          : `${what} buildAuthorized is false: do not build from it. ${whatRemains(validation.state)}`}\n\n${selfAttested}`),
         resourceLink(file, {
           name: shown(String(file).split(/[\\/]/).pop()),
           description: `Fetchproof corpus from run ${args.workflow_run_id}, validated ${validation.status}`,

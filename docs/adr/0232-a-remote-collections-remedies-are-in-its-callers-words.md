@@ -278,3 +278,16 @@ deep (searched 2026-11-09).
 - A second caller of the watch: its way back becomes a parameter, as `fetchCorpus`'s `downloadAgain`
   is.
 - A cost cap is asked for `deep`: a limit, through an ADR.
+
+## Amendment, 2026-11-09 - the items not covered are covered but one (ADR-0243)
+
+Of the consequences' "not covered", ADR-0243 covers all but the README's. A dispatch whose 200 body
+fails mid-way is NO_RUN_ID, naming its run as started and where to find it, and no longer says to
+retry; any body read as JSON that fails mid-way is named as cut - NETWORK, with its status and its
+cause, as decision 7's download is - not "not JSON"; an artifact list's entry that is not an object
+with a string name and a whole-number id is BAD_BODY, as decision 6's list with no list is, not a raw
+TypeError; the MCP server's PASS text says that the manifest is self-attested, as decision 10 has
+collect-remote say; and a typed number's 404 names the run's page and a way on for either cause.
+ADR-0243 also carries decisions 8 and 9 further: a payload file's ZIP-READ names the way on if another
+download reads the same, and a package whose collection stopped is not called a COLLECTED CORPUS.
+fetchproof/README.md's section for a package's consumer is as it was. The rest of this record stands.

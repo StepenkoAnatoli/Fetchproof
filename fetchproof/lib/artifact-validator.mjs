@@ -442,7 +442,11 @@ export function validateArtifact({
       try {
         body = zip.read(name);
       } catch (err) {
-        reject('FAIL', 'ZIP-READ', `${name} could not be read: ${err.message}`, { path: name, remedy: 'download the artifact again' });
+        // Another download first, since the damage may be the transfer's, then the way on if it reads
+        // the same: "download the artifact again" alone left a second failure with no next step (found
+        // 2026-11-09, while ADR-0232's remedies were written; ADR-0243).
+        reject('FAIL', 'ZIP-READ', `${name} could not be read: ${err.message}`,
+          { path: name, remedy: 'download the artifact again; if it fails the same way, the package itself is damaged - regenerate it from the original corpus' });
         continue;
       }
       bodies.set(name, body);

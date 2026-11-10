@@ -757,7 +757,9 @@ test('an entry whose bytes do not match its CRC-32 is refused, in the manifest a
 // check named only the hash and size mismatches, so the chain check ran over a corpus missing it and added
 // CAPTURE-MISSING and LEDGER-INVALID for a capture, LEDGER-MISSING ("the corpus arrived without its
 // ledger") for the ledger, each with the paid remedy to regenerate the package. Both CRC-32 fields agree,
-// so the container opens and only the body is wrong.
+// so the container opens and only the body is wrong. Its remedy then names the way on if another download
+// reads the same, where "download the artifact again" stopped (found 2026-11-09, while ADR-0232's remedies
+// were written; ADR-0243).
 test('a payload file whose body does not read is the one problem named: no chain check runs over a corpus without it (the fresh-eyes review of #441 and #442, M-L1)', () => {
   const capture = collected.payload.find((e) => e.name.startsWith('project/research/raw/') && !e.name.endsWith('.jsonl')).name;
   for (const name of [capture, 'project/research/raw/.fetches.jsonl']) {
@@ -772,7 +774,7 @@ test('a payload file whose body does not read is the one problem named: no chain
     assert.equal(result.status, 'FAIL', name);
     assert.deepEqual(result.errors.map((e) => `${e.code} ${e.path}`), [`ZIP-READ ${name}`], `${name}: ${JSON.stringify(result.errors)}`);
     assert.match(result.errors[0].message, /does not match its CRC-32/);
-    assert.equal(result.errors[0].remedy, 'download the artifact again');
+    assert.equal(result.errors[0].remedy, 'download the artifact again; if it fails the same way, the package itself is damaged - regenerate it from the original corpus');
   }
 });
 

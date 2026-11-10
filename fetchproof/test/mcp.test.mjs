@@ -786,9 +786,15 @@ test("fetch_corpus's text names no flag of collect-remote's, and a download to r
 // whatever the package's state - one whose map was classified has two left, one whose review is done but
 // for the gate has the gate, and one whose collection stopped has nothing to review - and its isError was
 // an expression the early return above it made always false. The state says what remains (ADR-0232).
+// Found 2026-11-09, while ADR-0232's words were written: a package whose collection stopped was called a
+// COLLECTED CORPUS, the sentence before "before anything was collected"; its README-FIRST says it holds
+// no usable corpus. And every PASS ends in the self-attested sentence (FP-084, the test below; ADR-0243).
 test("fetch_corpus's PASS text says what remains by the package's state, and is not an error (independent audit 2026-11-04, FP-074 (F-11))", async () => {
-  const lead = (state) => `This is a COLLECTED CORPUS (${state}), not an approved brief. buildAuthorized is false: do not build from it. `;
+  const lead = (state) => `${state === 'COLLECTION_FAILED' ? `This package holds no usable corpus (${state}).` : `This is a COLLECTED CORPUS (${state}), not an approved brief.`}`
+    + ' buildAuthorized is false: do not build from it. ';
   const started = "README-FIRST.md inside the package lists the three review steps, and its manifest's nextActions names what is still to do.";
+  const selfAttested = '\n\nThe manifest is self-attested: PASS shows that nothing in this package changed after it was written, not who wrote it or from what. '
+    + 'Check it against the source commit it names.';
   for (const [state, remains] of [
     ['REVIEW_REQUIRED', 'Three review steps remain, and README-FIRST.md inside the package lists them.'],
     ['REVIEW_IN_PROGRESS', started],
@@ -800,9 +806,68 @@ test("fetch_corpus's PASS text says what remains by the package's state, and is 
     }) });
     const r = await handle(call('fetch_corpus', { repository: 'o/r', workflow_run_id: 42 }), d);
     assert.equal(r.result.isError, false, state);
-    assert.equal(r.result.content[0].text, `${lead(state)}${remains}`);
+    assert.equal(r.result.content[0].text, `${lead(state)}${remains}${selfAttested}`);
+    if (state === 'COLLECTION_FAILED') assert.doesNotMatch(r.result.content[0].text, /COLLECTED CORPUS/);
   }
   assert.doesNotMatch(fs.readFileSync(path.join(KIT_ROOT, 'lib', 'mcp.mjs'), 'utf8'), /isError: validation\.status !== 'PASS'/, 'the expression that could not be true');
+});
+
+// Independent audit 2026-11-04, FP-084, the MCP server's half, named as not covered in ADR-0232: PASS is
+// integrity, not authenticity - an EVIDENCE.md rewritten with a manifest rewritten to match validates
+// PASS - and `validate` and collect-remote say so of every PASS (ADR-0221, ADR-0232); this text did not,
+// for a collected corpus or an approved brief (ADR-0243). A package that did not validate is not a PASS.
+test("fetch_corpus's PASS says the manifest is self-attested, whether or not it authorizes building (independent audit 2026-11-04, FP-084)", async () => {
+  const sentence = 'The manifest is self-attested: PASS shows that nothing in this package changed after it was written, not who wrote it or from what. '
+    + 'Check it against the source commit it names.';
+  for (const validation of [
+    { status: 'PASS', buildAuthorized: false, state: 'REVIEW_REQUIRED', packageId: 'FP-X', errors: [] },
+    { status: 'PASS', buildAuthorized: true, state: 'APPROVED_BRIEF', reviewedBy: 'agent', packageId: 'FP-Y', errors: [] },
+  ]) {
+    const r = await handle(call('fetch_corpus', { repository: 'o/r', workflow_run_id: 42 }), deps({ corpus: async () => ({ file: path.join(path.sep, 'tmp', 'x.zip'), validation }) }));
+    const said = r.result.content[0].text;
+    assert.ok(said.endsWith(`\n\n${sentence}`), `${validation.state}: ${said}`);
+  }
+  // validate's own two lines, joined: the same words in every reader of a PASS.
+  const validate = fs.readFileSync(path.join(KIT_ROOT, 'bin', 'artifact.mjs'), 'utf8');
+  assert.ok(validate.replace(/'\n\s*\+ '/g, '').replace(/\\n/g, ' ').includes(sentence), 'validate no longer says it in these words');
+  const failed = await handle(call('fetch_corpus', { repository: 'o/r', workflow_run_id: 42 }), deps({ corpus: async () => ({
+    file: path.join(path.sep, 'tmp', 'x.zip'), validation: { status: 'FAIL', buildAuthorized: false, state: 'REVIEW_REQUIRED', errors: [{ code: 'ZIP-READ', message: 'm' }] },
+  }) }));
+  assert.doesNotMatch(failed.result.content.map((item) => item.text ?? '').join('\n'), /self-attested/);
+});
+
+// Found 2026-11-09, while ADR-0232's remedies were written, and named there as not covered. Through the real
+// requests over a stubbed network: `collect` whose dispatch answered 200 and whose answer the connection then
+// dropped said BAD_BODY "not JSON" and "retry" - a second paid run, GitHub having accepted the first; an
+// artifact list holding an entry with no name was "error: Cannot read properties of undefined" with no code
+// or remedy; and a run the token cannot see, or no run at all, was "check the number the dispatch printed",
+// for a number this server's caller had from `collect` (ADR-0243).
+test('collect and fetch_corpus name a lost dispatch answer, an entry that is not an artifact, and a missing run, each with a way on (found 2026-11-09)', async () => {
+  const dropped = Object.assign(new TypeError('terminated'), { cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }) });
+  const cut = async () => new Response(new ReadableStream({
+    start(controller) { controller.enqueue(new TextEncoder().encode('{"workflow_run_id": 4')); controller.error(dropped); },
+  }), { status: 200 });
+  const started = await handle(call('collect', { repository: 'o/r', topic: 'x' }), deps({ dispatch: (a) => dispatchCollection({ ...a, fetch: cut }) }));
+  const startedText = started.result.content[0].text;
+  assert.equal(started.result.isError, true, startedText);
+  assert.deepEqual(started.result.structuredContent, { code: 'NO_RUN_ID', status: 200 });
+  assert.ok(startedText.startsWith('NO_RUN_ID: the dispatch was answered HTTP 200, but the connection failed while the answer naming its run was read '
+    + '(terminated (other side closed)), so the run it started cannot be identified\n\nfix: GitHub answered HTTP 200: it accepted the dispatch, '
+    + 'and the run has started, but the answer naming it was lost with the connection - find the run on the workflow\'s page on GitHub '
+    + '(https://github.com/o/r/actions/workflows/collect.yml)'), startedText);
+  assert.doesNotMatch(startedText, /retry|safe to repeat/, startedText);
+  const listing = async () => ({ ok: true, status: 200, headers: new Headers(), json: async () => ({ artifacts: [{ id: 1, expired: false }] }) });
+  const listed = await handle(call('fetch_corpus', { repository: 'o/r', workflow_run_id: 42 }), deps({ corpus: (a) => fetchCorpus({ ...a, fetch: listing }) }));
+  const listedText = listed.result.content[0].text;
+  assert.equal(listed.result.isError, true, listedText);
+  assert.deepEqual(listed.result.structuredContent, { code: 'BAD_BODY', status: 200 });
+  assert.ok(listedText.startsWith('BAD_BODY: could not list artifacts for run 42: HTTP 200 returned a list of artifacts whose entry 1 has no name\n\nfix: '), listedText);
+  const notFound = async () => ({ ok: false, status: 404, headers: new Headers(), json: async () => ({ message: 'Not Found' }), text: async () => '{"message":"Not Found"}' });
+  const missing = await handle(call('fetch_corpus', { repository: 'o/r', workflow_run_id: 42 }), deps({ summary: (a) => getRunSummary({ ...a, fetch: notFound }) }));
+  const missingText = missing.result.content[0].text;
+  assert.equal(missing.result.isError, true, missingText);
+  assert.ok(missingText.includes("\n\nfix: no run 42 on o/r that the token can see - open the run's page, https://github.com/o/r/actions/runs/42: "), missingText);
+  for (const text of [startedText, listedText, missingText]) assert.doesNotMatch(text, /--run-id|dispatch printed|not JSON|Cannot read/, text);
 });
 
 // ---------------------------------------------------------------- stdio framing

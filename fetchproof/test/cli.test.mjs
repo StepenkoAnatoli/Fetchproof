@@ -920,7 +920,8 @@ test('a refusal names the --out folder as the operator typed it, joiners include
 /**
  * collect-remote over a stubbed api.github.com: a preload replaces `fetch` with one that answers from
  * `answers` - the dispatch, each poll of the run in turn, the artifact list, the download's bytes - and
- * takes the watch's 10-second wait between polls down to 1 ms. No request leaves the process.
+ * takes the watch's 10-second wait between polls down to 1 ms. No request leaves the process. An answer
+ * with `cut` is a 200 whose body the connection drops after that text, as undici reports it.
  */
 function stubbedRemote(args, answers, { root }) {
   const dir = tempDir('fp-stub-github-');
@@ -933,7 +934,10 @@ function stubbedRemote(args, answers, { root }) {
     'const wait = globalThis.setTimeout;',
     'globalThis.setTimeout = (fn, ms, ...rest) => wait(fn, ms === 10000 ? 1 : ms, ...rest);',
     'let polls = 0;',
-    'const respond = ({ status = 200, json, body }) => (json === undefined',
+    "const dropped = () => Object.assign(new TypeError('terminated'), { cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }) });",
+    'const respond = ({ status = 200, json, body, cut }) => (cut !== undefined',
+    '  ? new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(cut)); c.error(dropped()); } }), { status })',
+    '  : json === undefined',
     "  ? new Response(body, { status, headers: { 'content-type': 'text/html' } })",
     "  : new Response(JSON.stringify(json), { status, headers: { 'content-type': 'application/json' } }));",
     'globalThis.fetch = async (url, init = {}) => {',
@@ -1311,7 +1315,8 @@ test('collect-remote retries a 404 at the first poll of the run it dispatched, t
   const typed = stubbedRemote(['--repository', 'o/r', '--run-id', '7'], answers, { root });
   assert.equal(typed.status, 2, typed.all);
   assert.ok(!typed.out.includes('poll failed'), typed.out);
-  assert.ok(typed.err.includes('  fix: no run 7 on o/r, or the token cannot see it - check the number the dispatch printed'), typed.err);
+  // The run's page says whether the number or the token is wrong, each with its way on (ADR-0243).
+  assert.ok(typed.err.includes("  fix: no run 7 on o/r that the token can see - open the run's page, https://github.com/o/r/actions/runs/7: "), typed.err);
 });
 
 // Independent audit 2026-11-04, FP-084, here for collect-remote, which validates the package as validate
@@ -1343,6 +1348,59 @@ test("collect-remote's PASS says the manifest is self-attested, and what remains
     '',
   ], r.out);
   assert.ok(!r.out.includes('Three review steps remain'), r.out);
+});
+
+// Found 2026-11-09, while ADR-0232's words were written: a package whose collection stopped validates PASS,
+// and collect-remote called it a COLLECTED CORPUS, the line before "Collection stopped before anything was
+// collected"; its README-FIRST says it holds no usable corpus (ADR-0243). The producer's own package, sealed.
+test('collect-remote does not call a package whose collection stopped a COLLECTED CORPUS (found 2026-11-09)', async () => {
+  const { basePackage, seal } = await import('./artifact-fixtures.mjs');
+  // A scaffolded project that collected nothing.
+  const { payload, manifest } = basePackage(project());
+  assert.equal(manifest.state, 'COLLECTION_FAILED', 'the fixture this test needs');
+  const root = project();
+  const r = stubbedRemote(['--repository', 'o/r', '--run-id', '7', '--out', path.join(root, 'out')], {
+    runs: [{ json: { id: 7, status: 'completed', conclusion: 'success', html_url: 'https://github.com/o/r/actions/runs/7' } }],
+    artifacts: { json: { artifacts: [{ id: 1, name: 'fetchproof-corpus-v1-a', expired: false }] } },
+    download: seal(payload, manifest),
+  }, { root });
+  assert.equal(r.status, 0, r.all);
+  const lines = r.out.split('\n');
+  const verdict = lines.indexOf('PASS  build NOT authorized  state=COLLECTION_FAILED');
+  assert.ok(verdict > 0, r.out);
+  assert.deepEqual(lines.slice(verdict + 1, verdict + 5), [
+    '',
+    'This package holds no usable corpus. It does not authorize building.',
+    'Collection stopped before anything was collected, so there is nothing to review: reports/problems.json inside the package says why.',
+    '',
+  ], r.out);
+  assert.ok(!r.out.includes('COLLECTED CORPUS'), r.out);
+});
+
+// Found 2026-11-09, while ADR-0232's remedies were written, and named there as not covered. A dispatch GitHub
+// answered 200, whose answer the connection then dropped, printed BAD_BODY "not JSON" and "retry", and exit 3:
+// running it again dispatched, and paid for, a second run - and with no "run N" line, nothing said the first
+// had started. A list entry with no name was UNKNOWN, a raw TypeError, with a way back that met the same list
+// (ADR-0243). Over a stubbed api.github.com, the connection's drop as undici reports it.
+test('collect-remote names a dispatch whose answer was lost as started, with where to find it, and a list entry that is not an artifact by name (found 2026-11-09)', () => {
+  const root = project();
+  const lost = stubbedRemote(['--repository', 'o/r', '--topic', 't'], { dispatch: { cut: '{"workflow_run_id": 4' }, runs: [] }, { root });
+  assert.equal(lost.status, 3, lost.all);
+  assert.equal(lost.out, '', 'no run line: the run is not known');
+  const [first, fix] = lost.err.split('\n');
+  assert.equal(first, 'NO_RUN_ID: the dispatch was answered HTTP 200, but the connection failed while the answer naming its run was read '
+    + '(terminated (other side closed)), so the run it started cannot be identified', lost.err);
+  assert.equal(fix, '  fix: GitHub answered HTTP 200: it accepted the dispatch, and the run has started, but the answer naming it was lost with the '
+    + "connection - find the run on the workflow's page on GitHub (https://github.com/o/r/actions/workflows/collect.yml) and pick it up by its number, "
+    + "the one its own page's address ends with; dispatching again starts, and pays for, a second run", lost.err);
+  const listed = stubbedRemote(['--repository', 'o/r', '--run-id', '7', '--out', path.join(root, 'out')], {
+    runs: [{ json: { id: 7, status: 'completed', conclusion: 'success', html_url: 'https://github.com/o/r/actions/runs/7' } }],
+    artifacts: { json: { artifacts: [{ id: 1, expired: false }] } },
+  }, { root });
+  assert.equal(listed.status, 2, listed.all);
+  const [said, remedy] = listed.err.split('\n');
+  assert.equal(said, 'BAD_BODY: could not list artifacts for run 7: HTTP 200 returned a list of artifacts whose entry 1 has no name', listed.err);
+  assert.ok(remedy.endsWith('; the run may be fine - pick it up again without dispatching another: --repository o/r --run-id 7'), listed.err);
 });
 
 // Independent audit 2026-11-04, FP-055 (F-8): the remote route offered probe, quick and normal - in

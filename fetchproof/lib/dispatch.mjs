@@ -294,6 +294,29 @@ async function forbiddenError(response, { lead, refusal, signal }) {
 // ---------------------------------------------------------------- dispatch
 
 /**
+ * Where a run a dispatch may have started is found by hand, and by which number: the workflow's page
+ * on GitHub - its address, when the API is GitHub's own - and the run's number, the one its own page's
+ * address ends with. GitHub's dispatch answers `html_url` as .../actions/runs/<workflow_run_id>, and
+ * that id is what a run is picked up by; "pick it up by its number" left which number to the reader
+ * (found 2026-11-09, while a dispatch's lost answer was named; ADR-0243).
+ */
+function findTheRun({ api, owner, name, workflow }) {
+  const page = api === GITHUB_API ? ` (https://github.com/${owner}/${name}/actions/workflows/${encodeURIComponent(workflow)})` : '';
+  return `the workflow's page on GitHub${page} and pick it up by its number, the one its own page's address ends with`;
+}
+
+/** The remedy for a dispatch GitHub accepted whose answer naming the run was then lost (ADR-0223, ADR-0243). */
+function startedRemedy(status, lost, where) {
+  return `GitHub answered HTTP ${status}: it accepted the dispatch, and the run has started, but the answer naming it ${lost} - `
+    + `find the run on ${where}; dispatching again starts, and pays for, a second run`;
+}
+
+/** The remedy for a dispatch that may have reached GitHub, or may not: `why` says why it is not known. */
+function mayHaveStartedRemedy(why, where) {
+  return `${why}: look for a new run on ${where}; dispatch again only if none started, since a second dispatch starts, and pays for, a second run`;
+}
+
+/**
  * `dispatchCollection(...)` -> `{ workflowRunId, runUrl, htmlUrl }`.
  *
  * Throws a `DispatchError` rather than returning a partial result: a caller that cannot
@@ -302,7 +325,8 @@ async function forbiddenError(response, { lead, refusal, signal }) {
  * Within `timeoutMs` (ADR-0223). A dispatch cut off at its deadline is never called safe to
  * repeat: with no answer it may have reached GitHub, and with a 200 it did, and its run has
  * started - a second dispatch starts, and pays for, a second run (ADR-0201's reason for leaving
- * it without one).
+ * it without one). Nor is one whose 200 came and whose answer was then lost, or was not GitHub's
+ * (ADR-0243): each remedy names the workflow's page and the number to pick the run up by.
  */
 export async function dispatchCollection({
   repository,
@@ -319,17 +343,16 @@ export async function dispatchCollection({
   checkTimeout(timeoutMs);
 
   const url = `${api}/repos/${owner}/${name}/actions/workflows/${encodeURIComponent(workflow)}/dispatches`;
+  const where = findTheRun({ api, owner, name, workflow });
   return withDeadline(timeoutMs, {
     what: `the dispatch of ${workflow} on ${repository}@${ref}`,
     remedy: (status) => (status
-      ? `GitHub answered HTTP ${status}: it accepted the dispatch, and the run has started, but the answer naming it was cut off - `
-        + 'find the run on the workflow\'s page on GitHub and pick it up by its number; dispatching again starts, and pays for, a second run'
-      : 'the dispatch may have reached GitHub before it was cut off: look for a new run on the workflow\'s page on GitHub and pick it '
-        + 'up by its number; dispatch again only if none started, since a second dispatch starts, and pays for, a second run'),
-  }, (signal) => dispatchOnce({ url, ref, inputs, token, doFetch, api, workflow, repository, signal }));
+      ? startedRemedy(status, 'was cut off', where)
+      : mayHaveStartedRemedy('the dispatch may have reached GitHub before it was cut off', where)),
+  }, (signal) => dispatchOnce({ url, ref, inputs, token, doFetch, api, workflow, repository, where, signal }));
 }
 
-async function dispatchOnce({ url, ref, inputs, token, doFetch, api, workflow, repository, signal }) {
+async function dispatchOnce({ url, ref, inputs, token, doFetch, api, workflow, repository, where, signal }) {
   // The CAUSE, not the bare `fetch failed` Node throws. Every other fetching seam in this
   // kit already does this (ADR-0047, `fetchFailure`): a dispatch that never left used to
   // read "could not reach https://api.github.com: fetch failed", which is the same sentence
@@ -392,12 +415,30 @@ async function dispatchOnce({ url, ref, inputs, token, doFetch, api, workflow, r
     throw new DispatchError('HTTP', `dispatch failed: HTTP ${response.status}. ${(await readError(response, signal)) ?? ''}`, { status: response.status });
   }
 
-  const body = await readJsonBody(response, 'dispatch', signal);
+  // A 200 is GitHub accepting the dispatch, unless something answered in its place, so no remedy below
+  // says to retry: each said "retry", or "pin X-GitHub-Api-Version", which this module always does, and
+  // a second dispatch starts, and pays for, a second run (named as not covered in ADR-0232; ADR-0243).
+  const body = await readJsonBody(response, 'dispatch', signal, {
+    // A page where GitHub's JSON was due - a proxy's, a maintenance page - may have answered after the
+    // dispatch reached GitHub, or kept it from GitHub, and which of the two is not known here.
+    notJson: mayHaveStartedRemedy('a JSON API answering with HTML is usually a proxy or a maintenance page, '
+      + 'and one may answer in GitHub\'s place after the dispatch has reached it', where),
+    // GitHub's answer came, and only the run's number was lost, with the connection: NO_RUN_ID, as a
+    // 204's is, not NETWORK, which here means a dispatch that never left and is safe to repeat.
+    cut: (cause) => new DispatchError('NO_RUN_ID', `the dispatch was answered HTTP ${response.status}, but the connection failed while `
+      + `the answer naming its run was read (${cause}), so the run it started cannot be identified`, {
+      status: response.status,
+      remedy: startedRemedy(response.status, 'was lost with the connection', where),
+    }),
+  });
   const workflowRunId = body?.workflow_run_id;
   if (!Number.isInteger(workflowRunId)) {
     throw new DispatchError('NO_RUN_ID', `the dispatch returned HTTP ${response.status} with no workflow_run_id`, {
       status: response.status,
-      remedy: `pin X-GitHub-Api-Version: ${API_VERSION}`,
+      // GitHub names the run in its answer to this request, the version pinned and return_run_details
+      // asked for (above, measured 2026-09-21), so an answer without it is likely another's.
+      remedy: mayHaveStartedRemedy(`GitHub names the run in its answer to a dispatch that pins X-GitHub-Api-Version: ${API_VERSION} `
+        + 'and asks for return_run_details, as this one did, so this answer is likely a proxy\'s or a cache\'s, and the dispatch may have reached GitHub', where),
     });
   }
   return { workflowRunId, runUrl: body.run_url ?? null, htmlUrl: body.html_url ?? null };
@@ -413,24 +454,42 @@ function stringifyInputs(inputs) {
 // ---------------------------------------------------------------- waiting
 
 /**
- * A 200 whose body is not JSON, as a DispatchError rather than a raw SyntaxError.
+ * A 200's JSON, as a DispatchError rather than a raw error when it cannot be had.
  *
  * dispatchCollection, getRun and listArtifacts share this parser. A 200 with
  * an HTML body - a maintenance page, a TLS-inspecting proxy, an edge cache under load -
  * threw `SyntaxError: Unexpected token <` straight out, and collect-remote reported it only
  * as UNKNOWN, with no status and no remedy (found 2026-09-30, break-test). The parser's
- * first line is kept: it usually shows the doctype or the cache's own error text.
+ * first line is kept: it usually shows the doctype or the cache's own error text. `notJson`
+ * is that BAD_BODY's remedy.
+ *
+ * A body whose connection fails before it ends - reset, closed by the other side - never reached
+ * the parser, and is not called "not JSON": it is NETWORK, naming its status and the cause, as a
+ * download's is (ADR-0232), or `cut(cause)`'s error where the caller gives one - the dispatch,
+ * whose run has started. It was BAD_BODY "returned a body that is not JSON (terminated)" (named as
+ * not covered in ADR-0232; ADR-0243).
  */
-async function readJsonBody(response, what, signal) {
+async function readJsonBody(response, what, signal, {
+  notJson = 'a JSON API answering with HTML is usually a proxy or a maintenance page - retry, then check api.github.com',
+  cut = null,
+} = {}) {
   try {
     return await unlessAborted(response.json(), signal);
   } catch (err) {
     // A body cut off by the caller's deadline is not a body that is not JSON: TIMEOUT, carrying the
     // status that came, which the caller names (bodyCutOff).
     if (signal?.aborted) throw bodyCutOff(response, what);
-    throw new DispatchError('BAD_BODY', `${what}: HTTP ${response.status} returned a body that is not JSON (${String(err.message).split('\n')[0]})`, {
+    if (err instanceof SyntaxError) {
+      throw new DispatchError('BAD_BODY', `${what}: HTTP ${response.status} returned a body that is not JSON (${String(err.message).split('\n')[0]})`, {
+        status: response.status,
+        remedy: notJson,
+      });
+    }
+    const cause = redact(fetchFailure(err));
+    if (cut) throw cut(cause);
+    throw new DispatchError('NETWORK', `${what}: HTTP ${response.status} came, but the connection failed while its body was read (${cause})`, {
       status: response.status,
-      remedy: 'a JSON API answering with HTML is usually a proxy or a maintenance page - retry, then check api.github.com',
+      remedy: 'check connectivity, then retry',
     });
   }
 }
@@ -459,7 +518,14 @@ export async function getRun({ repository, runId, token, fetch: doFetch = global
   if (!response.ok) {
     // A refusal names its own way out; the caller's generic "pick it up again" would send
     // somebody back to a run number that does not exist, with a token that cannot see it.
-    const remedy = response.status === 404 ? `no run ${runId} on ${repository}, or the token cannot see it - check the number the dispatch printed`
+    // A 404 is either, and the run's page tells which, each with its way on: "check the number
+    // the dispatch printed" gave none, and named a dispatch the MCP server's caller never saw
+    // print (named as not covered in ADR-0232; ADR-0243).
+    const page = api === GITHUB_API ? `the run's page, https://github.com/${owner}/${name}/actions/runs/${runId}`
+      : `the run's page on GitHub, whose address ends /actions/runs/${runId}`;
+    const remedy = response.status === 404
+      ? `no run ${runId} on ${repository} that the token can see - open ${page}: if it shows a run, the token cannot see it, and needs `
+        + `"Actions" set to read and write on ${repository}; if not, ${runId} is no run of ${repository}: pick up the run meant by the number its own page's address ends with`
       : response.status === 401 ? 'the token was refused - it is expired or mistyped; create a new one'
         : response.status === 403 ? 'the token may not read this repository\'s runs - it needs "Actions" set to read and write'
           : null;
@@ -619,6 +685,13 @@ export async function waitForRun({
  * was said to have no package, with "re-collect" as the remedy and no way back to a run that has one;
  * a `null` body or a list that is not an array threw a raw TypeError (the fresh-eyes review of #441 and
  * #442, C5-F3).
+ *
+ * So is a list holding an entry that is not an artifact as GitHub sends one - an object with a string
+ * `name` and a whole-number `id`, which every entry of GitHub's list has: an entry with no string name
+ * threw a raw TypeError where `fetchCorpus` matched the name, which collect-remote reported as UNKNOWN
+ * with a way back that met the same list, and the MCP server as an error with no code or remedy; an
+ * id that is not a whole number went into the download's URL (named as not covered in ADR-0232;
+ * ADR-0243).
  */
 export async function listArtifacts({ repository, runId, token, fetch: doFetch = globalThis.fetch, api = GITHUB_API, timeoutMs = REQUEST_TIMEOUT_MS }) {
   const [owner, name] = splitRepository(repository);
@@ -631,12 +704,17 @@ export async function listArtifacts({ repository, runId, token, fetch: doFetch =
       { headers: headers(token), signal }, { api });
     if (!response.ok) throw new DispatchError('HTTP', `could not list artifacts for run ${runId}: HTTP ${response.status}`, { status: response.status });
     const body = await readJsonBody(response, `could not list artifacts for run ${runId}`, signal);
-    if (!Array.isArray(body?.artifacts)) {
-      throw new DispatchError('BAD_BODY', `could not list artifacts for run ${runId}: HTTP ${response.status} returned JSON with no list of artifacts`, {
-        status: response.status,
-        remedy: 'GitHub answers with the list, so this answer is likely a proxy\'s or a cache\'s - retry, then check api.github.com',
-      });
-    }
+    const notGitHubs = (problem) => new DispatchError('BAD_BODY', `could not list artifacts for run ${runId}: HTTP ${response.status} returned ${problem}`, {
+      status: response.status,
+      remedy: 'GitHub answers with the list, so this answer is likely a proxy\'s or a cache\'s - retry, then check api.github.com',
+    });
+    if (!Array.isArray(body?.artifacts)) throw notGitHubs('JSON with no list of artifacts');
+    body.artifacts.forEach((entry, index) => {
+      const problem = entry === null || typeof entry !== 'object' || Array.isArray(entry) ? 'is not an object'
+        : typeof entry.name !== 'string' ? (entry.name == null ? 'has no name' : 'has a name that is not text')
+          : !Number.isSafeInteger(entry.id) || entry.id < 1 ? 'has no whole-number id' : null;
+      if (problem) throw notGitHubs(`a list of artifacts whose entry ${index + 1} ${problem}`);
+    });
     return body.artifacts;
   });
 }

@@ -163,3 +163,12 @@ their caller's own words. Decision 5's refusal now covers the watch's wait betwe
 `intervalMs` that is not a positive, finite number is refused before the first poll, as `INTERVAL_MS`
 (found 2026-11-09, while this record's deadlines were written). `getRun` called directly with no signal
 is as it was. The rest of this record stands.
+
+## Amendment, 2026-11-09 - the dispatch's remedies say where the run is found and which number picks it up (ADR-0243)
+
+Decision 3's two remedies for a dispatch cut off now give the workflow's page its address when the API
+is GitHub's own, and say which number picks the run up: the one its own page's address ends with. The
+same words go to a dispatch whose 200 came and whose answer the connection then dropped - NO_RUN_ID,
+naming its run as started, where it was BAD_BODY with "retry" - and to a 200 that is not GitHub's JSON
+or names no run, which say that the dispatch may have reached GitHub (ADR-0243). The rejection of
+NETWORK for a dispatch cut off holds for one cut by its connection too. The rest of this record stands.

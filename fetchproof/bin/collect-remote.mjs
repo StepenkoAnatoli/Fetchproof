@@ -248,8 +248,10 @@ if (pickUp) {
   }
 }
 
-// Printed BEFORE the wait. A caller that dies here can still find its run, and a caller
-// that never sees this line knows the dispatch itself did not land.
+// Printed BEFORE the wait. A caller that dies here can still find its run. A caller that never
+// sees this line has no run number, which is not to say that no run started: a dispatch GitHub
+// answered whose answer was then lost - NO_RUN_ID, or a TIMEOUT naming its status - started one,
+// and its remedy says where to find it (ADR-0223, ADR-0243).
 say(`token from ${from}, API version ${API_VERSION}`);
 say(`run ${started.workflowRunId}  ${printable(redact(started.htmlUrl ?? ''))}`);
 
@@ -356,7 +358,12 @@ else {
   if (result.errors.length) say(`\n${renderProblems(result.errors, { clean: redact })}`);
   say(`\n${result.status}  build ${result.buildAuthorized ? 'AUTHORIZED' : 'NOT authorized'}  state=${result.state}`);
   if (result.status === 'PASS' && !result.buildAuthorized) {
-    say('\nThis is a COLLECTED CORPUS, not an approved brief. It does not authorize building.');
+    // A package whose collection stopped holds no usable corpus, as its README-FIRST says: it was called
+    // a COLLECTED CORPUS, the line before "before anything was collected" (found 2026-11-09, while
+    // ADR-0232's words were written; ADR-0243).
+    say(result.state === 'COLLECTION_FAILED'
+      ? '\nThis package holds no usable corpus. It does not authorize building.'
+      : '\nThis is a COLLECTED CORPUS, not an approved brief. It does not authorize building.');
     // By the package's state: "Three review steps remain" went to every package (independent audit
     // 2026-11-04, FP-074 (F-11); ADR-0232).
     say(whatRemains(result.state));
