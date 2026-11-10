@@ -444,3 +444,140 @@ Triggers, added:
   own, not the collector's: then tell them apart in the report research.mjs sends, not in its words.
 - The owner's trigger of 2026-11-09 above - such a request held back rather than failed - would end
   the one request each Resume without the repair still costs.
+
+## Amendment, 2026-11-10 - a reading refused is no answer, a meter field the kit never writes is refused, and a lock a release left is removed by its own process
+
+Round 3 of the phase-2 review of the locks and the daily page meter (2026-11-10, fresh eyes on both
+amendments above as built, F1 to F3) found three gaps, each driven by a probe on the operator's host
+against the code before this section, and none holds after it. Part of F1 is a regression of the
+amendment above, decision 2; the rest of F1, and F2 and F3, are older.
+
+1. **A reading refused is no answer** (F1). Three readings took a failure for an answer. The
+   collector hashed its own result by reading it back just after writing it, and a reading another
+   program refused for a moment - a scanner or a sync client opening the file just written - left
+   no record of it: the next check took the collector's result for a builder's and collected the
+   request again, its searches paid again. After a meter write refused in the same check, the
+   amendment above dropped such a request where the one before it had held it back. The cycle's
+   trust check hashed both files through a reader that answers null for any failure, and a missing
+   hash was "not trusted": the answered request was collected again. And `listRequests` read a
+   result it could not read as no result, and a request it could not read as one that "does not
+   parse as JSON": the collector wrote a refusal over its own collected result and pushed it to the
+   builder. Now:
+   - the record binds the request as the check read it (`listRequests` gives its `requestHash`) and
+     the result as `writeResult` wrote it (its `resultHash`); neither is read back. These replace
+     `resultHashes` as the source of the hashes the amendment above keeps, and a later check still
+     compares the files with them. A request changed after the check read it no longer matches its
+     record, and is processed again;
+   - a request or a result that is there and cannot be read - a reading refused, a permission,
+     something other than a file in its place - is listed `unreadable`, and the trust check
+     (`resultTrust`) answers "not known" for a request, a result, a meter or a record beside it that
+     is there and cannot be read. Either way the request waits, its row naming the file and why, and
+     nothing is collected or written for it until a check can read it. Only a file that is not
+     there is no record;
+   - a record kept in the panel's memory whose files cannot be read waits, as the amendment above
+     already had it, and the check now names the file.
+2. **A meter field the kit never writes is refused** (F2). The amendment of 2026-11-09, decision 2,
+   refused a meter that is not one JSON object; a field of one that the kit never writes was still
+   read as that field's default, and the next write - a Resume, a reservation - saved the default.
+   A cap the operator lowered by hand and typed as text (`"dailyPages": "5"`) came back as 20, and
+   today's spend typed so as 0, which the cap then admitted again. Now such a meter is
+   `METER_UNREADABLE`, as one that does not parse is, naming each such field and what the kit writes
+   there: a setting the panel would not save (`settingsProblem`: its type and its range), a `spent`
+   that is not a `YYYY-MM-DD` day and a whole number of pages from 0, a `paused` that is not text,
+   and a `trustedResults` that is not an object of records each holding a `requestHash` and a
+   `resultHash` of text. A field that is not there is still its default, as a meter that is not
+   there is: a meter an older kit wrote has no `trustedResults`. `recordSpend` adds whole pages only,
+   and `recordTrustedResult` writes no record whose hashes are not text, so the kit never writes a
+   meter it would refuse.
+3. **A lock a release left is removed by its own process** (F3). The amendment of 2026-11-09,
+   decision 3, let the next acquisition of the process whose release left a lock recover it, and
+   only that one: a live pid on this host is never broken (ADR-0025). A panel with nothing to
+   collect makes no meter write, so while it idled every meter write of another panel on the
+   machine config waited out its 10 s and was refused - its checks, its Resume, its settings save -
+   and the refusal named the idle panel's pid as possibly reused, with the deletion as the remedy.
+   Now:
+   - a release that leaves its lock tries the removal again itself, once its event loop is free:
+     after half a second, the waits doubling to five seconds, half the meter's wait, for as long as
+     the lock names that acquisition, with the reading and the nonce check a release makes. A write
+     another process starts once the other program has let go of the file finds the lock gone
+     within its own wait. The timer keeps no process alive; a process whose event loop is never
+     free, as a collection run's is, ends, and its gone pid is recovered at once (ADR-0025);
+   - a meter write refused by a live holder on this host says that the holder is alive; that a
+     meter write holds the lock for milliseconds, so one held this long is most likely another
+     panel's, left when another program refused its removal, which that panel removes itself; and
+     to wait and try again, or restart that process. Then it gives the command that shows which
+     process the pid is and, if it is not a fetchproof process, says that the one that took the
+     lock has ended and its number now belongs to another program: delete the lock file. ADR-0025's
+     check for a reused pid stays, after the likelier case. The collector's words are unchanged.
+
+   This is not the retry the amendment of 2026-11-09 rejected - the removal of a recorded leftover
+   tried again inside its recovery, against ADR-0226 decision 3, "and the next write tries the
+   recovery again anyway": the recovery is unchanged, and the next write of the process that left
+   the lock may never come while other processes wait on it.
+
+Rejected alternatives:
+
+- **Holding the request back when the reading back is refused, and hashing the files at the next
+  check** (F1, the review's fix at the write). That check hashes before its pull, but a reading
+  refused again there leaves only files a pull may have changed, and the amendment above rejected
+  binding those.
+- **Reading back with retries** (F1): a program holding the file past the tries leaves the same
+  gap, and each try blocks a panel that waits synchronously.
+- **Taking a reading refused for an untrusted result** (F1): the request's searches are paid again
+  for a moment's refusal, the outcome the record exists to prevent.
+- **Refusing a request that cannot be read** (F1): a result is written beside it and pushed, the
+  rewrite this decision ends, for a file that may read the next moment.
+- **Refusing only a field of the wrong JSON type, and reading one out of the panel's range as the
+  default** (F2, the review's line, for an older kit's limit): a cap below zero or over the
+  panel's limit was read as 20 and saved, the overwrite this decision ends, and no kit has written
+  another range - the limits stand as ADR-0148's first commit set them.
+- **Refusing a field that is not there** (F2): a meter an older kit wrote lacks `trustedResults`,
+  and every panel would stop at an upgrade.
+- **Another process recovering a live holder's lock older than a meter step** (F3): a live pid on
+  this host is never broken (ADR-0025), and age cannot tell a lock left behind from a holder that
+  is slow.
+- **Removing the leftover from the check, at each `catchUp` or by a meter step that changes
+  nothing** (F3, the review's sketches): a panel whose mode is off runs no check, and a check comes
+  every `intervalMinutes`, up to a day apart.
+- **Dropping the check for a reused pid from the meter's words** (F3): a lock a crash left whose
+  pid was reused would then be waited on with nothing that says to delete it, which ADR-0025 and
+  this ADR's consequences promise.
+
+**Freeze (ADR-0117).** Bug fixes in what the kit already has: `METER_UNREADABLE`, lifted by the
+amendment of 2026-11-09, refusing more meters the kit cannot take as they are; a waiting row's
+detail; the words of `LOCK_HELD`; a release tried again. Library changes: `writeResult` returns
+`{ file, resultHash }`, `listRequests` gives `requestHash` and `unreadable`, and `resultState` and
+`resultTrust` are new exports. No command, flag, configuration key, file format or check is added;
+no freeze is lifted.
+
+Consequences:
+
+- A request whose file or result another program holds is neither collected, refused nor
+  rewritten until a check can read it; its row waits and names the file. One that stays
+  unreadable - a permission, a directory in its place - waits, named, until it is fixed.
+- A meter repaired by hand must hold what the panel saves: anything else stops every check and
+  refuses every write, named, until it is repaired or deleted (decision 2 of the amendment of
+  2026-11-09). A meter a newer kit wrote with a setting outside this kit's ranges is refused by this
+  kit, where it was written over.
+- A lock a release left stands until its own process removes it, within about five seconds of the
+  other program letting go, or until that process's next acquisition recovers it. Another panel's
+  write that meets it still waits 10 s and is refused while the other program holds the file, in
+  the words above.
+- Tests: five new, offline, and one changed. In `auto-reservation.test.mjs`: every reading of the
+  result refused through the check that writes it, with the meter free and with its write refused,
+  and the request not collected again; a check with the result's readings refused, and one with the
+  request's, the request waiting and named and its result unchanged; a release refused in another
+  process, which then idles, and its lock gone without a meter write of its own, this process's
+  write going ahead; the same lock still held, and this process's refusal naming that process
+  alive, waiting or its restart, and no reused pid. In `requests.test.mjs`: a meter holding a field
+  the kit never writes, nine ways, refused by every writer and left unchanged, and the kit's own
+  meter and an older kit's read and written. Changed: `panel.test.mjs` takes `writeResult`'s file
+  from its new return. No test asserts a time.
+
+Triggers, added:
+
+- A request seen waiting for good on a file it cannot read through no fault of the collector's.
+- A meter another version of the kit wrote seen refused for a setting outside this kit's range:
+  then the versions' ranges, or a version in the meter.
+- A leftover seen to outlive its other program's hold by more than the retry's longest wait, or
+  the timer seen to keep a process up.

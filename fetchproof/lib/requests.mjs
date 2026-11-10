@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 import crypto from 'node:crypto';
-import { HEADERS, parseJson, readJson, readText, writeJson, today, nowIso } from './core.mjs';
+import { HEADERS, parseJson, readText, writeJson, writeText, today, nowIso } from './core.mjs';
 import { duplicateKey, parseTable, appendRow, assertTablesWritable } from './corpus.mjs';
 import { DEPTH_SCRAPES, readPlan, taggedRequest } from './research-run.mjs';
 import { internalTarget, isInternal } from './http-transport.mjs';
@@ -160,11 +160,48 @@ function refuseLinkedPath(project, relative) {
 }
 
 /**
- * Every request in the project, oldest name first: `{ id, file, request, parseError, result }`.
+ * A file read once, its three answers told apart: `{ text, size }`; `{ absent: true }` when nothing is
+ * there (ENOENT); and `{ unreadable }`, why it cannot be read - something other than a file in its place
+ * (`notFile`), or a look or a reading the system refused, another program holding the file or a
+ * permission - which says nothing of what the file holds. `readText` answers null for all three, and a
+ * reading another program refused for a moment was taken for a request or a result that is not there:
+ * an answered request was collected again, its searches paid again, or refused and its result rewritten
+ * (round 3 of the phase-2 review of the locks, 2026-11-10, F1; ADR-0237's amendment of that day). Never
+ * opens anything but a regular file, as `readText` does not: a fifo would hang the read.
+ */
+function readState(file) {
+  let stat;
+  try {
+    stat = fs.statSync(file);
+  } catch (err) {
+    return err.code === 'ENOENT' ? { absent: true } : { unreadable: `cannot be looked at (${err.code ?? err.message})` };
+  }
+  if (!stat.isFile()) return { unreadable: `is ${stat.isDirectory() ? 'a directory' : 'not a file'}`, notFile: true };
+  try {
+    return { text: fs.readFileSync(file, 'utf8'), size: stat.size };
+  } catch (err) {
+    return err.code === 'ENOENT' ? { absent: true } : { unreadable: `cannot be read (${err.code ?? err.message})` };
+  }
+}
+
+/** The hash a trusted-result record binds of a file's text: its SHA-256, line endings folded to LF. */
+function textHash(text) {
+  return crypto.createHash('sha256').update(String(text).replace(/\r\n/g, '\n')).digest('hex');
+}
+
+/**
+ * Every request in the project, oldest name first: `{ id, file, request, parseError, result, requestHash }`.
  * A name that is not an id is listed with `ignored` and never read - the result file it would
  * need could not be named safely. So is a request that is, or whose `.plan.json`/`.result.json`
  * is, a symbolic link: a link committed by a builder would make the collector read or overwrite
  * a file of its own machine.
+ *
+ * `requestHash` is the hash of the request as read here, which a trusted-result record binds: the
+ * result answers the request this check read, and is never read back to be recorded (F1 of round 3, as
+ * `readState`). A request or a result that is there and cannot be read is listed with `unreadable`,
+ * naming the file and why, and the cycle leaves it waiting - neither collected nor refused, so nothing
+ * is written beside it - where a refused reading of the result was "no result", and of the request a
+ * request that "does not parse as JSON". A request removed since the folder was listed is not listed.
  */
 export function listRequests(project) {
   const dir = path.join(project, REQUESTS_DIR);
@@ -179,15 +216,25 @@ export function listRequests(project) {
     if (!REQUEST_ID.test(id)) { out.push({ id, file, ignored: 'the name must be lower-case letters, digits and dashes' }); continue; }
     const linked = [file, path.join(dir, `${id}.plan.json`), path.join(dir, `${id}.result.json`)].filter(isSymlink);
     if (linked.length) { out.push({ id, file, ignored: `${linked.map((f) => path.basename(f)).join(', ')} is a symbolic link` }); continue; }
+    const read = readState(file);
+    if (read.absent) continue;
+    const answer = readState(path.join(dir, `${id}.result.json`));
     let request = null;
     let parseError = '';
-    let size = 0;
-    try { size = fs.statSync(file).size; } catch { /* listed, then unreadable */ }
-    if (size > MAX_REQUEST_BYTES) parseError = `the file is larger than ${MAX_REQUEST_BYTES} bytes`;
-    else {
-      try { request = JSON.parse(readText(file, '')); } catch (err) { parseError = `does not parse as JSON (${err.message})`; }
+    if (read.text !== undefined) {
+      if (read.size > MAX_REQUEST_BYTES) parseError = `the file is larger than ${MAX_REQUEST_BYTES} bytes`;
+      else {
+        try { request = JSON.parse(read.text); } catch (err) { parseError = `does not parse as JSON (${err.message})`; }
+      }
     }
-    out.push({ id, file, request, parseError, result: readJson(path.join(dir, `${id}.result.json`), null) });
+    const unreadable = read.unreadable ? `${REQUESTS_DIR}/${name} ${read.unreadable}`
+      : answer.unreadable ? `${REQUESTS_DIR}/${id}.result.json ${answer.unreadable}` : '';
+    if (unreadable) { out.push({ id, file, request, parseError, result: null, unreadable }); continue; }
+    let result = null;
+    if (answer.text !== undefined) {
+      try { result = parseJson(answer.text); } catch { /* not JSON: no result of the collector's, which writes JSON */ }
+    }
+    out.push({ id, file, request, parseError, result, requestHash: textHash(read.text) });
   }
   return out;
 }
@@ -292,12 +339,19 @@ export function applyRequest(project, id, request, pages) {
   return { unknown, planFile };
 }
 
-/** Record what became of a request, beside it, so the builder reads the answer after a pull. */
+/**
+ * Record what became of a request, beside it, so the builder reads the answer after a pull. Returns
+ * `{ file, resultHash }`: `resultHash` is the hash of the text written, which a trusted-result record
+ * binds without reading the result back - read back, a reading another program refused for a moment
+ * left the collector's own result unrecorded, and the next check collected the request again (round 3
+ * of the phase-2 review of the locks, 2026-11-10, F1).
+ */
 export function writeResult(project, id, result) {
   const file = path.join(project, REQUESTS_DIR, `${id}.result.json`);
   refuseSymlink(file);
-  writeJson(file, { id, at: nowIso(), ...result });
-  return file;
+  const text = `${JSON.stringify({ id, at: nowIso(), ...result }, null, 2)}\n`;
+  writeText(file, text);
+  return { file, resultHash: textHash(text) };
 }
 
 // ---------------------------------------------------------------- settings and the daily meter
@@ -311,13 +365,25 @@ function meterLockPath(env) {
   return path.join(path.dirname(configPath(env)), 'fetchproof.autocollect.lock');
 }
 
-/** What the meter's lock refusals say; the codes are the collector's, LOCK_HELD and LOCK_STUCK. */
+/**
+ * What the meter's lock refusals say; the codes are the collector's, LOCK_HELD and LOCK_STUCK.
+ *
+ * `live` is what a live holder on this host most likely is, and what to do. A meter write holds the lock
+ * for milliseconds, so one held through the whole wait is most likely another panel's, left when another
+ * program refused its removal: the words named the panel's live pid as possibly reused and the deletion of
+ * the lock as the remedy, where the panel is alive and removes the lock itself (round 3 of the phase-2
+ * review of the locks, 2026-11-10, F3; ADR-0237's amendment of that day). The check for a reused pid
+ * stays, after them (ADR-0025).
+ */
 const METER_WORDS = Object.freeze({
   lock: "the daily page meter's lock",
   section: "the daily page meter's lock",
   outcome: 'The meter was not changed.',
   holder: 'fetchproof process',
   slow: 'a slow meter write',
+  live: (pid) => `Pid ${pid} is alive. A meter write holds this lock for milliseconds, so one held this long is most likely `
+    + 'another fetchproof process\'s - a panel on this machine config - left when another program refused its removal for a moment; '
+    + 'that process removes it itself once the other program lets go of the file. Wait and try again, or restart that process.',
 });
 
 /**
@@ -402,7 +468,47 @@ function readStoredMeter(env) {
   if (!stored || typeof stored !== 'object' || Array.isArray(stored)) {
     return unreadable(`holds ${Array.isArray(stored) ? 'a JSON array' : stored === null ? 'JSON null' : `a JSON ${typeof stored}`}, not a JSON object`);
   }
+  const field = meterFieldProblem(stored);
+  if (field) return unreadable(field);
   return { stored, unreadable: null };
+}
+
+/**
+ * How a field of the stored meter is not what the kit writes, or '' when each is. A field the kit would
+ * not write - a setting the panel would not save, a spend that is not a day and a whole number of pages,
+ * a pause that is not text, a trusted-result record that is not two hashes - was read as that field's
+ * default, and the next write saved the default: a cap typed by hand as text ("dailyPages": "5") came back
+ * as 20, and today's spend typed so as 0, which the cap then admitted again (round 3 of the phase-2 review
+ * of the locks, 2026-11-10, F2; ADR-0237's amendment of that day). Such a meter is refused as one that
+ * does not parse is. A field that is not there is its default, as a meter that is not there is: a meter an
+ * older kit wrote has no `trustedResults`.
+ */
+function meterFieldProblem(stored) {
+  const shown = (value) => {
+    const json = JSON.stringify(value) ?? String(value);
+    return json.length > 80 ? `${json.slice(0, 80)}...` : json;
+  };
+  const object = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+  const problems = [];
+  for (const key of Object.keys(AUTO_COLLECT_DEFAULTS)) {
+    if (stored[key] === undefined) continue;
+    const problem = settingsProblem({ [key]: stored[key] });
+    if (problem) problems.push(`"${key}": ${shown(stored[key])}, which the panel never saves (${problem})`);
+  }
+  const { spent, paused, trustedResults } = stored;
+  if (spent !== undefined && !(object(spent) && typeof spent.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(spent.day)
+    && Number.isSafeInteger(spent.pages) && spent.pages >= 0)) {
+    problems.push(`"spent": ${shown(spent)}, where the kit writes the day as "YYYY-MM-DD" and its pages as a whole number from 0`);
+  }
+  if (paused !== undefined && typeof paused !== 'string') problems.push(`"paused": ${shown(paused)}, where the kit writes text`);
+  if (trustedResults !== undefined && !object(trustedResults)) {
+    problems.push(`"trustedResults": ${shown(trustedResults)}, where the kit writes an object of records`);
+  } else if (trustedResults !== undefined) {
+    const bad = Object.entries(trustedResults)
+      .find(([, record]) => !(object(record) && typeof record.requestHash === 'string' && typeof record.resultHash === 'string'));
+    if (bad) problems.push(`the trusted-result record ${shown(bad[0])}: ${shown(bad[1])}, where the kit writes a "requestHash" and a "resultHash" of text`);
+  }
+  return problems.length ? `holds ${problems.join('; and ')}` : '';
 }
 
 /**
@@ -500,24 +606,30 @@ function resultTrustKey(project, id) {
   return JSON.stringify([path.resolve(project), id]);
 }
 
-function fileHash(file) {
-  const contents = readText(file, null);
-  return typeof contents === 'string'
-    ? crypto.createHash('sha256').update(contents.replace(/\r\n/g, '\n')).digest('hex')
-    : '';
+/**
+ * Request `id` and its result as they are now, read once each: `{ hashes: { requestHash, resultHash } }`;
+ * `{ absent: true }` when either is not there; or `{ unreadable, notFile }`, naming the file and why it
+ * cannot be read - `notFile` when something other than a file stands in its place, otherwise a reading
+ * refused (another program holding the file, a permission), which says nothing of what it holds (round 3
+ * of the phase-2 review of the locks, 2026-11-10, F1).
+ */
+export function resultState(project, id) {
+  const files = [`${id}.json`, `${id}.result.json`].map((name) => ({ name, ...readState(path.join(project, REQUESTS_DIR, name)) }));
+  if (files.some((file) => file.absent)) return { absent: true };
+  const bad = files.find((file) => file.notFile) ?? files.find((file) => file.unreadable);
+  if (bad) return { unreadable: `${REQUESTS_DIR}/${bad.name} ${bad.unreadable}`, notFile: Boolean(bad.notFile) };
+  return { hashes: { requestHash: textHash(files[0].text), resultHash: textHash(files[1].text) } };
 }
 
 /**
  * What a trusted-result record binds: the hashes of request `id` and of its result as they are now,
- * `{ requestHash, resultHash }`, or null while either cannot be read. The collector takes them as it
- * writes the result, so a record it can write only at a later check binds the result it wrote, not
- * whatever the pulls since have left on disk (round 2 of the phase-2 review of the locks, 2026-11-10,
- * F2; ADR-0237's amendment of 2026-11-10).
+ * `{ requestHash, resultHash }`, or null while either cannot be read (`resultState` says why). A record
+ * the collector can write only at a later check binds the hashes of what it wrote, never whatever the
+ * pulls since have left on disk (round 2 of the phase-2 review of the locks, 2026-11-10, F2; ADR-0237's
+ * amendment of 2026-11-10): `listRequests`' `requestHash` and `writeResult`'s `resultHash`.
  */
 export function resultHashes(project, id) {
-  const requestHash = fileHash(path.join(project, REQUESTS_DIR, `${id}.json`));
-  const resultHash = fileHash(path.join(project, REQUESTS_DIR, `${id}.result.json`));
-  return requestHash && resultHash ? { requestHash, resultHash } : null;
+  return resultState(project, id).hashes ?? null;
 }
 
 /**
@@ -536,13 +648,15 @@ export function resultHashes(project, id) {
  * whose meter write was refused a moment ago, which would otherwise sit out the lock's whole wait
  * again for a record the next write takes in anyway.
  *
- * `hashes` are what the record binds, as `resultHashes` gave them when the result was written; by
- * default they are taken now. A caller writing the record at a later check passes the ones it took
- * then: hashed again, the record bound a request the builder had changed since to the old result, and
- * a result the builder wrote to the collector's name (round 2 of the phase-2 review, F2).
+ * `hashes` are what the record binds: those of the request as the collector read it and of the result
+ * as it wrote it; by default they are taken now. A caller writing the record at a later check passes the
+ * ones it took then: hashed again, the record bound a request the builder had changed since to the old
+ * result, and a result the builder wrote to the collector's name (round 2 of the phase-2 review, F2).
+ * Hashes that are not two texts are no record, and nothing is written: a meter holding such a record
+ * cannot be read (`meterFieldProblem`).
  */
 export function recordTrustedResult(project, id, env = process.env, { besideOnly = false, hashes = resultHashes(project, id) } = {}) {
-  if (!hashes) return false;
+  if (!hashes || typeof hashes.requestHash !== 'string' || typeof hashes.resultHash !== 'string') return false;
   const { requestHash, resultHash } = hashes;
   const key = resultTrustKey(project, id);
   let kept = true;
@@ -553,16 +667,33 @@ export function recordTrustedResult(project, id, env = process.env, { besideOnly
 }
 
 /**
- * A result arriving over git is not authoritative unless this collector recorded it locally: in the
- * meter, or in a record still waiting beside it. A meter the kit cannot read holds no record here.
+ * Whether request `id`'s result is this collector's, `{ trusted, unreadable }`. A result arriving over
+ * git is not authoritative unless this collector recorded it locally: in the meter, or in a record still
+ * waiting beside it. `unreadable` names what could not be read when the answer is not known - the
+ * request, the result, the meter or the record beside it there and unreadable - and is '' when it is:
+ * a file that is not there, or no record. A reading refused for a moment was "untrusted", and the
+ * cycle collected an answered request again (round 3 of the phase-2 review of the locks, 2026-11-10,
+ * F1). Something other than a file where a record would wait beside the meter is no record: none can be
+ * written there.
  */
-export function isTrustedResult(project, id, env = process.env) {
+export function resultTrust(project, id, env = process.env) {
+  const now = resultState(project, id);
+  if (!now.hashes) return { trusted: false, unreadable: now.unreadable ?? '' };
   const key = resultTrustKey(project, id);
-  const requestHash = fileHash(path.join(project, REQUESTS_DIR, `${id}.json`));
-  const resultHash = fileHash(path.join(project, REQUESTS_DIR, `${id}.result.json`));
-  if (!requestHash || !resultHash) return false;
-  const matches = (trusted) => Boolean(trusted && trusted.requestHash === requestHash && trusted.resultHash === resultHash);
-  return matches(readAutoCollect(env).trustedResults[key]) || matches(trustRecords(readText(pendingTrustPath(env, key), null))?.[key]);
+  const matches = (trusted) => Boolean(trusted && trusted.requestHash === now.hashes.requestHash && trusted.resultHash === now.hashes.resultHash);
+  const meter = readStoredMeter(env);
+  if (matches(shapeMeter(meter).trustedResults[key])) return { trusted: true, unreadable: '' };
+  const beside = pendingTrustPath(env, key);
+  const waiting = readState(beside);
+  if (waiting.text !== undefined && matches(trustRecords(waiting.text)?.[key])) return { trusted: true, unreadable: '' };
+  if (meter.unreadable) return { trusted: false, unreadable: meter.unreadable.line };
+  if (waiting.unreadable && !waiting.notFile) return { trusted: false, unreadable: `the record beside the daily page meter ${beside} ${waiting.unreadable}` };
+  return { trusted: false, unreadable: '' };
+}
+
+/** `resultTrust`'s answer alone: true only when the result is known to be this collector's. A meter the kit cannot read holds no record here. */
+export function isTrustedResult(project, id, env = process.env) {
+  return resultTrust(project, id, env).trusted;
 }
 
 export function saveAutoCollect(patch, env = process.env) {
@@ -575,10 +706,11 @@ export function saveAutoCollect(patch, env = process.env) {
   });
 }
 
-/** Add today's pages to the meter. */
+/** Add today's pages to the meter: whole pages only, since a meter holding any other spend cannot be read (`meterFieldProblem`). */
 export function recordSpend(pages, env = process.env) {
+  const add = Math.trunc(Number(pages));
   return changeMeter(env, (state) => {
-    state.spent.pages += Math.max(0, Number(pages) || 0);
+    state.spent.pages += Number.isSafeInteger(add) && add > 0 ? add : 0;
     return state;
   });
 }

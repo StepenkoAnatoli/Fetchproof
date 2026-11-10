@@ -1027,3 +1027,206 @@ test('after one refused meter write a check waits on the meter\'s lock no more: 
   assertEqual(waitingRecords(env).join(), '', 'the refused request\'s record still waits beside the meter');
   assertEqual(meterLeftovers(env).join(), '', 'a meter lock or claim was left');
 });
+
+// ---------------------------------------------------------------- round 3 of the phase-2 review of the locks
+//
+// Round 3 of the phase-2 review of the locks and the daily page meter (2026-11-10, fresh eyes on the two
+// rounds of fixes above), findings F1 and F3, each probed against the code before this change; F2 is in
+// requests.test.mjs.
+
+/** Until `stop` is called, every reading of the file named `name` is refused, as a program holding it open without sharing reads refuses it. */
+function refuseReadings(name) {
+  const read = fs.readFileSync;
+  const counted = { refused: 0, stop: () => { fs.readFileSync = read; } };
+  fs.readFileSync = (target, ...rest) => {
+    if (path.basename(String(target)) === name) {
+      counted.refused += 1;
+      throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${target}'`), { code: 'EBUSY' });
+    }
+    return read(target, ...rest);
+  };
+  return counted;
+}
+
+// F1, where the result is written: the collector hashed its own result by reading it back right after
+// writing it, and a reading another program refused for a moment - a scanner or a sync client opening the
+// file just written - left no record of it at all. The next check took the collector's own result for a
+// builder's and collected the request again, its searches paid again; after a meter write refused in the
+// same check, round 2's fix dropped the request where the fix before it had held it back. The record now
+// binds the request as the check read it and the result as it was written, neither read back.
+test('a result another program will not let the collector read as it writes it is still recorded as the collector\'s: the next check does not collect the request again', async () => {
+  for (const meter of ['free', 'refused']) {
+    const { env, dir, lock } = measuredFixture();
+    let runs = 0;
+    const research = () => {
+      runs += 1;
+      if (meter === 'refused' && runs === 1) holdMeter(lock);
+      return Promise.resolve(ONE_PAGE);
+    };
+    const queue = offlineQueue(env, dir, research);
+    // From before the result is written to the end of the check, every reading of it is refused.
+    const reading = refuseReadings('attempt.result.json');
+    try {
+      await minuteClock(() => queue.cycle());
+    } finally {
+      reading.stop();
+      fs.rmSync(lock, { force: true });
+    }
+    assertEqual(runs, 1, meter);
+    assert(reading.refused >= 1, `${meter}: the premise: no reading of the result was refused`);
+    assertEqual(JSON.parse(fs.readFileSync(path.join(dir, 'research/requests/attempt.result.json'), 'utf8')).status, 'collected', meter);
+    // The other program lets go; the same panel checks again.
+    const status = await queue.cycle();
+    assertEqual(runs, 1, `${meter} meter write: the request was collected again, its result taken for a builder's: ${status.notes.join(' | ')}`);
+    assertEqual(status.requests[0].status, 'collected', `${meter}: ${JSON.stringify(status.requests[0])}`);
+    assert(isTrustedResult(dir, 'attempt', env), `${meter}: the result is not recorded as the collector's`);
+    assertEqual(status.spent.pages, 1, `${meter}: the run was not settled at its one measured page`);
+    assertEqual(status.paused, '', meter);
+    assertEqual(waitingRecords(env).join(), '', `${meter}: a record still waits beside the meter`);
+    assertEqual(meterLeftovers(env).join(), '', `${meter}: a meter lock or claim was left`);
+  }
+});
+
+// F1, in the cycle: a reading of the result that another program refused for a moment was read as no result,
+// or as a result this collector had not written, and the answered request was collected again; a reading of
+// the request refused so was a request that "does not parse as JSON", and the collector wrote a refusal over
+// its own collected result and pushed it to the builder. A file that is there and cannot be read is no answer
+// about it: the request waits for the next check, nothing is collected or written for it, and the check says
+// which file it could not read and why.
+test('a request or a result another program will not let a check read is neither collected again nor rewritten: the request waits, and the check names what it could not read', async () => {
+  for (const which of ['result', 'request']) {
+    const { env, dir } = measuredFixture();
+    let runs = 0;
+    const queue = offlineQueue(env, dir, () => { runs += 1; return Promise.resolve(ONE_PAGE); });
+    await queue.cycle();
+    const resultFile = path.join(dir, 'research/requests/attempt.result.json');
+    assertEqual(runs, 1, `${which}: the premise: the request was collected`);
+    assert(isTrustedResult(dir, 'attempt', env), `${which}: the premise: the result is recorded as the collector's`);
+    const answered = fs.readFileSync(resultFile, 'utf8');
+    const name = which === 'result' ? 'attempt.result.json' : 'attempt.json';
+    const reading = refuseReadings(name);
+    let status;
+    try {
+      status = await queue.cycle();
+    } finally {
+      reading.stop();
+    }
+    assert(reading.refused >= 1, `${which}: the premise: no reading of the ${which} was refused`);
+    assertEqual(runs, 1, `${which}: the answered request was collected again over a reading refused for a moment`);
+    assertEqual(fs.readFileSync(resultFile, 'utf8'), answered, `${which}: the collector's own result was rewritten`);
+    const row = status.requests[0];
+    assertEqual(row.status, 'waiting', `${which}: ${JSON.stringify(row)}`);
+    const said = `research/requests/${name} cannot be read (EBUSY)`;
+    assert(row.detail.includes(said), `${which}: the row does not say what could not be read: ${row.detail}`);
+    assert(status.notes.some((line) => line.includes(`attempt: ${said}`)), `${which}: ${status.notes.join(' | ')}`);
+    // The other program lets go; the next check finds the answered request answered.
+    status = await queue.cycle();
+    assertEqual(runs, 1, `${which}: the request was collected again once it could be read`);
+    assertEqual(status.requests[0].status, 'collected', `${which}: ${JSON.stringify(status.requests[0])}`);
+    assertEqual(fs.readFileSync(resultFile, 'utf8'), answered, `${which}: the result was rewritten once it could be read`);
+  }
+});
+
+// F3: a release another program refused left the meter's lock naming a live panel, A, and only A's own next
+// meter write recovered it - a live pid on this host is never broken (ADR-0025). A panel with nothing to
+// collect makes no meter write, so while A idled every meter write of another panel on the machine config,
+// B, waited out its 10 s and was refused, its Resume and settings save answering 409, and the refusal named
+// A's pid as possibly reused. Here panel A is a process of its own: another program holds the lock file
+// without sharing its deletion while the flag `holding` stands, and A idles after its one write, its event
+// loop free.
+
+/** Panel A's stub: the removal of the meter's lock is refused while the flag `holding` stands. */
+const REFUSED_WHILE_HOLDING = `
+const unlink = fs.unlinkSync;
+let refused = 0;
+fs.unlinkSync = (target, ...rest) => {
+  if (String(target).endsWith('fetchproof.autocollect.lock') && fs.existsSync(flag('holding'))) {
+    refused += 1;
+    throw Object.assign(new Error('EBUSY: resource busy or locked, unlink'), { code: 'EBUSY' });
+  }
+  return unlink(target, ...rest);
+};`;
+
+/** Panel A: one meter write, then idle - no meter write, its event loop free - until the flag `done`. */
+function idlePanel(scratch, env) {
+  fs.writeFileSync(path.join(scratch, 'panel-a.holding'), '');
+  const body = `meter.setPaused('panel A pause', ${JSON.stringify(env)}); `
+    + "fs.writeFileSync(flag('left'), JSON.stringify({ pid: process.pid, refused })); "
+    + "while (!fs.existsSync(flag('done'))) await new Promise((resolve) => setTimeout(resolve, 20))";
+  const panel = meterWriter(scratch, 'panel-a', body, REFUSED_WHILE_HOLDING);
+  return {
+    panel,
+    async left(lock) {
+      await reached(() => panel.flagged('left'), 'panel A making its one meter write', panel);
+      const left = JSON.parse(fs.readFileSync(path.join(scratch, 'panel-a.left'), 'utf8'));
+      assert(left.refused >= 1, 'the premise: no removal of the meter\'s lock was refused');
+      assertEqual(JSON.parse(fs.readFileSync(lock, 'utf8')).pid, left.pid, 'the premise: the refused release left no lock naming panel A');
+      return left;
+    },
+    letGo: () => fs.rmSync(path.join(scratch, 'panel-a.holding'), { force: true }),
+    async end() {
+      fs.writeFileSync(path.join(scratch, 'panel-a.done'), '');
+      await panel.done;
+    },
+  };
+}
+
+// F3, the removal: once the other program lets go of the lock file, panel A removes the lock its refused
+// release left by itself, with no meter write of its own, and B's write goes ahead.
+test('a meter lock another panel\'s refused release left is removed by that panel itself while it makes no meter write: this process\'s write then goes ahead', async () => {
+  const { base, env } = fixture();
+  const scratch = path.join(base, 'panels');
+  fs.mkdirSync(scratch);
+  const lock = path.join(path.dirname(autoCollectPath(env)), 'fetchproof.autocollect.lock');
+  const a = idlePanel(scratch, env);
+  try {
+    const left = await a.left(lock);
+    a.letGo(); // the other program lets go of the lock file
+    const until = Date.now() + 20_000;
+    while (fs.existsSync(lock) && !a.panel.ended() && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert(!a.panel.ended(), `the premise: panel A ended while it was to idle: ${a.panel.stderr().slice(0, 300)}`);
+    assert(!fs.existsSync(lock), `the lock panel A's refused release left (pid ${left.pid}) still stands: panel A, alive and idle, did not remove it`);
+    setPaused('panel B pause', env);
+    assertEqual(readAutoCollect(env).paused, 'panel B pause');
+    assertEqual(meterLeftovers(env).join(), '', 'a meter lock or claim was left');
+    await a.end();
+    const out = await a.panel.result();
+    assertEqual(out.error, null, `panel A's write was refused: ${out.error?.message}`);
+  } finally {
+    await a.end();
+    fs.rmSync(lock, { force: true });
+  }
+});
+
+// F3, the words: while the other program still holds the lock file, B's write is refused naming A's pid
+// alive - most likely a panel's lock left behind - with waiting or A's restart as the remedy; the check for
+// a reused pid comes after, not first.
+test('a meter lock a live panel left while another program still holds it is refused in words that name that panel alive and say to wait or restart it, not a reused pid', async () => {
+  const { base, env } = fixture();
+  const scratch = path.join(base, 'panels');
+  fs.mkdirSync(scratch);
+  const meter = autoCollectPath(env);
+  const lock = path.join(path.dirname(meter), 'fetchproof.autocollect.lock');
+  const a = idlePanel(scratch, env);
+  try {
+    const left = await a.left(lock);
+    const before = fs.readFileSync(meter, 'utf8');
+    let refusal = null;
+    try { await minuteClock(() => setPaused('panel B pause', env)); } catch (err) { refusal = err; }
+    assertEqual(refusal?.code, 'LOCK_HELD', `panel B's write beside another panel's live lock: ${refusal?.message ?? 'written'}`);
+    assertEqual(refusal.status, 409);
+    const message = refusal.message;
+    assert(message.startsWith(`the daily page meter's lock is still held (pid ${left.pid} is alive): ${lock}. The meter was not changed.`), message);
+    assert(!/REUSED/.test(message), `the refusal sends the operator to look a live panel's pid up as a reused one: ${message}`);
+    assert(message.includes('Wait and try again, or restart that process.'), `the refusal does not say to wait for that panel or restart it: ${message}`);
+    assert(message.includes(`Pid ${left.pid} is alive.`), message);
+    assert(message.includes(process.platform === 'win32' ? `tasklist /FI "PID eq ${left.pid}"` : `ps -p ${left.pid} `), message);
+    assert(/delete the lock file/.test(message), `the refusal no longer says what to do when the pid is not a fetchproof process: ${message}`);
+    assertEqual(fs.readFileSync(meter, 'utf8'), before, 'the meter changed under another panel\'s lock');
+    assertEqual(JSON.parse(fs.readFileSync(lock, 'utf8')).pid, left.pid, 'a live panel\'s lock was broken');
+  } finally {
+    a.letGo();
+    await a.end();
+    fs.rmSync(lock, { force: true });
+  }
+});

@@ -28,7 +28,7 @@ import { assertTablesWritable, readLedger } from './corpus.mjs';
 import { assertHeadersWritable } from './collect.mjs';
 import {
   REQUESTS_DIR, REQUEST_LIMITS, listRequests, requestProblemsResolved, requestPages, contractUnknownStatus, applyRequest, writeResult,
-  readAutoCollect, reserveCollection, settleCollection, setPaused, recordTrustedResult, isTrustedResult, resultHashes,
+  readAutoCollect, reserveCollection, settleCollection, setPaused, recordTrustedResult, isTrustedResult, resultState, resultTrust,
 } from './requests.mjs';
 
 export const RUN_OUTPUT_BYTES = 64 * 1024;
@@ -490,21 +490,25 @@ export function createAutoCollect({
   }
 
   /**
-   * Record the result beside request `item` as this collector's (`recordTrustedResult`). A refusal of
-   * the meter's write is reported, never thrown: the record waits beside the meter, so the result is
-   * not lost, and the run goes on to its commit (F1, as `settle`). A record that could not be written
-   * even there is kept here, the request held back, and written again at each check - binding the
+   * Record the result `written` beside request `item` as this collector's (`recordTrustedResult`). A
+   * refusal of the meter's write is reported, never thrown: the record waits beside the meter, so the
+   * result is not lost, and the run goes on to its commit (F1, as `settle`). A record that could not be
+   * written even there is kept here, the request held back, and written again at each check - binding the
    * hashes taken here, as the result was written, which a later check never takes again (round 2 of
    * the phase-2 review of the locks, 2026-11-10, F2).
+   *
+   * The hashes are those of the request as this check read it (`listRequests`) and of the result as
+   * `writeResult` wrote it, neither read back: a reading another program refused for a moment - a
+   * scanner, a sync client opening the file just written - left no record at all, the next check took
+   * the collector's own result for a builder's and collected the request again, its searches paid again
+   * (round 3 of that review, 2026-11-10, F1). A request changed since this check read it no longer
+   * matches its record, and is processed again. Only a meter write refused here reads the files, to tell
+   * a record waiting beside the meter from none; a reading refused then holds the request back.
    */
-  function trust(dir, item) {
+  function trust(dir, item, written) {
     const key = cacheKey(dir, item.id);
     unrecorded.delete(key);
-    const hashes = resultHashes(dir, item.id);
-    if (!hashes) {
-      note(`${item.id}: its result could not be read back to be recorded as this collector's; the next check takes the request as one with no result of the collector's`);
-      return;
-    }
+    const hashes = { requestHash: item.requestHash, resultHash: written.resultHash };
     let why = 'the meter refused a write a moment ago';
     try {
       recordTrustedResult(dir, item.id, env, { besideOnly: meterRefused, hashes });
@@ -513,11 +517,12 @@ export function createAutoCollect({
       meterRefused = true;
       why = firstLine(err);
     }
-    if (isTrustedResult(dir, item.id, env)) {
+    const now = resultTrust(dir, item.id, env);
+    if (now.trusted) {
       note(`${item.id}: the daily page meter did not take the record of its result (${why}); the record waits beside the meter, and the next meter write takes it in`);
     } else {
       unrecorded.set(key, { dir, id: item.id, hashes });
-      note(`${item.id}: its result could not be recorded as this collector's (${why}); the request is held back, and each check tries again`);
+      note(`${item.id}: its result could not be recorded as this collector's (${why}${now.unreadable ? `; and ${now.unreadable}, so whether it waits beside the meter is not known` : ''}); the request is held back, and each check tries again`);
     }
   }
 
@@ -532,15 +537,20 @@ export function createAutoCollect({
    * (round 2 of the phase-2 review of the locks, 2026-11-10, F2). Now a record whose files no longer
    * hash as they did is dropped, and the cycle takes the request as it takes any result this collector
    * has no record of. A file that is there but whose reading is refused for a moment - another
-   * program holding it - is no change: the record waits for the next check.
+   * program holding it - is no change: the record waits for the next check, and the note says what
+   * could not be read (round 3 of that review, F1). A file gone, or something other than a file in its
+   * place, is a change.
    */
   function catchUp() {
     meterRefused = false;
     for (const [key, { dir, id, hashes }] of [...unrecorded]) {
-      const now = resultHashes(dir, id);
+      const state = resultState(dir, id);
+      if (state.unreadable && !state.notFile) {
+        note(`${id}: ${state.unreadable}; the record of its result waits for the next check, and the request is held back`);
+        continue;
+      }
+      const now = state.hashes;
       if (!now || now.requestHash !== hashes.requestHash || now.resultHash !== hashes.resultHash) {
-        const isFile = (name) => { try { return fs.statSync(path.join(dir, REQUESTS_DIR, name)).isFile(); } catch { return false; } };
-        if (!now && [`${id}.json`, `${id}.result.json`].every(isFile)) continue;
         unrecorded.delete(key);
         note(`${id}: its request or its result changed after this collector wrote the result, so no record of it is written; the request is taken as one with no result of the collector's`);
         continue;
@@ -580,8 +590,7 @@ export function createAutoCollect({
 
   async function refuse(top, dir, item, problems) {
     problems = problems.map((problem) => redact(String(problem)));
-    writeResult(dir, item.id, { status: 'refused', problems });
-    trust(dir, item);
+    trust(dir, item, writeResult(dir, item.id, { status: 'refused', problems }));
     const committed = await commitAndPush(top, [path.posix.join(relTo(top, dir), REQUESTS_DIR, `${item.id}.result.json`)],
       report(`research: refuse request ${item.id}`, `recorded request ${item.id} as refused`,
         'the request failed collector validation', `request validation named ${problems.length} problem(s)`));
@@ -701,7 +710,7 @@ export function createAutoCollect({
       const plan = readJson(path.join(target, applied.planFile), {});
       plan.maxScrapes = remainingPages;
       writeJson(path.join(target, applied.planFile), plan);
-      writeResult(dir, item.id, {
+      const written = writeResult(dir, item.id, {
         status: 'partial',
         detail: redact(`credits ran out on ${stoppedOn}`),
         pages: totalSpent,
@@ -709,7 +718,7 @@ export function createAutoCollect({
       });
       // A fingerprint refusal must not turn a collector-written partial result into an
       // untrusted builder result after restart and spend the same allowance again.
-      trust(dir, item);
+      trust(dir, item, written);
       const resultRelative = path.posix.join(relTo(top, dir), REQUESTS_DIR, `${item.id}.result.json`);
       let fingerprint;
       try { fingerprint = await deliveryFingerprint(top, paths, resultRelative); } catch (err) {
@@ -718,14 +727,13 @@ export function createAutoCollect({
         note(`partial delivery for ${item.id} was not staged: ${err.message}`);
         return;
       }
-      writeResult(dir, item.id, {
+      trust(dir, item, writeResult(dir, item.id, {
         status: 'partial',
         detail: redact(`credits ran out on ${stoppedOn}`),
         pages: totalSpent,
         resume: { target: relTo(top, target), unknown: applied.unknown, remainingPages, pagesSpent: totalSpent },
         deliveryFingerprint: fingerprint,
-      });
-      trust(dir, item);
+      }));
       const committed = await commitAndPush(top, paths, report(
         `research: request ${item.id} partly collected`,
         `recorded partial collection for ${item.id} (${spent} page(s))`,
@@ -847,12 +855,10 @@ export function createAutoCollect({
    * from anything written since. Without a fingerprint, a pending retry waits for the operator.
    */
   async function recordResult(top, dir, item, result, paths) {
-    writeResult(dir, item.id, result);
-    trust(dir, item);
+    trust(dir, item, writeResult(dir, item.id, result));
     try {
       const fingerprint = await deliveryFingerprint(top, paths, path.posix.join(relTo(top, dir), REQUESTS_DIR, `${item.id}.result.json`));
-      writeResult(dir, item.id, { ...result, deliveryFingerprint: fingerprint });
-      trust(dir, item);
+      trust(dir, item, writeResult(dir, item.id, { ...result, deliveryFingerprint: fingerprint }));
     } catch (err) {
       note(`${item.id}: no delivery fingerprint (${err.message}); a failed delivery will wait for the operator`);
     }
@@ -919,9 +925,25 @@ export function createAutoCollect({
           runs.set(cacheKey(dir, item.id), { status: 'waiting', detail: 'its result could not be recorded as this collector\'s yet; each check tries again' });
           continue;
         }
-        if (item.result && !isTrustedResult(dir, item.id, env)) {
-          note(`ignored untrusted result for ${item.id}; the collector will process the request`);
-          item.result = null;
+        // A request, a result or a record that is there and cannot be read - another program holding it
+        // for a moment, a permission, something other than a file in its place - is no answer about it.
+        // A refused reading of the result was "no result" or "untrusted", and an answered request was
+        // collected again, its searches paid again; of the request, a request that "does not parse", and
+        // the collector's own result was rewritten as refused and pushed to the builder (round 3 of the
+        // phase-2 review of the locks, 2026-11-10, F1). The request waits, and the check says what failed.
+        let unreadable = item.unreadable ?? '';
+        if (!unreadable && item.result) {
+          const trusted = resultTrust(dir, item.id, env);
+          unreadable = trusted.unreadable;
+          if (!unreadable && !trusted.trusted) {
+            note(`ignored untrusted result for ${item.id}; the collector will process the request`);
+            item.result = null;
+          }
+        }
+        if (unreadable) {
+          runs.set(cacheKey(dir, item.id), { status: 'waiting', detail: `${unreadable}; nothing is collected or written for this request until a check can read it` });
+          note(`${item.id}: ${unreadable}; the request waits for the next check`);
+          continue;
         }
         if (item.result && ['collected', 'failed', 'refused'].includes(item.result.status)) {
           const key = cacheKey(dir, item.id);

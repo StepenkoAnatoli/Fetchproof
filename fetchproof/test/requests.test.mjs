@@ -7,7 +7,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { test, describe, assert, assertEqual, tempDir, fs, path, KIT_ROOT, makeProject, requireGit, requireSymlink, fixtureInitArgs } from './harness.mjs';
-import { writeText, readText, readJson, HEADERS } from '../lib/core.mjs';
+import { writeText, readText, readJson, HEADERS, today } from '../lib/core.mjs';
 import { parseTable, appendRow } from '../lib/corpus.mjs';
 import { planProblems, contractUnknownIds } from '../lib/research-run.mjs';
 import {
@@ -178,6 +178,71 @@ test('a daily page meter the kit cannot read is never written over: every writer
     }
     const read = readAutoCollect(env);
     assert(says.test(read.problem) && read.problem.startsWith(`the daily page meter cannot be read: ${meter} `), `${label}: the reader does not name the problem: ${read.problem}`);
+  }
+});
+
+// Round 3 of the phase-2 review of the locks and the daily page meter (2026-11-10), F2: the fix above refused a
+// meter that is not one JSON object, and a field of one that the kit never writes was still read as that
+// field's default and saved by the next write. A cap the operator lowered by hand and typed as text came back
+// as 20, and today's spend typed so as 0, which the cap then admitted again. Such a meter is refused as one
+// that does not parse is, naming the field. A field that is not there is still its default: a meter an older
+// kit wrote has no trustedResults.
+test('a daily page meter whose fields do not hold what the kit writes is refused as one it cannot read, never read as the defaults and saved', () => {
+  const day = today();
+  const kitWrote = { mode: 'auto', perRequestPages: 2, dailyPages: 5, intervalMinutes: 5, topicsFolder: '', spent: { day, pages: 3 }, paused: '', trustedResults: {} };
+  for (const [label, fields, says] of [
+    ['a cap typed as text', { dailyPages: '5' }, /holds "dailyPages": "5", which the panel never saves/],
+    ['today\'s spend typed as text', { spent: { day, pages: '3' } }, /holds "spent": \{"day":"\d{4}-\d{2}-\d{2}","pages":"3"\}/],
+    ['a spend below zero', { spent: { day, pages: -3 } }, /holds "spent": /],
+    ['a spend with no day', { spent: { pages: 3 } }, /holds "spent": /],
+    ['a cap below zero', { dailyPages: -5 }, /holds "dailyPages": -5/],
+    ['a mode the panel does not have', { mode: 'always' }, /holds "mode": "always"/],
+    ['a pause that is not text', { paused: 1 }, /holds "paused": 1/],
+    ['trusted results that are a list', { trustedResults: [] }, /holds "trustedResults": \[\]/],
+    ['a trusted-result record of another shape', { trustedResults: { held: { requestHash: 1, resultHash: 'b' } } }, /holds the trusted-result record "held"/],
+  ]) {
+    const home = tempDir('fp-meter-fields-');
+    const env = { HOME: home, USERPROFILE: home, APPDATA: home, FETCHPROOF_CONFIG: path.join(home, 'config.json') };
+    const meter = autoCollectPath(env);
+    writeText(meter, `${JSON.stringify({ ...kitWrote, ...fields }, null, 2)}\n`);
+    const before = readText(meter);
+    const project = makeProject(undefined, { content: true });
+    writeText(path.join(project, 'research', 'requests', 'held.json'), JSON.stringify(GOOD));
+    writeResult(project, 'held', { status: 'refused', problems: ['a fixture refusal'] });
+    const reservation = { day, pages: 1, pauseReason: 'an earlier run in flight', settled: false };
+    const writers = {
+      saveAutoCollect: () => saveAutoCollect({ mode: 'auto' }, env),
+      recordSpend: () => recordSpend(1, env),
+      reserveCollection: () => reserveCollection(1, 'a run in flight', env),
+      settleCollection: () => settleCollection(reservation, 0, '', env),
+      setPaused: () => setPaused('', env),
+      recordTrustedResult: () => recordTrustedResult(project, 'held', env),
+    };
+    for (const [name, write] of Object.entries(writers)) {
+      let error = null;
+      try { write(); } catch (err) { error = err; }
+      assert(error, `${label}: ${name} wrote over a meter holding a field the kit never writes`);
+      assertEqual(error.code, 'METER_UNREADABLE', `${label}, ${name}: ${error.message}`);
+      assertEqual(error.status, 409, `${label}, ${name}`);
+      assert(error.message.startsWith(`the daily page meter cannot be read: ${meter} holds `), `${label}, ${name}: ${error.message}`);
+      assert(says.test(error.message) && error.message.includes('The meter was not changed.'), `${label}, ${name}: ${error.message}`);
+      assert(/Repair it/.test(error.message), `${label}, ${name}: no remedy: ${error.message}`);
+      assertEqual(readText(meter), before, `${label}: ${name} changed the meter`);
+    }
+    const read = readAutoCollect(env);
+    assert(says.test(read.problem), `${label}: the reader does not name the field: ${read.problem}`);
+  }
+  // What the kit writes, and a meter missing a field, as an older kit wrote it, are read as they are and written.
+  for (const [label, stored] of [['the kit\'s own meter', kitWrote], ['a meter with no trustedResults', { ...kitWrote, trustedResults: undefined }]]) {
+    const home = tempDir('fp-meter-fields-');
+    const env = { HOME: home, USERPROFILE: home, APPDATA: home, FETCHPROOF_CONFIG: path.join(home, 'config.json') };
+    writeText(autoCollectPath(env), `${JSON.stringify(stored, null, 2)}\n`);
+    const read = readAutoCollect(env);
+    assertEqual(read.problem, '', `${label}: ${read.problem}`);
+    assertEqual(read.settings.dailyPages, 5, label);
+    assertEqual(read.spent.pages, 3, label);
+    recordSpend(1, env);
+    assertEqual(readAutoCollect(env).spent.pages, 4, label);
   }
 });
 

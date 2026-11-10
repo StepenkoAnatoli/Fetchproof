@@ -5,6 +5,24 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a reading another program refuses is no answer, a meter field the kit never writes is refused, and a lock a
+  release left is removed by its own process** (round 3 of the phase-2 review of the locks and the daily page meter,
+  2026-11-10, F1 to F3; ADR-0237, amended a third time). The collector hashed its own result by reading it back just
+  after writing it, and a reading another program refused for a moment - a scanner or a sync client opening the file
+  just written - left no record of it, so the next check took the collector's result for a builder's and collected the
+  request again, its searches paid again; the cycle's trust check did the same with any reading it could not make, and
+  a request it could not read was refused as one that "does not parse as JSON", a refusal written over the collector's
+  own collected result and pushed to the builder. The record now binds the request as the check read it and the result
+  as it was written, neither read back, and a request or a result that is there and cannot be read waits, its row naming
+  the file and why, neither collected, refused nor rewritten. A daily page meter repaired by hand with a field the kit
+  never writes - `"dailyPages": "5"`, today's spend as text, a negative cap - was read as that field's default, and the
+  next write saved it, the cap back to 20 and today's spend to 0: such a meter is now refused, `METER_UNREADABLE`, naming
+  the field, as one that does not parse is. And a meter lock left by a panel's release that another program refused
+  stood until that panel's next meter write, which an idle panel never makes, while every other panel's meter write
+  waited 10 s and was refused, the refusal naming the idle panel as a possibly reused pid: the panel now removes the
+  lock itself within seconds of the other program letting go, and the refusal names the holder alive and says to wait
+  or restart it, the check for a reused pid after.
+
 - **Fixed: a dispatch whose answer was lost names its run as started and where to find it, never "retry";
   and the remote route's other words and remedies follow what happened** (what ADR-0232 named as not
   covered, among it the MCP server's half of independent audit 2026-11-04, FP-084; three faults found the

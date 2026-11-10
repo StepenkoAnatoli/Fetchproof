@@ -50,11 +50,12 @@ const held = new Map(); // the lock file, resolved -> { token, depth }
 
 /**
  * The locks this module's releases could not remove: the lock file, resolved -> the nonces of the
- * acquisitions left in it. A lock naming one of them is this module's own leftover, and its next
- * acquisition recovers it (`lockRecoverable`); a lock naming this pid with any other nonce - another
- * thread's, another copy of this module loaded in the same process, a process before this one with
- * the same number - is judged as any live holder is (the phase-2 review of the locks, 2026-11-09, F3;
- * ADR-0237's amendment).
+ * acquisitions left in it. A lock naming one of them is this module's own leftover: its next
+ * acquisition recovers it (`lockRecoverable`), and `leave` tries its removal again meanwhile, so no
+ * other process waits on it for as long as this one takes no lock (round 3 of the phase-2 review of
+ * the locks, 2026-11-10, F3). A lock naming this pid with any other nonce - another thread's, another
+ * copy of this module loaded in the same process, a process before this one with the same number - is
+ * judged as any live holder is (the phase-2 review of the locks, 2026-11-09, F3; ADR-0237's amendment).
  */
 const leftBehind = new Map();
 
@@ -63,6 +64,14 @@ const HELD_CODES = new Set(['EBUSY', 'EPERM', 'EACCES']);
 
 /** How many times a refused release tries again: waits of 20 ms doubling, about 0.6 s in all, as `renameRetrying`'s. */
 const RELEASE_RETRIES = 5;
+
+/**
+ * When the process whose release left a lock tries its removal again, while the event loop is free: after
+ * half a second, the waits doubling to five seconds, half the meter's wait, so a write another process
+ * starts once the other program has let go of the file finds the lock gone within its own wait.
+ */
+const LEFTOVER_FIRST_MS = 500;
+const LEFTOVER_MOST_MS = 5_000;
 
 /**
  * What a lock's refusals say: whose lock it is, what did not happen, who writes it, and why a live
@@ -429,13 +438,22 @@ function pointsAtFolder(file) {
  * where they sent the panel's operator to look up the panel's own pid as a reused one (the phase-2
  * review of the locks, 2026-11-09, F3). A lock this module's own release left is not waited on at
  * all: `lockRecoverable` recovers it.
+ *
+ * A lock whose words say what a live holder on this host most likely is (`words.live`: the meter's)
+ * names that holder alive first, and waiting or its restart as the remedy; the check for a reused pid
+ * comes after. The meter's lock is held for milliseconds, so one held through the whole wait is most
+ * likely another panel's, which its release left when another program refused the removal, and which
+ * that panel now removes itself (`leave`); the words named that live panel's pid as possibly reused,
+ * and the deletion as the remedy (round 3 of the phase-2 review of the locks, 2026-11-10, F3).
  */
 function heldRefusal(file, why, blocker, words = COLLECTOR_WORDS) {
   const what = blocker.claim ? 'recovery claim' : 'lock';
   const pid = blocker.holder?.pid;
   const own = Boolean(pid) && pid === process.pid && blocker.holder?.host === os.hostname();
+  const live = Boolean(words.live) && !own && !blocker.claim && Number.isInteger(pid) && blocker.holder?.host === os.hostname();
   const age = Math.round(lockAge(blocker.file) / 60_000);
   const remove = process.platform === 'win32' ? `del "${blocker.file}"` : `rm "${blocker.file}"`;
+  const look = process.platform === 'win32' ? `tasklist /FI "PID eq ${pid}"` : `ps -p ${pid} -o pid,lastcomm,args`;
   const refusal = new Error(
     `${words.section} is still held (${why}): ${file}. ${words.outcome}\n`
     + (blocker.claim ? `The lock looks stale, and another process's recovery of it is under way: ${blocker.file}\n` : '')
@@ -443,14 +461,18 @@ function heldRefusal(file, why, blocker, words = COLLECTOR_WORDS) {
     + (own
       ? `Pid ${pid} is this process itself, and the ${what} is not this step's: another thread or another copy of the kit in this process took it or left it, or a process before this one had the same number.\n`
         + `Restart this process - a ${what} whose pid is gone is recovered at once - or delete the ${blocker.claim ? 'claim, not the lock' : 'lock file'}: ${remove}`
-      : (pid
-        ? `If pid ${pid} is not a fetchproof run, its number has been REUSED and the ${what} is stale:\n`
-          + `  ${process.platform === 'win32' ? `tasklist /FI "PID eq ${pid}"` : `ps -p ${pid} -o pid,lastcomm,args`}\n`
-          + `A live pid is never evicted automatically, because ${words.slow} looks identical to a hung one.\n`
-        : '')
-      + (blocker.claim
-        ? `If that recovery is genuinely gone, delete its claim, not the lock: ${blocker.file} - the next run recovers the lock itself.`
-        : 'If that holder is genuinely gone, delete the lock file.')),
+      : live
+        ? `${words.live(pid)}\n`
+          + `To see which process it is: ${look}\n`
+          + `If it is not a fetchproof process, the one that took the lock has ended and its number now belongs to another program: delete the lock file: ${remove}`
+        : (pid
+          ? `If pid ${pid} is not a fetchproof run, its number has been REUSED and the ${what} is stale:\n`
+            + `  ${look}\n`
+            + `A live pid is never evicted automatically, because ${words.slow} looks identical to a hung one.\n`
+          : '')
+        + (blocker.claim
+          ? `If that recovery is genuinely gone, delete its claim, not the lock: ${blocker.file} - the next run recovers the lock itself.`
+          : 'If that holder is genuinely gone, delete the lock file.')),
   );
   refusal.code = 'LOCK_HELD';
   return refusal;
@@ -541,7 +563,8 @@ function release(file, token) {
   // are, where five 20 ms tries gave up after about 100 ms (the phase-2 review of the locks,
   // 2026-11-09, F3). A release that still cannot confirm the lock gone records this acquisition's
   // nonce in `leftBehind`, and this module's next acquisition of the file recovers that lock, and
-  // only that one, inside a recovery claim (`lockRecoverable`).
+  // only that one, inside a recovery claim (`lockRecoverable`); meanwhile this process tries the
+  // removal again itself, while its event loop is free (`leave`, round 3 of that review, F3).
   for (let attempt = 0; ; attempt += 1) {
     let refused = false;
     const kind = lockKind(file);
@@ -572,11 +595,60 @@ function release(file, token) {
   }
 }
 
-/** Remember that the acquisition `token` may still stand in `file`: the next acquisition here recovers it. */
-function leave(file, token) {
+/**
+ * Remember that the acquisition `token` may still stand in `file`: the next acquisition here recovers it,
+ * and this process tries the removal again meanwhile, once its event loop is free (`removeLeftover`).
+ *
+ * Only this process's next acquisition recovered such a lock, and every other process waited on it: a
+ * live pid on this host is never recovered (ADR-0025). A panel that had nothing to collect made no meter
+ * write, so a lock its release left - another program holding the file without sharing its deletion -
+ * stood for as long as that panel idled, and every meter write of another panel on the machine config
+ * waited out its 10 s and was refused (round 3 of the phase-2 review of the locks, 2026-11-10, F3;
+ * ADR-0237's amendment of that day). The timer keeps no process alive.
+ */
+function leave(file, token, wait = LEFTOVER_FIRST_MS) {
   const key = path.resolve(file);
   if (!leftBehind.has(key)) leftBehind.set(key, new Set());
   leftBehind.get(key).add(token.nonce);
+  const timer = setTimeout(() => {
+    if (!leftBehind.get(key)?.has(token.nonce)) return; // recovered by an acquisition since, which forgot it
+    if (removeLeftover(key, token)) forget(key, token);
+    else leave(key, token, Math.min(wait * 2, LEFTOVER_MOST_MS));
+  }, wait);
+  timer.unref?.();
+}
+
+/**
+ * One try at removing the lock acquisition `token` left in `file`, as `release` tries, never waiting:
+ * true once nothing of that acquisition stands there - removed, gone, or the path holding another
+ * holder or something other than a file, which is never removed here - and false while the removal or
+ * the reading is refused, to be tried again. A section is synchronous, so this never runs inside one.
+ */
+function removeLeftover(file, token) {
+  if (lockKind(file) !== 'file') return true;
+  let holder = null;
+  try {
+    holder = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (err) {
+    if (err.code === 'ENOENT') return true;
+    if (err instanceof SyntaxError) return true; // no holder: not positively this acquisition's, as `release` reads it
+    return false;
+  }
+  if (!holder || holder.nonce !== token.nonce) return true;
+  try {
+    fs.unlinkSync(file);
+    return true;
+  } catch (err) {
+    return err.code === 'ENOENT';
+  }
+}
+
+/** The acquisition `token` no longer stands in `file`: drop it from what this module left. */
+function forget(file, token) {
+  const nonces = leftBehind.get(file);
+  if (!nonces) return;
+  nonces.delete(token.nonce);
+  if (!nonces.size) leftBehind.delete(file);
 }
 
 /** The section of one lock file, reentrant in this thread; `options` go to `acquire`. */

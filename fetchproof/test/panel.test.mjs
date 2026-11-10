@@ -122,7 +122,7 @@ test('diagnostic redaction protects inherited result details and pause text in t
   writeText(path.join(project, 'research', 'requests', 'legacy.json'), JSON.stringify({
     fact: 'What is the limit?', blocks: 'retry design', urls: ['https://docs.example.com/limits'],
   }));
-  const resultFile = writeResult(project, 'legacy', { status: 'failed', pages: 2, detail: `provider failed: ${KEY}` });
+  const { file: resultFile } = writeResult(project, 'legacy', { status: 'failed', pages: 2, detail: `provider failed: ${KEY}` });
   recordTrustedResult(project, 'legacy', m.env);
   setPaused(`inspect failed provider ${KEY}`, m.env);
   const original = readText(resultFile);
