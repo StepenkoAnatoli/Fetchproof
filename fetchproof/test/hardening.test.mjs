@@ -994,50 +994,171 @@ const BUILTINS_NEEDING_AN_IMPORT = Object.freeze([
   'trace_events', 'tty', 'url', 'util', 'v8', 'vm', 'wasi', 'worker_threads', 'zlib',
 ]);
 
+const BACKSLASH = String.fromCharCode(92);
+
+/** The words after which an operand is due, so that a `/` there opens a regular expression. */
+const OPERAND_AFTER = new Set(['await', 'case', 'delete', 'do', 'else', 'in', 'instanceof', 'new', 'of', 'return', 'throw', 'typeof', 'void', 'yield']);
+
 /**
- * Comments removed, and with `dropStrings` the string and template literals too, keeping
- * `${...}` substitutions. Both halves are load-bearing:
+ * Comments removed, and with `dropStrings` the string, template and regular-expression
+ * literals too, keeping the code of each `${...}` substitution. Both halves are load-bearing:
  *
  *   - prose swallows imports. `import of \`release-validator.mjs\`` in a header comment
  *     is the first `import` a raw scan meets, and its match runs to the next `from '...'`
  *     - past `import fs from 'node:fs'`, which is then recorded as never imported.
  *   - strings are not code. `https://nodejs.org/api/fs.html` inside a quoted URL is not a
  *     use of `fs`, and a page of HTML inside a template literal is not either.
+ *
+ * So the text is read as the language reads it, a token at a time: a quote, a backtick or a
+ * `//` opens something only where code stands; a template literal's text runs to its own
+ * backtick, past an escaped one, and each `${` in it is code again - with its own strings,
+ * braces, comments and templates - up to the `}` that closes it; and a `/` opens a regular
+ * expression where an operand is due (after an operator, a `(`, a brace or a word such as
+ * `return`) and divides after a name, a number, a literal, a `)` or a `]`.
+ *
+ * Until 2026-11-09 it went a character at a time, and had lost its place in 118 of the 192
+ * modules it read. A quote opened a string even in a template's text - in
+ * `the hook's reader ...: ${disagree.join('\n  ')}`, written between backticks, the
+ * apostrophe opened one and the quotes in the substitution paired with the wrong partners -
+ * and so did a quote in a regular expression; braces were not counted; a comment was one only
+ * outside every template; without `dropStrings` no quote was read at all, so a backtick or a
+ * `/*` inside a string opened a template or a comment; and a template's text was kept as
+ * code. From such a place on, a comment could read as code (the false finding that showed it:
+ * hook.test.mjs, for comments naming `os.homedir()`), and code as text the scan never looked
+ * at - about 11,000 lines of the kit's code.
+ *
+ * Where the text cannot be read whole - a string that does not close on its line, a comment,
+ * a template, a substitution or a brace that does not close, a `}` that closes nothing - each
+ * place is pushed onto `unread` as `line N: what`, so a reader that lost its place says so
+ * instead of reading on.
  */
-function withoutCommentsAndStrings(src, dropStrings) {
+function withoutCommentsAndStrings(src, dropStrings, unread = []) {
   let out = '';
-  const stack = [];                       // 'template' / 'expr', for nested `${ }`
-  for (let i = 0; i < src.length; i += 1) {
+  const open = [];                        // [kind, index]: a brace, a substitution, a template literal's text
+  let operand = true;                     // a `/` here opens a regular expression
+  let i = 0;
+  const keep = (text) => { out += dropStrings ? blank(text) : text; };
+  const lost = (at, what) => unread.push(`line ${src.slice(0, at).split('\n').length}: ${what}`);
+  if (src.startsWith('#!')) { i = lineEnd(src, 0); out += blank(src.slice(0, i)); }
+  while (i < src.length) {
     const c = src[i];
-    if (!stack.length && c === '/' && src[i + 1] === '/') {
-      while (i < src.length && src[i] !== '\n') i += 1;
+    if (open.length && open[open.length - 1][0] === 'template literal') {
+      let j = i;
+      while (j < src.length && src[j] !== '`' && !(src[j] === '$' && src[j + 1] === '{')) j += src[j] === BACKSLASH ? 2 : 1;
+      keep(src.slice(i, j));
+      if (j >= src.length) break;
+      if (src[j] === '`') { out += dropStrings ? ' ' : '`'; open.pop(); operand = false; i = j + 1; continue; }
+      out += dropStrings ? ' ' : src.slice(j, j + 2);
+      open.push(['substitution', j]);
+      operand = true;
+      i = j + 2;
       continue;
     }
-    if (!stack.length && c === '/' && src[i + 1] === '*') {
-      i += 2;
-      while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) i += 1;
+    if (isSpace(c)) {
+      let j = i + 1;
+      while (j < src.length && isSpace(src[j])) j += 1;
+      out += src.slice(i, j);
+      i = j;
+      continue;
+    }
+    if (isWordChar(c)) {
+      let j = i + 1;
+      while (j < src.length && isWordChar(src[j])) j += 1;
+      const word = src.slice(i, j);
+      operand = OPERAND_AFTER.has(word) && !afterDot(src, i);
+      out += word;
+      i = j;
+      continue;
+    }
+    if (c === '/' && (src[i + 1] === '/' || src[i + 1] === '*')) {
+      const line = src[i + 1] === '/';
+      const close = line ? lineEnd(src, i) : src.indexOf('*/', i + 2);
+      if (close < 0) lost(i, 'a comment that does not close');
+      const end = close < 0 ? src.length : line ? close : close + 2;
+      out += blank(src.slice(i, end));
+      i = end;
+      continue;
+    }
+    if (c === "'" || c === '"') {
+      let j = i + 1;
+      while (j < src.length && src[j] !== c && src[j] !== '\n') j += src[j] !== BACKSLASH ? 1 : src.startsWith('\r\n', j + 1) ? 3 : 2;
+      if (src[j] !== c) lost(i, 'a string that does not close on its line');
+      const end = src[j] === c ? j + 1 : j;
+      keep(src.slice(i, end));
+      operand = false;
+      i = end;
+      continue;
+    }
+    if (c === '`') { out += dropStrings ? ' ' : c; open.push(['template literal', i]); i += 1; continue; }
+    if (c === '/' && operand) {
+      const end = regexEnd(src, i);
+      if (end > 0) { keep(src.slice(i, end)); operand = false; i = end; continue; }
+    }
+    if (c === '{') { out += c; open.push(['brace', i]); operand = true; i += 1; continue; }
+    if (c === '}') {
+      const [kind] = open.pop() ?? ['nothing'];
+      if (kind === 'substitution') { out += dropStrings ? ' ' : c; i += 1; continue; }
+      if (kind === 'nothing') lost(i, 'a } that closes nothing');
+      out += c;
+      operand = true;
       i += 1;
       continue;
     }
-    if (dropStrings && (c === "'" || c === '"')) {
-      const quote = c;
-      i += 1;
-      while (i < src.length && src[i] !== quote) { if (src[i] === '\\') i += 1; i += 1; }
-      out += ' ';
-      continue;
-    }
-    if (c === '`') {
-      out += ' ';
-      if (stack.length && stack[stack.length - 1] === 'template') stack.pop();
-      else stack.push('template');
-      continue;
-    }
-    if (c === '$' && src[i + 1] === '{' && stack.length) { out += ' '; i += 1; stack.push('expr'); continue; }
-    if (c === '}' && stack.length && stack[stack.length - 1] === 'expr') { out += ' '; stack.pop(); continue; }
-    if (c === '}' && stack.length && stack[stack.length - 1] === 'template') { out += ' '; stack.pop(); continue; }
+    if ((c === '+' || c === '-') && src[i + 1] === c) { out += c + c; operand = false; i += 2; continue; }
     out += c;
+    operand = c !== ')' && c !== ']';
+    i += 1;
   }
+  for (const [kind, at] of open) lost(at, `a ${kind} that does not close`);
   return out;
+}
+
+/** A space for what is dropped, and the line breaks it held, so the lines keep their numbers. */
+function blank(text) {
+  return text.includes('\n') ? ' ' + text.replace(/[^\n]/g, '') : ' ';
+}
+
+function lineEnd(src, from) {
+  const end = src.indexOf('\n', from);
+  return end < 0 ? src.length : end;
+}
+
+function isSpace(c) {
+  const n = c.charCodeAt(0);
+  return n === 32 || (n >= 9 && n <= 13) || (n > 127 && /\s/.test(c));
+}
+
+function isWordChar(c) {
+  const n = c.charCodeAt(0);
+  return (n >= 97 && n <= 122) || (n >= 65 && n <= 90) || (n >= 48 && n <= 57) || n === 95 || n === 36
+    || (n > 127 && !/\s/.test(c));
+}
+
+/** Whether the word at `at` is a property name: a `.` before it, and not a spread's `...`. */
+function afterDot(src, at) {
+  let before = at - 1;
+  while (before >= 0 && isSpace(src[before])) before -= 1;
+  return src[before] === '.' && src[before - 1] !== '.';
+}
+
+/** Where the regular expression opening at `start` ends, past its flags; -1 when none closes on its line. */
+function regexEnd(src, start) {
+  let inClass = false;
+  for (let j = start + 1; j < src.length && src[j] !== '\n'; j += 1) {
+    if (src[j] === BACKSLASH) {
+      if (src[j + 1] === '\n') return -1;
+      j += 1;
+    } else if (inClass) {
+      inClass = src[j] !== ']';
+    } else if (src[j] === '[') {
+      inClass = true;
+    } else if (src[j] === '/') {
+      let end = j + 1;
+      while (end < src.length && isWordChar(src[end])) end += 1;
+      return end;
+    }
+  }
+  return -1;
 }
 
 /** Every name an `import`/`export ... from`/`require()` clause binds. */
@@ -1086,6 +1207,18 @@ function namesInScope(src) {
   return names;
 }
 
+/**
+ * The builtins a module's text names as `name.` and never binds, sorted: the scan below, for
+ * one module. The places its reader could not read whole are pushed onto `unread`.
+ */
+function undeclaredBuiltins(raw, unread = []) {
+  const scope = namesInScope(withoutCommentsAndStrings(raw, false));
+  const code = withoutCommentsAndStrings(raw, true, unread);
+  const used = new Set();
+  for (const m of code.matchAll(/(?<![.\w$])([a-z_][a-z0-9_]*)\s*\./g)) used.add(m[1]);
+  return [...used].filter((name) => BUILTINS_NEEDING_AN_IMPORT.includes(name) && !scope.has(name)).sort();
+}
+
 /** Every .mjs under `dir`, recursively, skipping nothing the kit does not ship. */
 function mjsUnder(dir, out = []) {
   let entries;
@@ -1116,21 +1249,122 @@ test('no module names a Node builtin it never imported', () => {
   ];
   assert.ok(files.length > 100, `only ${files.length} modules found - the walk is not reaching the kit`);
   const undeclared = [];
+  const unread = [];
   for (const file of files) {
-    const raw = readText(file);
-    const scope = namesInScope(withoutCommentsAndStrings(raw, false));
-    const code = withoutCommentsAndStrings(raw, true);
-    const used = new Set();
-    for (const m of code.matchAll(/(?<![.\w$])([a-z_][a-z0-9_]*)\s*\./g)) used.add(m[1]);
-    for (const name of used) {
-      if (BUILTINS_NEEDING_AN_IMPORT.includes(name) && !scope.has(name)) {
-        undeclared.push(`${path.relative(path.resolve(KIT_ROOT, '..'), file)} uses '${name}.' and never imports node:${name}`);
-      }
+    const where = path.relative(path.resolve(KIT_ROOT, '..'), file);
+    const lost = [];
+    for (const name of undeclaredBuiltins(readText(file), lost)) {
+      undeclared.push(`${where} uses '${name}.' and never imports node:${name}`);
     }
+    for (const place of lost) unread.push(`${where}, ${place}`);
   }
+  assert.deepEqual(unread, [],
+    'the scan lost its place in these modules, so past each place it cannot tell their code from '
+    + 'their text:\n  ' + unread.join('\n  '));
   assert.deepEqual(undeclared, [],
     'these modules reference a builtin they never import, so the line throws ReferenceError '
-    + 'the first time it runs:\\n  ' + undeclared.join('\\n  '));
+    + 'the first time it runs:\n  ' + undeclared.join('\n  '));
+});
+
+// Found 2026-11-09, landing the commit hook's home fix: the test above failed, saying
+// hook.test.mjs "uses 'os.' and never imports node:os", where the file named `os.homedir()`
+// only in comments. Its reader had lost its place in a template literal holding `${...}` with
+// quotes inside and an apostrophe beside it, and from there a comment read as code - and code
+// can read as a string, which misses a real finding in silence. Each shape below is one way
+// that reader lost its place, or one a token-level reader could get wrong (a division read as
+// a regular expression), with what the scan must report for it, through the scan's own
+// `undeclaredBuiltins`; and a text that cannot be read whole is named, not read on.
+test('the builtin scan keeps its place through template literals, their substitutions, regular expressions and comments', () => {
+  const BS = String.fromCharCode(92);
+  // As hook.test.mjs writes it: an apostrophe in the text, quotes in the substitution.
+  const trigger = "`the hook's reader read another file than lib/machine.mjs:" + BS + "n  ${disagree.join('" + BS + "n  ')}`";
+  const shapes = [
+    ['a comment after that template literal is no code', [
+      "import fs from 'node:fs';",
+      'export function report(disagree) {',
+      "  fs.existsSync('x');",
+      '  return ' + trigger + ';',
+      '}',
+      "// Where node's os.homedir() reads USERPROFILE, the hook's own reader does not.",
+    ], []],
+    ['code after that template literal is code', [
+      "import fs from 'node:fs';",
+      'export function report(disagree) {',
+      '  const said = ' + trigger + ';',
+      "  fs.writeFileSync(path.join(os.tmpdir(), 'report.txt'), said);",
+      "  return 'done';",
+      '}',
+    ], ['os', 'path']],
+    ['the text of a template literal is no code', [
+      'export const page = `see https://nodejs.org/api/os.html for os.homedir()`;',
+    ], []],
+    ['an escaped backtick does not close a template literal', [
+      'export const fence = `a ' + BS + '` b`;',
+      '// os.homedir() is not called here',
+    ], []],
+    ['the braces, strings and templates of a substitution stay inside it', [
+      "export const list = (items) => `<ul>${items.map((item) => { return `<li>${item}</li>`; }).join('')}</ul>`;",
+      '// os.homedir() is not called here',
+      "export const where = path.join('a', 'b');",
+    ], ['path']],
+    ['a comment inside a substitution is no code', [
+      'export const one = `${ /* os.homedir() */ 1 }`;',
+    ], []],
+    ['a regular expression holding a quote opens no string', [
+      "export const apostrophe = /'/;",
+      'export const home = os.homedir();',
+      "export const name = 'x';",
+    ], ['os']],
+    ['a regular expression after return holding a backtick opens no template literal', [
+      'export function ticked(text) {',
+      '  return /`/.test(text);',
+      '  // os.homedir() is not called here',
+      '}',
+    ], []],
+    ['a regular expression holding a slash and a star opens no comment', [
+      'export const glob = /[/*]/;',
+      'export const home = os.homedir();',
+      '/** the end */',
+    ], ['os']],
+    ['a string holding backticks opens no template literal, so an import quoted in a comment binds nothing', [
+      "export const fence = '```';",
+      "// import os from 'node:os' is the line this module lacks",
+      'export const home = os.homedir();',
+    ], ['os']],
+    ['a string holding a slash and a star opens no comment, so a name declared after it is bound', [
+      "export const pattern = 'research/raw/*.md';",
+      "const path = { join: (...parts) => parts.join('/') };",
+      "export const where = path.join('a', 'b');",
+      '/** the end */',
+    ], []],
+    ['a slash after a name, a ) or a ] divides', [
+      'const total = 8, totals = [8];',
+      'export const a = total / os.cpus().length / 2;',
+      'export const b = (8) / path.sep.length / 2;',
+      'export const c = totals[0] / fs.constants.F_OK / 2;',
+    ], ['fs', 'os', 'path']],
+  ];
+  const misread = [];
+  for (const [shape, lines, expected] of shapes) {
+    const unread = [];
+    const found = undeclaredBuiltins(lines.join('\n') + '\n', unread);
+    if (found.join() !== expected.join()) misread.push(`${shape}: reported [${found.join(', ')}], not [${expected.join(', ')}]`);
+    if (unread.length) misread.push(`${shape}: not read whole (${unread.join('; ')})`);
+  }
+  const broken = [
+    ['const a = `never closed;\n', ['line 1: a template literal that does not close']],
+    ['const e = `${f(1)\n', ['line 1: a template literal that does not close', 'line 1: a substitution that does not close']],
+    ["const b = 'no end;\nconst c = 1;\n", ['line 1: a string that does not close on its line']],
+    ['function f() {\n  return 1;\n', ['line 1: a brace that does not close']],
+    ['const d = 1;\n}\n', ['line 2: a } that closes nothing']],
+    ['const g = 1;\n/* never closed\n', ['line 2: a comment that does not close']],
+  ];
+  for (const [text, expected] of broken) {
+    const unread = [];
+    withoutCommentsAndStrings(text, true, unread);
+    if (unread.join() !== expected.join()) misread.push(`${JSON.stringify(text)}: unread [${unread.join(', ')}], not [${expected.join(', ')}]`);
+  }
+  assert.deepEqual(misread, [], 'the scan misread these shapes:\n  ' + misread.join('\n  '));
 });
 
 // Found 2026-09-29 (break-test): `FETCHPROOF_HOME` naming a regular FILE - a leftover

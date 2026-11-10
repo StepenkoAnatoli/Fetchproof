@@ -5,6 +5,25 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: the test that refuses a module naming a Node builtin it never imported reads each module as
+  JavaScript does, and says where it cannot** (found 2026-11-09, landing the commit hook's home fix: the
+  test said hook.test.mjs "uses 'os.' and never imports node:os", for comments that named
+  `os.homedir()`). Its reader in test/hardening.test.mjs went a character at a time: a quote opened a
+  string even in a template literal's text or in a regular expression, braces were not counted, a
+  comment was one only outside every template literal, the pass that collects imports read no quotes at
+  all, and a template literal's text was kept as code. Past a template literal holding `${...}` with
+  quotes in it and an apostrophe beside them, or a regular expression holding a quote, the rest of a
+  module was read inside out: a comment could read as code - a false finding - and code as text. It had
+  lost its place in 118 of the 192 modules it scans, and about 11,000 lines of the kit's code had never
+  been looked at. It now reads tokens: a template literal's text up to its own backtick, past an escaped
+  one, each `${...}` as code with its own strings, braces, comments and template literals, and a `/` as
+  a regular expression where an operand is due. Read so, the kit still names no builtin it does not
+  import (checked: V8 parses each of the 192 modules with the reader's comments, or its literals' text,
+  taken out). A module it cannot read whole - a string that does not close on its line, a template
+  literal, a substitution, a brace or a comment that does not close, a `}` that closes nothing - now
+  fails the test, named with the line, instead of being read on; a new test holds the reader to the
+  shapes it lost its place on.
+
 - **Fixed: on a fail-closed machine an edit hook that crashes or stalls blocks the edit, and doctor shows the
   registration** (independent audit 2026-11-04, section 11, P0-3; the owner's decision of 2026-11-08, D3 a;
   ADR-0245, with the research in `docs/decisions/2026-11-09-edit-hook-on-failure`). `install-hooks` registered

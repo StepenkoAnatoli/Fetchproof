@@ -2140,8 +2140,7 @@ test('hygiene treats the quote-survived refresh as a refresh: no duplicate-url, 
 // while no module in either closure may name a network builtin.
 // A declaration starts a line or follows a semicolon on one (found 2026-10-26, Phase 4b mutation
 // I5: anchored at a line start only, an import of firecrawl.mjs written after the semicolon that
-// ends the fetch-failure.mjs import, on the same line, was not read). These comments hold no
-// quote marks: hardening's builtin scan pairs quotes across the regex literals here.
+// ends the fetch-failure.mjs import, on the same line, was not read).
 const STATIC_IMPORT = /(?:^|;)\s*(?:import|export)\b[^;'"]*?\bfrom\s*['"]([^'"]+)['"]|(?:^|;)\s*import\s*['"]([^'"]+)['"]/gm;
 const COLLECTOR_OR_TRANSPORT = /collect|firecrawl|transport|research|serpapi|searxng|search-session|browser-guard/;
 // The module builtin is refused with them: its createRequire loads any file by a string this
