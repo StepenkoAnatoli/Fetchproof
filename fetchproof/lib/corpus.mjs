@@ -1416,6 +1416,12 @@ const FILTERED = /<\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script
 // one of the nine with none of those after it (ADR-0203, amended 2026-11-08).
 const RAW_TEXT = /(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?![A-Za-z0-9._:-])/iy;
 const HTML_WHITE = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\f' || c === '\r';
+// GitHub's own processing of the HTML it writes reads an `<svg>` or a `<math>` element apart from the browser (the
+// reader gate's batch 2, rendered in both modes on 2026-11-10): where an HTML block leaves one open - no end tag of
+// its name in an HTML block after it - it writes nothing more after the next void element an HTML block holds
+// (`<hr>`, `<br>`, `<img>`, ...) in either mode, nor, in its markdown rendering, after the next thematic break.
+const FOREIGN = new Set(['svg', 'math']);
+const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'keygen', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
 
 // The name of the tag that starts at `p`, as the browser reads one: up to a space, a `/` or a `>`.
 const tagName = (text, p) => {
@@ -1486,6 +1492,9 @@ function feedHtml(owner, text, line, filter = true, whole = [text, 0]) {
     state = next;
   };
   let mdAt = owner.md ? 0 : -1;
+  // In a cell, the markdown rendering's reading starts from the browser's at the first markup the two may read apart:
+  // a `<table>` both read alike before it is open to both (the re-review of b228080, C37f-F7).
+  let mdFrom = null;
   const found = new Map();
   const next = (marker, from) => {
     let place = found.get(marker);
@@ -1510,7 +1519,10 @@ function feedHtml(owner, text, line, filter = true, whole = [text, 0]) {
       i = k;
       if (filter && sticky(FILTERED, text, k)) continue;
       const c = text[k + 1] ?? '';
-      if (mdAt < 0 && !mdAlike(text, k)) mdAt = k;
+      if (mdAt < 0 && !mdAlike(text, k)) {
+        mdAt = k;
+        if (owner.cell) mdFrom = { nest: owner.nest ? { ...owner.nest, levels: [...owner.nest.levels] } : null, mode: owner.mode };
+      }
       if (text.startsWith('<!--', k)) {
         if (text[k + 4] === '>') i = k + 4;
         else if (text.startsWith('->', k + 4)) i = k + 5;
@@ -1524,6 +1536,8 @@ function feedHtml(owner, text, line, filter = true, whole = [text, 0]) {
           const name = tagName(text, k + 2);
           if (name === 'select') owner.select = 0;
           if (owner.cell) cellTag(owner, name, true, line, k);
+          if (owner.cell && name === 'template' && owner.template?.depth) owner.template.depth -= 1;
+          if (filter && owner.foreign && [name, mdName(text, k + 2)].includes(owner.foreign.name)) owner.foreign = null;
           leave(3);
           i = k + 2;
         } else if (d === '>') i = k + 2;
@@ -1533,6 +1547,20 @@ function feedHtml(owner, text, line, filter = true, whole = [text, 0]) {
         if (name === 'select') owner.select = owner.select ? 0 : line + 1;
         else if (name === 'input' || name === 'keygen') owner.select = 0;
         if (owner.cell) cellTag(owner, name, false, line, k);
+        // A `<template>` in a cell takes the cells, rows and tables GitHub writes after it into that element, up to
+        // its end tag (C37f-F3), in the browser's reading: the markdown rendering's reads it as any element.
+        if (owner.cell && name === 'template') {
+          if (!owner.template?.depth) owner.template = { line: line + 1, k, depth: 0 };
+          owner.template.depth += 1;
+        }
+        // An `<svg>` or a `<math>` an HTML block opens, and a void element an HTML block writes after one left open
+        // where its block ended (`foreign`; the reader gate's batch 2).
+        if (filter && !owner.cell) {
+          const md = mdName(text, k + 1);
+          const named = FOREIGN.has(name) ? name : FOREIGN.has(md) ? md : null;
+          if (named && !owner.foreign) owner.foreign = { line: line + 1, name: named, ended: false, tag: true };
+          else if (owner.foreign?.ended && VOID.has(name)) owner.foreignHit ??= { line: line + 1, tag: name, foreign: owner.foreign };
+        }
         const raw = owner.raw ? null : sticky(RAW_TEXT, text, k + 1);
         // The browser opens raw text where its own reading of the name (`name`) is the raw-text one; past a
         // vertical tab, a quote mark or `=` after it only GitHub's markdown rendering does, and the words name
@@ -1544,8 +1572,11 @@ function feedHtml(owner, text, line, filter = true, whole = [text, 0]) {
     } else {
       const c = text[i];
       const white = HTML_WHITE(c);
-      if (c === '>' && state !== 4 && state !== 5) leave(0);
-      else if (state === 3) { if (white || c === '/') state = 7; }
+      if (c === '>' && state !== 4 && state !== 5) {
+        // An `<svg/>` or a `<math/>` closes itself, and leaves nothing open (`foreign`).
+        if (owner.foreign?.tag) owner.foreign = text[i - 1] === '/' ? null : { ...owner.foreign, tag: false };
+        leave(0);
+      } else if (state === 3) { if (white || c === '/') state = 7; }
       else if (state === 7) { if (!white && c !== '/') state = 8; }
       else if (state === 8) { if (c === '/') state = 7; else if (c === '=') state = 6; }
       else if (state === 6) { if (c === '"') state = 4; else if (c === "'") state = 5; else if (!white) state = 9; }
@@ -1556,9 +1587,10 @@ function feedHtml(owner, text, line, filter = true, whole = [text, 0]) {
   }
   owner.state = state;
   if (mdAt < 0) return;
-  const md = (owner.md ??= { state: 0, since: 0, sinceSpan: 0, raw: null });
+  const md = (owner.md ??= { state: 0, since: 0, sinceSpan: 0, raw: null, ...mdFrom });
   md.span = owner.span;
   md.cell = owner.cell;
+  md.last = owner.last;
   feedMarkdown(md, text, line, filter, mdAt, whole);
   if (md.raw && !owner.raw) owner.raw = { ...md.raw, markdown: true };
   if (md.part) {
@@ -1576,21 +1608,59 @@ function feedHtml(owner, text, line, filter = true, whole = [text, 0]) {
 // cell's own `</table>` closes it; a row or a cell written inside it is that table's, which the browser builds
 // with rows of its own (rendered, 2026-11-10: a reading of GitHub's table that counts every row under it counts
 // them too). `</td>` and `</th>` end the cell alone, the row keeping its cells, and the end tag of a group the
-// cell is not in is dropped.
+// cell is not in is dropped. The cell's own end tag (`</td>` in a row, `</th>` in the header) leaves the browser in
+// the row, where a `<table>` ends the table: GitHub then cuts the row and leaves the rest of the table as loose text
+// (the re-review of b228080, C37f-F1). Tables do not nest directly: a `<table>` in the table the cell opened closes
+// it and opens another, and only a caption holds one, so in `<table><table></table></table>` the last `</table>`
+// ends the cell's table (C37f-F2), and `<table><table></table>` stands whole in the cell (C37f-F6).
 const PART_START = new Set(['caption', 'col', 'colgroup', 'tbody', 'td', 'tfoot', 'th', 'thead', 'tr']);
 const partEnd = (name, cell) => name === 'table' || name === 'tr' || name === (cell === 'head' ? 'thead' : 'tbody');
 // A tag `reader` (the browser's reading or the markdown rendering's) reads in text in a cell, `end` if an end
-// tag: the first that changes the table is its `part`, `{ line, k, tag }`; a `<table>` the cell opens is its
-// `nest` until the cell closes it, `{ depth, line, k, tag }`, and is its part, with `rows`, once a row or a
-// cell starts inside it (a caption, a column or a row group alone builds no row).
+// tag: the first that changes the table is its `part`, `{ line, k, tag }`, with `ends` where it ends the table
+// there (`ended`, so a `<select>` after it is no cell's: C37f-F4); a `<table>` the cell opens is its `nest` until
+// the cell closes it, `{ levels, line, k, tag }` - a level for each table open in it, true where its caption is
+// open - and is its part, with `rows`, once a row or a cell starts inside it (a caption, a column or a row group
+// alone builds no row). `mode` is where the browser is past the cell's own end tag: 'row', or 'table' past a tag
+// that ended the row in the row's last cell (`last`). There a start tag of `td` or `th` adds a cell at the row's
+// end, and one of a caption, a column or a row group, `</tbody>` or `</tr>`, ends the row, and the row GitHub writes
+// next - the kit's next row, or the one a writer adds - stands in the table as written (the gate's batch 2: both
+// modes showed every such page whole with a row appendRow wrote, rendered 2026-11-10); a row, or a cell past such a
+// tag, adds a row, and `<table>` or `</table>` ends the table.
 function cellTag(reader, name, end, line, k) {
   if (reader.part) return;
+  const part = (tag, ends = false) => {
+    reader.part = { line: line + 1, k, tag, ...(ends ? { ends: true } : {}) };
+    if (ends) { reader.ended = true; reader.select = 0; }
+  };
   if (reader.nest) {
-    if (name === 'table') reader.nest.depth += end ? -1 : 1;
+    const { levels } = reader.nest;
+    const top = levels.length - 1;
+    if (name === 'table' && end) levels.pop();
+    else if (name === 'table') {
+      if (levels[top]) levels.push(false);
+      else levels[top] = false;
+    } else if (name === 'caption') levels[top] = !end;
     else if (!end && (name === 'tr' || name === 'td' || name === 'th')) reader.part = { ...reader.nest, rows: true };
-    if (!reader.nest.depth) reader.nest = null;
-  } else if (!end && name === 'table') reader.nest = { depth: 1, line: line + 1, k, tag: '<table>' };
-  else if (end ? partEnd(name, reader.cell) : PART_START.has(name)) reader.part = { line: line + 1, k, tag: `<${end ? '/' : ''}${name}>` };
+    else if (!end && PART_START.has(name)) levels[top] = false;
+    if (!levels.length) reader.nest = null;
+    return;
+  }
+  if (end && name === (reader.cell === 'head' ? 'th' : 'td')) {
+    reader.mode ??= 'row';
+    return;
+  }
+  if (!end && name === 'table') {
+    if (reader.mode) part('<table>', true);
+    else reader.nest = { levels: [false], line: line + 1, k, tag: '<table>' };
+    return;
+  }
+  if (end ? !partEnd(name, reader.cell) : !PART_START.has(name)) return;
+  if (end && name === 'table') return part('</table>', true);
+  if (reader.last && reader.cell === 'row' && (end || name !== 'tr') && !((name === 'td' || name === 'th') && reader.mode === 'table')) {
+    reader.mode = name === 'td' || name === 'th' ? undefined : 'table';
+    return;
+  }
+  part(`<${end ? '/' : ''}${name}>`);
 }
 
 // GitHub's markdown rendering (`gh api markdown`'s mode markdown, the API's default) reads the HTML
@@ -1926,6 +1996,15 @@ export function hiddenLines(lines) {
       owner.unsure ??= { record: { kind: 'tag', line: at, raw: name, ...(markdown ? { markdown } : {}), ...(pi ? { pi } : {}) }, line: at, why: 'raw' };
       owner.raw = null;
     }
+    // So does a void element an HTML block holds, once an earlier block left an `<svg>` or a `<math>` open: GitHub
+    // writes nothing more after it, in either mode (`foreign`; the reader gate's batch 2). One this block opens and
+    // leaves open waits for the next.
+    if (owner.foreignHit) {
+      const { line: at, tag, foreign } = owner.foreignHit;
+      owner.unsure ??= { record: { kind: 'tag', line: foreign.line, foreign: foreign.name, hit: tag }, line: at, why: 'foreign' };
+      owner.foreignHit = null;
+    }
+    if (owner.foreign) owner.foreign.ended = true;
     // So does an HTML block that leaves GitHub's markdown rendering and the browser in different states:
     // what GitHub writes after it - a `>`, a quote mark, a `-->`, a paragraph's raw HTML - ends what one
     // is left in and not the other's, or is read by one in text and hidden from the other, which no
@@ -2347,6 +2426,10 @@ export function hiddenLines(lines) {
         // cmark-gfm leaves a thematic break open, and it takes a blank line after it (`blankDef`, C37e-F1).
         const top = stack[stack.length - 1];
         if (top?.type === 'footnote') top.taker = true;
+        // Past an `<svg>` or a `<math>` an HTML block left open, GitHub's markdown rendering writes nothing after a
+        // thematic break (`foreign`; the reader gate's batch 2).
+        const owner = innermost();
+        if (owner.foreign?.ended) owner.unsure ??= { record: { kind: 'tag', line: owner.foreign.line, foreign: owner.foreign.name, markdown: true }, line: line + 1, why: 'foreign' };
         return;
       } else if (!indented && depth < 100 && (k = sticky(FOOTNOTE, s, fns))) {
         // A table it ends is ended by a footnote definition (`endWhy` 'footnote'), which the reader names.
@@ -2407,10 +2490,11 @@ export function hiddenLines(lines) {
         tip.nonEmpty += Math.min(rowCells(s.slice(fns, -1)), tip.cols);
         wasRowOf[line] = tip.line;
         if (segs[line] === 1) rowOf[line] = tip.line;
-        // A cell past the header's is dropped, and what it holds with it.
+        // A cell past the header's is dropped, and what it holds with it. The header's last column is the row's last
+        // cell (`last`), past which GitHub writes no cell of its own.
         const bounds = [];
         rowCellTexts(s.slice(fns, -1), tip.cols, bounds).forEach((text, k) => pending.push({ text, lines: [line], cell: 'row',
-          place: [segAt + fns + bounds[k][0], segAt + fns + bounds[k][1]], ...heldNow() }));
+          place: [segAt + fns + bounds[k][0], segAt + fns + bounds[k][1]], ...(k === tip.cols - 1 ? { last: true } : {}), ...heldNow() }));
         textSeg = true;
         return;
       } else {
@@ -2630,7 +2714,11 @@ export function hiddenLines(lines) {
     }
     return made;
   };
-  for (const { text, lines: where, spans, links, cell, place, hider: own, foot } of pending) {
+  // The tables a tag in one of their cells ended (`ends`), by their header's 0-based line, with that tag's record: the
+  // browser reads the rest of their cells as no cell's, where no cell's end closes a `<select>` (the re-review of
+  // b228080, C37f-F4).
+  const endedTables = new Map();
+  for (const { text, lines: where, spans, links, cell, place, hider: own, foot, last } of pending) {
     if (!spans?.length || (foot && foot.order === undefined)) continue;
     const holder = foot;
     const hider = own ?? (foot ? below(foot, where[0]) : null);
@@ -2651,10 +2739,17 @@ export function hiddenLines(lines) {
     }
     // In a shown cell, a tag GitHub writes as it stands that changes the table the browser builds - a row or
     // a cell it ends, a table it opens or ends - leaves that table in doubt (`part`; the reader gate's batch 1,
-    // 2026-11-09): the first such tag, and where it is in the text.
-    scratch.cell = hider ? null : cell ?? null;
+    // 2026-11-09): the first such tag, and where it is in the text. A cell of a table a tag in an earlier cell ended
+    // is read as no cell's (`endedBy`).
+    const tableOf = cell === 'head' ? where[0] : cell ? wasRowOf[where[0]] : -1;
+    const endedBy = cell ? endedTables.get(tableOf) ?? null : null;
+    scratch.cell = hider || endedBy ? null : cell ?? null;
+    scratch.last = Boolean(last);
     scratch.part = null;
     scratch.nest = null;
+    scratch.mode = undefined;
+    scratch.ended = false;
+    scratch.template = null;
     let part = null;
     for (const { start, end } of u ? [] : spans) {
       while (nl >= 0 && nl < start) { row += 1; nl = text.indexOf('\n', nl + 1); }
@@ -2681,26 +2776,32 @@ export function hiddenLines(lines) {
     // record's own.
     if (!u && scratch.state === 1 && scratch.since) u = { kind: 'comment', line: scratch.since, why: 'inline', start: scratch.sinceSpan };
     if (!u && scratch.md?.state === 1 && !scratch.state) u = { kind: 'comment', line: scratch.md.since, why: 'inline', start: scratch.md.sinceSpan, markdown: true };
-    if (!u && scratch.select && !cell) u = { kind: 'tag', line: scratch.select, why: 'select' };
-    // A cell's end closes a `<select>` (G-5); a thread reads on, past a text in doubt no more.
-    if (cell) scratch.select = 0;
+    // A `<template>` its cell leaves open takes the cells, rows and tables GitHub writes after it into that element
+    // (the re-review of b228080, C37f-F3), so what follows is read as past raw text.
+    if (!u && scratch.cell && scratch.template?.depth) u = { kind: 'tag', line: scratch.template.line, why: 'raw', raw: 'template', template: true, start: where[0] + 1 };
     // A table's part leaves its own table in doubt, and nothing after it: the browser builds the next table
     // apart. So does a `<table>` the cell leaves open. Its remedy names the tag over the line, so the cell's
     // place in it is kept (`place`).
     part ??= scratch.nest ?? (scratch.md?.nest ? { ...scratch.md.nest, markdown: true } : null);
-    if (!u && part) {
-      const at = where[0];
-      const record = { kind: 'tag', line: part.line, inline: true, part: part.tag, ...(part.rows ? { rows: true } : {}),
-        ...(part.markdown ? { markdown: true } : {}), sinceAt: [lines[at], cellPlace(lines[at], place, part.at)] };
-      rowMarks.push([cell === 'head' ? at : wasRowOf[at], { record, line: part.line, why: 'part' }]);
-      continue;
-    }
+    const head = where[0];
+    const partRecord = part && scratch.cell ? { kind: 'tag', line: part.line, inline: true, part: part.tag, ...(part.rows ? { rows: true } : {}),
+      ...(part.ends ? { ends: true } : {}), ...(part.markdown ? { markdown: true } : {}), sinceAt: [lines[head], cellPlace(lines[head], place, part.at)] } : null;
+    // But a part that ends its table there (`ends`) leaves the rest of its cells outside any table, where a `<select>`
+    // after it - in its cell, or a later one of that table - takes in what GitHub writes after it (C37f-F4).
+    const ender = scratch.ended && partRecord ? partRecord : endedBy;
+    if (scratch.ended && partRecord) endedTables.set(tableOf, partRecord);
+    if (!u && scratch.select && (!cell || ender)) u = { kind: 'tag', line: scratch.select, why: 'select', ...(ender ? { ended: ender } : {}) };
+    // A cell's end closes a `<select>` (G-5); a thread reads on, past a text in doubt no more.
+    if (cell && !ender) scratch.select = 0;
+    if (partRecord && (!u || u.ended)) rowMarks.push([cell === 'head' ? head : wasRowOf[head], { record: partRecord, line: part.line, why: 'part' }]);
     if (!u) continue;
     if (hider) scratch.done = true;
     const { raw, start, markdown, quoted, pi } = u;
     const glued = !u.record && start !== undefined && gluedOnLine(text, where, spans, links, start);
     const mark = u.record ? { record: u.record, line: u.line, why: u.why }
       : { record: { kind: u.kind, line: u.line, inline: true, start, ...(raw ? { raw } : {}), ...(markdown ? { markdown, quoted } : {}), ...(pi ? { pi } : {}), ...(glued ? { glued } : {}) }, line: u.line, why: u.why };
+    if (u.template) mark.record.template = true;
+    if (u.ended) mark.record.ended = u.ended;
     const key = holder || null;
     if (!earliest.has(key) || u.line < earliest.get(key).line) earliest.set(key, mark);
     if (wasRowOf[where[0]] >= 0) rowMarks.push([wasRowOf[where[0]], mark]);
@@ -3101,6 +3202,72 @@ function readTable(text, header) {
         done.second = { line: at, table: start + 1 };
       }
       out.problems.push({ kind: 'table-split', line: at, detail, text: lines[second.line].trim() });
+    }
+    // A later table the header search would take as well - led by `ID`, or with the header's columns - that GitHub
+    // hides with the rest of the file, a block that is never closed holding it, or inside an HTML block, or that it may
+    // hide (`doubtOf`): the checks read the table above it, while the file may mean the one GitHub hides, which no check
+    // reads (the reader gate's batch 2: an archived copy or another table led by `ID` above the live one; ADR-0203,
+    // amended 2026-11-10). One a comment that is closed holds, or a closed fence, is a copy kept for the record or an
+    // example, and shown so. One GitHub may show is named only where no table before it is in doubt already: decision 8
+    // names the first in doubt, and its remedy settles the rest (as a second table's, ADR-0206).
+    let later = -1;
+    const hides = (i) => {
+      const by = hidden[i];
+      if (by && (by === read.open || by.kind === 'html')) return true;
+      if (done.doubt) return false;
+      if (!by) return read.heads[i] === true && Boolean(read.doubtOf(i));
+      return by.kind === 'tag' || (by.kind === 'comment' && Boolean(read.doubtOf(i)));
+    };
+    for (let i = 0; !second && i < lines.length; i += 1) {
+      if (i === start || !headerAt(lines, i, header) || earlier(place(i), place(start)) <= 0 || !hides(i)) continue;
+      if (later < 0 || earlier(place(i), place(later)) < 0) later = i;
+    }
+    if (later >= 0) {
+      const by = hidden[later];
+      const maybe = !by || by.kind === 'comment' ? read.doubtOf(later) : by.kind === 'tag' && by !== read.open ? read.doubtOf(later) ?? { record: by, closer: -1 } : null;
+      const [reason, remedy] = maybe ? doubtWords(maybe)
+        : by === read.open && by.runaway ? [`an HTML comment that starts at line ${by.line} is cut off at line ${by.runaway}, where the block `
+          + 'holding it ends, and GitHub leaves it open to the end of the file', 'close the comment inside its block']
+          : by === read.open ? [`${blockNamed(by)} is never closed, and the rest of the file is in it on GitHub`, 'close it where it should end']
+            : [`it stands inside ${blockNamed(by)}, which GitHub writes out as it stands and not as a table`,
+              'end the HTML block with a blank line above the table'];
+      out.problems.push({
+        kind: 'table-split',
+        line: later + 1,
+        detail: `\`${lines[later].trim().slice(0, 40)}\` heads a table after the table at line ${start + 1} that the checks read, and `
+          + `${maybe ? 'cannot be judged' : 'GitHub hides it'}: ${reason}, so no check can tell which of the two the file means - ${remedy}`,
+        text: lines[later].trim(),
+      });
+      done.later = { line: later + 1, table: start + 1, reason, remedy, maybe: Boolean(maybe) };
+    }
+    // The end of the file past the table read, which GitHub does not show as Markdown: a block the body never
+    // closes that starts below the table and takes in the rest - a comment, a tag, a fence, an HTML block of type 1,
+    // 3, 4 or 5, a comment cut off where its block ends - or decision 8's doubt there (`endUnsure`: raw HTML that
+    // leaves the browser in a comment or a quoted value, an `<svg>` or a `<math>` left open past a break or a void
+    // element, ...). The checks read the table, and no check can tell what the file means past it (the lead's
+    // decision 10; ADR-0203, amended 2026-11-10). A fence or a `<pre>` shows the rest as code or as text, but no
+    // paragraph, heading or table in it.
+    if (!second && later < 0 && !done.doubt) {
+      let last = start + 1;
+      while (last + 1 < lines.length && read.rowOf[last + 1] === start) last += 1;
+      const { open, endUnsure: u } = read;
+      const hiding = open && open.line - 1 > last ? open : null;
+      const maybe = u && u.line - 1 > last && (!hiding || u.line < hiding.line) ? u : null;
+      if (hiding || maybe) {
+        const at = maybe ? maybe.line : hiding.line;
+        const [reason, remedy] = maybe ? doubtWords({ record: maybe.record, closer: -1, after: maybe.line, why: maybe.why })
+          : hiding.runaway ? [`an HTML comment that starts at line ${hiding.line} is cut off at line ${hiding.runaway}, where the `
+            + 'block holding it ends, and GitHub leaves it open to the end of the file', 'close the comment inside its block']
+            : [`${blockNamed(hiding)} is never closed, and the rest of the file is in it on GitHub`, 'close it where it should end'];
+        out.problems.push({
+          kind: 'table-split',
+          line: at,
+          detail: `the end of the file past the table at line ${start + 1} that the checks read ${maybe ? 'cannot be judged' : 'is not shown as Markdown on GitHub'}: `
+            + `${reason}${maybe ? ', so no check can tell whether GitHub shows it' : ''} - ${remedy}`,
+          text: lines[at - 1].trim(),
+        });
+        done.end = { line: at, table: start + 1, reason, remedy, maybe: Boolean(maybe) };
+      }
     }
   } else {
     // No table is read, so no check reads a row: the header that is not one is named, with why.
@@ -4394,12 +4561,33 @@ function doubtWords({ record, closer, after, why }) {
       return [`${where} a \`<?\` before a character past ASCII, and a \`<\` before its \`>\` that ${reader} reads as part of a `
         + `processing instruction if it takes that character for a letter, and as HTML if not${runsIn}`, record.inline ? escape : 'write each `<` between that `<?` and the next `>` as `&lt;`'];
     }
+    // A `<template>` its cell leaves open (the re-review of b228080, C37f-F3).
+    if (record.template) {
+      return [`${where} a \`<template>\` start tag in a cell, which GitHub writes as it stands and the cell does not close, and the `
+        + `browser takes the cells, rows and tables GitHub writes after it into that element${runsIn}`, escape];
+    }
     return [`${where} a \`<${record.raw}>\` start tag that GitHub writes as it stands, and ${reader} reads what GitHub writes `
       + `after it as that element's text${runsIn}`, record.inline ? escape : 'write its `<` as `&lt;`'];
   }
   if (why === 'select') {
+    // Past the tag of a table's part that ended its table, no cell's end closes it (the re-review of b228080, C37f-F4).
+    if (record.ended) {
+      const ender = openerAt(...record.ended.sinceAt);
+      return [`a \`<select>\` at line ${record.line} stands in a cell past the \`${record.ended.part}\` at line ${record.ended.line}, which ends `
+        + 'its table there, so no cell\'s end closes it, and the browser drops the tables GitHub writes after it until the select is closed',
+      `write ${openerNamed(ender)} at line ${record.ended.line} as \`&lt;${ender.label.slice(1)}\``];
+    }
     return [`a \`<select>\` at line ${record.line} is left open where its block ends, and the browser drops the tables GitHub `
       + 'writes after it until the select is closed', 'close the select inside its block'];
+  }
+  // An `<svg>` or a `<math>` an HTML block left open, and after it a void element an HTML block holds, or a thematic
+  // break (`foreign`; the reader gate's batch 2).
+  if (why === 'foreign') {
+    const tag = `\`<${record.foreign}>\``;
+    const past = record.hit ? `the \`<${record.hit}>\` in the HTML block at line ${after}` : `the thematic break at line ${after}`;
+    return [`an HTML block leaves ${record.foreign === 'svg' ? 'an' : 'a'} ${tag} element open at line ${record.line}, and `
+      + `${record.hit ? 'GitHub' : "GitHub's markdown rendering"} writes nothing it shows after ${past}`,
+    `close the ${tag} element with \`</${record.foreign}>\` inside its block`];
   }
   if (why === 'value') {
     return [`${blockNamed(record)} is left open in a quoted value where its HTML block ends, and a quote mark GitHub writes may `
@@ -4414,10 +4602,11 @@ function doubtWords({ record, closer, after, why }) {
   if (why === 'part') {
     const name = record.part.replace(/[</>]/g, '');
     const effect = record.part === '</table>' ? 'ends the table there, and the rows after it are not in it'
-      : record.part === '<table>' && record.rows ? 'builds a table inside the cell, with rows of its own'
-        : record.part === '<table>' ? 'opens a table inside the cell, which takes in the cells and rows after it'
-          : name === 'td' || name === 'th' ? 'ends the cell there and opens another, which moves the cells after it one place on'
-            : 'ends the cell and its row there, and reads what follows as another row';
+      : record.ends ? 'ends the table there, past the end of its cell or its row before it, and the rows after it are not in it'
+        : record.part === '<table>' && record.rows ? 'builds a table inside the cell, with rows of its own'
+          : record.part === '<table>' ? 'opens a table inside the cell, which takes in the cells and rows after it'
+            : name === 'td' || name === 'th' ? 'ends the cell there and opens another, which moves the cells after it one place on'
+              : 'ends the cell and its row there, and reads what follows as another row';
     return [`the raw HTML at line ${record.line} holds a \`${record.part}\` in a cell, which GitHub writes as it stands, and ${reader} `
       + `reads it as part of the table: it ${effect}`, `write ${openerNamed(opener)} at line ${record.line} as \`&lt;${opener.label.slice(1)}\``];
   }
@@ -4479,6 +4668,12 @@ function doubtWords({ record, closer, after, why }) {
  *   may - one a tag or a comment hides that GitHub may close earlier, with the `reason` and `remedy`
  *   of `doubtWords` - as no check reads its rows and a row written to the first could repeat an id it
  *   holds (`kind` 'second', with its `line` and the `table` read; F01's second-table residual, ADR-0206).
+ * - a later table the header search would take, which GitHub hides with a block never closed or inside
+ *   an HTML block, or may hide, as the file may mean that one (`kind` 'later', with its `line`, the
+ *   `table` read, the `reason` and `remedy`, and `maybe`; the reader gate's batch 2, ADR-0203);
+ * - the end of the file past the table read, in a block the body never closes or past decision 8's
+ *   doubt, which GitHub does not show as Markdown, or may hide (`kind` 'end', with the `line` it
+ *   starts at, the `table` read, the `reason` and `remedy`, and `maybe`; ADR-0203, amended 2026-11-10).
  *
  * Nor is a row written to a table the reader stops in above rows GitHub still shows (`kind` 'split',
  * the `line` it names, the `table` header's line and the reader's `detail`): it was numbered from the
@@ -4495,11 +4690,13 @@ export function tableHidden(text, header) {
 // `tableHidden` with the table the reader found, which the writers then write into. The file is
 // read once: the reader's lines and blocks are judged here too.
 function writeCheck(text, header) {
-  const { out: table, lines, read, uncertain, unread, doubt, second } = readTable(text, header);
+  const { out: table, lines, read, uncertain, unread, doubt, second, later, end } = readTable(text, header);
   if (uncertain) return { table, hidden: { kind: 'uncertain', line: uncertain.line, ref: uncertain.ref, name: uncertain.name, open: false } };
   if (unread) return { table, hidden: { kind: 'unread', ...unread, open: false } };
   if (doubt) return { table, hidden: { kind: 'doubt', ...doubt, open: false } };
   if (second) return { table, hidden: { kind: 'second', ...second, open: false } };
+  if (later) return { table, hidden: { kind: 'later', ...later, open: false } };
+  if (end) return { table, hidden: { kind: 'end', ...end, open: false } };
   if (table.found) {
     const split = table.problems.find((problem) => problem.kind === 'table-split');
     const unshown = split?.unshown ? { unshown: split.unshown } : {};
@@ -4579,6 +4776,20 @@ function tableHiddenError(rel, hidden) {
         + `checks read, and GitHub shows both, but no check reads the second one. ${then}Move its rows into the table at `
         + `line ${hidden.table} and remove its header, or put it in an HTML comment if it is a copy kept for the record, then `
         + 'run again.';
+  } else if (hidden.kind === 'later') {
+    // A later table the header search would take that GitHub hides, or may hide (the reader gate's batch 2).
+    detail = `the table at line ${hidden.line}, after the table at line ${hidden.table} that the checks read, `
+      + `${hidden.maybe ? 'cannot be judged' : 'is hidden on GitHub'}: ${hidden.reason}${hidden.maybe ? ', so no check can tell whether GitHub shows it' : ''}. `
+      + `The checks read the table at line ${hidden.table}, and a row written now would go there, while the file may mean the one `
+      + `GitHub hides. ${hidden.remedy[0].toUpperCase()}${hidden.remedy.slice(1)}, then run again.`;
+  } else if (hidden.kind === 'end') {
+    // The end of the file past the table read, which GitHub does not show as Markdown, or may hide (decision 10).
+    detail = (hidden.maybe
+      ? `the end of the file, past the table at line ${hidden.table} that the checks read, cannot be judged: ${hidden.reason}, so no `
+        + `check can tell whether GitHub shows what the file holds from line ${hidden.line} on. `
+      : `the end of the file, past the table at line ${hidden.table} that the checks read, is not shown as Markdown on GitHub: `
+        + `${hidden.reason}, so no check can tell what the file means from line ${hidden.line} on. `)
+      + `${hidden.remedy[0].toUpperCase()}${hidden.remedy.slice(1)}, then run again.`;
   } else if (hidden.kind === 'split' && hidden.unshown) {
     // A row whose ID or Status GitHub shows otherwise than the reader reads it (ADR-0244).
     detail = `the table at line ${hidden.table} holds a row GitHub shows otherwise than the kit reads it - at line ${hidden.line}, `

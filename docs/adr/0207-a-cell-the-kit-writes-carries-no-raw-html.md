@@ -1,6 +1,6 @@
 # ADR-0207 — A cell the kit writes carries no raw HTML: each `<` is escaped, but a URL's
 
-- **Date:** 2026-11-08 (amended twice the same day, three times on 2026-11-09 and three times on 2026-11-10, below)
+- **Date:** 2026-11-08 (amended twice the same day, three times on 2026-11-09 and four times on 2026-11-10, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/corpus.mjs` (`escapeRawHtml`; `escapedCells` behind `appendRow` and
   `upsertRow`), `fetchproof/lib/artifact-state.mjs` (`findingsReviewState`),
@@ -887,3 +887,22 @@ Rejected alternatives:
 
 Trigger to revisit, added: GitHub's autolink keeps a trailing dot - try such a run again; a caller passes `codeSpan` a
 text the fallback can reach - name the shortcodes, mentions and addresses it holds where it is called.
+
+## Amendment, 2026-11-10 - a `<template>`, an `<svg>` or a `<math>`, and a tag that ends a table in a cell are escaped as any raw HTML is
+
+- **Context.** The reader gate's second batch of random pages and the re-review of b228080 (ADR-0239, amended
+  2026-11-10) found more raw HTML that changes the table the browser builds, or what GitHub writes after it: a
+  `<template>` a cell leaves open, `</td>` then `<table>` in one cell, `<table><table></table></table>`, a `<select>`
+  past a tag that ended its table, and an `<svg>` or a `<math>` an HTML block leaves open. The reader now reads each
+  (ADR-0203, amended 2026-11-10), and judges a tag in a row's last cell that ends only that cell or the row. The
+  question for this ADR was whether the writers could write one.
+- **Decision: no change.** Decision 1 covers each: every cell but a URL is written with a backslash before each `<`
+  (`escapeRawHtml`), a URL with its `<` as `%3C` (`escapeUrl`), and GitHub writes neither as a tag. Checked on
+  2026-11-10 for eleven shapes - `<template>`, `<template><tr><td>x`, `<svg>`, `<math>`, `<svg><hr>`,
+  `</td><table></table>`, `<table><table></table></table>`, `<table><table></table>`, `</table><select>`,
+  `<td><table>`, and a table inside a caption - in a prose cell and in a URL, written by `appendRow`: each row was
+  written escaped and both tables read back judged. A row `appendRow` writes below a row whose last cell holds such a
+  tag, written by someone else, was rendered: both modes showed it in the table where the reader judges it, and not
+  where the reader refuses (the re-review's P2 and N3).
+
+Trigger to revisit: as the amendments above.

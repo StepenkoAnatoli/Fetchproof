@@ -5,6 +5,34 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a later table GitHub hides, a block never closed below the table read, an `<svg>` or a `<math>` an HTML
+  block leaves open, and four tags in a cell no longer let the reader judge a table GitHub hides, or a page whose end
+  it does not show; the gate owes the sentinel unless GitHub shows the table between, and its frozen corpus takes the
+  reader gate's second batch and the re-review's pages** (the reader gate's second batch of random pages; the
+  re-review of b228080, C37f-F1 to C37f-F8; ADR-0203, ADR-0204, ADR-0206, ADR-0207 and ADR-0239, amended). The reader
+  judged an earlier table led by an `ID` cell - an archived copy, or a table of another kind - which GitHub shows with
+  the reader's rows, while a block below it that the file never closes (`<SCRIPT`, a fence, a comment), or an HTML
+  block, hides the live table: every check stayed off the table the file means, and the gate's sentinel clause had
+  excused it. The reader now names the first such later table, and the writers refuse beside it (`TABLE_HIDDEN`,
+  `later`), with the block's remedy; a copy kept in a closed comment or a closed fence is shown so, and judged. Below
+  the table read, a block the file never closes - a comment, a tag, a fence, a `<pre>`, a `<script>` and the other
+  HTML blocks that run to an end marker - or raw HTML that may hide what follows takes in the rest of the file, which
+  GitHub shows nothing of as Markdown, while the table shows: the writers wrote into the table there, and now refuse
+  (`TABLE_HIDDEN`, `end`), with the remedy to close the block. An `<svg>` or a `<math>` an HTML block leaves open makes
+  GitHub write nothing it shows after the next `<hr>`, `<br>` or `<img>` an HTML block holds, and in its markdown
+  rendering after the next thematic break: what follows it is in doubt now, the tables and the end of the file, with
+  the remedy to close the element. In a cell, a `<table>` past the cell's own `</td>` or `</th>`, the last `</table>`
+  of `<table><table></table></table>`, a `<template>` the cell leaves open, and a `<select>` past a tag that ended its
+  table cut or hid the table where the reader judged it; each is read as the browser builds the table now,
+  `<table><table></table>` (shown whole) is judged again, and a tag in a row's last cell that ends only that cell or
+  the row is judged, as GitHub showed with a row `appendRow` wrote below it. The writers wrote each shape escaped
+  already. The gate's sentinel clause excused a page wherever a text line led by `| ID` stood between the table read
+  and the sentinel, whatever GitHub made of it; it waives the sentinel only where that mode shows such a table now,
+  and compares a header cell as text only where the reader's is plain text. The frozen GitHub corpus (ADR-0239) takes
+  the batch's 2,000 pages and the re-review's 44 - 6,573 pages, 3.55 MB, scanned for paths and secrets - and reads
+  with no false pass, where the code before had 22, and 360 over-refusals, each named; the batch's 113 pages where the
+  reader finds no table that both modes show are the known gap, and the next batch crosses the corpus's 4 MB trigger.
+
 - **Fixed: a file another program will not let the kit read for a moment is no longer taken for an empty or absent
   one - a table is never written over, a request waits, the ledger is never chained or rebuilt from a reading the kit
   did not get - and a request over the size cap is never read** (round 4 of the phase-2 review of the locks and the

@@ -1,6 +1,6 @@
 # ADR-0204 — A row is not written into a table the reader does not read
 
-- **Date:** 2026-11-06 (amended 2026-11-07 and 2026-11-08)
+- **Date:** 2026-11-06 (amended 2026-11-07, 2026-11-08 and 2026-11-10)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/corpus.mjs` (`appendRow` and `upsertRow`, the new `tableHidden`,
   `notATable` and `assertTablesWritable`, `headerAt` factored out of `parseTable`, `escapeCell`,
@@ -13,8 +13,9 @@
 - **Prompted by:** the fresh-eyes review of PR #441 (2026-11-06), finding 1, the re-review of its
   fix (2026-11-06), finding 6, the re-review of 9b9afaa (2026-11-07), findings F-A, F-B and N1,
   the re-review of 88fe19a (2026-11-07), finding F1, the re-review of 116a2a3 (2026-11-07),
-  findings 1, 2 and 5, the re-review of dde656a (2026-11-07), findings F-1, F-5 and F-6, and
-  the re-review of 50b18d1 (2026-11-08), findings G-1 and G-5
+  findings 1, 2 and 5, the re-review of dde656a (2026-11-07), findings F-1, F-5 and F-6, the
+  re-review of 50b18d1 (2026-11-08), findings G-1 and G-5, and the reader gate's second batch
+  of random pages (2026-11-10; ADR-0239)
 - **Extends:** ADR-0203 (which lines GitHub shows as code or hides, and which headers it makes a
   table of), ADR-0122 (a collection that cannot be recorded is refused before the money)
 - **Freeze (ADR-0117):** a bug fix. Since F01 the writer appended where no reader reads, and issued
@@ -218,3 +219,29 @@ its `line`, the `table` read, and for the second shape the `reason` and `remedy`
 decision 8), after decision 8's `uncertain`, `unread` and `doubt` here and before `split`: a row
 written to the first table could repeat an id the second holds. The second table's rows are still not read; the remedy moves them into the
 first table, or hides a copy kept for the record in an HTML comment.
+
+## Amendment, 2026-11-10 - nor past a block never closed below the table read
+
+Decision 1 refused the end of the file only where no table is read, and left a block never closed below a table the
+reader reads to the writer: it is not where the row goes (a corpus test wrote into a table above a fence never closed;
+it asserts the refusal now). The lead's decision 10 of 2026-11-10
+(`fetchproof-reader-gate-g3-decisions.md`; ADR-0203, amended 2026-11-10) takes that leave back. Past its first line such
+a block shows nothing as Markdown - no paragraph, no heading, no table - and the reader gate's rule (ADR-0239) owes, in
+each mode, the sentinel paragraph and the markers a page holds below the table read, which the block takes in while the
+table and the row show: the reader judged such pages, and no check could vouch for what the file means past the table.
+Now, past the table's last row, a block the body never closes - a fence, an HTML block of type 1 or 3 to 5, a comment
+or a tag left open, a comment cut off where its container ends - or decision 8's doubt there is refused as the end of
+the file is where no table is read: `appendRow`, `upsertRow` and `assertTablesWritable` refuse with `TABLE_HIDDEN`
+(`kind` 'end', with the `line` it starts at, the `table` read, the `reason` and `remedy`, and `maybe` for a doubt),
+after decision 8's `uncertain`, `unread` and `doubt`, ADR-0206's `second` and ADR-0203's `later`, and before `split`.
+The message names the table read, the line, why, and the block's remedy - close it where it should end - or the
+doubt's: "the end of the file, past the table at line N that the checks read, is not shown as Markdown on GitHub: ...,
+so no check can tell what the file means from line M on", or "cannot be judged: ..., so no check can tell whether
+GitHub shows what the file holds from line M on". The refusal is wider than the row's own harm, on the gate's account;
+its remedy is one line.
+
+Rejected: keeping the leave for a fence or a `<pre>`, which show the rest as code or as text - no paragraph is shown in
+them, so the gate owes a sentinel paragraph that is not there, and a live table in one is no table.
+
+Trigger to revisit: a legitimate document refused for a block never closed past its table that its operator means to
+leave open.

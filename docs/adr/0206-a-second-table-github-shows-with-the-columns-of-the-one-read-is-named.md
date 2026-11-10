@@ -1,6 +1,6 @@
 # ADR-0206 — A second table GitHub shows with the columns of the one read is named, and no row is written beside it
 
-- **Date:** 2026-11-08
+- **Date:** 2026-11-08 (amended 2026-11-10, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/corpus.mjs` (`readTable` behind `parseTable`, the `rows` of `hiddenLines`'
   `tables`, `writeCheck` behind `tableHidden`, `tableHiddenError`, the stray-row scan)
@@ -135,3 +135,20 @@ text (rendered: `<div>`, a custom element, `<details>` holding `##`).
   record, which every reader honours, would then be needed.
 - A table with other columns than the one read is found holding a row GitHub shows that the
   contract needs read: widen the match, keeping the tables of other columns that corpora hold out.
+
+## Amendment, 2026-11-10 - a later table GitHub hides behind a block never closed is named
+
+- **Context.** Decision 3 left alone a table GitHub hides. The reader gate's second batch of random pages (ADR-0239,
+  amended 2026-11-10) and three of its first batch's held the case that costs: the reader judges an earlier table led
+  by an `ID` cell - an archived copy, or a table of another kind - which GitHub shows with the reader's rows, while a
+  block the file never closes, or an HTML block, hides the live table below it, and every check stays off that table.
+- **Decision.** ADR-0203's amendment of the same day names it (`later`): the first table after the one read, in
+  GitHub's order, that the header search would take as well - led by `ID`, or with the header's columns, with rows or
+  none - and that a block the file never closes holds, or an HTML block, or that GitHub may hide (decision 2's case,
+  unless a table before it is in doubt already), puts the page in doubt, and the writers refuse beside it
+  (`TABLE_HIDDEN`, `later`). Decision 3 keeps the rest: a table in a closed comment - this ADR's remedy for a copy kept
+  for the record - or in a closed fence, and one in a footnote definition nothing refers to, are not named.
+- **Rejected:** keeping decision 3 whole (the gate's false passes above); naming only a later table with the read
+  one's columns (the header search takes any table led by `ID`).
+
+Trigger to revisit: as above, and ADR-0203's amendment of 2026-11-10.

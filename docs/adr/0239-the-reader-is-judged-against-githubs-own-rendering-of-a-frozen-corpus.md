@@ -1,6 +1,6 @@
 # ADR-0239 — The reader is judged against GitHub's own rendering of a frozen corpus, and the hidden-table class closes on 2,000 new random pages with no false pass
 
-- **Date:** 2026-11-09 (amended 2026-11-10, below)
+- **Date:** 2026-11-09 (amended twice on 2026-11-10, below)
 - **Status:** accepted; N = 2,000 (decision 6) is proposed, for the owner to confirm or change on the phase-1
   pull request
 - **Area:** `fetchproof/test/github-renders.test.mjs` and its fixtures in `fetchproof/test/fixtures/github-renders/`
@@ -208,3 +208,93 @@ Rejected alternatives:
 
 Trigger to revisit: as above; or a page where the table between the read one and the sentinel is not the sentinel's
 (a reviewer's shape, rendered).
+
+## Amendment, 2026-11-10 - the gate's second batch and the re-review of b228080 join the corpus, and the sentinel is waived only where GitHub shows the table between
+
+The second batch of decision 6 - 2,000 new random pages, drawn by the first batch's generator with the shapes the
+reviews had found since (labels g3-b2-1 to g3-b2-2003 but three whose page was frozen already; the generator fixed by
+its SHA-256 before the first draw), each rendered once in both modes on 2026-11-10 (4,125 calls, none failed) - did
+not meet the stopping rule against the reader at b228080 (the lead's note `fetchproof-reader-gate-g3-decisions.md`).
+Read with the sentinel clause as the amendment above meant it (below), it held five false-pass pages: four where the
+reader judges an earlier table led by an `ID` cell, which GitHub shows with the reader's rows, while a block below it
+that never closes - `<SCRIPT`, a fence, `<span x='` and a fence, a `<script>` whose end tag lacks its `>` - hides the
+live table and the sentinel (the class of the five pages the amendment above passed), and one where an `<svg` an HTML
+block leaves open makes GitHub's markdown rendering show nothing after a thematic break. The re-review of b228080
+(2026-11-10), the commit of the amendment above, found that amendment's clause too weak (C37f-F5, below) and four
+shapes of a tag in a cell that the reader judged where GitHub cut the table (C37f-F1 to F4), and rendered 51 pages in
+each mode. The fixes are the reader's (ADR-0203, amended 2026-11-10: a later table GitHub hides, the end of the file
+past the table read that GitHub does not show as Markdown, an `<svg>` or a `<math>` left open, a tag that ends a table
+in a cell); this amendment is the gate's. The freeze reads as in the header above.
+
+- **The sentinel is waived only where GitHub shows the table between** (the lead's decision 1: the amendment above's
+  decision as it was meant). The amendment above waived the sentinel wherever a text line led by `| ID` over a
+  delimiter row stood between the table read and the sentinel line. That holds wherever the block that hides the
+  sentinel stands, and whether or not GitHub makes a table of that line (C37f-F5: it excused 103 frozen pages, and on
+  each of the ten batch pages the two clauses judged apart, GitHub showed no table for the line between). Now the
+  sentinel is owed in a mode unless that mode's verdict shows, after the read table's twin, a table whose header is
+  one of the lines led by `ID` between the table read and the sentinel line (`idLedBetween`, `shownBetween`): the
+  sentinel is that table's then. Under it, two of the first batch's five pages, where GitHub shows the later table cut
+  short, pass as the reader judged them; the other three, where GitHub shows no table there, are false passes until
+  the reader refuses them, as the batch's four are (it refuses all seven now, and the two as well).
+- **A header cell is compared as a row's cell is** (`sameHead`): as text where the reader's is plain text, and by its
+  place where it holds Markdown or raw HTML that GitHub renders. The re-review's P8 - a header cell holding
+  `</td><table></table>`, which the browser shows as the cell's text alone, the table whole with its rows in both
+  modes - failed the rule on the cell's raw HTML, which no mode shows as text.
+- **The corpus.** The batch's 2,000 pages join it, all of them: the five held join with their fix (decision 4). So do
+  the re-review's 51 renders in each mode, which are 44 pages (seven rendered by both of its reviewers, with the same
+  verdicts). Each render was paired with the bytes sent as before; the 20 pages whose Markdown the review's script had
+  written again after its render were rendered again on 2026-11-10 (40 calls, one at a time, `gh api rate_limit` read
+  first), and each verdict was the one the first render gave. No page already rendered was rendered again otherwise.
+  Every added page was scanned as the corpus was, for a path of the machine and for a secret: none. The corpus is
+  6,573 pages, 6,124 with the same verdict in both modes; the two files are 3.55 MB (2.32 MB of Markdown as JSON
+  strings, 1.23 MB of ids, verdicts and render times), 1.12 MB more than before, and the deployed kit is that much
+  larger.
+- **The lists.** Against the reader with the fixes of 2026-11-10, no false pass: the known list stays empty. On the code
+  before them, 22: the first batch's three pages of the class above, the batch's five, and 14 of the re-review's (the
+  shapes of C37f-F1 to F4, and its S4 and S5). 360 over-refusals, each named: 155 of the 161 named before (the other
+  six are refused rightly under the clause, which owes their sentinel where GitHub hides it: five a second table a
+  comment, a tag or a select left open may hide, one a row-shaped line); 115 of the batch, named when it was judged;
+  three of the batch, a quoted attribute value inline HTML leaves open, which a later quote mark GitHub writes may close
+  (ADR-0203, decision 8); 66 of the frozen corpus that the reader now refuses for a later table GitHub hides (61 where
+  a block never closed hides it on a page with no sentinel line, so both modes show the table read and nothing tells
+  it from the one hidden; two inside an HTML block; one that a tag left open may hide; two that GitHub shows cut
+  short), each by design (ADR-0203, amended 2026-11-10); 19 of the frozen corpus that the reader now refuses for the
+  end of the file past the table read (15 with the table in a footnote definition above a block the body never closes,
+  read in the file's order as the rule reads markers; two body blocks never closed below the table; two raw `<title>`
+  tags below it), each on a page that holds no sentinel line and no marker, by design (the same amendment, on the
+  lead's decision 10); and two of the re-review's, where a tag in the last row ends
+  the table after its rows, so GitHub shows it whole but not the row a writer adds (P2 and N3, rendered with the row
+  `appendRow` writes: neither mode showed it). The sweep's page below an HTML block of `</svg>` then `<svg>` (decision
+  5) is named by an ADR on the reader now (ADR-0203, amended 2026-11-10). The batch's eleven pages with a tag of a
+  table's part in a row's last cell, refused since the first batch, are judged now: each was rendered with the row
+  `appendRow` writes below it, and both modes showed that row in the table.
+- **A known gap, not counted: 113 pages.** On 113 of the batch's pages the reader finds no unknowns table while both
+  modes show the live one with its rows, as on the first batch's 127; the trigger above stands. The reader finds a
+  table on the same pages as before this amendment's fixes.
+- **The size.** 3.55 MB of the trigger's 4 MB: the next batch of 2,000 pages adds about 1.1 MB and crosses it. How the
+  corpus is kept from then on is the owner's to decide before that batch joins (the lead's decision 7).
+- **The test's time.** Test 2 reads the 6,573 pages in 4.7 to 12.2 s on the machine they were written on, at low
+  priority beside other work: one period of the 60 s watchdog. The trigger's 20 s stands.
+- **The stopping rule** (decision 6) is not met by this batch: the reader was fixed on its pages. The next batch of
+  2,000 new pages - new seeds, and the generator with this batch's shapes and the re-review's added - is the fresh one,
+  and the rule is met only if it holds no false pass.
+
+Rejected alternatives:
+
+- **Keep the clause of the amendment above** (C37f-F5): a line GitHub makes no table of excused the block below the
+  table read that hides the sentinel.
+- **The clause before it, with a reviewed list of the pages it fails** (the re-review's first option): the list grows
+  with every batch, as this batch's four show; the reader is fixed instead, and the clause asks GitHub's own verdict.
+- **Waive the sentinel where the reader reads a table between** (the re-review's second option): the reader is what the
+  gate judges, and GitHub's verdicts are the fixture.
+- **Hold P8 out of the corpus, or have the reader refuse raw HTML in a header cell**: a rendered page the gate cannot
+  read is a hole in it, and the reader would refuse a table GitHub shows whole for the comparison's sake.
+- **Keep the batch out of the suite until the size is decided**: the 4 MB is not crossed yet, and a batch outside the
+  suite is one no commit runs.
+- **Owe the sentinel and the markers only past blocks that start in the table read** (the other option the writer put
+  to the lead for a block below the table that hides them while the table shows; the lead's decision 10): the test
+  reads only GitHub's verdicts and cannot say where a block starts, so the rule would rest on the reader's own model,
+  which is what it checks. The reader refuses the end of the file there instead (ADR-0203, amended 2026-11-10).
+
+Trigger to revisit: as above; or a page where the table GitHub shows between the table read and the sentinel is not the
+sentinel's (a reviewer's shape, rendered); or the next batch, which crosses the 4 MB.

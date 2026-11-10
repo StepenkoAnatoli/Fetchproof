@@ -13,9 +13,10 @@
 // writes into it - that a mode does not show with those rows: of the tables that mode shows with its columns,
 // exactly one holds rows, with the reader's header, the reader's rows and none cut short (or, for a table with no
 // rows, one is shown and none holds rows); the sentinel paragraph shows where the page holds the sentinel line,
-// unless another table led by an `ID` cell stands between the table read and that line, whose sentinel it is;
-// and no marker of the page below the table is hidden. An OVER-REFUSAL is a table the reader finds and refuses
-// that both modes show so.
+// unless that mode shows, after the table read, another table led by an `ID` cell whose header line stands between
+// the table read and that line, whose sentinel it is; and no marker of the page below the table is hidden. A header
+// cell, as a row's, is compared as text where the reader's is plain text. An OVER-REFUSAL is a table the reader finds
+// and refuses that both modes show so.
 //
 // The rounds since 2026-11-08 each found false-pass shapes no round before had named; this replaces sampling
 // them by hand. Today's false passes are listed below by the review that found each, and the list only
@@ -46,167 +47,366 @@ const KNOWN_FALSE_PASSES = [
 // Over-refusals: the page, and the ADR that names its shape as read more strictly than GitHub, or the review or
 // sweep that found it.
 const NAMED_OVER_REFUSALS = [
+  ['0089aefc3aca66347fb5', 'ADR-0203, amendment of 2026-11-10 (the end of the file past the table read): a table in a footnote definition, read in file order, above a block the body never closes, which takes in the rest of the body while GitHub shows the footnotes after it (the page holds no sentinel and no marker)'],
   ['00a0f196b1b5b3a07d2d', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
+  ['021318f947086cc1c60b', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
   ['0237d0bdd62433ede75d', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): `<textarea` before a vertical tab, raw text to one rendering only'],
+  ['02cfa66b142580dcedd6', 'ADR-0203, amendment of 2026-11-09 (the two readings): past a quoted value, which a quote mark GitHub writes may end anywhere, a text holding raw HTML is refused'],
   ['03462f90f18d84d110a4', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
+  ['036895b46e49e6e9b4db', 'ADR-0203, decision 5, and ADR-0204: a row-shaped line GitHub shows apart from the table is named'],
+  ['0394c7603613b13c681c', 'ADR-0203, decision 8 (errs to a refusal): a tag left open that GitHub may close before a later HTML block'],
   ['03dfa5ded1c09f4347ca', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<title>` inside an element a later end tag closes'],
+  ['03fd1f5b4da05abc0a42', 'ADR-0203, amendment of 2026-11-09 (the tight list item): a paragraph whose text leaves the tag at the item end'],
   ['046c634890fb24403853', 'ADR-0203, amendment of 2026-11-09 (the tight list item): a paragraph whose text leaves the tag at the item end'],
   ['0664db5f332a1f04ade5', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<title>` inside an element a later end tag closes'],
+  ['071cf6c0277bd684b0d5', 'ADR-0203, amendment of 2026-11-10 (a tag that ends a table in a cell): in the last row, a `</table>` past the tables the cell opened, or a `<table>` past the end of the cell, ends the table after its rows, so GitHub shows it whole, while a row a writer adds below stands outside it (rendered with appendRow, 2026-11-10)'],
+  ['07c2b2fee4d884c0dd1a', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['0831e23f82e2d374e85c', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
+  ['092d363de058cd287f38', 'ADR-0203, decision 8 (errs to a refusal): a table below inline HTML that leaves a comment open, which a later `-->` GitHub may write as it stands closes (G-1, G-5; its `closer`)'],
+  ['099f8ee118c8f107cfbc', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
   ['0a451b13d8b866c1819e', 'ADR-0203, decision 5, and ADR-0204: a row-shaped line GitHub shows apart from the table is named'],
   ['0e0bc74e3292f9613a72', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
+  ['0e183b36e751f7ff21fa', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['0e1a4726c1a08fa07c80', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
   ['0e1b0bf383f4f573cd0f', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): raw text that ends inside its span'],
+  ['0ed228477001b411e909', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['0efe24b8308ac4dd298e', 'ADR-0203, decision 8 (errs to a refusal): a table below inline HTML that leaves a comment open, which a later `-->` GitHub may write as it stands closes (G-1, G-5; its `closer`)'],
+  ['0f38e09fea6b60542a2e', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
   ['0f63a7ba960621c7e2fb', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): `<title` before a vertical tab, raw text to one rendering only'],
+  ['1099ba015de0f1cf54a6', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
   ['11015745109612380235', 'ADR-0203, decision 8 (errs to a refusal): a `-->` GitHub writes escaped, counted as one that may close (CR9, re-review of 4de067e)'],
+  ['117ba747b0acb8568252', 'ADR-0203, amendment of 2026-11-10 (the end of the file past the table read): a table in a footnote definition, read in file order, above a block the body never closes, which takes in the rest of the body while GitHub shows the footnotes after it (the page holds no sentinel and no marker)'],
   ['12fc71320669d93f9012', 'ADR-0203, decision 8 (errs to a refusal): a table below inline HTML that leaves a comment open, which a later `-->` GitHub may write as it stands closes (G-1, G-5; its `closer`)'],
+  ['130dcde03bff4b0fd0d5', 'ADR-0203, amendment of 2026-11-09 (the paragraph a tag reads, past what GitHub writes as nothing): a list made loose by a blank line between two items (C37d-F3)'],
   ['138ccda2327e3e59eadf', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): `<xmp` before a vertical tab, raw text to one rendering only'],
   ['14c8c3cd691e0f00ec43', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<title>` inside an element a later end tag closes'],
+  ['1607bf51f2ab6c7ddbc4', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
   ['17d478f51a990a74ba1e', 'ADR-0203, decision 8 (errs to a refusal): a tag left open that GitHub may close before a later HTML block'],
+  ['18a40fe9d21930115e7e', 'ADR-0203, decision 5, and ADR-0204: a row-shaped line GitHub shows apart from the table is named'],
+  ['18bf90303189ed987b7b', 'ADR-0203, amendment of 2026-11-10 (the end of the file past the table read): a table in a footnote definition, read in file order, above a block the body never closes, which takes in the rest of the body while GitHub shows the footnotes after it (the page holds no sentinel and no marker)'],
   ['18ef704461b85a2611b3', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
+  ['18fac13ff8e9cbcf85d3', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
+  ['1abdbc0a667eae2df096', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
   ['1b5107becd4860d09e88', 'ADR-0203, amendment of 2026-11-09 (the two readings): past a quoted value, which a quote mark GitHub writes may end anywhere, a text holding raw HTML is refused'],
   ['1bd771c000f716162b68', 'ADR-0203, decision 8 (errs to a refusal), and ADR-0206, decision 2: a second table that a comment, a tag or a select left open may hide'],
+  ['1dc69197af66204d00b2', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['21618af36c567c583a0d', 'ADR-0203, amendment of 2026-11-09 (the paragraph a tag reads, past what GitHub writes as nothing): a list made loose by a blank line between two items (C37d-F3)'],
+  ['22b2b31da95fe50a4d19', 'ADR-0203, amendment of 2026-11-09 (the two readings): past a quoted value, which a quote mark GitHub writes may end anywhere, a text holding raw HTML is refused'],
   ['26684291e9397fbb5fd0', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
+  ['283e37dd413aa0a5cbf7', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): `<iframe` before a vertical tab, raw text to one rendering only'],
   ['28aff5da1102756f368f', 'ADR-0203, decision 8 (errs to a refusal), and ADR-0206, decision 2: a second table that a comment, a tag or a select left open may hide'],
   ['28d7de71b1dae024731f', 'ADR-0203, amendment of 2026-11-09 (the tight list item): a paragraph whose text leaves the tag at the item end'],
+  ['28dab3c2fc6be2a85495', 'ADR-0203, amendment of 2026-11-10 (the end of the file past the table read): a table in a footnote definition, read in file order, above a block the body never closes, which takes in the rest of the body while GitHub shows the footnotes after it (the page holds no sentinel and no marker)'],
+  ['291b23b448377e99e3fe', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
   ['292d0eaecda753398fa4', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<title>` inside an element a later end tag closes'],
-  ['2c9ab1172861055eb8d9', 'the frozen-corpus sweep of 2026-11-09 (ADR-0239): below an HTML block of `</svg>` then `<svg>`, GitHub writes the table and the paragraph after it, then nothing; no ADR on the reader names it yet'],
+  ['2b1532a891decf1d6a8b', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['2bb72d87e5c206a2ea62', 'ADR-0203, amendment of 2026-11-09 (the tight list item): a paragraph whose text leaves the tag at the item end'],
+  ['2c9ab1172861055eb8d9', 'ADR-0203, amendment of 2026-11-10 (an `<svg>` or a `<math>` left open), and ADR-0206, decision 2: below an HTML block of `</svg>` then `<svg>`, GitHub writes nothing after the next `<img>` block, which hides the second table (the frozen-corpus sweep of 2026-11-09)'],
   ['2d934ecf70622a6cfe1b', 'ADR-0203, decision 5, and ADR-0204: a row-shaped line GitHub shows apart from the table is named'],
   ['2ee9babb9b70c10a2440', 'ADR-0203, decision 8 (errs to a refusal): a table below inline HTML that leaves a comment open, which a later `-->` GitHub may write as it stands closes (G-1, G-5; its `closer`)'],
   ['30020fbc0ff0078adcc5', 'ADR-0203, decision 5, and ADR-0204: a row-shaped line GitHub shows apart from the table is named'],
   ['31817b96c7322c2846c4', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
   ['32dfe506315429f253f5', 'ADR-0203, amendment of 2026-11-09 (the tight list item): a paragraph whose text leaves the tag at the item end'],
+  ['339eff0ffc69b7e7bbd4', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['340424f3327cd9add8cf', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
   ['34179d986ef42ac519ab', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
   ['341a753651dde787c9b9', 'ADR-0203, decision 5, and ADR-0204: a row-shaped line GitHub shows apart from the table is named'],
+  ['34c63f144c0afb1691cf', 'ADR-0203, amendment of 2026-11-09 (the paragraph a tag reads, past what GitHub writes as nothing): a list made loose by a blank line between two items (C37d-F3)'],
+  ['34cb5497e6eab3a3f0df', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
+  ['355bbe2bd72eb61a1238', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['36456d61521eebfd78b8', 'ADR-0203, amendment of 2026-11-10 (the end of the file past the table read): a table in a footnote definition, read in file order, above a block the body never closes, which takes in the rest of the body while GitHub shows the footnotes after it (the page holds no sentinel and no marker)'],
+  ['37257e28c1f910f7f409', 'ADR-0203, amendment of 2026-11-09 (the paragraph a tag reads, past what GitHub writes as nothing): past a footnote definition, a paragraph whose text leaves the tag or the bogus comment at the item end, or whose value a later quote mark closes'],
   ['3762d0e215ead259e9e0', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
   ['37b3d535409866782461', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<title>` inside an element a later end tag closes'],
+  ['3816a562e0a42888029e', 'ADR-0203, amendment of 2026-11-09 (the paragraph a tag reads, past what GitHub writes as nothing): past a footnote definition, a paragraph whose text leaves the tag or the bogus comment at the item end, or whose value a later quote mark closes'],
+  ['385f19b66819e2494c28', 'ADR-0203, amendment of 2026-11-09 (the paragraph a tag reads, past what GitHub writes as nothing): past a footnote definition, a paragraph whose text leaves the tag or the bogus comment at the item end, or whose value a later quote mark closes'],
+  ['38b5d5a33360942ca6a6', 'ADR-0203, decision 5, and ADR-0204: a row-shaped line GitHub shows apart from the table is named'],
+  ['38c71cafe58b13ec1969', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['38dcc382477f5aa9b7c0', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
+  ['396e0029b1efe09addf8', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['39b5d11f523971d86a49', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<title>` inside an element a later end tag closes'],
+  ['3aaf9ecd1fd00b1e54a7', 'ADR-0203, amendment of 2026-11-10 (a tag that ends a table in a cell): in the last row, a `</table>` past the tables the cell opened, or a `<table>` past the end of the cell, ends the table after its rows, so GitHub shows it whole, while a row a writer adds below stands outside it (rendered with appendRow, 2026-11-10)'],
+  ['3acd7d280e0c9fd30125', 'ADR-0203, amendment of 2026-11-09 (the paragraph a tag reads, past what GitHub writes as nothing): past a footnote definition, a paragraph whose text leaves the tag or the bogus comment at the item end, or whose value a later quote mark closes'],
   ['3b2b9402f8fb776c2a18', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
   ['3b700382b6e8b926fabc', 'ADR-0203, decision 8 (errs to a refusal), and ADR-0206, decision 2: a second table that a comment, a tag or a select left open may hide'],
   ['3bc6d9897ae7538b9f5d', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
+  ['3bee1aaf259107a3d9fb', 'ADR-0203, amendment of 2026-11-09 (the tight list item): a paragraph whose text leaves the tag at the item end'],
+  ['3ce014797aa17b49f557', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['3daf97969bf4b58c0280', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['3dfc554fc666eba7b355', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['3f0d0c07f56d59daac0c', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): `<textarea` before a vertical tab, raw text to one rendering only'],
   ['3f5bca4595e61b4a592b', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): raw text that ends inside its span'],
+  ['400e907cd38e611ac378', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['402b47f75d64d56496f0', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
+  ['4097cd52baf2d35a31ce', 'ADR-0203, amendment of 2026-11-10 (the end of the file past the table read): a table in a footnote definition, read in file order, above a block the body never closes, which takes in the rest of the body while GitHub shows the footnotes after it (the page holds no sentinel and no marker)'],
+  ['4204911567365644b4f9', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<title>` inside an element a later end tag closes'],
+  ['42fc062291db218ffbfe', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
   ['4352353a25f1fb7c3542', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<title>` inside an element a later end tag closes'],
   ['43ca136fe776f5b33822', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
   ['44a813f31f3a0e5250be', 'ADR-0203, amendment of 2026-11-09 (the tight list item): a paragraph whose text leaves the tag at the item end'],
   ['44f7ed3febc620b065dc', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): `<textarea` before a vertical tab, raw text to one rendering only'],
   ['45c812bb6f4c48a4c9fb', 'ADR-0203, decision 5 (F-1), and ADR-0204: a table whose lines a carriage return alone ends cannot be judged wherever it stands (here an ID-led table above the one read)'],
+  ['45eeb9ae00f5621ac5f1', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['4600a3e9367da28f06dd', 'ADR-0203, amendment of 2026-11-09 (the paragraph a tag reads, past what GitHub writes as nothing): past a footnote definition, a paragraph whose text leaves the tag or the bogus comment at the item end, or whose value a later quote mark closes'],
   ['46a3c3bc77c640968b0f', 'ADR-0203, decision 8 (errs to a refusal): a tag left open that GitHub may close before a later HTML block'],
+  ['46edbed9ec36b98a168e', 'ADR-0203, decision 8 (errs to a refusal): a table below inline HTML that leaves a comment open, which a later `-->` GitHub may write as it stands closes (G-1, G-5; its `closer`)'],
   ['471ac8daddcee1a0d6fa', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
+  ['472bf18630ddf4181ece', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): `<title` before a vertical tab, raw text to one rendering only'],
   ['47e6dd54c7e220b764b0', 'ADR-0203, decision 8 (errs to a refusal): a tag left open that GitHub may close before a later HTML block'],
   ['482ee02d2437b3abeb72', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
-  ['483d41be812926fdf696', 'ADR-0203, decision 5, and ADR-0204: a row-shaped line GitHub shows apart from the table is named'],
   ['49ac74f90338b657994e', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
   ['4c84aa78e0be82834d6c', 'ADR-0203, decision 8 (errs to a refusal): a table below inline HTML that leaves a comment open, which a later `-->` GitHub may write as it stands closes (G-1, G-5; its `closer`)'],
+  ['4cd7dd6cdd115c7fb82a', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['4d3c657db4cd1b40035c', 'ADR-0203, amendment of 2026-11-09 (the paragraph a tag reads, past what GitHub writes as nothing): a list made loose by a blank line between two items (C37d-F3)'],
   ['4dc6559a1987e8dcd26d', 'ADR-0203, decision 8 (errs to a refusal): a comment left open where its HTML block ends, which GitHub may close before a later HTML block (as CR9, re-review of 4de067e)'],
+  ['4dd83c728dd57aec01c2', 'ADR-0203, decision 8 (errs to a refusal): a quoted attribute value inline HTML leaves open, which a later quote mark GitHub writes may close'],
+  ['517cdcd2ef80fda94c21', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
   ['53f876086696601bdcfc', 'ADR-0203, decision 5, and ADR-0204: a row-shaped line GitHub shows apart from the table is named'],
   ['5499c8cac53d42cb8a1c', 'ADR-0203, decision 8 (errs to a refusal), and ADR-0206, decision 2: a second table that a comment, a tag or a select left open may hide'],
+  ['5531114f696b2cb981f2', 'ADR-0203, amendment of 2026-11-09 (the two readings): past a quoted value, which a quote mark GitHub writes may end anywhere, a text holding raw HTML is refused'],
+  ['5540d9b64883d64ecb33', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
+  ['55c74c857b03deb1dae6', 'ADR-0203, amendment of 2026-11-10 (the end of the file past the table read), and decision 8 (errs to a refusal): raw HTML below the table read may hide the rest of the file, which holds no sentinel and no marker, so both modes show the table'],
+  ['56aaa551ca9fb2a498f5', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['581055c83cd744e056ba', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['5898282786d3732c11cc', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
   ['59019db1c4794398f9df', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<title>` inside an element a later end tag closes'],
   ['59bbeef7b1617b415bd1', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): `<textarea` before a vertical tab, raw text to one rendering only'],
   ['59e1840e96ffd67f0e50', 'ADR-0203, decision 5, and ADR-0204: a row-shaped line GitHub shows apart from the table is named'],
   ['5a2e8ee9f9740a28e25f', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
+  ['5b3366f02402fdf7ffa1', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
   ['5baaf46f6f6a724ab4ed', 'ADR-0203, decision 8 (errs to a refusal): a table below inline HTML that leaves a comment open, which a later `-->` GitHub may write as it stands closes (G-1, G-5; its `closer`)'],
+  ['5c0c168cc17e0aacfc93', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<title>` inside an element a later end tag closes'],
+  ['5d119879c37b7117f79e', 'ADR-0203, amendment of 2026-11-09 (the paragraph a tag reads, past what GitHub writes as nothing): past a footnote definition, a paragraph whose text leaves the tag or the bogus comment at the item end, or whose value a later quote mark closes'],
+  ['5d93cd5b10f94fe55d5c', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['5da9ce82e8fe0d8f5153', 'ADR-0203, amendment of 2026-11-10 (the end of the file past the table read): a table in a footnote definition, read in file order, above a block the body never closes, which takes in the rest of the body while GitHub shows the footnotes after it (the page holds no sentinel and no marker)'],
   ['5e33c7b00c7761b84afa', 'ADR-0203, amendment of 2026-11-09 (the tight list item): a paragraph whose text leaves the tag at the item end'],
+  ['5ee0b150ed70c94c7ffd', 'ADR-0203, decision 8 (errs to a refusal): a tag left open that GitHub may close before a later HTML block'],
+  ['5f637aa446124d5da8d6', 'ADR-0203, decision 8 (errs to a refusal): a quoted attribute value inline HTML leaves open, which a later quote mark GitHub writes may close'],
+  ['5ffc5ce744b8abe99e14', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
   ['61ff82fd21e24f48fbc1', 'ADR-0203, decision 8 (errs to a refusal): a table below inline HTML that leaves a comment open, which a later `-->` GitHub may write as it stands closes (G-1, G-5; its `closer`)'],
   ['625a4867f459b30ed5a5', 'ADR-0203, amendment of 2026-11-09 (the tight list item): a paragraph whose text leaves the tag at the item end'],
   ['62618ca4b80063b516de', 'ADR-0203, amendment of 2026-11-09 (the tight list item): a paragraph whose text leaves the tag at the item end'],
   ['629009a90f47b153a4d1', 'ADR-0203, decision 8 (errs to a refusal): a tag left open that GitHub may close before a later HTML block'],
   ['63f63495d8ff75b3f38f', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
+  ['64501900df8a7afc5e47', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
+  ['651b2e524e5094470bdb', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['6585467b242fd483f3a9', 'ADR-0203, amendment of 2026-11-09 (the tight list item): a paragraph whose text leaves the tag at the item end'],
   ['65a224b8ca3e5b315b91', 'ADR-0203, decision 8 (errs to a refusal): a comment left open where its HTML block ends, which GitHub may close before a later HTML block (as CR9, re-review of 4de067e)'],
+  ['65c57d9fe0303b4c3c12', 'ADR-0203, decision 8 (errs to a refusal): a tag left open that GitHub may close before a later HTML block'],
+  ['660e83e981a5b8842529', 'ADR-0203, amendment of 2026-11-09 (the tight list item): a paragraph whose text leaves the tag at the item end'],
+  ['6616bf231070e2e41b53', 'ADR-0203, amendment of 2026-11-09 (the two readings): past a quoted value, which a quote mark GitHub writes may end anywhere, a text holding raw HTML is refused'],
   ['6668344a79b070232dee', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): `<textarea` before a vertical tab, raw text to one rendering only'],
+  ['68d80036ee849e919cc6', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
+  ['6c1df765c1efd0b19388', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['6c5875178a003491aede', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides), and decision 8 (errs to a refusal): an `ID`-led table below the one read that the reader cannot judge, which GitHub shows cut short (its header shown, the sentinel is waived: ADR-0239, amended 2026-11-10)'],
   ['6d53d57de5a9cc875632', 'ADR-0203, amendment of 2026-11-09 (the paragraph a tag reads, past what GitHub writes as nothing): a list made loose by a blank line between two items (C37d-F3)'],
+  ['6def34a15aa5772bc0ea', 'ADR-0203, amendment of 2026-11-09 (the tight list item): a paragraph whose text leaves the tag at the item end'],
   ['6e1c2e739cf4de13a0d6', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
-  ['6e49d9a1dc546e49eb3e', 'ADR-0203, decision 8 (errs to a refusal), and ADR-0206, decision 2: a second table that a comment, a tag or a select left open may hide'],
+  ['6f3a692c16f1556c44a2', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
   ['6f8e597c251386fbdca7', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): `<title` before a vertical tab, raw text to one rendering only'],
   ['6fda82cbc49cf235e415', 'ADR-0203, amendment of 2026-11-09 (the tight list item): a paragraph whose text leaves the tag at the item end'],
+  ['6ff376e46c83f2b1a4c6', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['70accd72b81998163d63', 'ADR-0203, decision 5 (F-1), and ADR-0204: a table whose lines a carriage return alone ends cannot be judged wherever it stands (here an ID-led table above the one read)'],
+  ['747bc1206215bf9f2e38', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
   ['756d785a8b49292c2340', 'ADR-0203, decision 8 (errs to a refusal): a table below inline HTML that leaves a comment open, which a later `-->` GitHub may write as it stands closes (G-1, G-5; its `closer`)'],
+  ['76c34ae929f17f348f7a', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
+  ['77e9b0053cce6527f3a3', 'ADR-0203, amendment of 2026-11-09 (the paragraph a tag reads, past what GitHub writes as nothing): a list made loose by a blank line between two items (C37d-F3)'],
+  ['7814098461236fda6cc9', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['79bbb7155ca86b8cebac', 'ADR-0203, amendment of 2026-11-10 (the end of the file past the table read): a table in a footnote definition, read in file order, above a block the body never closes, which takes in the rest of the body while GitHub shows the footnotes after it (the page holds no sentinel and no marker)'],
+  ['7a12cd1d2a45dc6fdef3', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
   ['7a1d8f901811b1aedb0a', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
+  ['7a3e90456dd444a7287a', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
   ['7c6d5f0325e0b81b28c9', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<title>` inside an element a later end tag closes'],
   ['7cbf52663267950456e5', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): `<iframe` before a vertical tab, raw text to one rendering only'],
-  ['7f33737fd89b015d0158', 'ADR-0203, decision 8 (errs to a refusal), and ADR-0206, decision 2: a second table that a comment, a tag or a select left open may hide'],
+  ['7d046dfe216ec8b38de8', 'ADR-0203, amendment of 2026-11-10 (the end of the file past the table read): a table in a footnote definition, read in file order, above a block the body never closes, which takes in the rest of the body while GitHub shows the footnotes after it (the page holds no sentinel and no marker)'],
+  ['7d7bdec200d9b5846eff', 'ADR-0203, amendment of 2026-11-09 (the two readings): past a quoted value, which a quote mark GitHub writes may end anywhere, a text holding raw HTML is refused'],
+  ['7d817d8e5127e2b6da83', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides), and decision 8 (errs to a refusal): an `ID`-led table below the one read that the reader cannot judge, which GitHub shows cut short (its header shown, the sentinel is waived: ADR-0239, amended 2026-11-10)'],
   ['80fcb44ad1023ba36c49', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
   ['81b858c565e491428bae', 'ADR-0203, decision 8 (errs to a refusal), and ADR-0206, decision 2: a second table that a comment, a tag or a select left open may hide'],
+  ['81c47c96eb4c9f4ab274', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
+  ['82091e961fca885a5ba4', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
+  ['83a5de9243d6c19ffb0e', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
   ['84a950b91674deec16c3', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<title>` inside an element a later end tag closes'],
   ['84d00553e504f0e93cae', 'ADR-0203, decision 8 (errs to a refusal): a tag left open where its HTML block ends, which the browser ends at a `>` or a quote mark GitHub may write before the table (its `first`; as `<div title="x` and a paragraph)'],
+  ['84e97785dad2bf934084', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
   ['8672ed5743ece64461c8', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
   ['87caf4ab5510e218711e', 'ADR-0203, decision 8 (errs to a refusal): a tag left open that GitHub may close before a later HTML block'],
+  ['88a4967d1492bc8d8684', 'ADR-0203, decision 8 (errs to a refusal): a tag left open that GitHub may close before a later HTML block'],
+  ['88a7fca5a8e96f396d26', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<title>` inside an element a later end tag closes'],
   ['88f08d6f804cc0379b83', 'ADR-0203, decision 5, and ADR-0204: a row-shaped line GitHub shows apart from the table is named'],
+  ['89c9b3de468434fb6577', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
   ['8a66b60de5bb5e1d3953', 'ADR-0203, amendment of 2026-11-09 (the tight list item): a paragraph whose text leaves the tag at the item end'],
+  ['8b692b4cb7b00ebdc923', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['8bd50ff8a64c6edefd31', 'ADR-0203, amendment of 2026-11-09 (the paragraph a tag reads, past what GitHub writes as nothing): a list made loose by a blank line between two items (C37d-F3)'],
+  ['8c634c38d0a514a9b061', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['8d46bca82d1eb21d53ff', 'ADR-0203, amendment of 2026-11-09 (the two readings): past a quoted value, which a quote mark GitHub writes may end anywhere, a text holding raw HTML is refused'],
   ['8d549903311e327140a9', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
-  ['8dcc43c557d855ddaf4c', 'ADR-0203, decision 8 (errs to a refusal), and ADR-0206, decision 2: a second table that a comment, a tag or a select left open may hide'],
+  ['8dfdf7bb5692e3e9e1e8', 'ADR-0203, amendment of 2026-11-09 (the tight list item): a paragraph whose text leaves the tag at the item end'],
   ['8e21bcb25101d97b4835', 'ADR-0203, decision 8 (errs to a refusal), and ADR-0206, decision 2: a second table that a comment, a tag or a select left open may hide'],
   ['8feb80e8b329b1a1b669', 'ADR-0203, amendment of 2026-11-09 (the paragraph a tag reads, past what GitHub writes as nothing): past a footnote definition, a paragraph whose text leaves the tag or the bogus comment at the item end, or whose value a later quote mark closes'],
   ['90429782bfb7af02d4a3', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
+  ['90922c816ff6164fcffb', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read stands inside an HTML block, which GitHub writes out as text and not as a table'],
   ['918c40f6e065b2980970', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
+  ['924deb51185a6e08bcb2', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
+  ['938568147cb891da4960', 'ADR-0203, decision 8 (errs to a refusal): a table below inline HTML that leaves a comment open, which a later `-->` GitHub may write as it stands closes (G-1, G-5; its `closer`)'],
+  ['94a010d28d756341e87c', 'ADR-0203, amendment of 2026-11-09 (the paragraph a tag reads, past what GitHub writes as nothing): a list made loose by a blank line between two items (C37d-F3)'],
   ['950a3a84db3554506e0c', 'ADR-0203, amendment of 2026-11-09 (the paragraph a tag reads, past what GitHub writes as nothing): a list made loose by a blank line between two items (C37d-F3)'],
   ['952ea8f8bbe55e1d529c', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
+  ['9545f4083f87c122be52', 'ADR-0203, decision 8 (errs to a refusal): a tag left open that GitHub may close before a later HTML block'],
   ['97a35a16dcbd9757b54a', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
   ['97a880a571e249904354', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
   ['97c8846a80e4f7cd20d2', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): `<noembed` before a vertical tab, raw text to one rendering only'],
+  ['99199726e1c9806772db', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<title>` inside an element a later end tag closes'],
+  ['9a34eb7f04eecf707c9c', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['9a765147690484f0bc80', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<title>` inside an element a later end tag closes'],
   ['9bab1554cdfb019015f0', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): `<textarea` before a vertical tab, raw text to one rendering only'],
+  ['9c0c94aefe866bdebff7', 'ADR-0203, amendment of 2026-11-09 (the paragraph a tag reads, past what GitHub writes as nothing): past a footnote definition, a paragraph whose text leaves the tag or the bogus comment at the item end, or whose value a later quote mark closes'],
+  ['9c567a4971495c12b8dc', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
   ['9e89c4d681ecd9ae47a0', 'ADR-0203, decision 8 (errs to a refusal): a comment left open where its HTML block ends, which GitHub may close before a later HTML block (as CR9, re-review of 4de067e)'],
+  ['9fd2f103d844d33382a4', 'ADR-0203, decision 8 (errs to a refusal): a table below inline HTML that leaves a comment open, which a later `-->` GitHub may write as it stands closes (G-1, G-5; its `closer`)'],
   ['a01c6b678acb37a55885', 'ADR-0203, amendment of 2026-11-09 (the two readings): raw HTML in a hidden text whose comment a later block closes'],
   ['a0de9ea13d1186150058', 'ADR-0203, decision 8 (errs to a refusal): a comment left open where its HTML block ends, which GitHub may close before a later HTML block (as CR9, re-review of 4de067e)'],
+  ['a2e2ad39fed728424f02', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
   ['a44c6be4ef5dbb439d70', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): `<title` before a vertical tab, raw text to one rendering only'],
   ['a4636420b39b83ef10bc', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<title>` inside an element a later end tag closes'],
   ['a4bb88c8556f2e3581ff', 'ADR-0203, amendment of 2026-11-09 (the two readings): raw HTML in a hidden text whose comment a later block closes'],
+  ['a527d1446675a59b6c8a', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): `<noframes` before a vertical tab, raw text to one rendering only'],
+  ['a552ed2f1fcd52ae4c3f', 'ADR-0203, amendment of 2026-11-10 (the end of the file past the table read): a table in a footnote definition, read in file order, above a block the body never closes, which takes in the rest of the body while GitHub shows the footnotes after it (the page holds no sentinel and no marker)'],
+  ['a57e182b28caf5f8220c', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['a688d1837e285d922022', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<title>` inside an element a later end tag closes'],
+  ['a70eedaa6ccefad7412f', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
   ['a7c9f48b071ae99344cb', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
+  ['a83ea4b9439ce07f0aff', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
   ['a9989b3ba5c9e8b84686', 'ADR-0203, decision 8 (errs to a refusal): a table below inline HTML that leaves a comment open, which a later `-->` GitHub may write as it stands closes (G-1, G-5; its `closer`)'],
+  ['a9efc963622bea2e523b', 'ADR-0203, amendment of 2026-11-10 (the end of the file past the table read): a table in a footnote definition, read in file order, above a block the body never closes, which takes in the rest of the body while GitHub shows the footnotes after it (the page holds no sentinel and no marker)'],
+  ['aa4585fc4ca02379f9f5', 'ADR-0203, amendment of 2026-11-09 (the two readings): past a quoted value, which a quote mark GitHub writes may end anywhere, a text holding raw HTML is refused'],
+  ['aa62797ec660f4254b98', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
   ['ab416bec6e4282b6fc2a', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
   ['ab7c308cdda9abd0965c', 'ADR-0203, decision 8 (errs to a refusal), and ADR-0206, decision 2: a second table that a comment, a tag or a select left open may hide'],
+  ['abf7bc8b31ed8b090776', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
+  ['ac87e122850825313dbe', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
   ['ad0518dc6d1ff7256c9e', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
   ['af9a4891d258ea7e7616', 'ADR-0203, decision 8 (errs to a refusal): a comment left open where its HTML block ends, which GitHub may close before a later HTML block (as CR9, re-review of 4de067e)'],
   ['b09719df0b23cf201d98', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
+  ['b102715ac0f54daba70b', 'ADR-0203, amendment of 2026-11-09 (the two readings): raw HTML in a hidden text whose comment a later block closes'],
   ['b124235816116958d8ce', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): `<title` before a vertical tab, raw text to one rendering only'],
+  ['b217873e54cc9633951d', 'ADR-0203, decision 8 (errs to a refusal): a tag left open that GitHub may close before a later HTML block'],
   ['b3dcef0b683fa63e5f97', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<title>` inside an element a later end tag closes'],
+  ['b3e97a5ca6d8deb01573', 'ADR-0203, decision 8 (errs to a refusal): a tag left open that GitHub may close before a later HTML block'],
   ['b51bbf7f5714f1c228a8', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
   ['b5b8d45440b07fd07079', 'ADR-0203, amendment of 2026-11-09 (the paragraph a tag reads, past what GitHub writes as nothing): a list made loose by a blank line between two items (C37d-F3)'],
   ['b6981e063a95da167ea9', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
+  ['b70bde2c32326bd49f91', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
   ['b85840d97a478d23fbff', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): `<style>` in a span, `</style/x>` in a block below'],
+  ['b97ff1a49ad3e166155f', 'ADR-0203, decision 8 (errs to a refusal): a table below inline HTML that leaves a comment open, which a later `-->` GitHub may write as it stands closes (G-1, G-5; its `closer`)'],
+  ['b9889b0d5e807ebfec16', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
   ['ba6402536484deccc13e', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
+  ['bb233add5ffddd00b255', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['bbae43eb3a9341450a13', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides), and decision 8 (errs to a refusal): an `ID`-led table below the one read, which a tag left open where its HTML block ends may hide (GitHub hides it here, and the page holds no sentinel)'],
   ['bc187f1fce5f9d1bad19', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
   ['bc4c41bdb6f2462b6855', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
+  ['bcb6aa4f59fb15a692f1', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
   ['bcf41482d9fd6e6a45a5', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
   ['bcfda920cee5e4fa2fc8', 'ADR-0203, amendment of 2026-11-09 (the paragraph a tag reads, past what GitHub writes as nothing): past a footnote definition, a paragraph whose text leaves the tag or the bogus comment at the item end, or whose value a later quote mark closes'],
+  ['bd94128bbca81ff69e5b', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
+  ['bef8b0c5c618127f2247', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['bf878570151c746283d3', 'ADR-0203, decision 8 (errs to a refusal): a tag left open that GitHub may close before a later HTML block'],
+  ['bff1bf53ad40754781fd', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): `<textarea` before a vertical tab, raw text to one rendering only'],
+  ['c1280a4c161fe023237e', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['c170b669f4e8a3cc1cf8', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read stands inside an HTML block, which GitHub writes out as text and not as a table'],
+  ['c18e9ce3cb67db4f6c14', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['c3e18040516edd393932', 'ADR-0203, amendment of 2026-11-09 (the paragraph a tag reads, past what GitHub writes as nothing): past a footnote definition, a paragraph whose text leaves the tag or the bogus comment at the item end, or whose value a later quote mark closes'],
+  ['c3e7e04f232d48c8f920', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): `<title` before a vertical tab, raw text to one rendering only'],
   ['c3fea741a2a15003234c', 'ADR-0203, amendment of 2026-11-09 (the paragraph a tag reads, past what GitHub writes as nothing): a list made loose by a blank line between two items (C37d-F3)'],
+  ['c5124f8be0382d4eae3c', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
   ['c5383cdf096f1e8be006', 'ADR-0203, decision 8 (errs to a refusal), and ADR-0206, decision 2: a second table that a comment, a tag or a select left open may hide'],
+  ['c5f850927247dcb915fa', 'ADR-0203, amendment of 2026-11-10 (the end of the file past the table read): a table in a footnote definition, read in file order, above a block the body never closes, which takes in the rest of the body while GitHub shows the footnotes after it (the page holds no sentinel and no marker)'],
   ['c6422588f1b2fb0dbf90', 'ADR-0203, amendment of 2026-11-09 (the tight list item): a paragraph whose text leaves the tag at the item end'],
+  ['c670d356e907fb3f48fa', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
   ['c6e6d04a079b8f5bd84d', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
+  ['c77eb4301bd13549ab65', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
   ['c80d593ef5e07600c8d5', 'ADR-0203, amendment of 2026-11-09 (the paragraph a tag reads, past what GitHub writes as nothing): a list made loose by a blank line between two items (C37d-F3)'],
   ['c877b063f606033bba65', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): `<style>` in a span, `</style/x>` in a block below'],
+  ['c92aaad25b481b51f462', 'ADR-0203, decision 5, and ADR-0204: a row-shaped line GitHub shows apart from the table is named'],
   ['cab36fd8c61d83f71ed7', 'ADR-0203, decision 5, and ADR-0204: a row-shaped line GitHub shows apart from the table is named'],
   ['cab85b168998654c4667', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
+  ['cb37f9742be59856e6fd', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
   ['cca5194b3cb32b9dde04', 'ADR-0203, amendment of 2026-11-09 (the tight list item): a paragraph whose text leaves the tag at the item end'],
+  ['ccb71b8cfdb3567a953f', 'ADR-0203, amendment of 2026-11-10 (the end of the file past the table read): a table in a footnote definition, read in file order, above a block the body never closes, which takes in the rest of the body while GitHub shows the footnotes after it (the page holds no sentinel and no marker)'],
+  ['cdf7ff9227eba49ceb19', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
+  ['ce3cb819c6e22af2db7f', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
+  ['ceaea4f64b39fdf8eacb', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): `<iframe` before a vertical tab, raw text to one rendering only'],
   ['d11efc0df1762814d2a7', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
   ['d138d33f56d2fd26c823', 'ADR-0203, decision 8 (errs to a refusal), and ADR-0206, decision 2: a second table that a comment, a tag or a select left open may hide'],
+  ['d356014ec7d0e06eda42', 'ADR-0203, amendment of 2026-11-10 (the end of the file past the table read): a block the body never closes below the table read takes in the rest of the file, which holds no sentinel and no marker, so both modes show the table'],
+  ['d39da319e1f7db0fdfd0', 'ADR-0203, amendment of 2026-11-10 (the end of the file past the table read): a table in a footnote definition, read in file order, above a block the body never closes, which takes in the rest of the body while GitHub shows the footnotes after it (the page holds no sentinel and no marker)'],
+  ['d40c08a1e17c8d0092ea', 'ADR-0203, amendment of 2026-11-10 (the end of the file past the table read), and decision 8 (errs to a refusal): raw HTML below the table read may hide the rest of the file, which holds no sentinel and no marker, so both modes show the table'],
   ['d5086cdd3256331f21e4', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
   ['d5e77a311c09217846d4', 'ADR-0203, decision 8 (errs to a refusal): a table below inline HTML that leaves a comment open, which a later `-->` GitHub may write as it stands closes (G-1, G-5; its `closer`)'],
+  ['d60ce267bcf5f0ad108c', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
   ['d7a1e775f2a2c117ef85', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<title>` inside an element a later end tag closes'],
   ['d83acc16ba3442ffb351', 'ADR-0203, decision 8 (errs to a refusal): a table below inline HTML that leaves a comment open, which a later `-->` GitHub may write as it stands closes (G-1, G-5; its `closer`)'],
   ['d83b1fa9f1033419b3dc', 'ADR-0203, decision 5, and ADR-0204: a row-shaped line GitHub shows apart from the table is named'],
+  ['d88f394e6b5722f3bd5b', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['d9357a19450d5e040584', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
   ['da7c81f58dac894f940f', 'ADR-0203, decision 8 (errs to a refusal): a tag left open that GitHub may close before a later HTML block'],
   ['dbbeb019a4350ddc83ef', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<title>` inside an element a later end tag closes'],
-  ['de343ba60ef986ea055c', 'ADR-0203, decision 8 (errs to a refusal), and ADR-0206, decision 2: a second table that a comment, a tag or a select left open may hide'],
+  ['dd7d6820d1c483d6ff4d', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<title>` inside an element a later end tag closes'],
+  ['dd99a10003168252930e', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['de246fdf717210ca3a5f', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
+  ['df1c31b37c1490964472', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
+  ['dfbe8e436fd4cec5df62', 'ADR-0203, decision 5 (F-1), and ADR-0204: a table whose lines a carriage return alone ends cannot be judged wherever it stands (here the unknowns table below the ID-led one read)'],
   ['e014acfa3b995c2aca2b', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): `<xmp` before a vertical tab, raw text to one rendering only'],
+  ['e03b832a20bcf62a3d28', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
   ['e09453ec53a40849652e', 'ADR-0203, amendment of 2026-11-09 (the paragraph a tag reads, past what GitHub writes as nothing): past a footnote definition, a paragraph whose text leaves the tag or the bogus comment at the item end, or whose value a later quote mark closes'],
+  ['e3202b03ff0eeb854d23', 'ADR-0203, decision 8 (errs to a refusal): a tag left open that GitHub may close before a later HTML block'],
+  ['e332cdc8dc340776f53c', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
   ['e370d8f9cc5791878626', 'ADR-0203, decision 5 (F-1), and ADR-0204: a table whose lines a carriage return alone ends cannot be judged wherever it stands (here an ID-led table above the one read)'],
   ['e3db7b17768c8ead0c87', 'ADR-0203, decision 8 (errs to a refusal): a tag left open that GitHub may close before a later HTML block'],
+  ['e47029fb328ba0b99a16', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['e4aa4a20a25f608847ff', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['e4dd00f6fa0a13a68421', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['e4e5690d2bd208780c41', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): `<noembed` before a vertical tab, raw text to one rendering only'],
+  ['e4e7ba32571bd4235719', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<title>` inside an element a later end tag closes'],
+  ['e51e56eaa1faa993146c', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
   ['e678f88debfed107a2dc', 'ADR-0203, decision 5, and ADR-0204: a row-shaped line GitHub shows apart from the table is named'],
+  ['e705e1f415fe44e1cff7', 'ADR-0203, amendment of 2026-11-10 (the end of the file past the table read): a table in a footnote definition, read in file order, above a block the body never closes, which takes in the rest of the body while GitHub shows the footnotes after it (the page holds no sentinel and no marker)'],
+  ['e8478dd69f21eeab2292', 'ADR-0203, amendment of 2026-11-09 (the tight list item): a paragraph whose text leaves the tag at the item end'],
+  ['e87cd9a4c576337b4fe8', 'ADR-0203, decision 5, and ADR-0204: a row-shaped line GitHub shows apart from the table is named'],
   ['e8d861f4d5fc887f2e6e', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<title>` inside an element a later end tag closes'],
-  ['e8f462c50355ef8088b7', 'ADR-0203, decision 8 (errs to a refusal), and ADR-0206, decision 2: a second table that a comment, a tag or a select left open may hide'],
+  ['e9d118d9b8a1f9b6c6a9', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
+  ['eb6d76edc629f096ed03', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['edd628d156d78eb3cd0d', 'ADR-0203, decision 8 (errs to a refusal): a tag left open that GitHub may close before a later HTML block'],
   ['ee672b6a595460f5e9db', 'ADR-0203, amendment of 2026-11-09 (the paragraph a tag reads, past what GitHub writes as nothing): a list made loose by a blank line between two items (C37d-F3)'],
+  ['eec3eb8c7958750fd2ae', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['ef3b747361ebfa70c531', 'ADR-0203, amendment of 2026-11-09 (the tight list item): a paragraph whose text leaves the tag at the item end'],
   ['ef83427fb65728131d2a', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): `<textarea` before a vertical tab, raw text to one rendering only'],
   ['f051c17f94d47eaffb1d', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<title>` inside an element a later end tag closes'],
   ['f17f09d4f9a802fb70d2', 'ADR-0203, decision 5 (F-1), and ADR-0204: a table whose lines a carriage return alone ends cannot be judged wherever it stands (here the unknowns table below the ID-led one read)'],
+  ['f239b565d432f1b93650', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
   ['f2932274738163aae72a', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
+  ['f2cccce5b17231bdb933', 'ADR-0203, decision 8 (errs to a refusal): a table below inline HTML that leaves a comment open, which a later `-->` GitHub may write as it stands closes (G-1, G-5; its `closer`)'],
   ['f2dfb7baedf75ca3c524', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
   ['f3ac6d773c32edd86912', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
+  ['f42b8f5ec502e9129603', 'ADR-0203, amendment of 2026-11-10 (the end of the file past the table read): a block the body never closes below the table read takes in the rest of the file, which holds no sentinel and no marker, so both modes show the table'],
+  ['f4447ed8c7d77805f242', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
   ['f4e74ffae2149da73cc1', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
   ['f53bb5228e8893a6981b', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): `<xmp` before a vertical tab, raw text to one rendering only'],
+  ['f650ec56cc488369a233', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
+  ['f6c7cc2cbca8ba074955', 'ADR-0203, decision 8 (errs to a refusal): a quoted attribute value inline HTML leaves open, which a later quote mark GitHub writes may close'],
+  ['f7b38dfc471fd9b04ed6', 'ADR-0203, amendment of 2026-11-08 (the tagfilter): raw text that ends inside its span'],
+  ['f7b91304251bf000ed61', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
   ['fb4524fb4d41426a5900', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
   ['fc94850c334dee5837fd', 'ADR-0203, amendment of 2026-11-09 (the paragraph a tag reads, past what GitHub writes as nothing): a list made loose by a blank line between two items (C37d-F3)'],
   ['fcbfd20c18b100f2715f', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
+  ['fcd3f6c58252d1035960', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
   ['fd1b0b0e7ae079aefc22', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
   ['fd2bec8403610c1fb539', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
   ['fd30333c825be5de8f54', 'ADR-0203, amendment of 2026-11-09 (the paragraph a tag reads, past what GitHub writes as nothing): past a footnote definition, a paragraph whose text leaves the tag or the bogus comment at the item end, or whose value a later quote mark closes'],
   ['fd673aa64b7fbe583e89', 'ADR-0203, amendment of 2026-11-09 (the paragraph a tag reads, past what GitHub writes as nothing): past a footnote definition, a paragraph whose text leaves the tag or the bogus comment at the item end, or whose value a later quote mark closes'],
   ['fdf7f069808159241e82', 'ADR-0203, amendment of 2026-11-09 (the two readings): a block that leaves them apart, which the next block brings together'],
+  ['fdfd3bb60daf412bbab3', 'ADR-0203, amendment of 2026-11-10 (a later table GitHub hides): an `ID`-led table below the one read, which a block never closed hides with the rest of the file (the page holds no sentinel, so both modes show the table read)'],
+  ['fed4dc0e9ee283715c77', 'ADR-0203, amendment of 2026-11-08 (markdown rendering): a `<?` before a letter past ASCII with a `<` before its `>`'],
 ];
 
 const lc = (text) => String(text).trim().toLowerCase();
@@ -223,16 +423,31 @@ function markersAfter(md, end) {
   const lines = md.split(/\r?\n/);
   return [...new Set(md.match(MARKERS) ?? [])].filter((marker) => lines.findLastIndex((line) => line.includes(marker)) + 1 > end);
 }
-// Whether the sentinel line below line `end` is the table's: no header whose first cell is `ID`, over a delimiter
-// row, stands between them. The sentinel follows the table it was written after; the reader that judges an
-// earlier table, which GitHub shows with its rows, is not judged by a block below the later one that hides the
-// later table and the sentinel (ADR-0239, amended 2026-11-10: the reader gate's batch 1).
+// The header cells of each line whose first cell is `ID`, over a delimiter row, between the table read (below line
+// `end`) and the sentinel line - none where the page holds no sentinel line. The sentinel follows the table it was
+// written after: where a mode shows such a table after the table read, the sentinel is that table's, and the reader
+// that judges the earlier table, which GitHub shows with its rows, is not judged by a block below the later one that
+// hides the sentinel (ADR-0239, amended 2026-11-10: G2's case). Where the mode shows no table there, the block that
+// hides the sentinel may be the table read's own, and the sentinel is owed: a text line led by `| ID` alone excused
+// it wherever it stood (the re-review of b228080, C37f-F5; ADR-0239, amended 2026-11-10: the reader gate's batch 2).
+const BACKSLASH = String.fromCharCode(92);
 const DELIMITER = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 const idLed = (line, next) => line.trim().startsWith('|') && lc(line.trim().slice(1).split('|')[0]) === 'id' && next.includes('|') && DELIMITER.test(next);
-function sentinelFollows(md, end) {
+// A header line's cells as GitHub reads them: split at each `|` no backslash escapes, the outer pipes dropped.
+function cellsOf(line) {
+  let s = line.trim();
+  if (s.startsWith('|')) s = s.slice(1);
+  if (s.endsWith('|') && !s.endsWith(`${BACKSLASH}|`)) s = s.slice(0, -1);
+  const cells = [''];
+  for (let i = 0; i < s.length; i += 1) {
+    if (s[i] === BACKSLASH && s[i + 1] === '|') { cells[cells.length - 1] += '|'; i += 1; } else if (s[i] === '|') cells.push(''); else cells[cells.length - 1] += s[i];
+  }
+  return cells.map((cell) => cell.trim());
+}
+function idLedBetween(md, end) {
   const parts = md.split(/\r?\n/).slice(end).flatMap((line) => line.split('\r'));
   const at = parts.findIndex((part) => part.trim() === SENTINEL);
-  return at < 0 || !parts.slice(0, at).some((part, k) => idLed(part, parts[k + 1] ?? ''));
+  return at < 0 ? [] : parts.slice(0, at).filter((part, k) => idLed(part, parts[k + 1] ?? '')).map(cellsOf);
 }
 
 // The table the reader reads, and whether appendRow would write into it.
@@ -249,7 +464,7 @@ function readerOf(md) {
     ids: table.rows.map((row) => String(row.cells[at] ?? '').trim()),
     cells: table.rows.map((row) => [String(row.cells[1] ?? '').trim(), String(row.cells[3] ?? '').trim()]),
     after: markersAfter(md, end),
-    follows: sentinelFollows(md, end),
+    between: idLedBetween(md, end),
     judges: !hidden && !split,
   };
 }
@@ -260,7 +475,10 @@ const PLAIN = /^[A-Za-z0-9 .,;'"?()+=/#@%-]*$/;
 // archived copy of the table, U-01 CLOSED above the live U-01 OPEN, is another table).
 const rowsMatch = (stored, head, reader) => stored.length === reader.ids.length && stored.every((row, i) => rowId(head, row) === reader.ids[i]
   && [[1, 0], [2, 1]].every(([at, k]) => !PLAIN.test(reader.cells[i][k]) || String(row[at] ?? '').trim() === reader.cells[i][k]));
-const sameCells = (a, b) => a.length === b.length && a.every((cell, i) => lc(cell) === lc(b[i]));
+// A header GitHub shows is the one read: each cell, as a row's, compared as text where the reader's is plain text,
+// and one holding Markdown or raw HTML GitHub renders matched by its place (the re-review of b228080's P8: a header
+// cell holding a `</td>` GitHub drops and a table it closes, shown whole, failed as a false pass on its raw HTML).
+const sameHead = (shown, read) => shown.length === read.length && shown.every((cell, i) => !PLAIN.test(read[i]) || lc(cell) === lc(read[i]));
 // The same columns in any order and letter case, as ADR-0206 counts a second table.
 const sameSet = (a, b) => a.length === b.length && new Set(a.map(lc)).size === a.length && a.every((cell) => b.some((other) => lc(other) === lc(cell)));
 
@@ -270,11 +488,20 @@ function shows(verdict, reader, sentinel) {
   if (sentinel && !verdict.sentinel) return false;
   if (reader.after.some((marker) => (verdict.hidden ?? []).includes(marker))) return false;
   const twins = verdict.tables.map((t) => ({ head: headOf(t.head), rows: t.rows, short: t.short }))
-    .filter((t) => sameSet(t.head, reader.head) || sameCells(t.head, reader.head));
+    .filter((t) => sameSet(t.head, reader.head) || sameHead(t.head, reader.head));
   const held = twins.filter((t) => t.rows.length > 0);
-  if (!reader.ids.length) return twins.some((t) => sameCells(t.head, reader.head)) && held.length === 0;
-  if (held.length !== 1 || !sameCells(held[0].head, reader.head) || held[0].short) return false;
+  if (!reader.ids.length) return twins.some((t) => sameHead(t.head, reader.head)) && held.length === 0;
+  if (held.length !== 1 || !sameHead(held[0].head, reader.head) || held[0].short) return false;
   return rowsMatch(held[0].rows, held[0].head, reader);
+}
+
+// Whether a mode shows, after the table read, a table one of the lines between it and the sentinel line heads: the
+// sentinel is that table's then (`idLedBetween`).
+function shownBetween(verdict, reader) {
+  if (!reader.between.length) return false;
+  const tables = verdict.tables.map((t) => ({ head: headOf(t.head), rows: t.rows }));
+  const twin = tables.findIndex((t) => sameHead(t.head, reader.head) && (reader.ids.length ? t.rows.length > 0 : t.rows.length === 0));
+  return twin >= 0 && reader.between.some((cells) => tables.slice(twin + 1).some((t) => sameHead(t.head, cells)));
 }
 
 let readings;
@@ -283,9 +510,9 @@ function read() {
   readings ??= PAGES.map((page) => {
     let reader;
     try { reader = readerOf(page.md); } catch (err) { return { id: page.id, threw: err.message, hidden: [], over: false }; }
-    const sentinel = holdsSentinel(page.md) && reader.follows;
-    const hidden = reader.judges ? MODES.filter((mode) => !shows(verdictOf(page, mode), reader, sentinel)) : [];
-    const over = !reader.judges && reader.found && MODES.every((mode) => shows(verdictOf(page, mode), reader, sentinel));
+    const owed = (mode) => holdsSentinel(page.md) && !shownBetween(verdictOf(page, mode), reader);
+    const hidden = reader.judges ? MODES.filter((mode) => !shows(verdictOf(page, mode), reader, owed(mode))) : [];
+    const over = !reader.judges && reader.found && MODES.every((mode) => shows(verdictOf(page, mode), reader, owed(mode)));
     return { id: page.id, hidden, over };
   });
   return readings;
