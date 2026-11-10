@@ -8,6 +8,9 @@ import { verifyHandoff } from '../lib/handoff.mjs';
 import { appendFetch, verifyLedger, repairLedgerTail, rebuildLedger, withLock, entryHash, isLineEndingRewrite, hashText } from '../lib/provenance.mjs';
 import { runPreflight } from '../lib/preflight.mjs';
 import { readCorpus } from '../lib/corpus.mjs';
+import { traceOf } from '../lib/corpus.mjs';
+import { exportWarc } from '../lib/warc.mjs';
+import { measureCorpus } from '../lib/measure.mjs';
 
 describe('provenance');
 
@@ -94,6 +97,76 @@ test('a hand-typed raw file with no ledger entry fails fetch-entry-exists', () =
   assert.equal(verdict.pass, false);
   assert.ok(verdict.failures.some((finding) => finding.rule === 'fetch-entry-exists'),
     verdict.failures.map((finding) => `${finding.check}/${finding.rule}`).join(', '));
+});
+
+// The ledger rewritten entry by entry and chained again with the kit's own hash, as a hand or
+// another tool would leave it: the chain verifies, and only the edit differs.
+function rechained(dir, edit) {
+  corrupt(dir, PATHS.ledger, (text) => {
+    let prev = '0'.repeat(64);
+    return `${text.split('\n').filter(Boolean).map((line) => {
+      const entry = { ...JSON.parse(line), ...edit(JSON.parse(line)), prev };
+      delete entry.entrySha256;
+      entry.entrySha256 = entryHash(entry);
+      prev = entry.entrySha256;
+      return JSON.stringify(entry);
+    }).join('\n')}\n`;
+  });
+}
+
+// Independent audit 2026-11-04, FP-035 (B-5): the Raw cell was read with every backslash a
+// separator and the ledger's `raw` as written, so an entry naming its capture with backslashes - a
+// hand, or another tool; the collector writes `/` - failed fetch-entry-exists, "a hand-written
+// capture is not evidence", beside an intact chain, handoff called that ledger lost, and on Linux
+// the chain missed the capture itself. One identity now (`rawPath`, ADR-0248): the entry is its
+// capture to every reader, and a name whose backslashes climb out of the project is outside on
+// every machine.
+test('every reader takes a ledger entry written with backslashes for the capture it names', () => {
+  const dir = makePassingProject();
+  const file = readCorpus(dir).captures.entries[0].file;
+  const BACKSLASH = String.fromCharCode(92);
+  rechained(dir, (entry) => (entry.raw ? { raw: entry.raw.split('/').join(BACKSLASH) } : {}));
+  const corpus = readCorpus(dir);
+  assert.equal(corpus.ledger.entries[0].raw, file.split('/').join(BACKSLASH), 'the fixture wrote no backslash');
+
+  assert.deepEqual(verifyLedger(dir).problems, []);
+  const verdict = runPreflight(dir);
+  assert.equal(verdict.pass, true, verdict.failures.map((f) => `${f.check}/${f.rule}: ${f.detail}`).join('; '));
+  assert.equal(traceOf(corpus, corpus.evidence[0]).fetch?.seq, 1, 'the row traces to the entry');
+  const handoff = verifyHandoff(dir);
+  assert.equal(handoff.ok, true, JSON.stringify(handoff.findings));
+  assert.equal(handoff.ledgerLost, false);
+  assert.deepEqual(exportWarc(dir).skipped, [], 'the export reads the capture the entry names');
+  assert.equal(measureCorpus(dir).linkWorks.count, 1, 'and so does the measure');
+
+  appendFetch(dir, { op: 'scrape', url: 'https://example.invalid/out', raw: ['research', '..', '..', 'outside.md'].join(BACKSLASH), bodySha256: 'f'.repeat(64), transport: 'stub' });
+  assert.deepEqual(verifyLedger(dir).problems.map((p) => [p.rule, p.line]), [['raw-outside', 2]]);
+});
+
+// Independent audit 2026-11-04, FP-049 (E-6), the ledger's side: a lookup by name finds a file in
+// any spelling where letter case folds (Windows, macOS) and as written alone where it does not
+// (Linux), so a capture renamed to another case than its ledger entry - or an entry naming it so -
+// verified on the collector and was raw-missing on a Linux builder. Asked of the folder's listing
+// now: raw-spelling on every machine, with the name the ledger records and the one on disk; and an
+// entry is there, so the capture is no hand-written one (ADR-0248).
+test('a capture on disk only in another letter case than its ledger entry is raw-spelling on every machine', () => {
+  const named = (problems) => problems.map((p) => [p.rule, p.file, p.onDisk]);
+  const upper = (file) => `${PATHS.raw}/${path.posix.basename(file, '.md').toUpperCase()}.md`;
+
+  const renamed = makePassingProject();
+  const file = readCorpus(renamed).captures.entries[0].file;
+  // Two steps, as a rename that only changes case is done where the filesystem folds it.
+  fs.renameSync(resolve(renamed, file), resolve(renamed, `${file}.tmp`));
+  fs.renameSync(resolve(renamed, `${file}.tmp`), resolve(renamed, upper(file)));
+  assert.deepEqual(named(verifyLedger(renamed).problems), [['raw-spelling', file, upper(file)]]);
+  const failed = runPreflight(renamed).failures.find((f) => f.check === 'provenance' && f.rule === 'raw-spelling');
+  assert.ok(failed?.detail.includes(`rename ${upper(file)} to ${file}, the name the ledger records`), failed?.detail);
+
+  const respelled = makePassingProject();
+  const capture = readCorpus(respelled).captures.entries[0].file;
+  rechained(respelled, (entry) => (entry.raw ? { raw: upper(capture) } : {}));
+  assert.deepEqual(named(verifyLedger(respelled).problems), [['raw-spelling', upper(capture), capture]]);
+  assert.deepEqual(runPreflight(respelled).failures.map((f) => `${f.check}/${f.rule}`), ['provenance/raw-spelling']);
 });
 
 // Arena, 2026-09-28 (the F-02 follow-up): the two sanctioned ledger rewrites opened the

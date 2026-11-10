@@ -271,6 +271,27 @@ test('hygiene: an uncited capture no fetch produced is named as such, a collecte
   assert.match(byFile[fetched.file] ?? '', /was collected but no evidence row cites it/, JSON.stringify(byFile));
 });
 
+// Independent audit 2026-11-04, FP-049 (E-6): a Raw cell naming its capture in another letter case
+// read "with no cached page behind it" (citations/raw-missing) beside a warning that nothing cited
+// the capture (hygiene/uncited-capture) - and on Linux corpus-shape's raw-dangling too: three
+// findings for one spelling, none of them its cause. It is one finding now, the same on every
+// machine, naming both spellings and the Raw cell to write (ADR-0248).
+test('citations: a Raw cell naming its capture in another letter case is one raw-spelling finding, naming both spellings', () => {
+  const dir = makePassingProject();
+  const file = readCorpus(dir).captures.entries[0].file;
+  const cited = `Research/Raw/${path.posix.basename(file, '.md').toUpperCase()}.md`;
+  corrupt(dir, PATHS.evidence, (text) => text.replace(file, cited));
+  const verdict = runPreflight(dir);
+  const named = verdict.findings.filter((f) => f.severity === 'fail' || f.rule === 'uncited-capture' || f.rule === 'raw-dangling');
+  assert.deepEqual(named.map((f) => `${f.check}/${f.rule}`), ['citations/raw-spelling'], JSON.stringify(named));
+  const [finding] = named;
+  assert.equal(finding.file, file);
+  assert.ok(finding.detail.includes(`E-01 cites ${cited}, which is the capture ${file} spelled another way`), finding.detail);
+  assert.ok(finding.detail.includes(`write the Raw cell as ${file}`), finding.detail);
+  corrupt(dir, PATHS.evidence, (text) => text.replace(cited, file));
+  assert.equal(runPreflight(dir).pass, true, 'the citation written as the file is named passes');
+});
+
 test('corpus-shape: a row whose arity does not match its header is reported, not absorbed', () => {
   const dir = makePassingProject();
   corrupt(dir, PATHS.evidence, (text) => `${text}| E-02 | 2026-01-01 |\n`);

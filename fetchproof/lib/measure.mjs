@@ -6,7 +6,7 @@
 // judged "Citation Accuracy" (E-02). This computes what the corpus can say about itself and
 // NAMES what it cannot: it never judges support, and it never gates.
 
-import { readCorpus, captureOf, parseCapture } from './corpus.mjs';
+import { readCorpus, captureOf, parseCapture, rawPath } from './corpus.mjs';
 import { verifyLedger } from './provenance.mjs';
 import { resolve, readText, siteOf, exists } from './core.mjs';
 import { quoteAnchors, anchorFound, quoteTooShort, quoteTooManyFragments, unreadableQuoteMarkers, comparedCaptures } from './quotes.mjs';
@@ -16,8 +16,10 @@ const share = (part, whole) => (whole ? Math.round((part / whole) * 1000) / 10 :
 export function measureCorpus(root, { corpus = null } = {}) {
   const snapshot = corpus ?? readCorpus(root);
   const ledger = verifyLedger(root, { corpus: snapshot });
-  const broken = new Set(ledger.problems.filter((p) => p.file).map((p) => p.file));
-  const fetched = new Set(snapshot.ledger.entries.filter((e) => e.op !== 'fail' && e.raw).map((e) => e.raw));
+  // An entry's name as the joins read it (`rawPath`, ADR-0248), so a capture its entry names with
+  // backslashes is the capture a row cites.
+  const broken = new Set(ledger.problems.filter((p) => p.file).map((p) => rawPath(p.file)));
+  const fetched = new Set(snapshot.ledger.entries.filter((e) => e.op !== 'fail' && e.raw).map((e) => rawPath(e.raw)));
 
   const rows = snapshot.evidence;
   let linkWorks = 0;

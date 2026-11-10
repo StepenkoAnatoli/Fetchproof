@@ -12,7 +12,7 @@
 
 import zlib from 'node:zlib';
 import { projectFile, sha256 } from './core.mjs';
-import { readLedger, readCorpus, parseCapture, fs } from './corpus.mjs';
+import { readLedger, readCorpus, parseCapture, fs, rawPath } from './corpus.mjs';
 
 const CRLF = '\r\n';
 const SPEC = 'https://iipc.github.io/warc-specifications/specifications/warc-format/warc-1.1/';
@@ -86,7 +86,8 @@ export function exportWarc(root) {
   const skipped = [];
   let captures = 0;
   for (const entry of scrapes) {
-    const { abs, problem } = projectFile(root, entry.raw);
+    // Opened as verifyLedger opens it (`rawPath`, ADR-0248): a backslash is a separator here too.
+    const { abs, problem } = projectFile(root, rawPath(entry.raw));
     if (problem) {
       skipped.push({ file: entry.raw, seq: entry.seq, reason: {
         outside: 'the capture is outside the project - not read',

@@ -162,3 +162,14 @@ is the ledger's parse and one hash per entry, which this does not change.
   the checkpoint is then due, with its ADR.
 - The hook's watchdog rule changes (ADR-0142), or the edit hook gets a timeout of its own (D3's other
   half): the budget doctor compares with follows it.
+
+## Amendment, 2026-11-10 - handoff reads the corpus without sketches
+
+The Consequences above left `verifyHandoff`, given no snapshot - `handoff.mjs`, a builder's first
+command - reading the corpus through `readCorpus`, which took no option and sketched every capture for
+the `corroboration` check that handoff never runs: probed on 7c69524, one capture of 1,200 words cost
+6,214,272 hashing steps in handoff's read, as many as in a full one. `readCorpus(root, { sketches })`
+now hands the option to `readCaptures`, and `verifyHandoff` reads with `sketches: false`; a snapshot a
+caller passes is used as given, so doctor's and the validator's keep theirs. The alternative set aside
+above - `sketches: false` for `verifyLedger` - stays set aside: that walk reads the ledger alone. A bug
+fix under ADR-0117, tested in `handoff.test.mjs` by counting, never by timing.

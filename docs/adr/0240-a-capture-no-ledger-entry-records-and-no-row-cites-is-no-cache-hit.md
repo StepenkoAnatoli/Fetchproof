@@ -155,3 +155,35 @@ warned: "is under research/raw but no ledger entry records a fetch of it and no 
 - A collector that writes a capture without its evidence row, or rows before the append: "a row cites
   it" would no longer mean that the collector finished with it.
 - The owner deciding that a lost ledger's cited captures are to be fetched again without being asked.
+
+## Amendment, 2026-11-10 - a capture no fetch recorded, dated after today, ranks as undated
+
+The Consequences above left a stray dated in the future - which only a hand or a wrong clock writes -
+its page's current capture on every reopen, since `newer` compared dates first: fetched again and
+recorded, the page was the stray's again when the corpus was reopened, and was fetched once more on
+every run (probed on 7c69524: a stray dated 2099-01-01 kept its page fetched on each of two runs).
+`newer` now ranks a capture the ledger's rank does not hold - no fetch recorded it - that is dated
+after today (UTC, the day the collector dates a capture by) as undated: below every dated capture of
+its page, so the capture the fetch wrote and recorded is current on that day and on every later one.
+The page is fetched once, and the stray stays for hygiene to name. One day is read for a whole read
+of the capture folder. A capture a fetch recorded keeps its date as written, the date by which the
+gate's supersession (`supersededRows`) orders rows. A bug fix under ADR-0117.
+
+Rejected: ranking a date after today as today - today moves, so from the next day on the stray
+outranked the capture recorded the day before and its page was fetched again once a day (probed: with
+the page recorded the day before, the stray was current on reopen and the page fetched a second
+time); ranking every capture dated after today as undated, recorded ones too, which would make the
+reader hold an older capture current where the gate's supersession holds the later-dated row current;
+naming the stray louder - a check or a severity of its own, set aside above as an improvement, while
+the collector's log line already says why each fetch happened and the cost was the fetch; ranking a
+recorded capture over an unrecorded one whatever their dates, which would change the capture a row
+with an empty Raw cell cites, and so the gate's verdict, beyond this item; reading a future-dated
+capture as undated in `cacheDecision`, which fetches its page again while the capture stays current -
+the same defect under another reason.
+
+Not covered: a capture a fetch recorded with a clock ahead is its page's current capture, and fresh,
+until its date is a refresh period past (its age is below zero), as before and as the gate's
+supersession reads it; with the ledger lost, no capture is recorded, so a future-dated capture a row
+cites ranks below its page's other captures while the supersession orders its row by its date.
+Tested in `collect.test.mjs`: a stray dated 2099-01-01 is not the current capture once its page is
+recorded, on that day or with the page recorded the day before, and the page is fetched once.

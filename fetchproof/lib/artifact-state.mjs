@@ -1,6 +1,6 @@
 // Shared approval derivation: producer policy and portable package baseline (ADR-0160, ADR-0221).
 import { PATHS, resolve, relative, projectFile, readText, sha256 } from './core.mjs';
-import { readCorpus, captureOf, parseCapture, requestedUrl } from './corpus.mjs';
+import { readCorpus, captureOf, parseCapture, requestedUrl, rawPath } from './corpus.mjs';
 import { verifyLedger } from './provenance.mjs';
 import { verifyHandoff } from './handoff.mjs';
 import { runPreflight, verdictContext } from './preflight.mjs';
@@ -162,12 +162,14 @@ export function findingsReviewState(root, corpus) {
   if (!rows.length) return { reviewed: false, unrewritten: [], unresolved: [] };
   const unrewritten = [];
   const unresolved = [];
-  // The URLs the fetches that wrote each capture asked for, read once.
+  // The URLs the fetches that wrote each capture asked for, read once - by the capture's name as
+  // the joins read it (`rawPath`, ADR-0248).
   const asked = new Map();
   for (const entry of corpus.ledger?.entries ?? []) {
     if (entry?.op !== 'scrape' || !entry.raw) continue;
     const url = requestedUrl(entry.cmd);
-    if (url) asked.set(entry.raw, [...(asked.get(entry.raw) ?? []), url]);
+    const file = rawPath(entry.raw);
+    if (url) asked.set(file, [...(asked.get(file) ?? []), url]);
   }
   // And the URLs the plan asks for, a plain URL or one with its reason (`planProblems`).
   const planned = (Array.isArray(corpus.plan?.urls) ? corpus.plan.urls : [])

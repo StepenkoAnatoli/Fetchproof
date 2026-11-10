@@ -24,6 +24,7 @@ import {
   canonicalJson, sha256, nowIso, writeText,
 } from './core.mjs';
 import { readLedger } from './corpus.mjs';
+import { rawPath, spelledOnDisk, TWO_SPELLINGS } from './corpus.mjs';
 
 import { kitCommand } from './core.mjs';
 // LIVENESS, not age (ADR-0025).
@@ -777,6 +778,13 @@ export function recordOverride(root, kind, detail = '') {
  * and FP-082 (H-1); ADR-0220). The key is the name exactly as the entry spells it, so two
  * spellings of one file are each looked at: a key folded for case or separators would let one
  * file's bytes answer for another's on a filesystem that keeps the two apart.
+ *
+ * A name is opened as the joins read it (`rawPath`, ADR-0248): a backslash is a separator on every
+ * machine, so an entry written with backslashes is its capture on Linux as on Windows, where it was
+ * `raw-missing` there and verified here - and `research\..\..\x` is outside on both. A name on disk
+ * only in another letter case or Unicode form is `raw-spelling` on every machine, not read: the
+ * lookup by name found it where case folds and missed it where it does not (independent audit
+ * 2026-11-04, FP-035 (B-5), FP-049 (E-6)).
  */
 export function verifyLedger(root, { corpus = null } = {}) {
   // With no snapshot given, the ledger alone is read: `readCorpus` also read, parsed and
@@ -803,8 +811,13 @@ export function verifyLedger(root, { corpus = null } = {}) {
   let realRoot = null;
   try { realRoot = fs.realpathSync(root); } catch { /* left to projectFile */ }
   const looked = new Map();   // the name as an entry spells it -> where it is, then what its bytes hash to
+  const listings = new Map(); // each folder's listing, for the spelling on disk
   const look = (file) => {
-    if (!looked.has(file)) looked.set(file, { ...projectFile(root, file, { realRoot }), read: null });
+    if (!looked.has(file)) {
+      const at = { ...projectFile(root, rawPath(file), { realRoot }), read: null };
+      at.spelled = at.problem === 'outside' ? null : spelledOnDisk(root, file, listings);
+      looked.set(file, at);
+    }
     return looked.get(file);
   };
   const read = (at) => {
@@ -824,6 +837,13 @@ export function verifyLedger(root, { corpus = null } = {}) {
     if (problem === 'outside') {
       problems.push({ rule: 'raw-outside', line: entry.line, file,
         detail: `${file}, named by seq ${entry.seq}, is outside the project - not read` });
+      continue;
+    }
+    if (at.spelled) {
+      problems.push({ rule: 'raw-spelling', line: entry.line, file, onDisk: at.spelled, seq: entry.seq,
+        detail: `${file}, the ${what} named by seq ${entry.seq}, is on disk only as ${at.spelled} - ${TWO_SPELLINGS}, so the ledger names it on `
+          + `one machine and nothing on the next; rename ${at.spelled} to ${rawPath(file)}, the name the ledger records (with git mv, so that git `
+          + 'records a change of case alone): the ledger is evidence and is not rewritten' });
       continue;
     }
     if (problem === 'missing') {

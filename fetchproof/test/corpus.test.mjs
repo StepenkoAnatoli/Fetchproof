@@ -360,6 +360,27 @@ test('cacheDecision asked with the record: a fresh capture no scrape entry names
   assert.equal(cacheDecision(captures, 'u', { now, ledger: [] }).reason, 'fresh', 'and without the rows nothing is known of the record');
 });
 
+// The same record, beside the independent audit 2026-11-04's FP-049 (E-6): a Raw cell or a ledger
+// entry naming a capture in another letter case, or an entry naming it with backslashes, did not
+// record it for the cache, which fetched its page again for a record that was there (ADR-0240's
+// Consequences). Asked in any spelling now, and preflight names the two spellings (ADR-0248). A
+// name that is another capture as written - two files one letter case apart, which a filesystem
+// that keeps case apart can hold - still names that one.
+test('cacheDecision: a capture a row or an entry names in another spelling is on record', () => {
+  const capture = captureEntry({ file: 'research/raw/f.md', url: 'u', retrieved: '2026-09-01' });
+  const captures = { byUrl: new Map([['u', capture]]), byFile: new Map([[capture.file, capture]]) };
+  const now = new Date('2026-09-17T00:00:00Z');
+  const ask = (ledger, rows) => cacheDecision(captures, 'u', { refreshDays: 30, now, ledger, rows }).reason;
+  const BACKSLASH = String.fromCharCode(92);
+  assert.equal(ask([], [{ id: 'E-01', url: 'u', raw: 'Research/Raw/F.md' }]), 'fresh', 'a row citing it in another case');
+  assert.equal(ask([{ op: 'scrape', url: 'u', raw: 'research/raw/F.md' }], []), 'fresh', 'an entry naming it in another case');
+  assert.equal(ask([{ op: 'scrape', url: 'u', raw: ['research', 'raw', 'f.md'].join(BACKSLASH) }], []), 'fresh', 'an entry naming it with backslashes');
+  const twin = captureEntry({ file: 'research/raw/F.md', url: 'v', retrieved: '2026-09-01' });
+  captures.byFile.set(twin.file, twin);
+  assert.equal(ask([{ op: 'scrape', url: 'v', raw: twin.file }], [{ id: 'E-02', url: 'v', raw: twin.file }]), 'unrecorded',
+    'a name that is another capture as written names that one');
+});
+
 test('traceOf joins a row to its fetch and its capture', () => {
   const dir = makePassingProject();
   const corpus = readCorpus(dir);
@@ -367,6 +388,34 @@ test('traceOf joins a row to its fetch and its capture', () => {
   assert.ok(trace.capture, 'the capture half');
   assert.ok(trace.fetch, 'the ledger half');
   assert.equal(trace.fetch.raw, trace.capture.file);
+});
+
+// Independent audit 2026-11-04, FP-035 (B-5): the Raw cell was read with every backslash a
+// separator and the ledger's `raw` as written, so the trace missed an entry naming its capture with
+// backslashes. One identity for every join now, `rawPath` (ADR-0248): a backslash is a separator and
+// `.` segments resolve, as `resolve` opens the path on every machine; letter case and Unicode form
+// are kept, since whether they name one file differs from machine to machine.
+test('a recorded path is joined as rawPath reads it: separators and dot segments fold, letter case does not', () => {
+  const BACKSLASH = String.fromCharCode(92);
+  const { rawPath } = corpusLib;
+  assert.equal(typeof rawPath, 'function', 'corpus.mjs names the identity');
+  assert.equal(rawPath(['research', 'raw', 'a.md'].join(BACKSLASH)), 'research/raw/a.md');
+  assert.equal(rawPath('./research//raw/./a.md'), 'research/raw/a.md');
+  assert.equal(rawPath('research/raw/../raw/a.md'), 'research/raw/a.md');
+  assert.equal(rawPath('research/raw/A.md'), 'research/raw/A.md', 'letter case is kept');
+  assert.equal(rawPath(['research', '..', '..', 'x.md'].join(BACKSLASH)), '../x.md', 'a climb out of the project stays one');
+  assert.equal(rawPath(''), '');
+  assert.equal(rawPath(undefined), '');
+
+  const corpus = readCorpus(makePassingProject());
+  const row = corpus.evidence[0];
+  const [entry] = corpus.ledger.entries;
+  const withRaw = (raw) => ({ ...corpus, ledger: { ...corpus.ledger, entries: [{ ...entry, raw }] } });
+  for (const raw of [row.raw.split('/').join(BACKSLASH), `./${row.raw}`]) {
+    assert.equal(traceOf(withRaw(raw), row).fetch?.raw, raw, `an entry naming ${raw} traces the row citing ${row.raw}`);
+    assert.equal(corpusLib.ledgerRank(withRaw(raw).ledger.entries).get(row.raw), 0, `and ranks its capture`);
+  }
+  assert.equal(traceOf(withRaw(row.raw.toUpperCase()), row).fetch, null, 'another letter case is not joined: preflight names it');
 });
 
 test('an empty Raw cell matches on the URL alone - the subtle clause, in one place', () => {

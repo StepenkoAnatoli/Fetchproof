@@ -16,6 +16,7 @@ import { readPrior, onDiskOf, unrecordedDetail, PRIOR_PATH } from './prior.mjs';
 import { quoteAnchors, anchorFound, quoteTooShort, quoteTooShortOnRaw, quoteTooManyFragments, unreadableQuoteMarkers, comparedCaptures, MIN_QUOTE_WORDS, MIN_QUOTE_CHARS, MAX_QUOTE_FRAGMENTS } from './quotes.mjs';
 import { draftStamp, briefInputsHash, briefState } from './brief.mjs';
 import { goneStatus } from './fetch-failure.mjs';
+import { rawPath, spellingKey, misspelledCapture, misspelledCitation, misspellingFix, TWO_SPELLINGS } from './corpus.mjs';
 
 const VALID_STATUSES = ['CLOSED', 'KNOWN-UNKNOWN'];
 const MIN_CAPTURE_CHARS = 200;
@@ -167,6 +168,18 @@ function citations(corpus) {
       out.push(finding('warn', 'citations', 'row-type', `${row.id} has source type "${row.type || '(blank)'}" - expected P, S, or L`, { row: row.id, line: row.line }));
     }
     const capture = captureOf(corpus, row);
+    // A Raw cell naming its capture in another spelling is that capture where letter case folds and
+    // no capture where it does not. It read "no cached page behind it", beside an uncited-capture
+    // warning for the file, and handoff called the intact ledger lost (independent audit 2026-11-04,
+    // FP-049 (E-6)); now it is named as what it is, with both spellings, on every machine (ADR-0248).
+    const misspelled = capture ? null : misspelledCitation(corpus, row);
+    if (misspelled) {
+      out.push(finding('fail', 'citations', 'raw-spelling',
+        `${row.id} cites ${misspelled.cited}, which is the capture ${misspelled.file} spelled another way - ${TWO_SPELLINGS}, `
+        + `so the row cites it on one machine and nothing on the next; ${misspellingFix(misspelled)}`,
+        { row: row.id, line: row.line, file: misspelled.file }));
+      continue;
+    }
     if (!capture) {
       out.push(finding('fail', 'citations', 'raw-missing',
         `${row.id} cites ${row.raw || row.url} with no cached page behind it - a claim without a capture is not evidence`,
@@ -270,10 +283,14 @@ function provenance(corpus) {
       { line: problem.line, file: problem.file, kind: problem.kind }));
   }
 
+  // A capture a ledger entry names in another spelling: verifyLedger names the two (`raw-spelling`),
+  // and an entry is there, so the capture is not "hand-written" (ADR-0248).
+  const respelled = new Set(chain.problems.filter((p) => p.rule === 'raw-spelling').map((p) => spellingKey(p.file)));
   for (const row of corpus.evidence) {
     const trace = traceOf(corpus, row);
     if (!trace.capture) continue; // citations already named it
     if (!trace.fetch) {
+      if (respelled.has(spellingKey(trace.capture.file))) continue;
       out.push(finding('fail', 'provenance', 'fetch-entry-exists',
         `${row.id} cites ${trace.capture.file} with no entry in the ledger - a hand-written capture is not evidence`,
         { row: row.id, line: row.line }));
@@ -958,10 +975,11 @@ function movedAfterScrape(corpus, row, rank, fetches) {
   // The row naming the landed capture, the last in table order (two rows naming one capture are
   // hygiene's to report). Never the cited row itself: its capture's scrape is at or before its
   // rank, and this one is after it.
-  const named = corpus.evidence.filter((r) => last.raw && r.raw === last.raw);
+  const file = rawPath(last.raw);                 // as a Raw cell is read (ADR-0248)
+  const named = corpus.evidence.filter((r) => file && r.raw === file);
   const asked = requestedUrl(last.cmd) || last.url;
   return {
-    asked, landed: last.url, day: String(last.at ?? '').slice(0, 10), file: last.raw, at,
+    asked, landed: last.url, day: String(last.at ?? '').slice(0, 10), file, at,
     through: urlKey(asked) === key ? null : row.url,
     row: named.length ? named[named.length - 1] : null,
   };
@@ -1378,14 +1396,23 @@ function hygiene(corpus) {
   }
 
   const cited = new Set(corpus.evidence.map((row) => row.raw || captureOf(corpus, row)?.file).filter(Boolean));
+  // A capture a Raw cell names only in another spelling is cited: citations/raw-spelling names the
+  // two spellings, where this warned of a file no row cites (ADR-0248).
+  for (const row of corpus.evidence) {
+    const spelled = misspelledCapture(corpus.captures, row.raw);
+    if (spelled) cited.add(spelled);
+  }
   // "Was collected" is the ledger's to say: a file under research/raw that no scrape entry
   // names was planted or copied there, and that is what its reader needs to hear (break-test
-  // pass 4, F5a, 2026-10-04). The same warning, in the words that are true of the file.
-  const fetched = new Set((corpus.ledger?.entries ?? []).filter((e) => e.op !== 'fail' && e.raw).map((e) => e.raw));
+  // pass 4, F5a, 2026-10-04). The same warning, in the words that are true of the file. An
+  // entry's name is read as a Raw cell's is (`rawPath`), and an entry naming a capture only in
+  // another spelling records it: the ledger's raw-spelling names the two (ADR-0248).
+  const fetched = new Set((corpus.ledger?.entries ?? []).filter((e) => e.op !== 'fail' && e.raw).map((e) => rawPath(e.raw)));
+  const fetchedAs = new Set([...fetched].filter((file) => !corpus.captures.byFile.has(file)).map(spellingKey));
   for (const capture of corpus.captures.entries) {
     if (cited.has(capture.file)) continue;
     out.push(finding('warn', 'hygiene', 'uncited-capture',
-      fetched.has(capture.file)
+      fetched.has(capture.file) || fetchedAs.has(spellingKey(capture.file))
         ? `${capture.file} was collected but no evidence row cites it`
         : `${capture.file} is under ${PATHS.raw} but no ledger entry records a fetch of it and no evidence row cites it`,
       { file: capture.file }));

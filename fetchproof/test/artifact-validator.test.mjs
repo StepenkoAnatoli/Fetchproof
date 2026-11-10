@@ -1305,6 +1305,41 @@ test('a capture the ledger names, packaged under another spelling, is refused on
   assert.ok(!result.errors.some((e) => e.code === 'LEDGER-INVALID'), `the chain was read from the written-out copy\n${said}`);
 });
 
+// Independent audit 2026-11-04, FP-035 (B-5), in a package: the name a ledger entry gives was
+// compared as written, so `research\raw\a.md` was no packaged name at all - not even
+// `research/raw/A.md` - and the gate on the written-out copy decided: the capture verified where a
+// backslash is a separator (Windows) and was missing where it is not. Read as the gate reads it now
+// (`rawPath`, ADR-0248): written with backslashes, the entry names the packaged capture on every
+// machine, and in another letter case as well it is refused by name, as ADR-0215 refuses it.
+test('a ledger entry naming its capture with backslashes names the packaged capture, and in another case is refused', () => {
+  const ledger = collected.payload.find((entry) => entry.name === 'project/research/raw/.fetches.jsonl');
+  const last = JSON.parse(ledger.data.toString('utf8').trim().split('\n').at(-1));
+  const body = text(`---\nurl: https://example.invalid/docs/extra\nretrieved: 2026-11-08\n---\n\n# Extra\n\n${'A page no row cites, long enough to be a page. '.repeat(5)}\n`);
+  const capture = 'research/raw/2026-11-08-extra-example-0000aaaa.md';
+  const entry = {
+    seq: last.seq + 1, at: '2026-11-08T00:00:01.000Z', op: 'scrape', url: 'https://example.invalid/docs/extra', type: 'P',
+    raw: capture.split('/').join(String.fromCharCode(92)), bodySha256: sha256(body), transport: 'firecrawl-cli',
+    completeness: 'full', cmd: 'firecrawl scrape https://example.invalid/docs/extra --only-main-content --json', prev: last.entrySha256,
+  };
+  entry.entrySha256 = entryHash(entry);
+  const longer = text(`${ledger.data.toString('utf8')}${JSON.stringify(entry)}\n`);
+  const run = (label, name) => {
+    const payload = copyPayload(collected.payload).map((e) => (e.name === ledger.name ? { ...e, data: longer } : e));
+    const file = writeFixture(scratch, `ledger-backslash-${label}`, seal([...payload, { name, data: body }], clone(collected.manifest)));
+    return validateArtifact({ file, tempRoot: scratch });
+  };
+
+  const control = run('control', `project/${capture}`);
+  assert.equal(control.status, 'PASS', control.errors.map((e) => `${e.code}: ${e.message}`).join('\n'));
+
+  const upper = 'project/research/raw/2026-11-08-EXTRA-example-0000aaaa.md';
+  const result = run('upper', upper);
+  const said = result.errors.map((e) => `${e.code}: ${e.message}`).join('\n');
+  assert.equal(result.status, 'FAIL', `expected FAIL, got ${result.status}\n${said}`);
+  assert.ok(result.errors.some((e) => e.code === 'ZIP-PATH' && e.path === upper
+    && e.message.includes(`seq ${entry.seq} of the ledger names project/${capture}`)), said);
+});
+
 // Review of #441, finding 6: pathKey upper- and lower-cased once, which left the capital sharp s
 // (U+1E9E) the key "ß" while ß and "ss" had the key "ss" - Unicode case folding joins all three -
 // so a package could carry `STRAẞE.md` beside `straße.md` as two files, which a filesystem that

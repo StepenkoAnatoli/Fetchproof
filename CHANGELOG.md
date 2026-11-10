@@ -5,6 +5,26 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a Raw cell, a capture's name and a ledger entry's `raw` are joined as one identity, and a
+  spelling only some filesystems fold is named on every machine** (independent audit 2026-11-04, FP-035
+  (B-5) and FP-049 (E-6); ADR-0248). The Raw cell was read with every backslash a separator and the
+  ledger's `raw` as written, so an entry naming its capture with backslashes failed `fetch-entry-exists`,
+  "a hand-written capture is not evidence", beside an intact chain, handoff called the ledger lost, and
+  on Linux the chain check missed the capture. And the joins were exact strings while a filesystem that
+  folds case answered "present": a Raw cell naming its capture in another letter case was
+  `citations/raw-missing` plus `hygiene/uncited-capture`, and handoff said the capture was "on disk but no
+  ledger entry records it" with the remedy to check an intact ledger out of git - where Linux called it
+  missing and told the collector to push; a capture renamed to another case passed handoff on Windows
+  while preflight failed it, and an entry naming its capture in another case was an integrity failure.
+  Every join now reads a recorded path as `rawPath` - every backslash a `/`, `.` and `..` segments
+  resolved, as the kit opens the file - and letter case and Unicode form are never joined: a spelling one
+  `pathKey` apart is one finding, `raw-spelling` (`citations/raw-spelling`, the chain's `raw-spelling`
+  judged from the folders' listings, `handoff-capture-misspelled` with `ledgerLost: false` and its own
+  remedy), naming both spellings and the change to make - the Raw cell written as, and the file renamed
+  to, the name the ledger records. The cache counts such a capture on record, and the validator reads a
+  ledger name the same way. Also: a capture no fetch recorded that is dated after today ranks as undated
+  for its page (ADR-0240, amended), so a stray dated in the future is no longer fetched again on every
+  run; and handoff reads the corpus without sketching every capture (ADR-0220, amended). Nine tests.
 - **Fixed: a refusal research.mjs makes before its first provider call pauses the queue again, a result
   record written at a later check binds what the collector wrote, and a check waits on the meter's lock
   once** (round 2 of the phase-2 review of the locks and the daily page meter, 2026-11-10, F1 to F3;

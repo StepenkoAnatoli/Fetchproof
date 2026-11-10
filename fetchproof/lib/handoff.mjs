@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { PATHS, HEADERS, resolve, exists, readText, kitCommand, ageInDays } from './core.mjs';
-import { readCorpus, captureOf, traceOf } from './corpus.mjs';
+import { readCorpus, captureOf, traceOf, misspelledCitation, misspellingFix, spellingKey, rawPath } from './corpus.mjs';
 import { verifyLedger } from './provenance.mjs';
 import { briefState, judgedSection, JUDGED_SECTIONS } from './brief.mjs';
 import { freshnessDay, supersededRows } from './checks.mjs';
@@ -310,20 +310,25 @@ export function lineEndingRemedy(files = [], { isRepo = true, pinned = false, re
  * `verifyHandoff(root, { corpus })` -> the report.
  *
  * Findings are named: handoff-ledger-missing, handoff-ledger-empty, handoff-evidence-missing,
- * handoff-evidence-unparsed, handoff-capture-missing, handoff-capture-unledgered, handoff-chain-broken,
- * plus one handoff-remedy.
+ * handoff-evidence-unparsed, handoff-capture-missing, handoff-capture-unledgered,
+ * handoff-capture-misspelled, handoff-chain-broken, plus one handoff-remedy.
  *
  * It checks integrity, not currency (ADR-0187): a corpus that arrived whole is OK however old
  * its captures are, because the machine that asks cannot fetch to learn whether a page has
  * changed since. `fetched` says how old the snapshot is instead, and never changes `ok`.
  * `now` is for tests.
+ *
+ * Without a snapshot it reads one without sketches: a sketch serves the gate's corroboration
+ * check alone, and this read sketched every capture of the corpus, the cost ADR-0220 took out of
+ * verifyLedger's own read and left here (its Consequences).
  */
 export function verifyHandoff(root, { corpus = null, now = new Date() } = {}) {
-  const snapshot = corpus ?? readCorpus(root);
+  const snapshot = corpus ?? readCorpus(root, { sketches: false });
   const chain = snapshot.chain ?? verifyLedger(root, { corpus: snapshot });
   const findings = [];
   const missingCaptures = [];
   const unledgered = [];
+  const misspelled = [];
   const lineEndings = chain.lineEndings ?? [];
   const ledgerUnparsed = chain.problems.filter((p) => p.rule === 'ledger-unparsed');
   const parseConsequences = new Set();
@@ -360,13 +365,33 @@ export function verifyHandoff(root, { corpus = null, now = new Date() } = {}) {
     });
   }
 
+  // A capture the ledger names in another spelling is the chain's `raw-spelling` (ADR-0248).
+  const respelled = chain.problems.filter((p) => p.rule === 'raw-spelling');
+  const respelledKeys = new Set(respelled.map((p) => spellingKey(p.file)));
   for (const row of snapshot.evidence) {
     const capture = captureOf(snapshot, row);
+    // A Raw cell naming its capture in another spelling: the file is on disk where letter case
+    // folds and is not where it does not, and handoff said "on disk but no ledger entry records
+    // it", with the remedy for a lost ledger, on the one and "not on disk", a capture that did not
+    // travel, on the other (independent audit 2026-11-04, FP-049 (E-6)). One finding on both, and
+    // what to rename (ADR-0248).
+    const spelled = capture ? null : misspelledCitation(snapshot, row);
+    if (spelled) {
+      const fix = misspellingFix(spelled);
+      misspelled.push({ row: row.id, cited: spelled.cited, file: spelled.file, named: spelled.named, fix });
+      findings.push({
+        name: 'handoff-capture-misspelled',
+        severity: 'fail',
+        detail: `${row.id} cites ${spelled.cited}, which is the capture ${spelled.file} spelled another way: ${fix}`,
+      });
+      continue;
+    }
     const file = row.raw || capture?.file || '';
     if (file && exists(resolve(root, file))) {
       // On disk, and the ledger holds entries, but none records this capture: preflight
-      // fails it (fetch-entry-exists). An empty ledger is named once, above.
-      if (snapshot.ledger.entries.length && !traceOf(snapshot, row).fetch) {
+      // fails it (fetch-entry-exists). An empty ledger is named once, above, and an entry naming
+      // the capture in another spelling by the chain, below.
+      if (snapshot.ledger.entries.length && !traceOf(snapshot, row).fetch && !respelledKeys.has(spellingKey(file))) {
         unledgered.push({ row: row.id, file });
         findings.push({
           name: 'handoff-capture-unledgered',
@@ -385,6 +410,7 @@ export function verifyHandoff(root, { corpus = null, now = new Date() } = {}) {
   }
 
   const structural = chain.problems.filter((p) => p.rule !== 'ledger-missing');
+  const spellings = new Set();
   for (const problem of structural) {
     const finding = {
       name: 'handoff-chain-broken',
@@ -398,6 +424,12 @@ export function verifyHandoff(root, { corpus = null, now = new Date() } = {}) {
     // Missing sequence links cannot establish travel or loss while entries are unreadable.
     // Restore parsing first; missing captures and altered bodies still have their own cause.
     if (ledgerUnparsed.length && ['ledger-unparsed', 'seq', 'prev', 'entry-hash'].includes(problem.rule)) parseConsequences.add(finding);
+    // A capture on disk only in another spelling than its entry's travelled; it is misnamed.
+    if (problem.rule === 'raw-spelling') {
+      spellings.add(finding);
+      misspelled.push({ seq: problem.seq, file: problem.onDisk, named: rawPath(problem.file),
+        fix: misspellingFix({ cited: rawPath(problem.file), file: problem.onDisk, named: rawPath(problem.file) }) });
+    }
   }
 
   // Present, empty, and captures on disk: lost here, not left behind.
@@ -412,6 +444,8 @@ export function verifyHandoff(root, { corpus = null, now = new Date() } = {}) {
     .map((p) => ({ file: p.file, line: p.line }));
   const travelled = findings.filter((f) => (f.name !== 'handoff-chain-broken' || (f.kind !== 'line-endings' && f.kind !== 'modified'))
     && f.name !== 'handoff-capture-unledgered'
+    && f.name !== 'handoff-capture-misspelled'
+    && !spellings.has(f)
     && !parseConsequences.has(f)
     && !(ledgerLost && f.name === 'handoff-ledger-empty'));
   const report = {
@@ -420,10 +454,12 @@ export function verifyHandoff(root, { corpus = null, now = new Date() } = {}) {
     findings,
     missingCaptures,
     unledgered,
+    // A capture named in two spellings, by a Raw cell or by its ledger entry (ADR-0248).
+    misspelled,
     lineEndings,
     altered,
     // "Something did not travel" is anything that is not a line-ending rewrite, a capture
-    // changed after its fetch, or a ledger that lost entries here.
+    // changed after its fetch, a capture named in two spellings, or a ledger that lost entries here.
     didNotTravel: travelled.length > 0,
     ledgerLost,
     ledgerUnparsed: ledgerUnparsed.map((p) => ({
@@ -532,11 +568,36 @@ function gitEntryAbove(dir) {
   }
 }
 
+/**
+ * A capture named in two spellings that differ in letter case or Unicode form alone - by a Raw cell,
+ * or by its ledger entry and the file on disk (ADR-0248). Nothing failed to travel and no entry was
+ * lost, so neither of those remedies applies, and each sent the operator to the wrong machine or to
+ * restore a ledger that was whole. The file and every Raw cell take the name the ledger records. One
+ * line per change, naming the rows and entries it settles.
+ */
+export function misspelledRemedy(misspelled = []) {
+  const byFix = new Map();
+  for (const m of misspelled) byFix.set(m.fix, [...(byFix.get(m.fix) ?? []), m.row ?? `seq ${m.seq}`]);
+  return [
+    'A capture is named in two spellings that differ only in letter case or Unicode form. Nothing',
+    'failed to travel and no ledger entry is lost: a filesystem that folds case (Windows, macOS)',
+    'reads the two as one file, and one that does not (Linux) as two, so this corpus means one thing',
+    'on one machine and another on the next. The name the ledger records is the capture\'s - the',
+    'ledger is evidence and is not rewritten - so the file and every Raw cell take it:',
+    '',
+    ...[...byFix].map(([fix, who]) => `    ${who.join(', ')}: ${fix}`),
+    '',
+    'Make the change where the corpus is kept (the collector machine), commit and push it, then',
+    'pull here.',
+  ].join('\n');
+}
+
 /** The remedy is picked from the CAUSE, never printed as a constant. */
 export function handoffRemedy(report) {
   const parts = [];
   if (report.didNotTravel) parts.push(HANDOFF_REMEDY);
   if (report.ledgerLost) parts.push(ledgerLostRemedy());
+  if (report.misspelled?.length) parts.push(misspelledRemedy(report.misspelled));
   for (const problem of report.ledgerUnparsed ?? []) {
     parts.push(problem.tail
       ? `${PATHS.ledger} line ${problem.line}: the last line is torn (an interrupted append): ${kitCommand('doctor.mjs', '--fix-arity')} drops it. Run handoff again after repair.`

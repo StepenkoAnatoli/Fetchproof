@@ -15,6 +15,8 @@ import {
 } from './core.mjs';
 import { sketch } from './similarity.mjs';
 import { parseJsonNoDuplicates } from './release/json.mjs';
+import { today } from './core.mjs';
+import { pathKey } from './artifact-zip.mjs';
 
 // ---------------------------------------------------------------- table machinery
 
@@ -3255,10 +3257,11 @@ export function readCaptures(root, { known = null, sketches: wantSketches = true
 
   const byUrl = new Map();
   const byFile = new Map();
+  const day = today();                           // one day for the whole read (`newer`)
   for (const entry of entries) {
     byFile.set(entry.file, entry);
     if (!entry.url) continue;
-    if (newer(entry, byUrl.get(entry.url), rank)) byUrl.set(entry.url, entry);
+    if (newer(entry, byUrl.get(entry.url), rank, day)) byUrl.set(entry.url, entry);
   }
   // A fetch that redirected is also indexed under the URL it was asked for - the one the
   // plan keeps naming. Aliases come second, so a capture of the asked-for URL itself is
@@ -3270,7 +3273,7 @@ export function readCaptures(root, { known = null, sketches: wantSketches = true
     if (!entry.url) continue;                    // a capture with no url of its own stays unreachable
     const asked = requestedUrl(entry.command);
     if (!asked || asked === entry.url) continue;
-    if (newer(entry, byAsked.get(asked), rank)) byAsked.set(asked, entry);
+    if (newer(entry, byAsked.get(asked), rank, day)) byAsked.set(asked, entry);
   }
   for (const [asked, entry] of byAsked) if (!byUrl.has(asked)) byUrl.set(asked, entry);
   // And by `urlKey`, so a page is found under any spelling of its URL - `www.`, a trailing
@@ -3278,16 +3281,16 @@ export function readCaptures(root, { known = null, sketches: wantSketches = true
   // differently from its capture paid for it again (found 2026-10-02, break-test pass 3).
   // Newest wins among the spellings; a spelling's own entry still wins in `byUrl`.
   const byKey = new Map();
-  for (const [url, entry] of byUrl) indexByKey(byKey, url, entry, rank);
+  for (const [url, entry] of byUrl) indexByKey(byKey, url, entry, rank, { day });
   // Sketches ride alongside the index rather than inside `captureEntry`, because an entry
   // is serialised into artifact manifests and a 128-value fingerprint per capture would
   // bloat every package to answer a question only one check asks (ADR-0036 amendment).
   return { entries, byUrl, byKey, byFile, sketches, renderFailures, problems };
 }
 
-function indexByKey(byKey, url, entry, rank = null, { force = false } = {}) {
+function indexByKey(byKey, url, entry, rank = null, { force = false, day = today() } = {}) {
   const key = urlKey(url);
-  if (force || newer(entry, byKey.get(key), rank)) byKey.set(key, entry);
+  if (force || newer(entry, byKey.get(key), rank, day)) byKey.set(key, entry);
 }
 
 /** The revision a capture name carries: `name.r3.md` is 3, `name.md` is 1 (writeRaw). */
@@ -3303,11 +3306,19 @@ const baseOf = (file) => String(file ?? '').replace(/\.r\d+\.md$/, '.md');
  * `.r12.md`) and a page re-titled "API v10" reopened under its "API v9" capture (outside
  * audit). The collector's own run was right - `rememberCapture` makes the new capture
  * current - and the disk disagreed with it as soon as the corpus was reopened.
+ *
+ * A capture no fetch recorded that is dated after `day` (today, UTC, as the collector dates a
+ * capture) ranks as undated: its date is its own word, only a hand or a wrong clock writes one, and
+ * no fetch of its page could ever be later. A stray dated in the future stayed its page's current
+ * capture after the page was fetched again and recorded, so the cache found the stray and fetched
+ * the page once more on every run (ADR-0240, amended 2026-11-10). Ranked as today it would tie with
+ * today's capture and outrank it from the next day on. A capture a fetch recorded keeps its date, as
+ * the gate's supersession reads it (`supersededRows`).
  */
-function newer(entry, held, rank = null) {
+function newer(entry, held, rank = null, day = today()) {
   if (!held) return true;
-  const a = String(entry.retrieved ?? '');
-  const b = String(held.retrieved ?? '');
+  const a = rankedDate(entry, rank, day);
+  const b = rankedDate(held, rank, day);
   if (a !== b) return a > b;
   const ranked = Boolean(rank?.has(entry.file));
   const heldRanked = Boolean(rank?.has(held.file));
@@ -3317,17 +3328,25 @@ function newer(entry, held, rank = null) {
   return true;
 }
 
+/** A capture's date as `newer` ranks it: as written, but none for one no fetch recorded dated after `day`. */
+function rankedDate(capture, rank, day) {
+  const text = String(capture.retrieved ?? '');
+  if (rank?.has(capture.file)) return text;
+  return /^[0-9]{4}-[0-9]{2}-[0-9]{2}/.test(text) && text.slice(0, 10) > day ? '' : text;
+}
+
 /** The one writer of the in-memory index, for a URL collected mid-run. */
 /**
  * The ledger's order as a rank: capture file -> position of the fetch that wrote it. The
  * tie-break `newer` uses on one date, built the same way for a reopen (`readCorpus`) and for
  * the collector's refresh under the lock (`refreshCaptures`) - the two had different rules
  * until 2026-10-03, and a collector with a stale snapshot took `.r9.md` as current where the
- * reopened corpus said `.r12.md` (outside audit).
+ * reopened corpus said `.r12.md` (outside audit). Keyed by `rawPath`, the name a capture is
+ * joined by (ADR-0248).
  */
 export function ledgerRank(entries) {
   const rank = new Map();
-  (entries ?? []).forEach((e, i) => { if (e?.op === 'scrape' && e.raw) rank.set(e.raw, i); });
+  (entries ?? []).forEach((e, i) => { if (e?.op === 'scrape' && e.raw) rank.set(rawPath(e.raw), i); });
   return rank;
 }
 
@@ -3350,20 +3369,21 @@ export function rememberCapture(captures, entry, { rank = null, latest = false }
   // `newer` - date, the ledger's rank, revision. Rank alone let an alias that happened to be
   // the later fetch keep the slot from a direct capture, where the reopen gives it to the
   // direct one (outside audit, 2026-10-03).
+  const day = today();
   if (current.url) {
     const held = captures.byUrl.get(current.url);
-    if (!held || held.url !== current.url || latest || newer(current, held, rank)) captures.byUrl.set(current.url, current);
+    if (!held || held.url !== current.url || latest || newer(current, held, rank, day)) captures.byUrl.set(current.url, current);
   }
   // The same alias rule as readCaptures: never displace a direct capture, newest alias wins.
   const asked = current.url ? requestedUrl(current.command) : '';
   if (asked && asked !== current.url) {
     const held = captures.byUrl.get(asked);
-    if (!held || (held.url !== asked && (latest || newer(current, held, rank)))) captures.byUrl.set(asked, current);
+    if (!held || (held.url !== asked && (latest || newer(current, held, rank, day)))) captures.byUrl.set(asked, current);
   }
   if (captures.byKey) {
     for (const url of [current.url, asked]) {
       const indexed = url ? captures.byUrl.get(url) : null;
-      if (indexed) indexByKey(captures.byKey, url, indexed, rank, { force: latest });
+      if (indexed) indexByKey(captures.byKey, url, indexed, rank, { force: latest, day });
     }
   }
   return current;
@@ -3401,10 +3421,22 @@ export function cacheDecision(captures, url, { refreshDays = 30, force = false, 
   return { hit: true, reason: 'fresh', entry, age };
 }
 
-/** No `scrape` entry names `file`, and no row cites it - by its Raw cell, or an empty one by URL, as hygiene reads a row. */
+/**
+ * No `scrape` entry names `file`, and no row cites it - by its Raw cell, or an empty one by URL, as
+ * hygiene reads a row - in any spelling of it (ADR-0248). A name one `pathKey` apart is the file's
+ * on a machine that folds case, and preflight names the two spellings (`raw-spelling`); taken for a
+ * stray, the capture's page was fetched again (ADR-0240's Consequences) for a record that was there.
+ * As written first: that is how the collector names every capture, and it costs no key.
+ */
 function strayCapture(captures, file, ledger, rows) {
   if (ledger.some((e) => e?.op === 'scrape' && e.raw === file)) return false;
-  return !rows.some((row) => (row?.raw || captures?.byUrl?.get(row?.url)?.file) === file);
+  if (rows.some((row) => (row?.raw || captures?.byUrl?.get(row?.url)?.file) === file)) return false;
+  const key = spellingKey(file);
+  // A name that is another capture as written names that one: a filesystem that keeps case apart
+  // can hold both.
+  const other = (name) => rawPath(name) !== file && Boolean(captures?.byFile?.has(rawPath(name)));
+  const names = (name) => Boolean(name) && spellingKey(name) === key && !other(name);
+  return !ledger.some((e) => e?.op === 'scrape' && names(e.raw)) && !rows.some((row) => names(row?.raw));
 }
 
 // ---------------------------------------------------------------- ledger and logs
@@ -3501,8 +3533,13 @@ function jsonKind(value) {
   return typeof value === 'object' ? '' : `a JSON ${typeof value}`;
 }
 
-/** Read the whole corpus as one value. Pure of judgement: it reports, never decides. */
-export function readCorpus(root) {
+/**
+ * Read the whole corpus as one value. Pure of judgement: it reports, never decides.
+ * `sketches: false` leaves the captures unsketched (`readCaptures`): a sketch serves the gate's
+ * `corroboration` alone, and a reader that runs no check need not pay for one per capture -
+ * handoff sketched every capture of the corpus for nothing (ADR-0220's Consequences).
+ */
+export function readCorpus(root, { sketches = true } = {}) {
   const at = (rel) => resolve(root, rel);
   const problems = [];
 
@@ -3561,16 +3598,18 @@ export function readCorpus(root) {
   // The ledger first: its order is what says which of two same-day captures of a URL is the
   // later one (`newer`), and a capture no fetch recorded ranks below every one a fetch did.
   const ledger = readLedger(root);
-  const captures = readCaptures(root, { rank: ledgerRank(ledger.entries) });
+  const captures = readCaptures(root, { rank: ledgerRank(ledger.entries), sketches });
   for (const p of captures.problems) problems.push({ ...p, artifact: PATHS.raw });
   for (const p of ledger.problems) problems.push({ ...p, artifact: PATHS.ledger });
   // A source sibling (ADR-0140) that no fetch names is a planted file, not a source: readCaptures
-  // never indexes a sibling, so nothing else would see it (breaker review, 2026-10-04).
-  const namedSources = new Set(ledger.entries.map((e) => e.source).filter(Boolean));
+  // never indexes a sibling, so nothing else would see it (breaker review, 2026-10-04). Named in any
+  // spelling (ADR-0248): one the ledger spells another way is verifyLedger's `raw-spelling`, and this
+  // said to remove the file.
+  const namedSources = new Set(ledger.entries.map((e) => e.source).filter(Boolean).map(spellingKey));
   for (const name of listFiles(at(PATHS.raw)).sort()) {
     if (!name.endsWith('.source.html')) continue;
     const rel = `${PATHS.raw}/${name}`;
-    if (namedSources.has(rel)) continue;
+    if (namedSources.has(spellingKey(rel))) continue;
     problems.push({ kind: 'source-unnamed', artifact: PATHS.raw, file: rel,
       detail: `${rel} is a source sibling that no fetch in the ledger names - the collector writes a source beside its capture and records it; remove the file` });
   }
@@ -3642,7 +3681,9 @@ export function readCorpus(root) {
         detail: `${row.raw} (row ${row.id}) is outside the project - a Raw cell names a capture in ${PATHS.raw}/` });
       continue;
     }
-    if (named.problem === 'missing') {
+    // A Raw cell naming a capture in another spelling is not on disk where case is not folded and
+    // is where it is: `citations/raw-spelling` names it the same on both (ADR-0248).
+    if (named.problem === 'missing' && !misspelledCapture(captures, row.raw)) {
       problems.push({ kind: 'raw-dangling', artifact: PATHS.evidence, row: row.id, file: row.raw, line: row.line });
     }
   }
@@ -3761,14 +3802,45 @@ export function evidenceAt(root, target, { cwd = process.cwd() } = {}) {
 
 // ---------------------------------------------------------------- joins (ADR-0015)
 
+/**
+ * A path the corpus records - a Raw cell, a ledger entry's `raw` or `source`, a capture's own name -
+ * as the kit joins it: every backslash a `/`, and the `.`, `..` and empty segments resolved, which is
+ * the path `resolve` opens on every machine (ADR-0248). Two names with one `rawPath` are one name to
+ * every join - the capture behind a row, the fetch behind it, the rank, the cache's record. A Raw
+ * cell's backslashes were read so since 2026-09-27 and the ledger's `raw` as written, so an entry
+ * written with backslashes (a hand or another tool; the collector writes `/`) was "no entry in the
+ * ledger - a hand-written capture is not evidence" beside an intact chain (independent audit
+ * 2026-11-04, FP-035 (B-5)). Letter case and Unicode form are kept: whether two such spellings are
+ * one file is the filesystem's answer, and machines answer it differently (`spellingKey`). A value
+ * with a scheme or a drive (`https:`, `C:`) names no project path and is left as it is.
+ */
+export function rawPath(text) {
+  const value = String(text ?? '').split(BACKSLASH).join('/');
+  if (!value || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(value)) return value;
+  const resolved = path.posix.normalize(value);
+  return resolved === '.' || resolved === './' ? '' : resolved;
+}
+
+/**
+ * The key under which some filesystem takes two recorded paths for one file: `pathKey` of the
+ * `rawPath` (ADR-0197, ADR-0215). NTFS and APFS fold letter case, APFS Unicode form as well, Linux
+ * neither - so two paths one key apart are one capture on the collector and none on a Linux builder.
+ * Nothing joins by it: it finds the near miss, so that a finding names both spellings, on every
+ * machine, where it said a capture or a ledger entry was missing (ADR-0248).
+ */
+export function spellingKey(text) {
+  return pathKey(rawPath(text));
+}
+
 function normalizeRawCell(cell) {
   const text = String(cell ?? '').trim();
   if (!text || text === '-') return '';
   const link = text.match(/\]\(([^)]+)\)/);
   const value = (link ? link[1] : text).trim().replace(/^`|`$/g, '');
   // Every backslash is a separator. Splitting on path.sep converted them only on Windows, so a
-  // row written there passed on Windows and failed on a Linux builder (found 2026-09-27).
-  return value.replace(/\\/g, '/');
+  // row written there passed on Windows and failed on a Linux builder (found 2026-09-27). The
+  // ledger's side is read the same way since 2026-11-10 (`rawPath`, ADR-0248).
+  return rawPath(value);
 }
 
 /**
@@ -3836,18 +3908,113 @@ export function captureOf(corpus, row) {
   return null;
 }
 
-/** The fetch that produced an evidence row: its ledger entry plus its capture. */
+/**
+ * The fetch that produced an evidence row: its ledger entry plus its capture. An entry's `raw` is
+ * read as `rawPath` reads it, as the Raw cell is (ADR-0248).
+ */
 export function traceOf(corpus, row) {
   const capture = captureOf(corpus, row);
   const wanted = row?.raw || capture?.file || '';
-  const entries = corpus.ledger.entries.filter((e) => {
+  const named = recordedPaths(corpus.ledger.entries);
+  const entries = corpus.ledger.entries.filter((e, i) => {
     if (e.op === 'fail') return false;
-    if (wanted && e.raw === wanted) return true;
+    if (wanted && named[i] === wanted) return true;
     if (!wanted && row?.url && e.url === row.url) return true;
     return false;
   });
   const fetch = entries.length ? entries[entries.length - 1] : null;
   return { row, capture, fetch, attempts: corpus.ledger.entries.filter((e) => e.url && e.url === row?.url) };
+}
+
+const RECORDED_PATHS = new WeakMap();
+
+/** Each ledger entry's `raw` as `rawPath` reads it, by position: worked out once for a ledger read, not once a row. */
+function recordedPaths(entries) {
+  const held = RECORDED_PATHS.get(entries);
+  if (held && held.length === entries.length) return held;
+  const paths = entries.map((e) => rawPath(e?.raw));
+  RECORDED_PATHS.set(entries, paths);
+  return paths;
+}
+
+/** Why two paths one `spellingKey` apart are not one name, in the words every finding about them uses (ADR-0248). */
+export const TWO_SPELLINGS = 'a filesystem that folds letter case or Unicode form (Windows, macOS) reads the two as one file, and one that does not (Linux) as two';
+
+/**
+ * The capture a Raw cell names in another spelling - letter case, Unicode form - when it names none
+ * as written: the capture's own name, or null. The first in the capture folder's order where a
+ * filesystem that keeps case apart holds two (ADR-0248).
+ */
+export function misspelledCapture(captures, raw) {
+  if (!raw || !captures?.byFile || captures.byFile.has(raw)) return null;
+  const key = spellingKey(raw);
+  for (const file of captures.byFile.keys()) if (spellingKey(file) === key) return file;
+  return null;
+}
+
+/**
+ * A row whose Raw cell names its capture in another spelling than the file's: `{ cited, file, named,
+ * seq }` - the Raw cell, the capture's name on disk, and the name the ledger records for that capture
+ * with its entry's seq (the file's own name, and null, when no entry names it in any spelling) - or
+ * null. The ledger's name is the one to keep: the ledger is evidence and is not rewritten. Its entry
+ * naming the file as it is wins, then one naming the Raw cell's spelling, then the last naming either
+ * in another spelling, as `traceOf` takes the last fetch (ADR-0248).
+ */
+export function misspelledCitation(corpus, row) {
+  if (!row?.raw || captureOf(corpus, row)) return null;
+  const file = misspelledCapture(corpus.captures, row.raw);
+  if (!file) return null;
+  const entries = corpus.ledger?.entries ?? [];
+  const named = recordedPaths(entries);
+  const key = spellingKey(file);
+  const scrapes = entries.flatMap((e, i) => (e?.op !== 'fail' && named[i] ? [i] : []));
+  const at = scrapes.findLast((i) => named[i] === file) ?? scrapes.findLast((i) => named[i] === row.raw)
+    ?? scrapes.findLast((i) => spellingKey(named[i]) === key);
+  return { cited: row.raw, file, named: at === undefined ? file : named[at], seq: at === undefined ? null : (entries[at].seq ?? null) };
+}
+
+/**
+ * What to change so that the Raw cell and the file both spell the name the ledger records, in words:
+ * the Raw cell rewritten, the file renamed, or both (ADR-0248).
+ */
+export function misspellingFix({ cited, file, named }) {
+  return [
+    cited !== named ? `write the Raw cell as ${named}` : '',
+    file !== named ? `rename ${file} to ${named}, the name the ledger records (with git mv, so that git records a change of case alone)` : '',
+  ].filter(Boolean).join(', and ');
+}
+
+/**
+ * The name a recorded path has on disk under `root` when it is there only in another spelling - each
+ * folder and the file looked up in its folder's listing, by name and then by `pathKey` - or null:
+ * on disk as written (`rawPath`), or not at all, or not a path below `root`. Asked of the listings,
+ * never of a lookup by name: Windows and macOS answer that one for any spelling of the name, Linux
+ * for the one written, so a ledger naming a capture in another case verified on one machine and
+ * missed a capture on the next (ADR-0248). `listings` keeps each folder's listing for a caller that
+ * asks about many paths.
+ */
+export function spelledOnDisk(root, rel, listings = new Map()) {
+  const segments = rawPath(rel).split('/');
+  if (!segments[0] || segments[0] === '..') return null;
+  let dir = root;
+  let spelled = false;
+  const found = [];
+  for (const segment of segments) {
+    if (!listings.has(dir)) {
+      let names = null;
+      try { names = fs.readdirSync(dir); } catch { /* not a folder, or not readable: left to the lookup by name */ }
+      const byKey = new Map();
+      for (const name of names ?? []) if (!byKey.has(pathKey(name))) byKey.set(pathKey(name), name);
+      listings.set(dir, names && { names: new Set(names), byKey });
+    }
+    const listing = listings.get(dir);
+    const name = !listing ? undefined : listing.names.has(segment) ? segment : listing.byKey.get(pathKey(segment));
+    if (name === undefined) return null;
+    if (name !== segment) spelled = true;
+    found.push(name);
+    dir = path.join(dir, name);
+  }
+  return spelled ? found.join('/') : null;
 }
 
 /** The claim an unknown rests on: the first cited row's finding, else its own text. */

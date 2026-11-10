@@ -33,7 +33,7 @@ import { openZip, pathKey, forbiddenSegment, gitDirectories, ZipError, ZIP_LIMIT
 import { recoveryClaimPrefix } from './provenance.mjs';
 import { parseJsonNoDuplicates } from './release/json.mjs';
 import { validateJsonSchema } from './release/schema.mjs';
-import { readCorpus, parseTable } from './corpus.mjs';
+import { readCorpus, parseTable, rawPath } from './corpus.mjs';
 import { verifyHandoff } from './handoff.mjs';
 import { SECRET_PATTERNS } from './doctor.mjs';
 import { derivePortableState } from './artifact-state.mjs';
@@ -109,7 +109,9 @@ export function spelledAnotherWay(name) {
  * spelling: `[{ seq, named, packaged }]`. A capture and its source are read by the name the
  * ledger gives (`verifyLedger`), so `research/raw/a.md` packaged as `research/raw/A.md` is
  * on disk where case folds and missing where it does not (ADR-0215). Only the entries
- * `verifyLedger` reads are asked; a line that does not parse is the chain check's to name.
+ * `verifyLedger` reads are asked; a line that does not parse is the chain check's to name. A name
+ * is read as the gate reads it (`rawPath`, ADR-0248): `research\raw\a.md` is the packaged
+ * `research/raw/a.md`, and `research\raw\A.md` is that file in another spelling.
  */
 export function ledgerNamesSpelledAnotherWay(ledgerText, names) {
   const exact = new Set(names);
@@ -123,7 +125,7 @@ export function ledgerNamesSpelledAnotherWay(ledgerText, names) {
     if (!entry || typeof entry !== 'object' || entry.op === 'fail' || !entry.raw) continue;
     for (const file of [entry.raw, entry.source]) {
       if (typeof file !== 'string' || file === '') continue;
-      const named = `project/${file}`;
+      const named = `project/${rawPath(file)}`;
       if (exact.has(named)) continue;
       const packaged = byKey.get(pathKey(named));
       if (packaged !== undefined) out.push({ seq: Number.isInteger(entry.seq) ? entry.seq : '?', named, packaged });

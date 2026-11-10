@@ -171,6 +171,72 @@ test('a cited capture no ledger entry records is named, with the restore remedy'
   assert.match(report.remedy, /git checkout HEAD -- research\/raw\/\.fetches\.jsonl/);
 });
 
+// Independent audit 2026-11-04, FP-049 (E-6), its reviewer's test: a Raw cell naming its capture in
+// another letter case was "on disk but no ledger entry records it" where letter case folds, with
+// `ledgerLost: true` and the remedy to check the ledger out of git, which cannot help a ledger that
+// is whole - and "not on disk", a capture that did not travel, where it does not fold. It is one
+// finding of its own now, the same on every machine, and the ledger is not lost. A capture renamed
+// to another case than its ledger entry passed here where case folds, while preflight failed it;
+// it is named the same way (ADR-0248).
+test('a Raw cell naming its capture in another letter case is one finding, and the ledger is not lost', () => {
+  const dir = makePassingProject();
+  const file = readCorpus(dir).captures.entries[0].file;
+  const cited = `Research/Raw/${path.posix.basename(file, '.md').toUpperCase()}.md`;
+  corrupt(dir, PATHS.evidence, (text) => text.replace(file, cited));
+  let report = verifyHandoff(dir);
+  assert.deepEqual(names(report).filter((name) => name !== 'handoff-remedy'), ['handoff-capture-misspelled'], JSON.stringify(report.findings));
+  assert.equal(report.ledgerLost, false);
+  assert.equal(report.didNotTravel, false);
+  assert.deepEqual(report.misspelled.map((m) => [m.row, m.cited, m.file]), [['E-01', cited, file]]);
+  assert.ok(report.remedy.includes(`E-01: write the Raw cell as ${file}`), report.remedy);
+  assert.ok(!report.remedy.includes('git checkout HEAD -- research/raw/.fetches.jsonl'), report.remedy);
+  assert.ok(!report.remedy.includes('Something did not travel'), report.remedy);
+
+  const renamed = makePassingProject();
+  const capture = readCorpus(renamed).captures.entries[0].file;
+  const upper = `${PATHS.raw}/${path.posix.basename(capture, '.md').toUpperCase()}.md`;
+  // Two steps, as a rename that only changes case is done where the filesystem folds it.
+  fs.renameSync(resolve(renamed, capture), resolve(renamed, `${capture}.tmp`));
+  fs.renameSync(resolve(renamed, `${capture}.tmp`), resolve(renamed, upper));
+  report = verifyHandoff(renamed);
+  assert.equal(report.ok, false, 'handoff passed a capture preflight fails');
+  assert.deepEqual(names(report).filter((name) => name !== 'handoff-remedy'), ['handoff-capture-misspelled', 'handoff-chain-broken'], JSON.stringify(report.findings));
+  assert.equal(report.ledgerLost, false);
+  assert.equal(report.didNotTravel, false);
+  assert.ok(report.remedy.includes(`E-01, seq 1: rename ${upper} to ${capture}, the name the ledger records`), report.remedy);
+});
+
+// Found 2026-11-08 making ledger verification look at each file once (ADR-0220, its Consequences):
+// handoff read its own snapshot through readCorpus, which sketched every capture - each shingle
+// hashed 128 times - for the corroboration check the handoff never runs. It reads without sketches
+// now. Counted, never timed: the sketch's hash is the one Math.imul a corpus read calls, so a
+// sketched read calls it and an unsketched one does not.
+test('handoff reads its corpus without sketching a capture', () => {
+  const dir = makePassingProject();
+  const page = writeRaw(dir, {
+    url: 'https://example.invalid/long', title: 'Long', statusCode: 200, transport: 'stub', completeness: 'full', cmd: 'stub',
+    markdown: Array.from({ length: 300 }, (_, i) => `word${i} sentence${i % 7} about${i % 13}`).join(' '),
+  });
+  const bodySha256 = crypto.createHash('sha256').update(fs.readFileSync(resolve(dir, page.file))).digest('hex');
+  appendFetch(dir, { op: 'scrape', url: page.url, raw: page.file, bodySha256, transport: 'stub' });
+  const imul = Math.imul;
+  let calls = 0;
+  let sketched = 0;
+  let handed = 0;
+  Math.imul = (a, b) => { calls += 1; return imul(a, b); };
+  try {
+    readCorpus(dir);
+    sketched = calls;
+    calls = 0;
+    assert.equal(verifyHandoff(dir).ok, true);
+    handed = calls;
+  } finally {
+    Math.imul = imul;
+  }
+  assert.ok(sketched > 0, 'a sketched read hashes nothing, so this count measures nothing');
+  assert.equal(handed, 0, `handoff's own read hashed ${handed} times`);
+});
+
 test('an empty ledger with a cited capture also missing gets both remedies', () => {
   const dir = makePassingProject();
   const capture = readCorpus(dir).captures.entries[0];

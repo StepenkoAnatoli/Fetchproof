@@ -190,6 +190,31 @@ test('a stray whose page changed since is left beside the new capture, which is 
   assert.equal(again.status, 'cached', again.reason);
 });
 
+// ADR-0240's Consequences, found writing it: a stray dated in the future - a hand, or a clock that was
+// ahead - outranked by its date the capture that fetching its page again wrote and recorded, so on
+// every reopen the stray was the page's current capture again and the page was fetched once more,
+// run after run. A capture no fetch recorded that is dated after today ranks as undated (ADR-0240,
+// amended 2026-11-10). Both on the day of that fetch and on a later one - a capture recorded the day
+// before, as a run the next day finds it: ranked as today, the stray outranked that one. Today's
+// real date: the rule reads this machine's clock.
+test('a stray dated in the future is not the current capture once its page is recorded, that day or later, so it is fetched once', () => {
+  const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  for (const date of [undefined, yesterday]) {
+    const dir = makeProject();
+    const url = 'https://x.invalid/b';
+    const stray = writeRaw(dir, stubAdapter().runScrape(url), { date: '2099-01-01' });
+    let called = 0;
+    const run = (options) => collectOne(dir, url, { corpus: readCorpus(dir), runScrape: (u) => { called += 1; return stubAdapter().runScrape(u); }, ...options });
+    const first = run({ date });
+    assert.equal(first.status, 'collected', first.reason);
+    assert.notEqual(first.entry.file, stray.file);
+    assert.equal(readCorpus(dir).captures.byUrl.get(url).file, first.entry.file, `the recorded capture is current on reopen (recorded ${date ?? 'today'})`);
+    const second = run({});
+    assert.equal(second.status, 'cached', `fetched again (recorded ${date ?? 'today'}): ${second.reason}`);
+    assert.equal(called, 1);
+  }
+});
+
 test('a page whose fetch redirected is a cache hit under the URL the plan asked for', () => {
   // The capture records where the bytes came from (the landed URL); the plan keeps naming
   // the URL it asked for. Without the alias the next run missed the cache and paid for the
