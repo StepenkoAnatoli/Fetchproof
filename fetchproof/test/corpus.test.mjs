@@ -1229,7 +1229,8 @@ test('a header over a delimiter row that GitHub makes no table of is named once,
 // was "heads no table", the two lines named alike, where GitHub makes a table at that line all the same - a
 // carriage return before the header, or one more after the delimiter row (review D's G7 and G7b, rendered
 // 2026-11-07: the table, and a header with no rows); the writers said "its lines end with a carriage return
-// alone" there, and to end them with LF or CR LF.
+// alone" there, and to end them with LF or CR LF. The writers named the table GitHub makes there at GitHub's line count
+// (4 for G7) and the reader at the file's (3): both name the file's now, and GitHub's beside it (the test below).
 test('a header over a delimiter row GitHub reads as a list item, or a carriage return alone in either line, is named as GitHub shows it', () => {
   const [head, delimiter] = EVIDENCE_HEAD.split('\n');
   const CR = String.fromCharCode(13);
@@ -1238,13 +1239,14 @@ test('a header over a delimiter row GitHub reads as a list item, or a carriage r
   const beside = 'A new table could stand beside it and number its own rows from the first id again.';
   const judged = (held) => `cannot be judged: its ${held} holds a carriage return alone, which GitHub reads as a line end and the kit does not, so no check can tell whether GitHub shows it`;
   const marker = "its delimiter row starts with `-` and a space, which GitHub reads as a list item's marker, so it is no delimiter row";
+  const gh = '(line 4 as GitHub counts lines, a carriage return alone ending one)';
   // [name, body, the reader's words after the header, the line the writers name, their words after it]
   const cases = [
     ['a delimiter row led by a list marker', `${head}\n${dashes}\n${eRow('E-01')}`,
       `heads no table on GitHub: ${marker} - start the delimiter row with a pipe, as |---|---|`,
       3, `is not a table on GitHub: ${marker}. ${rows} Start the delimiter row with a pipe, as |---|---|, then run again.`],
     ['a carriage return alone before the header (G7)', `${CR}${head}\n${delimiter}\n${eRow('E-01')}`,
-      `${judged('header')} - remove the carriage return`, 4, `${judged('header')}. ${beside} Remove the carriage return, then run again.`],
+      `${gh} ${judged('header')} - remove the carriage return`, `3 ${gh}`, `${judged('header')}. ${beside} Remove the carriage return, then run again.`],
     ['one carriage return more after the delimiter row (G7b)', `${head}\n${delimiter}${CR}${CR}\n${eRow('E-01')}`,
       `${judged('delimiter row')} - remove the carriage return`, 3, `${judged('delimiter row')}. ${beside} Remove the carriage return, then run again.`],
     ['one carriage return more after the header', `${head}${CR}${CR}\n${delimiter}\n${eRow('E-01')}`,
@@ -1255,7 +1257,7 @@ test('a header over a delimiter row GitHub reads as a list item, or a carriage r
       3, `is not a table on GitHub: each of its header and its delimiter row holds a carriage return alone, which GitHub reads as a line end. ${rows} Remove the carriage returns, then run again.`],
     // Text before the header on its line: there the carriage return ends a line, as in a file whose lines end with
     // one, and removing it would join the two - so they stay named so, as on many pages of the frozen renders.
-    ['text before the header, a carriage return between', `Intro.${CR}${head}\n${delimiter}\n${eRow('E-01')}`, null, 4,
+    ['text before the header, a carriage return between', `Intro.${CR}${head}\n${delimiter}\n${eRow('E-01')}`, null, `3 ${gh}`,
       `cannot be judged: its lines end with a carriage return alone, which GitHub reads as a line end and the kit does not, so no check can tell whether GitHub shows it. ${beside} End its lines with LF or CR LF, then run again.`],
   ];
   for (const [name, body, says, line, refused] of cases) {
@@ -1265,6 +1267,39 @@ test('a header over a delimiter row GitHub reads as a list item, or a carriage r
     assert.deepEqual(splits(table).map((p) => [p.line, p.detail]), says ? [[3, `\`${head.slice(0, 40)}\` ${says}`]] : [], name);
     assert.equal(refusal(text, PATHS.evidence), `refusing to write to ${PATHS.evidence}: the table at line ${line} ${refused}`, name);
   }
+});
+
+// Which count a line is (the reader residuals, 2026-11-10): the writers named a table GitHub makes past a carriage
+// return alone at GitHub's line count and the reader at the file's - line 4 and line 3 for one header (G7, the test
+// above) - and the reader named one standing before the table it reads at GitHub's. Every line named is the file's
+// now, as hygiene's path:line, git and grep -n count it, and GitHub's is said beside it where a
+// carriage return alone makes the two differ.
+test("a table GitHub makes past a carriage return alone is named at the file's line, and at GitHub's beside it", () => {
+  const LF = String.fromCharCode(10);
+  const CR = String.fromCharCode(13);
+  const BT = String.fromCharCode(96);
+  const [head, delimiter] = EVIDENCE_HEAD.split(LF);
+  const gh = ' (line 4 as GitHub counts lines, a carriage return alone ending one)';
+  const archive = ['', '## Archive', '', head, delimiter, eRow('E-01'), ''];
+  // Text before the header on its line, a carriage return between: GitHub reads the header at its line 4.
+  const past = ['# Evidence', '', `Intro.${CR}${head}`, delimiter, eRow('E-01'), ...archive].join(LF);
+  const table = parseTable(past, HEADERS.evidence);
+  assert.equal(table.line, 9, 'the table read is the one below');
+  assert.deepEqual(splits(table).map((p) => p.line), [3], JSON.stringify(table.problems));
+  // The reader quotes the file's line, the text before the header with it, a carriage return as a space.
+  assert.ok(splits(table)[0].detail.startsWith(`${BT}${`Intro. ${head}`.slice(0, 40)}${BT}${gh} cannot be judged: `), splits(table)[0].detail);
+  const hidden = tableHidden(past, HEADERS.evidence);
+  assert.deepEqual([hidden.kind, hidden.line, hidden.gline], ['unread', 3, 4]);
+  assert.ok(refusal(past, PATHS.evidence).startsWith(`refusing to write to ${PATHS.evidence}: the table at line 3${gh} cannot be judged: `),
+    refusal(past, PATHS.evidence));
+
+  // Where the two counts agree - the carriage return after the header's line - one line is named, and no other.
+  const after = ['# Evidence', '', head, `${delimiter}${CR}${CR}`, eRow('E-01'), ...archive].join(LF);
+  const agreed = parseTable(after, HEADERS.evidence);
+  assert.deepEqual(splits(agreed).map((p) => p.line), [3], JSON.stringify(agreed.problems));
+  assert.doesNotMatch(splits(agreed)[0].detail, /as GitHub counts lines/);
+  assert.equal(tableHidden(after, HEADERS.evidence).gline, undefined);
+  assert.doesNotMatch(refusal(after, PATHS.evidence), /as GitHub counts lines/);
 });
 
 // F-E: the separator test backtracked over a long delimiter-like line, and each row run on below a

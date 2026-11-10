@@ -132,9 +132,10 @@ function lostEvidenceTable(corpus) {
  * no table of or a table no check can judge, is hygiene's table-split, which names it and the fix, as
  * ADR-0233 sends a map's reader there. "Restore the file" was the evidence table's remedy where a fence
  * or a comment left open above it hid it, and restoring it undid every edit since (review of #441,
- * finding 3).
+ * finding 3). Exported for handoff's `handoff-evidence-unparsed`, which said "rewritten or damaged in transit" of the
+ * same table (the same finding's class in another module, found while fixing it in ce76cf4).
  */
-function hiddenTable(corpus, rel) {
+export function hiddenTable(corpus, rel) {
   const why = corpus.problems.find((p) => p.kind === 'table-split' && p.artifact === rel);
   if (!why) return null;
   return why.hiddenBy

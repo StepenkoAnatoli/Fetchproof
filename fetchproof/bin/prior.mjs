@@ -7,7 +7,7 @@
 import { parseFlags, refuseUnknownFlags, checkFlagValues, operatorPath, kitCommand, writeFailure } from '../lib/core.mjs';
 import { readLedger } from '../lib/corpus.mjs';
 import { readPrior, readPriorSource, registerPrior, unrecordedDetail, MIN_PRIOR, PRIOR_PATH } from '../lib/prior.mjs';
-import { heading } from '../lib/render.mjs';
+import { heading, printableLine, printableLines } from '../lib/render.mjs';
 import { isGatedOrRefuse } from '../lib/gate.mjs';
 import { GATE_MARKERS } from '../lib/scaffold.mjs';
 const { flags, positional } = parseFlags(process.argv.slice(2));
@@ -59,10 +59,12 @@ if (typeof flags.file === 'string') {
 }
 
 // Where the prior stands, in the words every reader of it uses: the gate fails both late
-// states, so neither may read back as "before anything was collected" (#352, #353).
+// states, so neither may read back as "before anything was collected" (#352, #353). What it quotes of the
+// corpus - the names of captures on disk, the ledger's seq - and the prior's own text print through the printable
+// family (ADR-0218, amended), as every line that quotes what the kit did not write.
 function standing(prior) {
   if (prior.scrapesBefore) return `AFTER ${prior.scrapesBefore} page(s) were collected`;
-  if (prior.unrecorded) return `but nothing shows it came first: ${unrecordedDetail(prior.unrecorded)}`;
+  if (prior.unrecorded) return `but nothing shows it came first: ${printableLine(unrecordedDetail(prior.unrecorded))}`;
   return 'before anything was collected';
 }
 
@@ -78,11 +80,11 @@ if (source === null) {
   }
   const scrapes = entries.filter((e) => e.op === 'scrape').length;
   process.stdout.write(`${heading('prior')}
-registered  seq ${prior.entry.seq} of ${entries.length}, ${standing(prior)}
+registered  seq ${printableLine(prior.entry.seq)} of ${entries.length}, ${standing(prior)}
 collected   ${scrapes} page(s) since
 file        ${PRIOR_PATH}
 
-${prior.text.trim()}
+${printableLines(prior.text.trim())}
 `);
   process.exit(prior.precedes ? 0 : 1);
 }
@@ -101,6 +103,6 @@ try {
     + `Collect next. Whatever comes back, this is what you thought first.\n`);
   process.exit(0);
 } catch (err) {
-  process.stderr.write(`${writeFailure(err, root) ?? err.message}\n`);
+  process.stderr.write(`${writeFailure(err, root) ?? printableLines(err.message)}\n`);
   process.exit(2);
 }

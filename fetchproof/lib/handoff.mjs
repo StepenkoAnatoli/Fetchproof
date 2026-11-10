@@ -20,7 +20,7 @@ import { PATHS, HEADERS, resolve, exists, readText, kitCommand, ageInDays } from
 import { readCorpus, captureOf, traceOf, misspelledCitation, misspellingFix, spellingKey, rawPath } from './corpus.mjs';
 import { verifyLedger } from './provenance.mjs';
 import { briefState, judgedSection, JUDGED_SECTIONS } from './brief.mjs';
-import { freshnessDay, supersededRows } from './checks.mjs';
+import { freshnessDay, supersededRows, hiddenTable } from './checks.mjs';
 
 /**
  * How the corpus goes into git, as the kit prints it: everything under research/ the ignore
@@ -45,6 +45,18 @@ export const HANDOFF_REMEDY = [
   'then pull or re-clone here. research/raw/.fetches.jsonl is the hash-chained ledger,',
   'and it is evidence, not a byproduct - zip tools, sync tools, and some git filters',
   'drop dotfiles.',
+].join('\n');
+
+/**
+ * The evidence table travelled, and a block left open above its header, or a header GitHub makes no table of, hides
+ * it from GitHub and from every check (`handoff-evidence-unparsed` with `kind: 'hidden'`). The push remedy was printed
+ * for it, which sends the same file again; the fix is the one the finding names, made where the corpus is kept, as
+ * for a capture named in two spellings (`misspelledRemedy`).
+ */
+export const HIDDEN_EVIDENCE_REMEDY = [
+  `${PATHS.evidence} travelled with its table, and what handoff-evidence-unparsed names keeps GitHub and every`,
+  'check from reading it, so the same file pushed again, or collected again, is hidden again. Make that fix where the',
+  'corpus is kept (the collector machine), commit and push it, then pull here.',
 ].join('\n');
 
 /**
@@ -358,10 +370,16 @@ export function verifyHandoff(root, { corpus = null, now = new Date() } = {}) {
       detail: `${PATHS.evidence} is not in this checkout - the table whose rows name the captures did not travel`,
     });
   } else if (!snapshot.evidenceFile.found) {
+    // A table the reader names as there and hidden - a block left open above its header, a header GitHub makes no table
+    // of - travelled as it stands, and "rewritten or damaged in transit", with the push remedy, sent the builder to the
+    // collector for the same file: the reader's remedy is named, as the checks name it (`hiddenTable`, ADR-0199, amended).
+    const hidden = hiddenTable(snapshot, PATHS.evidence);
     findings.push({
       name: 'handoff-evidence-unparsed',
       severity: 'fail',
-      detail: `${PATHS.evidence} holds no evidence table (a header row of ${HEADERS.evidence.join(' | ')}) - rewritten or damaged in transit; nothing can be checked against it`,
+      detail: `${PATHS.evidence} holds no evidence table (a header row of ${HEADERS.evidence.join(' | ')}) - `
+        + `${hidden ?? 'rewritten or damaged in transit'}; nothing can be checked against it`,
+      ...(hidden ? { kind: 'hidden' } : {}),
     });
   }
 
@@ -445,6 +463,7 @@ export function verifyHandoff(root, { corpus = null, now = new Date() } = {}) {
   const travelled = findings.filter((f) => (f.name !== 'handoff-chain-broken' || (f.kind !== 'line-endings' && f.kind !== 'modified'))
     && f.name !== 'handoff-capture-unledgered'
     && f.name !== 'handoff-capture-misspelled'
+    && !(f.name === 'handoff-evidence-unparsed' && f.kind === 'hidden')
     && !spellings.has(f)
     && !parseConsequences.has(f)
     && !(ledgerLost && f.name === 'handoff-ledger-empty'));
@@ -459,7 +478,8 @@ export function verifyHandoff(root, { corpus = null, now = new Date() } = {}) {
     lineEndings,
     altered,
     // "Something did not travel" is anything that is not a line-ending rewrite, a capture
-    // changed after its fetch, a capture named in two spellings, or a ledger that lost entries here.
+    // changed after its fetch, a capture named in two spellings, an evidence table a block hides, or a ledger that lost
+    // entries here.
     didNotTravel: travelled.length > 0,
     ledgerLost,
     ledgerUnparsed: ledgerUnparsed.map((p) => ({
@@ -598,6 +618,7 @@ export function handoffRemedy(report) {
   if (report.didNotTravel) parts.push(HANDOFF_REMEDY);
   if (report.ledgerLost) parts.push(ledgerLostRemedy());
   if (report.misspelled?.length) parts.push(misspelledRemedy(report.misspelled));
+  if (report.findings?.some((f) => f.name === 'handoff-evidence-unparsed' && f.kind === 'hidden')) parts.push(HIDDEN_EVIDENCE_REMEDY);
   for (const problem of report.ledgerUnparsed ?? []) {
     parts.push(problem.tail
       ? `${PATHS.ledger} line ${problem.line}: the last line is torn (an interrupted append): ${kitCommand('doctor.mjs', '--fix-arity')} drops it. Run handoff again after repair.`

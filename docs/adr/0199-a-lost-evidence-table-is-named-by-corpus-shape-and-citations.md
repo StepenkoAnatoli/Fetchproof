@@ -1,11 +1,13 @@
 # ADR-0199 — A lost evidence table is named by corpus-shape and citations
 
-- **Date:** 2026-11-06 (amended 2026-11-10)
+- **Date:** 2026-11-06 (amended twice 2026-11-10)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/checks.mjs` (`citations`, `corpusShape`; by the amendment, `hiddenTable`),
-  `fetchproof/lib/corpus.mjs` (`readCorpus`'s `evidenceFile`; by the amendment, `readTable`'s `hiddenBy`)
+  `fetchproof/lib/corpus.mjs` (`readCorpus`'s `evidenceFile`; by the amendment, `readTable`'s `hiddenBy`); by the
+  second, `fetchproof/lib/handoff.mjs` (`verifyHandoff`, `handoffRemedy`, `HIDDEN_EVIDENCE_REMEDY`)
 - **Prompted by:** the independent audit of `532c696` (Claude, 2026-11-04), finding FP-011
-  (alias B-2, Medium); the amendment, by the review of #441 (2026-11-06), finding 3
+  (alias B-2, Medium); the amendment, by the review of #441 (2026-11-06), finding 3; the second, by that finding's
+  class in handoff, found while fixing it (2026-11-10)
 - **Extends:** ADR-0001 (the canonical project shape: `research/EVIDENCE.md` is a required,
   gating artifact), ADR-0004 (the contract-check registry)
 - **Freeze (ADR-0117):** a bug fix. The shape and the handoff call the file required, and
@@ -122,3 +124,28 @@ Rejected alternatives:
 
 Trigger to revisit: as above; or a reason the reader names that has a remedy in one line, which then belongs in
 place too.
+
+## Amendment, 2026-11-10 - handoff names the hidden evidence table too, with a remedy of its own
+
+The class of the review of #441, finding 3, in another module (found while fixing it in the checks, ce76cf4): handoff's
+`handoff-evidence-unparsed` said of an evidence table the reader names as there and hidden - a fence or a comment left
+open above its header, a header GitHub makes no table of - "rewritten or damaged in transit; nothing can be checked
+against it", and gave the push remedy, "Something did not travel", which sends the same file again. A bug fix under
+ADR-0117, done under the instruction and decisions this record cites: no check, flag, refusal, code, exit or file format
+is added, and the finding keeps its name and its severity.
+
+Decision: the finding takes the reader's words, as the first amendment gives them to the checks (`hiddenTable`, which
+checks.mjs exports), and the kind `hidden`, as the chain's findings carry a kind; it is not counted as something that did
+not travel, and its remedy is the fix the finding names, made where the corpus is kept (the collector machine), committed
+and pushed, then pulled - as for a capture named in two spellings (ADR-0248). A file the reader names nothing in keeps
+"rewritten or damaged in transit" and the push remedy.
+
+Rejected alternatives:
+
+- **The words alone, the push remedy kept.** The finding would say "close it where it should end" above a remedy that
+  says something did not travel, and the push sends the same hidden table.
+- **The fix made on the builder.** The corpus is the collector's to edit (ADR-0150): a builder's edit is lost at the next
+  pull, or forks the corpus.
+
+Consequences: handoff's `--json` shows the kind on that finding, and `didNotTravel` false where nothing else failed to
+travel; doctor's handoff section prints the new remedy.

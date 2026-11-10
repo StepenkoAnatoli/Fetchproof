@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import { test, describe, assert, makePassingProject, corrupt, tempDir, fs, path, requireGit, fixtureCommitArgs, fixtureInitArgs, KIT_ROOT, Unsupported } from './harness.mjs';
 import { evaluate } from '../lib/gate.mjs';
 import { TEMPLATE_DIR } from '../lib/scaffold.mjs';
-import { PATHS, resolve, writeText, today } from '../lib/core.mjs';
+import { PATHS, HEADERS, resolve, writeText, today } from '../lib/core.mjs';
 import { verifyHandoff, handoffRemedy, HANDOFF_REMEDY, lineEndingRemedy, alteredRemedy, safePathspec, insideRepository, repositoryState, NAMES_FILE, PIN_LINES } from '../lib/handoff.mjs';
 import { readCorpus } from '../lib/corpus.mjs';
 import { runDoctor } from '../lib/doctor.mjs';
@@ -1021,4 +1021,34 @@ test('a recovery claim left beside the lock is kept out of the corpus commit by 
   assert.ok(files.includes(PATHS.ledger), `the ledger was not added:\n${files.join('\n')}`);
   const leaked = files.filter((f) => MACHINE_LOCAL.test(f));
   assert.deepEqual(leaked, [], 'machine-local byproducts were committed');
+});
+
+// The class of the review of #441, finding 3, in handoff (found while fixing it in the checks, ce76cf4): an evidence
+// table a block left open above its header hides travelled as it stands, and handoff called it "rewritten or damaged in
+// transit", with the push remedy, which sends the same file again. It names what hides the table, as the checks do,
+// with a remedy that shows it: the fix the finding names, made where the corpus is kept.
+test('an evidence table a block left open hides is named by what hides it, with a remedy of its own', () => {
+  const LF = String.fromCharCode(10);
+  const dir = makePassingProject();
+  const file = resolve(dir, PATHS.evidence);
+  writeText(file, fs.readFileSync(file, 'utf8').replace(`# Evidence${LF}${LF}`, `# Evidence${LF}${LF}~~~${LF}${LF}`));
+  const report = verifyHandoff(dir);
+  const found = report.findings.filter((f) => f.name !== 'handoff-remedy');
+  assert.deepEqual(found.map((f) => [f.name, f.kind]), [['handoff-evidence-unparsed', 'hidden']], JSON.stringify(found));
+  assert.equal(found[0].detail, `${PATHS.evidence} holds no evidence table (a header row of ${HEADERS.evidence.join(' | ')}) - the table `
+    + 'is there, but its header at line 5 is in a fenced code block that starts at line 3, which is never closed - close it where '
+    + 'it should end; nothing can be checked against it');
+  assert.equal(report.didNotTravel, false, 'the table travelled');
+  assert.doesNotMatch(report.remedy, /Something did not travel/);
+  assert.match(report.remedy, /travelled with its table/);
+  assert.match(report.remedy.split(LF).join(' '), /Make that fix where the corpus is kept [(]the collector machine[)], commit and push it, then pull here/);
+
+  // A file that holds no table at all is still one a filter or a sync tool damaged, with the push remedy.
+  writeText(file, `no table here${LF}`);
+  const lost = verifyHandoff(dir);
+  const unparsed = lost.findings.find((f) => f.name === 'handoff-evidence-unparsed');
+  assert.match(unparsed.detail, /- rewritten or damaged in transit; nothing can be checked against it$/);
+  assert.equal(unparsed.kind, undefined);
+  assert.equal(lost.didNotTravel, true);
+  assert.match(lost.remedy, /Something did not travel/);
 });

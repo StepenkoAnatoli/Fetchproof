@@ -7,7 +7,7 @@
 import { parseFlags, refuseUnknownFlags, checkFlagValues, writeFailure, exitAfterFlush, KIT_VERSION, kitCommand } from '../lib/core.mjs';
 import { runDoctor } from '../lib/doctor.mjs';
 import { repairLedgerTail } from '../lib/provenance.mjs';
-import { renderTable, heading } from '../lib/render.mjs';
+import { renderTable, heading, printableLine, printableLines, printableJson } from '../lib/render.mjs';
 
 const { flags } = parseFlags(process.argv.slice(2));
 refuseUnknownFlags(flags, ['fix-arity', 'help', 'json']);
@@ -49,7 +49,9 @@ if (flags['fix-arity']) {
   const left = repair.remaining ?? [];
   if (left.length) {
     const named = (p) => `${p.rule}${p.kind ? `/${p.kind}` : ''}: ${p.detail}${p.file && !p.detail.includes(p.file) ? ` (${p.file})` : ''}`;
-    process.stdout.write(`remaining, not repaired here: ${left.slice(0, 3).map(named).join('; ')}`
+    // The chain's details name what the ledger holds - a capture's name, a seq value - so they print as one line of
+    // `printableLine`, as every line of doctor that quotes what the kit did not write (ADR-0218, amended).
+    process.stdout.write(`remaining, not repaired here: ${printableLine(left.slice(0, 3).map(named).join('; '))}`
       + `${left.length > 3 ? `; and ${left.length - 3} more - ${kitCommand('preflight.mjs')} names each` : ''}\n`);
   }
   if (!repair.repaired && repair.reason === 'chain-broken-before-tail') {
@@ -57,7 +59,7 @@ if (flags['fix-arity']) {
     const where = first
       ? ` (line ${first.line}${first.rule === 'ledger-unparsed' ? ' does not parse' : `: ${first.detail}`}${more.length ? `, and ${more.length} more` : ''})`
       : '';
-    process.stderr.write(`the chain is broken before its tail${where} - this is not a torn write, and no repair may invent a link\n`);
+    process.stderr.write(`the chain is broken before its tail${printableLine(where)} - this is not a torn write, and no repair may invent a link\n`);
     process.exit(1);
   }
 }
@@ -65,7 +67,7 @@ if (flags['fix-arity']) {
 const report = { kitVersion: KIT_VERSION, ...runDoctor(root) };
 
 if (flags.json) {
-  process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  process.stdout.write(`${printableJson(JSON.stringify(report, null, 2))}\n`);
   await exitAfterFlush(report.ok ? 0 : 1);
 }
 
@@ -76,7 +78,10 @@ process.stdout.write(`${heading(`doctor - ${root}`)}\n`);
 process.stdout.write(`${renderTable(rows, [
   { header: '', value: (r) => r.severity },
   { header: 'check', value: (r) => r.name },
-  { header: 'detail', value: (r) => String(r.detail).split('\n')[0] },
+  // A finding's detail quotes what it judged - a Raw cell, a capture's name, a machine config V8 could not parse, a line
+  // of overrides.log, git's words - so its first line prints as one line of `printableLine`, and the handoff section
+  // below, whose line feeds are the kit's, through `printableLines` (ADR-0218, amended).
+  { header: 'detail', value: (r) => printableLine(String(r.detail).split('\n')[0]) },
 ])}\n`);
 
 const fixes = rows.filter((r) => r.fix);
@@ -86,7 +91,7 @@ if (fixes.length) {
 }
 
 const remedy = report.findings.find((r) => r.name === 'handoff-remedy');
-if (remedy) process.stdout.write(`${heading('handoff')}\n${remedy.detail}\n`);
+if (remedy) process.stdout.write(`${heading('handoff')}\n${printableLines(remedy.detail)}\n`);
 
 process.stdout.write(`\n${report.ok ? 'READY' : `${report.blocking.length} blocker(s)`}  [role=${report.role}, kit ${KIT_VERSION}]\n`);
 await exitAfterFlush(report.ok ? 0 : 1);

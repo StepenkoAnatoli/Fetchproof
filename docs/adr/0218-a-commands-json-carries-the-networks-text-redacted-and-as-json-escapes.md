@@ -1,6 +1,6 @@
 # ADR-0218 — A command's JSON carries the network's and a package's text redacted and as JSON's own escapes, its lines escape every field the network wrote, and the operator's own folder prints as typed
 
-- **Date:** 2026-11-08 (amended twice on 2026-11-09 and twice on 2026-11-10, below)
+- **Date:** 2026-11-08 (amended twice on 2026-11-09 and three times on 2026-11-10, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/render.mjs` (`printable`'s `asGiven`; the new `printableJson` and
   `cleanStrings`), `fetchproof/bin/collect-remote.mjs` (`--json`, `die`, the run, status and retry
@@ -10,7 +10,8 @@
   amendment, the download's catch in `collect-remote.mjs` and `fetch_corpus`'s in `mcp.mjs`,
   `fetchproof/lib/evidence-context.mjs` (`renderContext`) and `fetchproof/bin/evidence-context.mjs`
   (`--json`); by the second amendment, the same two catches again and `renderContext`'s lines for the
-  unknown itself; by the third, `bin/audit.mjs` and `printableLines` in `render.mjs`
+  unknown itself; by the third, `bin/audit.mjs` and `printableLines` in `render.mjs`; by the fifth,
+  `renderFindings` in `render.mjs` and the printers of `bin/` and `hooks/` it names
 - **Prompted by:** two residuals of #442, named in ADR-0200's consequences and carried into the
   brief of 2026-11-06 (`fetchproof-audit-rest-brief-2026-11-06.md`, the known open items from
   `fetchproof-p1-fixes-progress.md`, "Residuals"): `collect-remote --json` and the MCP server's
@@ -427,3 +428,78 @@ Rejected alternatives:
 Consequences: `audit --list`, `--zip` and the run's lines hold no raw character `printable` escapes but the joiners, and
 no line end of a field; `--show` keeps its document's line ends. The CLI test of the third amendment's name ("nor a line
 of its making") holds for `--list` now; a test of a topic holding LF and CR LF and of the bundle's name pins it.
+
+## Amendment, 2026-11-10 - the checks' quotes of a project's files, and every other printer of what the kit did not write, print escaped
+
+Found while fixing the reader's words (ce76cf4, 2026-11-10): this record's trigger "the checks' quotes of corpus text
+... are found printing what a page wrote where it matters" fired. A bug fix under ADR-0117, done under the instruction
+and decisions this record cites: no flag, check, refusal, code, exit or file format is added, and every value a parser
+reads from a `--json` is unchanged.
+
+A finding's detail quotes the files it judges - a contract's cell, an evidence row's ID, URL, Raw cell or quote, a
+table's header or the line that ends it, a capture's front matter, V8's message over plan.json or kit.json - and the
+printers printed it as it stood. A DISCOVERY.md header holding a vertical tab, an OSC title write and a clear-screen,
+over a delimiter row led by a list marker, reached the terminal raw from preflight's table, and an evidence row's ID
+holding an OSC from hygiene's `malformed-id` (probes of 2026-11-10 on ce76cf4). The reader's words had shown a carriage
+return alone as a space (`crFree`), and nothing else. The same held wherever those findings, or other text the kit did
+not write, are printed: the commit gate's lines and the edit-time hook's reason; doctor's table, its handoff section and
+its repair's lines; handoff's findings and its remedy, which name the Raw cells and the captures; research's and
+decompose's named refusals - `TABLE_HIDDEN` quotes a table's lines, `UNSUPPORTED_HEADER` its header's cells - and their
+quotes of plan.json and of the machine config; decompose's log, which carries search results (this record's "not
+covered"); prior's lines; and the `--json` of preflight, the gate, doctor and handoff, where `JSON.stringify` leaves C1,
+U+2028 and the format characters raw.
+
+1. **Every printer of what the kit did not write prints it through the printable family, where it is printed:** one
+   field or one sentence as one line of `printableLine` - the joiners as typed, as the second and fourth amendments
+   decide for text that holds the contract's words, every other character `printable` escapes as an escape, a line feed
+   and a carriage return among them; a text whose line feeds are the kit's through `printableLines` - handoff's remedy,
+   doctor's handoff section, a named refusal (`LOCK_HELD`'s, `LOCK_STUCK`'s and `CLI_INCOMPATIBLE`'s run to several
+   lines), decompose's topic mismatch, the collection refusal, the prior's text; decompose's log through `printable`, as
+   research's (decision 4); a `--json` payload through `printableJson` (decision 1).
+2. **The sites:** render.mjs `renderFindings` (preflight's table); bin/preflight.mjs (`--json`); bin/gate.mjs (the
+   reason, OFF, allow and BLOCKED lines, each finding, the fix, a project's folder, an internal error, `--json`);
+   hooks/edit-gate.mjs (the reason wherever it is handed on - an ask's, a deny's, an allow's, the one an `off` mode
+   passes over - its fix and its findings, the folder judged, a payload's parse error, an internal error);
+   bin/doctor.mjs (the table's details, the handoff section, the repair's remaining and broken-chain lines, `--json`);
+   bin/handoff.mjs (each finding, the remedy, `--json`); bin/research.mjs (the named refusals, the collection refusal,
+   plan.json's parse error, duplicate key, problems and topic, a transport error); bin/decompose.mjs (the log, the topic
+   mismatch, the collection refusal, the transport errors, the named refusals, a recipe's name); bin/prior.mjs (the ledger's seq, the
+   captures' names, the prior's text, its refusals); bin/new-project.mjs (an existing project's topic);
+   bin/export-warc.mjs (a capture left out, its refusal); bin/artifact.mjs (`create`'s refusal, a packaging error);
+   bin/install-hooks.mjs and bin/install.mjs (a refusal, which can quote git's words or the names of files found);
+   bin/install-hooks.mjs (the `core.hooksPath` values git holds, which another tool or a hand may have set).
+
+Rejected alternatives:
+
+- **The detail escaped where a finding is built** (`finding()` in checks.mjs). A detail is data that travels - into
+  `--json`, a package's verdict, the brief's gate warnings (Markdown, ADR-0207), an audit - and an escape written there
+  stays there; this record escapes where text is printed, and its reason against escaping a page's title where
+  `collectOne` builds the reason holds for a finding too.
+- **`printable` for a finding's detail.** It escapes the joiners, so a contract worded in Persian would show escapes in
+  the words a check quotes of it, which the second and fourth amendments decided against for the contract's lines and
+  for `audit`.
+- **`crFree` widened to every control character.** A second escaper beside `printable`, by list, where this record
+  decides by property; and it changes the words the reader records, which a package carries.
+- **Every line the kit prints escaped**, the whole output of each command through `printableLines`. The operator's own
+  folder prints as typed (decision 5), and a printer that quotes nothing from outside has nothing to escape.
+
+Consequences:
+
+- No line these printers write holds a raw character `printable` escapes but the joiners; a vertical tab, an ESC or a
+  BEL in a contract's cell, an evidence row or a table's line shows as `\x0b`, `\x1b` or `\x07`, and every other
+  word is as it was. A value a `--json` consumer parses is unchanged.
+- A sentence copied from a finding as printed, escapes and all, is found in its capture (ADR-0238).
+- handoff's remedy lists a capture whose name holds such a character escaped; such a name could not be typed "exactly
+  as listed" before either.
+- Preflight's verdicts do not move: printing only.
+- `measure`'s JSON, which this record named as not covered beside preflight's and doctor's, carries counts, shares and
+  the kit's own sentence, nothing a file or a page wrote, so it has nothing to escape and prints as before.
+- Not covered, named so it is not taken as fixed: the release and conformance validators (`researcher-release`,
+  `path-authority`, `ledger-conformance`, `property-replay`, `property-vector-conformance`, `fi-sidecar-conformance`)
+  and their Python twins print the values of the vectors and records they validate as they stand; `bundle` prints the
+  kit's own BUNDLE_INDEX.md; `disclosure` prints Node's words for a failed fetch; an unexpected error re-thrown to Node
+  prints as Node writes it.
+
+Trigger to revisit, added: a validator's or a conformance runner's line is found printing a hostile vector's or record's
+text where it matters - escape it there, and in its Python twin; a printer is found showing escaped a text the operator
+must type as given - keep it as given, as decision 5 keeps the folder.

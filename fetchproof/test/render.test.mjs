@@ -1,7 +1,7 @@
 // How a person reads a package's problems, in the two commands that print them.
 
 import { test, describe, assert, fs, path, KIT_ROOT, tempDir, cleanup } from './harness.mjs';
-import { printable, printableFile, printableJson, cleanStrings, renderProblems } from '../lib/render.mjs';
+import { printable, printableFile, printableJson, cleanStrings, renderProblems, renderFindings } from '../lib/render.mjs';
 import { redact } from '../lib/dispatch.mjs';
 
 // The characters `printable` escapes, named by the same properties.
@@ -186,5 +186,53 @@ test('collect-remote and artifact print the problems of a package through that o
     assert.match(source, /^import \{[^}]*\brenderProblems\b[^}]*\} from '\.\.\/lib\/render\.mjs';$/m, `${script} does not import the renderer`);
     for (const call of expected) assert.match(source, call, `${script} does not print through it: ${call}`);
     assert.doesNotMatch(source, /problem\(s\)|\$\{e\.code\} {2}\$\{e\.message\}/, `${script} prints its problems itself`);
+  }
+});
+
+// Found while fixing the reader's words (ce76cf4), 2026-11-10: a finding's detail quotes the files it judges - a
+// contract's header, an evidence row's ID, a capture's front matter - and preflight's table printed it as it stood, so a
+// vertical tab, an ESC sequence or a BEL in a quoted header reached the terminal raw, and a line feed began a line of its
+// own (ADR-0218, amended, whose "not covered" named the checks' quotes of corpus text).
+test("a finding's detail prints as one line: a control, a line end, a separator or a format character it quotes is escaped, a joiner kept", () => {
+  const C = (n) => String.fromCharCode(n);
+  const B = C(92);
+  const BT = C(96);
+  const quoted = `| ID |${C(11)}${C(27)}]0;PWNED${C(7)}${C(27)}[2J Unknown${C(13)}${C(10)}PASS${C(0x2028)}${C(0x85)}${C(0x202e)} me${C(0x200c)}di`;
+  const table = renderFindings([
+    { severity: 'warn', check: 'citations', rule: 'row-type', detail: 'E-01 has source type "X" - expected P, S, or L' },
+    { severity: 'fail', check: 'hygiene', rule: 'table-split', detail: `research/DISCOVERY.md:9 ${BT}${quoted}${BT} heads no table on GitHub` },
+  ]);
+  const lines = table.split(C(10));
+  assert.equal(lines.length, 4, table);
+  const raw = [...table].filter((ch) => {
+    const c = ch.codePointAt(0);
+    return (c < 32 && c !== 10) || (c >= 0x7f && c <= 0x9f) || c === 0x2028 || c === 0x2029 || c === 0x202e;
+  });
+  assert.deepEqual(raw, [], table);
+  for (const shown of ['x0b', 'x1b]0;PWNED', 'x07', 'x1b[2J Unknown', 'x0d', 'x0aPASS', 'u2028', 'x85', 'u202e']) {
+    assert.ok(lines[2].includes(`${B}${shown}`), `${shown}: ${lines[2]}`);
+  }
+  assert.ok(lines[2].includes(`me${C(0x200c)}di`), 'a joiner, as a contract worded in Persian holds, prints as typed');
+  assert.ok(lines[3].endsWith('E-01 has source type "X" - expected P, S, or L'), 'a detail with nothing to escape prints as it is');
+});
+
+// The same finding: every other printer of what the kit did not write - a finding, a refusal's quote of a table, a
+// remedy naming the files, a plan's topic - prints it through the printable family too. Most reach a terminal only
+// through a hook, a builder's role or a refusal a test cannot make cheaply, so what is pinned offline is that each
+// prints through the renderer the tests above judge; the test of the commands in cli.test.mjs runs six of them.
+test('the gates, doctor, handoff, research, decompose and prior print what they quote through the printable family', () => {
+  const calls = {
+    'bin/gate.mjs': ["printableLine(finding.detail ?? '')", 'printableLine(verdict.reason)', 'printableLine(fix)', 'printableJson(JSON.stringify('],
+    'hooks/edit-gate.mjs': ["printableLine(f.detail ?? '')", 'printableLine(verdict.reason)', 'printableLine(verdict.fix)', 'printableLine(err.message)'],
+    'bin/doctor.mjs': ['printableLine(String(r.detail)', 'printableLines(remedy.detail)', 'printableJson(JSON.stringify('],
+    'bin/handoff.mjs': ["printableLine(finding.detail ?? '')", 'printableLines(remedy)', 'printableJson(JSON.stringify('],
+    'bin/preflight.mjs': ['printableJson(JSON.stringify('],
+    'bin/research.mjs': ['printableLines(err.message)', 'printableLines(collectionRefusal(policy))', 'printableLine(plan.topic)'],
+    'bin/decompose.mjs': ['printable(line)', 'printableLines(err.message)', 'printableLines(resolved.error)', 'printableLine(result.recipe)'],
+    'bin/prior.mjs': ['printableLines(prior.text.trim())', 'printableLines(err.message)'],
+  };
+  for (const [script, expected] of Object.entries(calls)) {
+    const source = fs.readFileSync(path.join(KIT_ROOT, ...script.split('/')), 'utf8');
+    for (const call of expected) assert.ok(source.includes(call), `${script} does not print through ${call}`);
   }
 });

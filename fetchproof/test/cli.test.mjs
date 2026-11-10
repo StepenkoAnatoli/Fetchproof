@@ -2813,3 +2813,48 @@ test('research names a plan another program will not let it read, and runs the p
     }
   }
 });
+
+// Found while fixing the reader's words (ce76cf4), 2026-11-10: the lines that quote a project's files - a finding's
+// detail, a handoff finding, a refusal's quote of a table - printed what they quote as it stood, so a vertical tab, an
+// ESC sequence, a BEL or a line separator in a contract's cell or an evidence table reached the terminal raw: an OSC
+// title write and a clear-screen in a DISCOVERY.md header drove it from preflight's table (ADR-0218, amended, whose
+// "not covered" named the checks' quotes of corpus text).
+test("the lines that quote a project's files print them escaped: preflight, its JSON, the gate, handoff, doctor and research", () => {
+  const C = (n) => String.fromCharCode(n);
+  const LF = C(10);
+  const B = C(92);
+  const hostile = `${C(11)}${C(0x2028)}${C(27)}]0;PWNED${C(7)}`;
+  const shown = `${B}x0b${B}u2028${B}x1b]0;PWNED${B}x07`;
+  const raw = (text) => [...text].filter((ch) => {
+    const c = ch.codePointAt(0);
+    return (c < 32 && c !== 9 && c !== 10) || (c >= 0x7f && c <= 0x9f) || c === 0x2028 || c === 0x2029;
+  });
+  const root = planned('escaped quotes');
+  const discovery = path.join(root, 'research', 'DISCOVERY.md');
+  const delimiter = '|---|---|---|---|---|';
+  fs.writeFileSync(discovery, fs.readFileSync(discovery, 'utf8').replace(delimiter, `${delimiter}${LF}| U-1 | Seat price | the design | OPEN${hostile} | E-01 |`));
+  fs.writeFileSync(path.join(root, 'research', 'EVIDENCE.md'), ['# Evidence', '',
+    '| ID | Retrieved | Type | URL | Finding | Raw |', '|---|---|---|---|---|---|',
+    `| E-01 | 2026-11-10 | P | https://a.invalid/ | A claim. | research/raw/x${hostile}.md |`,
+    `x${hostile} | y`,
+    '| E-02 | 2026-11-10 | P | https://b.invalid/ | A claim. | research/raw/y.md |', ''].join(LF));
+  const env = { PATH: pathWithoutFirecrawl() };
+  const outputs = {
+    preflight: run('preflight.mjs', [], { root, env }),
+    json: run('preflight.mjs', ['--json'], { root, env }),
+    gate: run('gate.mjs', ['--gate', 'edit'], { root, env }),
+    handoff: run('handoff.mjs', [], { root, env }),
+    doctor: run('doctor.mjs', [], { root, env }),
+    research: run('research.mjs', ['--dry-run', '--transport', 'http-keyless'], { root, env }),
+  };
+  for (const [name, r] of Object.entries(outputs)) assert.deepEqual(raw(r.all), [], `${name} printed a raw character:${LF}${r.all}`);
+  // Each names what it quotes, escaped, where it quotes it.
+  assert.ok(outputs.preflight.out.includes(`U-1 has status "OPEN${shown}"`), outputs.preflight.out);
+  assert.ok(outputs.gate.err.includes(`U-1 has status "OPEN${shown}"`), outputs.gate.err);
+  assert.ok(outputs.handoff.out.includes(`research/raw/x${shown}.md`), outputs.handoff.out);
+  assert.ok(outputs.doctor.out.includes(`research/raw/x${shown}.md`), outputs.doctor.out);
+  assert.ok(outputs.research.err.includes(`x${shown} | y`), outputs.research.err);
+  // The JSON carries each value as it is, in JSON's own escapes (ADR-0218, decision 1).
+  const status = JSON.parse(outputs.json.out).findings.find((f) => f.rule === 'status');
+  assert.equal(status.detail, `U-1 has status "OPEN${hostile}" - must be CLOSED or KNOWN-UNKNOWN`);
+});

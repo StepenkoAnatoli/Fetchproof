@@ -15,7 +15,7 @@ import { selectTransport, TRANSPORTS, TRANSPORT_NAMES, SEARCH_PROVIDER_NAMES, un
 import { runResearch, searchSummaryLine, readPlan, planFrom, planProblems, planWarnings, contractUnknownIds, usageSummary, topicMatch, DEPTHS, DEPTH_SCRAPES } from '../lib/research-run.mjs';
 import { parseCapture, readLedger, duplicateKey } from '../lib/corpus.mjs';
 import { readPrior } from '../lib/prior.mjs';
-import { heading, printable } from '../lib/render.mjs';
+import { heading, printable, printableLine, printableLines } from '../lib/render.mjs';
 const { flags } = parseFlags(process.argv.slice(2));
 refuseUnknownFlags(flags, ['depth', 'dry-run', 'fallback', 'force', 'help', 'no-fallback', 'only', 'plan', 'refresh-days', 'search-transport', 'status', 'transport', 'witness'], { repeatable: ['only'] });
 checkFlagValues(flags, { depth: { choices: DEPTHS }, 'refresh-days': { int: true, min: 0 }, plan: 'value', only: 'value', transport: 'value', 'search-transport': 'value' });
@@ -59,7 +59,11 @@ Every scrape spends a credit. Plan the queries before collecting.
 
 const spends = !flags['dry-run'] && !flags.status;
 const policy = collectionPolicy();
-if (spends && !policy.mayCollect) await refuseUnspent(`${collectionRefusal(policy)}\n`);
+// What this program prints of a file it did not write - the machine config V8 could not parse, plan.json's topic and its
+// problems, a named refusal's quote of a table - prints through the printable family, one field as one line of
+// `printableLine`, a text whose line feeds are the kit's through `printableLines` (ADR-0218, amended): a plan topic
+// or a table's header holding an ESC sequence reached the terminal raw, as preflight's findings did.
+if (spends && !policy.mayCollect) await refuseUnspent(`${printableLines(collectionRefusal(policy))}\n`);
 
 if (flags.status) {
   const plan = readPlan(root, typeof flags.plan === 'string' ? flags.plan : '');
@@ -76,7 +80,7 @@ if (flags.status) {
     // "unresolved" and exited 0, so `--transport firecrwal` looked like a healthy
     // machine with a detection problem. Found by the first test that ever ran this
     // binary.
-    process.stderr.write(`${err.message}\n`);
+    process.stderr.write(`${printableLine(err.message)}\n`);
     process.exit(2);
   }
   process.stdout.write(`${heading('corpus')}
@@ -84,7 +88,7 @@ captures on disk   ${usage.captures}
 evidence rows      ${usage.evidence}
 ledger entries     ${usage.ledgerEntries} (${usage.scrapes} scrape, ${usage.failures} failed)
 ${heading('plan')}
-topic              ${plan.topic || '(unset)'}
+topic              ${plan.topic ? printableLine(plan.topic) : '(unset)'}
 depth              ${plan.depth} - up to ${Math.min(plan.maxScrapes, DEPTH_SCRAPES[plan.depth] ?? DEPTH_SCRAPES.quick)} scrapes a run${plan.maxScrapes < (DEPTH_SCRAPES[plan.depth] ?? DEPTH_SCRAPES.quick) ? ` (the plan's maxScrapes; this depth allows ${DEPTH_SCRAPES[plan.depth] ?? DEPTH_SCRAPES.quick})` : ''}
 queries / urls     ${plan.queries.length} / ${plan.urls.length}
 refresh-days       ${plan.refreshDays}
@@ -149,7 +153,7 @@ let planned;
   }
   const planText = read.text;
   try { parseJson(planText); } catch (err) {
-    await refuseUnspent(`${planPath} does not parse as JSON (${err.message}) - fix it, then run this again.\n`);
+    await refuseUnspent(`${planPath} does not parse as JSON (${printableLine(err.message)}) - fix it, then run this again.\n`);
   }
   // A duplicate key keeps only the LAST value in JSON.parse, so the entry the operator
   // pasted is not the entry that would be collected - and this is the command that spends.
@@ -157,13 +161,13 @@ let planned;
   // (found 2026-09-30, break-test).
   const duplicate = duplicateKey(planText);
   if (duplicate) {
-    await refuseUnspent(`${planPath} ${duplicate} - fix it, then run this again.\n`);
+    await refuseUnspent(`${planPath} ${printableLine(duplicate)} - fix it, then run this again.\n`);
   }
   // A `why` is judged against the contract's own unknowns (#291) here, before the spend,
   // rather than in preflight after it.
   const problems = planProblems(parseJson(planText), { unknowns: contractUnknownIds(root) });
   if (problems.length) {
-    await refuseUnspent(`${planPath} has ${problems.length} problem(s) - fix them, then run this again:\n${problems.map((p) => `  ${p}`).join('\n')}\n`);
+    await refuseUnspent(`${planPath} has ${problems.length} problem(s) - fix them, then run this again:\n${problems.map((p) => `  ${printableLine(p)}`).join('\n')}\n`);
   }
   for (const warning of planWarnings(parseJson(planText))) process.stdout.write(`note:      ${planPath} ${warning}\n`);
   planned = planFrom(parseJson(planText));
@@ -189,7 +193,7 @@ try {
     explicitSearch: typeof flags['search-transport'] === 'string' ? flags['search-transport'] : '',
   });
 } catch (err) {
-  await refuseUnspent(`${err.message}\n`);
+  await refuseUnspent(`${printableLine(err.message)}\n`);
 }
 // An explicit search provider that cannot run (no key, no instance) is refused before anything
 // is searched. selectSearch reports it on the SELECTION; this passed only the provider module
@@ -258,7 +262,7 @@ try {
   // bin/prior.mjs gives the same two ledger refusals. Re-thrown, that sentence arrived under
   // a stack trace and exit 1, which reads as FAIL, checked and wrong (found 2026-10-01).
   if (NAMED_RUN_REFUSALS.has(err?.code)) {
-    process.stderr.write(`research: ${err.message}\n`);
+    process.stderr.write(`research: ${printableLines(err.message)}\n`);
     process.exit(2);
   }
   throw err;

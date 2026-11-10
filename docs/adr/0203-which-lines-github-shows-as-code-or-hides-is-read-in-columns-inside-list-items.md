@@ -3,8 +3,8 @@
 - **Date:** 2026-11-06 (amended 2026-11-07 to 2026-11-10)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/corpus.mjs` (`hiddenLines`, `footnoteRefs`, `feedHtml`, `parseTable`,
-  `notATable`, `tableHidden`; by the amendment of 2026-11-10, `doubtWords`; by the last one, `cellTag`, `readTable`'s later
-  table and end of the file, `writeCheck` and `tableHiddenError`)
+  `notATable`, `tableHidden`; by the amendment of 2026-11-10, `doubtWords`; by the later ones, `cellTag`, `readTable`'s later
+  table and end of the file, `writeCheck`, `tableHiddenError`, `onGitHub` and `GITHUB_LINE`)
 - **Prompted by:** the fresh-eyes review of PR #441 (2026-11-06), findings 3 and 4, the
   re-review of its fix (2026-11-06), findings 1-5, the re-review of 9b9afaa (2026-11-07),
   findings F-A to F-E and N1, the re-review of 88fe19a (2026-11-07), findings F2-F6, the
@@ -1376,3 +1376,27 @@ Trigger to revisit: as the amendments above; or a page where the reader names a 
 list item and a footnote definition past a vertical tab, which GitHub ends); or a render of an `<svg>` or a `<math>`
 left open that reads otherwise than `foreign`; or a page where a construct a footnote definition leaves open hides a
 marker or the sentinel past the table read, which the end of the file does not cover; or the gate's next batch.
+
+## Amendment, 2026-11-10 - a line is the file's, and GitHub's is said beside it where a carriage return alone makes them differ
+
+The reader residuals (2026-11-10): the writers named a table GitHub makes past a carriage return alone at GitHub's line
+count, and the reader at the file's - a carriage return alone before the header (review D's G7) was line 3 in hygiene's
+`table-split` and "the table at line 4" in the writers' refusal - and the reader named such a table, standing before the
+table it reads, at GitHub's count, hygiene's `path:line` with it. A bug fix under ADR-0117: words, and the line a problem
+and a refusal name; no problem is added or dropped.
+
+Decision: every line the reader and the writers name is the file's, counted at LF, as git, `grep -n` and every other
+line the kit names count it; where a carriage return alone before a table GitHub makes moves GitHub's count, the words
+say GitHub's beside it - "(line 4 as GitHub counts lines, a carriage return alone ending one)" - and the writers' record
+carries it (`gline`).
+
+Rejected alternatives:
+
+- **GitHub's count everywhere.** Every other line the kit names - hygiene's `path:line`, a check's, the ledger's - is the
+  file's, so one file would be read in two counts, and a line GitHub makes no table at would need a count of its own.
+- **The numbers as they were, with words saying which count each is.** Hygiene's `path:line` for the reader's table
+  before the one it reads would still be GitHub's count, with no word beside it.
+
+Consequences: the reader and the writers name a table past a carriage return alone at one line. Whether a table is
+read, refused or judged does not change: the line a problem and a refusal name moves, and only where the two counts
+differ.

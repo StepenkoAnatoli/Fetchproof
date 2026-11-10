@@ -7,6 +7,7 @@ import { exportWarc, readWarc } from '../lib/warc.mjs';
 import { evidenceAt } from '../lib/corpus.mjs';
 import { isGatedOrRefuse } from '../lib/gate.mjs';
 import { GATE_MARKERS } from '../lib/scaffold.mjs';
+import { printableLine } from '../lib/render.mjs';
 
 const { flags } = parseFlags(process.argv.slice(2));
 refuseUnknownFlags(flags, ['help', 'out']);
@@ -43,7 +44,7 @@ if (flags.out === true || flags.out === '') {
 const out = operatorPath(root, typeof flags.out === 'string' ? flags.out : 'research-corpus.warc.gz');
 // Over the ledger, a cited capture or anything in research/raw/ is refused before a byte is read (#330).
 const refusal = evidenceAt(root, out);
-if (refusal) { process.stderr.write(`export-warc: refused - ${refusal}\n`); process.exit(2); }
+if (refusal) { process.stderr.write(`export-warc: refused - ${printableLine(refusal)}\n`); process.exit(2); }
 const { bytes, records, captures, skipped } = exportWarc(root);
 readWarc(bytes); // a self-check: an export this reader cannot split is never written
 try {
@@ -66,7 +67,7 @@ try {
 }
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 process.stdout.write(`export-warc: wrote ${plural(records.length, 'record')} (${plural(captures, 'capture')}) to ${out}\n`);
-for (const s of skipped) process.stdout.write(`  left out ${s.file} (ledger seq ${s.seq}): ${s.reason}\n`);
+for (const s of skipped) process.stdout.write(`  left out ${printableLine(s.file)} (ledger seq ${printableLine(s.seq)}): ${s.reason}\n`);
 // Rank 7 (2026-10-03 gap audit; rank 15, 2026-10-04 gap audit): a capture left out used to
 // exit 0, so a caller could not tell a partial export from a whole one. A partial export is
 // INCOMPLETE, and README.md maps INCOMPLETE to 2 (FAIL/REOPEN is 1). The file it could write

@@ -6,7 +6,7 @@ import { parseFlags, refuseUnknownFlags, checkFlagValues, writeFailure, spellCom
 import { deploy } from '../lib/installer.mjs';
 import { machineRole, configPath, KIT_HOME } from '../lib/machine.mjs';
 import { KIT_ROOT } from '../lib/scaffold.mjs';
-import { heading } from '../lib/render.mjs';
+import { heading, printableLine } from '../lib/render.mjs';
 
 // Before the first write: a reader that leaves early - `| head`, a pager quit - made the next
 // write an unhandled 'error' event, a stack and exit 1 over a deploy that SUCCEEDED (found
@@ -54,7 +54,7 @@ const leftBecause = (target) => (path.basename(target) === 'research-first'
   : 'a skill of the same name that is not the kit\'s, or the kit\'s copy edited since it was deployed. Rename or remove it, then run install again, to get the kit\'s.');
 
 if (result.refused) {
-  process.stderr.write(`install: refused - ${result.refused}\n`);
+  process.stderr.write(`install: refused - ${printableLine(result.refused)}\n`);
   process.exit(2);
 }
 

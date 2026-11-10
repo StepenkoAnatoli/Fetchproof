@@ -10,6 +10,7 @@ import { selectTransport, TRANSPORT_NAMES, SEARCH_PROVIDER_NAMES, unusedKeyNote 
 import { decompose, searchSummary, resolveTopic, RECIPE_DIR } from '../lib/decompose.mjs';
 import { UNIVERSAL_DIMENSIONS } from '../lib/dimensions.mjs';
 import { internalRedirectsSetting } from '../lib/runtime.mjs';
+import { printable, printableLine, printableLines } from '../lib/render.mjs';
 
 const { flags } = parseFlags(process.argv.slice(2));
 refuseUnknownFlags(flags, ['help', 'topic', 'dry-run', 'force', 'limit', 'max-scrapes', 'recipe', 'recipes', 'transport', 'search-transport']);
@@ -30,7 +31,12 @@ if (internalPosture.problem) process.stderr.write(`warning: ${internalPosture.pr
 
 // The topic is the project's (plan.json) unless --topic names it; a different one is refused.
 const resolved = flags.help || flags.recipes ? null : resolveTopic(root, flags.topic);
-if (resolved?.error) process.stderr.write(`${resolved.error}\n\n`);
+// What this program prints of a file it did not write or of what a search answered - plan.json's topic, the machine
+// config, a recipe's name, a named refusal's quote of a table, a search result's URL or a vendor's error in the run's
+// log - prints through the printable family, as research.mjs prints it: one field as one line of `printableLine`, a
+// text whose line feeds are the kit's through `printableLines`, each log line through `printable` (ADR-0218, amended;
+// its "not covered" named these progress lines).
+if (resolved?.error) process.stderr.write(`${printableLines(resolved.error)}\n\n`);
 // A mismatch is not a usage question: the help would only bury the one line that matters.
 if (resolved?.error && flags.topic) process.exit(2);
 
@@ -70,7 +76,7 @@ if (flags.recipes) {
 const spends = !flags['dry-run'];
 const policy = collectionPolicy();
 if (spends && !policy.mayCollect) {
-  process.stderr.write(`${collectionRefusal(policy)}\n`);
+  process.stderr.write(`${printableLines(collectionRefusal(policy))}\n`);
   process.exit(2);
 }
 
@@ -95,7 +101,7 @@ if (!spends) {
     // it (#311): swallowed, `--search-transport bing` previewed searches and exited 0. Anything
     // else is named generically below, so a machine that cannot select still gets its dry run.
     if (err?.code === 'UNKNOWN_SEARCH_PROVIDER' || err?.code === 'UNKNOWN_TRANSPORT') {
-      process.stderr.write(`${err.message}\n`);
+      process.stderr.write(`${printableLine(err.message)}\n`);
       process.exit(2);
     }
   }
@@ -131,7 +137,7 @@ if (spends) {
       process.stdout.write(`search:    ${chosen.search.name} - ${chosen.search.why}\n`);
     }
   } catch (err) {
-    process.stderr.write(`${err.message}\n`);
+    process.stderr.write(`${printableLine(err.message)}\n`);
     process.exit(2);
   }
 }
@@ -149,7 +155,7 @@ try {
     maxScrapes: Number(flags['max-scrapes'] ?? 0),
     dryRun: Boolean(flags['dry-run']),
     force: Boolean(flags.force),
-    log: (line) => process.stdout.write(`${line}\n`),
+    log: (line) => process.stdout.write(`${printable(line)}\n`),
   });
 } catch (err) {
   const why = writeFailure(err, root);
@@ -165,7 +171,7 @@ try {
   // no reader reads - are answered as research.mjs answers them: the message and exit 2.
   // Re-thrown, they printed a stack trace under exit 1, which reads as FAIL (ADR-0204).
   if (NAMED_RUN_REFUSALS.has(err?.code)) {
-    process.stderr.write(`decompose: ${err.message}\n`);
+    process.stderr.write(`decompose: ${printableLines(err.message)}\n`);
     process.exit(2);
   }
   throw err;
@@ -188,7 +194,7 @@ if (searched) process.stderr.write(`${searched}\n`);
 if (result.backup) process.stdout.write(`the judged map it replaced is kept as ${result.backup}\n`);
 
 process.stdout.write(`
-wrote ${result.file}: ${result.rows} rows (${result.universal} universal${result.added ? ` + ${result.added} from recipe ${result.recipe}` : ''}), ${result.material} candidate pages${result.outlines ? `, ${result.outlines} page outline${result.outlines === 1 ? '' : 's'} shown` : ''}.
+wrote ${result.file}: ${result.rows} rows (${result.universal} universal${result.added ? ` + ${result.added} from recipe ${printableLine(result.recipe)}` : ''}), ${result.material} candidate pages${result.outlines ? `, ${result.outlines} page outline${result.outlines === 1 ? '' : 's'} shown` : ''}.
 
 Next, and this part is yours: mark every row COVERED (cite the U-## rows that cover it),
 DISMISSED (reason required - dismissing is fine, omitting is not), or GAP, and add

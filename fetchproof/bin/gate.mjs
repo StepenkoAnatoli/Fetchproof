@@ -26,7 +26,7 @@ function cannotStart(why) {
 // and exit 2 hands it to the posture (ADR-0214, ADR-0002).
 let modules;
 try {
-  modules = await Promise.all(['../lib/core.mjs', '../lib/gate.mjs', '../lib/machine.mjs', '../lib/timeline.mjs']
+  modules = await Promise.all(['../lib/core.mjs', '../lib/gate.mjs', '../lib/machine.mjs', '../lib/timeline.mjs', '../lib/render.mjs']
     .map((name) => import(name)));
 } catch (err) {
   cannotStart(`the kit could not load (${said(err)}), so nothing was judged`);
@@ -36,6 +36,7 @@ const [
   { evaluate, readStagedPaths, splitPathList, stdinIsReadable, gatedState, unreadableMarker, stagedProjects, trackedContracts, shellWord, SUITE_RULE, headEvidenceRemoval },
   { posture },
   { recordDiagnostic },
+  { printableLine, printableJson },
 ] = modules;
 
 const { flags } = parseFlags(process.argv.slice(2));
@@ -200,7 +201,7 @@ for (const one of judged) {
     // on stderr: the permissive answer ADR-0020's own rule 4 forbids (independent audit
     // 2026-11-04, FP-001 (A-1) and P0-1). The edit gate has its own hook; `--gate edit` keeps 2.
     if (gate !== 'commit') {
-      process.stderr.write(`gate: internal error${one.project ? ` in ${one.project}` : ''} - ${said(err)}\n`);
+      process.stderr.write(`${printableLine(`gate: internal error${one.project ? ` in ${one.project}` : ''} - ${said(err)}`)}\n`);
       process.exit(2);
     }
     verdict = {
@@ -219,51 +220,54 @@ for (const one of judged) {
 }
 
 const blocked = verdicts.filter((v) => !v.verdict.allow);
-const where = (v) => (v.project ? ` in ${v.project}` : '');
+// A verdict's words, its fix and its findings quote what it judged - a finding's detail the files it read, a reason the
+// ledger's seq values and the names of captures being deleted, a project the folder git lists - so each prints
+// as one line of `printableLine`, as preflight's table does (ADR-0218, amended).
+const where = (v) => (v.project ? ` in ${printableLine(v.project)}` : '');
 // What the gate could not tell is the posture's only when nothing judged blocks; beside a block it is named.
 if (!blocked.length) undecided();
-for (const group of unsure) process.stderr.write(`research gate: ${cannotTell(group)}, so it was not judged\n`);
+for (const group of unsure) process.stderr.write(`research gate: ${printableLine(cannotTell(group))}, so it was not judged\n`);
 
 if (flags.json) {
   // One verdict: the first that blocks, or the first. `project` only when it is below the cwd.
   const { verdict, project } = blocked[0] ?? verdicts[0];
-  process.stdout.write(`${JSON.stringify({
+  process.stdout.write(`${printableJson(JSON.stringify({
     ...(project ? { project } : {}),
     verdict: verdict.verdict,
     allow: verdict.allow,
     reason: verdict.reason,
     fix: verdict.fix,
     findings: verdict.findings.map(({ severity, check, rule, detail }) => ({ severity, check, rule, detail })),
-  }, null, 2)}\n`);
+  }, null, 2))}\n`);
   process.exit(blocked.length ? 1 : 0);
 }
 
 for (const v of verdicts) {
-  if (v.verdict.verdict === 'override') process.stdout.write(`research gate: OFF${where(v)} - ${v.verdict.reason}\n`);
-  else if (v.verdict.allow && !flags.quiet) process.stdout.write(`research gate: allow${where(v)} - ${v.verdict.reason}\n`);
+  if (v.verdict.verdict === 'override') process.stdout.write(`research gate: OFF${where(v)} - ${printableLine(v.verdict.reason)}\n`);
+  else if (v.verdict.allow && !flags.quiet) process.stdout.write(`research gate: allow${where(v)} - ${printableLine(v.verdict.reason)}\n`);
 }
 if (!blocked.length) process.exit(0);
 
 for (const v of blocked) {
   const verdict = v.verdict;
   process.stderr.write(`
-research gate: BLOCKED${where(v)} - ${verdict.reason}
+research gate: BLOCKED${where(v)} - ${printableLine(verdict.reason)}
 
 `);
   for (const finding of verdict.findings.slice(0, 10)) {
-    process.stderr.write(`  ${finding.severity}  ${finding.check}/${finding.rule}  ${finding.detail}\n`);
+    process.stderr.write(`  ${finding.severity}  ${finding.check}/${finding.rule}  ${printableLine(finding.detail ?? '')}\n`);
   }
   // A project below the cwd is where its fix runs, and its GATE_OFF is its own (#309).
   const command = /^(node|git) /.test(verdict.fix);
   const fix = !v.project ? verdict.fix
     : command ? `cd ${shellWord(v.project)} && ${verdict.fix}` : `(from ${shellWord(v.project)}) ${verdict.fix}`;
   process.stderr.write(`
-Fix: ${fix}
+Fix: ${printableLine(fix)}
 `);
 }
 // A rule block happens only when the gate PASSES, so the phase-1 line would be false there.
 const { breach } = blocked[0].verdict;
-const gateOff = blocked[0].project ? `${blocked[0].project}/${PATHS.gateOff}` : PATHS.gateOff;
+const gateOff = blocked[0].project ? `${printableLine(blocked[0].project)}/${PATHS.gateOff}` : PATHS.gateOff;
 // A gate that judged nothing - the index unread, the gate stopped by an error - knows nothing of
 // phase 1 either, and blocks because a gated project it cannot judge is never let through (ADR-0214).
 const why = breach?.rule === SUITE_RULE
@@ -276,6 +280,6 @@ const why = breach?.rule === SUITE_RULE
 process.stderr.write(`
 ${why}
   git commit --no-verify        the native escape hatch - git skips this hook, so nothing records it; say so in your reply
-  ${gateOff.padEnd(29)} turn the gate off for ${blocked[0].project ? 'that project' : 'this repository'}, deliberately - recorded in ${blocked[0].project ? `${blocked[0].project}/` : ''}research/overrides.log
+  ${gateOff.padEnd(29)} turn the gate off for ${blocked[0].project ? 'that project' : 'this repository'}, deliberately - recorded in ${blocked[0].project ? `${printableLine(blocked[0].project)}/` : ''}research/overrides.log
 `);
 process.exit(1);

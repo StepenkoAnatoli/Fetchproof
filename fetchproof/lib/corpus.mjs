@@ -56,6 +56,12 @@ const CARRIAGE_RETURN = String.fromCharCode(13);
 // A line named in a reader's words, with each carriage return alone shown as a space: printed as it stands,
 // it moved a terminal's cursor back over the words (the reader residuals: the culprit's naming).
 const crFree = (text) => String(text).split(CARRIAGE_RETURN).join(' ');
+// Every line the kit names is the file's, counted at LF, as git and `grep -n` count it; GitHub ends a line at a
+// carriage return alone too, so a table GitHub makes past one stands at another line on GitHub (`gline`), which is said
+// beside the file's where the two differ. The writers named such a table at GitHub's count and the reader at the file's,
+// line 4 and line 3 for one header (the reader residuals: which count a line is).
+const GITHUB_LINE = (n) => ` (line ${n} as GitHub counts lines, a carriage return alone ending one)`;
+const onGitHub = (t) => (t && t.cr && t.gline !== t.line + 1 ? GITHUB_LINE(t.gline) : '');
 
 /**
  * `text` with a backslash written before every `<` that no backslash escapes yet, so that GitHub
@@ -3152,9 +3158,9 @@ function readTable(text, header) {
     }
     if (unread) {
       const shape = unreadShape(unread, lines);
-      const line = unread.cr ? unread.gline : unread.line + 1;
+      const line = unread.line + 1;
       const [reason, remedy] = unreadWords(unread, shape);
-      const head = `\`${crFree(lines[unread.line].trim()).slice(0, 40)}\``;
+      const head = `\`${crFree(lines[unread.line].trim()).slice(0, 40)}\`${onGitHub(unread)}`;
       out.problems.push({
         kind: 'table-split',
         line,
@@ -3165,7 +3171,7 @@ function readTable(text, header) {
             + `${reason} - ${remedy}`,
         text: lines[unread.line].trim(),
       });
-      done.unread = { line, shape, before: start + 1, ...(unread.crIn ? { crIn: unread.crIn } : {}) };
+      done.unread = { line, ...(onGitHub(unread) ? { gline: unread.gline } : {}), shape, before: start + 1, ...(unread.crIn ? { crIn: unread.crIn } : {}) };
     }
     // A second table with this one's columns that GitHub shows after it - the body by line, then the
     // footnotes in their order - holds rows no check reads: the gate judged the first only, and a row
@@ -3280,7 +3286,7 @@ function readTable(text, header) {
       // GitHub may make a table of it all the same, one column off or past a carriage return alone, which
       // "heads no table" said it did not (`notATable`'s `shows`).
       const [reason, remedy, shows] = notATable(read.heads[named]);
-      const lead = `\`${head40}\``;
+      const lead = `\`${head40}\`${onGitHub(read.tables.find((t) => t.line === named))}`;
       detail = shows === 'shifted' ? `${lead} heads a table GitHub shows one column off: ${reason} - ${remedy}`
         : shows === 'unknown' ? `${lead} cannot be judged: ${reason}, so no check can tell whether GitHub shows it - ${remedy}`
           : `${lead} heads no table on GitHub: ${reason} - ${remedy}`;
@@ -4658,8 +4664,9 @@ function doubtWords({ record, closer, after, why }) {
  * - a table GitHub shows with this header that the header search passes over, before the one read
  *   (`before`, its 1-based line) or anywhere when none is read, as the row could go to the wrong
  *   table or the new table stand beside it; and, wherever it stands, one whose lines a carriage
- *   return alone ends, which no check can place (`kind` 'unread', with the `line` of its header and
- *   its `shape`, a key of `UNREAD`);
+ *   return alone ends, which no check can place (`kind` 'unread', with the `line` of its header -
+ *   the file's, and `gline`, GitHub's, where a carriage return alone makes them differ - and its
+ *   `shape`, a key of `UNREAD`);
  * - a table with this header that no check can tell GitHub shows or hides - a tag or a comment hiding
  *   it GitHub may close earlier, or one an HTML block above it may leave open on GitHub alone - before
  *   the one read, that one itself (`same`), or with none read (`kind` 'doubt', with its `line`, the
@@ -4719,7 +4726,7 @@ function writeCheck(text, header) {
   for (const t of tables) {
     if (!t.cr && (at[t.line] || headerAt(lines, t.line, header))) continue;
     if (!namesHeader(splitRow(t.text.trim()), header)) continue;
-    return { table, hidden: { kind: 'unread', line: t.cr ? t.gline : t.line + 1, shape: unreadShape(t, lines), ...(t.crIn ? { crIn: t.crIn } : {}), open: false } };
+    return { table, hidden: { kind: 'unread', line: t.line + 1, ...(onGitHub(t) ? { gline: t.gline } : {}), shape: unreadShape(t, lines), ...(t.crIn ? { crIn: t.crIn } : {}), open: false } };
   }
   if (held) return { table, hidden: { ...held, open: false } };
   // What leaves the body in doubt leaves its end so too, and the table the writer would start there
@@ -4817,7 +4824,7 @@ function tableHiddenError(rel, hidden) {
     const cr = hidden.shape === 'cr';
     const before = hidden.before ? ` before the table at line ${hidden.before} that the checks read` : '';
     detail = cr
-      ? `the table at line ${hidden.line} cannot be judged: ${reason}, so no check can tell whether GitHub shows it${before}. `
+      ? `the table at line ${hidden.line}${hidden.gline ? GITHUB_LINE(hidden.gline) : ''} cannot be judged: ${reason}, so no check can tell whether GitHub shows it${before}. `
       : `the table at line ${hidden.line} is shown on GitHub${before}, but no check reads it: ${reason}. `;
     if (hidden.before) {
       detail += cr

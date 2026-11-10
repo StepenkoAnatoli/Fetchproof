@@ -11,6 +11,7 @@ import { scaffoldProject, LAYOUT, GATE_MARKERS, validateProject, UNTITLED_TOPIC 
 import { resolveTopic } from '../lib/decompose.mjs';
 import { escapeLine, unescapeMarkdown } from '../lib/corpus.mjs';
 import { KIT_HOME } from '../lib/machine.mjs';
+import { printableLine } from '../lib/render.mjs';
 
 const { flags, positional } = parseFlags(process.argv.slice(2));
 refuseUnknownFlags(flags, ['help', 'topic', 'force', 'kit', 'layout'], { takes: 1 });
@@ -85,7 +86,7 @@ if (result.backups.length) process.stdout.write(`  kept the replaced content as 
 
 if (existingTopic && !flags.force) {
   // Named as GitHub shows the heading: the backslash the scaffold writes before a `<` is Markdown's (ADR-0207, amended).
-  process.stdout.write(`  already a project about "${unescapeMarkdown(existingTopic)}" - existing files were kept\n`);
+  process.stdout.write(`  already a project about "${printableLine(unescapeMarkdown(existingTopic))}" - existing files were kept\n`);
   const asked = typeof flags.topic === 'string' ? flags.topic.trim() : '';
   // The heading holds the topic as the scaffold writes it into Markdown (`escapeLine`), or as given by a
   // scaffold from before it did: the same topic holding a `<` is not another one.

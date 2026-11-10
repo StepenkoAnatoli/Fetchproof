@@ -5,6 +5,22 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: what the kit prints of a file it did not write is escaped, handoff names a hidden evidence table as the checks
+  name it, and a line past a carriage return alone is the file's** (found while fixing the reader's words in ce76cf4:
+  the checks' quotes of corpus text, which ADR-0218 named as not covered; the class of the review of #441, finding 3, in
+  handoff; the reader residuals; ADR-0218, ADR-0199 and ADR-0203, amended). A finding's detail quotes the files it
+  judges, and preflight's table printed it as it stood: a vertical tab, an OSC title write or a clear-screen in a
+  DISCOVERY.md header, or in an evidence row's ID, reached the terminal raw. Every printer of what the kit did not write
+  prints it through the printable family now - preflight's table and `--json`, the commit gate's lines and the edit-time
+  hook's reason, doctor's table, handoff section and repair lines, handoff's findings and remedy, research's and
+  decompose's refusals and decompose's log, prior, new-project, export-warc, `artifact create`, install and
+  install-hooks: one field as one line, the joiners as typed, every other hidden character as an escape, and a `--json`
+  value parses as before. handoff called an evidence table a fence or a comment left open above it hides "rewritten or
+  damaged in transit", with the push remedy, which sends the same file again; it names the block and how to close it
+  now, and says to make that fix where the corpus is kept. The writers named a table GitHub makes past a carriage return
+  alone at GitHub's line count and the reader at the file's - line 4 and line 3 for one header; both name the file's
+  line now, and GitHub's beside it where the two differ. Preflight's verdicts do not move.
+
 - **Fixed: the test that refuses a module naming a Node builtin it never imported reads each module as
   JavaScript does, and says where it cannot** (found 2026-11-09, landing the commit hook's home fix: the
   test said hook.test.mjs "uses 'os.' and never imports node:os", for comments that named

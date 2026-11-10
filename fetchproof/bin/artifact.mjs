@@ -21,7 +21,7 @@ import { requireRuntime } from '../lib/runtime.mjs';
 import { validateArtifact } from '../lib/artifact-validator.mjs';
 import { writeArtifact, packageName, checkClientRef, GITHUB_API_VERSION } from '../lib/artifact.mjs';
 import { evidenceAt } from '../lib/corpus.mjs';
-import { printable, printableJson, renderProblems } from '../lib/render.mjs';
+import { printable, printableLine, printableJson, renderProblems } from '../lib/render.mjs';
 
 const HELP = `artifact - the portable Fetchproof package.
 
@@ -205,7 +205,7 @@ if (command === 'create') {
   // Over the ledger it is about to package, a cited capture or anything in research/raw/ is
   // refused before the package is built (#330): the collect workflow spells --output out.
   const refusal = evidenceAt(root, path.resolve(output));
-  if (refusal) { process.stderr.write(`artifact create: refused - ${refusal}\n`); await exitAfterFlush(EXIT.BLOCKED); }
+  if (refusal) { process.stderr.write(`artifact create: refused - ${printableLine(refusal)}\n`); await exitAfterFlush(EXIT.BLOCKED); }
 
   let written;
   try {
@@ -223,7 +223,7 @@ if (command === 'create') {
       apiVersion: String(flags['api-version'] ?? GITHUB_API_VERSION),
     });
   } catch (err) {
-    process.stderr.write(`could not package ${root}: ${err.message}\n`);
+    process.stderr.write(`could not package ${root}: ${printableLine(err.message)}\n`);
     await exitAfterFlush(EXIT.BLOCKED);
   }
 

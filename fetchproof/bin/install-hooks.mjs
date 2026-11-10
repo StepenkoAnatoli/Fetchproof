@@ -4,6 +4,7 @@
 import { parseFlags, refuseUnknownFlags, checkFlagValues, writeFailure } from '../lib/core.mjs';
 import { installCommitGate, installEditGate, uninstall, settingsState, retiredRepairNote, ON_FAILURE_SINCE } from '../lib/installer.mjs';
 import { saveConfig, loadConfig, machineRole, ROLES, EDIT_GATE_MODES, posture } from '../lib/machine.mjs';
+import { printableLine } from '../lib/render.mjs';
 
 const { flags } = parseFlags(process.argv.slice(2));
 // An unknown flag is refused before anything runs: `install-hooks --unistall` installed the gates
@@ -58,15 +59,17 @@ try {
 
   if (flags.uninstall) {
     const result = uninstall({ dryRun });
-    // A refusal is said, and the exit is 1: the gate is still installed (#363).
+    // A refusal is said, and the exit is 1: the gate is still installed (#363). A refusal's words, and the
+    // core.hooksPath values git holds - another tool's, husky's or lefthook's, or one set by hand - print as one line of
+    // `printableLine`: a git config file is one the kit did not write, and git's words can quote it (ADR-0218, amended).
     if (!result.commit.ok) {
-      process.stderr.write(`commit gate: ${result.commit.reason}\n`);
+      process.stderr.write(`commit gate: ${printableLine(result.commit.reason)}\n`);
     } else if (result.commit.restored === undefined) {
-      process.stdout.write(`commit gate: ${would}leave core.hooksPath as ${result.commit.left ?? '(unset)'} - the kit did not set it, or it was changed since\n`);
+      process.stdout.write(`commit gate: ${would}leave core.hooksPath as ${printableLine(result.commit.left ?? '(unset)')} - the kit did not set it, or it was changed since\n`);
     } else {
-      process.stdout.write(`commit gate: ${would}restore${dryRun ? '' : 'd'} core.hooksPath to ${result.commit.restored ?? '(unset)'}\n`);
+      process.stdout.write(`commit gate: ${would}restore${dryRun ? '' : 'd'} core.hooksPath to ${printableLine(result.commit.restored ?? '(unset)')}\n`);
     }
-    process.stdout.write(`edit gate: ${would}remove${dryRun ? '' : 'd'} ${result.edit.removed ?? 0} registration(s)${result.edit.ok ? '' : ` - ${result.edit.reason}`}\n`);
+    process.stdout.write(`edit gate: ${would}remove${dryRun ? '' : 'd'} ${result.edit.removed ?? 0} registration(s)${result.edit.ok ? '' : ` - ${printableLine(result.edit.reason)}`}\n`);
     process.exit(result.commit.ok && result.edit.ok ? 0 : 1);
   }
 
@@ -79,13 +82,13 @@ try {
   // printing a promise that the real run would break (found 2026-10-01, break-test).
   if (wantCommit) {
     const result = installCommitGate({ dryRun });
-    if (!result.ok) { process.stderr.write(`commit gate: ${result.reason}\n`); failed = true; }
-    else if (result.dryRun) process.stdout.write(`would set core.hooksPath=${result.would} (was ${result.previous ?? 'unset'})\n`);
-    else process.stdout.write(`commit gate: core.hooksPath=${result.hooksPath} (was ${result.previous ?? 'unset'})\n`);
+    if (!result.ok) { process.stderr.write(`commit gate: ${printableLine(result.reason)}\n`); failed = true; }
+    else if (result.dryRun) process.stdout.write(`would set core.hooksPath=${result.would} (was ${printableLine(result.previous ?? 'unset')})\n`);
+    else process.stdout.write(`commit gate: core.hooksPath=${result.hooksPath} (was ${printableLine(result.previous ?? 'unset')})\n`);
     // Said on stderr, after the install line, and the exit code stays 0: the machine-wide gate
     // IS installed, and this one repository is where it will not run (ADR-0131).
     if (result.ok && result.displaced) {
-      process.stderr.write(`commit gate: this repository sets core.hooksPath=${result.displaced.local}, which displaces the gate here `
+      process.stderr.write(`commit gate: this repository sets core.hooksPath=${printableLine(result.displaced.local)}, which displaces the gate here `
         + '(husky, lefthook, simple-git-hooks and pre-commit all do this) - the gate runs in every other repository on this machine. '
         + 'To gate this one too: git config --local --unset core.hooksPath\n');
     }
@@ -102,7 +105,7 @@ try {
       ? ` - onFailure "block", timeout ${result.registration.timeout} s: a hook that fails or runs past it blocks the edit (Claude Code ${ON_FAILURE_SINCE} or later)`
       : '';
     if (!result.ok) {
-      process.stderr.write(`edit gate: ${result.reason}\n`);
+      process.stderr.write(`edit gate: ${printableLine(result.reason)}\n`);
       failed = true;
     } else if (result.dryRun) {
       process.stdout.write(`would register in ${result.file}: ${result.would}${blocks}\n`);

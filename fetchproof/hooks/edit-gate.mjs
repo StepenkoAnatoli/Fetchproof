@@ -17,6 +17,7 @@ import { execFileSync } from 'node:child_process';
 import { evaluate, isGated, gatedState, unreadableMarker, projectBelowTopState, isPhaseOneEdit, stdinIsReadable } from '../lib/gate.mjs';
 import { loadConfig } from '../lib/machine.mjs';
 import { PATHS } from '../lib/core.mjs';
+import { printableLine } from '../lib/render.mjs';
 
 // An ask hands its reason to the agent too. By the kit's capture of the Claude Code hooks
 // reference (research/raw/2026-09-20-hooks-reference-claude-code-docs-claude-20106b0f.md, the
@@ -74,11 +75,13 @@ try {
   // cannot tell which file the call edits, and research/raw/ and GATE_OFF are denied even on a
   // passing gate, in whichever project the file is.
   if (failOpen()) {
-    process.stderr.write(`edit gate: unparsed payload (${err.message}) - allowing\n`);
+    process.stderr.write(`edit gate: unparsed payload (${printableLine(err.message)}) - allowing\n`);
     emit('allow', 'the edit gate could not read this payload and did not judge it');
   }
-  process.stderr.write(`edit gate: unparsed payload (${err.message}) - not allowing (failOpen: false)\n`);
-  failClosed(`the edit gate could not read this call's payload (${err.message}), so it cannot tell which file the call edits`);
+  process.stderr.write(`edit gate: unparsed payload (${printableLine(err.message)}) - not allowing (failOpen: false)\n`);
+  // V8's message quotes the payload, the call's own text - an edit's content among it - so it prints as one line of
+  // `printableLine`, as every line of this hook that quotes what it did not write (ADR-0218, amended).
+  failClosed(`the edit gate could not read this call's payload (${printableLine(err.message)}), so it cannot tell which file the call edits`);
 }
 
 // Valid JSON that is not an object (`null`, a number, an array) is no payload, and only a
@@ -144,7 +147,7 @@ function gated(dir) {
   return state.gated !== null ? state.gated : cannotTell(dir, state);
 }
 function cannotTell(dir, state) {
-  const why = `the edit gate could not tell whether ${dir} is a gated project (${unreadableMarker(state)})`;
+  const why = printableLine(`the edit gate could not tell whether ${dir} is a gated project (${unreadableMarker(state)})`);
   if (failOpen()) {
     process.stderr.write(`edit gate: ${why} - allowing\n`);
     emit('allow', `${why}, so it could not judge this call`);
@@ -266,27 +269,31 @@ try {
   }
 } catch (err) {
   if (failOpen()) {
-    process.stderr.write(`edit gate: internal error (${err.message}) - allowing\n`);
+    process.stderr.write(`edit gate: internal error (${printableLine(err.message)}) - allowing\n`);
     emit('allow', 'the edit gate failed and did not judge this call');
   }
-  process.stderr.write(`edit gate: internal error (${err.message}) - not allowing (failOpen: false)\n`);
-  failClosed(`the edit gate failed (${err.message}) and could not judge this call`);
+  process.stderr.write(`edit gate: internal error (${printableLine(err.message)}) - not allowing (failOpen: false)\n`);
+  failClosed(`the edit gate failed (${printableLine(err.message)}) and could not judge this call`);
 }
 
-if (verdict.allow) allow(verdict.reason);
+// The verdict's reason prints as one line of `printableLine` wherever this hook hands it on - an allow's, the one an `off`
+// mode passes over, the one below - as it does on the commit gate's lines (ADR-0218, amended).
+if (verdict.allow) allow(printableLine(verdict.reason));
 
 const mode = loadConfig().editGate.mode;
-if (mode === 'off') emit('allow', `the edit gate is off (editGate.mode=off); the verdict was: ${verdict.reason}`);
+if (mode === 'off') emit('allow', `the edit gate is off (editGate.mode=off); the verdict was: ${printableLine(verdict.reason)}`);
 
-// Named when it is not where the agent stands: the verdict, and its fix, are that project's.
+// Named when it is not where the agent stands: the verdict, and its fix, are that project's. The reason, its fix, its
+// folder and its findings quote what the gate judged - a finding's detail the files it read - and the runtime shows them to
+// the operator and hands them to the agent as they are, so each prints as one line of `printableLine` (ADR-0218, amended).
 const lines = [
   'Research gate: the build is not ready.',
-  ...(path.resolve(judgedBy) !== cwd ? [`Judged by the project at ${judgedBy}, which this edit belongs to; run its fix there.`] : []),
+  ...(path.resolve(judgedBy) !== cwd ? [`Judged by the project at ${printableLine(judgedBy)}, which this edit belongs to; run its fix there.`] : []),
   '',
-  verdict.reason,
+  printableLine(verdict.reason),
   '',
-  ...verdict.findings.slice(0, 5).map((f) => `  ${f.check}/${f.rule}: ${f.detail}`),
+  ...verdict.findings.slice(0, 5).map((f) => `  ${f.check}/${f.rule}: ${printableLine(f.detail ?? '')}`),
   '',
-  `Close the unknown with fetched evidence, then: ${verdict.fix}`,
+  `Close the unknown with fetched evidence, then: ${printableLine(verdict.fix)}`,
 ];
 emit(mode === 'hard-block' ? 'deny' : 'ask', lines.join('\n'));

@@ -22,6 +22,17 @@ export function renderTable(rows, columns) {
   return out.join('\n');
 }
 
+/**
+ * The findings as a table, one row each. A finding's detail quotes the files it judges - a contract's
+ * header, an evidence row's ID, URL or quote, a capture's front matter, a V8 message over plan.json - and
+ * printed as it stood, a vertical tab, an ESC sequence or a BEL in a quoted header or row reached the
+ * terminal raw: in the probe of 2026-11-10 a DISCOVERY.md header holding an OSC title write and a
+ * clear-screen, and an evidence row's ID holding the same, drove the terminal from preflight's table (the
+ * reader's words had made a carriage return alone a space, and nothing else; found while fixing the
+ * reader's words in ce76cf4; ADR-0218, amended, whose "not covered" named the checks' quotes of corpus
+ * text). So each detail prints as one line of `printableLine`: the joiners, which a contract worded in
+ * Persian holds, as typed, and every other character `printable` escapes as an escape.
+ */
 export function renderFindings(findings, { showPass = false } = {}) {
   const rows = findings
     .filter((f) => showPass || f.severity !== 'pass')
@@ -30,7 +41,7 @@ export function renderFindings(findings, { showPass = false } = {}) {
   return renderTable(rows, [
     { header: '', value: (f) => f.severity },
     { header: 'check', value: (f) => (f.rule && f.rule !== f.check ? `${f.check}/${f.rule}` : f.check) },
-    { header: 'detail', value: (f) => f.detail },
+    { header: 'detail', value: (f) => printableLine(f.detail ?? '') },
   ]);
 }
 

@@ -7,7 +7,7 @@
 import { parseFlags, refuseUnknownFlags, checkFlagValues, kitCommand, exitAfterFlush } from '../lib/core.mjs';
 import { verifyHandoff, handoffRemedy } from '../lib/handoff.mjs';
 import { machineRole } from '../lib/machine.mjs';
-import { heading } from '../lib/render.mjs';
+import { heading, printableLine, printableLines, printableJson } from '../lib/render.mjs';
 
 const { flags } = parseFlags(process.argv.slice(2));
 refuseUnknownFlags(flags, ['help', 'json']);
@@ -34,7 +34,7 @@ fetched and the oldest one's age.
 const report = verifyHandoff(root);
 
 if (flags.json) {
-  process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  process.stdout.write(`${printableJson(JSON.stringify(report, null, 2))}\n`);
   await exitAfterFlush(report.ok ? 0 : 1);
 }
 
@@ -65,10 +65,14 @@ if (report.nothingCollected && machineRole() === 'collector') {
   process.exit(1);
 }
 
+// A finding quotes the evidence rows and the ledger it checked - a Raw cell, a URL, a capture's name - and the remedy
+// names the files it is about, so a finding prints as one line of `printableLine` and the remedy, whose line feeds
+// are the kit's, through `printableLines`: an ESC sequence or a vertical tab in a Raw cell reached the
+// builder's terminal raw (ADR-0218, amended).
 process.stdout.write(`${heading('handoff FAILED')}\n`);
 for (const finding of report.findings.filter((f) => f.name !== 'handoff-remedy')) {
-  process.stdout.write(`  ${finding.name}  ${finding.detail}\n`);
+  process.stdout.write(`  ${finding.name}  ${printableLine(finding.detail ?? '')}\n`);
 }
 const remedy = handoffRemedy(report);
-if (remedy) process.stdout.write(`\n${remedy}\n`);
+if (remedy) process.stdout.write(`\n${printableLines(remedy)}\n`);
 await exitAfterFlush(1);

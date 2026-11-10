@@ -10,7 +10,7 @@ import { draftStamp } from '../lib/brief.mjs';
 import { runPreflight, fixCommand } from '../lib/preflight.mjs';
 import { CHECKS, CHECK_NAMES } from '../lib/checks.mjs';
 import { isGatedOrRefuse } from '../lib/gate.mjs';
-import { renderFindings, heading } from '../lib/render.mjs';
+import { renderFindings, heading, printableJson } from '../lib/render.mjs';
 
 const { flags } = parseFlags(process.argv.slice(2));
 refuseUnknownFlags(flags, ['check', 'checks', 'help', 'json', 'quiet', 'show-pass', 'strict'], { repeatable: ['check'] });
@@ -70,8 +70,10 @@ if (!isGatedOrRefuse('preflight', root, { done: 'Nothing was judged.' })) {
   process.exit(0);
 }
 
+// The findings quote the files they judge, so this JSON is written as ADR-0218 writes a command's JSON: each
+// character `printable` escapes as JSON's own escape, every value a parser reads unchanged (ADR-0218, amended).
 if (flags.json) {
-  process.stdout.write(`${JSON.stringify({
+  process.stdout.write(`${printableJson(JSON.stringify({
     pass: verdict.pass,
     counts: verdict.counts,
     evidencePolicy: verdict.evidencePolicy,
@@ -84,7 +86,7 @@ if (flags.json) {
     findings: verdict.findings.map(({ severity, check, rule, detail, promoted }) => ({
       severity, check, rule, detail, ...(promoted ? { promoted, promotedFrom: 'warn' } : {}),
     })),
-  }, null, 2)}\n`);
+  }, null, 2))}\n`);
   await exitAfterFlush(verdict.pass ? 0 : 1);
 }
 
