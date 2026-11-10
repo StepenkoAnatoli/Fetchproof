@@ -15,7 +15,7 @@ import { verdictContext, runPreflight } from './preflight.mjs';
 import { isGated, gatedState, unreadableMarker, isProjectBelowTop, gateTimeoutSeconds, GATE_REST_S, SUITE_TIMEOUT_MS } from './gate.mjs';
 import { verifyHandoff, handoffRemedy } from './handoff.mjs';
 import { validateProject, hookExecutability, GATE_MARKERS, KIT_ROOT } from './scaffold.mjs';
-import { settingsState, deployedDrift, driftNote, handOnState, boundDrift } from './installer.mjs';
+import { settingsState, deployedDrift, driftNote, handOnState, boundDrift, editGateRegistration, failureFields, ON_FAILURE_SINCE } from './installer.mjs';
 import { recordOverride } from './provenance.mjs';
 import { readOverrides, malformedOverridesDetail } from './corpus.mjs';
 import { probeFirecrawl, selectTransport, TRANSPORT_NAMES, SEARCH_PROVIDER_NAMES } from './transport.mjs';
@@ -298,6 +298,54 @@ function contractInIndex(root, gitPaths) {
   }
 }
 
+/**
+ * The `gate-edit` finding for a registration that points at the deployed kit: what it does with a
+ * hook that fails or times out, and whether that is what this machine's posture asks (ADR-0245).
+ * `install-hooks` registers the hook with `onFailure: "block"` and a timeout where `failOpen` is
+ * false and the gate is not off, and with neither elsewhere (`failureFields`). A posture changed after
+ * the install - `install-hooks --fail-closed --git-only`, the config edited by hand - keeps the
+ * registration it had: doctor said pass while a fail-closed machine's hook let a crashed or stalled
+ * run's edit through, and would have said it of a machine made fail-open whose hook still blocks.
+ */
+function editRegistrationFinding(settingsPath, { env, repair }) {
+  const config = loadConfig(env);
+  const mode = config.editGate.mode;
+  const want = failureFields({ failOpen: config.failOpen, mode });
+  // The hook settingsState found 'current', by the same kit home.
+  const hook = editGateRegistration({ env }) ?? {};
+  const where = `registered in ${settingsPath}, pointing at the deployed kit, with `
+    + `${hook.onFailure === undefined ? 'no onFailure' : `onFailure ${JSON.stringify(hook.onFailure)}`} and `
+    + `${hook.timeout === undefined ? 'no timeout' : `a timeout of ${JSON.stringify(hook.timeout)}${typeof hook.timeout === 'number' ? ' s' : ''}`}`;
+  const machine = config.failOpen !== false ? 'this fail-open machine'
+    : `this fail-closed machine${mode === 'off' ? ', whose editGate.mode is off,' : ''}`;
+  const since = `onFailure needs Claude Code ${ON_FAILURE_SINCE} or later, by the hooks reference; what an older Claude Code does with it is unverified`;
+  const changed = `${mode === 'off' && config.failOpen === false ? 'editGate.mode' : 'the posture'} changed after the install, or the registration was edited`;
+  if (want.onFailure) {
+    if (hook.onFailure !== 'block') {
+      return f('warn', 'gate-edit',
+        `${where}: a hook that fails or times out lets the edit through, which ${machine} does not allow - ${changed}`,
+        `${repair} (it registers the hook with onFailure "block" and a timeout of ${want.timeout} s; ${since})`);
+    }
+    if (hook.timeout !== want.timeout) {
+      return f('warn', 'gate-edit',
+        `${where}, where install-hooks writes a timeout of ${want.timeout} s on ${machine}: `
+          + (hook.timeout === undefined
+            ? 'Claude Code then waits its default 600 s for a hook that stalls before it blocks the edit'
+            : 'a hook that stalls holds the edit that long before it blocks it, and a verdict that outlasts it blocks the edit'),
+        repair);
+    }
+    return f('pass', 'gate-edit',
+      `${where}: on ${machine} a hook that fails, or runs past ${want.timeout} s, blocks the edit (${since})`);
+  }
+  if (hook.onFailure === 'block') {
+    return f('warn', 'gate-edit',
+      `${where}: a hook that fails or times out blocks the edit, though ${mode === 'off' && config.failOpen === false ? 'editGate.mode is off' : 'this machine is fail-open'} - ${changed}`,
+      `${repair} (it registers the hook without onFailure or a timeout)`);
+  }
+  return f('pass', 'gate-edit',
+    `${where}: on ${machine} a hook that fails or times out lets the edit through - Claude Code's default, which by the hooks reference blocks a failing hook instead on Windows without Git Bash`);
+}
+
 export function gateHealth(root, { env = process.env, gitPaths = {}, record = true } = {}) {
   const out = [];
   const global = hooksPath('global', gitPaths);
@@ -396,7 +444,7 @@ export function gateHealth(root, { env = process.env, gitPaths = {}, record = tr
     registered = 'unparseable';
   }
   const repair = kitCommand('install-hooks.mjs', '--edit-only');
-  if (registered === 'current') out.push(f('pass', 'gate-edit', `registered in ${runtime.settingsPath}, pointing at the deployed kit`));
+  if (registered === 'current') out.push(editRegistrationFinding(runtime.settingsPath, { env, repair }));
   else if (registered === 'foreign') {
     out.push(f('fail', 'gate-edit',
       `registered in ${runtime.settingsPath}, but pointing at a hook OUTSIDE the deployed kit - the gate that runs is not the kit that is installed`,

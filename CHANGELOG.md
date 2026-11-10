@@ -5,6 +5,19 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: on a fail-closed machine an edit hook that crashes or stalls blocks the edit, and doctor shows the
+  registration** (independent audit 2026-11-04, section 11, P0-3; the owner's decision of 2026-11-08, D3 a;
+  ADR-0245, with the research in `docs/decisions/2026-11-09-edit-hook-on-failure`). `install-hooks` registered
+  the edit-time gate as `{ type, command }` on every machine, and by the Claude Code hooks reference a hook
+  that cannot start, exits other than 0 or 2, or times out lets the edit through - on a machine set to
+  `failOpen: false` too. There the hook is now registered with `onFailure: "block"` and a 120 s timeout, the
+  bound the commit hook gives the same verdict; the slowest call measured on the operator's loaded PC took
+  5.3 s. A fail-open machine, and one whose `editGate.mode` is `off`, keep the registration they had, and a
+  failing verdict still asks. The field needs Claude Code v2.1.295 or later; what an older one does with it is
+  unverified. `install-hooks --dry-run --fail-closed` previews the registration the real run writes, and
+  `doctor`'s `gate-edit` names the fields and warns when they are not what the posture asks - a posture
+  changed after the install - with `install-hooks.mjs --edit-only` as the fix.
+
 - **Fixed: a later table GitHub hides, a block never closed below the table read, an `<svg>` or a `<math>` an HTML
   block leaves open, and four tags in a cell no longer let the reader judge a table GitHub hides, or a page whose end
   it does not show; the gate owes the sentinel unless GitHub shows the table between, and its frozen corpus takes the

@@ -8,7 +8,9 @@ import { PATHS, resolve, readText, writeText, readJson } from '../lib/core.mjs';
 import { runDoctor, machineHealth, gateHealth, editGateState, scanForSecrets } from '../lib/doctor.mjs';
 import * as doctorLib from '../lib/doctor.mjs';
 import { installEditGate, removeEditGate, installCommitGate, removeCommitGate, settingsState, retiredRepairNote, MATCHER } from '../lib/installer.mjs';
-import { EDIT_GATE_HOOK, RETIRED_EDIT_GATE_HOOKS, hooksPath, previousHooksPath } from '../lib/machine.mjs';
+import * as installerLib from '../lib/installer.mjs';
+import { EDIT_GATE_HOOK, RETIRED_EDIT_GATE_HOOKS, KIT_HOME, hooksPath, previousHooksPath } from '../lib/machine.mjs';
+import { GATE_REST_S } from '../lib/gate.mjs';
 
 describe('doctor');
 
@@ -856,6 +858,116 @@ test('gateHealth reports the edit gate in three states', () => {
   assert.equal(editGateState({}), 'none');
   assert.equal(editGateState({ hooks: { PreToolUse: [{ hooks: [{ command: `node ${EDIT_GATE_HOOK}` }] }] } }), 'current');
   assert.equal(editGateState({ hooks: { PreToolUse: [{ hooks: [{ command: `node ${RETIRED_EDIT_GATE_HOOKS[0]}` }] }] } }), 'retired');
+});
+
+// --- what the edit hook's registration does when the hook fails (ADR-0245) ---------
+//
+// Independent audit 2026-11-04, section 11, P0-3 (for F-4; its improvement research, P-2), as the owner
+// decided it on 2026-11-08 (D3 a): the installer wrote `{ type, command }` on every machine, so by the Claude
+// Code hooks reference (docs/decisions/2026-11-09-edit-hook-on-failure, E-01) an edit hook that
+// crashed, could not start or stalled let the edit through, on a fail-closed machine too. Where
+// `failOpen` is false the registration carries `onFailure: "block"` and a timeout; elsewhere it keeps
+// its two keys, so the posture still decides a default machine's failures (ADR-0020).
+const registeredHooks = (settingsFile) => readJson(settingsFile).hooks.PreToolUse.flatMap((e) => e.hooks);
+
+test('installEditGate registers onFailure "block" and a timeout where failOpen is false, and nothing more elsewhere', () => {
+  assert.equal(installerLib.EDIT_GATE_TIMEOUT_S, GATE_REST_S, 'the timeout is the bound the commit hook gives the same verdict');
+  const closed = machine({ config: { failOpen: false }, settings: {} });
+  const result = installEditGate({ kitHome: KIT_ROOT, env: closed.env });
+  assert.equal(result.ok, true, result.reason);
+  const [hook, ...more] = registeredHooks(closed.settingsFile);
+  assert.equal(more.length, 0);
+  assert.deepEqual(Object.keys(hook).sort(), ['command', 'onFailure', 'timeout', 'type']);
+  assert.equal(hook.onFailure, 'block');
+  assert.equal(hook.timeout, GATE_REST_S);
+  assert.deepEqual(result.registration, hook, 'the result names the registration it wrote');
+
+  // hard-block blocks too. Under `off` the hook allows every call, one it cannot judge included,
+  // so a crash there must not block; a fail-open machine, configured or by default, keeps two keys.
+  for (const [config, blocks] of [
+    [{ failOpen: false, editGate: { mode: 'hard-block' } }, true],
+    [{ failOpen: false, editGate: { mode: 'off' } }, false],
+    [{ failOpen: true }, false],
+    [{}, false],
+  ]) {
+    const m = machine({ config, settings: {} });
+    assert.equal(installEditGate({ kitHome: KIT_ROOT, env: m.env }).ok, true);
+    const [h] = registeredHooks(m.settingsFile);
+    if (blocks) assert.deepEqual([h.onFailure, h.timeout], ['block', GATE_REST_S], JSON.stringify(config));
+    else assert.deepEqual(Object.keys(h).sort(), ['command', 'type'], `${JSON.stringify(config)}: ${JSON.stringify(h)}`);
+  }
+});
+
+test('a re-install after the posture changed rewrites the registration, and a dry run previews the posture it is given', () => {
+  const m = machine({ settings: {} });
+  installEditGate({ kitHome: KIT_ROOT, env: m.env });
+  assert.deepEqual(Object.keys(registeredHooks(m.settingsFile)[0]).sort(), ['command', 'type']);
+
+  // The config made fail-closed after the install, as `install-hooks --fail-closed --git-only` or a
+  // hand edit leaves it: the preview names the registration the real run then writes.
+  writeText(m.configFile, JSON.stringify({ ...readJson(m.configFile), failOpen: false }));
+  const before = readText(m.settingsFile);
+  const preview = installEditGate({ kitHome: KIT_ROOT, env: m.env, dryRun: true });
+  assert.equal(preview.registration?.onFailure, 'block', JSON.stringify(preview));
+  assert.equal(readText(m.settingsFile), before, 'a dry run wrote the settings file');
+  installEditGate({ kitHome: KIT_ROOT, env: m.env });
+  let hooks = registeredHooks(m.settingsFile);
+  assert.equal(hooks.length, 1, 'the registration is replaced, never doubled');
+  assert.deepEqual([hooks[0].onFailure, hooks[0].timeout], ['block', GATE_REST_S]);
+
+  // `install-hooks --dry-run --fail-open` saves no posture: the one it hands over decides the preview,
+  // and the real run with it takes both keys out.
+  const open = installEditGate({ kitHome: KIT_ROOT, env: m.env, dryRun: true, failOpen: true });
+  assert.deepEqual(Object.keys(open.registration ?? {}).sort(), ['command', 'type']);
+  installEditGate({ kitHome: KIT_ROOT, env: m.env, failOpen: true });
+  hooks = registeredHooks(m.settingsFile);
+  assert.equal(hooks.length, 1);
+  assert.deepEqual(Object.keys(hooks[0]).sort(), ['command', 'type']);
+});
+
+test('doctor shows the edit hook\'s failure fields, and warns when they are not what the posture asks', () => {
+  const root = makeProject();
+  const command = `node "${path.join(KIT_HOME, 'hooks', 'edit-gate.mjs')}"`;
+  const gateEdit = (config, fields) => {
+    const m = machine({ config, settings: { hooks: { PreToolUse: [{ matcher: MATCHER, hooks: [{ type: 'command', command, ...fields }] }] } } });
+    const gitEnv = { ...m.env, GIT_CONFIG_GLOBAL: path.join(m.dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
+    return find(gateHealth(root, { env: gitEnv, gitPaths: { env: gitEnv, cwd: root }, record: false }), 'gate-edit');
+  };
+  const block = { onFailure: 'block', timeout: GATE_REST_S };
+
+  // As install-hooks writes it on a fail-closed machine: shown, with the version the field needs.
+  const closed = gateEdit({ failOpen: false }, block);
+  assert.equal(closed.severity, 'pass', closed.detail);
+  assert.match(closed.detail, /with onFailure "block" and a timeout of 120 s: on this fail-closed machine a hook that fails, or runs past 120 s, blocks the edit/);
+  assert.match(closed.detail, /Claude Code v2\.1\.295 or later/);
+  assert.match(closed.detail, /what an older Claude Code does with it is unverified/);
+
+  // Fail-closed set after the install: a hook that crashes or stalls lets the edit through.
+  const stale = gateEdit({ failOpen: false }, {});
+  assert.equal(stale.severity, 'warn', stale.detail);
+  assert.match(stale.detail, /with no onFailure and no timeout: a hook that fails or times out lets the edit through, which this fail-closed machine does not allow/);
+  assert.match(stale.fix, /install-hooks\.mjs.*--edit-only/);
+  assert.match(stale.fix, /v2\.1\.295/);
+  // "continue", written by hand, is the same answer.
+  assert.equal(gateEdit({ failOpen: false }, { onFailure: 'continue', timeout: GATE_REST_S }).severity, 'warn');
+
+  // Blocking, but without the kit's timeout: Claude Code's 600 s holds a stalled hook's edit.
+  const untimed = gateEdit({ failOpen: false }, { onFailure: 'block' });
+  assert.equal(untimed.severity, 'warn', untimed.detail);
+  assert.match(untimed.detail, /waits its default 600 s/);
+  assert.match(untimed.fix, /--edit-only/);
+
+  // Fail-open, by config or by default, or the gate off: a registration that blocks is the stale one,
+  // and the two keys alone pass.
+  for (const config of [{}, { failOpen: true }, { failOpen: false, editGate: { mode: 'off' } }]) {
+    const blocking = gateEdit(config, block);
+    assert.equal(blocking.severity, 'warn', `${JSON.stringify(config)}: ${blocking.detail}`);
+    assert.match(blocking.detail, /a hook that fails or times out blocks the edit, though (this machine is fail-open|editGate\.mode is off)/);
+    assert.match(blocking.fix, /--edit-only/);
+    const plain = gateEdit(config, {});
+    assert.equal(plain.severity, 'pass', `${JSON.stringify(config)}: ${plain.detail}`);
+    assert.match(plain.detail, /with no onFailure and no timeout: on this fail-(open|closed) machine.* lets the edit through/);
+  }
 });
 
 test('gateHealth names an absent commit gate and the command that installs it', () => {

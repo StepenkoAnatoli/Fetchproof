@@ -18,8 +18,37 @@ import {
   saveConfig, loadConfig, ROLES, namesHook, repoTopLevel, runGit, gitFailure, INSTALL_STATE_PATH,
 } from './machine.mjs';
 import { KIT_ROOT, HOOK_MODE, hookExecutability } from './scaffold.mjs';
+import { GATE_REST_S } from './gate.mjs';
 
 export const MATCHER = 'Edit|Write|MultiEdit|NotebookEdit';
+
+/**
+ * The edit hook's `timeout` on a machine whose failures block, in seconds - the unit Claude Code
+ * reads it in; unset, a command hook gets 600 (the hooks reference captured in
+ * docs/decisions/2026-11-09-edit-hook-on-failure, E-01). The bound the commit hook's watchdog gives
+ * the same verdict by default (`GATE_REST_S`), so a project whose commits can be judged can be
+ * edited, and doctor's `gate-watchdog` warning, at half that bound while FETCHPROOF_GATE_TIMEOUT is
+ * unset, comes before either is reached. Measured on the operator's PC with its CPU loaded by another
+ * run: the hook took 0.4 s outside a gated project and at most 5.3 s over this repository's corpora
+ * (ADR-0245).
+ */
+export const EDIT_GATE_TIMEOUT_S = GATE_REST_S;
+
+/** The Claude Code version the hooks reference names for `onFailure` (ADR-0245). */
+export const ON_FAILURE_SINCE = 'v2.1.295';
+
+/**
+ * The failure fields the edit hook is registered with on a machine: `onFailure: "block"` and
+ * `timeout` where a hook that crashes or stalls must not let the edit through - `failOpen` false,
+ * the gate not off - and none elsewhere, which leaves Claude Code's own default (the owner's
+ * decision of 2026-11-08, D3 a; ADR-0245). Under `editGate.mode: off` the hook allows every call,
+ * one it cannot judge included, so a crash there must not block either. By the hooks reference a
+ * hook fails when it cannot start, exits other than 0 or 2, times out, or prints JSON that cannot
+ * be parsed or validated, and `"block"` then blocks the tool call as exit 2 does.
+ */
+export function failureFields({ failOpen, mode } = {}) {
+  return failOpen === false && mode !== 'off' ? { onFailure: 'block', timeout: EDIT_GATE_TIMEOUT_S } : {};
+}
 
 /**
  * Why a settings file that PARSES is still refused. Named so the reason reaches the
@@ -256,7 +285,12 @@ export function retiredRepairNote(removed) {
   return `replaced ${removed.length} registration(s) left at a retired hook name: ${removed.join(', ')}`;
 }
 
-export function installEditGate({ kitHome = KIT_HOME, env = process.env, dryRun = false, mode = '' } = {}) {
+/**
+ * `failOpen` and `mode` are the posture this install leaves the machine in, when the caller knows it
+ * better than the config does: `install-hooks --dry-run --fail-closed` saves nothing, and its
+ * preview must still show the registration the real run writes. Unset, the config decides.
+ */
+export function installEditGate({ kitHome = KIT_HOME, env = process.env, dryRun = false, mode = '', failOpen = undefined } = {}) {
   const file = runtimePaths(env).settingsPath;
   const read = readSettings(file);
   if (read.state === 'unfamiliar') {
@@ -286,10 +320,20 @@ export function installEditGate({ kitHome = KIT_HOME, env = process.env, dryRun 
     });
     if (hooks.length) kept.push({ ...entry, hooks });
   }
-  kept.push({ matcher: MATCHER, hooks: [{ type: 'command', command }] });
+  // A fail-closed machine's registration carries `onFailure` and `timeout`; any other keeps the
+  // two keys it always had (ADR-0245). Rewritten whole on every install, so a re-install after
+  // the posture changed leaves the registration the new posture asks for, and doctor names one
+  // that does not match.
+  const config = loadConfig(env);
+  const registration = {
+    type: 'command',
+    command,
+    ...failureFields({ failOpen: failOpen ?? config.failOpen, mode: mode || config.editGate.mode }),
+  };
+  kept.push({ matcher: MATCHER, hooks: [registration] });
 
   const next = { ...read.settings, hooks: { ...(read.settings.hooks ?? {}), PreToolUse: kept } };
-  if (dryRun) return { ok: true, dryRun: true, file, would: command, removed, repaired: read.state === 'repairable' };
+  if (dryRun) return { ok: true, dryRun: true, file, would: command, registration, removed, repaired: read.state === 'repairable' };
 
   if (exists(file)) {
     const backup = `${file}.bak-${today()}`;
@@ -303,6 +347,7 @@ export function installEditGate({ kitHome = KIT_HOME, env = process.env, dryRun 
     ok: true,
     file,
     command,
+    registration,
     removed: [...new Set(removed.filter((name) => name !== EDIT_GATE_HOOK))],
     note: retiredRepairNote([...new Set(removed.filter((name) => name !== EDIT_GATE_HOOK))]),
     repairedSettings: read.state === 'repairable',
@@ -375,6 +420,23 @@ export function settingsState({ env = process.env, kitHome = KIT_HOME } = {}) {
   }
   if (commands.some((c) => RETIRED_EDIT_GATE_HOOKS.some((name) => namesHook(c, name)))) return 'retired';
   return 'none';
+}
+
+/**
+ * The hook entry registered for `kitHome`'s edit gate, as the settings file holds it, or null when
+ * none names it - what doctor compares with the machine's posture (ADR-0245). A posture changed
+ * after the install (`install-hooks --fail-closed --git-only`, a hand edit of the config) leaves a
+ * registration the installer would not write now, and nothing else would say so.
+ */
+export function editGateRegistration({ env = process.env, kitHome = KIT_HOME } = {}) {
+  const read = readSettings(runtimePaths(env).settingsPath);
+  if (read.state === 'absent' || read.state === 'unfamiliar') return null;
+  const expected = path.join(kitHome, ...EDIT_GATE_HOOK.split('/'));
+  for (const entry of entriesOf(read.settings)) {
+    const hook = (entry.hooks ?? []).find((h) => namesHook(String(h.command ?? ''), expected));
+    if (hook) return hook;
+  }
+  return null;
 }
 
 /** The path inside a registered command, whether or not it is quoted. */

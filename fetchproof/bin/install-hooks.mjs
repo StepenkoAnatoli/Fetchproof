@@ -2,7 +2,7 @@
 // bin/install-hooks.mjs - install, repair, or remove the two gates; declare the role.
 
 import { parseFlags, refuseUnknownFlags, checkFlagValues, writeFailure } from '../lib/core.mjs';
-import { installCommitGate, installEditGate, uninstall, settingsState, retiredRepairNote } from '../lib/installer.mjs';
+import { installCommitGate, installEditGate, uninstall, settingsState, retiredRepairNote, ON_FAILURE_SINCE } from '../lib/installer.mjs';
 import { saveConfig, loadConfig, machineRole, ROLES, EDIT_GATE_MODES, posture } from '../lib/machine.mjs';
 
 const { flags } = parseFlags(process.argv.slice(2));
@@ -93,15 +93,22 @@ try {
 
   if (wantEdit) {
     const before = settingsState();
-    const result = installEditGate({ dryRun, mode: typeof flags.mode === 'string' ? flags.mode : '' });
+    // The posture this run leaves, which a dry run does not save: its preview names the registration
+    // the real run writes - on a fail-closed machine, with onFailure "block" and a timeout (ADR-0245).
+    // --fail-open is saved after --fail-closed above, so it wins when both are given.
+    const failOpen = flags['fail-open'] ? true : (flags['fail-closed'] ? false : undefined);
+    const result = installEditGate({ dryRun, mode: typeof flags.mode === 'string' ? flags.mode : '', failOpen });
+    const blocks = result.registration?.onFailure === 'block'
+      ? ` - onFailure "block", timeout ${result.registration.timeout} s: a hook that fails or runs past it blocks the edit (Claude Code ${ON_FAILURE_SINCE} or later)`
+      : '';
     if (!result.ok) {
       process.stderr.write(`edit gate: ${result.reason}\n`);
       failed = true;
     } else if (result.dryRun) {
-      process.stdout.write(`would register in ${result.file}: ${result.would}\n`);
+      process.stdout.write(`would register in ${result.file}: ${result.would}${blocks}\n`);
       if (result.removed?.length) process.stdout.write(`  ${retiredRepairNote(result.removed)}\n`);
     } else {
-      process.stdout.write(`edit gate: registered in ${result.file}${before === 'retired' ? ' (repaired)' : ''}\n`);
+      process.stdout.write(`edit gate: registered in ${result.file}${before === 'retired' ? ' (repaired)' : ''}${blocks}\n`);
       if (result.note) process.stdout.write(`  ${result.note}\n`);
       if (result.repairedSettings) process.stdout.write('  repaired one known corruption in the settings file; a backup was written beside it\n');
     }

@@ -1,0 +1,20 @@
+{
+  "topic": "Claude Code hooks: what onFailure does for a PreToolUse command hook that fails or times out, the timeout field, and the minimum Claude Code version",
+  "notes": "Fill queries and urls BEFORE collecting - every scrape spends a credit. q is the search query, why records which unknown in research/DISCOVERY.md it closes, prefer lists the official domains that carry the fact. depth sets the scrapes per run (probe 2, quick 4, normal 10, deep 25); maxScrapes can only lower that.",
+  "depth": "quick",
+  "refreshDays": 30,
+  "limit": 8,
+  "perQuery": 3,
+  "maxScrapes": 1,
+  "prefer": [
+    "code.claude.com"
+  ],
+  "queries": [],
+  "urls": [
+    {
+      "url": "https://code.claude.com/docs/en/hooks",
+      "type": "P",
+      "why": "U-1, U-2, U-3, U-4, U-5: the Claude Code hooks reference, which owns the hook entry fields and their failure behaviour"
+    }
+  ]
+}

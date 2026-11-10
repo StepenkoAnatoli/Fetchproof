@@ -2720,6 +2720,42 @@ test('install-hooks --dry-run answers what the real run answers, deployed or not
   assert.doesNotMatch(gitconfig, /hooksPath/, 'a dry run set core.hooksPath');
 });
 
+// Independent audit 2026-11-04, section 11, P0-3, as the owner decided it on 2026-11-08 (D3 a;
+// ADR-0245): `install-hooks --fail-closed` registers the edit hook with onFailure "block" and a
+// timeout, so a hook that crashes or stalls blocks the edit, and `--fail-open` takes both out. A dry
+// run saves no posture, so it previews the one its flags name: it had previewed the posture the
+// config held.
+test('install-hooks registers the edit hook by the posture it leaves, and its dry run says so', () => {
+  const home = tempDir('fp-onfailure-home-');
+  const settings = path.join(home, '.claude', 'settings.json');
+  const env = { HOME: home, USERPROFILE: home, FETCHPROOF_HOME: path.join(home, '.agents', 'fetchproof'),
+    FETCHPROOF_CONFIG: path.join(home, 'fetchproof.config.json'), FETCHPROOF_INSTALL_STATE: path.join(home, 'install.json'),
+    FETCHPROOF_EDIT_GATE_SETTINGS: settings, GIT_CONFIG_GLOBAL: path.join(home, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
+  const deployed = run('install.mjs', [], { root: home, env });
+  assert.equal(deployed.status, 0, deployed.all);
+  const hook = () => JSON.parse(fs.readFileSync(settings, 'utf8')).hooks.PreToolUse.flatMap((e) => e.hooks);
+
+  const preview = run('install-hooks.mjs', ['--dry-run', '--edit-only', '--fail-closed'], { root: home, env });
+  assert.equal(preview.status, 0, preview.all);
+  assert.match(preview.out, /would register in .* - onFailure "block", timeout 120 s: a hook that fails or runs past it blocks the edit \(Claude Code v2\.1\.295 or later\)/, preview.all);
+  assert.equal(fs.existsSync(settings), false, 'a dry run wrote the settings file');
+
+  const closed = run('install-hooks.mjs', ['--edit-only', '--fail-closed'], { root: home, env });
+  assert.equal(closed.status, 0, closed.all);
+  assert.match(closed.out, /edit gate: registered in .* - onFailure "block", timeout 120 s/, closed.all);
+  assert.equal(hook().length, 1);
+  assert.deepEqual([hook()[0].onFailure, hook()[0].timeout], ['block', 120]);
+
+  const reopening = run('install-hooks.mjs', ['--dry-run', '--edit-only', '--fail-open'], { root: home, env });
+  assert.equal(reopening.status, 0, reopening.all);
+  assert.match(reopening.out, /would register in /, reopening.all);
+  assert.doesNotMatch(reopening.out, /onFailure/, `a fail-open preview promised a registration that blocks:\n${reopening.all}`);
+  const open = run('install-hooks.mjs', ['--edit-only', '--fail-open'], { root: home, env });
+  assert.equal(open.status, 0, open.all);
+  assert.equal(hook().length, 1);
+  assert.deepEqual(Object.keys(hook()[0]).sort(), ['command', 'type']);
+});
+
 test('collect-remote refuses line breaks in queries and URLs before asking for a token', () => {
   const root = project();
   for (const flag of ['--query', '--url']) {
