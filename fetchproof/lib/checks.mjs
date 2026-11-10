@@ -1258,14 +1258,20 @@ function evidenceSupersession(corpus) {
 
 // The http(s) URLs a cell names, read as GitHub shows it (`shownText`): each run from a scheme to the next white space,
 // and that run with its trailing punctuation off, one character at a time up to `TRAILING` of them, as a sentence or a
-// bracket may end there; a longer tail is no URL's, and each try parses the run again.
+// bracket may end there; a longer tail is no URL's, and each try parses the run again. No try is made of a run that
+// ends in a path segment of one or two dots, with nothing after them but question marks (`DOT_END`): GitHub takes
+// trailing dots and question marks off a link, so none it shows ends so, and the URL parser reads such a segment as
+// the folder it is in or the one above - `.../billing/...` was tried as `.../billing/..`, the host's root, so a
+// KNOWN-UNKNOWN naming a page the ledger never fetched read as reached for where the ledger held the root under
+// another spelling (the re-review of 90d6b4e, C41-F3). A backslash counts as a slash there, as the parser reads it.
 const TRAILING = 8;
+const DOT_END = new RegExp(`[/${String.fromCharCode(92).repeat(2)}][.][.]?[?]*$`);
 function namedUrls(text) {
   const out = [];
   for (const [run] of shownText(text).matchAll(/https?:\/\/\S+/gi)) {
     let url = run;
     for (let cut = 0; url && cut <= TRAILING; cut += 1) {
-      out.push(url);
+      if (!DOT_END.test(url)) out.push(url);
       if (!/[!-/:-@[-`{-~]$/.test(url)) break;
       url = url.slice(0, -1);
     }

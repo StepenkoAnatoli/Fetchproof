@@ -855,7 +855,7 @@ test("a hidden character's escape, as the kit prints it, compares as that charac
 // letter NFKC folds to ASCII - and a quote whose shown text was escapes alone was found, where the code before
 // that commit said quote-not-found. Only an escape the kit writes for a character it escapes reads back: two
 // surrogate escapes as `printableJson` writes a character it escapes; one with no partner beside it as the unit,
-// which never pairs; the braced form past U+FFFF alone, without a leading zero; lower-case hex; no `\u` form of a
+// which the comparison drops (the next test's); the braced form past U+FFFF alone, without a leading zero; lower-case hex; no `\u` form of a
 // control JSON writes short. On the code before, the pairs, the braced forms and the upper-case hex were read.
 test('only an escape the kit writes for a hidden character reads back, and two surrogate escapes of a character it prints as it is stay text (the re-review of 74647cc, C15c-F1)', () => {
   const { unescapePrinted } = render;
@@ -872,7 +872,7 @@ test('only an escape the kit writes for a hidden character reads back, and two s
   assert.equal(unescapePrinted(pair(0xe0041)), String.fromCodePoint(0xe0041));
   assert.equal(unescapePrinted(`${esc4(0x1b)}[2J`), `${unit(0x1b)}[2J`);
   assert.equal(unescapePrinted(`a${esc4(0xd83d)}b`), `a${unit(0xd83d)}b`);
-  // A lone surrogate escape never pairs: not with the escapes after it, not with a raw partner on either side.
+  // A lone surrogate escape pairs with nothing here: not with the escapes after it, not with a raw partner on either side.
   assert.equal(unescapePrinted(`${esc4(0xd83d)}${pair(0x1f600)}`), `${unit(0xd83d)}${pair(0x1f600)}`);
   assert.equal(unescapePrinted(`${esc4(0xd83d)}${unit(0xde00)}`), `${esc4(0xd83d)}${unit(0xde00)}`);
   assert.equal(unescapePrinted(`${unit(0xd83d)}${esc4(0xde00)}`), `${unit(0xd83d)}${esc4(0xde00)}`);
@@ -890,6 +890,40 @@ test('only an escape the kit writes for a hidden character reads back, and two s
   assert.equal(anchorFound([`The free plan allows ${pair(0x1d7cf)}${pair(0x1d7ce)} requests per minute per team.`], `Pricing. ${sentence} More.`), false);
   const judged = quotedToken(sentence, `Free plan: 10 requests per minute. [quote: ${bold}]`);
   assert.deepEqual(judged.filter((f) => f.rule === 'quote-not-found').map((f) => f.severity), ['fail'], JSON.stringify(judged.map((f) => `${f.severity} ${f.rule}`)));
+});
+
+// The re-review of 90d6b4e (2026-11-09), C41-F1: a surrogate escape with no partner beside it is read as its code unit,
+// as `printable` writes a half an excerpt's cut left alone, and two of them with a character between that the
+// comparison drops later - a zero-width space or its escape, a soft hyphen's escape, `_`, `*`, a backtick, a backslash,
+// an empty link - stood together after that drop and formed the character they name: a quote in an astral script, or
+// of emoji, written wholly in such escapes was found, though GitHub shows none of its letters (the re-review's
+// f1-split-halves page, rendered in both modes). The comparison now drops every lone surrogate first. A quote copied to
+// the end of an excerpt cut inside a pair is still found (the re-review of 74647cc's A3). On the code before, every
+// split shape here was found.
+test('two lone surrogate escapes with a character the comparison drops between them do not join, and a quote ending in a cut half is still found (the re-review of 90d6b4e, C41-F1)', () => {
+  const C = (...codes) => String.fromCodePoint(...codes);
+  const BS = C(92);
+  const esc4 = (code) => `${BS}u${code.toString(16).padStart(4, '0')}`;
+  const split = (code, between) => { const s = C(code); return `${esc4(s.charCodeAt(0))}${between}${esc4(s.charCodeAt(1))}`; };
+  const sentence = (x) => `Most of the reviewers rated the new release ${x} in the survey last week.`;
+  const capture = `Reviews. ${sentence(C(0x1f600))} End.`;
+  assert.equal(anchorFound([sentence(C(0x1f600))], capture), true, 'the sentence as typed is found');
+  for (const between of [C(0x200b), esc4(0x200b), `${BS}xad`, '_', '*', '`', BS, '[](x)']) {
+    const quote = sentence(split(0x1f600, between));
+    assert.equal(anchorFound([quote], capture), false, `halves split by ${JSON.stringify(between)}: found`);
+    assert.equal(normalizeForMatch(quote).includes(C(0x1f600)), false, `halves split by ${JSON.stringify(between)}: compared as the emoji`);
+  }
+  // Three words of Adlam, every letter as its two escapes with an underscore between: GitHub shows only escapes.
+  const words = [[0x1e922, 0x1e923, 0x1e924, 0x1e925, 0x1e926], [0x1e930, 0x1e931, 0x1e932, 0x1e933, 0x1e934], [0x1e940, 0x1e941, 0x1e942, 0x1e936, 0x1e937]];
+  const typed = words.map((word) => C(...word)).join(' ');
+  const spelled = words.map((word) => word.map((code) => split(code, '_')).join('')).join(' ');
+  assert.equal(anchorFound([typed], `Text. ${typed} End.`), true, 'the words as typed are found');
+  assert.equal(anchorFound([spelled], `Text. ${typed} End.`), false, 'the words written in split escapes are found');
+  const judged = quotedToken(`Text. ${typed} End.`, `An Adlam sentence. [quote: ${spelled}]`);
+  assert.deepEqual(judged.filter((f) => f.rule === 'quote-not-found').map((f) => f.severity), ['fail'], JSON.stringify(judged.map((f) => `${f.severity} ${f.rule}`)));
+  // An excerpt cut inside a pair prints the half it kept alone; a quote copied to that end, or from that start, is found.
+  assert.equal(anchorFound([`Most of the reviewers rated the new release ${esc4(0xd83d)}`], capture), true, 'a quote ending in a cut half');
+  assert.equal(anchorFound([`${esc4(0xde00)} in the survey last week.`], capture), true, 'a quote starting with a cut half');
 });
 
 // The re-review of 74647cc, C15c-F2: the comparison reads a capture's own text shaped like the kit's escapes too, so

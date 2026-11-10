@@ -1,6 +1,6 @@
 # ADR-0238 — A quote copied from what the kit printed compares as the text it shows
 
-- **Date:** 2026-11-09 (amended 2026-11-10, below)
+- **Date:** 2026-11-09 (amended twice 2026-11-10, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/quotes.mjs` (`normalizeForMatch`), `fetchproof/lib/render.mjs` (the new
   `unescapePrinted`), `fetchproof/bin/evidence-context.mjs` (its help)
@@ -127,10 +127,12 @@ record cites: no check, flag, refusal, code, exit or file format is added.
    `printableJson` and `JSON.stringify` write - `\u` and four, but for the five controls JSON writes as `\b`, `\t`,
    `\n`, `\f` and `\r` - in lower-case hex, as each writes it. Two surrogate escapes read as their character only
    where it is one `printable` escapes, as `printableJson` writes it, and stay text otherwise; one with no partner
-   beside it reads as the code unit it names, as `printable` writes a surrogate an excerpt's cut left alone, and never
-   pairs: one beside a raw partner stays text. Every character `printable` escapes, written as it prints it or as
+   beside it reads as the code unit it names, as `printable` writes a surrogate an excerpt's cut left alone, and pairs
+   with no escape beside it: one beside a raw partner stays text (two apart still paired after the comparison's later
+   drops, the second amendment's item below). Every character `printable` escapes, written as it prints it or as
    `printableJson` writes it, still reads back (6,321 of 6,321, the 4,126 pairs among them), and no character it prints
-   as it is reads from its two escapes (0 of the 1,044,450 past U+FFFF, where all of them did). Decision 2 holds as
+   as it is reads from its two escapes side by side (0 of the 1,044,450 past U+FFFF, where all of them did; split,
+   they did until the second amendment). Decision 2 holds as
    written now, and `\u{a}`, `\u200B` and `\u000a`, which the kit never writes, stay text too.
 2. **A page's own escape text is still read, and what that moves is named** (C15c-F2). The comparison reads both sides
    alike, so a capture of code or a specification holding such a text compares as the character, and verdicts moved
@@ -167,3 +169,49 @@ Consequences:
 
 Trigger to revisit, added: a quote found that matches only through a page's own escape text - narrow the capture's
 reading, with the quote in hand; `printable` or `printableJson` writes an escape in another spelling - read that one too.
+
+## Amendment, 2026-11-10 - a lone surrogate is dropped before the comparison's other drops
+
+The re-review of 90d6b4e (2026-11-09) found the first amendment's item 1 closed for two surrogate escapes side by side
+only (C41-F1, medium, narrow; the C15c-F1 class). A bug fix under ADR-0117, done under the instruction and decisions this
+record cites: no check, flag, refusal, code, exit or file format is added.
+
+Context: `unescapePrinted` reads a surrogate escape with no partner beside it as the code unit it names, as item 1
+decided, so that a quote copied to the end of an excerpt cut inside a pair compares with the half its capture holds (the
+re-review of 74647cc's A3). `normalizeForMatch` then drops the format characters, a link's syntax, `*`, `_`, backticks
+and backslashes. Two such units with one of those between them stood together after that drop and formed the character
+they name: the re-review's S1 to S9 and S11 (halves split by a zero-width space or its escape, a soft hyphen's escape,
+`_`, `*`, a backtick, a backslash or an empty link) and a three-word Adlam quote, every letter written as its two escapes
+with `_` between, were found against the page, though GitHub shows none of their letters. NFKC runs before the join, so
+no ASCII letter is reachable; every character past U+FFFF that `printable` prints as it is and NFKC keeps was.
+
+Decision: `normalizeForMatch` drops every lone surrogate right after `unescapePrinted`, before NFKC and every other drop -
+the units it read and any raw one alike; a well-formed pair is one character there and is kept. On the worktree of this
+amendment (the C50 probes): none of the 1,044,450 code points past U+FFFF that `printable` prints as they are, written as
+two escapes split by any of the seven characters above, compares as its character or as anything at all (on b228080,
+sampled every 16th, 65,150 of 65,278 compared as the character); A3, and a quote starting with a cut low half, are found
+as before; over the repository's 44 corpora the 557 quotes keep their verdicts (556 found, 1 found and short) and the
+227 captures they cite compare as before.
+
+What it moves: a lone surrogate's escape compares as nothing on either side. A quote holding one where its capture holds
+the pair's character is not found unless the words around it are the page's; one at a quote's edge is dropped, as A3's
+is. A capture's own text of a lone surrogate's escape - a page of code - is dropped too, so a quote that leaves it out is
+found, as B1 is, and one that writes the character a page's split escapes spell is not.
+
+The first amendment's item 1 said a lone escape "never pairs" and that no character it prints as it is reads from its
+two escapes (0 of the 1,044,450): true of escapes side by side, not of two apart; corrected in place. The same words in
+render.mjs, quotes.mjs, the architecture map, the C15c-F1 test's comment and the CHANGELOG are corrected with this
+amendment.
+
+Rejected alternatives:
+
+- **Read a lone surrogate escape as nothing in `unescapePrinted`.** It reads back what `printable` and `printableJson`
+  write, and a raw lone surrogate - an in-memory text - would still pair after the later drops; one drop with the
+  comparison's others closes both.
+- **Leave a lone surrogate escape as text** (rejected by the first amendment): a quote copied to an excerpt's cut end
+  fails again (A3).
+- **Refuse a join after each later drop.** Every drop would need the check, and the next drop added would need it too;
+  dropped first, no half is left to meet another.
+
+Trigger to revisit, added: a step that can join code units is added to the comparison before this drop, or a reader of
+the compared text needs a lone surrogate kept.

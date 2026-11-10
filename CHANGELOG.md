@@ -5,6 +5,40 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: `audit` writes its bundle and its audits only in research/audits itself, under a name it can print, and
+  prints each manifest field as one line; two lone surrogate escapes no longer join; an ellipsis after a URL no longer
+  counts its parent folder as reached for; and the glued link's remedy names the place that works** (the re-review of
+  90d6b4e, C41-F1 to C41-F5, and a pre-existing hole it saw in passing; ADR-0250, and ADR-0238, ADR-0218, ADR-0207
+  and ADR-0203, amended). `audit --zip` named its bundle from the manifest - its key, version and date - and wrote it
+  wherever that name pointed, and `research/audits/index.json` travels with the corpus: a key `../../../victim`
+  replaced a .zip outside the project, a date or a version holding `../` did the same, a key `sub/x` made a folder,
+  the render continued such a key where its record held the project's topic and wrote its audit outside, and a link
+  at the name, or a folder link in it, was written through. Each name is judged before anything is written now - the
+  bundle's, and a render's audits and manifest - and one that is not a file of research/audits itself, holds a
+  character the kit prints escaped, has a link at it, or whose folder leads out of the project is refused, in words
+  naming the key, the version and the date, exit 1; a manifest the kit wrote is never refused. `--list` printed a
+  topic holding a line feed or a carriage return as lines beginning PASS, and `--zip` the bundle's name raw, a
+  U+2028 in its key and, on Windows, a clipboard write in an uncaught error: every line but `--show`'s document
+  prints its fields through `printableLine`, escaped, the joiners as typed. A lone surrogate escape is read as its
+  code unit, and two with a character between them that the quote comparison drops later - a zero-width space,
+  `_`, `*`, a backtick, a backslash, a link's brackets - joined into their character after the drop, so a quote of
+  emoji or in an astral script written wholly in such escapes was found though GitHub shows none of its letters;
+  the comparison drops every lone surrogate first now, and none of the 1,044,450 characters past U+FFFF so written
+  compares as itself, while a quote copied to an excerpt cut inside a pair is still found. collection-attempts tried
+  `.../billing/...` as `.../billing/..`, which the URL parser reads as the host's root, so a KNOWN-UNKNOWN naming a
+  page never fetched read as reached for where the ledger held the root spelled otherwise; it tries no cut ending in
+  a segment of dots, which GitHub never ends a link with, and such an unknown is warned again (a FAIL under
+  `--strict`). The remedy for raw HTML a bare web address runs into offered a backslash before the address's `:` or
+  before the dot after its `www` as equals: followed at the dot of an `https://www.` address or at a port's `:`,
+  GitHub still hid the table and the reader refused again in the same words; it names the `:` after the scheme, or
+  the dot after a `www` with no scheme, by where GitHub makes the link. `codeSpan`'s escaped fallback, which no
+  caller reaches, is no longer said to show with nothing read: GitHub still makes its emoji shortcodes, mentions
+  and bare addresses emoji and links. Over the repository's 44 corpora no quote verdict (557 quotes) and no
+  collection-attempts finding moves. The re-review's pages, rendered in both modes 2026-11-09, are the evidence for
+  the remedy; no page was rendered again. The entry below, for 90d6b4e's follow-ups, said the remedy may be followed
+  at the `:` or the `www` dot alike, that each URL in an Evidence text is compared as GitHub shows it, and that only
+  the kit's own escapes are read: corrected in place. Seven tests, and one changed.
+
 - **Fixed: a reading another program refuses is no answer, a meter field the kit never writes is refused, and a lock a
   release left is removed by its own process** (round 3 of the phase-2 review of the locks and the daily page meter,
   2026-11-10, F1 to F3; ADR-0237, amended a third time). The collector hashed its own result by reading it back just
@@ -123,18 +157,18 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   of 86ffe70; and the re-review of 74647cc, C15c-F1 to C15c-F3; ADR-0203, ADR-0207, ADR-0212, ADR-0218 and ADR-0238
   amended). A row written before the writers undid a bare link glued to raw HTML was refused with a remedy - a code
   span, or each `<` escaped - that left the table in doubt, and hidden on GitHub: the refusal now says that the address
-  runs into the raw HTML and asks first for a backslash before its `:`, or the dot after its `www`, which, followed,
-  gets the next row written. A topic holding a `<` showed a backslash in the audit and package manifests, in
+  runs into the raw HTML and asks first for a backslash before the `:` after its scheme, or the dot after a `www` with
+  no scheme, which, followed, gets the next row written. A topic holding a `<` showed a backslash in the audit and package manifests, in
   `audit --list` and in `new-project`'s line; they show it as given. `collection-attempts` matched a ledger URL in a
   KNOWN-UNKNOWN's Evidence text as written, so the URL with its `<` escaped, as `%3C` or as `&lt;` read as never reached
-  for, a FAIL under `--strict`: the text is read as GitHub shows it and each URL in it compared as a URL. Over a page
+  for, a FAIL under `--strict`: the text is read as GitHub shows it and each URL in it compared as a URL, none cut to a segment of dots. Over a page
   with no title and no sentence, behind a redirect, an untouched row whose URL held a space and whose fetch recorded no
   URL in its command read as rewritten: a URL the plan asks for counts as asked for too. `audit --show` printed a page's
   ESC sequence, U+2028 and U+0085 raw: it prints each line escaped, the joiners as typed. `codeSpan` gave a text holding
   a run of 80 backticks or more a fence GitHub never pairs, and `decompose`'s failed query hid the rest of the map: the
   fence is one GitHub pairs. The quote check read any two surrogate escapes as the character they name, so a quote
   spelled wholly in escapes of mathematical bold letters was found (C15c-F1): only an escape the kit writes for a
-  hidden character is read now. What a page's own escape text moves is named in ADR-0238 and pinned by a test
+  hidden character is read now, and a lone surrogate's compares as nothing. What a page's own escape text moves is named in ADR-0238 and pinned by a test
   (C15c-F2), and three texts that said a contract holding an emoji sequence reads as typed now say that its U+FE0F and a
   directional mark show as escapes (C15c-F3). Over the repository's 44 corpora no quote's verdict, problem,
   collection-attempts finding or review state changes. Twelve tests.

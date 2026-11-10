@@ -989,7 +989,8 @@ raw HTML, and its link takes in a backslash or a backtick written before its `<`
 backslash before that address's `:`, or before the dot after its `www`, and escape each `<` of the raw HTML that starts
 at line N". That is the shape the writers write (`unglued`, ADR-0207's first amendment), which GitHub shows as the text,
 with no link, in both modes (frozen renders 394923ae, 71f7c2b7, 39b2f819, 580ac8fe and 1ea01281, 2026-11-08).
-Followed, the kit judges the table and the next row is written. Raw HTML no bare link runs into keeps the code span or
+Followed, the kit judges the table and the next row is written - followed where GitHub makes the link, which the words
+name since the amendment of this date below. Raw HTML no bare link runs into keeps the code span or
 the escape. Over the repository's 44 corpora no problem reads otherwise, and over ADR-0239's 2,495 frozen pages no
 verdict moves; 55 of them get these words (read 2026-11-10).
 
@@ -1006,7 +1007,8 @@ Rejected alternatives:
 
 Consequences:
 
-- A row written before the writers undid the bare link is refused with words that, followed, get the next row written.
+- A row written before the writers undid the bare link is refused with words that, followed, get the next row written
+  (followed at the dot of an `https://www.` address or at a port's `:`, they did not, until the amendment below).
 - The remedy asks for the backslash wherever a bare link runs into a raw HTML span that starts on the line it names,
   though the span in doubt may be another one on that line; followed there, it costs a backslash that undoes a link.
 
@@ -1101,3 +1103,37 @@ Rejected alternatives:
 Trigger to revisit: as the amendments above; or a render of a tag of a table's part in a cell that reads otherwise
 than `cellTag`; or a cmark-gfm release that marks a blank line on another block; or a batch of the gate that draws a
 footnote definition ending in a thematic break or an empty list item and reads otherwise.
+
+## Amendment, 2026-11-10 - the glued link's remedy names the place where GitHub makes the link
+
+The re-review of 90d6b4e (2026-11-09), C41-F4 (low, a remedy; not a regression): the amendment above that undoes a bare
+link first offered a backslash "before that address's `:`, or before the dot after its `www`" as equals. GitHub's
+autolink extension makes a link at the `:` after an http, https or ftp before it looks for a `www.`, and its domain check
+skips a backslash and the character after it. So followed at the dot of an `https://www.` address, or at a port's `:`
+(`http://localhost:3000/`), the link still ran up to the `<` and took the backslash in, GitHub hid the table in both
+modes, and the kit refused again in the same words (the re-review's pages k54-cellB-dot, k54-paraB-dot and
+k54-cellL2-portcolon, rendered 2026-11-09: one of four sentinels or no table, the link `https://www%5C.x.example/%5C`;
+k54-cellC-colon, the scheme's `:`, showed the table and every sentinel). The reader knew which place applies: `unglued`
+writes the `:` for a link made at the scheme and the dot for one made at a `www`. ADR-0239's frozen corpus holds no page
+of either shape; the seed pages' renders are the evidence, and no page was rendered again. A bug fix under ADR-0117,
+done under the instruction and decisions this record cites: which tables are in doubt is unchanged, only the remedy's
+words.
+
+Decision: `gluedOnLine` says where GitHub makes each link that runs into a span on the remedy's line - `scheme`, `www`,
+or `both` where links of each kind do - and the remedy names that place (`UNGLUE`, corpus.mjs): "write a backslash before
+the `:` after that address's `http`, `https` or `ftp`, and escape each `<` of the raw HTML that starts at line N"; for a
+`www.` with no scheme, "before the dot after that address's `www`"; for both, "before the `:` after the `http`, `https`
+or `ftp` of each such address, or before the dot after its `www` where it has none". Followed so, the kit judges the
+table, each shape (scheme, `www.` alone, a port, ftp, both on one line). The reason's words are unchanged.
+
+Rejected alternatives:
+
+- **Keep both places and add "the first, for an address with a scheme".** Two places to choose from, where the reader
+  already knows the one that works.
+- **Name the port's `:` as a third place.** A backslash there leaves the link made at the scheme, as the dot does.
+
+Consequences: a row written so before is refused with words that, followed, get the next row written for every shape
+the reader reads; where the span in doubt is another on the line than the one a link runs into, the remedy still asks
+for that backslash, as the amendment above says.
+
+Trigger to revisit: as the amendment above's.

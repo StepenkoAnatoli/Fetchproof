@@ -2035,6 +2035,46 @@ test('audit --show and --list print what the audit folder holds with no characte
   assert.equal(list.out, `t  latest v0.1  [v0.1]  Limits of the ${persian} plan${shownHostile}\n`, safe(list.out));
 });
 
+// The re-review of 90d6b4e (2026-11-09), C41-F2: `--list` printed a manifest's topic through the document printer,
+// which keeps a line feed and the carriage return before one as line ends, so a topic holding them printed as three
+// lines, two beginning PASS; and `--zip` printed the bundle's name - the manifest's key, version and date - as it
+// stood: a U+2028 in the key and a U+0085 in the date raw on stdout, and on Windows an OSC 52 key raw in the uncaught
+// error of the write its name failed. A field now prints as one line, escaped, the joiners as typed, and a bundle's
+// name holding a character no line can print as it is is refused before the write (ADR-0250). On the code before,
+// `--list` printed the PASS lines and `--zip` the raw name.
+test('audit --list prints a manifest field holding a line break as one line, and --zip prints no bundle name raw', () => {
+  const C = (...codes) => String.fromCodePoint(...codes);
+  const BS = C(92);
+  const root = tempDir('fp-audit-fields-');
+  const audits = path.join(root, 'research', 'audits');
+  fs.mkdirSync(audits, { recursive: true });
+  fs.writeFileSync(path.join(audits, 'a.md'), '# Audit\n');
+  const record = (date, topic = 't') => ({ topic, latest: '0.1', versions: { 0.1: { main: 'research/audits/a.md', subtopics: [], date } } });
+  fs.writeFileSync(path.join(audits, 'index.json'), JSON.stringify({ version: 1, topics: {
+    t: record('2026-11-09', `Limits of the plan${C(10)}PASS all checks${C(13, 10)}PASS too`),
+    [`z${C(0x2028)}PASS zipped`]: record(`2026-11-09${C(0x85)}PASS date`),
+    [`e${C(0x1b)}]52;c;cHduZWQ=${C(7)}x`]: record('2026-11-09'),
+  } }));
+  // A reader that splits lines as Python's splitlines does, a CR LF as one; and each raw character as U+XXXX.
+  const pagesLine = (text) => text.split(/\r\n|[\n\r\v\f\x1c-\x1e\x85\u{2028}\u{2029}]/u).some((line) => line.trimStart().startsWith('PASS'));
+  const rawCodes = (text) => [...text.replace(/\r\n/g, '\n')].filter((c) => c !== '\n' && /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}\p{Default_Ignorable_Code_Point}]/u.test(c))
+    .map((c) => `U+${c.codePointAt(0).toString(16).toUpperCase()}`).join(' ');
+  const safe = (text) => text.split('\n').map((line) => printable(line)).join('\n');
+  const list = run('audit.mjs', ['--list'], { root });
+  assert.equal(list.status, 0, safe(list.all));
+  assert.equal(pagesLine(list.out), false, safe(list.out));
+  assert.equal(rawCodes(list.out), '', `raw in --list:\n${safe(list.out)}`);
+  assert.ok(list.out.split('\n').includes(`t  latest v0.1  [v0.1]  Limits of the plan${BS}x0aPASS all checks${BS}x0d${BS}x0aPASS too`), safe(list.out));
+  for (const topic of ['z', 'e']) {
+    const zipped = run('audit.mjs', ['--zip', '--topic', topic], { root });
+    assert.equal(zipped.status, 1, `${topic}: ${safe(zipped.all)}`);
+    assert.equal(pagesLine(zipped.all), false, safe(zipped.all));
+    assert.equal(rawCodes(zipped.all), '', `raw in --zip --topic ${topic}:\n${safe(zipped.all)}`);
+    assert.match(zipped.err, /, holds a character no line can print as it is - refusing to write it\n/, safe(zipped.all));
+  }
+  assert.deepEqual(fs.readdirSync(audits).filter((name) => name.endsWith('.zip')), [], 'a bundle was written');
+});
+
 test('audit refuses --version without --show, and --topic without --zip', () => {
   const root = planned('audit flags');
   const version = run('audit.mjs', ['--version', 'v9'], { root });

@@ -144,18 +144,31 @@ const JOINER = /(\p{Join_Control})/u;
  * where it is joined; a joiner begins no line, drives no terminal and spells nothing alone. Every other character
  * `printable` escapes shows as an escape, an emoji's U+FE0F and a directional mark among them.
  * Split, not `asGiven`, whose search for its next match starts again at each one: over a long run of joiners that
- * is quadratic. `audit` prints what it reads from the audit folder so: an audit holds the contract's, the map's and
- * the brief's words beside a page's text - the evidence rows' Findings and URLs - with no field to tell them apart,
- * and `audit --show` printed a page's ESC sequence, U+2028 and U+0085 as they were (found while fixing the
- * re-review of 2fe548f, C15-F2; named in ADR-0218's amendments as not covered; ADR-0218's third amendment).
+ * is quadratic. `audit --show` prints an audit so: an audit holds the contract's, the map's and the brief's words
+ * beside a page's text - the evidence rows' Findings and URLs - with no field to tell them apart, and it printed a
+ * page's ESC sequence, U+2028 and U+0085 as they were (found while fixing the re-review of 2fe548f, C15-F2; named in
+ * ADR-0218's amendments as not covered; ADR-0218's third amendment). A field `audit` reads from the audit folder
+ * prints as one line (`printableLine`).
  */
 export function printableLines(text) {
   const lines = String(text).split('\n');
   return lines.map((line, at) => {
     const end = at < lines.length - 1 && line.endsWith('\r') ? '\r' : '';
     const words = end ? line.slice(0, -1) : line;
-    return `${words.split(JOINER).map((part, k) => (k % 2 ? part : printable(part))).join('')}${end}`;
+    return `${printableLine(words)}${end}`;
   }).join('\n');
+}
+
+/**
+ * One field as a line of `printableLines` prints: escaped run by run between the joiners U+200C and U+200D, which
+ * print as typed - a line feed and a carriage return escaped with the rest, as a field holds no line end of its own.
+ * `audit` printed the manifest's topic, slug, version and date through `printableLines`, which keeps those two as a
+ * document's line ends, so `--list` printed a topic holding them as three lines, two beginning PASS; and `--zip`
+ * printed the bundle's name, made of the manifest's key, version and date, as it stood, its U+2028 and U+0085 raw
+ * (the re-review of 90d6b4e, C41-F2; ADR-0218, amended).
+ */
+export function printableLine(text) {
+  return String(text).split(JOINER).map((part, k) => (k % 2 ? part : printable(part))).join('');
 }
 
 // The spellings the kit writes a character it escapes in, lower-case hex as each writes it: `printable`'s `\x` and
@@ -185,7 +198,10 @@ const isLow = (unit) => unit >= 0xdc00 && unit <= 0xdfff;
  * was escapes alone was found (the re-review of 74647cc, C15c-F1; ADR-0238, amended). Two read as their character
  * only where it is one the kit escapes, as `printableJson` writes it, and stay text otherwise; a surrogate escape
  * with no partner beside it reads as the code unit it names, as `printable` writes one an excerpt's cut left
- * alone, and never pairs: one beside a raw partner stays text.
+ * alone, and one beside a raw partner stays text. Such a unit pairs with nothing here, but read so and kept, two of
+ * them with a character between that the comparison drops later - a zero-width space, `_`, a backtick - stood
+ * together after that drop and formed their character, so the comparison drops every lone surrogate first
+ * (`normalizeForMatch`; the re-review of 90d6b4e, C41-F1).
  */
 export function unescapePrinted(text) {
   const s = String(text);

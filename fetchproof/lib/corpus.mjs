@@ -466,8 +466,14 @@ export function shownText(text) {
  * reader put the map's end in doubt (found while fixing the re-review of 86ffe70; ADR-0207's fourth
  * amendment, not covered, whose trigger this is). A text with a run of every length from 1 to 80 -
  * more than 3,000 backticks - leaves no fence GitHub pairs, and is written as text: each ASCII
- * punctuation character behind a backslash, which GitHub shows alone, so nothing in it is read as
- * Markdown - no span, link, entity or raw HTML.
+ * punctuation character behind a backslash, which GitHub shows alone, so no span, entity, link
+ * syntax or raw HTML in it is read. Not all of it shows as typed: GitHub still finds an emoji
+ * shortcode such as `:+1:`, an email address, an `@mention` and a bare web address in the text it
+ * shows, and makes an emoji or a link of each - the emoji and the email in both of its modes, the
+ * mention in one, the web address in the other (the re-review of 90d6b4e, C41-F5: a page of every
+ * run from 1 to 80, rendered in both modes on 2026-11-09; the words had said nothing in it is read).
+ * No caller reaches it: the longest text one passes is `decompose`'s failed query, which
+ * `scrubError` cuts to 160 characters.
  */
 export function codeSpan(text) {
   const s = String(text ?? '');
@@ -1825,7 +1831,9 @@ function feedMarkdown(md, text, line, filter, from = 0, whole = [text, 0]) {
  *   definitions alone (`why` 'tight', the tag's `record`, `after` the text's first line; C37c-F1; a bogus
  *   comment's record carries `bogus` and its `sinceAt`, C37d-F6). An inline record carries
  *   `start`, the line of its span's first `<` (C37-F2), and `glued` where a bare link GitHub makes runs
- *   into a span that starts on that line (`gluedOnLine`), whose remedy is not the escape alone. And in the
+ *   into a span that starts on that line (`gluedOnLine`), whose remedy is not the escape alone: 'scheme',
+ *   'www' or 'both', where GitHub makes that link, which the remedy's backslash goes by (the re-review of
+ *   90d6b4e, C41-F4). And in the
  *   table whose cell holds, in text either reading reads as HTML, a tag that changes the table the browser
  *   builds (`cellTag`; `why` 'part', the record `{ kind: 'tag', line, inline, part, rows?, markdown?,
  *   sinceAt }`, `part` the tag as the browser names it, `sinceAt` its place on the line; the reader gate's
@@ -2563,18 +2571,29 @@ export function hiddenLines(lines) {
   // 1-based line `line`: GitHub's autolink extension runs a link up to a space or a `<`, so a backslash or a backtick
   // written before that `<` is taken into the link, and the `<` opens the raw HTML still - the remedy's escape and code
   // span leave the table in doubt, and GitHub hid it in both modes (the fresh-eyes re-review of ab08129, F2's remedies
-  // r1 to r3, rendered 2026-11-08). A backslash before the link's `:`, or before the dot after its `www`, makes no
-  // link there, as the writers make none (`unglued`).
+  // r1 to r3, rendered 2026-11-08). And where GitHub makes that link (`UNGLUE`): 'scheme', at the `:` after an http,
+  // https or ftp; 'www', at a `www.` with no scheme before it; 'both' where links of each kind do; false where none
+  // does. A backslash before that `:`, or before the dot after that `www`, makes no link there, as the writers make
+  // none (`unglued`); one before the dot after the `www` of a link made at its scheme, or before a port's `:`, does
+  // not stop it - GitHub's domain check skips a backslash and the character after it - and the table stayed hidden
+  // (the re-review of 90d6b4e, C41-F4).
   const gluedOnLine = (text, where, spans, links, line) => {
     if (!links?.length || !spans?.length) return false;
-    const stops = new Set(links.map((link) => linkStop(text, link.end)));
+    const stops = new Map();
+    for (const link of links) {
+      const stop = linkStop(text, link.end);
+      const kind = text[link.at] === ':' ? 'scheme' : 'www';
+      stops.set(stop, stops.has(stop) && stops.get(stop) !== kind ? 'both' : kind);
+    }
+    let made = false;
     let row = 0;
     let nl = text.indexOf('\n');
     for (const { start } of spans) {
       while (nl >= 0 && nl < start) { row += 1; nl = text.indexOf('\n', nl + 1); }
-      if (where[row] + 1 === line && stops.has(start)) return true;
+      const kind = where[row] + 1 === line ? stops.get(start) : undefined;
+      if (kind) made = made && made !== kind ? 'both' : kind;
     }
-    return false;
+    return made;
   };
   for (const { text, lines: where, spans, links, cell, place, hider: own, foot } of pending) {
     if (!spans?.length || (foot && foot.order === undefined)) continue;
@@ -4215,15 +4234,26 @@ function blockNamed(record) {
 const ORDINAL = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
 const ordinal = (n) => ORDINAL[n - 1] ?? `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
 const openerNamed = ({ label, nth, of }) => `${of > 1 ? `the ${ordinal(nth)} ` : ''}\`${label}\``;
+// Where the remedy puts the backslash that undoes a bare link running into the raw HTML, by where GitHub makes that
+// link (`gluedOnLine`): before the `:` after its scheme, or, for a `www.` with no scheme, before the dot after its
+// `www`. The remedy offered either, and followed at the dot of an `https://www.` address or at a port's `:`, GitHub
+// still made the link, hid the table, and the reader refused again in the same words (the re-review of 90d6b4e,
+// C41-F4; its seed pages, rendered in both modes on 2026-11-09).
+const UNGLUE = {
+  scheme: "write a backslash before the `:` after that address's `http`, `https` or `ftp`",
+  www: "write a backslash before the dot after that address's `www`",
+  both: "write a backslash before the `:` after the `http`, `https` or `ftp` of each such address, or before the dot after its `www` where it has none",
+};
 function doubtWords({ record, closer, after, why }) {
   const reader = record.markdown ? "GitHub's markdown rendering" : 'the browser';
   // Where a bare link runs into the raw HTML (`glued`), a backslash or a backtick written before its `<` is the link's,
   // and the escape or the code span left the table in doubt, and hidden on GitHub: the link is undone first, as the
-  // writers undo it (`unglued`; found while fixing the fresh-eyes re-review of ab08129, F2).
-  const glued = Boolean(record.inline && record.glued);
+  // writers undo it (`unglued`; found while fixing the fresh-eyes re-review of ab08129, F2), where GitHub makes it.
+  const unglue = record.inline ? UNGLUE[record.glued] : undefined;
+  const glued = Boolean(unglue);
   const runsIn = glued ? '; a bare web address runs into that raw HTML, and its link takes in a backslash or a backtick written before its `<`' : '';
   const escape = glued
-    ? `write a backslash before that address's \`:\`, or before the dot after its \`www\`, and escape each \`<\` of the raw HTML that starts at line ${record.start ?? record.line}`
+    ? `${unglue}, and escape each \`<\` of the raw HTML that starts at line ${record.start ?? record.line}`
     : `write the raw HTML that starts at line ${record.start ?? record.line} in a code span, or escape each \`<\` in it`;
   const opener = record.sinceAt ? openerAt(...record.sinceAt) : null;
   if (why === 'raw') {

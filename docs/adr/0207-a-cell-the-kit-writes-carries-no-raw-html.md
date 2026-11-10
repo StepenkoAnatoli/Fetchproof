@@ -1,6 +1,6 @@
 # ADR-0207 — A cell the kit writes carries no raw HTML: each `<` is escaped, but a URL's
 
-- **Date:** 2026-11-08 (amended twice the same day, three times on 2026-11-09 and twice on 2026-11-10, below)
+- **Date:** 2026-11-08 (amended twice the same day, three times on 2026-11-09 and three times on 2026-11-10, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/corpus.mjs` (`escapeRawHtml`; `escapedCells` behind `appendRow` and
   `upsertRow`), `fetchproof/lib/artifact-state.mjs` (`findingsReviewState`),
@@ -803,7 +803,8 @@ instruction and decisions this record cites: no check, flag, refusal, code, conf
    has, as cmark-gfm closes a span only at a run of the opener's length (frozen renders 0959948bd3ae9ababe69 and
    9f02d9a5acab7ad40a58 show a span of a short fence around a run of 81 whole, in both modes); and where the text holds a
    run of every length from 1 to 80, the text is written with a backslash before each ASCII punctuation character,
-   which GitHub shows as the text, in no span.
+   which GitHub shows as the text, in no span, but for the emoji shortcodes, mentions and bare addresses it still finds
+   in that text (the amendment of this date below).
 
 Rejected alternatives:
 
@@ -823,7 +824,8 @@ Consequences:
   audit written before keeps the manifest entry it was written with.
 - A KNOWN-UNKNOWN that names a URL the ledger holds, in any spelling GitHub shows as that URL, reads as reached for. A
   URL followed by more than eight punctuation characters before the next space is not found, nor one GitHub shows only
-  through an entity the kit does not decode.
+  through an entity the kit does not decode. (A URL followed by an ellipsis read as the folder above it too, a URL the
+  ledger does not hold, until the amendment of this date below.)
 - A text holding a run of every length from 1 to 80 - at least 3,240 backticks - shows as text, with no code span.
 - In the first amendment's Not covered, the topic is covered here and the reader's words in ADR-0203's amendment of this
   date; in the fourth's, `codeSpan` is covered here. A row written before keeps its raw `<` and its URL as given.
@@ -846,3 +848,42 @@ the kit decodes another entity a writer may put in a URL - `shownText` reads it 
   reader's test of the shape writes one through `appendRow` and reads the table judged after it.
 
 Trigger to revisit: as the amendments above.
+
+## Amendment, 2026-11-10 - an ellipsis after a URL names no folder above it, and the escaped fallback's words
+
+The re-review of 90d6b4e (2026-11-09) found two of the third 2026-11-10 amendment's items short: C41-F3 (low; a gate
+passes what it warned) and C41-F5 (low, words). A bug fix under ADR-0117, done under the instruction and decisions this
+record cites: no check, flag, refusal, code, configuration key or file format is added.
+
+1. **No try ends in a segment of dots** (C41-F3). Item 2 tried each URL a KNOWN-UNKNOWN's Evidence names with up to eight
+   trailing punctuation characters taken off one by one, so `https://www.vendor.example/billing/...` was tried as
+   `.../billing/..`, which `new URL` resolves to the host's root; `urlKey` drops the scheme, `www.` and the trailing
+   slash, so a ledger holding `https://vendor.example/` - a page the unknown does not name - made it read as reached for,
+   where the code before item 2 warned (the re-review's E1 to E3). GitHub takes trailing dots and question marks off a
+   link, so no link it shows ends in a path segment of one or two dots. Now no try is made of a run that ends in such a
+   segment, with nothing after it but question marks; a backslash counts as a slash there, as the parser reads it
+   (`namedUrls`, `DOT_END`). The loop goes on cutting, and `.../billing/` is tried as before. A dot segment written
+   inside a URL, which GitHub's link keeps, is read as before. Verdicts can move: such an unknown warns again, a FAIL
+   under `--strict`; over the repository's 44 corpora collection-attempts finds the same (read 2026-11-10, the C50
+   probes).
+2. **The escaped fallback's words** (C41-F5). Item 3 said a text holding a run of every length from 1 to 80, written
+   with a backslash before each ASCII punctuation character, shows on GitHub as the text, in no span, and `codeSpan`'s
+   comment that nothing in it is read as Markdown. GitHub still finds an emoji shortcode (`:+1:`), an email address, an
+   `@mention` and a bare web address in the text it shows, and makes an emoji or a link of each (the re-review's page of
+   every run, rendered in both modes 2026-11-09: the emoji and the email in both, the mention in gfm, the web addresses
+   in markdown). The words say so now; no code changes, as no caller reaches the fallback: the longest text one passes
+   is `decompose`'s failed query, which `scrubError` cuts to 160 characters, and the fallback needs 3,240 backticks.
+
+Rejected alternatives:
+
+- **Cut every trailing punctuation character at once, as GitHub's autolink does.** GitHub keeps a `)` it balances and an
+  entity's `;`, which the loop's shorter tries cover, and porting its rule is a change of its own; only the tries that
+  name another page are the defect.
+- **Compare each try's resolved path with the run's** (a try counts only where its path is the run's cut short). The
+  same verdicts by a longer road: the only cut that changes a path's meaning is a dot segment's.
+- **Escape the shortcode's colons, the mention's `@` and an address's dot otherwise in the fallback.** GitHub finds them
+  in the text it shows, after the backslashes are read, so no escape keeps them; for a path no caller reaches, the words
+  are the fix.
+
+Trigger to revisit, added: GitHub's autolink keeps a trailing dot - try such a run again; a caller passes `codeSpan` a
+text the fallback can reach - name the shortcodes, mentions and addresses it holds where it is called.

@@ -1214,6 +1214,33 @@ test('collection-attempts: a KNOWN-UNKNOWN naming a URL holding a `<` whose fetc
   }
 });
 
+// The re-review of 90d6b4e (2026-11-09), C41-F3: each URL a KNOWN-UNKNOWN's Evidence names was tried with its trailing
+// punctuation cut one character at a time, so `.../billing/...` was tried as `.../billing/..`, which the URL parser reads
+// as the host's root: an unknown naming a page the ledger never fetched read as reached for where the ledger held the
+// root under another spelling - the scheme, `www.` or a trailing slash. GitHub takes trailing dots and question marks
+// off a link, so no link it shows ends in a segment of dots, and no such try is made. The page itself, and a dot segment
+// written inside a URL, read as before. On the code before, the first five below read as reached for.
+test('collection-attempts: an ellipsis after a URL is not read as the folder above it', () => {
+  const BS = String.fromCharCode(92);
+  const warned = (evidence, ledgerUrl) => warnings(runCheck('collection-attempts', {
+    unknowns: [{ id: 'U-1', text: 'What does the enterprise plan cost?', status: 'KNOWN-UNKNOWN', evidence, cites: [], line: 9 }],
+    evidence: [],
+    ledger: { present: true, entries: [{ seq: 1, op: 'scrape', url: ledgerUrl, ok: true }] },
+  })).length;
+  for (const [evidence, ledgerUrl, want] of [
+    ['Login-walled: https://www.vendor.example/billing/... (day one: sign in)', 'https://vendor.example/', 1],
+    ['Behind a login at http://vendor.example/pricing/enterprise/... (day one: ask sales)', 'https://vendor.example/pricing', 1],
+    ['Not public: https://docs.vendor.example/api/limits/... (day one: ask support)', 'https://www.docs.vendor.example/api', 1],
+    ['Did it say https://www.vendor.example/billing/..? (day one: sign in)', 'https://vendor.example/', 1],
+    [`Login-walled: https://www.vendor.example/billing${BS}${BS}... (day one: sign in)`, 'https://vendor.example/', 1],
+    ['Login-walled: https://www.vendor.example/billing/... (day one: sign in)', 'https://vendor.example/billing', 0],
+    ['See https://www.vendor.example/billing/.... (day one: sign in)', 'https://vendor.example/billing', 0],
+    ['Login-walled: https://www.vendor.example/billing/../ (day one: sign in)', 'https://vendor.example/', 0],
+  ]) {
+    assert.equal(warned(evidence, ledgerUrl), want, `${evidence}, against a ledger holding ${ledgerUrl}`);
+  }
+});
+
 test('corroboration: a KNOWN-UNKNOWN is not asked for sources it was never going to have', () => {
   const dir = makePassingProject();
   corrupt(dir, PATHS.discovery, (text) => text.replace('| CLOSED |', '| KNOWN-UNKNOWN |'));

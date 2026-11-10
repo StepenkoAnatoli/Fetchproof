@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  PATHS, resolve, relative, isInside, exists, readJson, writeJson, writeText, readText, today,
+  PATHS, resolve, relative, isInside, realInside, exists, readJson, writeJson, writeText, readText, today,
   makeSlug, sha256, canonicalJson, compareText,
 } from './core.mjs';
 import { readCorpus, claimOf, captureOf, traceOf, unescapeMarkdown } from './corpus.mjs';
@@ -18,7 +18,7 @@ import { runPreflight } from './preflight.mjs';
 import { briefSection, judgedSection, BRIEF_SECTIONS } from './brief.mjs';
 import { writeZip } from './archive.mjs';
 import { withLock } from './provenance.mjs';
-import { renderGateWarnings } from './render.mjs';
+import { renderGateWarnings, printable } from './render.mjs';
 
 import { kitCommand } from './core.mjs';
 /**
@@ -168,6 +168,51 @@ export function fingerprintOf(corpus, verdict = null) {
       warnings: renderGateWarnings(verdict),
     } : null,
   })).slice(0, 16);
+}
+
+/**
+ * Where a file the audit family writes lands - an audit, the manifest, the bundle - named `file` in research/audits,
+ * a name the manifest's key, a version and a date make: `{ abs, problem }`, `problem` null, or the first rule the
+ * name breaks:
+ *   'outside' - it is not a file of research/audits itself: a `..`, a separator or a drive in the key, the version
+ *               or the date, which an index.json from another machine holds as readily as this one's
+ *   'hidden'  - it holds a character `printable` escapes, so no line can name the file as it is, and Windows
+ *               refuses most of them as a name
+ *   'link'    - a link stands at the name, dangling or not, and the file would be written where it points
+ *   'folder'  - research/audits, or the nearest folder above it on disk, leads out of the project through a link
+ * The reader judged the manifest's file names so (`readAuditFile`), and the capture writer judges its own name and
+ * its folder so (`assertCapturePath`, collect.mjs); the audit's writers judged nothing, so a key `../../../victim`
+ * wrote the bundle outside the project, over a file there, and a render continued that key and wrote its audit
+ * beside it (seen in passing by the re-review of 90d6b4e; ADR-0250).
+ */
+function auditTarget(root, file) {
+  const name = String(file);
+  const dir = path.resolve(resolve(root, PATHS.audits));
+  const abs = path.resolve(dir, name);
+  if (path.dirname(abs) !== dir || path.basename(abs) !== name) return { abs, problem: 'outside' };
+  if (printable(name) !== name) return { abs, problem: 'hidden' };
+  let link = false;
+  try { link = fs.lstatSync(abs).isSymbolicLink(); } catch { /* nothing there yet */ }
+  if (link) return { abs, problem: 'link' };
+  let held = dir;
+  while (!exists(held) && path.dirname(held) !== held) held = path.dirname(held);
+  const same = (() => { try { return fs.realpathSync(held) === fs.realpathSync(root); } catch { return false; } })();
+  return { abs, problem: same || realInside(root, held) ? null : 'folder' };
+}
+
+/**
+ * The refusal of a name `auditTarget` judged: `{ reason, fix }`. `made` says what made the name - the manifest's key,
+ * and its version and date for the bundle - with each value as the manifest holds it, and `what` is the file.
+ */
+function targetRefusal(root, { problem, abs }, { file, made, what }) {
+  const at = `${PATHS.audits}/${file}`;
+  if (problem === 'outside' || problem === 'hidden') {
+    const why = problem === 'hidden' ? 'holds a character no line can print as it is'
+      : isInside(resolve(root, PATHS.audits), abs) ? `puts it in a folder below ${PATHS.audits}/` : `resolves outside ${PATHS.audits}/`;
+    return { reason: `the ${what}'s name ${at}, made of ${made}, ${why} - refusing to write it`, fix: `repair ${PATHS.audits}/${MANIFEST}` };
+  }
+  if (problem === 'link') return { reason: `${at} is a link, and the ${what} would be written where it points - refusing to write it`, fix: `remove the link ${at}, then run again` };
+  return { reason: `${PATHS.audits}/ leads out of the project through a link - refusing to write the ${what} there`, fix: `make ${PATHS.audits} a folder of the project, then run again` };
 }
 
 /**
@@ -323,18 +368,27 @@ export function writeAudit(root, { date = today(), force = false, env = process.
 
     const dir = `${PATHS.audits}`;
     const mainFile = `${dir}/${slug}-v${version}-${date}.md`;
+    // The subtopic segment is capped for the same reason the slug is (SUBTOPIC_SLUG).
+    // Uncapped, the two together produced 114-character relative paths in this
+    // repository - which, under a 157-character project root, is 272 and past Windows'
+    // 260-character MAX_PATH. `git add` refused until `core.longpaths` was set. The
+    // files already written are left alone: they read fine, and renaming them would
+    // break both the manifest that names them and the history that contains them.
+    const rows = corpus.subtopics.filter((row) => row.status === 'COVERED' || row.status === 'GAP')
+      .map((row) => [row, `${dir}/${slug}-${makeSlug(row.id, 'row', SUBTOPIC_SLUG)}-v${version}-${date}.md`]);
+    // Every name is judged before anything is written, so a refused one leaves no audit half written: the slug can be
+    // a manifest key another machine wrote (`continuedSlug`), and the manifest is rewritten in place (`auditTarget`).
+    for (const [file, what] of [[mainFile, 'audit'], ...rows.map(([, file]) => [file, 'audit']), [`${dir}/${MANIFEST}`, 'manifest']]) {
+      const named = file.slice(dir.length + 1);
+      const target = auditTarget(root, named);
+      if (!target.problem) continue;
+      const made = `the manifest's key "${slug}" this topic's audits are held under`;
+      return { written: false, refused: true, ...targetRefusal(root, target, { file: named, made, what }), version };
+    }
     writeImmutable(root, mainFile, mainAudit(corpus, { version, date, verdict }));
 
     const subtopics = [];
-    for (const row of corpus.subtopics) {
-      if (row.status !== 'COVERED' && row.status !== 'GAP') continue;
-      // The subtopic segment is capped for the same reason the slug is (SUBTOPIC_SLUG).
-      // Uncapped, the two together produced 114-character relative paths in this
-      // repository - which, under a 157-character project root, is 272 and past Windows'
-      // 260-character MAX_PATH. `git add` refused until `core.longpaths` was set. The
-      // files already written are left alone: they read fine, and renaming them would
-      // break both the manifest that names them and the history that contains them.
-      const file = `${dir}/${slug}-${makeSlug(row.id, 'row', SUBTOPIC_SLUG)}-v${version}-${date}.md`;
+    for (const [row, file] of rows) {
       writeImmutable(root, file, subtopicAudit(corpus, row, { version, date, verdict }));
       subtopics.push(file);
     }
@@ -480,9 +534,17 @@ export function zipAudit(root, { topic = '', date = today() } = {}) {
   }
 
   // The archive's name is deterministic from the manifest - topic, version and date -
-  // so it is self-describing before anyone opens it, and nothing needs recording.
-  const name = `${PATHS.audits}/${slug}-v${resolved.version}-${resolved.date ?? date}.zip`;
-  const written = writeZip(resolve(root, name), entries);
+  // so it is self-describing before anyone opens it, and nothing needs recording. Each of the
+  // three is the manifest's, which travels with the corpus, so the name is judged before the
+  // write as the reader judges the files it names (`auditTarget`).
+  const file = `${slug}-v${resolved.version}-${resolved.date ?? date}.zip`;
+  const target = auditTarget(root, file);
+  if (target.problem) {
+    const made = `the manifest's key "${slug}", its version "${resolved.version}" and the date "${resolved.date ?? date}"`;
+    return { ok: false, exit: 1, ...targetRefusal(root, target, { file, made, what: 'bundle' }) };
+  }
+  const name = `${PATHS.audits}/${file}`;
+  const written = writeZip(target.abs, entries);
   return {
     ok: true,
     exit: 0,

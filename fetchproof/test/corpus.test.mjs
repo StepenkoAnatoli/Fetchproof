@@ -3825,10 +3825,11 @@ test('a cell with a URL glued to raw HTML leaves its table judged, and the next 
 // of its `<` escaped - left the table in doubt when followed, and GitHub hid it in both modes (the
 // re-review's remedies r1 to r3, rendered 2026-11-08): the link runs up to the `<` and takes in the
 // backslash or the backtick written before it. Where a bare link runs into the raw HTML, the reason says
-// so, and the remedy undoes the link first as the writers do - a backslash before the address's `:`, or
-// before the dot after its `www` (each shape rendered by GitHub in both modes, 2026-11-08, showing the
-// text). Followed, the table is judged and the next row written; raw HTML no link runs into keeps its
-// words. On the code before, the remedy was the code span or the escape alone.
+// so, and the remedy undoes the link first as the writers do - a backslash before the `:` after the
+// address's scheme, or before the dot after its `www` where it has no scheme (each shape rendered by GitHub
+// in both modes, 2026-11-08, showing the text; the place named by where GitHub makes the link since the
+// re-review of 90d6b4e, C41-F4, the next test's). Followed, the table is judged and the next row written;
+// raw HTML no link runs into keeps its words. On the code before, the remedy was the code span or the escape alone.
 test('the remedy for raw HTML a bare web address runs into undoes the link first, and followed, gets the table judged', () => {
   const T = liveTable('OPEN');
   const BS = String.fromCharCode(92);
@@ -3838,7 +3839,8 @@ test('the remedy for raw HTML a bare web address runs into undoes the link first
   const escaped = `${BS}<?x > ${BS}<!-- ?>`;
   const runsIn = '; a bare web address runs into that raw HTML, and its link takes in a backslash or a backtick written before its `<`';
   const comment = (at) => `the raw HTML at line ${at} leaves an HTML comment open in the browser, which hides what GitHub writes after it up to the next \`-->\``;
-  const undo = (at) => `a backslash before that address's \`:\`, or before the dot after its \`www\`, and escape each \`<\` of the raw HTML that starts at line ${at}`;
+  const place = { scheme: "the `:` after that address's `http`, `https` or `ftp`", www: "the dot after that address's `www`" };
+  const undo = (at, made = 'scheme') => `a backslash before ${place[made]}, and escape each \`<\` of the raw HTML that starts at line ${at}`;
   // [id, the body's lines, the line of the header in doubt, why, the line the remedy names, the lines with the remedy followed]
   for (const [id, body, line, why, at, followed] of [
     ['raw', [`See http://x.example/${pi} b.`], 7, comment(5), 5, [`See http${BS}://x.example/${escaped} b.`]],
@@ -3854,8 +3856,9 @@ test('the remedy for raw HTML a bare web address runs into undoes the link first
       5, [`See http${BS}://x.example/${BS}<?${E} ${BS}<title/x> ?> end.`]],
   ]) {
     const text = page([...body, '', T].join('\n'));
-    assert.ok(splits(parseTable(text, HEADERS.unknowns))[0]?.detail.endsWith(` cannot be judged: ${why}${runsIn}, so no check can tell whether GitHub shows it - write ${undo(at)}`), id);
-    assert.equal(refusal(text), `refusing to write to research/DISCOVERY.md: the table at line ${line} cannot be judged: ${why}${runsIn}, so no check can tell whether GitHub shows it. A row written now could go to a table GitHub hides. Write ${undo(at)}, then run again.`, id);
+    const made = id === 'www' ? 'www' : 'scheme';
+    assert.ok(splits(parseTable(text, HEADERS.unknowns))[0]?.detail.endsWith(` cannot be judged: ${why}${runsIn}, so no check can tell whether GitHub shows it - write ${undo(at, made)}`), id);
+    assert.equal(refusal(text), `refusing to write to research/DISCOVERY.md: the table at line ${line} cannot be judged: ${why}${runsIn}, so no check can tell whether GitHub shows it. A row written now could go to a table GitHub hides. Write ${undo(at, made)}, then run again.`, id);
     const fixed = page([...followed, '', T].join('\n'));
     assert.deepEqual([statuses(fixed), splits(parseTable(fixed, HEADERS.unknowns)), tableHidden(fixed, HEADERS.unknowns)], [[['U-1', 'OPEN']], [], null], `${id}, followed`);
   }
@@ -3878,6 +3881,42 @@ test('the remedy for raw HTML a bare web address runs into undoes the link first
   // Raw HTML that no bare link runs into - a space before its `<` - keeps its words.
   const apart = tableHidden(page([`See http://x.example/ ${pi} b.`, '', T].join('\n')), HEADERS.unknowns);
   assert.deepEqual([apart?.reason, apart?.remedy], [comment(5), 'write the raw HTML that starts at line 5 in a code span, or escape each `<` in it']);
+});
+
+// The re-review of 90d6b4e (2026-11-09), C41-F4: the remedy above offered a backslash before the address's `:`, or
+// before the dot after its `www`, as equals. GitHub makes a link at the `:` after an http, https or ftp, and its domain
+// check skips a backslash and the character after it, so followed at the dot of an `https://www.` address, or at a
+// port's `:`, the link still ran into the raw HTML and took the backslash in: GitHub hid the table in both modes (the
+// re-review's pages k54-cellB-dot, k54-paraB-dot and k54-cellL2-portcolon, rendered 2026-11-09; k54-cellC-colon, the
+// scheme's `:`, showed it), and the reader refused again in the same words. The remedy names the place where GitHub
+// makes the link: the `:` after the scheme, or the dot after a `www` with no scheme before it, and both where links of
+// each kind run into the line's raw HTML. Followed there, the table is judged. On the code before, every shape was
+// offered both places.
+test('the remedy for a bare web address glued to raw HTML names the place GitHub makes its link, and the other place is refused again', () => {
+  const T = liveTable('OPEN');
+  const BS = String.fromCharCode(92);
+  const pi = '<?x > <!-- ?>';
+  const escaped = `${BS}<?x > ${BS}<!-- ?>`;
+  const tail = ', and escape each `<` of the raw HTML that starts at line 5';
+  const atScheme = `write a backslash before the \`:\` after that address's \`http\`, \`https\` or \`ftp\`${tail}`;
+  const atWww = `write a backslash before the dot after that address's \`www\`${tail}`;
+  const both = `write a backslash before the \`:\` after the \`http\`, \`https\` or \`ftp\` of each such address, or before the dot after its \`www\` where it has none${tail}`;
+  // [id, the line, the remedy the reader names, the line with that remedy followed]
+  for (const [id, line, remedy, followed] of [
+    ['https and www', `See https://www.x.example/${pi} b.`, atScheme, `See https${BS}://www.x.example/${escaped} b.`],
+    ['https and www, followed at the dot', `See https://www${BS}.x.example/${escaped} b.`, atScheme, `See https${BS}://www.x.example/${escaped} b.`],
+    ['a port', `See http://localhost:3000/${pi} b.`, atScheme, `See http${BS}://localhost:3000/${escaped} b.`],
+    ["a port, followed at the port's colon", `See http://localhost${BS}:3000/${escaped} b.`, atScheme, `See http${BS}://localhost:3000/${escaped} b.`],
+    ['ftp', `See ftp://x.example/${pi} b.`, atScheme, `See ftp${BS}://x.example/${escaped} b.`],
+    ['www alone', `See www.x.example/${pi} b.`, atWww, `See www${BS}.x.example/${escaped} b.`],
+    ['a www link and a scheme link, each glued on the line', `See www.y.example/<b> then http://x.example/${pi} b.`, both,
+      `See www${BS}.y.example/${BS}<b> then http${BS}://x.example/${escaped} b.`],
+  ]) {
+    const hidden = tableHidden(page([line, '', T].join('\n')), HEADERS.unknowns);
+    assert.equal(hidden?.remedy, remedy, id);
+    const fixed = page([followed, '', T].join('\n'));
+    assert.deepEqual([statuses(fixed), tableHidden(fixed, HEADERS.unknowns)], [[['U-1', 'OPEN']], null], `${id}, followed`);
+  }
 });
 
 // The same re-review, F3: a URL reaches the URL cells as another machine or a search spelled it -

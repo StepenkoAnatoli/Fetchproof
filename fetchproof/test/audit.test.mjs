@@ -6,7 +6,7 @@
 // operator's unzip tool.
 
 import zlib from 'node:zlib';
-import { test, describe, assert, makePassingProject, corrupt, fs, path, tempDir, KIT_ROOT } from './harness.mjs';
+import { test, describe, assert, makePassingProject, corrupt, fs, path, tempDir, KIT_ROOT, requireSymlink } from './harness.mjs';
 import { PATHS, resolve, readText, readJson, writeText, makeSlug } from '../lib/core.mjs';
 import { writeAudit, listVersions, resolveVersion, nextVersion, zipAudit, fingerprintOf, readManifest, TOPIC_SLUG, SUBTOPIC_SLUG } from '../lib/audit.mjs';
 import { crc32, buildZip, entryName } from '../lib/archive.mjs';
@@ -711,4 +711,89 @@ test('the audit manifest stores a topic holding a `<` as given, and the audit he
   assert.equal(readText(resolve(dir, out.main)).split('\n')[0].startsWith(`# Audit - ${escapeLine(topic)} (v0.1, `), true, 'the audit heading is not Markdown that shows the topic');
   const again = writeAudit(dir, { env: {} });
   assert.equal(again.written, false, 'an unchanged corpus earned a new version');
+});
+
+// --- where the family writes: research/audits itself, under the names it makes ------------------
+
+// Seen in passing by the re-review of 90d6b4e (2026-11-09), outside its findings: `audit --zip` named the bundle from
+// the manifest - its key, the version and the date - and wrote it wherever that name pointed, and index.json travels
+// with the corpus: a key `../../../victim` replaced a .zip two folders above research/audits. A date or a version
+// holding `../` did the same, and a key `sub/x` made a folder for the bundle; a render continued such a key where its
+// record held the project's topic, and wrote its audit outside the folder too. Each name is judged before anything is
+// written, as the reader judges the files the manifest names: one that is not a file of research/audits itself, or
+// that holds a character no line can print as it is, is refused, in words naming the key, the version and the date
+// (ADR-0250). On the code before, every bundle below was written, and the audit. The names climb out of
+// research/audits but stay in the scratch project, so the code before leaves nothing outside it.
+test('a manifest key, version or date that puts a name outside research/audits is refused, for the bundle and for a render', () => {
+  const C = (...codes) => String.fromCodePoint(...codes);
+  const record = (date = '2026-11-09', latest = '0.1') => ({ topic: 't', latest, versions: { [latest]: { date, fingerprint: 'x', main: `${PATHS.audits}/a.md`, subtopics: [] } } });
+  const why = (name, key, version, date, tail) => `the bundle's name ${PATHS.audits}/${name}, made of the manifest's key "${key}", its version "${version}" and the date "${date}", ${tail} - refusing to write it`;
+  const outside = `resolves outside ${PATHS.audits}/`;
+  for (const [key, held, name, version, date, tail, lands] of [
+    ['../../victim', record(), '../../victim-v0.1-2026-11-09.zip', '0.1', '2026-11-09', outside, 'victim-v0.1-2026-11-09.zip'],
+    ['d', record('x/../../../victim'), 'd-v0.1-x/../../../victim.zip', '0.1', 'x/../../../victim', outside, 'victim.zip'],
+    ['v', record('2026-11-09', '/../../../victim'), 'v-v/../../../victim-2026-11-09.zip', '/../../../victim', '2026-11-09', outside, 'victim-2026-11-09.zip'],
+    ['sub/x', record(), 'sub/x-v0.1-2026-11-09.zip', '0.1', '2026-11-09', `puts it in a folder below ${PATHS.audits}/`, `${PATHS.audits}/sub`],
+    [`e${C(0x1b)}]52;c;cHduZWQ=${C(7)}x`, record(), `e${C(0x1b)}]52;c;cHduZWQ=${C(7)}x-v0.1-2026-11-09.zip`, '0.1', '2026-11-09', 'holds a character no line can print as it is', null],
+  ]) {
+    const dir = tempDir('fp-zip-name-');
+    fs.mkdirSync(resolve(dir, PATHS.audits), { recursive: true });
+    writeText(resolve(dir, `${PATHS.audits}/a.md`), '# the main audit\n');
+    writeText(resolve(dir, `${PATHS.audits}/index.json`), JSON.stringify({ version: 1, topics: { [key]: held } }));
+    const bundle = zipAudit(dir);
+    assert.deepEqual([bundle.ok, bundle.exit, bundle.reason, bundle.fix], [false, 1, why(name, key, version, date, tail), `repair ${PATHS.audits}/index.json`], JSON.stringify(key));
+    if (lands) assert.equal(fs.existsSync(resolve(dir, lands)), false, `${JSON.stringify(key)}: ${lands} was written`);
+    assert.deepEqual(fs.readdirSync(resolve(dir, PATHS.audits)).sort(), ['a.md', 'index.json'], JSON.stringify(key));
+  }
+  // A render continues a manifest key whose record holds this project's topic: refused before any file is written.
+  const dir = makePassingProject();
+  const topic = readCorpus(dir).map.topic;
+  fs.mkdirSync(resolve(dir, PATHS.audits), { recursive: true });
+  const manifest = JSON.stringify({ version: 1, topics: { '../../victim': { ...record('2026-11-01'), topic } } });
+  writeText(resolve(dir, `${PATHS.audits}/index.json`), manifest);
+  const rendered = writeAudit(dir, { date: '2026-11-10' });
+  assert.deepEqual([rendered.written, rendered.refused, rendered.reason, rendered.fix], [false, true,
+    `the audit's name ${PATHS.audits}/../../victim-v0.2-2026-11-10.md, made of the manifest's key "../../victim" this topic's audits are held under, ${outside} - refusing to write it`,
+    `repair ${PATHS.audits}/index.json`]);
+  assert.equal(fs.existsSync(resolve(dir, 'victim-v0.2-2026-11-10.md')), false, 'the audit was written outside research/audits');
+  assert.deepEqual(fs.readdirSync(resolve(dir, PATHS.audits)), ['index.json'], 'a file was written before the refusal');
+  assert.equal(readText(resolve(dir, `${PATHS.audits}/index.json`)), manifest, 'the manifest was rewritten');
+});
+
+// The same: the kit's other writers judge where a name lands by the real path - the capture writer refuses a link at
+// its file's name and a folder that leads out of the project (`assertCapturePath`) - and a clone can hold either. The
+// bundle was written through a link at its name into the file the link names (ADR-0250). requireSymlink names a host
+// that refuses the link, UNSUP. On the code before, the bundle replaced the linked file.
+test('a link at the bundle name is refused, and the file it names is left as it was', () => {
+  const linked = tempDir('fp-zip-link-');
+  fs.mkdirSync(resolve(linked, PATHS.audits), { recursive: true });
+  writeText(resolve(linked, `${PATHS.audits}/a.md`), '# the main audit\n');
+  writeText(resolve(linked, `${PATHS.audits}/index.json`), JSON.stringify({ version: 1, topics: { t: { topic: 't', latest: '0.1', versions: { 0.1: { date: '2026-11-09', main: `${PATHS.audits}/a.md`, subtopics: [] } } } } }));
+  const target = path.join(tempDir('fp-zip-link-target-'), 'kept.txt');
+  writeText(target, 'a file that was here before\n');
+  requireSymlink(target, resolve(linked, `${PATHS.audits}/t-v0.1-2026-11-09.zip`), 'a link at the bundle name');
+  const bundle = zipAudit(linked);
+  assert.deepEqual([bundle.ok, bundle.reason, bundle.fix], [false,
+    `${PATHS.audits}/t-v0.1-2026-11-09.zip is a link, and the bundle would be written where it points - refusing to write it`,
+    `remove the link ${PATHS.audits}/t-v0.1-2026-11-09.zip, then run again`]);
+  assert.equal(readText(target), 'a file that was here before\n', 'the bundle was written through the link');
+});
+
+// The same, for the folder: research/audits made a link out of the project - a junction here, which Windows makes with
+// no privilege - took the render's audits and its manifest, and the bundle, outside the project (ADR-0250). On the code
+// before, both were written there.
+test('research/audits leading out of the project through a link is refused, for a render and for the bundle', () => {
+  const dir = makePassingProject();
+  const away = tempDir('fp-audits-away-');
+  fs.rmSync(resolve(dir, PATHS.audits), { recursive: true, force: true });
+  fs.symlinkSync(away, resolve(dir, PATHS.audits), 'junction');
+  const rendered = writeAudit(dir, { date: '2026-11-10' });
+  const folder = (what) => `${PATHS.audits}/ leads out of the project through a link - refusing to write the ${what} there`;
+  assert.deepEqual([rendered.written, rendered.refused, rendered.reason], [false, true, folder('audit')]);
+  assert.deepEqual(fs.readdirSync(away), [], 'the render wrote through the link');
+  writeText(path.join(away, 'a.md'), '# the main audit\n');
+  writeText(path.join(away, 'index.json'), JSON.stringify({ version: 1, topics: { t: { topic: 't', latest: '0.1', versions: { 0.1: { date: '2026-11-09', main: `${PATHS.audits}/a.md`, subtopics: [] } } } } }));
+  const zipped = zipAudit(dir);
+  assert.deepEqual([zipped.ok, zipped.reason, zipped.fix], [false, folder('bundle'), `make ${PATHS.audits} a folder of the project, then run again`]);
+  assert.deepEqual(fs.readdirSync(away).sort(), ['a.md', 'index.json'], 'the bundle was written through the link');
 });

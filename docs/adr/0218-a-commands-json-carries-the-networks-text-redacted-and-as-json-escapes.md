@@ -1,6 +1,6 @@
 # ADR-0218 — A command's JSON carries the network's and a package's text redacted and as JSON's own escapes, its lines escape every field the network wrote, and the operator's own folder prints as typed
 
-- **Date:** 2026-11-08 (amended twice on 2026-11-09 and on 2026-11-10, below)
+- **Date:** 2026-11-08 (amended twice on 2026-11-09 and twice on 2026-11-10, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/render.mjs` (`printable`'s `asGiven`; the new `printableJson` and
   `cleanStrings`), `fetchproof/bin/collect-remote.mjs` (`--json`, `die`, the run, status and retry
@@ -362,7 +362,8 @@ and decisions this record cites: no flag, check, refusal, code, exit or file for
    the joiners U+200C and U+200D, which print as typed, the rule `contractText` keeps for the unknown's lines, as an
    audit holds the contract's, the map's and the brief's words beside the page's with no field to tell them apart; each
    line feed, and the carriage return before one, kept as the line end it is. `--list` and the run's own lines print a
-   topic, a version, a slug and a failure's reason the same way.
+   topic, a version, a slug and a failure's reason the same way (each as one line since the fourth amendment, below,
+   which found a line end in one printed as a line).
 2. **The contract's other hidden characters show as escapes, and three texts said otherwise** (C15c-F3). `contractText`
    keeps the two joiners as typed and nothing else, so an emoji's U+FE0F - which the rainbow flag, heart on fire and the
    keycaps hold - and a directional mark, U+200F or U+061C, print as escapes in the unknown's lines. The second
@@ -387,10 +388,42 @@ Rejected alternatives:
 
 Consequences:
 
-- `audit --show`, `--list` and the run's lines hold no raw character `printable` escapes but the joiners.
+- `audit --show`, `--list` and the run's lines hold no raw character `printable` escapes but the joiners, and the line
+  ends of the audit `--show` prints (true of `--list` and of `--zip`'s line since the fourth amendment, below).
 - evidence-context's unknown lines show an emoji's U+FE0F and a directional mark as escapes, as they did; the texts say
   so. The first and second amendments' "Not covered" items for `audit --show` are covered here.
 
 Trigger to revisit, added: an audit's reader found needing a character `printableLines` escapes as typed - a script
 that needs another default-ignorable character to be read: keep that one as typed too, as the second amendment's
 trigger says for the contract.
+
+## Amendment, 2026-11-10 - a field `audit` prints is one line, and the bundle's name prints escaped
+
+The re-review of 90d6b4e (2026-11-09), C41-F2 (low, not a regression): the third amendment's item 1 was incomplete. A bug
+fix under ADR-0117, done under the instruction and decisions this record cites: no flag, check, code, exit or file format
+is added; the refusal of a bundle's name that the fix leans on is ADR-0250's.
+
+1. **One field, one line.** `--list` and the run's lines printed a topic, a slug, a version and a reason through
+   `printableLines`, which keeps a line feed, and the carriage return before one, as a document's line ends: a manifest
+   topic holding them printed as three lines, two of them beginning PASS. Now every line of `audit` but the audit
+   `--show` prints is written through `printableLine` (render.mjs): run by run between the joiners, which print as typed,
+   each other run through `printable`, a line feed and a carriage return escaped with the rest. `printableLines` prints
+   `--show`'s document alone, its line ends kept, and is built on it.
+2. **The bundle's name prints escaped.** `audit --zip` printed the name it wrote - the manifest's key, version and date
+   - as it stood: a key holding U+2028 and a date holding U+0085 reached stdout raw, and on Windows a key holding ESC and
+   BEL made a name the write failed on, whose error the command re-threw and Node printed, the clipboard write raw. Its
+   success line and the failure `writeFailure` names now print through `printableLine`; a name holding a character
+   `printable` escapes is refused before the write, in words printed so (ADR-0250), so neither the file nor an error
+   naming it raw is made.
+
+Rejected alternatives:
+
+- **`printable` for a single field** (the re-review's remedy). It escapes the joiners, so a Persian topic would print
+  escapes where it is joined, which the second amendment decided against for the contract's lines and the third for
+  `audit`.
+- **Catch every error of the `--zip` branch and print its message escaped.** A genuine bug would lose its stack, and on
+  Linux the bundle would still be written under its hidden name.
+
+Consequences: `audit --list`, `--zip` and the run's lines hold no raw character `printable` escapes but the joiners, and
+no line end of a field; `--show` keeps its document's line ends. The CLI test of the third amendment's name ("nor a line
+of its making") holds for `--list` now; a test of a topic holding LF and CR LF and of the bundle's name pins it.

@@ -6,7 +6,7 @@
 
 import { parseFlags, refuseUnknownFlags, checkFlagValues, PATHS, kitCommand, writeFailure, exitAfterFlush } from '../lib/core.mjs';
 import { writeAudit, listVersions, resolveVersion, zipAudit, readAuditFile } from '../lib/audit.mjs';
-import { heading, printableLines } from '../lib/render.mjs';
+import { heading, printableLines, printableLine } from '../lib/render.mjs';
 import { isGatedOrRefuse } from '../lib/gate.mjs';
 import { GATE_MARKERS } from '../lib/scaffold.mjs';
 const { flags } = parseFlags(process.argv.slice(2));
@@ -25,11 +25,15 @@ if (flags.topic !== undefined && !flags.zip) {
 }
 const root = process.cwd();
 // What this command reads from research/audits/ - an audit's text, the manifest's topics, slugs and file names -
-// travels with the corpus and holds a page's text and a request's words: it is printed through `printableLines`,
-// so a page's ESC sequence, U+2028 or U+0085 prints as an escape, not as a terminal's command or a line of its
-// making, and the contract's joiners print as typed (found while fixing the re-review of 2fe548f, C15-F2;
-// ADR-0218, amended).
-const shown = printableLines;
+// travels with the corpus and holds a page's text and a request's words: it is printed escaped, so a page's ESC
+// sequence, U+2028 or U+0085 prints as an escape, not as a terminal's command or a line of its making, and the
+// contract's joiners print as typed (found while fixing the re-review of 2fe548f, C15-F2; ADR-0218, amended). An
+// audit `--show` prints is a document, its line ends kept (`printableLines`); every other line prints one field or a
+// sentence naming them - a topic, a slug, a version, a date, the bundle's name, a refusal - and a line feed or a
+// carriage return in one is escaped too (`printableLine`): `--list` printed a topic holding them as lines beginning
+// PASS, and `--zip` printed the bundle's name raw (the re-review of 90d6b4e, C41-F2).
+const shown = printableLine;
+const shownFile = printableLines;
 
 if (flags.help) {
   process.stdout.write(`audit - the immutable, pasteable snapshot of one research pass.
@@ -68,7 +72,7 @@ if (flags.zip) {
   } catch (err) {
     const why = writeFailure(err, root);
     if (!why) throw err;
-    process.stderr.write(`${why}\n`);
+    process.stderr.write(`${shown(why)}\n`);
     process.exit(2);
   }
   if (!result.ok) {
@@ -77,7 +81,7 @@ if (flags.zip) {
     if (result.fix) process.stderr.write(`${shown(result.fix)}\n`);
     process.exit(result.exit);
   }
-  process.stdout.write(`${result.file}  (${result.count} file(s), ${result.bytes} bytes)\n`);
+  process.stdout.write(`${shown(result.file)}  (${result.count} file(s), ${result.bytes} bytes)\n`);
   process.exit(0);
 }
 
@@ -102,7 +106,7 @@ if (typeof flags.show === 'string') {
   if (!held.main) { process.stderr.write(`the manifest records no audit file for "${shown(slug)}" v${shown(held.version)}\n`); process.exit(1); }
   const read = readAuditFile(root, held.main);
   if (read.text === null) { process.stderr.write(`${shown(read.reason)}${read.outside ? ` - refusing to show it. Repair ${PATHS.audits}/index.json` : ''}\n`); process.exit(1); }
-  process.stdout.write(shown(read.text));
+  process.stdout.write(shownFile(read.text));
   await exitAfterFlush(0);
 }
 
@@ -131,8 +135,14 @@ try {
 } catch (err) {
   const why = writeFailure(err, root);
   if (!why) throw err;
-  process.stderr.write(`${why}\n`);
+  process.stderr.write(`${shown(why)}\n`);
   process.exit(2);
+}
+// A name the manifest made that would leave research/audits, or a link there, is refused before anything is written,
+// as `--zip` refuses one (ADR-0250).
+if (result.refused) {
+  process.stderr.write(`${shown(result.reason)}\n${shown(result.fix)}\n`);
+  process.exit(1);
 }
 if (!result.written) {
   process.stdout.write(`${shown(result.reason)}\n`);

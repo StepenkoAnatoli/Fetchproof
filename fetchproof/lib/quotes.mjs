@@ -153,6 +153,16 @@ export function normalizeForMatch(text) {
   // a quote that leaves such a text out is found, and one that drops its backslash is not (C15c-F2,
   // decided in ADR-0238's amendment: read on the quote's side alone, a word-for-word copy would fail).
   return unescapePrinted(String(text ?? ''))
+    // Then every lone surrogate - a surrogate escape with no partner beside it, which `unescapePrinted`
+    // reads as the code unit, as `printable` writes a half an excerpt's cut left alone - dropped, before
+    // NFKC and every other drop. Kept, two of them with a character between that a later step drops - a
+    // zero-width space, `_`, `*`, a backtick, a backslash, a link's syntax - stood together after it and
+    // formed the character they name, so a quote in an astral script or of emoji, written wholly in such
+    // escapes and showing none of its letters, was found (the re-review of 90d6b4e, C41-F1; ADR-0238,
+    // amended). Dropped, a lone half compares as nothing on either side: a quote copied to the end of an
+    // excerpt cut inside a pair is found as before (the re-review of 74647cc's A3), and no half meets
+    // another. A well-formed pair is one character here (the `u` flag), so none is cut.
+    .replace(/\p{Cs}/gu, '')
     .normalize('NFKC')
     // Unicode's format characters (General_Category=Cf): the soft hyphen a PDF extractor
     // leaves at a line break, the zero-width space a docs site puts inside a heading's
