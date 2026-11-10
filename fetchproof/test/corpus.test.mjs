@@ -3055,14 +3055,18 @@ test('a `<` past a `<?` before a character past ASCII that the tagfilter writes 
 // mode alone, the other doubted bodies in both; TLP, TL1, TLL1 and the bodies judged show it in both).
 // The re-review of 4de067e (2026-11-09) added three: C37d-F5, the lines above a table in the item, which GitHub
 // writes with no tag before them too (TLTA, hidden in both modes), where no test held the check; C37d-F6, a bogus
-// comment the block leaves open (TL6), which ends at the first `>` of the text and does not read it as attributes,
-// in words of its own; and C37d-F3, a list a blank line between two of its items makes loose (TLL1), where GitHub
-// writes the `<p>` and shows the table, which no check follows (ADR-0203's rejected "follow the whole list").
+// comment the block leaves open (TL6), which ends at the first `>` GitHub writes after it and does not read the text
+// as attributes, in words of its own; and C37d-F3, a list a blank line between two of its items makes loose (TLL1),
+// where GitHub writes the `<p>` and shows the table, which no check follows (ADR-0203's rejected "follow the whole
+// list"). The re-review of c8ff62d (2026-11-10), C37e-F3: those words said the comment ends at the first `>` in the
+// text, but GitHub writes a typed `>` as `&gt;`, which ends no comment (G8: it runs on to the `>` of the `</li>`
+// GitHub writes, and both modes show the table, 2026-11-09 - refused, as the amendment of ADR-0203 reads a bogus
+// comment the text may leave at the item's end).
 test('a paragraph on the next line of a list item whose HTML block left a tag open makes the tables after it doubt, as GitHub may write it with no tag before it', () => {
   const T = liveTable('OPEN');
   const Q = "'";
   const tight = (reader) => `an HTML tag that starts at line 5 is left open${reader ? ` in ${reader}` : ''} where its HTML block ends in a list item, and where the list is tight GitHub writes the paragraph at line 6 with no tag before it, so ${reader ? 'that rendering' : 'the browser'} reads its text as the tag's attributes, where a quote mark can keep the tag open past the table`;
-  const bogus = 'the `<!x` at line 5 is left open as a bogus comment where its HTML block ends in a list item, and where the list is tight GitHub writes the paragraph at line 6 with no tag before it, so the browser ends the comment at the first `>` in its text and reads what follows as HTML';
+  const bogus = 'the `<!x` at line 5 is left open as a bogus comment where its HTML block ends in a list item, and where the list is tight GitHub writes the paragraph at line 6 with no tag before it, so the browser ends the comment at the first `>` GitHub writes after it and reads what follows as HTML';
   const CLOSE = 'close the tag inside its block';
   const later = ['', '<div x="">', '', T];
   // [id, lines, why, the header in doubt, which the checks read (line 10 if not given), remedy]
@@ -3088,6 +3092,10 @@ test('a paragraph on the next line of a list item whose HTML block left a tag op
     assert.deepEqual([tableHidden(text, HEADERS.unknowns)?.kind, tableHidden(text, HEADERS.unknowns)?.line], ['doubt', line], id);
     assert.equal(refusal(text), `refusing to write to research/DISCOVERY.md: the table at line ${line} cannot be judged: ${why}, so no check can tell whether GitHub shows it. A row written now could go to a table GitHub hides. ${remedy[0].toUpperCase()}${remedy.slice(1)}, then run again.`, id);
   }
+  // G8: a typed `>` in the text, which GitHub writes `&gt;`; the reading finds no table past the comment.
+  const g8 = page(['- <?x ?> <!x', '  a > b', '', T].join('\n'));
+  assert.deepEqual([parseTable(g8, HEADERS.unknowns).found, splits(parseTable(g8, HEADERS.unknowns)).map((p) => p.line)], [false, [8]]);
+  assert.equal(refusal(g8), `refusing to write to research/DISCOVERY.md: the table at line 8 cannot be judged: ${bogus}, so no check can tell whether GitHub shows it. A new table could stand beside it and number its own rows from the first id again. Close the \`<!x\` at line 5 with a \`>\` inside its block, then run again.`);
   // A blank line in the item makes the list loose, and GitHub writes the `<p>` (TL2L); a heading, a setext
   // one too, and a table are written after their own tags (TLH, TLS, TLT); link reference definitions alone
   // are written as nothing (TLR); the item ends before the paragraph (TLO); a quoted value takes the text
@@ -3126,6 +3134,18 @@ test('a paragraph on the next line of a list item whose HTML block left a tag op
 // TLF1 (an empty definition), TLF3 (the same, referred to), TLFB (an empty line after it), TLFS (a line of spaces ends
 // it) and TLRB2 (two blank lines), judged. Each body rendered by GitHub, modes gfm and markdown, 2026-11-09, with a
 // sentence after the table; on the code before, every one was judged.
+// The re-review of c8ff62d (2026-11-10), C37e-F1, medium, a false pass: a definition's last line blank in it was read as
+// the definition's, which makes the list loose, but cmark-gfm marks the innermost block open over a blank line and
+// clears its parents (blocks.c, `add_text_to_container`), and an open list or thematic break matches every line
+// (`check_open_blocks`) where an empty item takes no blank line. So past a definition that ends in a thematic break, or
+// in a list whose last item is empty, the definition is not marked and the list stays tight: GitHub hid the table in
+// both modes where the kit judged it and the writers wrote into it (A1, an empty item; A2, the blank line six spaces,
+// which continue the definition; A3, the empty item second; A4, below an empty first line; A5, an ordered one; A6, two
+// blank lines; A7, the item on the definition's line; B4, B4b and B4c, a thematic break so). A heading, a block quote,
+// a closed fence, an HTML block of type 6 or a table there does not take the blank line, and the definition is marked
+// (B3, B1, B7, B6, B11); a line of two tabs continues the definition and is its own blank line (B9), and one tab ends
+// it (B10): judged, and GitHub shows the table. Each body rendered by GitHub, modes gfm and markdown, 2026-11-09, with
+// a sentence after the table; on the code before, every one was judged.
 test('a paragraph after footnote definitions or link reference definitions alone in a list item is read as the one GitHub may write inside the tag an HTML block left open', () => {
   const T = liveTable('OPEN');
   const Q = "'";
@@ -3140,6 +3160,16 @@ test('a paragraph after footnote definitions or link reference definitions alone
     ['TLFF', ['- <?x ?> <div x', '  [^1]: ~~~', '', `  a=${Q}b c`, ...later], 12, 8],
     ['TLRF', ['- <?x ?> <div x', '  [r]: /u', '  [^1]: <!-- c -->', `  a=${Q}b c`, ...later], 12, 8],
     ['TLRB', ['- <?x ?> <div x', '  [r]: /u', '', `  a=${Q}b c`, ...later], 12, 8],
+    ['A1', ['- <?x ?> <div x', '  [^1]: <!-- c -->', '      -', '', `  a=${Q}b c`, ...later], 13, 9],
+    ['A2', ['- <?x ?> <div x', '  [^1]: <!-- c -->', '      -', '      ', `  a=${Q}b c`, ...later], 13, 9],
+    ['A3', ['- <?x ?> <div x', '  [^1]: <!-- c -->', '      - y', '      -', '', `  a=${Q}b c`, ...later], 14, 10],
+    ['A4', ['- <?x ?> <div x', '  [^1]:', '      -', '', `  a=${Q}b c`, ...later], 13, 9],
+    ['A5', ['- <?x ?> <div x', '  [^1]: <!-- c -->', '      1.', '', `  a=${Q}b c`, ...later], 13, 9],
+    ['A6', ['- <?x ?> <div x', '  [^1]: <!-- c -->', '      -', '', '', `  a=${Q}b c`, ...later], 14, 10],
+    ['A7', ['- <?x ?> <div x', '  [^1]: -', '', `  a=${Q}b c`, ...later], 12, 8],
+    ['B4', ['- <?x ?> <div x', '  [^1]: <!-- c -->', '      ***', '', `  a=${Q}b c`, ...later], 13, 9],
+    ['B4b', ['- <?x ?> <div x', '  [^1]: ***', '', `  a=${Q}b c`, ...later], 12, 8],
+    ['B4c', ['- <?x ?> <div x', '  [^1]: <!-- c -->', '      ***', '', '', `  a=${Q}b c`, ...later], 14, 10],
   ]) {
     const text = page(body.join('\n'));
     const table = parseTable(text, HEADERS.unknowns);
@@ -3152,12 +3182,84 @@ test('a paragraph after footnote definitions or link reference definitions alone
     ['TLFB', ['- <?x ?> <div x', '  [^1]: <!-- c -->', '', `  a=${Q}b c`, ...later], 12],
     ['TLFS', ['- <?x ?> <div x', '  [^1]: <!-- c -->', '  ', `  a=${Q}b c`, ...later], 12],
     ['TLRB2', ['- <?x ?> <div x', '  [r]: /u', '', '', `  a=${Q}b c`, ...later], 13],
+    ['B1', ['- <?x ?> <div x', '  [^1]: <!-- c -->', '      > q', '', `  a=${Q}b c`, ...later], 13],
+    ['B3', ['- <?x ?> <div x', '  [^1]: <!-- c -->', '      # h', '', `  a=${Q}b c`, ...later], 13],
+    ['B6', ['- <?x ?> <div x', '  [^1]: <!-- c -->', '      <div>', '', `  a=${Q}b c`, ...later], 13],
+    ['B7', ['- <?x ?> <div x', '  [^1]: <!-- c -->', '      ~~~', '      x', '      ~~~', '', `  a=${Q}b c`, ...later], 15],
+    ['B11', ['- <?x ?> <div x', '  [^1]: <!-- c -->', '      | a |', '      |---|', '', `  a=${Q}b c`, ...later], 14],
+    ['B9', ['- <?x ?> <div x', '  [^1]: <!-- c -->', '\t\t', `  a=${Q}b c`, ...later], 12],
+    ['B10', ['- <?x ?> <div x', '  [^1]: <!-- c -->', '\t', `  a=${Q}b c`, ...later], 12],
   ]) {
     const text = page(body.join('\n'));
     const table = parseTable(text, HEADERS.unknowns);
     assert.deepEqual([table.found, table.line, statuses(text), splits(table)], [true, line, [['U-1', 'OPEN']], []], id);
     assert.equal(tableHidden(text, HEADERS.unknowns), null, id);
   }
+});
+
+// The reader gate's batch 1 (2026-11-09; ADR-0239, amended 2026-11-10), new: a tag of a table's part written raw in a
+// cell - a page's row `| U-01 | q | Note it </tr > ... | OPEN |  |` - is raw HTML GitHub writes as it stands, and the
+// browser reads it as the HTML standard's "in cell" insertion mode does: a start tag of a table's part ends the cell,
+// `<td>` and `<th>` opening another and the rest ending its row too; an end tag of the table, of the row or of the row
+// group the cell is in ends them; and `<table>` opens a table inside the cell. GitHub showed that row cut short and its
+// Status as a row of its own, in both modes, where the kit judged the table and the writers would have written into
+// it. Such a tag makes its table doubt now, with the remedy to write its `<` as `&lt;`; the writers write it escaped
+// already (ADR-0207). Each tag below rendered by GitHub, modes gfm and markdown, in a row of the Unknowns table with a
+// sentence after it (G2's smallest shapes 2026-11-09, the rest 2026-11-10): `</tr` before a vertical tab is a tag to
+// the markdown rendering alone, and `</td>`, the end tag of a row group the cell is not in, and a `<table>` the cell
+// closes holding no row are shown as read. On the code before, every table here was judged.
+test("a tag of a table's part written raw in a cell makes its table doubt, as the browser builds that table otherwise", () => {
+  const VT = String.fromCharCode(11);
+  const BT = '`';
+  const row = (cell) => [U_TABLE, `| U-1 | q | ${cell} | OPEN |  |`, uRow('U-2', 'OPEN')].join('\n');
+  const head = (cell) => [`| ID | Unknown | Why it blocks the build ${cell} | Status | Evidence |`, '|---|---|---|---|---|', uRow('U-2', 'OPEN')].join('\n');
+  const words = (tag, line, effect, reader = 'the browser') => `the raw HTML at line ${line} holds a ${BT}${tag}${BT} in a cell, which GitHub writes as it stands, and ${reader} reads it as part of the table: it ${effect}`;
+  const remedy = (tag, line, which = '') => `write ${which}${BT}${tag.slice(0, -1)}${BT} at line ${line} as ${BT}&lt;${tag.slice(1, -1)}${BT}`;
+  const ROW = 'ends the cell and its row there, and reads what follows as another row';
+  const CELL = 'ends the cell there and opens another, which moves the cells after it one place on';
+  // [id, body, the tag the words name, its line, what the browser does with it, who reads it so]
+  const doubted = [
+    ...['</tr>', '<tr>', '</tbody>', '<tbody>', '<caption>', '<colgroup>', '<col>', '<thead>', '<tfoot>'].map((tag) => [tag, row(tag), tag, 7, ROW]),
+    ...['<td>', '<th>'].map((tag) => [tag, row(tag), tag, 7, CELL]),
+    ['</table>', row('</table>'), '</table>', 7, 'ends the table there, and the rows after it are not in it'],
+    ['<table>', row('<table>'), '<table>', 7, 'opens a table inside the cell, which takes in the cells and rows after it'],
+    ['a whole table', row('<table><tr><td>x</td></tr></table>'), '<table>', 7, 'builds a table inside the cell, with rows of its own'],
+    ['</thead> in the header', head('</thead>'), '</thead>', 5, ROW],
+    ['</tr> in the header', head('</tr>'), '</tr>', 5, ROW],
+    ['</tr> before a vertical tab', row(`</tr${VT}>`), '</tr>', 7, ROW, "GitHub's markdown rendering"],
+  ];
+  for (const [id, body, tag, line, effect, reader] of doubted) {
+    const text = page(body);
+    const table = parseTable(text, HEADERS.unknowns);
+    assert.deepEqual([table.found, table.line, splits(table).map((p) => p.line)], [true, 5, [5]], id);
+    assert.ok(splits(table)[0].detail.endsWith(` cannot be judged: ${words(tag, line, effect, reader)}, so no check can tell whether GitHub shows it - ${remedy(tag, line)}`), `${id}: ${splits(table)[0].detail}`);
+    assert.deepEqual([tableHidden(text, HEADERS.unknowns)?.kind, tableHidden(text, HEADERS.unknowns)?.line], ['doubt', 5], id);
+  }
+  assert.equal(refusal(page(row('</tr>'))), `refusing to write to research/DISCOVERY.md: the table at line 5 cannot be judged: ${words('</tr>', 7, ROW)}, so no check can tell whether GitHub shows it. A row written now could go to a table GitHub hides. W${remedy('</tr>', 7).slice(1)}, then run again.`);
+  // The remedy names which of the same text on the physical line to write so (here past a code span in the cell
+  // before), and followed one tag at a time it leaves the table judged.
+  for (const [cells, which] of [[`${BT}</tr>${BT} | </tr>`, 'the second '], ['a </tr> b </tr> c | w', 'the first '], ['a &lt;/tr> b </tr> c | w', '']]) {
+    const table = parseTable(page([U_TABLE, `| U-1 | ${cells} | OPEN |  |`].join('\n')), HEADERS.unknowns);
+    assert.ok(splits(table)[0]?.detail.endsWith(` - ${remedy('</tr>', 7, which)}`), `${cells}: ${splits(table)[0]?.detail}`);
+  }
+  // Shown as read: `</td>` ends the cell alone and the row keeps its cells, the end tag of a row group the cell is not
+  // in is dropped, and a table the cell closes holding no row stands in it; in a code span, or with its `<` written
+  // `&lt;`, a tag is text.
+  for (const [id, body] of [
+    ['</td>', row('</td>')], ['</thead>', row('</thead>')], ['</tfoot>', row('</tfoot>')], ['</tbody> in the header', head('</tbody>')],
+    ['<table>x</table>', row('<table>x</table>')], ['in a code span', row(`${BT}</tr>${BT}`)], ['the remedy followed', row('a &lt;/tr> b &lt;/tr> c')],
+  ]) {
+    const text = page(body);
+    const table = parseTable(text, HEADERS.unknowns);
+    assert.deepEqual([table.found, table.line, splits(table), tableHidden(text, HEADERS.unknowns)], [true, 5, [], null], id);
+  }
+  // The writers write such a tag with its `<` escaped (ADR-0207), and the table stays judged.
+  const dir = makeProject();
+  appendRow(dir, PATHS.discovery, HEADERS.unknowns, ['U-1', 'q', 'a </tr> b <td> c </table>', 'OPEN', '']);
+  appendRow(dir, PATHS.discovery, HEADERS.unknowns, ['U-2', 'q', 'w', 'OPEN', '']);
+  const written = readText(resolve(dir, PATHS.discovery));
+  const table = parseTable(written, HEADERS.unknowns);
+  assert.deepEqual([table.rows.map((r) => r.ID), splits(table), tableHidden(written, HEADERS.unknowns)], [['U-1', 'U-2'], [], null]);
 });
 
 // The re-review of 04f91ef, C37c-F2: a carriage return alone ends a line on GitHub, so a text can stand on
@@ -3300,6 +3402,28 @@ test('the reader takes linear time on many texts whose raw HTML leaves something
   for (const [name, body, size, line, doubt] of cases) {
     const { superlinear, result: table } = equalWork(body, (text) => parseTable(page(text), HEADERS.unknowns), { size });
     assert.deepEqual([table.found, table.line, table.rows.map((r) => r.ID), splits(table).map((p) => p.line)], [true, line, ['U-1'], doubt], name);
+    assert.equal(superlinear, null, `${name}: ${superlinear} - the reader is not linear`);
+  }
+});
+
+// The re-review of c8ff62d (2026-11-10), C37e-F2, low, a cost regression of c8ff62d: the opener a refusal names was
+// counted over the whole physical line at every block end in a list item that leaves the browser in a bogus comment,
+// and for every footnote definition that leaves the two readings apart, so one line of many such blocks parted by a
+// carriage return alone took time in its square - about 2.3 s for 4,000 list items, where the parent of c8ff62d took
+// 0.12 s. It is counted where the words are made, once per refusal. Timed against itself (equalWork), not against a
+// wall clock: at these sizes the code before reads about 6x to 7x against itself, this reader under 1x.
+test('the reader takes linear time on one line of many blocks a carriage return alone parts', () => {
+  const T = liveTable('OPEN');
+  const CR = String.fromCharCode(13);
+  const cases = [
+    // A list item whose HTML block leaves a bogus comment open, 6,000 times on one line below the table: judged.
+    ['6,000 list items', (k) => Array.from({ length: k }, () => '- <?x ?> <!x').join(CR), 6_000],
+    // A footnote definition whose HTML block leaves the two readings apart, 4,000 times on that line: judged.
+    ['4,000 footnote definitions', (k) => Array.from({ length: k }, (_, i) => `[^f${i}]: <?= <br x="?>" <!--`).join(CR), 4_000],
+  ];
+  for (const [name, below, size] of cases) {
+    const { superlinear, result: table } = equalWork(below, (text) => parseTable(page(`${T}\n\n${text}`), HEADERS.unknowns), { size });
+    assert.deepEqual([table.found, table.line, table.rows.map((r) => r.ID), splits(table)], [true, 5, ['U-1'], []], name);
     assert.equal(superlinear, null, `${name}: ${superlinear} - the reader is not linear`);
   }
 });

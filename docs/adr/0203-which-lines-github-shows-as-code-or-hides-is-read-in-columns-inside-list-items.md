@@ -12,8 +12,9 @@
   to G-6, ADR-0206 (2026-11-08), the fresh-eyes review of #441 and #442 (2026-11-08), I-F1
   and I-F2, and the re-reviews of 934a194 (2026-11-08), C37-F1 to C37-F3, of 09fba94
   (2026-11-09), C37b-F1 to C37b-F6, of 04f91ef (2026-11-09), C37c-F1 to C37c-F3, of a638fba
-  (2026-11-09), C36e-F1 to C36e-F3, of 4de067e (2026-11-09), C37d-F1 to C37d-F6, and of
-  ef0eb1c (2026-11-09), C36f-F2
+  (2026-11-09), C36e-F1 to C36e-F3, of 4de067e (2026-11-09), C37d-F1 to C37d-F6, of
+  ef0eb1c (2026-11-09), C36f-F2, and of c8ff62d (2026-11-10), C37e-F1 to C37e-F3, and the
+  reader gate's first batch of random pages (2026-11-09; ADR-0239)
 - **Extends:** the F01 fix of the same branch (independent audit 2026-11-04, F01: a table in a
   code block or an HTML comment is not the table), which had no ADR
 - **Freeze (ADR-0117):** a bug fix. F01's rule is that a table GitHub shows as code or hides is
@@ -908,10 +909,13 @@ fix under ADR-0117: no new check, flag, error code or format; the refusal is dec
   (a definition whose fence takes the empty line after it), TLRF (link reference definitions, then a definition) and
   TLRB (link reference definitions, then a blank line). The tag's record is now carried past them. Past a footnote
   definition opened on the line after it, to the definition's last line - unless that line is blank in the definition
-  itself, not in a fence, an indented code block or an HTML block of type 1 to 5 it holds: cmark-gfm marks the
-  definition then (blocks.c, `last_line_blank`), which makes the list loose, and GitHub writes the `<p>` (TLF1, an
-  empty definition; TLFB, an empty line after one: shown, judged). A line of spaces ends a definition and is a blank
-  line of the item, which makes the list loose too (TLFS: judged). Past a paragraph of link reference definitions
+  itself, not in a fence, an indented code block or an HTML block of type 1 to 5 it holds, nor past a thematic break
+  or a list it holds: cmark-gfm marks the definition then (blocks.c, `last_line_blank`), which makes the list loose,
+  and GitHub writes the `<p>` (TLF1, an empty definition; TLFB, an empty line after one: shown, judged). A line of
+  spaces short of four columns past the item's content ends a definition and is a blank line of the item, which makes
+  the list loose too (TLFS: judged); one that reaches them is a blank line in the definition. (Corrected in place,
+  2026-11-10, by the amendment below: this named no thematic break or list, and said a line of spaces ends a
+  definition.) Past a paragraph of link reference definitions
   alone, to its last line, or to the blank line that ended it: cmark-gfm marks that blank line on the paragraph and
   then drops the paragraph, so the blank line leaves the list tight (TLRB, hidden in both modes); a second one is the
   block's and makes it loose (TLRB2: judged).
@@ -951,7 +955,8 @@ Rejected alternatives:
 
 - **Carry the record past a footnote definition whatever its last line** (the re-review's cruder option). It refuses
   TLF1, TLF3 and TLFB, whose definition ends on a line blank in it, where GitHub writes the `<p>` and shows the table;
-  the line the block pass is on tells them apart.
+  the block open over that line tells them apart (corrected in place, 2026-11-10, by the amendment below: this said
+  the line the block pass is on).
 - **Count a blank line after link reference definitions as one that makes the list loose**, as every other blank line
   in an item is. GitHub hid TLRB in both modes: cmark-gfm marks that line on the paragraph it then drops.
 - **Take a text's footnote from its line, and skip a line a dropped definition shares** (the amendment above, and the
@@ -1007,3 +1012,92 @@ Consequences:
 
 Trigger to revisit: GitHub's autolink extension ends a bare link otherwise (ADR-0207's trigger) - read it as GitHub
 does in `urlMatch`, `wwwMatch` and `linkStop`, and the remedy follows.
+
+## Amendment, 2026-11-10 - a blank line is the open block's it reaches, a tag of a table's part in a cell is read, and the opener is counted once
+
+The re-review of c8ff62d (2026-11-10), the commit of the amendment above, found that amendment's rule for a definition's
+last line short of cmark-gfm's (C37e-F1, medium, a false pass - not a regression: the reader before it judged the same
+pages), the markup its remedies name counted at a cost in the square of a line (C37e-F2, low, a regression of that
+commit), and the bogus comment's words wrong (C37e-F3, low). The reader gate's first batch of 2,000 random pages
+(ADR-0239, amended 2026-11-10) found a shape no ADR named, on one page in both modes: a tag of a table's part written
+raw in a cell. Every shape below was rendered in both of `gh api markdown`'s modes on 2026-11-09 or 2026-11-10. A bug
+fix under ADR-0117: no new check, flag, error code or format; the refusal is decision 8's (`table-split`, and
+`TABLE_HIDDEN` from the writers), in words of its own. Read either way, the freeze is lifted for these items by the
+owner's instruction of 2026-11-06 to do every fix the audits found (`fetchproof-audit-rest-brief-2026-11-06.md`, "The
+owner's words") and the owner's decisions of 2026-11-08 (`fetchproof-audit-rest-owner-decisions.md`, D4).
+
+- **A blank line is the innermost open block's** (C37e-F1). The amendment above carried the tag's record past a
+  footnote definition to its last line, unless that line was blank in the definition itself, which cmark-gfm marks.
+  But cmark-gfm marks the innermost block open over a blank line and clears the mark of each block that holds it
+  (blocks.c, `add_text_to_container`), and an open list or thematic break matches every line (`check_open_blocks`),
+  where an empty list item takes no blank line. So a blank line after a definition's thematic break, or after the
+  empty last item of a list the definition holds, is that block's, however many follow: the definition is never
+  marked, the list stays tight, and GitHub writes the paragraph inside the tag. The re-review's A1 to A7 (an empty
+  item; past a line of six spaces, which continues the definition; second; below an empty first line; ordered; past
+  two blank lines; on the definition's line) and B4, B4b and B4c (a thematic break so) hid the table in both modes
+  where the reader judged it and the writers wrote into it. The reader now marks a footnote definition in which a
+  thematic break or a list item opens directly (`taker`), clears the mark when any other block opens there, and
+  carries the record past its blank line while the mark stands. A heading, a block quote, a closed fence, an HTML
+  block of type 6 and a table there take no blank line, so the definition is marked past them, as before (B3, B1,
+  B7, B6 and B11: shown, judged). A line of spaces short of four columns past the item's content ends the definition
+  and is the item's blank line (one tab, B10); one that reaches them is the definition's (two tabs, B9; six spaces,
+  A2): the amendment above said a line of spaces ends a definition.
+- **The markup counted once** (C37e-F2). The amendment above counts which of its spelling the markup a remedy names
+  is over the whole line (C37d-F4). The reader counted it at every block end in a list item that left the browser in
+  a bogus comment, and for every footnote definition that left the two readings apart, so one line of N such blocks
+  parted by a carriage return alone was read in time N squared: 2.3 s for 4,000 list items `- <?x ?> <!x`, where the
+  reader before c8ff62d took 0.12 s, and 2.6 s for 4,000 such definitions. Each record now keeps the line and the
+  place (`sinceAt`), and `doubtWords` counts once, where the words are made: 61 ms and 132 ms. The tests time it
+  against itself (equalWork), not against a wall clock.
+- **A bogus comment ends at the first `>` GitHub writes** (C37e-F3). The amendment above says so; the reader's words
+  said "the first `>` in its text", and GitHub writes a typed `>` as `&gt;`, which ends no comment (G8: it runs on to
+  the `>` of the `</li>` GitHub writes, and both modes show the table). They say "the first `>` GitHub writes after
+  it" now. G8 is still refused, as the shape the amendment above names: the text leaves the bogus comment at the
+  item's end.
+- **A tag of a table's part in a cell** (the reader gate's first batch). GitHub writes raw HTML in a cell as it stands
+  (none of these names is on its tagfilter's list), and the browser builds the table from GitHub's cells and the tags
+  a cell holds, as the HTML standard's "in cell" insertion mode reads them: a start tag of `caption`, `col`,
+  `colgroup`, `tbody`, `tfoot`, `thead` or `tr` ends the cell and its row, and of `td` or `th` the cell, opening
+  another; the end tag of the table, of the row, or of the row group the cell is in (`</thead>` in the header,
+  `</tbody>` in a row) ends them; `<table>` opens a table inside the cell, which takes in the cells and rows after it
+  unless the cell closes it. The batch's page - `| U-01 | q | Note it </tr > ... | OPEN |  |` above
+  `| U-02 | LIVE | w | OPEN |  |` - showed U-01 cut short and its Status as a row of its own, in both modes, where the
+  reader judged the table. The browser's reading and the markdown rendering's (which ends a tag's name where its own
+  name characters end: `</tr` before a vertical tab is a tag to it alone, rendered so) now note in each cell the first
+  tag that changes the table (`cellTag`), and the table is in doubt (`why` 'part'), with the remedy to write that
+  tag's `<` as `&lt;`, naming which of its spelling on the line where the line holds more than one: "write `</tr` at
+  line 7 as `&lt;/tr`". Judged, and rendered so: `</td>`, which ends the cell alone, the row keeping its cells; the
+  end tag of a row group the cell is not in, which is dropped (`</thead>` and `</tfoot>` in a row, `</tbody>` in the
+  header); and a `<table>` the cell closes holding no row (one of the batch's pages holds one). `</th>` is read as
+  `</td>` is, by the same rule of the standard. The writers write such a tag with its `<` escaped already (ADR-0207,
+  amended 2026-11-10).
+- **Read more strictly than GitHub, and named here** (decision 8's "errs to a refusal"): a `<table>` the cell closes
+  holding a row or a cell. The browser builds it inside the cell, with rows of its own, and the corpus's verdicts,
+  which take every row under a table, take them as the outer table's (rendered: both modes' verdicts hold the inner
+  row as a row of the outer table, cut short); whether GitHub's table then holds just the kit's rows is what no check
+  reads. And G8, above.
+- **Measured.** ADR-0239's corpus, now 4,529 pages with the batch's 2,000 and the re-review's 34: no false pass,
+  where the code before had 11 (the batch's page, A1 to A7, B4, B4b and B4c), and 161 over-refusals, each named, the
+  same 161 on the code before. The repository's 1,229 Markdown files read as before, for each of the kit's headers.
+- **The words.** The amendment above said a definition's last line blank in it makes the list loose, that a line of
+  spaces ends a definition, and, in a rejected alternative, that the line the block pass is on tells the shapes
+  apart: corrected in place, each marked. ARCHITECTURE's corpus row and the CHANGELOG's entry for that amendment are
+  corrected in place too.
+
+Rejected alternatives:
+
+- **Carry the record past a definition whose last block is a thematic break or a list, whatever its last line** (the
+  re-review's second option). It reads the same pages, as such a definition takes no blank line of its own; it is
+  stated by what the block pass sees last, where the mark follows cmark-gfm's rule for the blank line itself, which a
+  later block that opens there clears.
+- **Count the markup within the part of the line, as before c8ff62d**: the remedy names the line, and the count in
+  the part named the wrong `<br` (C37d-F4). Counted where the words are made, it is the same count, once.
+- **Refuse any tag in a cell**: GitHub shows `<b>`, `<br>` and `<sup>` in place, and the writers' rows hold none.
+- **Follow the browser's table building whole** (the "in table", "in row" and "in cell" modes, foster parenting):
+  modelled exactly, that is the browser (decision 8); the first tag that changes the table is enough to doubt it.
+- **Judge a `<table>` holding rows inside a cell**: GitHub's table may well hold the kit's rows, but no verdict the
+  corpus keeps can show it, and the remedy costs one `&lt;`.
+
+Trigger to revisit: as the amendments above; or a render of a tag of a table's part in a cell that reads otherwise
+than `cellTag`; or a cmark-gfm release that marks a blank line on another block; or a batch of the gate that draws a
+footnote definition ending in a thematic break or an empty list item and reads otherwise.

@@ -1,6 +1,6 @@
 # ADR-0207 — A cell the kit writes carries no raw HTML: each `<` is escaped, but a URL's
 
-- **Date:** 2026-11-08 (amended twice the same day, three times on 2026-11-09 and once on 2026-11-10, below)
+- **Date:** 2026-11-08 (amended twice the same day, three times on 2026-11-09 and twice on 2026-11-10, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/corpus.mjs` (`escapeRawHtml`; `escapedCells` behind `appendRow` and
   `upsertRow`), `fetchproof/lib/artifact-state.mjs` (`findingsReviewState`),
@@ -831,3 +831,18 @@ Consequences:
 Trigger to revisit: a plain-text output found printing the map's Topic as written - read it through `unescapeMarkdown`;
 the kit decodes another entity a writer may put in a URL - `shownText` reads it too; cmark-gfm's `MAXBACKTICKS` moves -
 `codeSpan` follows it.
+
+## Amendment, 2026-11-10 - a tag of a table's part in a cell is escaped as any raw HTML is
+
+- **Context.** The reader gate's first batch of random pages (ADR-0239, amended 2026-11-10) found a tag of a table's
+  part - `</tr>`, `<td>`, `</table>` and their kin - written raw in a cell, which GitHub writes as it stands and the
+  browser reads as part of the table: the row is cut, or the table ends. The reader now puts such a table in doubt
+  (ADR-0203, amended 2026-11-10). The question for this ADR was whether the writers could write one.
+- **Decision: no change.** Decision 1 already covers it: every cell but a URL is written with a backslash before each
+  `<` (`escapeRawHtml`), a URL with its `<` as `%3C` (`escapeUrl`), and GitHub writes neither as a tag. Checked on
+  2026-11-10 for each tag of the class - `<caption>`, `<col>`, `<colgroup>`, `<tbody>`, `</tbody>`, `<td>`, `<tfoot>`,
+  `<th>`, `<thead>`, `<tr>`, `</tr>`, `<table>`, `</table>`, a whole table, and `</tr` before a vertical tab - in a
+  prose cell and in a URL, written by `appendRow`: the row was written escaped and both tables read back judged. The
+  reader's test of the shape writes one through `appendRow` and reads the table judged after it.
+
+Trigger to revisit: as the amendments above.

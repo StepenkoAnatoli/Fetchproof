@@ -5,6 +5,34 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a tag of a table's part written raw in a cell, and a footnote definition that ends in a thematic break or
+  an empty list item, no longer let the reader judge a table GitHub hides; the markup a remedy names is counted
+  once; and the gate's frozen corpus takes the reader gate's first batch and the re-review's pages** (the reader
+  gate's first batch of random pages; the re-review of c8ff62d, C37e-F1 to C37e-F3; ADR-0203, ADR-0207 and
+  ADR-0239, amended). A `</tr>`, a `<td>`, a `</table>` or another tag of a table's part written raw in a cell is
+  raw HTML GitHub writes as it stands, and the browser builds the table with it: one page of the batch's 2,000,
+  `| U-01 | q | Note it </tr > ... | OPEN |  |`, showed U-01 cut short and its Status as a row of its own in both
+  modes, while the reader judged the table and the writers would have written into it. The reader now notes the
+  first such tag in a cell, as the browser reads it and as GitHub's markdown rendering does, and refuses the table
+  with the remedy to write that tag's `<` as `&lt;` ("write `</tr` at line 7 as `&lt;/tr`"); `</td>`, the end tag
+  of a row group the cell is not in, and a `<table>` the cell closes holding no row are judged, as GitHub shows
+  them. The writers wrote such a tag escaped already. A footnote definition in a tight list item whose last block
+  is a thematic break, or a list whose last item is empty, leaves the list tight past its blank last line, which
+  cmark-gfm gives to that block, so GitHub writes the item's next paragraph inside the tag an HTML block left open
+  and hides the table in both modes; the reader took the blank line for the definition's and judged the table. It
+  now carries the tag's record past such a definition. Counting which of its spelling the markup a remedy names
+  is, over the whole line at every block end, made one line of thousands of blocks a carriage return alone parts
+  read in time its square (2.3 s for 4,000, where the parent of c8ff62d took 0.12 s); it is counted once, where
+  the words are made (61 ms). A bogus comment's refusal said the comment ends at the text's first `>`, but GitHub
+  writes a typed `>` as `&gt;`, which ends nothing: it says the first `>` GitHub writes after it now. The frozen
+  GitHub corpus (ADR-0239) takes the batch's 2,000 pages and the re-review's 34 - 4,529 pages, 2.44 MB, scanned for
+  paths and secrets - and reads with no false pass and 161 over-refusals, each named; its sentinel clause applies
+  only where no other table led by an `ID` cell stands between the table read and the sentinel, and the 127 pages
+  of the batch where the reader finds no table that both modes show are recorded as a known gap. The entry below,
+  for the re-review of 4de067e, said the record stops at a definition whose last line is blank in it and that the
+  comment ends at the text's first `>`: corrected in place, as are ADR-0203's sentences and the architecture map's.
+  Each shape rendered in both modes, 2026-11-09 or 2026-11-10. Two tests, and three changed.
+
 - **Fixed: a Raw cell, a capture's name and a ledger entry's `raw` are joined as one identity, and a
   spelling only some filesystems fold is named on every machine** (independent audit 2026-11-04, FP-035
   (B-5) and FP-049 (E-6); ADR-0248). The Raw cell was read with every backslash a separator and the
@@ -152,7 +180,8 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   reference definitions alone as nothing, so the paragraph after them is still the first block GitHub writes
   there - inside the tag, where the list is tight: the table below was judged and the writers wrote into it while
   GitHub hid it in both modes. The tag's record is now carried past them, but not past a definition whose last
-  line is blank in it, which makes the list loose; and past the blank line after link reference definitions,
+  line is blank in it and in no thematic break or list it holds, which makes the list loose (corrected in place,
+  2026-11-10: the entry above); and past the blank line after link reference definitions,
   which cmark-gfm marks on their paragraph and then drops with it, so the list stays tight (rendered). A text that
   a carriage return alone puts on a footnote definition's line was read under that line's footnote - skipped
   beside a definition nothing refers to, or read as the footnote's - so the `<title>` in a paragraph, a heading or
@@ -161,8 +190,9 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   counted which of its spelling the markup is in the part of the line a carriage return alone ends, so a line
   holding two `<br` got "write `<br`", which followed on the first left the table hidden; it counts over the line
   it names now ("write the second `<br` at line 5"). Where a block leaves the browser in a bogus comment (`<!x`),
-  the refusal said the paragraph's text is read as the tag's attributes; it says the comment ends at the text's
-  first `>` and what follows is read as HTML, and asks for the comment closed with a `>`. A list made loose by a
+  the refusal said the paragraph's text is read as the tag's attributes; it says the comment ends at the first `>`
+  GitHub writes after it (corrected in place, 2026-11-10: this said the text's first `>`) and what follows is read
+  as HTML, and asks for the comment closed with a `>`. A list made loose by a
   blank line between two of its items is refused as before, now named in ADR-0203 as read more strictly than
   GitHub. The C36e entry below said where an inline comment and a processing instruction end without saying the
   run is counted past the opener, which `<!---->` and `<??>` contradict: corrected in place, as is ADR-0203's

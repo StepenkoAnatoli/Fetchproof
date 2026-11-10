@@ -1,6 +1,6 @@
 # ADR-0239 — The reader is judged against GitHub's own rendering of a frozen corpus, and the hidden-table class closes on 2,000 new random pages with no false pass
 
-- **Date:** 2026-11-09
+- **Date:** 2026-11-09 (amended 2026-11-10, below)
 - **Status:** accepted; N = 2,000 (decision 6) is proposed, for the owner to confirm or change on the phase-1
   pull request
 - **Area:** `fetchproof/test/github-renders.test.mjs` and its fixtures in `fetchproof/test/fixtures/github-renders/`
@@ -144,3 +144,67 @@ Measured 2026-11-09 (the sweep read only; `gh api markdown` one call at a time):
 - The read passes 20 s on the suite's machines, or the fixtures pass the 4 MB the HTML takes today: reopen how
   the corpus is kept and read.
 - The owner sets another N.
+
+## Amendment, 2026-11-10 - the gate's first batch and the re-review of c8ff62d join the corpus, and the sentinel clause is the table's it follows
+
+The first batch of decision 6 - 2,000 new random pages, each rendered once in both modes on 2026-11-09 (4,261 calls,
+none failed) - held 52 false-pass pages against the reader with C36f's fix (the lead's note
+`fetchproof-reader-gate-g2-decisions.md`): 40 of the shapes of C37d-F1 and C37d-F2, six rows with more cells than their
+header (ADR-0244, decision 1 as reworked on 2026-11-10), one a tag of a table's part in a cell (ADR-0203, amended
+2026-11-10), and five where the reader judges an earlier table led by an `ID` cell, which GitHub shows with the
+reader's rows, while a block below it hides the page's later table and the sentinel. The re-review of c8ff62d
+(2026-11-10) rendered 40 pages of its own in both modes, among them a false pass no frozen or batch page held
+(ADR-0203, amended 2026-11-10). The fixes are the reader's; this amendment is the gate's. The freeze reads as in the
+header above.
+
+- **The sentinel clause is the table's it follows** (decision 3). The sentinel line is written after the table the
+  page means; where another table led by an `ID` cell (a header line whose first cell is `ID`, over a delimiter row)
+  stands between the table the reader reads and the sentinel line, the sentinel is that table's, and whether a mode
+  shows it says nothing of the table read. The clause applies only where no such table stands between them. The
+  five pages above pass with it, and eight pages the reader refuses become over-refusals, each of a shape an ADR
+  names (below). It leaves open whether the checks should take an earlier table led by `ID` with other columns -
+  `| ID | A | B |` in a list item, on two of the five pages - as the unknowns table (`namesHeader`: the first column
+  `ID`): every check reads it so, while GitHub shows the unknowns-headed table below with a row cut short, and
+  `appendRow` refuses on the header. No ADR says otherwise, so it is not changed here.
+- **The corpus.** The batch's 2,000 pages join it, the 52 among them (47 refused now, by ADR-0203's amendments and
+  ADR-0244, and the five passing the clause above), and the re-review's 40 renders in each mode, which are 34 pages
+  (six rendered twice, with the same verdicts). Each render was paired with the bytes sent as before - the Markdown
+  written before the render, and every word of six or more letters of the HTML's text in it - and the 22 pages
+  whose Markdown the review's script had written again after its render were rendered again on 2026-11-10 (44
+  calls, one at a time, `gh api rate_limit` read first): each verdict was the one the first render gave. No page
+  already rendered was rendered again otherwise. Every added page was scanned as the corpus was for a path of the
+  machine and for a secret: none. The corpus is 4,529 pages, 4,233 with the same verdict in both modes; the two
+  files are 2.44 MB (1.59 MB of Markdown as JSON strings, 0.85 MB of ids, verdicts and render times), so the
+  deployed kit is that much larger.
+- **The lists.** Against the reader with the fixes of 2026-11-10, no false pass: the known list is still empty. On
+  the code before them, 11 (the batch's page with the tag in a cell, and the re-review's A1 to A7, B4, B4b and B4c).
+  161 over-refusals, each named: the 43 above; 102 of the batch, named when it was judged (each by the ADR or the
+  review that names its shape); 8 more of the batch that the reader refuses since ADR-0203's amendment of 2026-11-09
+  (seven of the shapes that amendment names, one decision 8's); and 8 the sentinel clause now counts - two a
+  row-shaped line GitHub shows apart from the table (ADR-0203, decision 5, and ADR-0204), five a second table a
+  comment, a tag or a select left open may hide (ADR-0203, decision 8, and ADR-0206, decision 2), one a table whose
+  lines a carriage return alone ends (ADR-0203, decision 5). The code before refuses the same 161.
+- **A known gap, not counted: 127 pages.** On 127 of the batch's pages the reader finds no unknowns table while both
+  modes show the live one with its rows. The rule judges a table the reader finds, so these pass it; they fail closed
+  (with no unknowns table, preflight fails), and a later phase is to count them. Trigger: the reader finds a table on
+  one of them (the rule then judges it), a project meets a table GitHub shows that the reader does not find, or that
+  phase starts.
+- **The test's time.** Test 2 reads the 4,529 pages in 4.8 to 10.5 s on the machine they were written on, at low
+  priority beside other work (the test before this amendment read its 2,495 in 2.7 s the same hour): one period of
+  the 60 s watchdog. The trigger's 20 s and 4 MB stand.
+- **The stopping rule** (decision 6) is not met by this batch: the reader was fixed on its pages. The next batch of
+  2,000 new pages is the fresh one; by the lead's note it should draw footnote definitions that end in a thematic
+  break or an empty list item, which no page of the corpus held before the re-review's.
+
+Rejected alternatives:
+
+- **Keep the clause for every table above the sentinel.** It fails a page where the reader and GitHub agree on the
+  table read, on a block below another table; the five pages above would need a line on the known list, which only
+  shrinks.
+- **Drop the sentinel clause.** It is what tells a table shown from one a block above hides with the rest of the page,
+  where no later table is there to say it.
+- **Count the 127 now.** A reading of a table the reader does not find is a rule of its own, outside decision 3, and
+  they fail closed.
+
+Trigger to revisit: as above; or a page where the table between the read one and the sentinel is not the sentinel's
+(a reviewer's shape, rendered).
