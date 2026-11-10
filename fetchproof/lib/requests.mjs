@@ -508,6 +508,19 @@ function fileHash(file) {
 }
 
 /**
+ * What a trusted-result record binds: the hashes of request `id` and of its result as they are now,
+ * `{ requestHash, resultHash }`, or null while either cannot be read. The collector takes them as it
+ * writes the result, so a record it can write only at a later check binds the result it wrote, not
+ * whatever the pulls since have left on disk (round 2 of the phase-2 review of the locks, 2026-11-10,
+ * F2; ADR-0237's amendment of 2026-11-10).
+ */
+export function resultHashes(project, id) {
+  const requestHash = fileHash(path.join(project, REQUESTS_DIR, `${id}.json`));
+  const resultHash = fileHash(path.join(project, REQUESTS_DIR, `${id}.result.json`));
+  return requestHash && resultHash ? { requestHash, resultHash } : null;
+}
+
+/**
  * Remember collector-written results outside the shared repository, bound to their request.
  *
  * The record is written beside the meter first, as a file of its own, and then taken into the meter
@@ -522,13 +535,15 @@ function fileHash(file) {
  * `besideOnly` writes the record beside the meter and stops there, throwing nothing: for a caller
  * whose meter write was refused a moment ago, which would otherwise sit out the lock's whole wait
  * again for a record the next write takes in anyway.
+ *
+ * `hashes` are what the record binds, as `resultHashes` gave them when the result was written; by
+ * default they are taken now. A caller writing the record at a later check passes the ones it took
+ * then: hashed again, the record bound a request the builder had changed since to the old result, and
+ * a result the builder wrote to the collector's name (round 2 of the phase-2 review, F2).
  */
-export function recordTrustedResult(project, id, env = process.env, { besideOnly = false } = {}) {
-  const request = path.join(project, REQUESTS_DIR, `${id}.json`);
-  const result = path.join(project, REQUESTS_DIR, `${id}.result.json`);
-  const requestHash = fileHash(request);
-  const resultHash = fileHash(result);
-  if (!requestHash || !resultHash) return false;
+export function recordTrustedResult(project, id, env = process.env, { besideOnly = false, hashes = resultHashes(project, id) } = {}) {
+  if (!hashes) return false;
+  const { requestHash, resultHash } = hashes;
   const key = resultTrustKey(project, id);
   let kept = true;
   try { writeJson(pendingTrustPath(env, key), { [key]: { requestHash, resultHash } }); } catch { kept = false; /* the meter's write below is all there is */ }

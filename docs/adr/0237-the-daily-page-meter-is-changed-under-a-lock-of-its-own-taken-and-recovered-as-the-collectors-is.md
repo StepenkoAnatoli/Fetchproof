@@ -330,3 +330,117 @@ Triggers, added:
   collector's side, holds the request back rather than failing it (ADR-0173's rule for the
   collector's own conditions).
 - A recorded leftover seen `LOCK_STUCK` for a holder that let go within seconds.
+
+## Amendment, 2026-11-10 - a refusal before the first provider call pauses the queue, a record written late binds what the collector wrote, and a check waits on the meter's lock once
+
+Round 2 of the phase-2 review of the locks and the daily page meter (2026-11-10, fresh eyes on the
+amendment above as built, F1 to F3) found three gaps in it, each driven by a probe on the operator's
+host against the code before this section, and none holds after it. F1 is a regression of the
+amendment above; F2 and F3 came with it.
+
+1. **A refusal before the first provider call pauses the queue in research.mjs's words** (F1). The
+   amendment above, decision 5, settled such a refusal at 0, "so nothing is charged or paused". That
+   held for one request. But the conditions it covers are the collector's - a search provider that
+   cannot run, a Firecrawl CLI of another major, a ledger missing its last newline, a transport that
+   cannot be selected - and every queued request meets them. With nothing paused and research/
+   committed clean, the same check went on to the next request and failed it the same way: three
+   queued requests, three research children, three failed results, each final until the builder
+   edits the request (ADR-0173), and Resume after the repair found nothing to collect. Before the
+   amendment above, the first was failed as unmeasured and the queue paused, and Resume collected
+   the rest. Now a valid report of 0 with a failed exit, nothing stopped and nothing interrupted, is
+   read as that refusal: it is still settled at 0, so nothing is charged; the request is still
+   failed in research.mjs's words; and the queue pauses, in words that say so and end with
+   research.mjs's last line:
+   `research.mjs refused before its first provider call during request <id> in <project>; nothing was charged, and the requests after it wait. Fix the cause, then press Resume. research.mjs said: ...`
+   A failed exit that measured a page pauses nothing, as before (ADR-0149 decision 4, ADR-0152
+   decision 3).
+2. **A record written at a later check binds what the collector wrote** (F2). A trusted-result
+   record that could be written nowhere - the meter's lock held past its wait, and its file beside
+   the meter refused - was kept as the request's name alone, and a later check wrote it by hashing
+   the request and the result as they were then, after the pulls since: a request the builder had
+   changed was recorded with the old result and never collected again; a result the builder wrote
+   was recorded as the collector's, the line ADR-0148 draws; and a result the builder deleted held
+   the request back until a restart. Now the collector takes the two hashes as it writes the result
+   (`resultHashes`, in `requests.mjs`), keeps them with the request, and writes exactly those
+   (`recordTrustedResult`'s `hashes`). A check that finds the request or the result hashing
+   otherwise drops the record, and the cycle takes the request as one with no result of the
+   collector's: a changed request, a builder's result and a deleted one are processed again, as they
+   are without the refusal. A file that is there but whose reading another program refuses for a
+   moment is no change: the record waits for the next check, as it did before; dropped for it, the
+   request would be collected again and its searches paid again.
+3. **A check waits on the meter's lock once** (F3). The amendment above, decision 1, promised in its
+   last point that after one refusal a check's later meter writes skip the lock's wait, so that a
+   check holds the panel for one 10 s wait. The settlement and the record skipped it; the
+   reservation did not. With the lock held by a holder that is not inside a step - another host's
+   lock on a shared folder, a reused pid, a program holding the file - a request refused by
+   validation and a valid one after it held the panel about 20 s, and the second refusal rejected
+   the check. Now a request the check would collect after a refused meter write waits, "the daily
+   page meter refused a write in this check; the next check tries again", and its reservation is not
+   asked for.
+
+Rejected alternatives:
+
+- **Holding the refused request back, waiting, with no result** (F1, the review's further step, and
+  ADR-0173's rule for the collector's own conditions). It is the trigger the amendment above left
+  the owner, not a bug fix: it changes what the builder is told, and it needs the contract row and
+  plan written before research.mjs ran dealt with, the class of F4 above. The pause stops the
+  cascade with what the kit already has.
+- **Asking research.mjs's conditions in auto-collect before the reservation** - the search
+  provider's readiness, the CLI's major, `assertAppendable`. The amendment above rejected it for the
+  ledger; a second copy of research.mjs's checks drifts from the first, and research.mjs refuses
+  them anyway.
+- **Pausing on every failed exit** (F1). A failed run that measured its pages is the request's own
+  outcome, and ADR-0149 decision 4 keeps it out of the queue's way.
+- **Telling the refusal by research.mjs's words or its exit code** (F1). Words are diagnostics,
+  never accounting (ADR-0149), and exit 2 is a credit stop too; the measured 0 is the one received
+  fact.
+- **Re-hashing at the retry and writing only when the files still match** (F2): the files at the
+  retry are not the ones the collector wrote, and nothing then says which they were.
+- **Recording the kept hashes whatever the files now hold** (F2): such a record matches nothing on
+  disk, so the request would stay held back at every check.
+- **A reservation kept for a later check, as a settlement is** (F3): the reservation is the
+  admission (ADR-0152), and no run starts without it.
+- **A shorter wait for the reservation after a refusal** (F3): any wait holds a panel that waits
+  synchronously, and the holder that refused one write a moment ago refuses the next.
+
+**Freeze (ADR-0117).** Bug fixes in what the kit already has: a pause the meter already holds, in
+new words; a record in the format the amendment above lifted the freeze for, binding hashes taken
+earlier; a waiting row's detail. A library export (`resultHashes`) and an option of a library
+function (`recordTrustedResult`'s `hashes`) are no command, flag, configuration key, file format or
+check. No freeze is lifted.
+
+Consequences:
+
+- The amendment above, decision 5: "so nothing is charged or paused" now reads: nothing is charged,
+  the request is failed in research.mjs's words, and the queue pauses in them until the operator
+  presses Resume. Resume without the repair lets the next request meet the same refusal and fail,
+  one request for each Resume, as before the amendment above.
+- For a topic request, decompose runs before research.mjs and refuses a search provider that cannot
+  run, or a transport that cannot be selected, itself. The amendment above, decision 4, settles that
+  failure at 0 and pauses nothing, so one check still fails every queued topic request on such a
+  condition, each for good, and leaves each one's scaffolded folder, as it did before the amendment
+  above, where the failure came before any reservation (driven offline against the parent of that
+  amendment and against this change alike). It is named here, not changed: decompose sends no
+  report, so nothing tells its refusal from a failure after its searches, and pausing on its
+  failures is a decision of its own. A Firecrawl CLI of another major passes decompose and is
+  refused by research.mjs, so it pauses as above.
+- "A check whose meter write is refused holds the panel for one 10 s wait" now holds for every
+  check, the reservation's included.
+- Tests: three new and one changed, offline, in `auto-reservation.test.mjs`. New: a record written
+  nowhere, then a pull that changes the request, replaces the result or deletes it, and each request
+  collected again, the builder's result never trusted; such a record through a reading of the result
+  refused for a whole check, the request held back and not collected again, and the record written
+  by the next check - green before this change by design, as the old retry waited the same way; a
+  check with the meter's lock held, a refused request and a valid one, waiting on the lock once -
+  its `wx` opens counted on a clock that ends each wait at its first look - the valid request
+  waiting, and collected by the next check. Changed: the real research child refusing before its
+  first provider call is still settled at 0, and now pauses the queue in its words, a second request
+  waiting until the repair and Resume collect it, where the test asserted that nothing paused. No
+  test asserts a time.
+
+Triggers, added:
+
+- A refusal before the first provider call seen to pause the queue for a condition of the request's
+  own, not the collector's: then tell them apart in the report research.mjs sends, not in its words.
+- The owner's trigger of 2026-11-09 above - such a request held back rather than failed - would end
+  the one request each Resume without the repair still costs.

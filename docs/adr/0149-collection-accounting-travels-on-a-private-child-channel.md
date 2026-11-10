@@ -6,7 +6,8 @@ Node IPC report is the one scoped internal format admitted under ADR-0117; no pu
 command, flag, configuration field, provider, transport, request/result field or check is
 added. ADR-0010's collector boundary and ADR-0129's operator decision remain in force.
 Amended by ADR-0237 (2026-11-09; decision 1: the report is also sent, a measured 0, when
-research.mjs refuses before its first provider call).
+research.mjs refuses before its first provider call), and again (2026-11-10; decision 4:
+such a refusal pauses the queue in research.mjs's words).
 
 ## Context
 
@@ -54,6 +55,11 @@ claimed for every Node version.
    is later interrupted. Exhaustion pauses with the known spend and continuation state.
    An interrupted run also pauses further collection. An ordinary failed exit with a
    valid measurement records that known spend and the failed result.
+   *(Amended by ADR-0237, 2026-11-10: a failed exit whose report is a measured 0, nothing
+   stopped or interrupted, is a refusal before the first provider call - a condition of the
+   collector's, which the next request meets too. It records its 0 and the failed result, and
+   also pauses the queue in research.mjs's words: with no pause, one check failed every queued
+   request on it, each for good.)*
 5. Research diagnostics retain a bounded tail and disclose truncation. They are redacted
    for presentation and labeled as diagnostic output. Result detail is bounded too; an
    oversized final line cannot escape the output bound through another field. Other

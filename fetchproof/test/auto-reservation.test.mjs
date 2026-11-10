@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { test, describe, assert, assertEqual, tempDir, fs, path, os, KIT_ROOT, makeProject } from './harness.mjs';
 import { readAutoCollect, saveAutoCollect, reserveCollection, settleCollection, autoCollectPath, recordSpend, setPaused, isTrustedResult } from '../lib/requests.mjs';
@@ -806,23 +807,53 @@ test('a reservation refused by another panel\'s run leaves nothing behind: a new
 // F5: research.mjs refused before its first provider call - here a ledger whose last line lacks its
 // newline, which the gate passes - and exited with no accounting. The queue read that as an unmeasured
 // run: the pages charged, the queue paused, the request failed as "collection accounting unavailable".
-// The child now reports a measured 0: nothing is charged or paused, and the failure is its own words.
+// The child now reports a measured 0: nothing is charged, and the failure is its own words.
+// Round 2 of the phase-2 review of the locks (2026-11-10), F1: settled at 0 with no pause, that refusal -
+// a condition of the collector's, which every queued request meets - failed each request in the same
+// check, each for good, and Resume after the repair had nothing left to collect. The queue now pauses
+// in research.mjs's words: the next request waits, and Resume collects it once the ledger is repaired.
 // The real child, offline: both transports are pinned to http-keyless, and it refuses before a request.
-test('a research child that refuses before its first provider call is settled at 0: nothing charged or paused, and the failure is its words', async () => {
+test('a research child that refuses before its first provider call is settled at 0 and pauses the queue in its words: the next request waits, and Resume collects it', async () => {
   const { env, projects } = fixture();
   const dir = projects[0];
   Object.assign(env, { FETCHPROOF_TRANSPORT: 'http-keyless', FETCHPROOF_SEARCH_TRANSPORT: 'http-keyless' });
+  fs.writeFileSync(path.join(dir, 'research/requests/next.json'), JSON.stringify({
+    fact: 'Offline next fact', blocks: 'the queue after a refusal', queries: ['offline synthetic query two'], maxPages: 1,
+  }));
   appendFetch(dir, { op: 'fail', url: 'https://example.invalid/offline', error: 'offline fixture entry' });
   const ledger = path.join(dir, 'research', 'raw', '.fetches.jsonl');
   const bytes = fs.readFileSync(ledger);
   fs.writeFileSync(ledger, bytes.subarray(0, bytes.length - 1));
-  const status = await offlineQueue(env, dir, (command, args, options) => execFile(command, args, { ...options, timeout: 60_000 })).cycle();
-  const row = status.requests[0];
+  let children = 0;
+  let repaired = false;
+  // Until the repair, the real child; after it, a stand-in for a run that succeeds.
+  const research = (command, args, options) => {
+    children += 1;
+    return repaired ? Promise.resolve(ONE_PAGE) : execFile(command, args, { ...options, timeout: 60_000 });
+  };
+  const queue = offlineQueue(env, dir, research);
+  let status = await queue.cycle();
+  assertEqual(children, 1, 'the next request met the same refusal in the same check');
+  const [row, next] = status.requests;
+  assertEqual(row.id, 'attempt');
   assertEqual(row.status, 'failed', JSON.stringify(row));
   assert(/does not end with a newline/.test(row.detail), row.detail);
   assert(!/accounting unavailable/.test(row.detail), row.detail);
   assertEqual(status.spent.pages, 0, 'pages were charged for a run that never reached a provider');
-  assertEqual(status.paused, '', 'the queue paused for a run that never reached a provider');
+  assert(/^research\.mjs refused before its first provider call during request attempt in /.test(status.paused), `the queue did not pause: ${JSON.stringify(status.paused)}`);
+  assert(/does not end with a newline/.test(status.paused), `the pause is not in research.mjs's words: ${status.paused}`);
+  assertEqual(next.id, 'next');
+  assertEqual(next.status, 'waiting', JSON.stringify(next));
+  assert(!fs.existsSync(path.join(dir, 'research/requests/next.result.json')), 'the next request was answered');
+  // The operator repairs the ledger and presses Resume.
+  fs.writeFileSync(ledger, bytes);
+  repaired = true;
+  queue.resume();
+  status = await queue.cycle();
+  assertEqual(children, 2, 'Resume did not collect the next request, or collected the failed one again');
+  assertEqual(status.requests.find((r) => r.id === 'next')?.status, 'collected', JSON.stringify(status.requests));
+  assertEqual(status.requests.find((r) => r.id === 'attempt')?.status, 'failed', JSON.stringify(status.requests));
+  assertEqual(status.paused, '');
 });
 
 // F6: the in-flight pause was the run's words alone - request id and pages - and a settlement clears
@@ -844,4 +875,155 @@ test('two reservations given the same words each keep a pause of their own: sett
   settleCollection(second, 1, '', env);
   assertEqual(readAutoCollect(env).paused, '');
   assertEqual(readAutoCollect(env).spent.pages, 2);
+});
+
+// ---------------------------------------------------------------- round 2 of the phase-2 review of the locks
+//
+// Round 2 of the phase-2 review of the locks and the daily page meter (2026-11-10, fresh eyes on the fix of
+// F1 to F6 above), findings F1 to F3, each probed against the code before this change. F1 is the test above
+// that pauses the queue on research.mjs's refusal.
+
+// F2: a result whose record could be written nowhere - the meter's lock held past its wait, and a directory
+// at the record's path beside the meter - was kept as its request's name alone, and a later check wrote the
+// record by hashing the request and the result as they were then, after the pulls since. A request the
+// builder had changed was recorded with the old result and never collected again; a result the builder
+// wrote was recorded as the collector's, which ADR-0148 says a result arriving over git never is unless
+// this collector recorded it; and a result the builder deleted held the request back until a restart. The
+// record now binds the hashes taken when the collector wrote the result, and one whose files changed since
+// is dropped: the request is taken as one with no result of the collector's, and collected again.
+async function unrecordedAfterOneCheck(label) {
+  const { env, dir, lock } = measuredFixture();
+  const key = JSON.stringify([path.resolve(fs.realpathSync.native(dir)), 'attempt']);
+  const record = path.join(path.dirname(autoCollectPath(env)),
+    `fetchproof.autocollect.trust-${crypto.createHash('sha256').update(key).digest('hex').slice(0, 16)}.json`);
+  const counter = { runs: 0 };
+  const research = () => {
+    counter.runs += 1;
+    if (counter.runs === 1) { holdMeter(lock); fs.mkdirSync(record); }
+    return Promise.resolve(ONE_PAGE);
+  };
+  const queue = offlineQueue(env, dir, research);
+  let status;
+  try {
+    status = await minuteClock(() => queue.cycle());
+  } finally {
+    fs.rmSync(lock, { force: true });
+    fs.rmSync(record, { recursive: true, force: true });
+  }
+  assert(status.notes.some((line) => line.includes("attempt: its result could not be recorded as this collector's")),
+    `${label}: the premise: the record was written somewhere: ${status.notes.join(' | ')}`);
+  assert(!isTrustedResult(dir, 'attempt', env), `${label}: the premise: the result is recorded`);
+  return { env, dir, queue, counter,
+    requestFile: path.join(dir, 'research/requests/attempt.json'), resultFile: path.join(dir, 'research/requests/attempt.result.json') };
+}
+
+test('a result record written nowhere binds what the collector wrote: a request changed, a result replaced or deleted since is collected again, never adopted', async () => {
+  for (const pulled of ['the request changed', 'the result replaced', 'the result deleted']) {
+    const { env, dir, queue, counter, requestFile, resultFile } = await unrecordedAfterOneCheck(pulled);
+    let status;
+    // What a pull brings in before the next check.
+    if (pulled === 'the request changed') {
+      fs.writeFileSync(requestFile, JSON.stringify({
+        fact: 'Offline attempt accounting, changed by the builder', blocks: 'daily admission', queries: ['another offline query'], maxPages: 4,
+      }));
+    } else if (pulled === 'the result replaced') {
+      fs.writeFileSync(resultFile, `${JSON.stringify({ id: 'attempt', status: 'collected', pages: 9, unknown: 'U-1', next: 'written by the builder' }, null, 2)}\n`);
+    } else {
+      fs.rmSync(resultFile);
+    }
+    status = await queue.cycle();
+    assertEqual(counter.runs, 2, `${pulled}: the request was not collected again: ${status.notes.join(' | ')}`);
+    if (pulled !== 'the result deleted') {
+      assert(status.notes.some((line) => line.includes('ignored untrusted result for attempt')), `${pulled}: ${status.notes.join(' | ')}`);
+    }
+    const result = JSON.parse(fs.readFileSync(resultFile, 'utf8'));
+    assert(result.next !== 'written by the builder', `${pulled}: the builder's result stands as the collector's`);
+    assertEqual(status.requests[0].status, 'collected', `${pulled}: ${JSON.stringify(status.requests[0])}`);
+    assert(isTrustedResult(dir, 'attempt', env), `${pulled}: the collector's new result is not recorded as its own`);
+    assertEqual(meterLeftovers(env).join(), '', `${pulled}: a meter lock or claim was left`);
+  }
+});
+
+// F2, the fix's pre-mortem: the retry now compares the files with the hashes it kept, and a reading another
+// program refuses for a moment is no change - dropped for it, the record would let the request be collected
+// again, its searches paid again, the outcome the record exists to prevent. The record waits, the request
+// held back, and the next check writes it. Green before the fix by design: the old retry waited the same way.
+test('a result record written nowhere waits through a reading refused for a moment, and the request is not collected again', async () => {
+  const { env, dir, queue, counter, resultFile } = await unrecordedAfterOneCheck('a reading refused');
+  const read = fs.readFileSync;
+  let refused = 0;
+  fs.readFileSync = (target, ...rest) => {
+    if (path.resolve(String(target)) === path.resolve(resultFile)) {
+      refused += 1;
+      throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${target}'`), { code: 'EBUSY' });
+    }
+    return read(target, ...rest);
+  };
+  let status;
+  try {
+    status = await queue.cycle();
+  } finally {
+    fs.readFileSync = read;
+  }
+  assert(refused >= 1, 'the premise: no reading of the result was refused');
+  assertEqual(counter.runs, 1, `the request was collected again over a refused reading: ${status.notes.join(' | ')}`);
+  assertEqual(status.requests[0].status, 'waiting', JSON.stringify(status.requests[0]));
+  status = await queue.cycle();
+  assertEqual(counter.runs, 1, 'the request was collected again once its result could be read');
+  assert(isTrustedResult(dir, 'attempt', env), 'the result is not recorded as the collector\'s once it could be read');
+  assertEqual(status.requests[0].status, 'collected', JSON.stringify(status.requests[0]));
+});
+
+// F3: ADR-0237's amendment says that after one refusal a check's later meter writes skip the lock's wait,
+// so a check holds the panel for one 10 s wait. A reservation still waited: with the lock held by a live
+// holder, a request refused by validation (its record a meter write) and a valid one after it held the
+// panel for two waits, about 20 s on the real clock, and the second refusal rejected the whole check. A
+// request the check would collect after a refusal now waits for the next check. The clock moves a minute
+// at every reading, so each wait ends at its first look, and the one `wx` open that met the held lock
+// counts it.
+test('after one refused meter write a check waits on the meter\'s lock no more: a request it would collect waits for the next check', async () => {
+  const { env, projects } = fixture();
+  const dir = projects[0];
+  fs.writeFileSync(path.join(dir, 'research/requests/a-invalid.json'), JSON.stringify({
+    fact: 'An offline fact', blocks: 'nothing', urls: ['ftp://example.invalid/'], maxPages: 1,
+  }));
+  const lock = path.join(path.dirname(autoCollectPath(env)), 'fetchproof.autocollect.lock');
+  let runs = 0;
+  const queue = offlineQueue(env, dir, () => { runs += 1; return Promise.resolve(ONE_PAGE); });
+  const open = fs.openSync;
+  let waits = 0;
+  fs.openSync = (target, ...rest) => {
+    try {
+      return open(target, ...rest);
+    } catch (err) {
+      if (err.code === 'EEXIST' && path.resolve(String(target)) === path.resolve(lock)) waits += 1;
+      throw err;
+    }
+  };
+  holdMeter(lock);
+  let status = null;
+  let rejected = null;
+  try {
+    status = await minuteClock(() => queue.cycle());
+  } catch (err) {
+    rejected = err;
+  } finally {
+    fs.openSync = open;
+    fs.rmSync(lock, { force: true });
+  }
+  assertEqual(waits, 1, 'the check waited on the meter\'s lock more than once');
+  assert(!rejected, `the check was rejected: ${rejected?.message}`);
+  assertEqual(runs, 0);
+  const [refused, valid] = status.requests;
+  assertEqual(refused.id, 'a-invalid');
+  assertEqual(refused.status, 'refused', JSON.stringify(refused));
+  assertEqual(valid.id, 'attempt');
+  assertEqual(valid.status, 'waiting', JSON.stringify(valid));
+  assert(/the daily page meter refused a write in this check/.test(valid.detail), valid.detail);
+  // The holder lets go; the next check collects the request, and takes the refused request's record in.
+  status = await queue.cycle();
+  assertEqual(runs, 1, 'the next check did not collect the waiting request');
+  assertEqual(status.requests[1].status, 'collected', JSON.stringify(status.requests[1]));
+  assertEqual(waitingRecords(env).join(), '', 'the refused request\'s record still waits beside the meter');
+  assertEqual(meterLeftovers(env).join(), '', 'a meter lock or claim was left');
 });

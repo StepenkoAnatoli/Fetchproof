@@ -6,7 +6,8 @@ ADR-0149. Supersedes only ADR-0149's claim that durable admission is unnecessary
 private IPC measurement channel and rejection of a new public measurement interface
 remain in force. No public flag, configuration key, request/result field or persisted
 format is added under ADR-0117. Amended by ADR-0237 (2026-11-09; decision 1, last
-sentence: a scaffolding or preparation failure acquires the reservation and settles it at 0).
+sentence: a scaffolding or preparation failure acquires the reservation and settles it at 0),
+and again (2026-11-10; decision 3: a refusal before the first provider call keeps a pause too).
 
 ## Context
 
@@ -45,6 +46,10 @@ records together; another durable file or measurement format is not needed.
    and the final owned pause are saved in one atomic write. Ordinary failed exit with a
    valid report still counts measured spend; exhaustion and interruption keep their
    explicit operator-review pauses.
+   *(Amended by ADR-0237, 2026-11-10: so does a refusal before the first provider call - a
+   failed exit whose valid report is 0, nothing stopped or interrupted. It is settled at 0,
+   which refunds its allowance, and pauses in research.mjs's words, so the next request waits
+   for the operator instead of meeting the same refusal.)*
 4. Missing, invalid, duplicate or over-allowance reporting retains the full admitted
    charge and an actual-spend-unknown pause. A spawn failure without a valid report follows
    the same conservative policy, even if it might have attempted no page. A valid measured

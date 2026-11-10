@@ -28,7 +28,7 @@ import { assertTablesWritable, readLedger } from './corpus.mjs';
 import { assertHeadersWritable } from './collect.mjs';
 import {
   REQUESTS_DIR, REQUEST_LIMITS, listRequests, requestProblemsResolved, requestPages, contractUnknownStatus, applyRequest, writeResult,
-  readAutoCollect, reserveCollection, settleCollection, setPaused, recordTrustedResult, isTrustedResult,
+  readAutoCollect, reserveCollection, settleCollection, setPaused, recordTrustedResult, isTrustedResult, resultHashes,
 } from './requests.mjs';
 
 export const RUN_OUTPUT_BYTES = 64 * 1024;
@@ -174,12 +174,15 @@ export function createAutoCollect({
   const delivered = new Set();
   // What the daily page meter refused after a research child had run (the phase-2 review of the
   // locks, 2026-11-09, F1; ADR-0237's amendment): settlements, kept as ADR-0152's in-memory token is,
-  // and results whose record could not be written even beside the meter. Each check tries them
-  // again before it pulls; a restart forgets them, and then the reservation's charge and pause stand.
+  // and results whose record could not be written even beside the meter, each with the hashes its
+  // record binds, taken when the result was written (round 2 of that review, 2026-11-10, F2). Each
+  // check tries them again before it pulls; a restart forgets them, and then the reservation's charge
+  // and pause stand.
   const unsettled = [];
   const unrecorded = new Map();
   // The meter refused a write in this check: the writes after it keep what they carry without
-  // sitting out the lock's whole wait again, each blocking the panel for it (F1).
+  // sitting out the lock's whole wait again, each blocking the panel for it (F1), and a request the
+  // check would collect waits for the next check, its reservation unasked (round 2, F3).
   let meterRefused = false;
 
   const note = (line) => { notes.push(`${new Date().toISOString()} ${redact(line)}`); if (notes.length > 50) notes.shift(); };
@@ -490,32 +493,59 @@ export function createAutoCollect({
    * Record the result beside request `item` as this collector's (`recordTrustedResult`). A refusal of
    * the meter's write is reported, never thrown: the record waits beside the meter, so the result is
    * not lost, and the run goes on to its commit (F1, as `settle`). A record that could not be written
-   * even there is kept here, the request held back, and written again at each check.
+   * even there is kept here, the request held back, and written again at each check - binding the
+   * hashes taken here, as the result was written, which a later check never takes again (round 2 of
+   * the phase-2 review of the locks, 2026-11-10, F2).
    */
   function trust(dir, item) {
     const key = cacheKey(dir, item.id);
+    unrecorded.delete(key);
+    const hashes = resultHashes(dir, item.id);
+    if (!hashes) {
+      note(`${item.id}: its result could not be read back to be recorded as this collector's; the next check takes the request as one with no result of the collector's`);
+      return;
+    }
     let why = 'the meter refused a write a moment ago';
     try {
-      recordTrustedResult(dir, item.id, env, { besideOnly: meterRefused });
-      if (!meterRefused) { unrecorded.delete(key); return; }
+      recordTrustedResult(dir, item.id, env, { besideOnly: meterRefused, hashes });
+      if (!meterRefused) return;
     } catch (err) {
       meterRefused = true;
       why = firstLine(err);
     }
     if (isTrustedResult(dir, item.id, env)) {
-      unrecorded.delete(key);
       note(`${item.id}: the daily page meter did not take the record of its result (${why}); the record waits beside the meter, and the next meter write takes it in`);
     } else {
-      unrecorded.set(key, { dir, id: item.id });
+      unrecorded.set(key, { dir, id: item.id, hashes });
       note(`${item.id}: its result could not be recorded as this collector's (${why}); the request is held back, and each check tries again`);
     }
   }
 
-  /** What the meter refused after a run, tried again before the pull brings anything else in. */
+  /**
+   * What the meter refused after a run, tried again before the pull brings anything else in.
+   *
+   * A record waiting here binds the hashes taken when the collector wrote the result. The pulls of
+   * the checks since may have changed the request, written a result of the builder's or deleted the
+   * collector's, and the record was written by hashing the files as they were then: a changed request
+   * was recorded with the old result and never collected again, and a builder's result was recorded
+   * as this collector's, the line ADR-0148 draws; a deleted one held the request back until a restart
+   * (round 2 of the phase-2 review of the locks, 2026-11-10, F2). Now a record whose files no longer
+   * hash as they did is dropped, and the cycle takes the request as it takes any result this collector
+   * has no record of. A file that is there but whose reading is refused for a moment - another
+   * program holding it - is no change: the record waits for the next check.
+   */
   function catchUp() {
     meterRefused = false;
-    for (const [key, { dir, id }] of [...unrecorded]) {
-      try { recordTrustedResult(dir, id, env, { besideOnly: meterRefused }); } catch { meterRefused = true; }
+    for (const [key, { dir, id, hashes }] of [...unrecorded]) {
+      const now = resultHashes(dir, id);
+      if (!now || now.requestHash !== hashes.requestHash || now.resultHash !== hashes.resultHash) {
+        const isFile = (name) => { try { return fs.statSync(path.join(dir, REQUESTS_DIR, name)).isFile(); } catch { return false; } };
+        if (!now && [`${id}.json`, `${id}.result.json`].every(isFile)) continue;
+        unrecorded.delete(key);
+        note(`${id}: its request or its result changed after this collector wrote the result, so no record of it is written; the request is taken as one with no result of the collector's`);
+        continue;
+      }
+      try { recordTrustedResult(dir, id, env, { besideOnly: meterRefused, hashes }); } catch { meterRefused = true; }
       if (isTrustedResult(dir, id, env)) { unrecorded.delete(key); note(`${id}: its result is recorded as this collector's`); }
     }
     for (const pending of [...unsettled]) {
@@ -539,8 +569,9 @@ export function createAutoCollect({
    * for a run that never reached a provider. A table GitHub hides (review of #441) and a header
    * holding a column the writer does not write (a residual of #442). Its other refusals before the
    * first provider call - the CLI, the search provider, a ledger that cannot record a fetch - now
-   * report a measured 0 (the phase-2 review of the locks, 2026-11-09, F5), so they charge nothing and
-   * pause nothing, and the request is failed with research.mjs's own words.
+   * report a measured 0 (the phase-2 review of the locks, 2026-11-09, F5), so they charge nothing, the
+   * request is failed with research.mjs's own words, and the queue pauses in them until the operator
+   * has fixed the cause (round 2 of that review, 2026-11-10, F1).
    */
   function assertCollectable(target) {
     assertTablesWritable(target);
@@ -643,11 +674,23 @@ export function createAutoCollect({
     }
     const spent = run.accounting.spent;
     const stoppedOn = run.accounting.stoppedOn;
+    // A measured 0 and a failed exit, nothing stopped or interrupted, is research.mjs refusing before
+    // its first provider call (F5 of the review of 2026-11-09): a search provider that cannot run, a
+    // Firecrawl CLI of another major, a ledger that cannot record a fetch - conditions of this
+    // collector's, which the next request meets too. Settled at 0 with no pause, the same check failed
+    // every queued request on it, each for good, and Resume after the repair found nothing left to
+    // collect (round 2 of the phase-2 review of the locks, 2026-11-10, F1). It is still settled at 0,
+    // and the queue now pauses in research.mjs's words: this request is failed, and the rest wait.
+    const refusedUnspent = spent === 0 && !stoppedOn && !run.timedOut && !run.signal && run.code !== 0;
     const pauseReason = stoppedOn
       ? `credits ran out on ${stoppedOn} during request ${item.id}. Top up and press Resume, `
         + 'or finish it in a terminal - auto-collect never switches to the free transports by itself.'
       : run.timedOut || run.signal
-        ? `research.mjs was interrupted during request ${item.id}; ${spent} page(s) measured this attempt. Inspect the run before pressing Resume.` : '';
+        ? `research.mjs was interrupted during request ${item.id}; ${spent} page(s) measured this attempt. Inspect the run before pressing Resume.`
+        : refusedUnspent
+          ? `research.mjs refused before its first provider call during request ${item.id} in ${dir}; nothing was charged, and the requests after it wait. `
+            + `Fix the cause, then press Resume. research.mjs said: ${lastLine(run.output)}`
+          : '';
     settle(item, reservation, spent, redact(pauseReason));
     const output = `Accounting: ${spent} page(s) measured this attempt${stoppedOn ? `; credits ran out on ${stoppedOn}` : ''}.\n\nDiagnostic output (not accounting):\n${redact(tail(run.output))}`;
 
@@ -1030,6 +1073,15 @@ export function createAutoCollect({
         }
         if (dirty.code !== 0 || dirty.output.trim()) {
           runs.set(key, { status: 'waiting', detail: DIRTY });
+          continue;
+        }
+        // The meter refused a write earlier in this check - a refused request's record, a kept
+        // settlement tried again - and its lock is most likely held still. The reservation sat out the
+        // lock's whole wait again, the panel unanswered for about 20 s where ADR-0237's amendment
+        // promises one wait, and its refusal then rejected the check (round 2 of the phase-2 review of
+        // the locks, 2026-11-10, F3). The request waits for the next check, which asks the meter again.
+        if (meterRefused) {
+          runs.set(key, { status: 'waiting', detail: 'the daily page meter refused a write in this check; the next check tries again' });
           continue;
         }
         await collect(top, dir, item, current.settings, pages, resume);

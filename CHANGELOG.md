@@ -5,6 +5,27 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a refusal research.mjs makes before its first provider call pauses the queue again, a result
+  record written at a later check binds what the collector wrote, and a check waits on the meter's lock
+  once** (round 2 of the phase-2 review of the locks and the daily page meter, 2026-11-10, F1 to F3;
+  ADR-0237, amended again, and ADR-0149 and ADR-0152 with it). Since research.mjs reports a measured 0
+  when it refuses before its first provider call (F5 of the review of 2026-11-09, below), such a refusal -
+  a search provider with no key, a ledger missing its last newline, conditions of the collector's that
+  every queued request meets - charged nothing and paused nothing, so the same check went on to fail every
+  queued request the same way, each for good, and Resume after the repair found nothing left to collect.
+  It is still settled at 0 and failed in research.mjs's words, and the queue now pauses in them: the
+  requests after it wait, and Resume collects them once the cause is fixed. (A topic request meets an
+  unready search provider in decompose first, which still fails each queued topic request without a pause,
+  as it did before 2026-11-09.) A result whose record could be written nowhere - the meter's lock held
+  past its wait, and the file beside the meter refused - was recorded at a later check by hashing the
+  request and the result as the pulls since had left them: a request the builder had changed kept the old
+  answer, a result the builder wrote was trusted as the collector's, and a deleted one held the request
+  back until a restart. The record now binds the hashes taken when the collector wrote the result, and one
+  whose files changed since is dropped, so the request is processed again. And after one refused meter
+  write, the next reservation in the same check still sat out the lock's whole 10 s wait, the panel
+  unanswered for about 20 s, and its refusal rejected the check: a request the check would collect now
+  waits for the next check.
+
 - **Fixed: nine escaping follow-ups - the remedy for raw HTML a bare link runs into, a topic shown as given, a URL in an
   Evidence text read as GitHub shows it, a plan's URL read as asked for, `audit` printing escaped, a code span GitHub
   pairs, and the quote check reading only the kit's own escapes** (found while fixing the fresh-eyes re-review of
