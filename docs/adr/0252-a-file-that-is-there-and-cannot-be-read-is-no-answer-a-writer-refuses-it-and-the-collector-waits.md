@@ -197,3 +197,126 @@ FileShare.None):
   to `readTextOrAbsent`.
 - The readers named under Not covered, when their commands are next changed: the same reader, a refusal, nothing
   written.
+
+## Amendment, 2026-11-10 - the readers named not covered refuse too, and the audit manifest, the install state and the machine config
+
+The Consequences above named readers not covered - new-project's merge of a file it shares with the operator, the
+backups `--force` keeps, the installer's reading of the settings it adds its hook to, the brief's draft, and
+`registerPrior`'s courtesy refusal - and the sweep that found them found two more of words: an audit already at its
+name, and the tail repair's first reading. They are changed here, with three found by sweeping the class again: every
+`readText` or `readJson` with a fallback followed by a write of the same file, or by a decision of what to write.
+Measured on `39ca53f` with probes, each reading refused by a stubbed `fs.readFileSync` throwing EBUSY, as the tests
+above refuse them:
+
+- **The edit-time hook's settings** (`readSettings`, installer.mjs). The refused reading was `{}` and readable:
+  `install-hooks` wrote the runtime's settings file back holding the kit's hook alone - the operator's other settings
+  and hooks gone - beside a dated backup written empty, and `--uninstall`, finding nothing left once the kit's hook was
+  taken out, deleted the file.
+- **The brief** (`renderBrief`). The empty text is the template, so an authored brief was drafted over without
+  `--force`, its answers gone and no backup kept.
+- **The scaffold** (`scaffoldProject`). The merge read a shared file twice: with the second reading refused it wrote
+  .gitignore as the kit's lines alone, the operator's rules gone, and with every reading refused it skipped the file as
+  kept, the kit's rules not added. `--force` kept no backup of a file it replaced, and its guard of a collected corpus
+  counted no ledger entries and wrote templates around the corpus.
+- **An audit already at its name** (`writeAudit`). Refused as "these bytes differ" (`IMMUTABLE_AUDIT`), which a reading
+  that was never made cannot say.
+- **The prior** (`registerPrior`). A collected corpus's refusal said the ledger "records no collection" and told the
+  operator to restore it with `git checkout`, which drops every entry not yet committed, or to remove a capture, which
+  is evidence; and with no capture beside the scrapes the ledger recorded, its two readings refused and the append's
+  let through, the prior was chained after them - a late prior the gate fails and the ledger keeps.
+- **The tail repair's first reading** (`repairLedgerTail`) answered `ledger-missing` of a ledger on disk, and
+  `doctor --fix-arity` printed it.
+- **The audit manifest** (`readManifestState`, found sweeping). Read as `{}`, readable and empty, the render started
+  the topic at v0.1 again - a second v0.1 - and wrote index.json back holding that one version, v0.1 to v0.3 gone; and
+  so with only the later of the render's four readings refused.
+- **The install state** (`readInstallState`, machine.mjs, found sweeping). Read as none, a re-install of the commit gate
+  recorded no hooks folder it had replaced, in the state and in git - every kit update runs `install-hooks` right after
+  `deploy` writes the state - so the operator's own hooks no longer ran, and `--uninstall` left `core.hooksPath` unset
+  instead of restoring it. `deploy` read the state five times and wrote it back from the last reading.
+- **The machine config** (`saveConfig`, found sweeping). The empty text does not parse, so the save was written from
+  the last-good snapshot, losing what the operator had written since a reader last refreshed it; and with no snapshot,
+  or the snapshot refused too, `install-hooks --role` - the remedy `CONFIG-UNREADABLE` gives, "does not parse", of a
+  file that may parse - wrote the role alone over every other setting.
+
+Decided, as items 2 to 4 above decide for the collector:
+
+1. **Each reads through `readFileState` or `readTextOrAbsent`, once, before its first write, and refuses a file that is
+   there and cannot be read, `FILE_UNREADABLE`, with nothing written.**
+   - `readSettings` answers `unreadable`, and `installEditGate` and `removeEditGate` refuse it, `{ ok: false, reason }`,
+     before a backup, a removal or a dry run's answer.
+   - `readInstallState(env, { strict: true })` refuses a state it cannot read. `installCommitGate` and
+     `removeCommitGate` read it before `git config` or a dry run's answer and refuse, "The commit gate was not
+     installed." or "... was not removed."; `deploy` reads it once, before anything is written, refuses with "No
+     deployment files were changed.", and writes the state back from that reading.
+   - `saveConfig` reads the config, and the last-good snapshot where the config does not parse, with
+     `readTextOrAbsent`; a config that does not parse with no snapshot is `CONFIG-UNREADABLE` as before.
+   - `renderBrief` reads the brief it would replace, with `--force` too.
+   - `scaffoldProject` reads, before its first write, the ledger `--force` guards, each file it merges the kit's rules
+     into or `--force` replaces, and each template it writes; the merge and the backup are written from that reading.
+   - `writeAudit` reads the manifest once under the lock, and the slug it continues, the version and the manifest it
+     writes back come from that reading (`readManifestState` answers `unreadable`). Every audit already at its name is
+     read before the first is written: other bytes are still `IMMUTABLE_AUDIT`, now refused before anything is written
+     and named by `audit` (ADR-0250's amendment of this date), where the main audit had been written first and the
+     command printed a stack.
+   - `registerPrior` reads the ledger with `readLedger(root, { strict: true })` both times, and `repairLedgerTail` with
+     `readTextOrAbsent`.
+2. **The commands name it.** `brief`, `new-project` ("Nothing was scaffolded."), `audit`, `doctor --fix-arity` ("No
+   repair was made.") and `install-hooks` print the message and exit 2, as research.mjs does, and the panel answers a
+   key save it refuses with 409 and its words. The commands name the whole of `NAMED_RUN_REFUSALS`, so a lock another
+   run holds is named too where `audit` and `doctor --fix-arity` printed a stack under exit 1. The installer's
+   refusals are values, which `install` and `install-hooks` already print.
+3. **The reports stay reports.** `settingsState` (doctor) answers a settings file it cannot read as before, no
+   registration, and the installer its remedy names refuses that file by name. `readInstallState` without `strict`
+   (doctor, the drift report), `readMachineConfig` (fail-closed, as decided before), `readAuditFile` and the manifest's
+   readers for `--list`, `--show` and `--zip`, `missingKitLines` and new-project's hints read as before: they write
+   nothing from what they read.
+
+**Freeze (ADR-0117).** The refusals are `FILE_UNREADABLE`'s, decided above, at more readers, and the installer's
+`{ ok: false }`; no command, flag, configuration key, error code or file format is added. The freeze is lifted for them
+by the owner's instruction of 2026-11-06 to do every fix the audits found (the brief
+`fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words") and the owner's decisions of 2026-11-08
+(`fetchproof-audit-rest-owner-decisions.md`, D4: keep the freeze, record the lift per item).
+
+Rejected alternatives:
+
+- **The installer throwing, as the library's writers do.** Its refusals are values its callers print - `install` the
+  deploy's `refused`, `install-hooks` each gate's `reason` - and a throw would end the command with a stack where it
+  reported.
+- **`settingsState` refusing too.** It is doctor's report; a throw there turns a report into a crash, as the first
+  alternative set aside above says of `readText`.
+- **Judging each audit as it is written**, as before. A later audit refused left the main audit written and no manifest
+  naming it: a version on disk the manifest does not hold.
+- **One reading of the manifest, before the lock.** Another render can write it before the lock is taken; the reading
+  under the lock is the one the render writes back, and the reading before it, kept, refuses a corrupt manifest before
+  the gate is run.
+- **Saving from the snapshot when the config cannot be read.** The snapshot is as old as the last reader that refreshed
+  it, and a setting written by hand since is lost without a word.
+
+Consequences:
+
+- A settings file, an install state, a machine config, a brief, a scaffolded file, an audit, a manifest or a ledger
+  another program holds for longer than about 0.6 s stops the command that would have written it, named, with nothing
+  written; one that stays unreadable - a permission, a directory in its place - refuses it each time until it is fixed.
+  A directory where new-project merges .gitignore, skipped as kept before, is refused by name; a directory at
+  research/BRIEF.md is refused at the reading, where `brief --force` named the write it could not make.
+- Fewer readings: the install state once in `deploy` where five times, the manifest twice in a render where four times.
+- Tests: ten new, offline, and one changed. In `doctor.test.mjs`: the installer refuses a settings file it cannot read -
+  install and uninstall, their dry runs too - and an install state it cannot read - install, uninstall and deploy, and
+  their dry runs - keeping the hooks folder it records. In `brief.test.mjs`: an authored brief the drafter cannot read
+  is never drafted over, `--force` too. In `scaffold.test.mjs`: `--force` over a collected corpus, its backup and the
+  merge refuse a file they cannot read with nothing written, and the merge read once keeps the operator's lines. In
+  `audit.test.mjs`: a render refuses an audit or a manifest it cannot read, and never writes the manifest back without
+  its versions. In `prior.test.mjs`: `registerPrior` offers no restore and chains no prior late. In
+  `provenance.test.mjs`: the tail repair refuses a ledger it cannot read and repairs it once it can. In
+  `machine.test.mjs`: a save refuses a config or a snapshot it cannot read - a snapshot older than the config, none, a
+  config that does not parse - and `install-hooks --role` names it. In `panel.test.mjs`: a key save refuses it, 409, in
+  its words. In `cli.test.mjs`: brief, new-project, audit, doctor --fix-arity and prior name a file they cannot read,
+  exit 2, no stack, nothing written; the test of `brief --force` over a directory at research/BRIEF.md now expects the
+  reading's refusal, as decompose's map does. No test asserts a time.
+
+Trigger to revisit: the trigger above stands for readers not yet found. Left as reports, by name: `handOnState`'s
+reading of the replaced hooks folder's pre-commit, whose refused reading is recorded as another program's hook, which
+doctor names; `readAuditFile` in `continuedSlug`, whose refused reading of an old record's topic starts a new chain,
+nothing lost, and the command says "started a NEW topic"; and `collectedOnDisk`'s reading of EVIDENCE.md in prior.mjs,
+which counts only rows with no capture beside a ledger with no scrape. A loss seen through one of them moves it to
+`readTextOrAbsent`.

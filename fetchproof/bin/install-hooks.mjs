@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // bin/install-hooks.mjs - install, repair, or remove the two gates; declare the role.
 
-import { parseFlags, refuseUnknownFlags, checkFlagValues, writeFailure } from '../lib/core.mjs';
+import { parseFlags, refuseUnknownFlags, checkFlagValues, writeFailure, NAMED_RUN_REFUSALS } from '../lib/core.mjs';
 import { installCommitGate, installEditGate, uninstall, settingsState, retiredRepairNote, ON_FAILURE_SINCE } from '../lib/installer.mjs';
 import { saveConfig, loadConfig, machineRole, ROLES, EDIT_GATE_MODES, posture } from '../lib/machine.mjs';
 import { printableLine } from '../lib/render.mjs';
@@ -127,7 +127,9 @@ evidencePolicy  ${config.evidencePolicy}
 `);
   process.exit(failed ? 1 : 0);
 } catch (err) {
-  const why = err.code === 'CONFIG-UNREADABLE' ? err.message : writeFailure(err);
+  // A config another program will not let the save read is the kit's own refusal (ADR-0252): its message and exit 2,
+  // nothing written, as research.mjs names it - `writeFailure` names only a write the system refused.
+  const why = err.code === 'CONFIG-UNREADABLE' || NAMED_RUN_REFUSALS.has(err?.code) ? err.message : writeFailure(err);
   if (!why) throw err;
   process.stderr.write(`${why}\n`);
   process.exit(2);

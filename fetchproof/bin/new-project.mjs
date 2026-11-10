@@ -6,7 +6,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseFlags, kitCommand, refuseUnknownFlags, checkFlagValues, writeFailure } from '../lib/core.mjs';
+import { parseFlags, kitCommand, refuseUnknownFlags, checkFlagValues, writeFailure, NAMED_RUN_REFUSALS } from '../lib/core.mjs';
 import { scaffoldProject, LAYOUT, GATE_MARKERS, validateProject, UNTITLED_TOPIC } from '../lib/scaffold.mjs';
 import { resolveTopic } from '../lib/decompose.mjs';
 import { escapeLine, unescapeMarkdown } from '../lib/corpus.mjs';
@@ -69,6 +69,13 @@ try {
 } catch (err) {
   if (err.code === 'COLLECTED_CORPUS') {
     process.stderr.write(`new-project: ${err.message} Nothing was written.\n`);
+    process.exit(2);
+  }
+  // A file the scaffold reads to decide a write - the ledger --force guards, a .gitignore it merges into, a file
+  // --force replaces - that another program will not let it read is refused before anything is written: the kit's
+  // own refusal, its message and exit 2 (ADR-0252).
+  if (NAMED_RUN_REFUSALS.has(err?.code)) {
+    process.stderr.write(`new-project: ${err.message} Nothing was scaffolded.\n`);
     process.exit(2);
   }
   const why = writeFailure(err);

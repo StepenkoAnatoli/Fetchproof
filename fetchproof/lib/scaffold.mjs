@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PATHS, resolve, exists, isDirectory, readText, writeText, ensureDir, listFiles, today, keepBackup } from './core.mjs';
+import { PATHS, resolve, exists, isDirectory, readText, readTextOrAbsent, writeText, ensureDir, listFiles, today, keepBackup } from './core.mjs';
 import { readCorpus, escapeLine } from './corpus.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -116,10 +116,14 @@ const MERGE_MARK = '# fetchproof: the kit\'s rules, added because this file alre
 export function missingKitLines(root, rel, templateDir = TEMPLATE_DIR) {
   const own = readText(resolve(root, rel));
   if (own === null) return [];
+  return kitLinesMissing(own, readText(path.join(templateDir, ...rel.split('/')), ''));
+}
+
+/** `missingKitLines` for texts already read: the rule lines of `kit` that `own` lacks. */
+function kitLinesMissing(own, kit) {
   // Compared with whitespace collapsed: aligned columns are the same rule.
   const norm = (line) => line.trim().replace(/\s+/g, ' ');
   const have = new Set(own.split(/\r?\n/).map(norm));
-  const kit = readText(path.join(templateDir, ...rel.split('/')), '');
   return kit.split(/\r?\n/).map((line) => line.trim())
     .filter((line) => line && !line.startsWith('#') && !have.has(norm(line)));
 }
@@ -135,8 +139,15 @@ export function scaffoldProject(dir, { topic = UNTITLED_TOPIC, kit = '$HOME/.age
   // `force` re-scaffolds around whatever is here, and a ledger with entries is evidence that
   // is never edited: templates written around it left captures no row cites, the state
   // handoff exists to catch (#301). Refused before anything is written.
+  //
+  // Every file the scaffold reads to decide a write - this ledger, a file it merges the kit's rules into, a file
+  // `force` replaces and keeps, the template it writes - is read once, before anything is written, and one that is
+  // there and cannot be read is refused, FILE_UNREADABLE, with nothing written (`readTextOrAbsent`, ADR-0252). Read
+  // as the empty text, a reading another program refused for a moment counted no ledger entries and wrote templates
+  // around a collected corpus, kept no backup of a file `force` replaced, and wrote the operator's .gitignore as the
+  // kit's lines alone (named not covered by ADR-0252, the sweep of its class, 2026-11-10).
   if (force) {
-    const entries = (readText(resolve(dir, PATHS.ledger), '') ?? '').split(/\r?\n/).filter((line) => line.trim()).length;
+    const entries = readTextOrAbsent(resolve(dir, PATHS.ledger), '').split(/\r?\n/).filter((line) => line.trim()).length;
     if (entries) {
       const rows = readCorpus(dir).evidence.length;
       const err = new Error(`${dir} holds a collected corpus (${entries} ledger ${entries === 1 ? 'entry' : 'entries'}, ${rows} evidence ${rows === 1 ? 'row' : 'rows'}) - `
@@ -145,6 +156,16 @@ export function scaffoldProject(dir, { topic = UNTITLED_TOPIC, kit = '$HOME/.age
       throw err;
     }
   }
+  // Each template file's step, with the texts it is written from, read here, before the first write. Without
+  // `force` a file already here is kept unread, but for one the kit's rules are merged into.
+  const steps = templateFiles(templateDir).map((rel) => {
+    const target = resolve(dir, rel);
+    const there = exists(target);
+    if (there && !force && !MERGED_FILES.includes(rel)) return { rel, keep: true };
+    const own = there ? readTextOrAbsent(target, null) : null;
+    const source = readTextOrAbsent(path.join(templateDir, ...rel.split('/')), '');
+    return { rel, target, own, source, merge: own !== null && !force };
+  });
   const written = [];
   const skipped = [];
   const merged = [];
@@ -191,27 +212,26 @@ export function scaffoldProject(dir, { topic = UNTITLED_TOPIC, kit = '$HOME/.age
   // (`escapeLine`); plan.json keeps it as given.
   const markdownTokens = { ...tokens, TOPIC: escapeLine(topic) };
 
-  for (const rel of templateFiles(templateDir)) {
-    const target = resolve(dir, rel);
-    if (exists(target) && !force && MERGED_FILES.includes(rel)) {
+  for (const step of steps) {
+    if (step.keep) { skipped.push(step.rel); continue; }
+    const { rel, target, own, source } = step;
+    if (step.merge) {
       // Appended, so the operator's lines keep their order and the kit's negations
-      // (`!research/raw/.fetches.jsonl`) come after any broader rule of theirs.
-      const missing = missingKitLines(dir, rel, templateDir);
+      // (`!research/raw/.fetches.jsonl`) come after any broader rule of theirs - to the text read above, the one
+      // reading that also found the rules missing.
+      const missing = kitLinesMissing(own, source);
       if (!missing.length) { skipped.push(rel); continue; }
-      const own = readText(target, '');
       writeText(target, `${own.replace(/\s*$/, '')}\n\n${MERGE_MARK}\n${missing.join('\n')}\n`);
       merged.push(rel);
       continue;
     }
-    if (exists(target) && !force) { skipped.push(rel); continue; }
-    const source = readText(path.join(templateDir, ...rel.split('/')), '');
     const body = renderTemplate(source, rel.endsWith('.json') ? jsonTokens : rel.endsWith('.md') ? markdownTokens : tokens);
     // What `force` replaces is kept, as `brief --force` keeps a brief (#301) - unless it is
     // the template as scaffolded, with nobody's edit in it. A file under research/ is kept
     // beside itself; scaffolding outside it (AGENTS.md, .gitignore, docs/ARCHITECTURE.md) is
     // kept under research/backups/, because phase 1 may commit research/ and the root
     // scaffolding names only, so `<file>.bak-<date>` beside AGENTS.md blocked the next commit.
-    const before = exists(target) ? readText(target, '') : '';
+    const before = own ?? '';
     if (before.trim() && before !== body && !isUneditedTemplate(source, before)) {
       backups.push(keepBackup(dir, rel.startsWith('research/') ? rel : `${BACKUP_DIR}/${rel}`, before, date));
     }

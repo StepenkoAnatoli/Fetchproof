@@ -5,6 +5,29 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a settings file, an install state, the machine config, a brief, a file new-project reads, an audit or the
+  ledger another program will not let the kit read for a moment is no longer written over, deleted or decided from, and
+  an audit name holding a character Windows refuses is refused before the write** (the readers ADR-0252's consequences
+  named not covered, and the sweep of its class run again, 2026-11-10; the re-review of d747660, 2026-11-10, C50-F1 to
+  F3, and the render's readings checked the same day; ADR-0252 and ADR-0250, amended, each lifting the freeze for its
+  refusals). A reading another program refused was taken for an empty file: `install-hooks` wrote the runtime's settings
+  file back holding the kit's hook alone, beside an empty backup, and `--uninstall` deleted it; a re-install of the
+  commit gate forgot the hooks folder it had replaced, so the operator's own hooks stopped running and the uninstall
+  left none; a config save wrote an older snapshot back, or `--role` the role alone; `brief` drafted over an authored
+  brief; `new-project` wrote .gitignore as the kit's lines alone, and `--force` kept no backup and scaffolded around a
+  collected corpus; a render restarted a topic at v0.1 and wrote index.json back without its versions, or called an
+  audit it could not read "these bytes differ"; `prior` told the operator to restore the ledger with `git checkout`, or
+  chained a late prior; `doctor --fix-arity` said "ledger-missing" of a ledger on disk. Now each reads once, before its
+  first write, and refuses a file that is there and cannot be read, `FILE_UNREADABLE`, naming it, with nothing written;
+  `brief`, `new-project`, `audit`, `doctor --fix-arity` and `install-hooks` print it and exit 2, and the panel's key
+  save answers 409. On Windows a manifest key, version or date holding a colon - not a one-letter drive - or one of
+  `*?"<>|` made `audit --zip` and a render die with Node's stack and leave an empty file beside the audits: such a name
+  is refused on every platform, naming the character; a link at index.json is to be replaced with the file it names, not
+  removed, so the next render keeps the topic's versions; and the words say where a name lands, and which link a folder
+  leads out through. A render meeting an audit that holds other bytes, which threw once it had written the main audit
+  and printed a stack under exit 1, is refused before anything is written, in its words with a remedy, exit 1, as a
+  refused name is. Fourteen tests added, offline; one changed.
+
 - **Fixed: what the kit prints of a file it did not write is escaped, handoff names a hidden evidence table as the checks
   name it, and a line past a carriage return alone is the file's** (found while fixing the reader's words in ce76cf4:
   the checks' quotes of corpus text, which ADR-0218 named as not covered; the class of the review of #441, finding 3, in

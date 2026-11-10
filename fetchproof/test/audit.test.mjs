@@ -797,3 +797,180 @@ test('research/audits leading out of the project through a link is refused, for 
   assert.deepEqual([zipped.ok, zipped.reason, zipped.fix], [false, folder('bundle'), `make ${PATHS.audits} a folder of the project, then run again`]);
   assert.deepEqual(fs.readdirSync(away).sort(), ['a.md', 'index.json'], 'the bundle was written through the link');
 });
+
+// --- a render reads what it would write over once, and refuses what it cannot read ------------------
+
+/** Run `fn` with the readings of `file` after the first `after` refused as another program holding it refuses one. */
+function readingsRefused(file, fn, after = 0) {
+  const real = fs.readFileSync;
+  let seen = 0;
+  fs.readFileSync = function (p, ...rest) {
+    if (typeof p === 'string' && path.resolve(p) === path.resolve(file) && (seen += 1) > after) {
+      throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${p}'`), { code: 'EBUSY' });
+    }
+    return real.call(this, p, ...rest);
+  };
+  try { return { result: fn(), refusal: null, seen }; } catch (err) { return { result: null, refusal: err, seen }; } finally { fs.readFileSync = real; }
+}
+
+/** A passing project whose topic holds three audits, v0.1 to v0.3, each from a build intent of its own. */
+function threeVersions() {
+  const dir = makePassingProject();
+  for (const [date, word] of [['2026-11-01', 'one'], ['2026-11-05', 'two'], ['2026-11-08', 'three']]) {
+    corrupt(dir, PATHS.discovery, (text) => text.replace(/deserves it[^.]*\./, `deserves it, ${word}.`));
+    const out = writeAudit(dir, { date, env: {} });
+    assert.equal(out.written, true, `the premise: ${date}: ${out.reason}`);
+  }
+  corrupt(dir, PATHS.discovery, (text) => text.replace(/deserves it[^.]*\./, 'deserves it, four.'));
+  return dir;
+}
+
+// Named not covered by ADR-0252 (the sweep of its class, 2026-11-10), and found sweeping it again: a render read an
+// audit already at its name, and the manifest, with readers that answered "nothing" for a reading another program
+// refused for a moment. An audit it could not read was refused as "these bytes differ"; a manifest it could not read
+// was `{}`, readable and empty, so the render started the topic at v0.1 again - a second, different v0.1 - and wrote
+// index.json back holding that one version, v0.1 to v0.3 gone, whichever of its four readings was refused. The manifest
+// is now read once under the lock, every audit already at its name before the first is written, and one that is there
+// and cannot be read is refused, FILE_UNREADABLE, with nothing written (ADR-0252, amended). On the code before, the
+// audit was refused in other words and the manifest was written back.
+test('a render refuses what it cannot read: an audit already there is not "these bytes differ", and the manifest is never written back without its versions', () => {
+  const dir = makePassingProject();
+  const first = writeAudit(dir, { date: '2026-11-10', env: {} });
+  const main = resolve(dir, first.main);
+  const audit = fs.readFileSync(main, 'utf8');
+  const again = readingsRefused(main, () => writeAudit(dir, { date: '2026-11-10', force: true, env: {} }));
+  assert.ok(again.seen >= 1, 'the premise: no reading of the audit was refused');
+  assert.equal(again.refusal?.code, 'FILE_UNREADABLE', again.refusal?.message ?? JSON.stringify(again.result));
+  assert.match(again.refusal.message, /fixture-topic-v0\.1-2026-11-10\.md cannot be read \(EBUSY\) - another program may be holding it/);
+  assert.equal(fs.readFileSync(main, 'utf8'), audit);
+
+  for (const after of [0, 1]) {
+    const held = threeVersions();
+    const manifest = resolve(held, `${PATHS.audits}/index.json`);
+    const before = fs.readFileSync(manifest, 'utf8');
+    const audits = fs.readdirSync(resolve(held, PATHS.audits)).sort();
+    const label = after ? 'every reading after the first refused' : 'every reading refused';
+    const out = readingsRefused(manifest, () => writeAudit(held, { date: '2026-11-10', env: {} }), after);
+    assert.ok(out.seen > after, `${label}: the premise: no reading of the manifest was refused`);
+    assert.equal(fs.readFileSync(manifest, 'utf8'), before, `${label}: the manifest was written back after a reading another program refused`);
+    assert.deepEqual(fs.readdirSync(resolve(held, PATHS.audits)).sort(), audits, `${label}: an audit was written`);
+    assert.equal(out.refusal?.code, 'FILE_UNREADABLE', `${label}: ${out.refusal?.message ?? JSON.stringify(out.result)}`);
+    assert.match(out.refusal.message, /index\.json cannot be read \(EBUSY\) - another program may be holding it/, label);
+    // The other program lets go: the chain continues.
+    const next = writeAudit(held, { date: '2026-11-10', env: {} });
+    assert.equal(next.version, '0.4', `${label}: ${JSON.stringify(next)}`);
+    assert.deepEqual(listVersions(held).topics.map((t) => t.versions), [['0.1', '0.2', '0.3', '0.4']], label);
+  }
+});
+
+// The re-review of d747660 (2026-11-10), C50-F1: a name holding a character Windows does not allow in a file name but
+// `printable` prints - `:` anywhere but in a one-letter drive, `*?"<>|` - passed every rule, and on Windows the write
+// died with Node's EINVAL or ENOENT and its stack: a key `ab:c` left an empty `.ab` in research/audits, the stream NTFS
+// reads the scratch name as, and a timestamp date `2026-09-14T10:00:00.000Z` failed the same way. Such a name is
+// refused before anything is written, on every platform, in words that name the character (ADR-0250, amended). On the
+// code before, each threw on Windows and was written elsewhere.
+test('a manifest key, version or date holding a character Windows does not allow in a file name is refused before the write, on every platform', () => {
+  const BS = String.fromCharCode(92);
+  const record = (date = '2026-11-09', latest = '0.1') => ({ topic: 't', latest, versions: { [latest]: { date, fingerprint: 'x', main: `${PATHS.audits}/a.md`, subtopics: [] } } });
+  const words = { ':': 'a colon', '*': 'an asterisk', '?': 'a question mark', '"': 'a double quote', '<': 'a less-than sign', '>': 'a greater-than sign', '|': 'a vertical bar', [BS]: 'a backslash' };
+  const audits = (key, held) => {
+    const dir = tempDir('fp-zip-windows-');
+    fs.mkdirSync(resolve(dir, PATHS.audits), { recursive: true });
+    writeText(resolve(dir, `${PATHS.audits}/a.md`), '# the main audit\n');
+    writeText(resolve(dir, `${PATHS.audits}/index.json`), JSON.stringify({ version: 1, topics: { [key]: held } }));
+    return dir;
+  };
+  for (const [key, held, character] of [
+    ['ab:c', record(), ':'], [':c', record(), ':'], ['t', record('2026-09-14T10:00:00.000Z'), ':'], ['v', record('2026-11-09', '0:1'), ':'],
+    ['a*b', record(), '*'], ['a?b', record(), '?'], ['a"b', record(), '"'], ['a<b', record(), '<'], ['a>b', record(), '>'], ['a|b', record(), '|'],
+  ]) {
+    const dir = audits(key, held);
+    const version = held.latest;
+    const date = held.versions[version].date;
+    let bundle;
+    try { bundle = zipAudit(dir); } catch (err) { bundle = { threw: `${err.code} ${err.message}` }; }
+    assert.deepEqual([bundle.ok, bundle.exit, bundle.reason, bundle.fix], [false, 1,
+      `the bundle's name ${PATHS.audits}/${key}-v${version}-${date}.zip, made of the manifest's key "${key}", its version "${version}" and the date "${date}", holds ${words[character]} (${character}), a character Windows does not allow in a file name - refusing to write it`,
+      `repair ${PATHS.audits}/index.json`], `${JSON.stringify(key)}: ${bundle.threw ?? ''}`);
+    assert.deepEqual(fs.readdirSync(resolve(dir, PATHS.audits)).sort(), ['a.md', 'index.json'], `${JSON.stringify(key)}: a file was left in research/audits`);
+  }
+  // A backslash is a separator on Windows, so the name leaves research/audits there; elsewhere it is a character.
+  const bundle = zipAudit(audits(`a${BS}b`, record()));
+  assert.equal(bundle.ok, false, `a key holding a backslash was bundled: ${bundle.file}`);
+  assert.ok(bundle.reason.endsWith(process.platform === 'win32' ? `puts it in a folder below ${PATHS.audits}/ - refusing to write it`
+    : `holds a backslash (${BS}), a character Windows does not allow in a file name - refusing to write it`), bundle.reason);
+  // A render continuing such a key: refused before any file is written.
+  const project = makePassingProject();
+  const topic = readCorpus(project).map.topic;
+  fs.mkdirSync(resolve(project, PATHS.audits), { recursive: true });
+  const manifest = JSON.stringify({ version: 1, topics: { 'ab:c': { ...record('2026-11-01'), topic } } });
+  writeText(resolve(project, `${PATHS.audits}/index.json`), manifest);
+  let rendered;
+  try { rendered = writeAudit(project, { date: '2026-11-10' }); } catch (err) { rendered = { threw: `${err.code} ${err.message}` }; }
+  assert.deepEqual([rendered.written, rendered.refused, rendered.reason, rendered.fix], [false, true,
+    `the audit's name ${PATHS.audits}/ab:c-v0.2-2026-11-10.md, made of the manifest's key "ab:c" this topic's audits are held under, holds a colon (:), a character Windows does not allow in a file name - refusing to write it`,
+    `repair ${PATHS.audits}/index.json`], rendered.threw ?? '');
+  assert.deepEqual(fs.readdirSync(resolve(project, PATHS.audits)), ['index.json'], 'a file was written before the refusal');
+  assert.equal(readText(resolve(project, `${PATHS.audits}/index.json`)), manifest, 'the manifest was rewritten');
+});
+
+// The re-review of d747660 (2026-11-10), C50-F2: a link at research/audits/index.json was refused with "remove the link
+// research/audits/index.json, then run again". Followed, the next render found no manifest and started the topic at
+// v0.1 again - a second, different v0.1 - and --list lost v0.1 to v0.3. The manifest's remedy now keeps the history it
+// names: replace the link with the file it names (ADR-0250, amended). A link that names nothing is still removed.
+// requireSymlink names a host that refuses the link, UNSUP. On the code before, the remedy said "remove the link".
+test('a link at index.json is refused with a remedy that keeps the topic\'s history: replaced with the file it names, the next render is v0.4', () => {
+  const dir = threeVersions();
+  const manifest = resolve(dir, `${PATHS.audits}/index.json`);
+  const shared = path.join(tempDir('fp-shared-manifest-'), 'index.json');
+  fs.renameSync(manifest, shared);
+  requireSymlink(shared, manifest, 'a link at research/audits/index.json');
+  const linked = writeAudit(dir, { date: '2026-11-10', env: {} });
+  assert.deepEqual([linked.written, linked.refused, linked.reason, linked.fix], [false, true,
+    `${PATHS.audits}/index.json is a link, and the manifest would be written where it points - refusing to write it`,
+    `replace the link ${PATHS.audits}/index.json with the file it names, then run again`]);
+  // Followed as worded.
+  fs.rmSync(manifest);
+  fs.copyFileSync(shared, manifest);
+  const next = writeAudit(dir, { date: '2026-11-10', env: {} });
+  assert.equal(next.version, '0.4', JSON.stringify(next));
+  assert.deepEqual(listVersions(dir).topics.map((t) => [t.latest, t.versions]), [['0.4', ['0.1', '0.2', '0.3', '0.4']]]);
+  // A link that names nothing holds no history: it is removed.
+  const dangling = threeVersions();
+  const at = resolve(dangling, `${PATHS.audits}/index.json`);
+  fs.rmSync(at);
+  requireSymlink(path.join(tempDir('fp-gone-'), 'index.json'), at, 'a dangling link at research/audits/index.json');
+  assert.equal(writeAudit(dangling, { date: '2026-11-10', env: {} }).fix, `remove the link ${PATHS.audits}/index.json, then run again`);
+});
+
+// The re-review of d747660 (2026-11-10), C50-F3: the refusal said "puts it in a folder below research/audits/" of a name
+// that lands in research/audits itself under another name - a date `x/../y`, a key `E:x` on drive E: - and, with
+// research/ linked out of the project and research/audits a folder in it, told the operator to "make research/audits a
+// folder of the project", which it already was. The words name where the name lands, and the link the folder leads out
+// through (ADR-0250, amended). On the code before, both said otherwise.
+test('a name that lands in research/audits itself is not said to go to a folder below, and the folder refusal names the link it leads out through', () => {
+  const record = (date = '2026-11-09') => ({ topic: 't', latest: '0.1', versions: { 0.1: { date, fingerprint: 'x', main: `${PATHS.audits}/a.md`, subtopics: [] } } });
+  const audits = (dir, key, held) => {
+    fs.mkdirSync(resolve(dir, PATHS.audits), { recursive: true });
+    writeText(resolve(dir, `${PATHS.audits}/a.md`), '# the main audit\n');
+    writeText(resolve(dir, `${PATHS.audits}/index.json`), JSON.stringify({ version: 1, topics: { [key]: held } }));
+    return dir;
+  };
+  const why = (name, key, date, tail) => `the bundle's name ${PATHS.audits}/${name}, made of the manifest's key "${key}", its version "0.1" and the date "${date}", ${tail} - refusing to write it`;
+  const dotdot = zipAudit(audits(tempDir('fp-zip-same-'), 't', record('x/../y')));
+  assert.equal(dotdot.reason, why('t-v0.1-x/../y.zip', 't', 'x/../y', `resolves to another file of ${PATHS.audits}/ (y.zip)`));
+  const sameDrive = tempDir('fp-zip-drive-');
+  const drive = `${path.parse(path.resolve(sameDrive)).root.slice(0, 1)}:x`;
+  const driveKey = zipAudit(audits(sameDrive, drive, record()));
+  assert.equal(driveKey.reason, why(`${drive}-v0.1-2026-11-09.zip`, drive, '2026-11-09', process.platform === 'win32'
+    ? `resolves to another file of ${PATHS.audits}/ (x-v0.1-2026-11-09.zip)` : 'holds a colon (:), a character Windows does not allow in a file name'));
+  // research/ a link out of the project - a junction here, which Windows makes with no privilege - and research/audits a
+  // folder of what it names.
+  const away = audits(tempDir('fp-research-away-'), 't', record());
+  const dir = tempDir('fp-research-linked-');
+  fs.symlinkSync(path.join(away, 'research'), path.join(dir, 'research'), 'junction');
+  const zipped = zipAudit(dir);
+  assert.deepEqual([zipped.ok, zipped.reason, zipped.fix], [false,
+    'research/ leads out of the project through a link - refusing to write the bundle there', 'make research a folder of the project, then run again']);
+  assert.deepEqual(fs.readdirSync(resolve(away, PATHS.audits)).sort(), ['a.md', 'index.json'], 'the bundle was written through the link');
+});

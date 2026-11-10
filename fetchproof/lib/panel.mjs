@@ -359,7 +359,9 @@ export function createPanel({
       if (inside) return refuse(res, 409, `the machine config is inside the repository at ${inside}; a key never goes into a repository (Rule 6). Point FETCHPROOF_CONFIG outside it.`);
       try { saveConfig({ [SEARCH_KEY.configKey]: body.key.trim() }, env); }
       catch (err) {
-        if (err.code === 'CONFIG-UNREADABLE') return refuse(res, 409, err.message);
+        // And a config another program will not let the save read (ADR-0252): refused with nothing written, its
+        // words shown, as a config that does not parse is.
+        if (err.code === 'CONFIG-UNREADABLE' || err.code === 'FILE_UNREADABLE') return refuse(res, 409, err.message);
         throw err;
       }
       return send(res, 200, { saved: true, keys: keyState() });

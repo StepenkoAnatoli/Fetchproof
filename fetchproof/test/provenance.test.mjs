@@ -574,3 +574,33 @@ test('a ledger rewrite judges the text it read or wrote, never a later reading: 
   assert.deepEqual([repair.repaired, repair.reason], [false, 'chain-broken-before-tail'], JSON.stringify(repair));
   assert.equal(fs.readFileSync(file, 'utf8'), torn, 'a repair that a chain broken before the tail refuses was kept');
 });
+
+// Named not covered by ADR-0252 (the sweep of its class, 2026-11-10): repairLedgerTail's first reading answered
+// "ledger-missing" for a ledger another program refused for a moment, and doctor --fix-arity printed "no repair made:
+// ledger-missing" of a ledger on disk. A ledger that is there and cannot be read is now refused, FILE_UNREADABLE, with
+// nothing written (ADR-0252, amended). On the code before, the answer was "ledger-missing".
+test('a ledger another program will not let the tail repair read is not "ledger-missing": the repair refuses it, and the torn tail waits for it', () => {
+  const dir = makePassingProject();
+  const file = resolve(dir, PATHS.ledger);
+  fs.appendFileSync(file, '{"seq":9,"at":"2026-0');
+  const torn = fs.readFileSync(file, 'utf8');
+  const real = fs.readFileSync;
+  let refused = 0;
+  fs.readFileSync = function (p, ...rest) {
+    if (typeof p === 'string' && path.resolve(p) === file) {
+      refused += 1;
+      throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${p}'`), { code: 'EBUSY' });
+    }
+    return real.call(this, p, ...rest);
+  };
+  let repair = null;
+  let refusal = null;
+  try { repair = repairLedgerTail(dir); } catch (err) { refusal = err; } finally { fs.readFileSync = real; }
+  assert.ok(refused >= 1, 'the premise: no reading of the ledger was refused');
+  assert.equal(refusal?.code, 'FILE_UNREADABLE', `answered ${JSON.stringify(repair)}`);
+  assert.match(refusal.message, /\.fetches\.jsonl cannot be read \(EBUSY\) - another program may be holding it/);
+  assert.equal(fs.readFileSync(file, 'utf8'), torn, 'the ledger was written');
+  // The other program lets go: the torn tail is dropped.
+  const repaired = repairLedgerTail(dir);
+  assert.deepEqual([repaired.repaired, repaired.reason], [true, 'tail-dropped'], JSON.stringify(repaired));
+});

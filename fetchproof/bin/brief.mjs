@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // bin/brief.mjs - draft the phase-1 -> phase-2 handoff, and report the brief's state.
 
-import { parseFlags, PATHS, refuseUnknownFlags, checkFlagValues, kitCommand, writeFailure } from '../lib/core.mjs';
+import { parseFlags, PATHS, refuseUnknownFlags, checkFlagValues, kitCommand, writeFailure, NAMED_RUN_REFUSALS } from '../lib/core.mjs';
 import { renderBrief, briefState, JUDGED_SECTIONS, judgedSection } from '../lib/brief.mjs';
 import { readCorpus } from '../lib/corpus.mjs';
 import { runPreflight } from '../lib/preflight.mjs';
@@ -88,6 +88,12 @@ let result;
 try {
   result = renderBrief(root, { force: Boolean(flags.force), corpus, verdict });
 } catch (err) {
+  // A brief another program will not let this read is the kit's own refusal, its message and exit 2, as
+  // research.mjs names it (ADR-0252): re-thrown, it printed a stack under exit 1.
+  if (NAMED_RUN_REFUSALS.has(err?.code)) {
+    process.stderr.write(`brief: ${err.message}\n`);
+    process.exit(2);
+  }
   const why = writeFailure(err);
   if (!why) throw err;
   process.stderr.write(`${why} The brief was not changed.\n`);

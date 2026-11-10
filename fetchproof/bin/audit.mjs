@@ -4,7 +4,7 @@
 // It PRINTS what lib/audit.mjs returns. It used to walk the raw index itself with a
 // second sort, which made the reader below it dead code and the ordering unsettleable.
 
-import { parseFlags, refuseUnknownFlags, checkFlagValues, PATHS, kitCommand, writeFailure, exitAfterFlush } from '../lib/core.mjs';
+import { parseFlags, refuseUnknownFlags, checkFlagValues, PATHS, kitCommand, writeFailure, exitAfterFlush, NAMED_RUN_REFUSALS } from '../lib/core.mjs';
 import { writeAudit, listVersions, resolveVersion, zipAudit, readAuditFile } from '../lib/audit.mjs';
 import { heading, printableLines, printableLine } from '../lib/render.mjs';
 import { isGatedOrRefuse } from '../lib/gate.mjs';
@@ -133,13 +133,20 @@ let result;
 try {
   result = writeAudit(root, { force: Boolean(flags.force) });
 } catch (err) {
+  // The kit's own refusals - a manifest or an audit another program will not let the render read, a held lock - are
+  // its message and exit 2, with nothing written (ADR-0252): re-thrown, they printed a stack under exit 1.
+  if (NAMED_RUN_REFUSALS.has(err?.code)) {
+    process.stderr.write(`audit: ${shown(err.message)}\n`);
+    process.exit(2);
+  }
   const why = writeFailure(err, root);
   if (!why) throw err;
   process.stderr.write(`${shown(why)}\n`);
   process.exit(2);
 }
 // A name the manifest made that would leave research/audits, or a link there, is refused before anything is written,
-// as `--zip` refuses one (ADR-0250).
+// as `--zip` refuses one (ADR-0250) - and so is an audit already at its name holding other bytes, `IMMUTABLE_AUDIT`,
+// which reached this command as a stack (ADR-0250, amended).
 if (result.refused) {
   process.stderr.write(`${shown(result.reason)}\n${shown(result.fix)}\n`);
   process.exit(1);

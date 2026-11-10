@@ -1000,7 +1000,10 @@ export function repairLedgerTail(root) {
   // any directory a gated project (a gate marker). No ledger, nothing to repair.
   if (!exists(file)) return { repaired: false, reason: 'ledger-missing' };
   return withLock(root, () => {
-    const text = readText(file);
+    // A ledger that is there and cannot be read is refused, FILE_UNREADABLE (`readTextOrAbsent`, ADR-0252), where a
+    // reading another program refused for a moment answered "ledger-missing", and doctor printed "no repair made:
+    // ledger-missing" of a ledger on disk (named not covered by ADR-0252, the sweep of its class, 2026-11-10).
+    const text = readTextOrAbsent(file, null);
     if (text === null) return { repaired: false, reason: 'ledger-missing' };
     const lines = text.split(/\r?\n/);
     while (lines.length && !lines[lines.length - 1].trim()) lines.pop();

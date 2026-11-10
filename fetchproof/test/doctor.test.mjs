@@ -853,6 +853,54 @@ test('a settings file saved with a byte-order mark is read, not refused as unfam
   assert.equal(readJson(settingsFile).model, 'x', 'the operator\'s key was lost');
 });
 
+/** Run `fn` with every reading of `file` refused as another program holding it refuses one: `{ result, refused }`. */
+function withReadingsRefused(file, fn) {
+  const real = fs.readFileSync;
+  let refused = 0;
+  fs.readFileSync = function (p, ...rest) {
+    if (typeof p === 'string' && path.resolve(p) === path.resolve(file)) {
+      refused += 1;
+      throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${p}'`), { code: 'EBUSY' });
+    }
+    return real.call(this, p, ...rest);
+  };
+  try {
+    const result = fn();
+    return { result, refused };
+  } finally { fs.readFileSync = real; }
+}
+
+// Named not covered by ADR-0252 (the sweep of its class, 2026-11-10): the edit-time gate's installer read the
+// runtime's settings file with a reader that answered the empty text for a reading another program refused for a
+// moment - `{}`, and readable. The install wrote the file back holding the kit's hook alone, the operator's model, env
+// and hooks gone, beside a dated backup written empty; the uninstall, finding nothing left in it, deleted the file. A
+// settings file that is there and cannot be read is now refused by both, a dry run too, in words that name it and why,
+// with nothing written or removed (ADR-0252, amended). On the code before, all four went through.
+test('a settings file another program will not let the installer read is neither rewritten nor removed: install and uninstall refuse it, a dry run too', () => {
+  const theirs = { model: 'keep-me', env: { A: '1' }, hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'node /theirs.mjs' }] }] } };
+  for (const [label, run] of [
+    ['install', (env) => installEditGate({ kitHome: KIT_ROOT, env })],
+    ['install --dry-run', (env) => installEditGate({ kitHome: KIT_ROOT, env, dryRun: true })],
+    ['uninstall', (env) => removeEditGate({ env })],
+    ['uninstall --dry-run', (env) => removeEditGate({ env, dryRun: true })],
+  ]) {
+    const { dir, env, settingsFile } = machine({ settings: theirs });
+    const before = fs.readFileSync(settingsFile, 'utf8');
+    const { result, refused } = withReadingsRefused(settingsFile, () => run(env));
+    assert.ok(refused >= 1, `${label}: the premise: no reading of the settings file was refused`);
+    assert.equal(fs.existsSync(settingsFile) ? fs.readFileSync(settingsFile, 'utf8') : '(removed)', before,
+      `${label}: the settings file was rewritten or removed after a reading another program refused`);
+    assert.deepEqual(fs.readdirSync(dir).filter((name) => name.startsWith('settings.json')), ['settings.json'], `${label}: a backup was written beside it`);
+    assert.equal(result.ok, false, `${label}: ${JSON.stringify(result)}`);
+    assert.match(result.reason, /settings\.json cannot be read \(EBUSY\) - another program may be holding it/, label);
+  }
+  // The other program lets go: the install keeps every setting and hook the operator had.
+  const { env, settingsFile } = machine({ settings: theirs });
+  assert.equal(installEditGate({ kitHome: KIT_ROOT, env }).ok, true);
+  assert.equal(readJson(settingsFile).model, 'keep-me');
+  assert.deepEqual(readJson(settingsFile).hooks.PreToolUse.map((entry) => entry.matcher), ['Bash', MATCHER]);
+});
+
 test('gateHealth reports the edit gate in three states', () => {
   assert.equal(editGateState(null), 'none');
   assert.equal(editGateState({}), 'none');
@@ -1845,6 +1893,58 @@ test('install-hooks records the hooks folder it replaced where the hooks can rea
   assert.equal(installCommitGate({ kitHome: KIT_ROOT, env: fresh.env, gitPaths: freshPaths }).ok, true);
   assert.equal(spawnSync('git', ['config', '--global', '--get', 'fetchproof.previousHooksPath'], { env: freshPaths.env, encoding: 'utf8' }).stdout.trim(), '',
     'a machine with no hooks folder before the kit got a record of one');
+});
+
+// Found sweeping ADR-0252's class again (2026-11-10): the installer read its install state with a reader that answered
+// "no state" for a reading another program refused for a moment - and deploy writes the state, and install-hooks runs
+// next. A re-install recorded no hooks folder replaced, in the state and in git, so the operator's own hooks no longer
+// ran, and the uninstall left core.hooksPath unset where it had been theirs; the uninstall alone left the kit's gate in
+// place and the state written back holding nothing else; a deploy wrote the state back without the hooks folder. A
+// state that is there and cannot be read now refuses the install, the uninstall and the deploy, dry runs too, with
+// nothing written (ADR-0252, amended). On the code before, each went through.
+test('an install state another program will not let the installer read is never written back: install, uninstall and deploy refuse it, and the hooks folder it records is kept', async () => {
+  requireGit('the recorded previous hooks folder');
+  const { deploy } = await import('../lib/installer.mjs');
+  const { dir, env } = machine();
+  const gitPaths = { env: { ...process.env, GIT_CONFIG_GLOBAL: path.join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' } };
+  const get = (key) => spawnSync('git', ['config', '--global', '--get', key], { env: gitPaths.env, encoding: 'utf8' }).stdout.trim();
+  spawnSync('git', ['config', '--global', 'core.hooksPath', '/opt/myhooks'], { env: gitPaths.env });
+  assert.equal(installCommitGate({ kitHome: KIT_ROOT, env, gitPaths, cwd: dir }).ok, true);
+  const stateFile = env.FETCHPROOF_INSTALL_STATE;
+  const state = fs.readFileSync(stateFile, 'utf8');
+  const kitHooks = path.join(KIT_ROOT, 'githooks');
+  assert.equal(JSON.parse(state).previousHooksPath, '/opt/myhooks', 'the premise: the hooks folder the install replaced is recorded');
+  const source = tempDir('fetchproof-src-');
+  writeText(path.join(source, 'lib', 'core.mjs'), 'export const a = 1;\n');
+  const target = tempDir('fetchproof-dst-');
+  writeText(path.join(target, 'lib', 'core.mjs'), 'export const a = 0;\n');
+  asEarlierKit(target);
+  const deployed = () => fs.readdirSync(target, { recursive: true }).sort().map((rel) => [rel, fs.statSync(path.join(target, rel)).isFile() ? fs.readFileSync(path.join(target, rel), 'utf8') : '']);
+  const kept = deployed();
+  const hooks = get('core.hooksPath');
+  assert.equal(path.resolve(hooks), path.resolve(kitHooks), 'the premise: the kit\'s gate is installed');
+  for (const [label, run] of [
+    ['install', () => installCommitGate({ kitHome: KIT_ROOT, env, gitPaths, cwd: dir })],
+    ['install --dry-run', () => installCommitGate({ kitHome: KIT_ROOT, env, gitPaths, cwd: dir, dryRun: true })],
+    ['uninstall', () => removeCommitGate({ env, gitPaths })],
+    ['uninstall --dry-run', () => removeCommitGate({ env, gitPaths, dryRun: true })],
+    ['deploy', () => deploy({ from: source, kitHome: target, env })],
+    ['deploy --dry-run', () => deploy({ from: source, kitHome: target, env, dryRun: true })],
+  ]) {
+    const { result, refused } = withReadingsRefused(stateFile, run);
+    assert.ok(refused >= 1, `${label}: the premise: no reading of the install state was refused`);
+    assert.equal(fs.readFileSync(stateFile, 'utf8'), state, `${label}: the install state was written back after a reading another program refused`);
+    assert.equal(get('fetchproof.previousHooksPath'), '/opt/myhooks', `${label}: git's record of the hooks folder the install replaced was changed`);
+    assert.equal(get('core.hooksPath'), hooks, `${label}: core.hooksPath was changed`);
+    assert.deepEqual(deployed(), kept, `${label}: the deployed kit was changed`);
+    assert.equal(result.ok, false, `${label}: ${JSON.stringify(result)}`);
+    assert.match(result.reason ?? result.refused, /install\.json cannot be read \(EBUSY\) - another program may be holding it/, label);
+  }
+  // The other program lets go: a deploy and an uninstall keep the hooks folder, and the uninstall restores it.
+  assert.equal(deploy({ from: source, kitHome: target, env }).ok, true);
+  assert.equal(readJson(stateFile).previousHooksPath, '/opt/myhooks', 'the deploy wrote the state back without the hooks folder');
+  assert.equal(removeCommitGate({ env, gitPaths }).ok, true);
+  assert.equal(get('core.hooksPath'), '/opt/myhooks', 'the uninstall did not restore the operator\'s hooks folder');
 });
 
 // Found 2026-10-04 on the operator's machine: doctor's remedy for a hand-on to another copy of

@@ -468,6 +468,68 @@ test('install-hooks names an unreadable config save refusal without replacing it
   assert.equal(fs.existsSync(isolated.FETCHPROOF_INSTALL_STATE), false);
 });
 
+// Found sweeping ADR-0252's class again (2026-11-10): saveConfig read the config with `readText`, and a reading another
+// program refused for a moment was the empty text, which does not parse. The save was then written from the last-good
+// snapshot - a setting the operator wrote by hand since a reader last refreshed it, lost - and with no snapshot to hold,
+// or the snapshot refused too, `--role`, the remedy CONFIG-UNREADABLE gives, wrote the role alone over every other
+// setting. A config or a snapshot that is there and cannot be read is now refused, FILE_UNREADABLE, with nothing written
+// (ADR-0252, amended), and install-hooks names it, exit 2. On the code before, each case below was written.
+test('a config another program will not let a save read is not saved from the snapshot or as the role alone: the save refuses it, install-hooks names it', () => {
+  const refusing = (files, fn) => {
+    const held = new Set(files.map((f) => path.resolve(f)));
+    const real = fs.readFileSync;
+    fs.readFileSync = function (p, ...rest) {
+      if (typeof p === 'string' && held.has(path.resolve(p))) throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${p}'`), { code: 'EBUSY' });
+      return real.call(this, p, ...rest);
+    };
+    try { fn(); return null; } catch (err) { return err; } finally { fs.readFileSync = real; }
+  };
+  const handEdited = '{"role":"collector","failOpen":false,"browserPath":"/opt/chrome/chrome"}';
+  for (const [label, contents, snapshot, patch, refused] of [
+    // A hand edit no reader has seen yet: the snapshot is the config before it.
+    ['the config refused, its snapshot older', handEdited, '{"role":"collector"}', { evidencePolicy: 'strict' }, 'config'],
+    // The remedy CONFIG-UNREADABLE names, followed while the config is still held: no snapshot to hold.
+    ['the config refused, no snapshot, --role', handEdited, null, { role: 'builder' }, 'config'],
+    // A config that does not parse, its snapshot held: the snapshot is the only copy of the settings.
+    ['the snapshot refused under a config that does not parse, --role', '{"role":"bui', handEdited, { role: 'builder' }, 'snapshot'],
+  ]) {
+    const { env, file } = envWith(contents, { snapshot });
+    const err = refusing([refused === 'config' ? file : `${file}.last-good`], () => saveConfig(patch, env));
+    assert.equal(err?.code, 'FILE_UNREADABLE', `${label}: ${err ? err.message : `saved ${readText(file)}`}`);
+    assert.match(err.message, /cannot be read \(EBUSY\) - another program may be holding it/, label);
+    assert.equal(readText(file), contents, `${label}: the config was written`);
+    assert.equal(readText(`${file}.last-good`), snapshot, `${label}: the snapshot was written`);
+  }
+
+  // install-hooks --role, the remedy, with the config held: named, exit 2, no stack, nothing written.
+  const { env, file } = envWith(handEdited);
+  const preload = path.join(tempDir('fp-config-refused-'), 'refuse.mjs');
+  fs.writeFileSync(preload, [
+    "import fs from 'node:fs';",
+    "import path from 'node:path';",
+    'const held = path.resolve(process.env.FP_REFUSED_READ);',
+    'const real = fs.readFileSync;',
+    'fs.readFileSync = function (p, ...rest) {',
+    "  if (typeof p === 'string' && path.resolve(p) === held) throw Object.assign(new Error('EBUSY: resource busy or locked, open'), { code: 'EBUSY' });",
+    '  return real.call(this, p, ...rest);',
+    '};',
+    '',
+  ].join('\n'));
+  const isolated = {
+    ...env, FETCHPROOF_HOME: KIT_ROOT, FP_REFUSED_READ: file,
+    FETCHPROOF_INSTALL_STATE: path.join(path.dirname(file), 'install.json'),
+    GIT_CONFIG_GLOBAL: path.join(path.dirname(file), 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1',
+  };
+  const run = spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, path.join(KIT_ROOT, 'bin', 'install-hooks.mjs'), '--role', 'builder', '--git-only'], {
+    env: isolated, encoding: 'utf8', timeout: 60_000, windowsHide: true,
+  });
+  assert.equal(run.status, 2, `${run.stdout}${run.stderr}`);
+  assert.match(run.stderr, /cannot be read \(EBUSY\) - another program may be holding it/);
+  assert.doesNotMatch(run.stderr, /\n\s+at /);
+  assert.equal(readText(file), handEdited);
+  assert.equal(fs.existsSync(isolated.FETCHPROOF_INSTALL_STATE), false);
+});
+
 // Found 2026-10-11: the browser transport and its error messages tell the operator to set
 // browserPath (ADR-0088), but the config was read without it and rewritten without it, so
 // `install-hooks --role builder` erased a browserPath the operator had set by hand.

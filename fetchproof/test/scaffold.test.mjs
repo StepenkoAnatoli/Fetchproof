@@ -397,3 +397,52 @@ test('a topic holding raw HTML or opening with a code fence leaves the contract 
     assert.equal(applyRequest(dir, 'r-0001', { fact: 'The rate limit', blocks: 'The design', urls: ['https://docs.example.com/limits'] }, 1).unknown, 'U-1');
   }
 });
+
+// Named not covered by ADR-0252 (the sweep of its class, 2026-11-10): the scaffold read the files that decide its
+// writes with a reader that answered the empty text for a reading another program refused for a moment. --force over a
+// collected corpus read the ledger as empty and wrote templates around the corpus, #301's guard passed; a file --force
+// replaced read as empty and no backup was kept; and the merge of the kit's rules read the operator's .gitignore twice -
+// the first reading found rules missing, and the second, refused, was the empty text: the file was written as the
+// kit's lines alone. Each file is now read once, before anything is written, and one that is there and cannot be read
+// is refused, FILE_UNREADABLE, with nothing written at all (ADR-0252, amended). On the code before, each wrote.
+test('a file another program will not let the scaffold read decides no write: --force over a corpus, its backup and the merge refuse it with nothing written', async () => {
+  const { makePassingProject } = await import('./harness.mjs');
+  const treeOf = (dir) => fs.readdirSync(dir, { recursive: true }).sort()
+    .filter((rel) => fs.statSync(path.join(dir, rel)).isFile()).map((rel) => [rel, fs.readFileSync(path.join(dir, rel), 'utf8')]);
+  const refusing = (file, fn, after = 0) => {
+    const real = fs.readFileSync;
+    let seen = 0;
+    fs.readFileSync = function (p, ...rest) {
+      if (typeof p === 'string' && path.resolve(p) === path.resolve(file) && (seen += 1) > after) {
+        throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${p}'`), { code: 'EBUSY' });
+      }
+      return real.call(this, p, ...rest);
+    };
+    try { fn(); return { refusal: null, seen }; } catch (err) { return { refusal: err, seen }; } finally { fs.readFileSync = real; }
+  };
+  const corpus = makePassingProject();
+  const forcedOverEdit = scaffoldProject(path.join(tempDir(), 'p'), { topic: 'First' }).dir;
+  fs.appendFileSync(path.join(forcedOverEdit, 'AGENTS.md'), '\nThe operator added this rule by hand.\n');
+  const merged = path.join(tempDir(), 'p');
+  fs.mkdirSync(merged, { recursive: true });
+  fs.writeFileSync(path.join(merged, '.gitignore'), '# mine\nnode_modules/\nsecrets/\n');
+  for (const [label, dir, file, options] of [
+    ['--force over a collected corpus, its ledger refused', corpus, resolve(corpus, PATHS.ledger), { topic: 'Another', force: true }],
+    ['--force over an edited AGENTS.md, its reading refused', forcedOverEdit, path.join(forcedOverEdit, 'AGENTS.md'), { topic: 'Second', force: true }],
+    ['the kit\'s rules merged into the operator\'s .gitignore, its reading refused', merged, path.join(merged, '.gitignore'), { topic: 'Merge' }],
+  ]) {
+    const before = treeOf(dir);
+    const { refusal, seen } = refusing(file, () => scaffoldProject(dir, options));
+    assert.ok(seen >= 1, `${label}: the premise: no reading was refused`);
+    assert.deepEqual(treeOf(dir), before, `${label}: the scaffold wrote after a reading another program refused`);
+    assert.equal(refusal?.code, 'FILE_UNREADABLE', `${label}: ${refusal?.message ?? 'scaffolded'}`);
+    assert.match(refusal.message, /cannot be read \(EBUSY\) - another program may be holding it/, label);
+  }
+  // A reading the scaffold took and one after it refused: the merge is written from the one reading, so the operator's
+  // lines stay - written as the kit's lines alone on the code before.
+  const { refusal } = refusing(path.join(merged, '.gitignore'), () => scaffoldProject(merged, { topic: 'Merge' }), 1);
+  assert.equal(refusal, null, refusal?.message);
+  const ignore = readText(path.join(merged, '.gitignore'));
+  assert.match(ignore, /^# mine\nnode_modules\/\nsecrets\/\n/, `the operator's lines were lost:\n${ignore}`);
+  assert.match(ignore, /^!research\/raw\/\.fetches\.jsonl$/m, 'the kit\'s rules were not added');
+});

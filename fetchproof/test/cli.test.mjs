@@ -1959,6 +1959,45 @@ test('new-project --force on a project whose ledger holds entries exits 2 and ch
 // Found 2026-09-27: `audit --version v9` without --show rendered (or declined to render) a new
 // audit and never mentioned v9; `--topic` without --zip was dropped the same way. A flag that
 // only means something beside another is refused alone.
+// Found checking the render's readings for ADR-0252's amendment (2026-11-10): a render meeting an audit that holds other
+// bytes threw IMMUTABLE_AUDIT after it had written the main audit, and `audit` printed Node's stack under exit 1. The
+// audit family names its refusals as values its command prints (ADR-0250): the render now judges every audit before
+// the first is written and returns this one as it returns a refused name - its words and a remedy on stderr, exit 1,
+// nothing written (ADR-0250, amended). On the code before, the library threw, the main audit was written again beside
+// the refusal, and the command printed a stack.
+test('a render meeting an audit that holds other bytes is refused before anything is written: its words and remedy, exit 1, no stack', async () => {
+  const { writeAudit } = await import('../lib/audit.mjs');
+  const root = makePassingProject();
+  // One machine config, absent, for the library and the command alike, so both judge the corpus the same way.
+  const env = { FETCHPROOF_CONFIG: path.join(tempDir('fp-immutable-config-'), 'absent.json') };
+  const first = writeAudit(root, { env });
+  assert.equal(first.written, true, JSON.stringify(first));
+  const [sub] = first.subtopics;
+  assert.ok(sub, 'the premise: the render wrote a subtopic audit');
+  // A subtopic audit changed after it was written, and the main audit gone: a render that writes the main audit before
+  // it judges the others leaves it written beside its refusal.
+  const audits = path.join(root, 'research', 'audits');
+  fs.appendFileSync(path.join(root, sub), 'an edit after the audit was written\n');
+  fs.rmSync(path.join(root, first.main));
+  const tree = () => fs.readdirSync(audits).sort().map((name) => [name, fs.readFileSync(path.join(audits, name), 'utf8')]);
+  const before = tree();
+  const reason = `refusing to overwrite ${sub}: an audit is immutable, and these bytes differ from the ones already there`;
+  const fix = `if research/audits/index.json does not record ${sub}, restore the manifest or move that file out of research/audits, then run again`;
+
+  let rendered;
+  try { rendered = writeAudit(root, { force: true, env }); } catch (err) { rendered = { threw: `${err.code} ${err.message}` }; }
+  assert.deepEqual([rendered.written, rendered.refused, rendered.code, rendered.reason, rendered.fix], [false, true, 'IMMUTABLE_AUDIT', reason, fix],
+    rendered.threw ?? JSON.stringify(rendered));
+  assert.deepEqual(tree(), before, 'the render wrote before its refusal');
+
+  const r = run('audit.mjs', ['--force'], { root, env });
+  assert.equal(r.status, 1, r.all.slice(0, 600));
+  assert.doesNotMatch(r.all, /^\s+at /m, `audit printed a stack:\n${r.err.slice(0, 600)}`);
+  assert.equal(r.err, `${reason}\n${fix}\n`);
+  assert.equal(r.out, '');
+  assert.deepEqual(tree(), before, 'the command wrote before its refusal');
+});
+
 // Found 2026-09-28: --zip refused a manifest naming a file outside research/audits/, and
 // --show printed that same file. A manifest travels with the corpus from another machine,
 // so what one reader refuses the other must refuse too - by name, and by symlink.
@@ -2409,7 +2448,6 @@ const writeRefused = (r, bin, file) => {
 test('timeline and brief --force name a refused write, exit 2, and print no stack', () => {
   for (const [bin, args, file] of [
     ['timeline.mjs', [], 'TIMELINE.md'],
-    ['brief.mjs', ['--force'], 'BRIEF.md'],
   ]) {
     const root = makePassingProject(tempDir('fp-refused-'));
     const target = path.join(root, 'research', file);
@@ -2417,6 +2455,20 @@ test('timeline and brief --force name a refused write, exit 2, and print no stac
     fs.mkdirSync(target);
     writeRefused(run(bin, args, { root, env: { SEARXNG_URL: 'http://127.0.0.1:9' } }), bin, file);
   }
+
+  // brief --force reads the brief it would replace before it writes, as decompose reads its map below (ADR-0252,
+  // amended), so a directory there is refused at that reading: the same exit 2, no stack, nothing written.
+  const briefRoot = makePassingProject(tempDir('fp-refused-'));
+  const brief = path.join(briefRoot, 'research', 'BRIEF.md');
+  fs.rmSync(brief, { force: true, recursive: true });
+  fs.mkdirSync(brief);
+  const b = run('brief.mjs', ['--force'], { root: briefRoot, env: { SEARXNG_URL: 'http://127.0.0.1:9' } });
+  assert.equal(b.status, 2, 'brief.mjs exited ' + b.status + ':' + String.fromCharCode(10) + b.all.slice(0, 500));
+  assert.match(b.err, /research.BRIEF.md is a directory, where the kit reads and writes a file. Nothing was written to it/,
+    'brief.mjs did not name the brief it could not read:' + String.fromCharCode(10) + b.err.slice(0, 500));
+  assert.doesNotMatch(b.all, /^ +at .+:[0-9]+:[0-9]+[)]?$/m, 'brief.mjs printed a stack trace');
+  assert.doesNotMatch(b.all, /node:fs:/, 'brief.mjs printed Node internals');
+  assert.ok(fs.statSync(brief).isDirectory(), 'brief.mjs wrote over the directory');
 
   // decompose reads the map it would redraft before it writes (ADR-0252), so a directory there is refused at that
   // reading, in the same exit and with nothing written. Offline: search goes to a SearXNG "instance" on a closed
@@ -2451,12 +2503,21 @@ test('timeline and brief --force name a refused write, exit 2, and print no stac
   fs.writeFileSync(path.join(priorRoot, 'research', 'raw'), 'blocker\n');
   writeRefused(run('prior.mjs', ['What I expect to find before collecting any page at all in this corpus, and what I know I cannot know yet.'], { root: priorRoot }), 'prior.mjs', 'raw');
 
+  // install-hooks reads the machine config it would save over before it writes (ADR-0252, amended), so a directory
+  // there is refused at that reading, as brief's and decompose's are above: the same exit 2, no stack, nothing written.
   const cfgDir = tempDir('fp-refused-cfg-');
-  fs.mkdirSync(path.join(cfgDir, 'config.json'));
-  writeRefused(run('install-hooks.mjs', ['--role', 'collector'], {
+  const cfg = path.join(cfgDir, 'config.json');
+  fs.mkdirSync(cfg);
+  const h = run('install-hooks.mjs', ['--role', 'collector'], {
     root: cfgDir,
-    env: { HOME: cfgDir, USERPROFILE: cfgDir, FETCHPROOF_CONFIG: path.join(cfgDir, 'config.json') },
-  }), 'install-hooks.mjs', 'config.json');
+    env: { HOME: cfgDir, USERPROFILE: cfgDir, FETCHPROOF_CONFIG: cfg },
+  });
+  assert.equal(h.status, 2, 'install-hooks.mjs exited ' + h.status + ':' + String.fromCharCode(10) + h.all.slice(0, 500));
+  assert.match(h.err, /config.json is a directory, where the kit reads and writes a file. Nothing was written to it/,
+    'install-hooks.mjs did not name the config it could not read:' + String.fromCharCode(10) + h.err.slice(0, 500));
+  assert.doesNotMatch(h.all, /^ +at .+:[0-9]+:[0-9]+[)]?$/m, 'install-hooks.mjs printed a stack trace');
+  assert.doesNotMatch(h.all, /node:fs:/, 'install-hooks.mjs printed Node internals');
+  assert.ok(fs.statSync(cfg).isDirectory(), 'install-hooks.mjs wrote over the directory');
 });
 
 test('new-project and install name a refused write, exit 2, and print no stack', () => {
@@ -2858,3 +2919,67 @@ test("the lines that quote a project's files print them escaped: preflight, its 
   const status = JSON.parse(outputs.json.out).findings.find((f) => f.rule === 'status');
   assert.equal(status.detail, `U-1 has status "OPEN${hostile}" - must be CLOSED or KNOWN-UNKNOWN`);
 });
+
+// Named not covered by ADR-0252 (the sweep of its class, 2026-11-10): the commands that read a file and then write it
+// or decide from it - brief, new-project --force, audit, doctor --fix-arity, prior - took a reading another program
+// refused for a moment for an empty or absent file: brief drafted over an authored brief, new-project --force wrote
+// templates around a collected corpus, the render wrote the manifest back without its versions, the repair said
+// "ledger-missing", and prior told the operator to restore the ledger with git checkout. Each now refuses, and the
+// command names the kit's refusal as research.mjs does: its message and exit 2, no stack, nothing written (ADR-0252,
+// amended). A preload refuses the readings, offline. On the code before, each wrote or said otherwise.
+test('brief, new-project, audit, doctor --fix-arity and prior name a file another program will not let them read: exit 2, its words, no stack, nothing written', async () => {
+  const { writeAudit } = await import('../lib/audit.mjs');
+  const preload = path.join(tempDir('fp-cli-refused-reads-'), 'refuse.mjs');
+  fs.writeFileSync(preload, [
+    "import fs from 'node:fs';",
+    "import path from 'node:path';",
+    "const refused = new Set(JSON.parse(process.env.FP_REFUSED_READS || '[]').map((p) => path.resolve(p)));",
+    'const real = fs.readFileSync;',
+    'fs.readFileSync = function (p, ...rest) {',
+    "  if (typeof p === 'string' && refused.has(path.resolve(p))) throw Object.assign(new Error('EBUSY: resource busy or locked, open'), { code: 'EBUSY' });",
+    '  return real.call(this, p, ...rest);',
+    '};',
+    '',
+  ].join('\n'));
+  const treeOf = (dir) => fs.readdirSync(dir, { recursive: true }).sort()
+    .filter((rel) => fs.statSync(path.join(dir, rel)).isFile()).map((rel) => [rel, fs.readFileSync(path.join(dir, rel), 'utf8')]);
+  const GOOD = 'I expect the free tier to cap at 10 requests a minute, because the pricing page said so in May; '
+    + 'I do not know whether the cap is per key or per account.';
+
+  const authored = makePassingProject();
+  renderBrief(authored, { force: true });
+  const brief = path.join(authored, 'research', 'BRIEF.md');
+  fs.writeFileSync(brief, fs.readFileSync(brief, 'utf8').replace(/\*\*TODO\*\* - [^\n]*/g, 'Answered by the reviewer, by hand.'));
+  const collected = makePassingProject();
+  const rendered = makePassingProject();
+  assert.equal(writeAudit(rendered, { env: {} }).written, true, 'the premise: an audit is on record');
+  const torn = makePassingProject();
+  fs.appendFileSync(path.join(torn, 'research', 'raw', '.fetches.jsonl'), '{"seq":9,"at":"2026-0');
+  const predicted = makePassingProject();
+  const ledgerOf = (dir) => path.join(dir, 'research', 'raw', '.fetches.jsonl');
+
+  for (const [label, root, script, args, file, tail] of [
+    ['brief', authored, 'brief.mjs', [], brief, ''],
+    ['new-project --force', collected, 'new-project.mjs', [collected, '--topic', 'Another topic', '--force'], ledgerOf(collected), 'Nothing was scaffolded.'],
+    ['audit', rendered, 'audit.mjs', [], path.join(rendered, 'research', 'audits', 'index.json'), ''],
+    ['doctor --fix-arity', torn, 'doctor.mjs', ['--fix-arity'], ledgerOf(torn), 'No repair was made.'],
+    ['prior', predicted, 'prior.mjs', [GOOD], ledgerOf(predicted), ''],
+  ]) {
+    const before = treeOf(root);
+    const r = spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, path.join(KIT_ROOT, 'bin', script), ...args], {
+      cwd: root, encoding: 'utf8', timeout: 60_000, windowsHide: true,
+      env: {
+        PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE,
+        APPDATA: process.env.APPDATA, FETCHPROOF_SEARCH_ACCOUNT_ENDPOINT: 'http://127.0.0.1:9/account.json', FP_REFUSED_READS: JSON.stringify([file]),
+      },
+    });
+    const said = `${label}: exit ${r.status}\n${r.stdout}${r.stderr}`;
+    assert.equal(r.status, 2, said);
+    assert.ok(r.stderr.includes(`${path.relative(root, file).split(path.sep).join('/')} cannot be read (EBUSY) - another program may be holding it`), said);
+    if (tail) assert.ok(r.stderr.includes(tail), said);
+    assert.doesNotMatch(r.stderr, /^\s+at /m, `${said}\nit printed a stack`);
+    assert.doesNotMatch(r.stderr, /git checkout|ledger-missing/, said);
+    assert.deepEqual(treeOf(root).map(([rel]) => rel), before.map(([rel]) => rel), `${label}: a file was written or removed`);
+    assert.deepEqual(treeOf(root), before, `${label}: a file was written over`);
+  }
+}, { periods: 2 });

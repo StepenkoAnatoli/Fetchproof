@@ -852,3 +852,39 @@ test('the brief prints a charset quoted where GitHub pairs no code span with its
     assert.equal(tableHidden(brief, ['Claim', 'Source', 'Type']), null, `${label.slice(0, 40)}: the verified table is in doubt`);
   }
 });
+
+// Named not covered by ADR-0252 (the sweep of its class, 2026-11-10): renderBrief read the brief it would replace with a
+// reader that answered the empty text for a reading another program refused for a moment. The empty text is a
+// `template`, so an authored brief was drafted over without --force, its answers gone and no backup kept. A brief that
+// is there and cannot be read is now refused, FILE_UNREADABLE, with nothing written - with --force too, which keeps a
+// backup of what it replaces (ADR-0252, amended). On the code before, the draft went over the answers.
+test('an authored brief another program will not let the drafter read is never drafted over: the drafter refuses it, --force too', () => {
+  const dir = makePassingProject();
+  const file = resolve(dir, PATHS.brief);
+  renderBrief(dir, { force: true });
+  writeText(file, readText(file).replace(/\*\*TODO\*\* - [^\n]*/g, 'Answered by the reviewer, by hand.'));
+  const authored = fs.readFileSync(file, 'utf8');
+  assert.equal(briefState(authored), 'authored', 'the premise: the brief is authored');
+  const corpus = readCorpus(dir);
+  for (const force of [false, true]) {
+    const real = fs.readFileSync;
+    let refused = 0;
+    fs.readFileSync = function (p, ...rest) {
+      if (typeof p === 'string' && path.resolve(p) === file) {
+        refused += 1;
+        throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${p}'`), { code: 'EBUSY' });
+      }
+      return real.call(this, p, ...rest);
+    };
+    let refusal = null;
+    try { renderBrief(dir, { force, corpus }); } catch (err) { refusal = err; } finally { fs.readFileSync = real; }
+    const label = force ? '--force' : 'a draft';
+    assert.ok(refused >= 1, `${label}: the premise: no reading of the brief was refused`);
+    assert.equal(fs.readFileSync(file, 'utf8'), authored, `${label} was written over an authored brief it could not read`);
+    assert.deepEqual(fs.readdirSync(path.dirname(file)).filter((name) => name.startsWith('BRIEF.md.bak')), [], `${label}: a backup was written`);
+    assert.equal(refusal?.code, 'FILE_UNREADABLE', `${label}: ${refusal?.message ?? 'written'}`);
+    assert.match(refusal.message, /BRIEF\.md cannot be read \(EBUSY\) - another program may be holding it/);
+  }
+  // The other program lets go: the authored brief is refused without --force, as it always was.
+  assert.equal(renderBrief(dir).written, false, 'an authored brief was drafted over without --force');
+});

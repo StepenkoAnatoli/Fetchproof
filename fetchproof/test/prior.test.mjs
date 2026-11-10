@@ -416,3 +416,47 @@ test('the drafted brief quotes a prior of several paragraphs, list items or quot
     assert.equal(readText(resolve(dir, PRIOR_PATH)), `${prior}\n`, `${name}: the registered prior was rewritten`);
   }
 });
+
+// Named not covered by ADR-0252 (the sweep of its class, 2026-11-10): registerPrior read the ledger for its refusals
+// with a reader that answered "no ledger" for a reading another program refused for a moment. On a collected corpus the
+// refusal then said the ledger "records no collection" and told the operator to restore it with git checkout - which
+// loses every entry not yet committed - or to remove a capture. Where no capture stood beside the ledger's scrapes, the
+// two readings refused and the append's reading let through, the prior was chained after them: a late prior, which the
+// gate fails and the ledger keeps. Both readings are now strict: a ledger that is there and cannot be read is refused,
+// FILE_UNREADABLE, with nothing written (ADR-0252, amended). On the code before, the first gave those words and the
+// second registered the prior late.
+test('a ledger another program will not let registerPrior read is refused as one it cannot read: no restore is offered, and no prior is chained late', () => {
+  const refusing = (file, fn, first = Infinity) => {
+    const real = fs.readFileSync;
+    let seen = 0;
+    fs.readFileSync = function (p, ...rest) {
+      if (typeof p === 'string' && path.resolve(p) === path.resolve(file) && (seen += 1) <= first) {
+        throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${p}'`), { code: 'EBUSY' });
+      }
+      return real.call(this, p, ...rest);
+    };
+    try { fn(); return { refusal: null, seen }; } catch (err) { return { refusal: err, seen }; } finally { fs.readFileSync = real; }
+  };
+  const collected = makePassingProject();
+  const ledger = resolve(collected, PATHS.ledger);
+  const before = fs.readFileSync(ledger, 'utf8');
+  const { refusal, seen } = refusing(ledger, () => registerPrior(collected, GOOD));
+  assert.ok(seen >= 1, 'the premise: no reading of the ledger was refused');
+  assert.equal(refusal?.code, 'FILE_UNREADABLE', refusal?.message ?? 'registered');
+  assert.match(refusal.message, /\.fetches\.jsonl cannot be read \(EBUSY\) - another program may be holding it/);
+  assert.doesNotMatch(refusal.message, /git checkout|remove its capture/, 'a remedy that loses entries or evidence was offered');
+  assert.equal(fs.readFileSync(ledger, 'utf8'), before);
+  assert.equal(fs.existsSync(resolve(collected, PRIOR_PATH)), false, `${PRIOR_PATH} was written`);
+
+  // A ledger recording a scrape with no capture beside it: its first two readings refused, the later ones let through.
+  const dir = makeProject();
+  appendFetch(dir, { op: 'scrape', url: 'https://example.invalid/gone', raw: '', bodySha256: '', transport: '' });
+  const file = resolve(dir, PATHS.ledger);
+  const recorded = fs.readFileSync(file, 'utf8');
+  const late = refusing(file, () => registerPrior(dir, GOOD), 2);
+  assert.equal(fs.readFileSync(file, 'utf8'), recorded, 'a prior was chained after the scrape the ledger already held');
+  assert.equal(fs.existsSync(resolve(dir, PRIOR_PATH)), false, `${PRIOR_PATH} was left`);
+  // Read again as a held rename is on Windows, the third reading answers, and the scrape refuses the prior; elsewhere the
+  // first refusal stands.
+  assert.equal(late.refusal?.code, process.platform === 'win32' ? 'PRIOR_REFUSED' : 'FILE_UNREADABLE', late.refusal?.message ?? 'registered');
+});

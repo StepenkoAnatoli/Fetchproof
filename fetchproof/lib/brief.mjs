@@ -4,7 +4,7 @@
 // the judged sections' prompts, FROM this definition and lib/audit.mjs reads the judged
 // sections through it, so the writer and its readers cannot drift.
 
-import { PATHS, resolve, readText, writeText, today, documentCommand, sha256, foldLineEndings, keepBackup } from './core.mjs';
+import { PATHS, resolve, readTextOrAbsent, writeText, today, documentCommand, sha256, foldLineEndings, keepBackup } from './core.mjs';
 import { readCorpus, sectionOf, claimOf, captureOf, escapeAnywhere, escapeAroundCode, escapeLine } from './corpus.mjs';
 import { readPrior, onDiskOf, unrecordedDetail } from './prior.mjs';
 import { renderGateWarnings } from './render.mjs';
@@ -346,7 +346,11 @@ ${quoted}
 export function renderBrief(root, { force = false, date = today(), corpus = null, verdict = null } = {}) {
   const snapshot = corpus ?? readCorpus(root);
   const file = resolve(root, PATHS.brief);
-  const existing = readText(file, '');
+  // The brief this would replace, read once: one that is there and cannot be read is refused, FILE_UNREADABLE, with
+  // nothing written (`readTextOrAbsent`, ADR-0252). Read as the empty text, a reading another program refused for a
+  // moment was a `template`, and an authored brief was drafted over without --force, its answers gone and no backup
+  // kept (named not covered by ADR-0252, the sweep of its class, 2026-11-10).
+  const existing = readTextOrAbsent(file, '');
   const state = briefState(existing);
 
   // An untouched draft is the drafter's own output: nothing in it is anybody's judgement.

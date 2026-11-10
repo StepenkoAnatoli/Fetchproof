@@ -224,6 +224,28 @@ test('saving a key refuses a broken unsnapshotted config without replacing or ec
   } finally { await ctx.panel.close(); }
 });
 
+// Found sweeping ADR-0252's class again (2026-11-10): a key saved while another program held the machine config was
+// saved from the last-good snapshot, which may be older than the config, or refused as a config that "does not parse".
+// The save refuses a config it cannot read, FILE_UNREADABLE, and the panel shows its words, 409, with nothing written
+// (ADR-0252, amended). On the code before, the key was saved or the refusal said "does not parse".
+test('saving a key refuses a config another program will not let the save read, in its words, without replacing it or echoing the key', async () => {
+  const m = machine();
+  const original = '{"role":"builder","browserPath":"/opt/chrome/chrome"}';
+  writeText(m.configFile, original);
+  const ctx = await started({ machine: m, project: makeProject() });
+  const real = fs.readFileSync;
+  fs.readFileSync = function (p, ...rest) {
+    if (typeof p === 'string' && path.resolve(p) === path.resolve(m.configFile)) throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${p}'`), { code: 'EBUSY' });
+    return real.call(this, p, ...rest);
+  };
+  let res;
+  try { res = await api(ctx, '/api/key/search', { key: KEY }); } finally { fs.readFileSync = real; await ctx.panel.close(); }
+  assertEqual(res.status, 409, res.text);
+  assert(/cannot be read \(EBUSY\) - another program may be holding it/.test(res.text), res.text);
+  assert(!res.text.includes(KEY), 'the refusal echoed the key');
+  assertEqual(readText(m.configFile), original);
+});
+
 test('saving the search key writes the machine config and never echoes the key', async () => {
   const m = machine();
   const ctx = await started({ machine: m, project: makeProject() });

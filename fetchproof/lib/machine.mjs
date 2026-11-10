@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { exists, readText, writeText, ensureDir, readJson, nowIso, parseJson, homeDir } from './core.mjs';
+import { exists, readText, readTextOrAbsent, writeText, ensureDir, readJson, nowIso, parseJson, homeDir } from './core.mjs';
 
 import { kitCommand } from './core.mjs';
 // ---------------------------------------------------------------- anchors (ADR-0012)
@@ -343,20 +343,31 @@ export function loadConfig(env = process.env, { refreshLastGood = true } = {}) {
   return readMachineConfig(env, { refreshLastGood }).settings;
 }
 
-/** Writing drops retired keys, so the migration happens through normal use. */
+/**
+ * Writing drops retired keys, so the migration happens through normal use.
+ *
+ * The config, and the last-good snapshot where the config does not parse, are each read once, and one that is there
+ * and cannot be read is refused, `FILE_UNREADABLE`, with nothing written (`readTextOrAbsent`, ADR-0252). Read as the
+ * empty text, a reading another program refused for a moment did not parse: the save was written from the snapshot,
+ * losing what the operator had written since a reader last refreshed it, and with the snapshot refused too or not
+ * there, `--role` - the remedy CONFIG-UNREADABLE names, "does not parse", of a file that parses - wrote the role alone
+ * over every other setting (found sweeping ADR-0252's class again, 2026-11-10).
+ */
 export function saveConfig(patch, env = process.env) {
   const file = configPath(env);
   const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-  const rawFrom = (source) => {
-    const raw = parseJson(readText(source) ?? '');
+  const rawFrom = (text) => {
+    const raw = parseJson(text ?? '');
     if (!object(raw)) throw new Error('config must be a JSON object');
     return raw;
   };
   let current = {};
-  if (exists(file)) {
-    try { current = rawFrom(file); }
+  const own = readTextOrAbsent(file, null);
+  if (own !== null) {
+    try { current = rawFrom(own); }
     catch {
-      try { current = rawFrom(lastGoodPath(file)); }
+      const held = readTextOrAbsent(lastGoodPath(file), null);
+      try { current = rawFrom(held); }
       catch {
         if (!Object.hasOwn(patch, 'role') || !ROLES.includes(patch.role)) {
           throw Object.assign(new Error(`machine config ${file} does not parse as a JSON object; repair it or declare the role with --role collector|builder before saving`), {
@@ -586,8 +597,19 @@ export function localHooksPathOverride(cwd = process.cwd(), opts = {}) {
 
 // ---------------------------------------------------------------- install state
 
-export function readInstallState(env = process.env) {
-  const raw = readJson(env.FETCHPROOF_INSTALL_STATE || INSTALL_STATE_PATH, null);
+/**
+ * The install state, shaped, or null for none - no file, or one that does not parse to an object.
+ *
+ * `strict` is for the installer, which writes the state back: one that is there and cannot be read is
+ * refused, `FILE_UNREADABLE` (`readTextOrAbsent`, ADR-0252). Read as no state, a reading another program
+ * refused for a moment - deploy writes the state, and install-hooks runs next - was written back without the
+ * hooks folder the install replaced, git's record of it unset with it, so the operator's own hooks no longer
+ * ran and the uninstall left core.hooksPath unset (found sweeping ADR-0252's class again, 2026-11-10). Doctor's
+ * readers report, and read as before.
+ */
+export function readInstallState(env = process.env, { strict = false } = {}) {
+  const file = env.FETCHPROOF_INSTALL_STATE || INSTALL_STATE_PATH;
+  const raw = strict ? parsedOrNull(readTextOrAbsent(file, null)) : readJson(file, null);
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const state = { ...raw };
   const isPath = (value) => typeof value === 'string' && value.trim().length > 0;
@@ -610,6 +632,12 @@ export function readInstallState(env = process.env) {
       ? Object.fromEntries(Object.entries(hashes).filter(([, hash]) => typeof hash === 'string')) : {};
   }
   return state;
+}
+
+/** `readJson`'s parse for a text already read: the value, or null for none or one that does not parse. */
+function parsedOrNull(text) {
+  if (text === null) return null;
+  try { return parseJson(text); } catch { return null; }
 }
 
 export function writeInstallState(state, env = process.env) {

@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  exists, readText, writeText, ensureDir, readJson, today, sha256, sha256File, parseJson, isDirectory,
+  exists, readText, writeText, ensureDir, readJson, today, sha256, sha256File, parseJson, isDirectory, readFileState, fileUnreadable,
 } from './core.mjs';
 import {
   KIT_HOME, EDIT_GATE_HOOK, RETIRED_EDIT_GATE_HOOKS, RETIRED_KIT_FILES, SKILL_NAME,
@@ -85,6 +85,11 @@ export function installCommitGate({ kitHome = KIT_HOME, env = process.env, dryRu
   // run too, for the reason above.
   const refusal = globalConfigRefusal(gitPaths);
   if (refusal) return { ok: false, dryRun, reason: `${refusal} - the commit gate cannot install` };
+  // The install state is read before anything is written, and one that is there and cannot be read refuses the
+  // install (ADR-0252): read as no state, the hooks folder the install replaced was recorded as none, in the state
+  // and in git, and the operator's own hooks no longer ran. Refused for the dry run too, as the real run refuses.
+  const { state, refusal: unread } = installState(env);
+  if (unread) return { ok: false, dryRun, reason: `${unread} The commit gate was not installed.` };
   // `ok: true` on the preview as well, so the result has one shape whichever way it went and
   // a caller can ask `result.ok` without knowing whether it was a dry run.
   if (dryRun) return { ok: true, dryRun: true, would: dir, previous, displaced };
@@ -94,7 +99,6 @@ export function installCommitGate({ kitHome = KIT_HOME, env = process.env, dryRu
   // later `--uninstall` say the kit had not set it.
   const set = setHooksPath(dir, { scope: 'global', ...gitPaths });
   if (!set.ok) return { ok: false, reason: set.missing ? gitFailure(set) : `git config --global failed: ${set.message}` };
-  const state = readInstallState(env) ?? {};
   const base = repoTopLevel({ ...gitPaths, cwd }) ?? cwd;
   const replaced = [state.previousHooksPath, previous].find((p) => handsOnTo(p, { own: dir, base })) ?? null;
   setPreviousHooksPath(replaced, gitPaths);
@@ -124,6 +128,21 @@ function globalConfigRefusal(gitPaths = {}) {
   const list = runGit(['config', '--global', '--list'], gitPaths);
   if (!list.ok && files.some((file) => exists(file))) return `git cannot read its global config: ${list.message}`;
   return '';
+}
+
+/**
+ * The install state the installer writes back, read once, before anything is written: `{ state }` (`{}` for
+ * none), or `{ refusal }`, the words of `FILE_UNREADABLE`, for a state that is there and cannot be read
+ * (`readInstallState`'s `strict`, ADR-0252). A writer that read such a state as none wrote it back without the
+ * hooks folder the install replaced, the projects bound and the skill hashes it records.
+ */
+function installState(env) {
+  try {
+    return { state: readInstallState(env, { strict: true }) ?? {}, refusal: '' };
+  } catch (err) {
+    if (err?.code !== 'FILE_UNREADABLE') throw err;
+    return { state: null, refusal: err.message };
+  }
 }
 
 /**
@@ -173,7 +192,10 @@ export function handOnState({ previous: recorded, base = process.cwd() } = {}) {
 }
 
 export function removeCommitGate({ env = process.env, gitPaths = {}, dryRun = false } = {}) {
-  const state = readInstallState(env) ?? {};
+  // A state that is there and cannot be read refuses the uninstall (ADR-0252): read as none, the gate the kit set
+  // was "not the kit's", left in place, and the state written back holding nothing else.
+  const { state, refusal: unread } = installState(env);
+  if (unread) return { ok: false, dryRun, reason: `${unread} The commit gate was not removed.` };
   const previous = state.previousHooksPath ?? null;
   // Restored only while core.hooksPath is still the kit's own folder. The kit may never
   // have set it (an install refused for want of a deployed hook), or the operator may have
@@ -208,9 +230,19 @@ export function removeCommitGate({ env = process.env, gitPaths = {}, dryRun = fa
 
 // ---------------------------------------------------------------- the edit-time gate
 
+/**
+ * The runtime's settings file, read once: `absent`, `readable`, `repairable`, `unfamiliar`, or `unreadable` - a
+ * file that is there and cannot be read (`readFileState`, tried again as a held rename is, ADR-0252), with the
+ * refusal's words in `reason`. Read as the empty text, a reading another program refused for a moment was `{}`
+ * and `readable`: the install wrote the file back holding the kit's hook alone, the operator's other settings and
+ * hooks gone and the dated backup written empty, and the uninstall, finding nothing left, deleted it (named not
+ * covered by ADR-0252, the sweep of its class, 2026-11-10).
+ */
 function readSettings(file) {
-  if (!exists(file)) return { state: 'absent', settings: {}, text: '' };
-  const text = readText(file, '');
+  const read = readFileState(file, { retry: true });
+  if (read.absent) return { state: 'absent', settings: {}, text: '' };
+  if (read.text === undefined) return { state: 'unreadable', settings: {}, text: '', reason: fileUnreadable(file, read).message };
+  const { text } = read;
   try {
     const parsed = parseJson(text || '{}');
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
@@ -296,6 +328,8 @@ export function installEditGate({ kitHome = KIT_HOME, env = process.env, dryRun 
   if (read.state === 'unfamiliar') {
     return { ok: false, reason: `${file} is in a state the installer does not recognise - refusing to rewrite it`, error: read.error };
   }
+  // Refused before the dry run answers, as the real run refuses it: nothing is written, no backup either (ADR-0252).
+  if (read.state === 'unreadable') return { ok: false, dryRun, reason: read.reason };
 
   // The hook must exist before anything names it: a registration pointing at a missing
   // file makes every Edit run a hook that crashes (found 2026-09-27, kit not deployed). The
@@ -359,6 +393,8 @@ export function removeEditGate({ env = process.env, dryRun = false } = {}) {
   const read = readSettings(file);
   if (read.state === 'absent') return { ok: true, file, removed: 0 };
   if (read.state === 'unfamiliar') return { ok: false, reason: `${file} does not parse - refusing to rewrite it` };
+  // Neither rewritten nor removed: read as `{}`, it held nothing, and the file was deleted (ADR-0252).
+  if (read.state === 'unreadable') return { ok: false, dryRun, reason: read.reason };
 
   let removed = 0;
   const kept = [];
@@ -406,7 +442,9 @@ export function removeEditGate({ env = process.env, dryRun = false } = {}) {
 export function settingsState({ env = process.env, kitHome = KIT_HOME } = {}) {
   const file = runtimePaths(env).settingsPath;
   const read = readSettings(file);
-  if (read.state === 'absent') return 'none';
+  // A report: a settings file it cannot read is answered as before, no registration, and the installer the
+  // remedy names refuses it in words that name the file and why (ADR-0252).
+  if (read.state === 'absent' || read.state === 'unreadable') return 'none';
   if (read.state === 'unfamiliar') return 'unfamiliar';
 
   const commands = entriesOf(read.settings).flatMap((e) => (e.hooks ?? []).map((h) => String(h.command ?? '')));
@@ -597,8 +635,8 @@ function setSkillIsKits(target, src, hashes) {
 }
 
 /** The SKILL.md hash the kit last deployed at each set-skill path, from the install state. */
-function recordedSetSkills(env) {
-  const recorded = (readInstallState(env) ?? {}).skillSetHashes;
+function recordedSetSkills(env, state = readInstallState(env)) {
+  const recorded = (state ?? {}).skillSetHashes;
   if (!recorded || typeof recorded !== 'object' || Array.isArray(recorded)) return {};
   return Object.fromEntries(Object.entries(recorded).filter(([, h]) => typeof h === 'string'));
 }
@@ -618,14 +656,14 @@ function recordedSetSkills(env) {
  * (`handsOnTo`, above): a first cut dropped every project it could not see, for good, and a second
  * kept a deleted project for good.
  */
-function boundProjects({ env, into }) {
+function boundProjects({ env, into, state }) {
   const skillDir = runtimePaths(env).projectSkillDir.split('/');
   const own = into ? path.join(into, ...skillDir) : '';
   const same = (a, b) => path.resolve(a) === path.resolve(b);
   const dirs = [];
   const dropped = [];
   const skipped = [];
-  for (const recorded of readInstallState(env)?.boundProjects ?? []) {
+  for (const recorded of state?.boundProjects ?? []) {
     const dir = path.dirname(recorded);
     if (dirs.some((d) => same(d, dir)) || skipped.some((s) => same(path.dirname(s.dir), dir)) || dropped.some((d) => same(d, recorded))) continue;
     if (own && same(dir, own)) { dirs.push(own); continue; }
@@ -672,9 +710,9 @@ function boundSkillState(dir, src, hashes, deployed) {
  * The set-skill targets a deploy would write, split into the kit's and somebody else's.
  * `projectDirs` adds each bound project skill directory, beside its research-first skill.
  */
-function setSkillTargets({ from, env, projectDirs = [] }) {
+function setSkillTargets({ from, env, projectDirs = [], state }) {
   const set = shippedSkills(from);
-  const recorded = recordedSetSkills(env);
+  const recorded = recordedSetSkills(env, state);
   const skill = exists(path.join(from, 'skill'));
   const targets = [];
   for (const root of skill ? skillRoots(env) : []) for (const name of set) targets.push({ name, target: path.join(root, name), bound: false });
@@ -816,10 +854,10 @@ const KIT_MARKERS = Object.freeze(['lib/core.mjs', 'bin/gate.mjs', 'bin/prefligh
  * removed and its path reused for the operator's own files read as "deployed here", and the
  * mirror pruned `notes.txt` as a retired file.
  */
-function mirrorRefusal(kitHome, env) {
+function mirrorRefusal(kitHome, env, state) {
   const isFile = (rel) => { try { return fs.statSync(path.join(kitHome, ...rel.split('/'))).isFile(); } catch { return false; } };
   if (KIT_MARKERS.every(isFile)) return null;
-  const recordedValue = readInstallState(env)?.kitHome;
+  const recordedValue = state?.kitHome;
   const recorded = typeof recordedValue === 'string' && path.resolve(recordedValue) === path.resolve(kitHome);
   if (recorded && KIT_MARKERS.some(isFile)) return null;
   // A few files are all the refusal names. Listing every one to count them took 1.6 s for /usr
@@ -855,24 +893,31 @@ export function deploy({ from = KIT_ROOT, kitHome = KIT_HOME, env = process.env,
       refused: `${into} is not a project - --into needs a directory containing .git, AGENTS.md, or research/. No deployment files were changed.`,
     };
   }
-  const refused = mirrorRefusal(kitHome, env);
+  // The install state, read once, before anything is written, and written back from this reading at the end. One
+  // that is there and cannot be read refuses the deploy (ADR-0252): it was read five times, each a reading another
+  // program could refuse for a moment, and read as none it lost the kit's own deployment for the folder check, the
+  // projects bound earlier and the skill hashes, and was written back without them and without the hooks folder the
+  // install replaced.
+  const { state, refusal: unread } = installState(env);
+  if (unread) return { ok: false, dryRun, from, to: kitHome, refused: `${unread} No deployment files were changed.` };
+  const refused = mirrorRefusal(kitHome, env, state);
   if (refused) return { ok: false, dryRun, from, to: kitHome, refused };
   const skillSource = path.join(from, 'skill');
-  const binding = boundProjects({ env, into });
+  const binding = boundProjects({ env, into, state });
   const projectDirs = exists(skillSource) ? binding.dirs : [];
   // Decided before anything is written, from the state as it was: a set skill goes only where
   // the folder is absent or already the kit's; a same-named folder of somebody else's is left.
   // A project bound earlier gets research-first by the same rule (`boundSkillState`), judged
   // against the deployed kit's copy before the mirror below replaces it. One whose copy cannot be
   // read is not written at all, and is reported as failed with the reason.
-  const hashes = recordedSetSkills(env);
+  const hashes = recordedSetSkills(env, state);
   const deployedSkill = sha256File(path.join(kitHome, 'skill', 'SKILL.md'));
   const refresh = projectDirs.filter((d) => d !== binding.own).map((d) => path.join(d, SKILL_NAME));
   const judged = new Map(refresh.map((dir) => [dir, boundSkillState(dir, skillSource, hashes, deployedSkill)]));
   const unreadable = refresh.filter((dir) => judged.get(dir).error).map((dir) => ({ dir, why: judged.get(dir).error }));
   const edited = refresh.filter((dir) => !judged.get(dir).error && !judged.get(dir).kits);
   const writable = projectDirs.filter((d) => !judged.get(path.join(d, SKILL_NAME))?.error);
-  const { set, write, conflicts: setConflicts } = setSkillTargets({ from, env, projectDirs: writable });
+  const { set, write, conflicts: setConflicts } = setSkillTargets({ from, env, projectDirs: writable, state });
   const conflicts = [...edited, ...setConflicts];
   // What the deploy below would prune, computed the same way: retired files that are there, and
   // the mirror's extras. It listed every retired name whether or not it existed, and none of the
@@ -948,7 +993,7 @@ export function deploy({ from = KIT_ROOT, kitHome = KIT_HOME, env = process.env,
       const hash = sha256File(path.join(target, 'SKILL.md'));
       if (hash) skillSetHashes[path.resolve(target)] = hash;
     }
-    const state = readInstallState(env) ?? {};
+    // Written from the one reading above (`installState`), never read again.
     // `boundProjects` is the list, in the order bound; `bound` stays the one last bound, the string
     // an older kit reads (it would drop a list, and keeps a key it does not know), and never names
     // a dropped project, which reading the state would otherwise fold back in. An `--into` that

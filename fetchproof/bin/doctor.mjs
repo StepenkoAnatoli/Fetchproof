@@ -4,7 +4,7 @@
 // It describes WHEREVER IT IS RUN. A clean report from the wrong directory is a clean
 // report about the wrong project.
 
-import { parseFlags, refuseUnknownFlags, checkFlagValues, writeFailure, exitAfterFlush, KIT_VERSION, kitCommand } from '../lib/core.mjs';
+import { parseFlags, refuseUnknownFlags, checkFlagValues, writeFailure, exitAfterFlush, KIT_VERSION, kitCommand, NAMED_RUN_REFUSALS } from '../lib/core.mjs';
 import { runDoctor } from '../lib/doctor.mjs';
 import { repairLedgerTail } from '../lib/provenance.mjs';
 import { renderTable, heading, printableLine, printableLines, printableJson } from '../lib/render.mjs';
@@ -33,7 +33,9 @@ if (flags['fix-arity']) {
   try {
     repair = repairLedgerTail(root);
   } catch (err) {
-    const why = writeFailure(err);
+    // The kit's own refusals - a ledger another program will not let the repair read, a held lock - are its message
+    // and exit 2, as research.mjs answers them (ADR-0252): re-thrown, they printed a stack under exit 1.
+    const why = NAMED_RUN_REFUSALS.has(err?.code) ? err.message : writeFailure(err);
     if (!why) throw err;
     process.stderr.write(`${why} No repair was made.\n`);
     process.exit(2);

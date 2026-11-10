@@ -228,10 +228,16 @@ function refused(refusal) {
  * the ledger already said (review, 2026-10-18).
  */
 export function registerPrior(root, text, { at = null } = {}) {
-  const early = textRefusal(text) ?? collectionRefusal(root, readLedger(root).entries);
+  // Both readings of the ledger are strict: one that is there and cannot be read is refused, FILE_UNREADABLE, with
+  // nothing written (ADR-0252). Read as no ledger, a reading another program refused for a moment was a ledger that
+  // "records no collection", and the refusal told the operator to restore it with git checkout - losing every
+  // entry not yet committed - or to remove a capture; and where no capture stood beside the scrapes it recorded,
+  // the prior was chained after them, a late prior the gate fails and the ledger keeps (named not covered by
+  // ADR-0252, the sweep of its class, 2026-11-10).
+  const early = textRefusal(text) ?? collectionRefusal(root, readLedger(root, { strict: true }).entries);
   if (early) throw refused(early);
   return withLock(root, () => {
-    const refusal = priorRefusal(root, text, { entries: readLedger(root).entries });
+    const refusal = priorRefusal(root, text, { entries: readLedger(root, { strict: true }).entries });
     if (refusal) throw refused(refusal);
     const body = `${String(text).trim()}\n`;
     const abs = resolve(root, PRIOR_PATH);
