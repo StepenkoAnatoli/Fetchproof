@@ -5,6 +5,28 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a file another program will not let the kit read for a moment is no longer taken for an empty or absent
+  one - a table is never written over, a request waits, the ledger is never chained or rebuilt from a reading the kit
+  did not get - and a request over the size cap is never read** (round 4 of the phase-2 review of the locks and the
+  daily page meter, 2026-11-10, F1 to F4, two candidate findings of round 3 and the sweep of their class; ADR-0252, new,
+  lifting the freeze for one refusal, and ADR-0237, amended a fourth time). `readText` and `readJson` answer their
+  fallback for every failure, and a reading another program refused - a scanner or a sync client opening the file the
+  moment before - was taken by the kit's writers for an empty or absent file. The contract an auto-collected request
+  adds a row to was written over with its header and that one row, its build intent and every other unknown gone, and
+  the collector committed and pushed it; every collected page's evidence and sources rows did the same to their
+  tables; a request was given a second U-1 row, or refused for good as "research/plan.json is missing"; research.mjs
+  called the request's plan missing or empty, or ran nothing and was recorded collected; a run stopped by the credits
+  wrote its plan over with `{ maxScrapes }`, and a resumed one was refused for good; a run whose fetches all failed was
+  recorded collected; an entry was chained at seq 1 after the entries already in the ledger; a ledger rebuild wrote the
+  ledger over with its migration boundary alone; decompose redrafted a judged map without `--force`. Now a file that is
+  there and cannot be read is tried again for about 0.6 s on Windows, as a held rename is, and then refused,
+  `FILE_UNREADABLE`, naming it, with nothing written; each file is read once, before the first write, and written from
+  that reading. The collector leaves such a request waiting, named, its reservation settled at 0 - a new topic,
+  scaffolded first, is refused naming the file - and after the research child it writes no result it could not judge.
+  A request over the 16 KB cap is refused by its size and never read, where every check and every 15 s status poll of
+  the panel read and hashed it whole, 50 MB in 1.8 s; the record of its refusal binds its size, so such a request an
+  earlier kit recorded is refused once more after the upgrade.
+
 - **Fixed: the reader's and the checks' words say what GitHub shows, and a remedy that works** (the review of #441,
   finding 3; the reader residuals left after #441's reviews; found fixing the re-review of 934a194, C37-F1;
   independent audit 2026-11-04, FP-034 (B-4) and FP-036 (B-6); ADR-0199 and ADR-0203, amended). Words only: the

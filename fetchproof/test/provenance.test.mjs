@@ -501,3 +501,76 @@ test('a 5,000-entry chain over 20 files reads each file once and resolves the ro
   assert.deepEqual(after.problems.map((p) => [p.rule, p.kind, p.file, p.line]),
     [['body-unmodified', 'modified', files[4].raw, 5001], ['body-unmodified', 'modified', second, 5002]]);
 });
+
+// Round 4 of the phase-2 review of the locks (2026-11-10), F1's class: appendFetch judged the ledger it chains onto
+// through a reader that answered "no ledger" for a reading another program refused for a moment. The entry appended
+// was then seq 1 with the genesis prev, after the entries already there - a chain broken by the kit itself, which
+// handoff and preflight refuse with everything after it - whenever the program let the append through, as one holding
+// the file with write sharing does. The ledger is now read once, and one that cannot be read is refused,
+// FILE_UNREADABLE, with nothing appended (ADR-0252).
+test('an entry is never chained onto a ledger another program will not let the writer read: the chain is not started again at seq 1', () => {
+  const dir = makePassingProject();
+  appendFetch(dir, { op: 'fail', url: 'https://example.invalid/docs/second', error: 'offline fixture entry' });
+  const ledger = resolve(dir, PATHS.ledger);
+  const before = fs.readFileSync(ledger, 'utf8');
+  const real = fs.readFileSync;
+  let refused = 0;
+  fs.readFileSync = function (p, ...rest) {
+    if (path.resolve(String(p)) === ledger) {
+      refused += 1;
+      throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${p}'`), { code: 'EBUSY' });
+    }
+    return real.call(this, p, ...rest);
+  };
+  let refusal = null;
+  try {
+    appendFetch(dir, { op: 'fail', url: 'https://example.invalid/docs/third', error: 'offline fixture entry' });
+  } catch (err) { refusal = err; } finally { fs.readFileSync = real; }
+  assert.ok(refused >= 1, 'the premise: no reading of the ledger was refused');
+  assert.deepEqual(verifyLedger(dir).problems.map((p) => [p.rule, p.line]), [], 'the entry broke the chain');
+  assert.equal(fs.readFileSync(ledger, 'utf8'), before, 'an entry was appended to a ledger the writer could not read');
+  assert.equal(refusal?.code, 'FILE_UNREADABLE', refusal?.message ?? 'appended');
+  // The other program lets go: the entry is chained as the third.
+  assert.equal(appendFetch(dir, { op: 'fail', url: 'https://example.invalid/docs/third', error: 'offline fixture entry' }).seq, 3);
+  assert.deepEqual(verifyLedger(dir).problems, []);
+});
+
+// Round 4 of the phase-2 review of the locks (2026-11-10), F1's class, found writing its fixes: the ledger's two
+// rewrites judged it from one reading and wrote from another. rebuildLedger verified the chain, then read the ledger
+// again to rebuild it, and a second reading another program refused for a moment held no entries: the ledger was
+// written over with the migration boundary alone, every entry gone. repairLedgerTail read back the ledger it had just
+// written to ask whether the chain still links, and a refused reading was a chain with nothing to break: a repair that
+// a chain broken before the tail refuses was kept. Each now judges the one text it read or wrote (ADR-0252).
+test('a ledger rewrite judges the text it read or wrote, never a later reading: a rebuild keeps every entry, and a repair a broken chain refuses is not kept', () => {
+  const laterReadingsRefused = (file, rewrite) => {
+    const real = fs.readFileSync;
+    let readings = 0;
+    fs.readFileSync = function (p, ...rest) {
+      if (path.resolve(String(p)) === file && (readings += 1) > 1) {
+        throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${p}'`), { code: 'EBUSY' });
+      }
+      return real.call(this, p, ...rest);
+    };
+    try { return rewrite(); } finally { fs.readFileSync = real; }
+  };
+  const dir = makePassingProject();
+  appendFetch(dir, { op: 'scrape', url: 'https://example.invalid/two', raw: '', bodySha256: '', transport: '' });
+  const before = readCorpus(dir).ledger.entries.map((e) => [e.seq, e.url]);
+  const rebuilt = laterReadingsRefused(resolve(dir, PATHS.ledger), () => rebuildLedger(dir, () => ({})));
+  assert.equal(rebuilt.rebuilt, true, JSON.stringify(rebuilt));
+  const after = readCorpus(dir).ledger.entries;
+  assert.deepEqual(after.slice(0, -1).map((e) => [e.seq, e.url]), before, 'the rebuilt ledger lost its entries');
+  assert.equal(after.at(-1).op, 'migration');
+  assert.equal(verifyLedger(dir).ok, true);
+
+  // Break the middle, then tear the tail: the repair is refused, and the ledger left as it was.
+  const broken = makePassingProject();
+  corrupt(broken, PATHS.ledger, (text) => text.replace('"url":"https://example.invalid/docs/limits"', '"url":"https://example.invalid/rewritten"'));
+  const file = resolve(broken, PATHS.ledger);
+  fs.appendFileSync(file, '{"seq":9,"at":"2026-0');
+  const torn = fs.readFileSync(file, 'utf8');
+  assert.match(torn, /rewritten/, 'the fixture did not edit the first entry');
+  const repair = laterReadingsRefused(file, () => repairLedgerTail(broken));
+  assert.deepEqual([repair.repaired, repair.reason], [false, 'chain-broken-before-tail'], JSON.stringify(repair));
+  assert.equal(fs.readFileSync(file, 'utf8'), torn, 'a repair that a chain broken before the tail refuses was kept');
+});

@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  PATHS, HEADERS, resolve, today, nowIso, sha256, titleFromUrl, hostOf, urlDigest, writeText, readText, exists,
+  PATHS, HEADERS, resolve, today, nowIso, sha256, titleFromUrl, hostOf, urlDigest, writeText, readText, readTextOrAbsent, exists,
   sleepSync, urlKey, ageInDays, realInside, foldLineEndings,
 } from './core.mjs';
 import { retryWaitMs } from './firecrawl.mjs';
@@ -204,12 +204,13 @@ export const DEFAULT_SOURCE_TYPE = 'S';
  * for, again ten minutes later; 2026-10-11: an 11 MB page, a 403 and a PDF were paid for again
  * on every run). A 5xx, a timeout, a rate limit or a transport error is transient and gets no
  * such memory. `transport` names the route about to fetch: a standing 4xx is remembered only
- * when the ledger's failure was that route's.
+ * when the ledger's failure was that route's. `entries` is the ledger as the caller read it: `collectOne`
+ * reads it once under its lock, and a second reading refused for a moment read as no failure at all.
  */
-export function recentlyGone(root, url, { refreshDays = 30, force = false, now = new Date(), transport = '' } = {}) {
+export function recentlyGone(root, url, { refreshDays = 30, force = false, now = new Date(), transport = '', entries = null } = {}) {
   if (force) return null;
   const key = urlKey(url);
-  const last = readLedger(root).entries.filter((e) => (e.op === 'fail' || e.op === 'scrape') && e.url && urlKey(e.url) === key).pop();
+  const last = (entries ?? readLedger(root).entries).filter((e) => (e.op === 'fail' || e.op === 'scrape') && e.url && urlKey(e.url) === key).pop();
   if (!last || last.op !== 'fail') return null;
   const standing = standingFailure(last.error, { sameRoute: Boolean(transport) && last.transport === transport });
   if (!standing) return null;
@@ -231,11 +232,12 @@ export function recentlyGone(root, url, { refreshDays = 30, force = false, now =
  * under a stack and exit 1 (a residual of #442). Asked beside `assertTablesWritable` wherever
  * that is asked before a collection (ADR-0204, decision 3), and judged by `alignToHeader` itself,
  * so the two refuse the same headers; the refusal names the file, and is a named run refusal
- * (core.mjs).
+ * (core.mjs). A table another program will not let this check read is refused too, as
+ * `assertTablesWritable` refuses it (`readTextOrAbsent`, ADR-0252).
  */
 export function assertHeadersWritable(root, tables = [[PATHS.evidence, HEADERS.evidence], [PATHS.sources, HEADERS.sources]]) {
   for (const [rel, header] of tables) {
-    const table = parseTable(readText(resolve(root, rel), ''), header);
+    const table = parseTable(readTextOrAbsent(resolve(root, rel), ''), header);
     // No table: the writer starts one with this header, which holds nothing to refuse.
     if (!table.found) continue;
     try {
@@ -293,13 +295,16 @@ export function collectOne(root, url, {
   return withLock(root, () => {
     // The ledger as it stands, read once: the refresh ranks by it, and the decision asks it
     // whether the capture it would reuse is on record - a stray is fetched again (ADR-0240).
-    const ledger = readLedger(root).entries;
+    // One that is there and cannot be read is refused before the fetch (ADR-0252): read as no
+    // ledger, every capture was a stray, its page paid for again, and the entry then appended
+    // started the chain again at seq 1.
+    const ledger = readLedger(root, { strict: true }).entries;
     const fresh = refreshCaptures(root, corpus, ledger);
     const decision = cacheDecision(fresh, url, { refreshDays, force, now, ledger, rows: corpus.evidence });
     if (decision.hit) {
       return { status: 'cached', url, entry: decision.entry, reason: `fresh capture from ${decision.entry.retrieved}`, spent: 0 };
     }
-    const gone = recentlyGone(root, url, { refreshDays, force, now, transport: transportName });
+    const gone = recentlyGone(root, url, { refreshDays, force, now, transport: transportName, entries: ledger });
     if (gone) return gone;
     // A row this fetch would record where no reader reads it is refused before the money, as
     // `appendFetch` asks again of the ledger: the writer refuses too, but after the fetch,
@@ -415,8 +420,12 @@ export function collectOne(root, url, {
 
     // Ids are allocated from the table ON DISK, under the lock - a caller's in-memory
     // list can be stale by the time it gets here, and a duplicated E-## silently changes
-    // what every citation to it means.
-    const onDisk = parseTable(readText(resolve(root, PATHS.evidence), ''), HEADERS.evidence);
+    // what every citation to it means. Read once, and the row is written from that reading: a
+    // reading refused for a moment held no rows, so the id came from the run's memory alone
+    // and the row went in beside the one that stands for an unchanged page, or the file was
+    // written over with it (`readTextOrAbsent`, ADR-0252).
+    const evidenceText = readTextOrAbsent(resolve(root, PATHS.evidence), '');
+    const onDisk = parseTable(evidenceText, HEADERS.evidence);
     upsertRow(root, PATHS.sources, HEADERS.sources, [entry.url, type, result.title || titleFromUrl(entry.url), date, usedFor]);
 
     // A forced re-fetch that came back byte-identical reused the capture (writeRaw never
@@ -436,7 +445,7 @@ export function collectOne(root, url, {
 
     const id = nextId('E', [...onDisk.rows.map((r) => ({ id: r.ID })), ...corpus.evidence]);
     const finding = firstFinding(result.markdown, result.title || url);
-    appendRow(root, PATHS.evidence, HEADERS.evidence, [id, date, type, entry.url, finding, entry.file]);
+    appendRow(root, PATHS.evidence, HEADERS.evidence, [id, date, type, entry.url, finding, entry.file], { text: evidenceText });
     corpus.evidence.push({ id, retrieved: date, type, url: entry.url, finding, raw: entry.file, line: 0 });
 
     return { status: 'collected', url: entry.url, entry, row: { id, finding }, reason: whyFetched(decision), spent: 1, waits };

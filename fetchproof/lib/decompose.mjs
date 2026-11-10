@@ -9,7 +9,7 @@
 
 import path from 'node:path';
 import {
-  PATHS, HEADERS, resolve, exists, readText, writeText, today, hostOf, uniq, listFiles, keepBackup,
+  PATHS, HEADERS, resolve, exists, readText, readTextOrAbsent, writeText, today, hostOf, uniq, listFiles, keepBackup,
 } from './core.mjs';
 import {
   readCorpus, cacheDecision, tableRow, appendJsonLine, parseCapture, parseTable, sectionOf, assertTablesWritable,
@@ -481,7 +481,11 @@ export function decompose(root, {
   }
 
   const file = resolve(root, PATHS.map);
-  const existing = readText(file, '');
+  // A map that is there and cannot be read is refused before anything is spent (`readTextOrAbsent`,
+  // ADR-0252): read as the empty text it held no judged rows, so the redraft went over them without --force
+  // and kept no backup - a dry run too, which writes where there is no map (round 4 of the phase-2 review
+  // of the locks, 2026-11-10, F1's class).
+  const existing = readTextOrAbsent(file, '');
   const { judged, keep } = judgedRows(existing);
   if (judged && !force && !dryRun) {
     return { written: false, reason: `${PATHS.map} already holds judged rows - re-run with --force to redraft over them (the judged map is kept as ${PATHS.map}.bak-<date>)` };

@@ -421,6 +421,77 @@ export function renameRetrying(from, to, { rename = fs.renameSync, sleep = sleep
   }
 }
 
+/**
+ * A file read once, its three answers told apart (ADR-0252): `{ text, size }`; `{ absent: true }` when
+ * nothing is there (ENOENT); or `{ unreadable, code, notFile }`, why a file that is there cannot be read -
+ * something other than a file in its place (`notFile`; a fifo would hang the read, which `readText` guards
+ * against too), or a look or a reading the system refused, another program holding the file or a
+ * permission (`code`, the system's) - which says nothing of what the file holds. `readText` answers its
+ * fallback for all three, and a reading another program refused for a moment was taken for a file that is
+ * not there or holds nothing (round 4 of the phase-2 review of the locks, 2026-11-10, F1 to F3).
+ *
+ * `retry` tries a look or a reading refused with EPERM, EBUSY or EACCES again on Windows, as a held rename
+ * is (`renameRetrying`): waits of 20 ms doubling, about 0.6 s in all. `maxBytes` reads nothing of a file
+ * larger than that: `{ oversized: true, size }`.
+ */
+export function readFileState(p, { retry = false, maxBytes = Infinity, sleep = sleepSync, platform = process.platform } = {}) {
+  for (let attempt = 0; ; attempt += 1) {
+    const state = readFileOnce(p, maxBytes);
+    if (!retry || platform !== 'win32' || !HELD.has(state.code) || attempt >= RENAME_RETRIES) return state;
+    sleep(20 * 2 ** attempt);
+  }
+}
+
+function readFileOnce(p, maxBytes) {
+  let stat;
+  try {
+    stat = fs.statSync(p);
+  } catch (err) {
+    return err?.code === 'ENOENT' ? { absent: true } : { unreadable: `cannot be looked at (${err?.code ?? err?.message})`, code: err?.code };
+  }
+  if (!stat.isFile()) return { unreadable: `is ${stat.isDirectory() ? 'a directory' : 'not a file'}`, notFile: true };
+  if (stat.size > maxBytes) return { oversized: true, size: stat.size };
+  try {
+    return { text: fs.readFileSync(p, 'utf8'), size: stat.size };
+  } catch (err) {
+    return err?.code === 'ENOENT' ? { absent: true } : { unreadable: `cannot be read (${err?.code ?? err?.message})`, code: err?.code };
+  }
+}
+
+/**
+ * The text of a file the kit reads and then writes over or acts on (ADR-0252) - a table it adds a row to, a
+ * ledger it chains an entry onto, a plan it collects from, a map it redrafts - or `absent` when no file is
+ * there. A file that is there and cannot be read is tried again as a held rename is, and then refused,
+ * `FILE_UNREADABLE`, naming it and why, before anything is written. Read with `readText`, such a reading was
+ * the empty text: a writer wrote the whole table over with its header and the one row it added, and the
+ * collector committed and pushed it (round 4 of the phase-2 review of the locks, 2026-11-10, F1).
+ */
+export function readTextOrAbsent(p, absent = null, { sleep = sleepSync, platform = process.platform } = {}) {
+  const state = readFileState(p, { retry: true, sleep, platform });
+  if (state.text !== undefined) return state.text;
+  if (state.absent) return absent;
+  throw fileUnreadable(p, state);
+}
+
+/**
+ * The refusal of a file that is there and cannot be read (`readFileState`'s `unreadable`):
+ * `FILE_UNREADABLE`, with the file's absolute path in `file` and why in `unreadable`, its message naming the
+ * file as the working folder shows it.
+ */
+export function fileUnreadable(p, state) {
+  const abs = path.resolve(String(p));
+  const cwd = process.cwd();
+  const shown = isInside(cwd, abs) ? path.relative(cwd, abs).split(path.sep).join('/') : abs;
+  const err = new Error(state.notFile
+    ? `${shown} ${state.unreadable}, where the kit reads and writes a file. Nothing was written to it; put the file back, then run again.`
+    : `${shown} ${state.unreadable} - another program may be holding it, or this account may not be allowed to read it. `
+      + 'Nothing was written to it; run again once it can be read.');
+  err.code = 'FILE_UNREADABLE';
+  err.file = abs;
+  err.unreadable = state.unreadable;
+  return err;
+}
+
 /** How many times a held folder's removal is tried again before it is left. */
 export const REMOVE_RETRIES = 6;
 
@@ -646,6 +717,10 @@ export const NAMED_RUN_REFUSALS = Object.freeze(new Set([
   // It reached the operator as a stack under exit 1, and only once a page had been fetched
   // (a residual of #442).
   'UNSUPPORTED_HEADER',
+  // readTextOrAbsent: a file the kit reads and then writes over or acts on - a table, the ledger, a plan,
+  // the map - is there and cannot be read: another program holding it, a permission, a directory in its
+  // place. Read as the empty text, a table was written over with its one new row (ADR-0252).
+  'FILE_UNREADABLE',
 ]));
 
 /** Append one line, creating the file and its directory when absent. */

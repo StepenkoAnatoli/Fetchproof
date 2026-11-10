@@ -13,6 +13,7 @@ import { planProblems, contractUnknownIds } from '../lib/research-run.mjs';
 import {
   requestProblems, requestProblemsResolved, urlProblem, applyRequest, listRequests, writeResult, settingsProblem, saveAutoCollect, readAutoCollect, requestPages,
   autoCollectPath, recordSpend, reserveCollection, settleCollection, setPaused, recordTrustedResult, isTrustedResult,
+  resultState, resultTrust, MAX_REQUEST_BYTES,
 } from '../lib/requests.mjs';
 import { createAutoCollect, execFile, spentPages, creditsStopped } from '../lib/auto-collect.mjs';
 import { builderInstructions } from '../lib/panel.mjs';
@@ -1853,4 +1854,130 @@ test('mode off does nothing on the timer, and uncommitted work under research/ h
 test('execFile reports a missing program instead of throwing', async () => {
   const r = await execFile(path.join(tempDir(), 'no-such-program'), []);
   assert(r.code !== 0, 'a missing program succeeded');
+});
+
+// ---------------------------------------------------------------- round 4 of the phase-2 review of the locks
+//
+// Round 4 of the phase-2 review of the locks and the daily page meter (2026-11-10, fresh eyes on round 3's fixes),
+// findings F1, F2 and F4, each probed against the code before this change; F1 to F3 in the cycle are in
+// auto-reservation.test.mjs.
+
+/** Until `stop`, the readings of `file` whose 1-based count is in `which` (every one when null) are refused, as a program holding it open without sharing reads refuses them. */
+function refuseReadingsOf(file, which = null) {
+  const read = fs.readFileSync;
+  const counted = { seen: 0, refused: 0, stop: () => { fs.readFileSync = read; } };
+  fs.readFileSync = function (target, ...rest) {
+    if (path.resolve(String(target)) === path.resolve(file)) {
+      counted.seen += 1;
+      if (which === null || which.includes(counted.seen)) {
+        counted.refused += 1;
+        throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${target}'`), { code: 'EBUSY' });
+      }
+    }
+    return read.call(this, target, ...rest);
+  };
+  return counted;
+}
+
+// F1 and F2, in applyRequest: research/plan.json was read, then the contract three times - judged, its ids taken, read
+// again to add the row - each reading answering "nothing" for any failure. Every reading of the contract refused wrote it
+// over with its header and the one new row, its build intent and every other unknown gone; the second alone refused gave
+// the request a second U-1 row; plan.json refused was "research/plan.json is missing", and the request was refused for
+// good. Each file is now read once, before the first write, and one that cannot be read is refused, FILE_UNREADABLE,
+// with nothing written.
+test('applyRequest never writes over a contract or a plan another program will not let it read, and never numbers a row from a reading it did not get', () => {
+  const third = { fact: 'Third fact', blocks: 'the third design', queries: ['third query'] };
+  const project = () => {
+    const dir = makeProject(tempDir('fp-request-refused-'), { content: true });
+    applyRequest(dir, 'first', { fact: 'First fact', blocks: 'the first design', queries: ['first query'] }, 1);
+    applyRequest(dir, 'second', { fact: 'Second fact', blocks: 'the second design', queries: ['second query'] }, 1);
+    return dir;
+  };
+  const files = (dir) => ['research/DISCOVERY.md', 'research/plan.json'].map((rel) => fs.readFileSync(path.join(dir, rel), 'utf8')).join('\n----\n');
+  const ids = (dir) => parseTable(fs.readFileSync(path.join(dir, 'research/DISCOVERY.md'), 'utf8'), HEADERS.unknowns).rows.map((row) => String(row.cells[0]).trim()).join(',');
+  for (const rel of ['research/DISCOVERY.md', 'research/plan.json']) {
+    const dir = project();
+    const before = files(dir);
+    assertEqual(ids(dir), 'U-1,U-2', `${rel}: the premise`);
+    const reading = refuseReadingsOf(path.join(dir, rel));
+    let refusal = null;
+    try { applyRequest(dir, 'third', third, 1); } catch (err) { refusal = err; } finally { reading.stop(); }
+    assert(reading.refused >= 1, `${rel}: the premise: no reading was refused`);
+    assertEqual(files(dir), before, `${rel}: the contract or plan.json was written after a reading another program refused`);
+    assert(!fs.existsSync(path.join(dir, 'research/requests/third.plan.json')), `${rel}: the request's plan was written`);
+    assertEqual(refusal?.code, 'FILE_UNREADABLE', `${rel}: ${refusal?.message}`);
+    assert(refusal.message.includes('cannot be read (EBUSY)'), refusal.message);
+  }
+  // Only the contract's second reading refused: there is no second reading, and the new row is U-3.
+  const dir = project();
+  const reading = refuseReadingsOf(path.join(dir, 'research/DISCOVERY.md'), [2]);
+  let applied;
+  try { applied = applyRequest(dir, 'third', third, 1); } finally { reading.stop(); }
+  assertEqual(applied.unknown, 'U-3', 'the request was given a row numbered from a reading of the contract it did not get');
+  assertEqual(ids(dir), 'U-1,U-2,U-3');
+});
+
+// F4: listRequests read and hashed a request of any size before it checked the 16 KB cap - 50 MB in 1.8 s at every check
+// and every 15 s panel poll, the panel's event loop blocked meanwhile - and resultState read and hashed it whole again
+// for the trust check. A request over the cap is refused by its size, looked at and never read, and the record of its
+// refusal binds its size. No test held the cap before.
+test('a request over the size cap is refused by its size and never read: listing it and trusting its refusal read none of it', () => {
+  const home = tempDir('fp-request-cap-home-');
+  const env = { HOME: home, USERPROFILE: home, APPDATA: home, FETCHPROOF_CONFIG: path.join(home, 'config.json') };
+  const dir = makeProject(tempDir('fp-request-cap-'), { content: true });
+  const requests = path.join(dir, 'research', 'requests');
+  fs.mkdirSync(requests, { recursive: true });
+  const huge = path.join(requests, 'huge.json');
+  fs.writeFileSync(huge, JSON.stringify({ ...GOOD, fact: 'x'.repeat(1024 * 1024) }));
+  // A request of exactly the cap is read and parsed, as before.
+  const body = JSON.stringify({ ...GOOD, blocks: '' });
+  const edge = JSON.stringify({ ...GOOD, blocks: 'y'.repeat(MAX_REQUEST_BYTES - Buffer.byteLength(body)) });
+  assertEqual(Buffer.byteLength(edge), MAX_REQUEST_BYTES, 'the premise: a request of exactly the cap');
+  fs.writeFileSync(path.join(requests, 'edge.json'), edge);
+  // Every byte of huge.json read through fs, whichever call reads it.
+  const real = { readFileSync: fs.readFileSync, openSync: fs.openSync, readSync: fs.readSync, closeSync: fs.closeSync };
+  const fds = new Set();
+  let bytes = 0;
+  const target = path.resolve(huge);
+  fs.readFileSync = function (p, ...rest) {
+    const out = real.readFileSync.call(this, p, ...rest);
+    if (typeof p === 'string' && path.resolve(p) === target) bytes += Buffer.byteLength(out);
+    return out;
+  };
+  fs.openSync = function (p, ...rest) {
+    const fd = real.openSync.call(this, p, ...rest);
+    if (typeof p === 'string' && path.resolve(p) === target) fds.add(fd);
+    return fd;
+  };
+  fs.readSync = function (fd, ...rest) {
+    const n = real.readSync.call(this, fd, ...rest);
+    if (fds.has(fd)) bytes += n;
+    return n;
+  };
+  fs.closeSync = function (fd, ...rest) { fds.delete(fd); return real.closeSync.call(this, fd, ...rest); };
+  let listed;
+  let written;
+  let trust;
+  try {
+    listed = listRequests(dir);
+    const item = listed.find((entry) => entry.id === 'huge');
+    written = writeResult(dir, 'huge', { status: 'refused', problems: [item.parseError] });
+    recordTrustedResult(dir, 'huge', env, { hashes: { requestHash: item.requestHash, resultHash: written.resultHash } });
+    trust = resultTrust(dir, 'huge', env);
+  } finally {
+    Object.assign(fs, real);
+  }
+  assertEqual(bytes, 0, `${bytes} byte(s) of a request over the ${MAX_REQUEST_BYTES}-byte cap were read`);
+  const item = listed.find((entry) => entry.id === 'huge');
+  assertEqual(item.parseError, `the file is larger than ${MAX_REQUEST_BYTES} bytes`);
+  assertEqual(item.request, null);
+  assertEqual(typeof item.requestHash, 'string', 'the oversized request has no hash for the record of its refusal to bind');
+  assertEqual(resultState(dir, 'huge').hashes.requestHash, item.requestHash, 'the trust check reads the request otherwise than the listing');
+  assertEqual(trust.trusted, true, `the refusal of the oversized request is not trusted: ${trust.unreadable}`);
+  const atCap = listed.find((entry) => entry.id === 'edge');
+  assertEqual(atCap.parseError, '', 'a request of exactly the cap was refused');
+  assertEqual(atCap.request.fact, GOOD.fact);
+  // A request grown past the cap, its size changed, is no longer the request the record answered.
+  fs.appendFileSync(huge, ' ');
+  assertEqual(resultTrust(dir, 'huge', env).trusted, false, 'a refusal stays bound to a request of another size');
 });

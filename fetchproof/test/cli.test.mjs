@@ -2410,9 +2410,6 @@ test('timeline and brief --force name a refused write, exit 2, and print no stac
   for (const [bin, args, file] of [
     ['timeline.mjs', [], 'TIMELINE.md'],
     ['brief.mjs', ['--force'], 'BRIEF.md'],
-    // Offline: search goes to a SearXNG "instance" on a closed loopback port, fails at once,
-    // and decompose goes on to write the map. No network is touched.
-    ['decompose.mjs', ['--force', '--max-scrapes', '0', '--transport', 'http-keyless', '--search-transport', 'searxng'], 'MAP.md'],
   ]) {
     const root = makePassingProject(tempDir('fp-refused-'));
     const target = path.join(root, 'research', file);
@@ -2420,6 +2417,22 @@ test('timeline and brief --force name a refused write, exit 2, and print no stac
     fs.mkdirSync(target);
     writeRefused(run(bin, args, { root, env: { SEARXNG_URL: 'http://127.0.0.1:9' } }), bin, file);
   }
+
+  // decompose reads the map it would redraft before it writes (ADR-0252), so a directory there is refused at that
+  // reading, in the same exit and with nothing written. Offline: search goes to a SearXNG "instance" on a closed
+  // loopback port and fails at once. No network is touched.
+  const root = makePassingProject(tempDir('fp-refused-'));
+  const map = path.join(root, 'research', 'MAP.md');
+  fs.rmSync(map, { force: true, recursive: true });
+  fs.mkdirSync(map);
+  const d = run('decompose.mjs', ['--force', '--max-scrapes', '0', '--transport', 'http-keyless', '--search-transport', 'searxng'],
+    { root, env: { SEARXNG_URL: 'http://127.0.0.1:9' } });
+  assert.equal(d.status, 2, `decompose.mjs exited ${d.status}:` + String.fromCharCode(10) + d.all.slice(0, 500));
+  assert.match(d.err, /research.MAP.md is a directory, where the kit reads and writes a file. Nothing was written to it/,
+    'decompose.mjs did not name the map it could not read:' + String.fromCharCode(10) + d.err.slice(0, 500));
+  assert.doesNotMatch(d.all, /^ +at .+:[0-9]+:[0-9]+[)]?$/m, 'decompose.mjs printed a stack trace');
+  assert.doesNotMatch(d.all, /node:fs:/, 'decompose.mjs printed Node internals');
+  assert.ok(fs.statSync(map).isDirectory(), 'decompose.mjs wrote over the directory');
 
   // research: a plan url on a closed loopback port fails at once, and the failure is still
   // recorded - into a research/raw that is a file.
@@ -2727,4 +2740,40 @@ test('collect-remote redacts credentials in refused URLs', () => {
   for (const credential of credentials) assert.ok(!r.all.includes(credential), 'a caller credential leaked');
   assert.match(r.err, /redacted/);
   assert.match(r.err, /not an http\(s\) URL/);
+});
+
+// Round 4 of the phase-2 review of the locks (2026-11-10), F2: research.mjs read its plan three times - its text judged,
+// then read again for the checks and again for the run - each reading answering "nothing" for any failure. A reading
+// another program refused for a moment - the collector's own request plan, written a moment before this child starts,
+// is what a scanner opens - was "does not exist", or the default plan, "no queries and no urls", or, the third, a run of
+// nothing that exited 0 and was recorded collected. The plan is read once, a refused reading is named as one, and the run
+// is the plan that reading judged. A preload refuses the readings, offline, in a dry run that spends nothing.
+test('research names a plan another program will not let it read, and runs the plan its one reading judged', () => {
+  const root = planned('refused plan');
+  const plan = path.join(root, 'research', 'plan.json');
+  for (const [label, after] of [['every reading refused', 0], ['every reading after the first refused', 1]]) {
+    const preload = path.join(tempDir('fp-cli-refused-plan-'), 'refuse.mjs');
+    fs.writeFileSync(preload, `import fs from 'node:fs';\nimport path from 'node:path';\nconst real = fs.readFileSync;\nlet seen = 0;\n`
+      + `fs.readFileSync = function (p, ...rest) {\n  if (typeof p === 'string' && path.resolve(p) === ${JSON.stringify(path.resolve(plan))}) {\n`
+      + `    seen += 1;\n    if (seen > ${after}) throw Object.assign(new Error('EBUSY: resource busy or locked, open'), { code: 'EBUSY' });\n  }\n`
+      + '  return real.call(this, p, ...rest);\n};\n');
+    const r = spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, path.join(KIT_ROOT, 'bin', 'research.mjs'),
+      '--dry-run', '--transport', 'http-keyless', '--plan', 'research/plan.json'], {
+      cwd: root, encoding: 'utf8', timeout: 60_000, windowsHide: true,
+      env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE,
+        APPDATA: process.env.APPDATA, FETCHPROOF_SEARCH_ACCOUNT_ENDPOINT: 'http://127.0.0.1:9/account.json' },
+    });
+    const said = `${label}: exit ${r.status}\n${r.stdout}${r.stderr}`;
+    assert.doesNotMatch(r.stderr, /does not exist|no queries and no urls/, said);
+    if (after === 0) {
+      assert.equal(r.status, 2, said);
+      assert.match(r.stderr, /research\/plan\.json cannot be read \(EBUSY\) - another program may be holding it/, said);
+      assert.doesNotMatch(r.stdout, /collected\s+0/, `${said}\nit still printed a run summary`);
+    } else {
+      // The one reading judged a plan with a page and a query, and the run is that plan.
+      assert.equal(r.status, 0, said);
+      assert.match(r.stdout, /https:\/\/x\.invalid\/page - would collect/, said);
+      assert.match(r.stdout, /would search "a planned query"/, said);
+    }
+  }
 });

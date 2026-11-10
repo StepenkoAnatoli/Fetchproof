@@ -4570,3 +4570,39 @@ test('escapeAroundCode keeps the code spans GitHub pairs after a bare link that 
     assert.equal(tableHidden(`${written}\n${below}`, ['ID', 'Text']), null, `${JSON.stringify(value).slice(0, 120)}: the table below it is in doubt`);
   }
 });
+
+// Round 4 of the phase-2 review of the locks (2026-11-10), F1: appendRow and upsertRow read their file with a reader
+// that answered the empty text for any failure, so a reading another program refused for a moment - a scanner or a
+// sync client opening the file the page before wrote - held no table, and the file was written over with the header
+// and the one new row, every other row gone; the collector then committed and pushed it. A file that is there and
+// cannot be read is now refused, FILE_UNREADABLE, and left as it was (ADR-0252).
+test('a table another program will not let the writer read is never written over: appendRow and upsertRow refuse it, and the file is unchanged', () => {
+  const dir = makePassingProject();
+  for (const [rel, header, write] of [
+    [PATHS.evidence, HEADERS.evidence, () => appendRow(dir, PATHS.evidence, HEADERS.evidence, ['E-02', '2026-11-10', 'S', 'https://example.invalid/docs/new', 'auto-extracted', 'research/raw/new.md'])],
+    [PATHS.sources, HEADERS.sources, () => upsertRow(dir, PATHS.sources, HEADERS.sources, ['https://example.invalid/docs/new', 'S', 'New', '2026-11-10', 'U-1'])],
+  ]) {
+    const file = resolve(dir, rel);
+    const before = fs.readFileSync(file, 'utf8');
+    assert.equal(parseTable(before, header).rows.length, 1, `${rel}: the premise: the table holds a row`);
+    const real = fs.readFileSync;
+    let refused = 0;
+    fs.readFileSync = function (p, ...rest) {
+      if (path.resolve(String(p)) === file) {
+        refused += 1;
+        throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${p}'`), { code: 'EBUSY' });
+      }
+      return real.call(this, p, ...rest);
+    };
+    let refusal = null;
+    try { write(); } catch (err) { refusal = err; } finally { fs.readFileSync = real; }
+    assert.ok(refused >= 1, `${rel}: the premise: no reading was refused`);
+    assert.equal(fs.readFileSync(file, 'utf8'), before, `${rel} was written over after a reading another program refused`);
+    assert.equal(refusal?.code, 'FILE_UNREADABLE', `${rel}: ${refusal?.message ?? 'written'}`);
+    assert.match(refusal.message, /cannot be read \(EBUSY\) - another program may be holding it/);
+    // The other program lets go, and the same write goes ahead with the rows that were there.
+    write();
+    const rows = parseTable(fs.readFileSync(file, 'utf8'), header).rows;
+    assert.deepEqual(rows.map((row) => row.cells[header === HEADERS.evidence ? 3 : 0]), ['https://example.invalid/docs/limits', 'https://example.invalid/docs/new'], rel);
+  }
+});

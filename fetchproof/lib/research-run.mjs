@@ -167,8 +167,18 @@ export function planWarnings(plan) {
 }
 
 export function readPlan(root, file = '') {
-  const plan = readJson(file ? operatorPath(root, file) : resolve(root, PATHS.plan), null);
-  if (!plan) return { topic: '', depth: 'quick', refreshDays: 30, limit: 8, perQuery: 3, maxScrapes: 10, prefer: [], queries: [], urls: [] };
+  return planFrom(readJson(file ? operatorPath(root, file) : resolve(root, PATHS.plan), null));
+}
+
+/**
+ * The plan to run from a plan already read and parsed - `readPlan`'s defaults for what it cannot use, the
+ * same for null. A caller that has read the plan once runs it from that reading: research.mjs judged the
+ * plan's text, then read it twice more, and a reading refused for a moment between them was the default
+ * plan, no queries and no urls - refused as empty, or run as nothing and recorded collected (round 4 of the
+ * phase-2 review of the locks, 2026-11-10, F2; ADR-0252).
+ */
+export function planFrom(plan) {
+  if (!plan || typeof plan !== 'object' || Array.isArray(plan)) return { topic: '', depth: 'quick', refreshDays: 30, limit: 8, perQuery: 3, maxScrapes: 10, prefer: [], queries: [], urls: [] };
   return {
     topic: plan.topic ?? '',
     depth: DEPTHS.includes(plan.depth) ? plan.depth : 'quick',

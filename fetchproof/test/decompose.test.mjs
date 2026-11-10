@@ -868,3 +868,38 @@ test('the map lists a failed query holding a run of 80 backticks and raw HTML wi
   assert.equal(line, `- ${BT}${topic}${BT} on stub-transport: HTTP 503`, 'the query is not in a fence GitHub pairs');
   assert.equal(tableHidden(map, ['ID', 'Text']), null, 'a table written at the map\'s end is in doubt');
 });
+
+// Round 4 of the phase-2 review of the locks (2026-11-10), F1's class: decompose read the map it redrafts with a reader
+// that answered the empty text for a reading another program refused for a moment. An empty map holds no judged rows,
+// so the redraft went over a judged map without --force and kept no backup - and so did a dry run, which writes where
+// there is no map. A map that is there and cannot be read is now refused before anything is searched or written,
+// FILE_UNREADABLE (ADR-0252).
+test('a judged map another program will not let decompose read is not redrafted over, by a run or a dry run', () => {
+  const dir = makePassingProject();
+  const file = resolve(dir, PATHS.map);
+  const judged = fs.readFileSync(file, 'utf8');
+  assert.match(judged, /\|\s*COVERED\s*\|/, 'the premise: the map is judged');
+  let searched = 0;
+  const adapter = { ...stubAdapter([]), search: () => { searched += 1; return { ok: true, results: [] }; } };
+  for (const dryRun of [false, true]) {
+    const real = fs.readFileSync;
+    let refused = 0;
+    fs.readFileSync = function (p, ...rest) {
+      if (path.resolve(String(p)) === file) {
+        refused += 1;
+        throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${p}'`), { code: 'EBUSY' });
+      }
+      return real.call(this, p, ...rest);
+    };
+    let refusal = null;
+    try {
+      decompose(dir, { topic: 'Fixture topic', adapter, dryRun });
+    } catch (err) { refusal = err; } finally { fs.readFileSync = real; }
+    const label = dryRun ? 'a dry run' : 'a run';
+    assert.ok(refused >= 1, `${label}: the premise: no reading of the map was refused`);
+    assert.equal(fs.readFileSync(file, 'utf8'), judged, `${label} redrafted over a judged map it could not read`);
+    assert.deepEqual(listFiles(resolve(dir, 'research')).filter((name) => name.startsWith('MAP.md.bak')), [], `${label}: a backup was written`);
+    assert.equal(refusal?.code, 'FILE_UNREADABLE', `${label}: ${refusal?.message ?? 'written'}`);
+    assert.equal(searched, 0, `${label}: a search was made before the refusal`);
+  }
+});

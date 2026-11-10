@@ -20,10 +20,10 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { threadId } from 'node:worker_threads';
 import {
-  PATHS, GENESIS, resolve, exists, projectFile, readText, ensureDir, appendLine,
+  PATHS, GENESIS, resolve, exists, projectFile, readText, readTextOrAbsent, ensureDir, appendLine,
   canonicalJson, sha256, nowIso, writeText,
 } from './core.mjs';
-import { readLedger } from './corpus.mjs';
+import { readLedger, ledgerOf } from './corpus.mjs';
 import { rawPath, spelledOnDisk, TWO_SPELLINGS } from './corpus.mjs';
 
 import { kitCommand } from './core.mjs';
@@ -751,9 +751,16 @@ export function chainProblems(entries) {
  * seq 4 onto a broken chain, and handoff refused the corpus). Never spend before
  * establishing that the result can be recorded - so `runResearch` asks this before its
  * first fetch, and `appendFetch` asks it again under the lock.
+ *
+ * The ledger is read once, and one that is there and cannot be read is refused, `FILE_UNREADABLE`
+ * (`readTextOrAbsent`, ADR-0252): read as no ledger at all, a reading another program refused for a
+ * moment made the next entry seq 1 with the genesis `prev`, appended after the entries already there - a
+ * chain broken by the kit itself - whenever the program let the append through (round 4 of the phase-2
+ * review of the locks, 2026-11-10, F1's class).
  */
 export function assertAppendable(root) {
-  const ledger = readLedger(root);
+  const text = readTextOrAbsent(resolve(root, PATHS.ledger), null);
+  const ledger = ledgerOf(text);
   if (ledger.problems.length) {
     const err = new Error(
       `${PATHS.ledger} has ${ledger.problems.length} unparsed line(s) - refusing to append onto a damaged chain. `
@@ -763,8 +770,7 @@ export function assertAppendable(root) {
     err.problems = ledger.problems;
     throw err;
   }
-  const tail = readText(resolve(root, PATHS.ledger), '');
-  if (tail && !tail.endsWith('\n')) {
+  if (text && !text.endsWith('\n')) {
     const err = new Error(
       `${PATHS.ledger} does not end with a newline - its last line was never finished. `
       + `Repair it first: ${kitCommand('doctor.mjs', '--fix-arity')}`,
@@ -1010,14 +1016,18 @@ export function repairLedgerTail(root) {
     // A last line that parses, in a ledger that does not end with a newline, is a whole entry whose
     // newline was never written: it is ended with one, and every byte before it is kept (ADR-0227).
     const head = lines.slice(0, -1).join('\n');
-    writeText(file, torn ? (head ? `${head}\n` : '') : `${text}\n`);
-    const ledger = readLedger(root);
+    // Judged as written, never read back (ADR-0252): a reading another program refused for a moment was no ledger,
+    // a chain with nothing to break, and a repair that a chain broken before the tail refuses was kept (round 4 of
+    // the phase-2 review of the locks, 2026-11-10, F1's class).
+    const written = torn ? (head ? `${head}\n` : '') : `${text}\n`;
+    writeText(file, written);
+    const ledger = ledgerOf(written);
     const broken = [...ledger.problems.map((p) => ({ rule: 'ledger-unparsed', ...p })), ...chainProblems(ledger.entries)];
     if (broken.length) {
       writeText(file, text);
       return { repaired: false, reason: 'chain-broken-before-tail', problems: broken };
     }
-    return { repaired: true, reason: torn ? 'tail-dropped' : 'newline-added', line: lines.length, remaining: verifyLedger(root).problems };
+    return { repaired: true, reason: torn ? 'tail-dropped' : 'newline-added', line: lines.length, remaining: verifyLedger(root, { corpus: { ledger } }).problems };
   });
 }
 
@@ -1032,12 +1042,17 @@ export function rebuildLedger(root, migrate, { note = 'metadata migration' } = {
     return { rebuilt: false, reason: 'ledger-missing', problems: [{ rule: 'ledger-missing', detail: `${PATHS.ledger} is absent` }] };
   }
   return withLock(root, () => {
-    const before = verifyLedger(root);
+    // Read once, and a ledger that is there and cannot be read is refused, FILE_UNREADABLE (`readTextOrAbsent`,
+    // ADR-0252): verified from one reading and rebuilt from a second, a second reading another program refused for
+    // a moment held no entries, and the ledger was written over with the migration boundary alone, every entry
+    // gone (round 4 of the phase-2 review of the locks, 2026-11-10, F1's class).
+    const ledger = readLedger(root, { strict: true });
+    const before = verifyLedger(root, { corpus: { ledger } });
     const blocking = before.problems.filter((p) => p.rule !== 'entry-hash' && p.rule !== 'prev' && p.rule !== 'body-unmodified');
     if (blocking.length) return { rebuilt: false, reason: 'chain-broken', problems: blocking };
 
     const file = resolve(root, PATHS.ledger);
-    const entries = readLedger(root).entries;
+    const entries = ledger.entries;
     const out = [];
     let prev = GENESIS;
     let changed = 0;

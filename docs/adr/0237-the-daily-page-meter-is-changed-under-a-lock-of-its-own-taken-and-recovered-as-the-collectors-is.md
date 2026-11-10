@@ -581,3 +581,72 @@ Triggers, added:
   then the versions' ranges, or a version in the meter.
 - A leftover seen to outlive its other program's hold by more than the retry's longest wait, or
   the timer seen to keep a process up.
+
+## Amendment, 2026-11-10 - a reading refused is no answer wherever the collector writes, and a request over the cap is never read
+
+Round 4 of the phase-2 review of the locks and the daily page meter (2026-11-10, fresh eyes on the amendment above as
+built, F1 to F4) found that the amendment above stopped at the request and its result. The files the collector reads
+and then writes or acts on - the contract, research/plan.json, the request's plan, the evidence and sources tables, the
+ledger - were still read through readers that answer "nothing there" for a reading another program refused for a
+moment (F1 to F3, older than this ADR's amendments and the same before them). ADR-0252 decides that class for the kit;
+this section records what changes in the collector's cycle and its records. F4 is the amendment above's own: a request
+of any size was read and hashed whole at every listing, before the 16 KB cap was checked. Each was driven by a probe
+against the code before this section, and none holds after it.
+
+1. **The collector waits on every file it reads before it writes** (F1, F2; ADR-0252). A request whose contract,
+   plan.json, tables or ledger is there and cannot be read waits, its row naming the file and why, as a request or a
+   result that cannot be read waits since the amendment above. Before its reservation nothing is reserved; after it,
+   before the research child, the reservation is settled at 0 and nothing has been written, since `applyRequest` reads
+   both its files before its first write. A new topic, whose folder is scaffolded before its files are read, is refused
+   naming the file: the next check would refuse it as a folder that already exists. A resumed request whose plan or
+   contract row cannot be read waits, its partial result kept, where it was refused for good and its partial result
+   rewritten (a candidate finding of round 3).
+2. **After the child, an outcome that cannot be read is not written** (F3). The ledger entries and the usage lines that
+   say what the run's fetches came to are read through the reader that refuses (ADR-0252), and the run's starting point
+   in the ledger is read before `applyRequest`'s writes. When they cannot be read, the run is settled at what research.mjs
+   measured, no result is written or committed, and the request waits with research/ uncommitted, the change the cycle
+   already waits on. A run whose every fetch failed was recorded collected, final, its builder told to read captures
+   never written.
+3. **A stopped run keeps its plan whole** (a candidate finding of round 3). When the credits run out, the request's plan
+   is written from the plan the collector wrote for the run, which `applyRequest` now returns, with the pages left.
+   Read back with a reader whose fallback was `{}`, a refused reading wrote `{ maxScrapes }` over it, its searches and
+   pages gone, which the resume and an operator's run in a terminal then collect from.
+4. **A request over the cap is never read** (F4). `listRequests` and `resultState` look at a request's size first and
+   read no byte of one larger than `MAX_REQUEST_BYTES`; it is refused for its size, as it was. The amendment above read
+   it whole - 50 MB in 1.8 s at every check and every 15 s status poll of the panel, its event loop blocked meanwhile -
+   where the code before it had read none of it. The trusted-result record of its refusal binds a hash of its size
+   alone: such a request is refused for its size whatever it holds, so its size is all that answer rests on. A request
+   whose size changes is processed again; one of the cap exactly is read as before.
+
+Rejected alternatives:
+
+- **Binding a hash of the oversized request's bytes, read in fixed chunks** (F4, the review's fix). Every byte is still
+  read at every listing - the cost F4 measured - for an answer its bytes do not decide.
+- **Binding its first bytes with its size.** A reading every listing pays for, which the answer does not use either.
+- **Recording no trust for an oversized request's refusal.** Its result would read as a builder's, and the request would
+  be refused again, committed and pushed at every check.
+- **Keeping the reservation of a request that waits before the child.** Nothing was spent, and its in-flight pause
+  would hold every other request back until Resume.
+
+**Freeze (ADR-0117).** The waits are bug fixes, in a waiting row's words; `FILE_UNREADABLE`, the one new refusal, is
+lifted in ADR-0252. Library changes: `applyRequest` returns the run's `plan`, and `readFileState` (core.mjs) replaces
+the private reader of the request and its result. No command, flag, configuration key, file format or check is added
+here.
+
+Consequences:
+
+- A trusted-result record an earlier kit wrote for a request over the cap bound a hash of its whole text, and no longer
+  matches: after the upgrade such a request is processed once more, refused for its size again, and that refusal
+  recorded, committed and pushed.
+- A request waits through a hold of any length, named; one that stays unreadable waits until it is fixed, as the
+  amendment above has it.
+- A run that waits after the child leaves research/ uncommitted, and the cycle waits on it, until the operator commits
+  it; a later check then collects the request again, a page the run captured costing nothing.
+- Tests: those of ADR-0252's list in `auto-reservation.test.mjs` and `requests.test.mjs` - four in the cycle, two in
+  `applyRequest` and the size cap. No test asserts a time.
+
+Triggers, added:
+
+- An oversized request seen to change at the same size into one whose answer would differ: then a hash of its bytes.
+- A run seen left uncommitted after the child for want of a ledger reading more than once: then its outcome judged at
+  a later check from a record of its starting points written beside the request.

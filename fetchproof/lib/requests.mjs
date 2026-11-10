@@ -16,9 +16,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 import crypto from 'node:crypto';
-import { HEADERS, parseJson, readText, writeJson, writeText, today, nowIso } from './core.mjs';
+import { HEADERS, parseJson, readText, readFileState, readTextOrAbsent, writeJson, writeText, today, nowIso } from './core.mjs';
 import { duplicateKey, parseTable, appendRow, assertTablesWritable } from './corpus.mjs';
-import { DEPTH_SCRAPES, readPlan, taggedRequest } from './research-run.mjs';
+import { DEPTH_SCRAPES, planFrom, taggedRequest } from './research-run.mjs';
 import { internalTarget, isInternal } from './http-transport.mjs';
 import { configPath } from './machine.mjs';
 import { withLockFile } from './provenance.mjs';
@@ -160,33 +160,28 @@ function refuseLinkedPath(project, relative) {
 }
 
 /**
- * A file read once, its three answers told apart: `{ text, size }`; `{ absent: true }` when nothing is
- * there (ENOENT); and `{ unreadable }`, why it cannot be read - something other than a file in its place
- * (`notFile`), or a look or a reading the system refused, another program holding the file or a
- * permission - which says nothing of what the file holds. `readText` answers null for all three, and a
- * reading another program refused for a moment was taken for a request or a result that is not there:
- * an answered request was collected again, its searches paid again, or refused and its result rewritten
- * (round 3 of the phase-2 review of the locks, 2026-11-10, F1; ADR-0237's amendment of that day). Never
- * opens anything but a regular file, as `readText` does not: a fifo would hang the read.
+ * A file read once, its three answers told apart (`readFileState`, ADR-0252): the text; absent (ENOENT); or
+ * why it cannot be read. A reading another program refused for a moment was taken for a request or a result
+ * that is not there: an answered request was collected again, its searches paid again, or refused and its
+ * result rewritten (round 3 of the phase-2 review of the locks, 2026-11-10, F1; ADR-0237's amendment of that
+ * day). Not tried again: a check that cannot read a request leaves it waiting, and the panel lists every 15 s.
  */
-function readState(file) {
-  let stat;
-  try {
-    stat = fs.statSync(file);
-  } catch (err) {
-    return err.code === 'ENOENT' ? { absent: true } : { unreadable: `cannot be looked at (${err.code ?? err.message})` };
-  }
-  if (!stat.isFile()) return { unreadable: `is ${stat.isDirectory() ? 'a directory' : 'not a file'}`, notFile: true };
-  try {
-    return { text: fs.readFileSync(file, 'utf8'), size: stat.size };
-  } catch (err) {
-    return err.code === 'ENOENT' ? { absent: true } : { unreadable: `cannot be read (${err.code ?? err.message})` };
-  }
-}
+const readState = (file, options) => readFileState(file, options);
 
 /** The hash a trusted-result record binds of a file's text: its SHA-256, line endings folded to LF. */
 function textHash(text) {
   return crypto.createHash('sha256').update(String(text).replace(/\r\n/g, '\n')).digest('hex');
+}
+
+/**
+ * The hash a trusted-result record binds of a request as the collector read it (`readState` with
+ * `maxBytes`): of its text; of a request over `MAX_REQUEST_BYTES`, of its size alone, for no byte of it is
+ * read. Such a request is refused for its size and nothing else, whatever it holds, so its size is all the
+ * answer rests on. Each listing - every check, and the panel's status every 15 s - read and hashed it whole,
+ * 50 MB in 1.8 s, before the cap was checked (round 4 of the phase-2 review of the locks, 2026-11-10, F4).
+ */
+function requestHashOf(read) {
+  return read.oversized ? textHash(`a request over ${MAX_REQUEST_BYTES} bytes, of ${read.size} bytes`) : textHash(read.text);
 }
 
 /**
@@ -216,16 +211,15 @@ export function listRequests(project) {
     if (!REQUEST_ID.test(id)) { out.push({ id, file, ignored: 'the name must be lower-case letters, digits and dashes' }); continue; }
     const linked = [file, path.join(dir, `${id}.plan.json`), path.join(dir, `${id}.result.json`)].filter(isSymlink);
     if (linked.length) { out.push({ id, file, ignored: `${linked.map((f) => path.basename(f)).join(', ')} is a symbolic link` }); continue; }
-    const read = readState(file);
+    // A request over the cap is refused by its size, looked at and never read (ADR-0110's bounded sizes).
+    const read = readState(file, { maxBytes: MAX_REQUEST_BYTES });
     if (read.absent) continue;
     const answer = readState(path.join(dir, `${id}.result.json`));
     let request = null;
     let parseError = '';
-    if (read.text !== undefined) {
-      if (read.size > MAX_REQUEST_BYTES) parseError = `the file is larger than ${MAX_REQUEST_BYTES} bytes`;
-      else {
-        try { request = JSON.parse(read.text); } catch (err) { parseError = `does not parse as JSON (${err.message})`; }
-      }
+    if (read.oversized) parseError = `the file is larger than ${MAX_REQUEST_BYTES} bytes`;
+    else if (read.text !== undefined) {
+      try { request = JSON.parse(read.text); } catch (err) { parseError = `does not parse as JSON (${err.message})`; }
     }
     const unreadable = read.unreadable ? `${REQUESTS_DIR}/${name} ${read.unreadable}`
       : answer.unreadable ? `${REQUESTS_DIR}/${id}.result.json ${answer.unreadable}` : '';
@@ -234,14 +228,19 @@ export function listRequests(project) {
     if (answer.text !== undefined) {
       try { result = parseJson(answer.text); } catch { /* not JSON: no result of the collector's, which writes JSON */ }
     }
-    out.push({ id, file, request, parseError, result, requestHash: textHash(read.text) });
+    out.push({ id, file, request, parseError, result, requestHash: requestHashOf(read) });
   }
   return out;
 }
 
-/** The status of a contract unknown, or '' when it is not present. */
+/**
+ * The status of a contract unknown, or '' when it is not present. A contract that is there and cannot be read
+ * is refused, `FILE_UNREADABLE` (`readTextOrAbsent`, ADR-0252): read as the empty text it held no rows, and a
+ * resumed request was refused for good as naming "no row of research/DISCOVERY.md", its partial result
+ * rewritten and pushed (round 4 of the phase-2 review of the locks, 2026-11-10, F2's class).
+ */
 export function contractUnknownStatus(project, id) {
-  const table = parseTable(readText(path.join(project, 'research', 'DISCOVERY.md'), ''), HEADERS.unknowns);
+  const table = parseTable(readTextOrAbsent(path.join(project, 'research', 'DISCOVERY.md'), ''), HEADERS.unknowns);
   const row = table.rows.find((entry) => String(entry.cells[0] ?? '').trim() === id);
   return String(row?.cells[3] ?? '').trim().toUpperCase();
 }
@@ -268,7 +267,18 @@ function earlierUnknown(plan, id) {
  * Write the request into the project: its contract row (the row it names, the row an earlier
  * run of the same request made, or a new OPEN row), its entries in plan.json - replacing the
  * entries an earlier run of it wrote - and the plan for this run alone. Returns
- * `{ unknown, planFile }`; throws when the row it names does not exist, or is CLOSED.
+ * `{ unknown, planFile, plan }`, `plan` the run's plan as written; throws when the row it names does
+ * not exist, or is CLOSED.
+ *
+ * Each file is read once, and every reading comes before the first write. A contract or a plan.json that
+ * is there and cannot be read is refused, `FILE_UNREADABLE` (`readTextOrAbsent`, ADR-0252), with nothing
+ * written, and the collector leaves the request waiting. The contract was read three times - judged, its
+ * ids taken, then read again to add the row - each reading answering the empty text for any failure: all
+ * three refused wrote the contract over with its header and the one new row, its build intent and every
+ * other unknown gone, and the second alone refused gave the request a second U-1 row. plan.json refused was
+ * "research/plan.json is missing", and the request was refused for good. And the plan.json just written was
+ * read back for the run's settings, a refused reading giving the defaults (round 4 of the phase-2 review of
+ * the locks, 2026-11-10, F1 and F2).
  */
 export function applyRequest(project, id, request, pages) {
   const planFile = `${REQUESTS_DIR}/${id}.plan.json`;
@@ -276,9 +286,10 @@ export function applyRequest(project, id, request, pages) {
   refuseLinkedPath(project, 'research/plan.json');
   refuseLinkedPath(project, planFile);
   const planPath = path.join(project, 'research', 'plan.json');
+  const source = readTextOrAbsent(planPath, null);
+  const contract = readTextOrAbsent(path.join(project, 'research', 'DISCOVERY.md'), '');
   let plan;
   try {
-    const source = readText(planPath);
     if (source === null) throw new Error('research/plan.json is missing');
     const duplicate = duplicateKey(source);
     if (duplicate) throw new Error(`research/plan.json ${duplicate}`);
@@ -290,8 +301,8 @@ export function applyRequest(project, id, request, pages) {
   // A contract the reader stops in above rows GitHub shows is refused, before a row is written or
   // a plan: the ids below the stop are not read, and the next one was a second U-2 (re-review of
   // 88fe19a, 2026-11-07, F1).
-  assertTablesWritable(project, [['research/DISCOVERY.md', HEADERS.unknowns]]);
-  const unknownRows = parseTable(readText(path.join(project, 'research', 'DISCOVERY.md'), ''), HEADERS.unknowns).rows;
+  assertTablesWritable(project, [['research/DISCOVERY.md', HEADERS.unknowns, contract]]);
+  const unknownRows = parseTable(contract, HEADERS.unknowns).rows;
   const ids = unknownRows.map((row) => String(row.cells[0] ?? '').trim()).filter(Boolean);
   plan.queries = Array.isArray(plan.queries) ? plan.queries : [];
   plan.urls = Array.isArray(plan.urls) ? plan.urls : [];
@@ -307,7 +318,7 @@ export function applyRequest(project, id, request, pages) {
   } else {
     const next = ids.reduce((max, v) => Math.max(max, Number(/^U-(\d+)$/.exec(v)?.[1] ?? 0)), 0) + 1;
     unknown = `U-${next}`;
-    appendRow(project, 'research/DISCOVERY.md', HEADERS.unknowns, [unknown, request.fact.trim(), request.blocks.trim(), 'OPEN', '']);
+    appendRow(project, 'research/DISCOVERY.md', HEADERS.unknowns, [unknown, request.fact.trim(), request.blocks.trim(), 'OPEN', ''], { text: contract });
   }
   const why = `${unknown} request ${id}`;
   const prefer = request.prefer ?? [];
@@ -323,9 +334,11 @@ export function applyRequest(project, id, request, pages) {
   for (const u of urls) if (!plan.urls.some((e) => (typeof e === 'string' ? e : e?.url) === u.url)) plan.urls.push(u);
   writeJson(planPath, plan);
 
-  const base = readPlan(project);
+  // The settings of the plan.json just written, from what was written: read back, a refused reading
+  // gave the defaults.
+  const base = planFrom(plan);
   const depth = Object.entries(DEPTH_SCRAPES).find(([, n]) => n >= pages)?.[0] ?? 'deep';
-  writeJson(path.join(project, planFile), {
+  const runPlan = {
     topic: base.topic,
     depth,
     refreshDays: base.refreshDays,
@@ -335,8 +348,9 @@ export function applyRequest(project, id, request, pages) {
     prefer: base.prefer,
     queries,
     urls,
-  });
-  return { unknown, planFile };
+  };
+  writeJson(path.join(project, planFile), runPlan);
+  return { unknown, planFile, plan: runPlan };
 }
 
 /**
@@ -614,11 +628,13 @@ function resultTrustKey(project, id) {
  * of the phase-2 review of the locks, 2026-11-10, F1).
  */
 export function resultState(project, id) {
-  const files = [`${id}.json`, `${id}.result.json`].map((name) => ({ name, ...readState(path.join(project, REQUESTS_DIR, name)) }));
+  // The request as `listRequests` reads it: one over the cap by its size, never read (round 4, F4).
+  const files = [[`${id}.json`, { maxBytes: MAX_REQUEST_BYTES }], [`${id}.result.json`]]
+    .map(([name, options]) => ({ name, ...readState(path.join(project, REQUESTS_DIR, name), options) }));
   if (files.some((file) => file.absent)) return { absent: true };
   const bad = files.find((file) => file.notFile) ?? files.find((file) => file.unreadable);
   if (bad) return { unreadable: `${REQUESTS_DIR}/${bad.name} ${bad.unreadable}`, notFile: Boolean(bad.notFile) };
-  return { hashes: { requestHash: textHash(files[0].text), resultHash: textHash(files[1].text) } };
+  return { hashes: { requestHash: requestHashOf(files[0]), resultHash: textHash(files[1].text) } };
 }
 
 /**

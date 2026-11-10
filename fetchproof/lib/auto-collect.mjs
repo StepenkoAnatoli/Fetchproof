@@ -22,7 +22,7 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { readJson, today, urlKey, writeJson } from './core.mjs';
+import { parseJson, readTextOrAbsent, today, urlKey, writeJson } from './core.mjs';
 import { collectionPolicy } from './machine.mjs';
 import { assertTablesWritable, readLedger } from './corpus.mjs';
 import { assertHeadersWritable } from './collect.mjs';
@@ -126,10 +126,15 @@ const gitReason = (output) => {
 };
 const posix = (p) => p.split(path.sep).join('/');
 const byteSize = (file) => { try { return fs.statSync(file).size; } catch { return 0; } };
-/** The JSON lines appended to `file` after it was `before` bytes long; an unreadable line is skipped. */
+/**
+ * The JSON lines appended to `file` after it was `before` bytes long; a line that does not parse is skipped,
+ * and no file is no line. A file that is there and cannot be read is refused, `FILE_UNREADABLE`
+ * (`readTextOrAbsent`, ADR-0252): read as no line, a run whose every search failed was recorded collected
+ * (round 4 of the phase-2 review of the locks, 2026-11-10, F3's class). The kit writes the file as JSON
+ * lines, valid UTF-8, so its text holds the same bytes.
+ */
 function appendedLines(file, before) {
-  let text = '';
-  try { text = fs.readFileSync(file).subarray(before).toString('utf8'); } catch { return []; }
+  const text = Buffer.from(readTextOrAbsent(file, ''), 'utf8').subarray(before).toString('utf8');
   return text.split(/\r?\n/).filter((line) => line.trim()).flatMap((line) => {
     try { return [JSON.parse(line)]; } catch { return []; }
   });
@@ -186,6 +191,20 @@ export function createAutoCollect({
   let meterRefused = false;
 
   const note = (line) => { notes.push(`${new Date().toISOString()} ${redact(line)}`); if (notes.length > 50) notes.shift(); };
+  /**
+   * Leave request `item` waiting on a file that is there and cannot be read, `unreadable` naming it and why:
+   * nothing is collected or written for it until a check can read the file. A reading another program refused
+   * for a moment was an answer - a request that does not parse, a contract with no rows, a plan that is
+   * missing - and the request was collected again, refused for good or written over (round 3 of the phase-2
+   * review of the locks, 2026-11-10, F1, for the request and its result; round 4 of that review, F1 to F3, for
+   * every file the collector reads and then writes or acts on; ADR-0252).
+   */
+  const waitOn = (dir, item, unreadable) => {
+    runs.set(cacheKey(dir, item.id), { status: 'waiting', detail: `${unreadable}; nothing is collected or written for this request until a check can read it` });
+    note(`${item.id}: ${unreadable}; the request waits for the next check`);
+  };
+  /** A `FILE_UNREADABLE` refusal in the words of a waiting row: the file as the repository names it, and why. */
+  const unreadableOf = (top, err) => `${relTo(top, err.file)} ${err.unreadable}`;
   const firstLine = (err) => String(err?.message ?? err).split('\n')[0];
   const kit = (script, args, cwd, commandEnv = env, accountingPages = null) => exec(nodePath, [path.join(kitRoot, 'bin', script), ...args],
     { cwd, env: commandEnv, ...(accountingPages === null ? {} : { accountingPages }) });
@@ -619,10 +638,18 @@ export function createAutoCollect({
       try {
         assertCollectable(target);
         if (resume) {
-          resumePlan = readJson(path.join(target, planFile), null);
+          // A plan that is there and cannot be read waits (below): read as null it was "invalid", and the
+          // resumed request was refused for good, its partial result rewritten (round 4 of the phase-2 review
+          // of the locks, 2026-11-10, F2's class).
+          const text = readTextOrAbsent(path.join(target, planFile), null);
+          if (text === null) throw new Error('partial request plan is missing');
+          try { resumePlan = parseJson(text); } catch { resumePlan = null; }
           if (!resumePlan || typeof resumePlan !== 'object' || Array.isArray(resumePlan)) throw new Error('partial request plan is invalid');
         }
-      } catch (err) { return refuse(top, dir, item, [err.message]); }
+      } catch (err) {
+        if (err?.code === 'FILE_UNREADABLE') return waitOn(dir, item, unreadableOf(top, err));
+        return refuse(top, dir, item, [err.message]);
+      }
     }
 
     // Admitted before the first write (ADR-0152), after every check that reads only: the scaffold,
@@ -651,24 +678,35 @@ export function createAutoCollect({
       }
     }
     let applied;
+    let ledgerBefore;
     try {
       if (topic) assertCollectable(target);
+      // Where this run's ledger entries start: what its fetches came to is read from them (#321). Read before
+      // the writes below, none of which touch the ledger, so that a ledger that cannot be read leaves nothing
+      // written: read as no ledger, every earlier failure on the request's pages counted as this run's.
+      ledgerBefore = readLedger(target, { strict: true }).entries.length;
       if (resume) {
         resumePlan.maxScrapes = pages;
         writeJson(path.join(target, planFile), resumePlan);
-        applied = { unknown: resume.unknown, planFile };
+        applied = { unknown: resume.unknown, planFile, plan: resumePlan };
       } else {
         applied = applyRequest(target, item.id, request, pages);
       }
     } catch (err) {
       settle(item, reservation, 0);
+      // A file that is there and cannot be read - the contract, plan.json, the ledger, a table - leaves the
+      // request waiting with nothing written, its reservation settled at 0 (ADR-0252). A new topic cannot
+      // wait once its folder is scaffolded above: the next check would find the folder and refuse the request
+      // as one that "already exists", so it is refused now, in words that name the file.
+      if (err?.code === 'FILE_UNREADABLE') {
+        if (!topic) return waitOn(dir, item, unreadableOf(top, err));
+        return refuse(top, dir, item, [`${unreadableOf(top, err)} just after this request's new topic was scaffolded, so nothing was collected for it - another program may have been holding it`]);
+      }
       return refuse(top, dir, item, [err.message]);
     }
     runs.set(cacheKey(dir, item.id), { status: 'collecting', detail: `${pages} page(s) for ${applied.unknown}` });
     note(`collecting ${item.id}: up to ${pages} page(s) for ${applied.unknown}`);
 
-    // Where this run's ledger entries start: what its fetches came to is read from them (#321).
-    const ledgerBefore = readLedger(target).entries.length;
     const usageBefore = byteSize(path.join(target, USAGE));
     const requestEnv = { ...env, FETCHPROOF_ALLOW_INTERNAL_REDIRECTS: '0' };
     const run = await kit('research.mjs', ['--plan', applied.planFile], target, requestEnv, pages);
@@ -707,9 +745,10 @@ export function createAutoCollect({
       // A stopped request keeps its target, contract row and unused allowance for the next cycle.
       const totalSpent = (resume?.pagesSpent ?? 0) + spent;
       const remainingPages = Math.max(0, pages - spent);
-      const plan = readJson(path.join(target, applied.planFile), {});
-      plan.maxScrapes = remainingPages;
-      writeJson(path.join(target, applied.planFile), plan);
+      // The plan written for this run, with what is left of its pages: read back, a reading another program
+      // refused for a moment was `{}`, and the plan was written over with `{ maxScrapes }` alone, its searches
+      // and pages gone (a candidate finding of round 3 of the phase-2 review of the locks, 2026-11-10; ADR-0252).
+      writeJson(path.join(target, applied.planFile), { ...applied.plan, maxScrapes: remainingPages });
       const written = writeResult(dir, item.id, {
         status: 'partial',
         detail: redact(`credits ran out on ${stoppedOn}`),
@@ -748,7 +787,22 @@ export function createAutoCollect({
       `research.mjs ${run.timedOut || run.signal ? 'was interrupted' : `exited ${run.code}`}: ${lastLine(run.output)}`,
       run.output, paths, (resume?.pagesSpent ?? 0) + spent, 'measured');
 
-    const outcome = runOutcome(target, { ledgerBefore, usageBefore }, request, spent);
+    let outcome;
+    try {
+      outcome = runOutcome(target, { ledgerBefore, usageBefore }, request, spent);
+    } catch (err) {
+      if (err?.code !== 'FILE_UNREADABLE') throw err;
+      // The ledger or the usage line that says what this run's fetches came to cannot be read. Read as none,
+      // a run whose every fetch failed was recorded collected, its builder told to read captures never written
+      // (round 4 of the phase-2 review of the locks, 2026-11-10, F3). The run is settled at what it measured,
+      // above; no result is written or committed, and the request waits.
+      const unreadable = unreadableOf(top, err);
+      runs.set(cacheKey(dir, item.id), { status: 'waiting', pages: spent, output,
+        detail: `${unreadable} after research.mjs ran, so what its fetches came to is not known: no result is written for this request. `
+          + 'research/ keeps what the run wrote, uncommitted; once it is committed, a later check collects the request again, a page the run captured costing nothing' });
+      note(`${item.id}: ${unreadable} after research.mjs ran (${spent} page(s) measured); no result is written, and research/ keeps what the run wrote, uncommitted`);
+      return;
+    }
     const prior = resume?.pagesSpent ?? 0;
     // Nothing to read is a failed request, not a collection - unless an earlier attempt of a
     // resumed request already delivered pages (its partial result said so when it stopped).
@@ -804,7 +858,7 @@ export function createAutoCollect({
    * says why, part by part.
    */
   function runOutcome(target, { ledgerBefore, usageBefore }, request, spent) {
-    const entries = readLedger(target).entries;
+    const entries = readLedger(target, { strict: true }).entries;
     const asked = (request.urls ?? []).filter((url) => typeof url === 'string');
     const askedKeys = new Set(asked.map((url) => urlKey(url)));
     const usage = appendedLines(path.join(target, USAGE), usageBefore);
@@ -941,8 +995,7 @@ export function createAutoCollect({
           }
         }
         if (unreadable) {
-          runs.set(cacheKey(dir, item.id), { status: 'waiting', detail: `${unreadable}; nothing is collected or written for this request until a check can read it` });
-          note(`${item.id}: ${unreadable}; the request waits for the next check`);
+          waitOn(dir, item, unreadable);
           continue;
         }
         if (item.result && ['collected', 'failed', 'refused'].includes(item.result.status)) {
@@ -1032,6 +1085,8 @@ export function createAutoCollect({
         }
         let resume;
         try { resume = await resumeInfo(top, dir, item, current.settings); } catch (err) {
+          // A contract that cannot be read says nothing of the row a partial request resumes (ADR-0252).
+          if (err?.code === 'FILE_UNREADABLE') { waitOn(dir, item, unreadableOf(top, err)); continue; }
           await refuse(top, dir, item, [err.message]);
           continue;
         }

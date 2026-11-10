@@ -2307,3 +2307,44 @@ test('an untouched row over a title-less page behind a redirect is unrewritten w
     assert.deepEqual(findingsReviewState(dir, readCorpus(dir)).unrewritten, [], 'a claim written over the draft did not count as a rewrite');
   }
 });
+
+// Round 4 of the phase-2 review of the locks (2026-11-10), F1 and its class: collectOne read the evidence table, the
+// sources table and the ledger with readers that answered "nothing there" for a reading another program refused for
+// a moment. Its checks before the fetch passed, the page was paid for, and the rows were written over the tables; with
+// the ledger, every capture read as a stray, and the entry appended started the chain again at seq 1. Each is now
+// refused before the fetch, FILE_UNREADABLE: nothing is paid and nothing is written (ADR-0252).
+test('a research run whose evidence table, sources table or ledger another program will not let it read fetches nothing and writes nothing', () => {
+  for (const rel of [PATHS.evidence, PATHS.sources, PATHS.ledger]) {
+    const dir = makePassingProject();
+    const file = resolve(dir, rel);
+    const watched = [PATHS.evidence, PATHS.sources, PATHS.ledger, PATHS.discovery].map((name) => [name, fs.readFileSync(resolve(dir, name), 'utf8')]);
+    const corpus = readCorpus(dir);
+    let fetched = 0;
+    const runScrape = (url) => {
+      fetched += 1;
+      return { ok: true, url, title: 'New page', markdown: '# New page\n\nThe new page states a fact.\n', statusCode: 200, transport: 'stub', completeness: 'full' };
+    };
+    const real = fs.readFileSync;
+    let refused = 0;
+    fs.readFileSync = function (p, ...rest) {
+      if (path.resolve(String(p)) === file) {
+        refused += 1;
+        throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${p}'`), { code: 'EBUSY' });
+      }
+      return real.call(this, p, ...rest);
+    };
+    let refusal = null;
+    try {
+      collectOne(dir, 'https://example.invalid/docs/new', { runScrape, corpus, transportName: 'stub' });
+    } catch (err) { refusal = err; } finally { fs.readFileSync = real; }
+    assert.ok(refused >= 1, `${rel}: the premise: no reading was refused`);
+    assert.equal(fetched, 0, `${rel}: the page was paid for over a reading another program refused`);
+    for (const [name, text] of watched) assert.equal(fs.readFileSync(resolve(dir, name), 'utf8'), text, `${rel}: ${name} was written`);
+    assert.equal(refusal?.code, 'FILE_UNREADABLE', `${rel}: ${refusal?.message}`);
+    // The other program lets go: the page is fetched once, and recorded beside what was there.
+    assert.equal(collectOne(dir, 'https://example.invalid/docs/new', { runScrape, corpus: readCorpus(dir), transportName: 'stub' }).status, 'collected', rel);
+    assert.equal(fetched, 1, rel);
+    assert.deepEqual(readCorpus(dir).evidence.map((row) => row.id), ['E-01', 'E-02'], rel);
+    assert.deepEqual(verifyLedger(dir).problems, [], `${rel}: the chain`);
+  }
+});

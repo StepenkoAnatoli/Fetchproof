@@ -7,12 +7,12 @@
 //
 // `--dry-run` and `--status` still work there, because they spend nothing.
 
-import { parseFlags, flagList, refuseUnknownFlags, checkFlagValues, resolve, readText, parseJson, operatorPath, kitCommand, writeFailure, NAMED_RUN_REFUSALS } from '../lib/core.mjs';
+import { parseFlags, flagList, refuseUnknownFlags, checkFlagValues, resolve, readText, readFileState, parseJson, operatorPath, kitCommand, writeFailure, NAMED_RUN_REFUSALS } from '../lib/core.mjs';
 import { collectionPolicy, collectionRefusal, loadConfig } from '../lib/machine.mjs';
 import { findBrowser } from '../lib/browser-transport.mjs';
 import { internalRedirectsSetting } from '../lib/runtime.mjs';
 import { selectTransport, TRANSPORTS, TRANSPORT_NAMES, SEARCH_PROVIDER_NAMES, unusedKeyNote } from '../lib/transport.mjs';
-import { runResearch, searchSummaryLine, readPlan, planProblems, planWarnings, contractUnknownIds, usageSummary, topicMatch, DEPTHS, DEPTH_SCRAPES } from '../lib/research-run.mjs';
+import { runResearch, searchSummaryLine, readPlan, planFrom, planProblems, planWarnings, contractUnknownIds, usageSummary, topicMatch, DEPTHS, DEPTH_SCRAPES } from '../lib/research-run.mjs';
 import { parseCapture, readLedger, duplicateKey } from '../lib/corpus.mjs';
 import { readPrior } from '../lib/prior.mjs';
 import { heading, printable } from '../lib/render.mjs';
@@ -126,14 +126,28 @@ function vendorMeter(search) {
 // An empty plan is refused before anything runs. The scaffold's plan has no queries and no
 // urls, and new-project's step 3 is "research.mjs": it printed "collected 0" and exited 0, so a
 // run that did nothing read as a run that found nothing (found 2026-09-27).
+//
+// The plan is read once, here, and the run is the plan this reading judged (`planned`). It was read
+// three times - its text judged, then read again for the checks and again for the run - each reading
+// answering null for any failure: a reading another program refused for a moment - the collector's
+// own request plan, written a moment before this child started, is what a scanner opens - was "does
+// not exist", or the default plan, "no queries and no urls", or, the third, a run of nothing that exited
+// 0 and was recorded collected (round 4 of the phase-2 review of the locks, 2026-11-10, F2; ADR-0252).
+let planned;
 {
   const planPath = typeof flags.plan === 'string' ? flags.plan : 'research/plan.json';
   // Named before "empty": readPlan reads an unparseable or missing file as the defaults, so a
   // trailing comma was reported as "no queries and no urls" (found 2026-09-27).
-  const planText = readText(operatorPath(root, planPath));
-  if (planText === null) {
+  const read = readFileState(operatorPath(root, planPath), { retry: true });
+  if (read.absent) {
     await refuseUnspent(`${planPath} does not exist - nothing to collect. new-project writes research/plan.json.\n`);
   }
+  if (read.text === undefined) {
+    await refuseUnspent(read.notFile
+      ? `${planPath} ${read.unreadable}, where a plan is a JSON file - nothing was collected.\n`
+      : `${planPath} ${read.unreadable} - another program may be holding it, or this account may not be allowed to read it; nothing was collected. Run this again once it can be read.\n`);
+  }
+  const planText = read.text;
   try { parseJson(planText); } catch (err) {
     await refuseUnspent(`${planPath} does not parse as JSON (${err.message}) - fix it, then run this again.\n`);
   }
@@ -152,7 +166,7 @@ function vendorMeter(search) {
     await refuseUnspent(`${planPath} has ${problems.length} problem(s) - fix them, then run this again:\n${problems.map((p) => `  ${p}`).join('\n')}\n`);
   }
   for (const warning of planWarnings(parseJson(planText))) process.stdout.write(`note:      ${planPath} ${warning}\n`);
-  const planned = readPlan(root, typeof flags.plan === 'string' ? flags.plan : '');
+  planned = planFrom(parseJson(planText));
   // --only filters queries. Matching none ran nothing and read as a search that found nothing.
   const only = flagList(flags.only);
   const queryText = (q) => String(typeof q === 'string' ? q : q?.q ?? '').toLowerCase();
@@ -216,7 +230,7 @@ try {
     searchAdapter: chosen.search.adapter,
     searchAdapters: chosen.search.adapters ?? null,
     searchExplicit: Boolean(chosen.search.explicit),
-    plan: typeof flags.plan === 'string' ? readPlan(root, flags.plan) : null,
+    plan: planned,
     depth: typeof flags.depth === 'string' ? flags.depth : '',
     refreshDays: flags['refresh-days'] === undefined ? null : Number(flags['refresh-days']),
     force: Boolean(flags.force),
@@ -355,7 +369,7 @@ ${flags['dry-run'] ? `${dryRunTotal(run)}\n` : ''}${run.overBudget ? `left      
 const freshBodies = run.results
   .filter((r) => r.status === 'collected' && r.entry?.file)
   .map((r) => parseCapture(readText(resolve(root, r.entry.file)) ?? '').body);
-const match = topicMatch(readPlan(root, typeof flags.plan === 'string' ? flags.plan : '').topic, freshBodies);
+const match = topicMatch(planned.topic, freshBodies);
 if (match) {
   process.stdout.write(`topic      ${match.best.toFixed(2)} best of ${match.terms} topic terms, ${match.strong} capture(s) >= 0.50`
     + (match.strong === 0 ? ' - NOTHING matched strongly; read the URLs before trusting this' : '')

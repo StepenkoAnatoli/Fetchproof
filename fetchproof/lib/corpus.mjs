@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  PATHS, HEADERS, resolve, relative, exists, isDirectory, readText, readJson,
+  PATHS, HEADERS, resolve, relative, exists, isDirectory, readText, readJson, readTextOrAbsent,
   writeText, appendLine, listFiles, sha256File, ageInDays, hostOf, parseJson, urlKey, projectFile,
 } from './core.mjs';
 import { sketch } from './similarity.mjs';
@@ -3694,9 +3694,21 @@ function strayCapture(captures, file, ledger, rows) {
 
 // ---------------------------------------------------------------- ledger and logs
 
-export function readLedger(root) {
+/**
+ * The ledger's entries, `{ present, entries, problems, lines }`. `strict` is for a reader that acts on
+ * what the ledger holds - the collector chaining an entry onto it, deciding what a page's last fetch was
+ * or what a run's fetches came to: a ledger that is there and cannot be read is refused,
+ * `FILE_UNREADABLE` (`readTextOrAbsent`, ADR-0252), where it read as no ledger at all - every capture
+ * a stray, every failure of the run's none (round 4 of the phase-2 review of the locks, 2026-11-10, F3).
+ * Otherwise such a ledger reads as one that is not there, as the gate has always read it.
+ */
+export function readLedger(root, { strict = false } = {}) {
   const file = resolve(root, PATHS.ledger);
-  const text = readText(file);
+  return ledgerOf(strict ? readTextOrAbsent(file, null) : readText(file));
+}
+
+/** The ledger as `readLedger` gives it, from its text as read: null is a ledger that is not there. */
+export function ledgerOf(text) {
   if (text === null) return { present: false, entries: [], problems: [], lines: [] };
   // An editor's leading BOM is outside the entries the chain hashes. Ignore it while
   // reading, as the JSON and Markdown readers do; never rewrite the evidence file.
@@ -4631,8 +4643,11 @@ function tableHiddenError(rel, hidden) {
  * it leaves with no row is a cache hit the next run never writes a row for.
  */
 export function assertTablesWritable(root, tables = [[PATHS.evidence, HEADERS.evidence], [PATHS.sources, HEADERS.sources]]) {
-  for (const [rel, header] of tables) {
-    const hidden = tableHidden(readText(resolve(root, rel), ''), header);
+  // A table another program will not let this check read is refused too (`readTextOrAbsent`, ADR-0252):
+  // read as the empty text it passed, and the writer then wrote the file over with its one row. A caller
+  // that has read the file already gives its text as a third element, so the check judges what it writes.
+  for (const [rel, header, text = readTextOrAbsent(resolve(root, rel), '')] of tables) {
+    const hidden = tableHidden(text, header);
     if (hidden) throw tableHiddenError(rel, hidden);
   }
 }
@@ -4655,10 +4670,17 @@ function escapedCells(header, cells) {
  * Append one row to an artifact's table, creating the table when it is absent - and refusing,
  * with nothing written, where the row would be hidden from every reader or numbered past rows
  * no reader reads (`tableHidden`). Its cells carry no raw HTML (`escapedCells`).
+ *
+ * A file that is there and cannot be read - another program holding it for longer than a held rename
+ * is waited on, a permission, a directory in its place - is refused, `FILE_UNREADABLE`, and nothing is
+ * written (ADR-0252): read as the empty text, it held no table, and the file was written over with the
+ * header and the one new row, the contract's build intent and every other row gone, then committed and
+ * pushed by the collector (round 4 of the phase-2 review of the locks, 2026-11-10, F1). `text` is the
+ * file as the caller read it, so that the ids it numbered from and the row written come from one reading.
  */
-export function appendRow(root, rel, header, cells) {
+export function appendRow(root, rel, header, cells, { text: given = null } = {}) {
   const file = resolve(root, rel);
-  const text = readText(file, '');
+  const text = given ?? readTextOrAbsent(file, '');
   // Started below a fence or a comment never closed, the table was written inside it, read by
   // nothing, and its row numbered from the first id again on every run - E-01 cited by the
   // builder, then resolved to another page once the block was closed (review of #441).
@@ -4698,11 +4720,12 @@ function appendChecked(file, text, header, cells, table) {
 /**
  * Replace the row whose first cell matches, or append it when there is none. Its cells carry no
  * raw HTML (`escapedCells`); the key, a URL or an id, is matched as the writers write it, or as
- * given, as a row written before they escaped it holds it.
+ * given, as a row written before they escaped it holds it. A file that is there and cannot be read
+ * is refused, and nothing written, as `appendRow` refuses it (ADR-0252).
  */
 export function upsertRow(root, rel, header, cells) {
   const file = resolve(root, rel);
-  const text = readText(file, '');
+  const text = readTextOrAbsent(file, '');
   const { table, hidden } = writeCheck(text, header);
   if (hidden) throw tableHiddenError(rel, hidden);
   const onDisk = table.found ? table.header : null;

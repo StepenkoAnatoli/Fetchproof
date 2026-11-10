@@ -1230,3 +1230,200 @@ test('a meter lock a live panel left while another program still holds it is ref
     fs.rmSync(lock, { force: true });
   }
 });
+
+// ---------------------------------------------------------------- round 4 of the phase-2 review of the locks
+//
+// Round 4 of the phase-2 review of the locks and the daily page meter (2026-11-10, fresh eyes on round 3's fixes),
+// findings F1 to F3, and two candidate findings of round 3 found writing its fixes, each probed against the code
+// before this change. F1's writers, its class and F4 are in requests.test.mjs, corpus.test.mjs, collect.test.mjs,
+// provenance.test.mjs and decompose.test.mjs; F2 in research.mjs in cli.test.mjs. A file that is there and cannot be
+// read is no answer about it (ADR-0252).
+
+/** offlineQueue's collector with an upstream to deliver to: a partial result is committed and pushed, then resumed. */
+function upstreamQueue(env, project, research) {
+  return createAutoCollect({ project: () => project, kitRoot: KIT_ROOT, env, exec(command, args, options) {
+    if (command === 'git') {
+      if (args[0] === 'rev-parse' && args[1] === '--show-toplevel') return Promise.resolve({ code: 0, output: project });
+      if (args[0] === 'rev-parse') return Promise.resolve({ code: 0, output: 'origin/main' });
+      if (args[0] === 'rev-list') return Promise.resolve({ code: 0, output: '0' });
+      if (args[0] === 'diff' && args.includes('--cached')) return Promise.resolve({ code: 1, output: '' });
+      return Promise.resolve({ code: 0, output: '' });
+    }
+    if (path.basename(args[0]) === 'research.mjs') return research(command, args, options);
+    return Promise.resolve({ code: 0, output: 'PASS (offline preflight stand-in)' });
+  } });
+}
+
+const CREDITS_OUT = Object.freeze({ code: 2, output: 'stopped credits ran out on firecrawl (offline stand-in)', accounting: { type: 'fetchproof-accounting', spent: 1, stoppedOn: 'firecrawl' } });
+
+// F1 and F2, in the cycle: the contract and research/plan.json were read with readers that answered "nothing there"
+// for a reading another program refused for a moment. A refused contract was written over with its header and the
+// request's one row - its build intent and every other unknown gone - and the collector committed and pushed it; a
+// refused plan.json was "research/plan.json is missing", and the request was refused for good. The request now waits,
+// named; nothing is written, its reservation is settled at 0, and the next check collects it. A new topic, scaffolded
+// before its files are read, cannot wait - the next check would find its folder and refuse it as already there - so
+// it is refused in words that name the file.
+test('a request whose contract or plan.json another program will not let a check read waits with nothing written, and the next check collects it', async () => {
+  for (const rel of ['research/DISCOVERY.md', 'research/plan.json']) {
+    const { env, dir } = measuredFixture();
+    let runs = 0;
+    const queue = offlineQueue(env, dir, () => { runs += 1; return Promise.resolve(ONE_PAGE); });
+    const watched = () => ['research/DISCOVERY.md', 'research/plan.json'].map((name) => fs.readFileSync(path.join(dir, name), 'utf8')).join('\n----\n');
+    const before = watched();
+    const reading = refuseReadings(path.basename(rel));
+    let status;
+    try {
+      status = await queue.cycle();
+    } finally {
+      reading.stop();
+    }
+    assert(reading.refused >= 1, `${rel}: the premise: no reading was refused`);
+    assertEqual(runs, 0, `${rel}: the request was collected over a reading another program refused`);
+    assertEqual(watched(), before, `${rel}: the contract or plan.json was written`);
+    for (const name of ['attempt.result.json', 'attempt.plan.json']) {
+      assert(!fs.existsSync(path.join(dir, 'research/requests', name)), `${rel}: ${name} was written`);
+    }
+    const row = status.requests[0];
+    assertEqual(row.status, 'waiting', `${rel}: ${JSON.stringify(row)}`);
+    assert(row.detail.includes(`${rel} cannot be read (EBUSY)`), `${rel}: the row does not say what could not be read: ${row.detail}`);
+    assertEqual(status.spent.pages, 0, `${rel}: the reservation was not settled at 0`);
+    assertEqual(status.paused, '', `${rel}: the reservation's pause stands`);
+    // The other program lets go: the next check collects the request.
+    status = await queue.cycle();
+    assertEqual(runs, 1, `${rel}: the next check did not collect the request`);
+    assertEqual(status.requests[0].status, 'collected', `${rel}: ${JSON.stringify(status.requests[0])}`);
+  }
+  // A new topic: its folder stands once scaffolded, so it is refused now, naming the file.
+  const { env, projects } = fixture();
+  const dir = projects[0];
+  saveAutoCollect({ topicsFolder: 'topics' }, env);
+  fs.mkdirSync(path.join(dir, 'topics'));
+  fs.writeFileSync(path.join(dir, 'research/requests/attempt.json'), JSON.stringify({
+    fact: 'Offline topic fact', blocks: 'a new design', queries: ['offline synthetic query'], maxPages: 1, topic: 'an offline topic',
+  }));
+  let runs = 0;
+  let reading = null;
+  const queue = createAutoCollect({ project: () => dir, kitRoot: KIT_ROOT, env, exec(command, args) {
+    if (command === 'git') {
+      if (args[0] === 'rev-parse' && args[1] === '--show-toplevel') return Promise.resolve({ code: 0, output: dir });
+      if (args[0] === 'rev-parse' && args[1] === '--absolute-git-dir') return Promise.resolve({ code: 0, output: path.join(dir, '.git') });
+      if (args[0] === 'rev-parse') return Promise.resolve({ code: 1, output: 'offline fixture has no upstream' });
+      return Promise.resolve({ code: 0, output: '' });
+    }
+    const script = path.basename(args[0]);
+    if (script === 'new-project.mjs') {
+      makeProject(args[1], { content: true, topic: 'an offline topic' });
+      reading = refuseReadings('DISCOVERY.md'); // a scanner opens the contract just written
+      return Promise.resolve({ code: 0, output: 'scaffolded' });
+    }
+    if (script === 'research.mjs') { runs += 1; return Promise.resolve(ONE_PAGE); }
+    return Promise.resolve({ code: 0, output: 'PASS (offline stand-in)' });
+  } });
+  let status;
+  try { status = await queue.cycle(); } finally { reading?.stop(); }
+  assert(reading?.refused >= 1, 'a topic: the premise: no reading of its contract was refused');
+  assertEqual(runs, 0, 'a topic: collected over a reading another program refused');
+  const [folder] = fs.readdirSync(path.join(dir, 'topics'));
+  const contract = fs.readFileSync(path.join(dir, 'topics', folder, 'research/DISCOVERY.md'), 'utf8');
+  assert(contract.includes('## Build intent'), 'a topic: its scaffolded contract was written over');
+  const result = JSON.parse(fs.readFileSync(path.join(dir, 'research/requests/attempt.result.json'), 'utf8'));
+  assertEqual(result.status, 'refused', JSON.stringify(result));
+  assert(result.problems.some((problem) => problem.includes(`topics/${folder}/research/DISCOVERY.md cannot be read (EBUSY) just after this request's new topic was scaffolded`)), JSON.stringify(result.problems));
+  assertEqual(status.spent.pages, 0, 'a topic: the reservation was not settled at 0');
+});
+
+// A candidate finding of round 3: when the credits ran out, the collector read the run's plan back with a reader whose
+// fallback was {} and wrote it with what is left of its pages - a reading another program refused for a moment wrote
+// the plan over with { maxScrapes } alone, its searches and pages gone, which the request's resume and an operator's run
+// in a terminal then collect from. The plan is now written from the plan the collector wrote for the run.
+test('a run stopped by the credits keeps its plan whole whatever another program does to its readings: only the pages left change', async () => {
+  const { env, dir } = measuredFixture();
+  const planFile = path.join(dir, 'research/requests/attempt.plan.json');
+  let written = null;
+  let reading = null;
+  const queue = offlineQueue(env, dir, () => {
+    written = JSON.parse(fs.readFileSync(planFile, 'utf8'));
+    reading = refuseReadings('attempt.plan.json'); // from the run's end to the end of the check
+    return Promise.resolve(CREDITS_OUT);
+  });
+  let status;
+  try { status = await queue.cycle(); } finally { reading?.stop(); }
+  assert(written, 'the premise: the research child did not run');
+  assertEqual(status.requests[0].status, 'partial', JSON.stringify(status.requests[0]));
+  assert.deepEqual(JSON.parse(fs.readFileSync(planFile, 'utf8')), { ...written, maxScrapes: 3 }, 'the run\'s plan was not kept whole with the 3 page(s) left');
+});
+
+// A candidate finding of round 3: a resumed request read its plan with a reader whose fallback was null, and its
+// contract row's status through one whose fallback was the empty text. A reading another program refused for a moment
+// was "partial request plan is invalid", or "U-1 is not a row of research/DISCOVERY.md", and the request was refused
+// for good, its partial result rewritten as refused and pushed. The request now waits, its partial result kept, and the
+// next check resumes it.
+test('a resumed request whose plan or contract another program will not let a check read waits, its partial result kept, and the next check resumes it', async () => {
+  for (const name of ['attempt.plan.json', 'DISCOVERY.md']) {
+    const { env, dir } = measuredFixture();
+    let runs = 0;
+    const queue = upstreamQueue(env, dir, () => {
+      runs += 1;
+      return Promise.resolve(runs === 1 ? CREDITS_OUT : ONE_PAGE);
+    });
+    await queue.cycle();
+    const resultFile = path.join(dir, 'research/requests/attempt.result.json');
+    const partial = fs.readFileSync(resultFile, 'utf8');
+    assertEqual(JSON.parse(partial).status, 'partial', `${name}: the premise: the run stopped with a partial result`);
+    queue.resume(); // the operator tops up and presses Resume
+    const reading = refuseReadings(name);
+    let status;
+    try {
+      status = await queue.cycle();
+    } finally {
+      reading.stop();
+    }
+    assert(reading.refused >= 1, `${name}: the premise: no reading was refused`);
+    assertEqual(fs.readFileSync(resultFile, 'utf8'), partial, `${name}: the partial result was rewritten over a reading another program refused`);
+    assertEqual(runs, 1, name);
+    const said = `research/${name === 'DISCOVERY.md' ? '' : 'requests/'}${name} cannot be read (EBUSY); the request waits for the next check`;
+    assert(status.notes.some((line) => line.includes(`attempt: ${said}`)), `${name}: ${status.notes.join(' | ')}`);
+    // The other program lets go: the next check resumes the request within what is left of its pages.
+    status = await queue.cycle();
+    assertEqual(runs, 2, `${name}: the next check did not resume the request`);
+    const result = JSON.parse(fs.readFileSync(resultFile, 'utf8'));
+    assertEqual(result.status, 'collected', `${name}: ${JSON.stringify(result)}`);
+    assertEqual(result.pages, 2, `${name}: the result does not count both attempts`);
+  }
+});
+
+// F3: what a run's fetches came to was read from a ledger reading that answered "no entries" when another program
+// refused it as the child ended. With no entry of the run's no fetch had failed, and a run whose one page failed was
+// recorded collected, final, its builder told to read captures never written. The run is settled at what it measured,
+// no result is written, and the request waits; once the corpus the run wrote is committed, a check collects it again
+// and fails it by its evidence.
+test('a run whose ledger another program will not let the collector read as the child ends is not recorded collected: the request waits, and a later check fails it by its evidence', async () => {
+  const { env, dir } = measuredFixture();
+  const url = 'https://93.184.216.34/limits';
+  fs.writeFileSync(path.join(dir, 'research/requests/attempt.json'), JSON.stringify({ fact: 'The limit', blocks: 'the retry design', urls: [url], maxPages: 1 }));
+  const resultFile = path.join(dir, 'research/requests/attempt.result.json');
+  let runs = 0;
+  let reading = null;
+  // The child's one fetch fails, recorded in the ledger as collectOne records it; as it ends, another program opens the ledger.
+  const queue = offlineQueue(env, dir, (command, args, options) => {
+    runs += 1;
+    appendFetch(options.cwd, { op: 'fail', url, raw: '', bodySha256: '', transport: 'offline-stand-in', error: 'HTTP 404 (offline stand-in)' });
+    if (runs === 1) reading = refuseReadings('.fetches.jsonl');
+    return Promise.resolve(ONE_PAGE);
+  });
+  let status;
+  try { status = await queue.cycle(); } finally { reading?.stop(); }
+  assert(reading?.refused >= 1, 'the premise: no reading of the ledger was refused');
+  assert(!fs.existsSync(resultFile), `a run whose every fetch failed was recorded: ${fs.existsSync(resultFile) ? fs.readFileSync(resultFile, 'utf8') : ''}`);
+  const row = status.requests[0];
+  assertEqual(row.status, 'waiting', JSON.stringify(row));
+  assert(row.detail.includes('research/raw/.fetches.jsonl cannot be read (EBUSY) after research.mjs ran'), row.detail);
+  assertEqual(status.spent.pages, 1, 'the run was not settled at what it measured');
+  assertEqual(status.paused, '');
+  // The other program lets go, and the corpus the run wrote is committed (the stand-in git reports research/ clean).
+  status = await queue.cycle();
+  assertEqual(runs, 2, 'no later check collected the request');
+  const result = JSON.parse(fs.readFileSync(resultFile, 'utf8'));
+  assertEqual(result.status, 'failed', JSON.stringify(result));
+  assert(/^no page was collected: https:\/\/93\.184\.216\.34\/limits - HTTP 404/.test(result.detail), result.detail);
+});
