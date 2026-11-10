@@ -5,6 +5,43 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a split row folds where its Status reads and is refused where GitHub shows another ID or
+  Status, a near-miss ID is named and not read, and a retrieval date is an ISO day in every time
+  zone** (independent audit 2026-11-04, FP-038 (B-9), FP-037 (B-7) with its cases T10 and T13, FP-012
+  (B-3) and its open question 10; the gap audit of 2026-10-03, rank 13, its date half; the reader
+  gate's first batch of random pages; ADR-0244). A row with an unescaped `|` folded its extra cells
+  into the table's prose column, which in the contract and the map stands left of Status: a pipe in a
+  contract's Evidence read `E-01 (pricing page` as the status, and the gate failed with
+  `U-1 has status "E-01 (PRICING PAGE"`, never judging the row's citations; a pipe in a DISMISSED
+  row's Covered by did the same in the map, and an empty cell typed after Status read it as blank. And
+  GitHub shows a row's first cells, as many as its header has, and drops the rest, so a pipe left of
+  Status - in Unknown or a Why cell, bare or in a code span - shows a fragment as the Status, while
+  the gate passed the row on the Status as written, with a warning: six pages of the reader gate's
+  first batch were judged OPEN where GitHub shows a fragment of the row as the Status (their smallest
+  form, `| U-01 | a | b | w | OPEN |  |`, shows `w`).
+  The reader now folds into the first column, the prose column first, that leaves a status word in
+  Status (else the first that leaves it blank), and compares the fold's ID and Status cells with the
+  ones GitHub shows. Where they agree - a pipe right of Status, as in the cases above - the row is
+  read as folded, with its `table-arity` warning naming the column and saying that GitHub shows only
+  the header's number of cells; where they differ, the row is refused: a `table-split`, which fails
+  hygiene, naming the cell GitHub shows, the one the kit reads and the remedy, `\|`, and the writers
+  refuse its table. The evidence table and the source list fold as before, so a pipe in a Finding
+  keeps its Raw cell. `e-01`, or `E-01` written with an en dash, cited nothing, and
+  `no-evidence` said the unknown "cites no E-## row" of a cell that showed one; such words stay no
+  citation, and the finding now names them with the ID to write, as `covered-without-citation` does
+  for the map. U-1's ID written with a non-breaking hyphen failed once as `malformed-id` and once
+  more for each subtopic citing U-1 - six failures for one character; the subtopics are no longer
+  failed for it. A Retrieved cell that is not an ISO day (`2026/09/20`, `Sep 20, 2026`, `2026-9-20`)
+  was read at the machine's own midnight: east of UTC a correct row drew `date-mismatch`, a failure
+  under `--strict`, and west of it the row was a day younger than the same date written ISO, so
+  `stale-evidence` held or fell at `maxAgeDays` by the spelling alone; `2026-02-30` was March 2 and
+  `foo 12` a date in 2001. A retrieval date is now `YYYY-MM-DD`, a day the calendar has, alone or
+  followed by a time that names its offset (the full timestamps of captures written before 2026-09-19
+  and of every ledger entry keep their ages); anything else is `unparseable-date`, which now says the
+  form, in every zone. The 44 committed corpora are read and judged the same before and after, in UTC,
+  Pacific/Auckland and America/Los_Angeles; on the reader gate, the batch's six false passes of this
+  shape are refused, with no new false pass or over-refusal on its 2,000 pages or the frozen corpus's
+  2,495. Nine tests; the time zone is set inside the test process.
 - **Fixed: a meter write refused after a research run no longer loses the run's result, a daily page meter
   the kit cannot read is never written over, and the panel recovers a meter lock its own release left**
   (the phase-2 review of the locks and the daily page meter, 2026-11-09, F1 to F6; ADR-0237, amended, and

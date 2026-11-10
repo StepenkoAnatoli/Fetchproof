@@ -78,6 +78,77 @@ test('a long row in any table keeps its structured columns in place', () => {
   assert.equal(sources.rows[0]['Used for'], 'U-1');
 });
 
+// Independent audit 2026-11-04, FP-038 (B-9): the contract's and the map's prose column stands left
+// of Status, so a | in DISCOVERY's Evidence folded an Evidence fragment into Status, and
+// discovery-contract failed naming it as the status; a | in the map's Covered by did the same to a
+// DISMISSED row. An over-wide row now folds where its Status still reads; a | in Unknown still
+// folds into Unknown (the test above), and is refused where GitHub shows another Status (the test
+// below), and a row whose Status reads under no fold keeps the prose column (ADR-0244).
+test('an over-wide row folds where its Status still reads: a | in Evidence or Covered by keeps the Status, and the arity warning names the column', () => {
+  const unknowns = (row) => parseTable(`${tableRow(HEADERS.unknowns)}\n|---|---|---|---|---|\n${row}\n`, HEADERS.unknowns);
+  const inEvidence = unknowns('| U-1 | q | why | CLOSED | E-19 (pricing page | the free tier) |');
+  assert.deepEqual([inEvidence.rows[0].Unknown, inEvidence.rows[0].Status, inEvidence.rows[0].Evidence], ['q', 'CLOSED', 'E-19 (pricing page | the free tier)']);
+  assert.match(inEvidence.problems[0].detail, /read as part of Evidence\)$/, inEvidence.problems[0].detail);
+  // An empty cell is an extra cell too, at the end or after Status; a blank Status is taken only when
+  // no fold reads a status word.
+  assert.equal(unknowns('| U-1 | q | why | KNOWN-UNKNOWN | verify on day one | |').rows[0].Status, 'KNOWN-UNKNOWN');
+  const doubled = unknowns('| U-1 | q | why | CLOSED | | E-01 |').rows[0];
+  assert.deepEqual([doubled.Status, citedIds(doubled.Evidence)], ['CLOSED', ['E-01']]);
+  // No fold makes DONE a status word: the prose column, as before - and GitHub shows DONE there, so
+  // the row is refused (the test below).
+  const unread = unknowns('| U-1 | q | why | DONE | E-19 (pricing page | the free tier) |');
+  assert.deepEqual([unread.rows[0].Status, unread.rows[0].Unknown], ['E-19 (pricing page', 'q | why']);
+  assert.deepEqual(unread.problems.map((p) => p.kind), ['table-split']);
+  const map = (row) => parseTable(`${tableRow(HEADERS.subtopics)}\n|---|---|---|---|---|\n${row}\n`, HEADERS.subtopics).rows[0];
+  const dismissed = map('| D-4 | ToS | ends the design | DISMISSED | public docs | no redistribution |');
+  assert.deepEqual([dismissed.Status, dismissed['Covered by'], dismissed['Why it matters']], ['DISMISSED', 'public docs | no redistribution', 'ends the design']);
+  // A blank Status reads as written: subtopic-coverage names the row unstatused, not "public docs".
+  assert.equal(map('| D-4 | ToS | ends the design |  | public docs | no redistribution |').Status, '');
+});
+
+// The reader gate's first batch of random pages (ADR-0239; rendered 2026-11-09): GitHub shows a row's
+// first cells, as many as its header has, and drops the rest, in both modes of its Markdown API, while
+// the reader folded the extra cells into a column left of Status and judged the Status one cell on -
+// six pages were judged OPEN where GitHub shows a fragment of the row as the Status. A row whose fold
+// reads its ID or Status otherwise than GitHub shows it is refused, as a table-split naming both and
+// the remedy; one GitHub shows with the ID and Status the fold reads keeps its arity warning, and a |
+// in a Finding keeps its Raw cell (ADR-0244).
+test('a row with more cells than its header is refused where GitHub shows its ID or Status otherwise than the kit reads it, and judged where both read alike', () => {
+  const text = (header, row) => `${tableRow(header)}\n|${header.map(() => '---').join('|')}|\n${row}\n`;
+  const unknowns = (row) => parseTable(text(HEADERS.unknowns, row), HEADERS.unknowns);
+  // The batch's smallest shapes: a bare | in Why, one in a code span (GitHub splits a row there too),
+  // and two empty cells after Status.
+  const bare = unknowns('| U-01 | a | b | w | OPEN |  |');
+  assert.equal(bare.rows[0].Status, 'OPEN');
+  assert.deepEqual(bare.problems.map((p) => [p.kind, p.line]), [['table-split', 3]]);
+  assert.match(bare.problems[0].detail, /^row `U-01` has 6 cells and its header 5: .*, so its Status is `w` on GitHub and `OPEN` as the kit reads it - write the \| as \\\|$/, bare.problems[0].detail);
+  const code = unknowns('| U-01 | a `|` b | w | OPEN |  |');
+  assert.deepEqual(code.problems.map((p) => p.kind), ['table-split']);
+  assert.match(code.problems[0].detail, /its Status is `w` on GitHub and `OPEN` as the kit reads it/, code.problems[0].detail);
+  const trailing = unknowns('| U-01 | q | w | OPEN |  |  |');
+  assert.deepEqual([trailing.rows[0].Status, trailing.problems.map((p) => p.kind)], ['OPEN', ['table-arity']]);
+  assert.match(trailing.problems[0].detail, /GitHub shows only the first 5; write it as \\\|/, trailing.problems[0].detail);
+  // 2026-09-27's case: a | in Unknown keeps the cells as written, and GitHub shows a fragment of the
+  // Why cell as the Status; the same in the map, and an ID a prose column left of it moves.
+  const inUnknown = unknowns('| U-1 | Node 22 | 24 end dates | the matrix drops them | CLOSED | E-01 |');
+  assert.deepEqual([inUnknown.rows[0].Unknown, inUnknown.rows[0].Status, inUnknown.rows[0].Evidence], ['Node 22 | 24 end dates', 'CLOSED', 'E-01']);
+  assert.match(inUnknown.problems[0].detail, /its Status is `the matrix drops them` on GitHub and `CLOSED` as the kit reads it/, inUnknown.problems[0].detail);
+  const map = parseTable(text(HEADERS.subtopics, '| D-1 | Access | public | or not | COVERED | U-1 |'), HEADERS.subtopics);
+  assert.deepEqual([map.rows[0].Status, map.problems.map((p) => p.kind)], ['COVERED', ['table-split']]);
+  const moved = parseTable(text(['Unknown', 'ID', 'Why it blocks the build', 'Status', 'Evidence'], '| q | a | U-1 | why | CLOSED | E-01 |'), HEADERS.unknowns);
+  assert.match(moved.problems[0]?.detail ?? '', /its ID is `a` on GitHub and `U-1` as the kit reads it/, JSON.stringify(moved.problems));
+  // The evidence table has no Status and its ID stands left of Finding: the fold keeps Raw, as since 2026-09-27.
+  const evidence = parseTable(text(HEADERS.evidence, '| E-01 | 2026-01-01 | P | https://x.invalid | a | b | research/raw/a.md |'), HEADERS.evidence);
+  assert.deepEqual([evidence.rows[0].Raw, evidence.problems.map((p) => p.kind)], ['research/raw/a.md', ['table-arity']]);
+  // The writers refuse the table, naming the row and the remedy.
+  const hidden = tableHidden(text(HEADERS.unknowns, '| U-01 | a | b | w | OPEN |  |'), HEADERS.unknowns);
+  assert.deepEqual([hidden?.kind, hidden?.unshown, hidden?.line], ['split', 'Status', 3]);
+  const dir = makeProject();
+  writeText(resolve(dir, PATHS.discovery), `# Discovery\n\n## Unknowns\n\n${text(HEADERS.unknowns, '| U-01 | a | b | w | OPEN |  |')}`);
+  assert.throws(() => appendRow(dir, PATHS.discovery, HEADERS.unknowns, ['U-02', 'q', 'w', 'OPEN', '']),
+    (err) => err.code === 'TABLE_HIDDEN' && /holds a row GitHub shows otherwise than the kit reads it - at line 7, row `U-01`.*write the \| as \\\|\. Fix that line/.test(err.message));
+});
+
 // Found 2026-09-27: a Raw cell written with Windows separators (research\\raw\\x.md) was
 // normalised by splitting on path.sep - which is \\ only on Windows. The same corpus passed there
 // and failed on a Linux builder with "no cached page behind it". A capture path never holds a
@@ -3307,6 +3378,20 @@ test('sectionOf reads one heading\'s body and stops at the next heading of its l
 
 test('citedIds finds every id in a free-text cell', () => {
   assert.deepEqual(citedIds('E-01: proven, see also U-2 and D-9'), ['E-01', 'U-2', 'D-9']);
+});
+
+// Independent audit 2026-11-04, FP-037 (B-7): `e-19`, or `E-22` written with an en dash, is no
+// citation, and nothing said what it was. `nearMissIds` reads such words - letters in any case, any
+// dash Unicode has, digits - each with the ID it reads as; `citedIds` still reads none (ADR-0244).
+test('nearMissIds reads the words written like an ID that citedIds does not read, and citedIds still does not', () => {
+  const [en, nb, em] = [0x2013, 0x2011, 0x2014].map((code) => String.fromCharCode(code));
+  const cell = `e-19, E${en}22 and U${nb}1 (E${em}3); E-04 is a citation; E-6a is no word of its own`;
+  assert.equal(typeof corpusLib.nearMissIds, 'function', 'lib/corpus.mjs exports no nearMissIds');
+  assert.deepEqual(corpusLib.nearMissIds(cell), [
+    { text: 'e-19', id: 'E-19' }, { text: `E${en}22`, id: 'E-22' }, { text: `U${nb}1`, id: 'U-1' }, { text: `E${em}3`, id: 'E-3' },
+  ]);
+  assert.deepEqual(citedIds(cell), ['E-04']);
+  assert.deepEqual(corpusLib.nearMissIds('E-01, U-2 and D-9'), []);
 });
 
 test('appendRow creates the table when it is absent, and appends to it when it is not', () => {

@@ -2538,6 +2538,49 @@ export function repairRowArity(cells, width, free = width - 1) {
  */
 const FREE_TEXT_COLUMNS = ['finding', 'unknown', 'why it matters', 'title'];
 
+/** The words a Status cell of the contract's or the map's table holds. */
+const STATUS_WORDS = new Set(['OPEN', 'CLOSED', 'KNOWN-UNKNOWN', 'COVERED', 'DISMISSED', 'GAP']);
+
+/**
+ * The column an over-wide row's extra cells fold into: the first, of the table's prose column and
+ * then each other column but ID and Status in the header's order, that leaves its Status cell
+ * holding a status word; failing that, the first that leaves it blank; failing both, or in a table
+ * with no Status column, the prose column. The contract's and the map's prose column is left of
+ * Status, so a | in DISCOVERY's Evidence moved an Evidence fragment into Status, and
+ * discovery-contract failed naming it as the status (independent audit 2026-11-04, FP-038 (B-9));
+ * folding every row into Evidence would move the Why cell into Status when the | is in Unknown, as
+ * the last-column fold did on 2026-09-27 (ADR-0244). A fold that leaves the row's ID or Status cell
+ * other than the one GitHub shows there is refused by the reader (`unshownCell`).
+ */
+function foldColumn(header, cells) {
+  const names = header.map((name) => name.trim().toLowerCase());
+  const prose = names.findIndex((name) => FREE_TEXT_COLUMNS.includes(name));
+  const free = prose >= 0 ? prose : names.length - 1;
+  const status = names.indexOf('status');
+  if (status < 0 || cells.length <= names.length) return free;
+  const tried = [free, ...names.keys()].filter((at) => at !== status && names[at] !== 'id');
+  const statusOf = (at) => repairRowArity(cells, names.length, at).cells[status].trim().toUpperCase();
+  return tried.find((at) => STATUS_WORDS.has(statusOf(at))) ?? tried.find((at) => !statusOf(at)) ?? free;
+}
+
+/**
+ * The ID or the Status cell that an over-wide row's fold reads otherwise than GitHub shows it, as
+ * `{ name, shown, read }`, or null. GitHub shows a row's first cells, as many as its header has, and
+ * drops the rest - in both modes of its Markdown API, on every such page of the reader gate's batch 1
+ * (2026-11-09) - so a fold left of a column reads into it the cell GitHub shows one place on:
+ * `| U-01 | a | b | w | OPEN |  |` was judged OPEN, a Status GitHub shows as w. A row is judged by its
+ * ID and its Status, so the reader refuses such a row, as a `table-split` hygiene fails, rather than
+ * judge either by a cell GitHub does not show there. The fold's other cells, and the text past the
+ * header's cells that it keeps, are read as before: a | in a Finding keeps its Raw cell (ADR-0244).
+ */
+function unshownCell(header, raw, cells) {
+  for (const [at, name] of header.entries()) {
+    const key = name.trim().toLowerCase();
+    if ((key === 'id' || key === 'status') && cells[at] !== raw[at]) return { name: name.trim(), shown: raw[at], read: cells[at] };
+  }
+  return null;
+}
+
 /**
  * The cells of line `i` when it heads a table with `header`'s columns - a row of pipes over a
  * separator - else null. The reader's header search and the writer's refusal (`tableHidden`) ask
@@ -2811,15 +2854,29 @@ function readTable(text, header) {
     if (read.rowOf[i] !== start || !rowShaped(line.trim())) { end = i; break; }
     if (isSeparator(line)) continue;
     const raw = splitRow(line);
-    const freeAt = out.header.findIndex((name) => FREE_TEXT_COLUMNS.includes(name.trim().toLowerCase()));
-    const free = freeAt >= 0 ? freeAt : out.header.length - 1;
+    const free = foldColumn(out.header, raw);
     const { cells, repaired } = repairRowArity(raw, out.header.length, free);
-    if (repaired) {
+    // A row whose fold reads its ID or Status otherwise than GitHub shows it is refused, not warned:
+    // the gate would judge it by a cell GitHub does not show there (the reader gate's batch 1; ADR-0244).
+    const unshown = raw.length > out.header.length ? unshownCell(out.header, raw, cells) : null;
+    if (unshown) {
+      const said = (cell) => (cell ? codeSpan(cell.slice(0, 40)) : 'empty');
+      out.problems.push({
+        kind: 'table-split',
+        line: i + 1,
+        unshown: unshown.name,
+        detail: `row ${codeSpan((raw[0] || line.trim()).slice(0, 40))} has ${raw.length} cells and its header ${out.header.length}: a | `
+          + `inside a cell splits it, and GitHub shows the first ${out.header.length} and drops the rest, so its ${unshown.name} is `
+          + `${said(unshown.shown)} on GitHub and ${said(unshown.read)} as the kit reads it - write the | as \\|`,
+        text: line.trim(),
+      });
+    } else if (repaired) {
       out.problems.push({
         kind: 'table-arity',
         line: i + 1,
         detail: raw.length > out.header.length
-          ? `row has ${raw.length} cells, header has ${out.header.length} - a | inside a cell splits it; write it as \\| (the extra cells were read as part of ${out.header[free]})`
+          ? `row has ${raw.length} cells, header has ${out.header.length} - a | inside a cell splits it, and GitHub shows only the first `
+            + `${out.header.length}; write it as \\| (the extra cells were read as part of ${out.header[free]})`
           : `row has ${raw.length} cells, header has ${out.header.length}`,
         text: line.trim(),
       });
@@ -3662,6 +3719,18 @@ export function citedIds(text) {
   return [...String(text ?? '').matchAll(/\b([A-Z]+-\d+)\b/g)].map((m) => m[1]);
 }
 
+/**
+ * The words of a cell written like an ID that `citedIds` does not read, each as `{ text, id }`:
+ * letters in any case, any dash Unicode has (a hyphen, a non-breaking hyphen, an en or em dash),
+ * digits - `e-19` and `E–22` read as `E-19` and `E-22`. A check names them; none is a citation
+ * (independent audit 2026-11-04, FP-037 (B-7); ADR-0244).
+ */
+export function nearMissIds(text) {
+  return [...String(text ?? '').matchAll(/(?<!\w)([A-Za-z]+)\p{Pd}(\d+)(?!\w)/gu)]
+    .map((m) => ({ text: m[0], id: `${m[1].toUpperCase()}-${m[2]}` }))
+    .filter((m) => m.text !== m.id);
+}
+
 export function sectionOf(text, heading) {
   if (!text) return '';
   const lines = String(text).split(/\r?\n/);
@@ -3870,8 +3939,10 @@ function doubtWords({ record, closer, after, why }) {
  * Nor is a row written to a table the reader stops in above rows GitHub still shows (`kind` 'split',
  * the `line` it names, the `table` header's line and the reader's `detail`): it was numbered from the
  * rows above the stop and placed among them, a second U-2 beside the one no check read (re-review of
- * 88fe19a, 2026-11-07, F1). Returns the record from `hiddenLines` (`kind`, the `line` that opened it)
- * with `open`.
+ * 88fe19a, 2026-11-07, F1). Nor to a table holding a row whose ID or Status GitHub shows otherwise
+ * than the reader reads it (`kind` 'split' with `unshown`, the column's name; ADR-0244): a builder
+ * request reads an unknown's Status there. Returns the record from `hiddenLines` (`kind`, the `line`
+ * that opened it) with `open`.
  */
 export function tableHidden(text, header) {
   return writeCheck(text, header).hidden;
@@ -3887,7 +3958,8 @@ function writeCheck(text, header) {
   if (second) return { table, hidden: { kind: 'second', ...second, open: false } };
   if (table.found) {
     const split = table.problems.find((problem) => problem.kind === 'table-split');
-    return { table, hidden: split ? { kind: 'split', line: split.line, table: table.line, detail: split.detail, open: false } : null };
+    const unshown = split?.unshown ? { unshown: split.unshown } : {};
+    return { table, hidden: split ? { kind: 'split', line: split.line, table: table.line, detail: split.detail, ...unshown, open: false } : null };
   }
   if (!text) return { table, hidden: null };
   const { at, open, heads, tables } = read;
@@ -3956,6 +4028,10 @@ function tableHiddenError(rel, hidden) {
         + `checks read, and GitHub shows both, but no check reads the second one. ${then}Move its rows into the table at `
         + `line ${hidden.table} and remove its header, or put it in an HTML comment if it is a copy kept for the record, then `
         + 'run again.';
+  } else if (hidden.kind === 'split' && hidden.unshown) {
+    // A row whose ID or Status GitHub shows otherwise than the reader reads it (ADR-0244).
+    detail = `the table at line ${hidden.table} holds a row GitHub shows otherwise than the kit reads it - at line ${hidden.line}, `
+      + `${hidden.detail}. Fix that line, then run again.`;
   } else if (hidden.kind === 'split') {
     detail = `the table at line ${hidden.table} is not read whole - at line ${hidden.line}, ${hidden.detail}. A row written `
       + 'now would be numbered and placed as if the rows no check reads were not there. Fix that line, then run again.';

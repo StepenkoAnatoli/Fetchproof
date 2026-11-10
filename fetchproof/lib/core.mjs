@@ -794,12 +794,33 @@ export function nowIso(now = new Date()) {
   return now.toISOString();
 }
 
-/** Whole days between an ISO-ish date string and now; null when unparseable. */
+/**
+ * The calendar day a retrieval date names, `YYYY-MM-DD`, or null when it names none. One grammar,
+ * ISO 8601's: a day the calendar has, alone or followed by a time that names its offset -
+ * `2026-09-13T17:38:25.128Z`, as captures written before 2026-09-19 and every ledger entry carry.
+ * Anything else names no day; of a Retrieved cell, `hygiene/unparseable-date` says so (ADR-0244).
+ *
+ * Every date went to `Date.parse`, which reads `2026-09-20` as UTC midnight and `2026/09/20`,
+ * `Sep 20, 2026` or `2026-9-20` as this machine's midnight, so one cell named two days: east of
+ * UTC a correct row drew date-mismatch, and west of it a row was a day younger than the same date
+ * written ISO, so stale-evidence flipped at maxAgeDays by the format alone (independent audit
+ * 2026-11-04, FP-012 (B-3) and its open question 10). A time with no offset is this machine's time
+ * too. And `2026-02-30` rolled over to March 2 (gap audit 2026-10-03, rank 13).
+ */
+export function isoDay(value) {
+  const text = String(value ?? '').trim();
+  const day = /^(\d{4})-(\d{2})-(\d{2})(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))?$/.exec(text);
+  if (!day || Number.isNaN(Date.parse(text))) return null;
+  const [year, month, date] = day.slice(1).map(Number);
+  const utc = new Date(0);
+  utc.setUTCFullYear(year, month - 1, date);
+  return utc.getUTCMonth() === month - 1 && utc.getUTCDate() === date ? text.slice(0, 10) : null;
+}
+
+/** Whole days between a retrieval date (`isoDay`'s grammar) and now; null when it names no day. */
 export function ageInDays(value, now = new Date()) {
-  if (!value) return null;
-  const then = Date.parse(String(value).trim());
-  if (Number.isNaN(then)) return null;
-  return Math.floor((now.getTime() - then) / 86400000);
+  if (!isoDay(value)) return null;
+  return Math.floor((now.getTime() - Date.parse(String(value).trim())) / 86400000);
 }
 
 /**

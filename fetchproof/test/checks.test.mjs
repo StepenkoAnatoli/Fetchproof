@@ -4,7 +4,7 @@
 
 import path from 'node:path';
 import { test, describe, assert, makeProject, makePassingProject, corrupt, fs, tempDir } from './harness.mjs';
-import { PATHS, HEADERS, resolve, writeText, readText, today, sha256File } from '../lib/core.mjs';
+import { PATHS, HEADERS, resolve, writeText, readText, today, sha256File, ageInDays } from '../lib/core.mjs';
 import { KIT_ROOT } from '../lib/scaffold.mjs';
 import { writeRaw, collectOne } from '../lib/collect.mjs';
 import { readCorpus, captureOf, appendRow } from '../lib/corpus.mjs';
@@ -128,6 +128,42 @@ test('subtopic-coverage: a COVERED row citing an unknown that does not exist fai
   const dir = makePassingProject();
   corrupt(dir, PATHS.map, (text) => text.replace('| COVERED | U-1 |', '| COVERED | U-42 |'));
   assert.ok(failures(runCheck('subtopic-coverage', snapshot(dir))).some((f) => f.rule === 'covered-by-unknown-that-does-not-exist'));
+});
+
+// Independent audit 2026-11-04, FP-037 (B-7), its case T13: `e-01`, or `E-01` written with an en dash,
+// in a CLOSED unknown's Evidence cell is no citation, and the finding said the unknown "cites no E-##
+// row" of a cell that showed one, sending the agent to collect evidence it held. Such words are named
+// with the ID each should be, and stay no citation; a word of another table's form is not named
+// (ADR-0244).
+test('unknown-closure and subtopic-coverage: a cell citing nothing names its words written like an ID, which stay no citation', () => {
+  for (const cite of ['e-01', `E${String.fromCharCode(0x2013)}01`]) {
+    const dir = makePassingProject();
+    corrupt(dir, PATHS.discovery, (text) => text.replace('E-01:', `${cite} and covid-19:`));
+    const f = failures(runCheck('unknown-closure', snapshot(dir))).find((x) => x.rule === 'no-evidence');
+    assert.ok(f, `${cite} was read as a citation`);
+    assert.ok(f.detail.includes(`\`${cite}\` in its Evidence cell is not read as a citation: write E-01`), f.detail);
+    assert.equal(/covid/i.test(f.detail), false, f.detail);
+  }
+  const dir = makePassingProject();
+  corrupt(dir, PATHS.map, (text) => text.replace('| Access model | Decides the collection design | COVERED | U-1 |', '| Access model | Decides the collection design | COVERED | u-1 |'));
+  const f = failures(runCheck('subtopic-coverage', snapshot(dir))).find((x) => x.rule === 'covered-without-citation');
+  assert.ok(f && f.detail.includes('`u-1` in its Covered by cell is not read as a citation: write U-1'), JSON.stringify(f));
+});
+
+// Independent audit 2026-11-04, FP-037 (B-7), its case T10: U-1's row ID written `U-1` with a
+// non-breaking hyphen was failed by hygiene as malformed, and then each of the five COVERED rows citing
+// U-1 failed as citing an unknown that does not exist - six fails for one character. The typo is one
+// finding; a citation of an unknown that is not there still fails (ADR-0244).
+test('subtopic-coverage: an unknown whose row ID is a near miss is named once, by hygiene, not again for each subtopic citing it', () => {
+  const misspelt = `U${String.fromCharCode(0x2011)}1`;
+  const dir = makePassingProject();
+  corrupt(dir, PATHS.discovery, (text) => text.replace('| U-1 |', `| ${misspelt} |`));
+  corrupt(dir, PATHS.map, (text) => text.replace('| Load-bearing | COVERED | U-1 |', '| Load-bearing | COVERED | U-1, U-42 |'));
+  const corpus = snapshot(dir);
+  assert.deepEqual(failures(runCheck('hygiene', corpus)).map((f) => `${f.rule} ${f.row}`), [`malformed-id ${misspelt}`]);
+  const coverage = failures(runCheck('subtopic-coverage', corpus));
+  assert.deepEqual(coverage.map((f) => `${f.rule} ${f.row}`), ['covered-by-unknown-that-does-not-exist D-9'], JSON.stringify(coverage));
+  assert.match(coverage[0].detail, /D-9 cites U-42,/, coverage[0].detail);
 });
 
 test('subtopic-coverage: omitting a universal dimension fails; dismissing it does not', () => {
@@ -704,6 +740,82 @@ test('hygiene: a capture\'s full timestamp agrees with a day-only cell, and an u
   const hygiene = runCheck('hygiene', snapshot(dir));
   assert.equal(hygiene.filter((f) => f.rule === 'unparseable-date').length, 1, JSON.stringify(hygiene));
   assert.equal(hygiene.some((f) => f.rule === 'date-mismatch'), false, 'an unparseable cell is unparseable-date\'s to name, once');
+});
+
+// `fn`, run with this process's time zone set to `zone` and then restored. Set in the process: a
+// `TZ=` prefix in Git Bash did not reach node on the operator's machine. The offset is asserted, so
+// a node that ignored the zone fails the case rather than passing it unrun. Deleting TZ left node on
+// Windows in the zone set last, so the host's own zone is set back before TZ is deleted, and checked.
+const ZONES = [['UTC', 0], ['Pacific/Auckland', -720], ['America/Los_Angeles', 420]];
+function inZone([zone, offsetInAugust], fn) {
+  const saved = process.env.TZ;
+  const host = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  let result;
+  process.env.TZ = zone;
+  try {
+    assert.equal(new Date(Date.UTC(2026, 7, 10)).getTimezoneOffset(), offsetInAugust, `node did not take the time zone ${zone}`);
+    result = fn();
+  } finally {
+    process.env.TZ = saved ?? host;
+    if (saved === undefined) delete process.env.TZ;
+  }
+  assert.equal(Intl.DateTimeFormat().resolvedOptions().timeZone, host, `the time zone ${host} was not restored`);
+  return result;
+}
+
+// Independent audit 2026-11-04, FP-012 (B-3): a Retrieved cell that is not an ISO day was read at this
+// machine's midnight and its day taken in UTC, so `2026/09/20` against a capture of 2026-09-20 drew
+// date-mismatch east of UTC and nothing west of it - one corpus, two verdicts under --strict. One
+// grammar now: an ISO day, or a timestamp naming its offset; anything else is unparseable-date in every
+// zone, `2026-02-30` too (gap audit 2026-10-03, rank 13). A capture's full timestamp, which captures
+// written before 2026-09-19 carry, still agrees with a day-only cell (ADR-0244).
+test('hygiene: a Retrieved cell that is not an ISO day is unparseable-date in every time zone, and no zone makes a correct row a date-mismatch', () => {
+  const corpus = snapshot(makePassingProject(undefined, { date: '2026-09-20' }));
+  const row = corpus.evidence[0];
+  const capture = captureOf(corpus, row);
+  const dates = () => runCheck('hygiene', corpus).filter((f) => /date/.test(f.rule)).map((f) => `${f.rule} ${f.row}`);
+  for (const zone of ZONES) {
+    inZone(zone, () => {
+      for (const cell of ['2026/09/20', 'Sep 20, 2026', '2026-9-20', '2026-09-20T00:00:00', '2026-02-30']) {
+        row.retrieved = cell;
+        assert.deepEqual(dates(), ['unparseable-date E-01'], `${zone[0]}: ${cell}`);
+      }
+      row.retrieved = '2026-09-20';
+      assert.deepEqual(dates(), [], `${zone[0]}: the ISO cell`);
+      capture.retrieved = '2026-09-20T23:38:25.128Z';
+      assert.deepEqual(dates(), [], `${zone[0]}: a capture's full timestamp against the day-only cell`);
+      capture.retrieved = '2026-09-20';
+    });
+  }
+  row.retrieved = 'Sep 20, 2026';
+  assert.match(runCheck('hygiene', corpus).find((f) => f.rule === 'unparseable-date').detail, /written YYYY-MM-DD/);
+});
+
+// The independent audit 2026-11-04's open question 10 (B-3's age half, reasoned there, not run): a row's
+// age came from the same reading, so at 05:00 UTC in Los Angeles `Aug 10, 2026` was 89 days old and
+// `2026-08-10` 90, and stale-evidence at maxAgeDays 89 held or fell by the spelling alone. An ISO day is
+// the same age in every zone; any other spelling is no age, and a row judged by such a cell is
+// unparseable-date's to name, not aged (ADR-0244).
+test('unknown-closure: a row is aged by an ISO day alone, the same in every time zone, and any other spelling is no age', () => {
+  const now = new Date('2026-11-08T05:00:00.000Z');
+  const corpus = snapshot(makePassingProject(undefined, { date: '2020-01-01' }));
+  const row = corpus.evidence[0];
+  row.raw = '';
+  for (const zone of ZONES) {
+    inZone(zone, () => {
+      assert.equal(ageInDays('2026-08-10', now), 90, zone[0]);
+      assert.equal(ageInDays('2026-09-13T17:38:25.128Z', now), 55, zone[0]);
+      assert.equal(ageInDays('2026-08-10T23:00:00+02:00', now), 89, zone[0]);
+      for (const other of ['Aug 10, 2026', '2026/08/10', '2026-8-10', '2026-08-10T00:00:00', '2026-02-30', '2026-00-13', 'foo 12']) {
+        assert.equal(ageInDays(other, now), null, `${zone[0]}: ${other}`);
+      }
+      for (const [cell, aged] of [['2020-01-01', true], ['Jan 1, 2020', false], ['2020/01/01', false]]) {
+        row.retrieved = cell;
+        assert.equal(runCheck('unknown-closure', corpus, { maxAgeDays: 180 }).some((f) => f.rule === 'stale-evidence'), aged, `${zone[0]}: ${cell}`);
+        assert.equal(runCheck('hygiene', corpus).some((f) => f.rule === 'unparseable-date'), !aged, `${zone[0]}: ${cell}`);
+      }
+    });
+  }
 });
 
 // Gap audit 2026-10-03, rank 1: the row the parser could not keep is a FAIL, like a mistyped ID.

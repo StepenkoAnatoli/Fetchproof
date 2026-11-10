@@ -7,8 +7,8 @@
 // A check emits findings. It never decides what a finding MEANS for the build - that is
 // the verdict's single judgement, in lib/preflight.mjs.
 
-import { hostOf, siteOf, PATHS, HEADERS, resolve, exists, ageInDays, urlKey, readText, kitCommand, compareText } from './core.mjs';
-import { captureOf, traceOf, citedIds, parseCapture, ledgerRank, requestedUrl, malformedOverridesDetail } from './corpus.mjs';
+import { hostOf, siteOf, PATHS, HEADERS, resolve, exists, ageInDays, isoDay, urlKey, readText, kitCommand, compareText } from './core.mjs';
+import { captureOf, traceOf, citedIds, nearMissIds, stripReviewNotes, parseCapture, ledgerRank, requestedUrl, malformedOverridesDetail } from './corpus.mjs';
 import { documentGroups, closestPair, MIN_SHINGLES, SHINGLE_WORDS } from './similarity.mjs';
 import { coverageOfUniversals } from './dimensions.mjs';
 import { verifyLedger } from './provenance.mjs';
@@ -27,13 +27,12 @@ function finding(severity, check, rule, detail, extra = {}) {
 // The calendar day a retrieval value names, or null. The collector writes the same `today()`
 // into the capture's front-matter and the table's Retrieved cell, but a capture written
 // before 2026-09-19 carries a full timestamp (`2026-09-13T17:38:25.128Z`) against a
-// day-only cell, so the two are compared as days, never as strings.
+// day-only cell, so the two are compared as days, never as strings. The day is `isoDay`'s,
+// the grammar `ageInDays` reads: a cell such as `2026/09/20` was taken at this machine's
+// midnight and named the day before east of UTC (independent audit 2026-11-04, FP-012 (B-3);
+// ADR-0244), and is now no day, as unparseable-date says.
 function retrievedDay(value) {
-  const text = String(value ?? '').trim();
-  const iso = text.match(/^\d{4}-\d{2}-\d{2}/);
-  if (iso) return iso[0];
-  const parsed = Date.parse(text);
-  return Number.isNaN(parsed) ? null : new Date(parsed).toISOString().slice(0, 10);
+  return isoDay(value);
 }
 
 // The date freshness is judged by. The table's Retrieved cell is typed and hand-editable;
@@ -441,6 +440,19 @@ function gateIntegrity(corpus, options = {}) {
 
 // ---------------------------------------------------------------- 6. unknown-closure
 
+// The words of a cell that cites no row which are written like an ID of `letter`'s table - `e-19`,
+// or `E-22` with an en dash - named, and still not read as citations: the finding said "cites no
+// E-## row" of a cell that showed one, and sent the agent to collect evidence it held
+// (independent audit 2026-11-04, FP-037 (B-7); ADR-0244).
+function nearMissNote(cell, letter, column) {
+  const near = [...new Map(nearMissIds(stripReviewNotes(cell))
+    .filter((m) => m.id.startsWith(`${letter}-`)).map((m) => [m.text, m])).values()];
+  if (!near.length) return '';
+  const one = near.length === 1;
+  return ` - ${near.map((m) => `\`${m.text}\``).join(', ')} in its ${column} cell ${one ? 'is not read as a citation' : 'are not read as citations'}: `
+    + `write ${near.map((m) => m.id).join(', ')}, a capital ${letter} and a plain hyphen`;
+}
+
 function unknownClosure(corpus, options = {}) {
   const out = [];
   const maxAgeDays = options.maxAgeDays ?? 180;
@@ -460,7 +472,7 @@ function unknownClosure(corpus, options = {}) {
     const cited = unknown.cites.filter((id) => /^E-\d+$/i.test(id));
     if (!cited.length) {
       out.push(finding('fail', 'unknown-closure', 'no-evidence',
-        `${unknown.id} is CLOSED but cites no E-## row`, { row: unknown.id, line: unknown.line }));
+        `${unknown.id} is CLOSED but cites no E-## row${nearMissNote(unknown.evidence, 'E', 'Evidence')}`, { row: unknown.id, line: unknown.line }));
       continue;
     }
     for (const id of cited) {
@@ -557,6 +569,12 @@ function subtopicCoverage(corpus) {
   }
 
   const unknownIds = new Set(corpus.unknowns.map((u) => u.id.toUpperCase()));
+  // An unknown whose row ID hygiene fails as malformed, a near miss of its ID (`U-1` with a
+  // non-breaking hyphen), is that one finding: each COVERED row citing U-1 failed again as citing
+  // an unknown that does not exist, five more fails for one character (independent audit 2026-11-04,
+  // FP-037 (B-7), its case T10). Those rows are judged once the ID is written as the table's are.
+  const misspelt = new Set(corpus.problems.filter((p) => p.kind === 'malformed-id' && p.artifact === PATHS.discovery)
+    .flatMap((p) => nearMissIds(p.row).filter((m) => m.text === p.row).map((m) => m.id)));
   for (const row of corpus.subtopics) {
     if (row.status === 'GAP' || !row.status) {
       out.push(finding('fail', 'subtopic-coverage', 'gap',
@@ -576,10 +594,10 @@ function subtopicCoverage(corpus) {
       const cited = row.cites.filter((id) => /^U-\d+$/i.test(id));
       if (!cited.length) {
         out.push(finding('fail', 'subtopic-coverage', 'covered-without-citation',
-          `${row.id} is COVERED but cites no U-## unknown`, { row: row.id, line: row.line }));
+          `${row.id} is COVERED but cites no U-## unknown${nearMissNote(row.coveredBy, 'U', 'Covered by')}`, { row: row.id, line: row.line }));
       }
       for (const id of cited) {
-        if (unknownIds.has(id.toUpperCase())) continue;
+        if (unknownIds.has(id.toUpperCase()) || misspelt.has(id.toUpperCase())) continue;
         out.push(finding('fail', 'subtopic-coverage', 'covered-by-unknown-that-does-not-exist',
           `${row.id} cites ${id}, which is not a row in ${PATHS.discovery}`, { row: row.id, line: row.line }));
       }
@@ -1352,7 +1370,8 @@ function hygiene(corpus) {
   for (const row of corpus.evidence) {
     if (!row.retrieved || ageInDays(row.retrieved) !== null) continue;
     out.push(finding('warn', 'hygiene', 'unparseable-date',
-      `${row.id} has retrieval date "${row.retrieved}", which does not parse`, { row: row.id, line: row.line }));
+      `${row.id} has retrieval date "${row.retrieved}", which does not parse - a retrieval date is the day the page was fetched, written YYYY-MM-DD`,
+      { row: row.id, line: row.line }));
   }
 
   // The cell and the capture it cites must name the same day. The collector writes one

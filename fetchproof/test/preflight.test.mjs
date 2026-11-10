@@ -64,6 +64,53 @@ test('the verdict on the audit\'s harness cases: a plan missing or holding an ar
     'a project with no map is told, once, that it makes no coverage claim');
 });
 
+// Independent audit 2026-11-04, FP-038 (B-9) and FP-037 (B-7), on its harness cases: a | in the
+// contract's Evidence failed the gate as a bad status naming an Evidence fragment (T7b), and one in a
+// DISMISSED row's Covered by did the same in the map; `e-01` failed as citing nothing, with no word of
+// the typo (T13); and U-1's ID written with a non-breaking hyphen failed once for the typo and five
+// times more, once for each subtopic citing U-1 (T10). ADR-0244.
+test('the verdict on the audit\'s row-cell cases: a | in Evidence or Covered by passes with its warning, a near-miss citation is named, and a near-miss ID fails once', () => {
+  const cases = [
+    ['T7b a | in Evidence', PATHS.discovery, (text) => text.replace('E-01: 10 requests per minute', 'E-01 (pricing page | 10 requests per minute'), []],
+    ['a | in Covered by', PATHS.map, (text) => text.replace('| DISMISSED | public docs, personal', '| DISMISSED | public docs | personal'), []],
+    ['T13 e-01', PATHS.discovery, (text) => text.replace('E-01:', 'e-01:'), ['unknown-closure/no-evidence']],
+    ['T10 U-1 with a non-breaking hyphen', PATHS.discovery, (text) => text.replace('| U-1 |', `| U${String.fromCharCode(0x2011)}1 |`),
+      ['discovery-contract/no-unknowns', 'hygiene/malformed-id']],
+  ];
+  for (const [label, rel, change, failing] of cases) {
+    const dir = makePassingProject();
+    corrupt(dir, rel, change);
+    const verdict = runPreflight(dir);
+    assert.deepEqual(verdict.failures.map((f) => `${f.check}/${f.rule}`), failing, label);
+    if (!failing.length) assert.ok(verdict.warnings.some((f) => f.rule === 'table-arity'), `${label}: the split row was not named`);
+  }
+  const dir = makePassingProject();
+  corrupt(dir, PATHS.discovery, (text) => text.replace('E-01:', 'e-01:'));
+  assert.match(runPreflight(dir).failures[0].detail, /`e-01` in its Evidence cell is not read as a citation: write E-01/);
+});
+
+// The reader gate's first batch of random pages (ADR-0239; rendered 2026-11-09): GitHub shows a row's
+// first cells and drops the rest, so a | left of Status shows a fragment of the row as its Status,
+// while the gate read the Status as written and passed with a warning (since 2026-09-27). The row now
+// fails once, as hygiene's table-split naming the line, both Statuses and the remedy; a | right of
+// Status still passes with its warning (the test above). ADR-0244.
+test('the verdict on a row with more cells than its header: a | left of Status fails once, naming the Status GitHub shows', () => {
+  const cases = [
+    ['a | in Unknown', PATHS.discovery, (text) => text.replace('| What does the free tier allow? |', '| What does the free | tier allow? |'),
+      /^research\/DISCOVERY\.md:\d+ row `U-1` .*its Status is `Sets the collector's budget` on GitHub and `CLOSED` as the kit reads it - write the \| as \\\|$/],
+    ['a | in the map\'s Why it matters', PATHS.map, (text) => text.replace('| Decides the collection design |', '| Decides the | collection design |'),
+      /^research\/MAP\.md:\d+ row `D-1` .*its Status is `collection design` on GitHub and `COVERED` as the kit reads it/],
+  ];
+  for (const [label, rel, change, words] of cases) {
+    const dir = makePassingProject();
+    corrupt(dir, rel, change);
+    const verdict = runPreflight(dir);
+    assert.deepEqual(verdict.failures.map((f) => `${f.check}/${f.rule}`), ['hygiene/table-split'], label);
+    assert.match(verdict.failures[0].detail, words, label);
+    assert.deepEqual(verdict.warnings.map((f) => `${f.check}/${f.rule}`), ['corroboration/single-source'], `${label}: the row was named twice`);
+  }
+});
+
 test('the verdict names what blocks, and prints one fix', () => {
   const dir = makePassingProject();
   corrupt(dir, PATHS.discovery, (text) => text.replace('CLOSED', 'OPEN'));
