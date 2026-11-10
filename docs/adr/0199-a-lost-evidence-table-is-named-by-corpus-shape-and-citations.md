@@ -1,11 +1,11 @@
 # ADR-0199 — A lost evidence table is named by corpus-shape and citations
 
-- **Date:** 2026-11-06
+- **Date:** 2026-11-06 (amended 2026-11-10)
 - **Status:** accepted
-- **Area:** `fetchproof/lib/checks.mjs` (`citations`, `corpusShape`), `fetchproof/lib/corpus.mjs`
-  (`readCorpus`'s `evidenceFile`)
+- **Area:** `fetchproof/lib/checks.mjs` (`citations`, `corpusShape`; by the amendment, `hiddenTable`),
+  `fetchproof/lib/corpus.mjs` (`readCorpus`'s `evidenceFile`; by the amendment, `readTable`'s `hiddenBy`)
 - **Prompted by:** the independent audit of `532c696` (Claude, 2026-11-04), finding FP-011
-  (alias B-2, Medium)
+  (alias B-2, Medium); the amendment, by the review of #441 (2026-11-06), finding 3
 - **Extends:** ADR-0001 (the canonical project shape: `research/EVIDENCE.md` is a required,
   gating artifact), ADR-0004 (the contract-check registry)
 - **Freeze (ADR-0117):** a bug fix. The shape and the handoff call the file required, and
@@ -89,3 +89,36 @@ DISCOVERY.md is named (`discovery-contract/contract-missing`), as are the ledger
   rule then belongs to the check whose subject it is (`subtopic-coverage` for the map).
 - A legitimate flow is found that runs preflight before the evidence table is written: judge
   then whether the finding waits for the first capture.
+
+## Amendment, 2026-11-10 - a table the reader names as hidden is given the reader's remedy, not "restore the file"
+
+The review of #441 (2026-11-06), finding 3, as it stood after the reader's fix: an evidence table that a fence or
+a comment left open above it hides is `evidence-unparsed`, and decision 2's remedy - restore the file rather than
+edit the citations - sent its reader to git, where restoring the file undid every edit since the block was opened.
+The reader names that block, from the line it starts at, in hygiene's `table-split`, with how to close it. A bug
+fix under ADR-0117: no new check, finding name, flag, error code or format; the reader's problem carries one field
+more inside `corpus.problems` (`hiddenBy`), which the portable state does not carry (it takes a problem's `kind`,
+`artifact` and `detail`).
+
+- **The remedy is the reader's where the reader names why** (`hiddenTable`). Where the reader names a block the file
+  leaves open above the header - a fence, an HTML block, a comment, a reopened comment, a comment cut off where its
+  block ends, in the body or in a footnote definition - both details say "the table is there, but its header at
+  line N is in a fenced code block that starts at line M, which is never closed - close it where it should end,
+  rather than restoring the file or editing the citations that now point at nothing" (a comment cut off: "below an
+  HTML comment that starts at line M and is cut off at line R, where the block holding it ends, which GitHub leaves
+  open to the end of the file - close the comment inside its block"). Where it names another reason - a header
+  GitHub makes no table of, a table no check can judge - they point to hygiene's `table-split` at that line, as
+  ADR-0233 sends a map's and a source list's reader there. A file the reader names nothing in - emptied, prose, the
+  table kept in a closed fence - keeps decision 2's words.
+
+Rejected alternatives:
+
+- **The reader's whole detail in both findings.** The third copy of it in one run, for a remedy hygiene's line
+  gives; the block left open is named in full, as its remedy is one edit, and every other reason by its line.
+- **Every case pointed to hygiene, as ADR-0233 does for the map.** The commonest cause, a block left open, is named
+  in place, with the one line to change.
+- **Naming a table a closed fence or comment holds.** The reader names no problem there - a table kept as code or
+  out of sight is not the table (F01) - and naming it would add a hygiene failure: a verdict, not words. Left open.
+
+Trigger to revisit: as above; or a reason the reader names that has a remedy in one line, which then belongs in
+place too.

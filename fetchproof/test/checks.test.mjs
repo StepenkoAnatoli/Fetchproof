@@ -357,6 +357,47 @@ ${text.slice(header)}~~~
   }
 });
 
+// The review of #441, finding 3: an evidence table a fence or a comment left open above it hides was named
+// as lost, and both checks said to restore the file - from git, which undid every edit since. The reader
+// names the block and the line it starts at, and the checks give its remedy now; any other reason the
+// reader gives is hygiene's table-split, which they point to, as ADR-0233 sends a map's (ADR-0199, amended).
+test('corpus-shape and citations: an evidence table the reader names as hidden gets the remedy that keeps the file', () => {
+  const kept = 'rather than restoring the file or editing the citations that now point at nothing';
+  // [name, the edit, the words, from the lines of the opener and the header]
+  const cases = [
+    ['a fence never closed', (text) => text.replace('| ID |', '~~~\n\n| ID |'),
+      (opener, header) => `its header at line ${header} is in a fenced code block that starts at line ${opener}, which is never closed - close it where it should end`],
+    ['a comment never closed', (text) => text.replace('| ID |', '<!-- drafting\n\n| ID |'),
+      (opener, header) => `its header at line ${header} is in an HTML comment that starts at line ${opener}, which is never closed - close it where it should end`],
+    ['a comment its list item cuts off', (text) => text.replace('| ID |', "- <!-- an item's note\n\n| ID |"),
+      (opener, header) => `its header at line ${header} is below an HTML comment that starts at line ${opener} and is cut off at line ${header}, where the `
+        + 'block holding it ends, which GitHub leaves open to the end of the file - close the comment inside its block'],
+    ['a delimiter row of another count', (text) => text.replace('|---|', '|'),
+      (opener, header) => `hygiene's table-split at ${PATHS.evidence}:${header} names what keeps it from GitHub - make that fix`],
+  ];
+  for (const [name, edit, says] of cases) {
+    const dir = makePassingProject();
+    corrupt(dir, PATHS.evidence, edit);
+    const lines = readText(resolve(dir, PATHS.evidence), '').split('\n');
+    const at = (lead) => lines.findIndex((line) => line.startsWith(lead)) + 1;
+    const opener = Math.max(at('~~~'), at('<!--'), at('- <!--'));
+    for (const detail of lostTable(dir, 'evidence-unparsed')) {
+      assert.ok(detail.includes(`; the table is there, but ${says(opener, at('| ID |'))}, ${kept}`), `${name}: ${detail}`);
+    }
+  }
+});
+
+// Independent audit 2026-11-04, FP-034 (B-4): corpus-shape's capture-no-url said "capture has no url in its
+// front-matter", naming no capture: the renderer prints a problem's detail, and its file only without one.
+test('corpus-shape: a capture with no url in its front-matter is named', () => {
+  const dir = makePassingProject();
+  const raw = fs.readdirSync(resolve(dir, PATHS.raw)).find((name) => name.endsWith('.md'));
+  corrupt(dir, `${PATHS.raw}/${raw}`, (text) => text.split('\n').filter((line) => !line.startsWith('url:')).join('\n'));
+  const named = runCheck('corpus-shape', snapshot(dir)).filter((f) => f.rule === 'capture-no-url');
+  assert.equal(named.length, 1, JSON.stringify(named));
+  assert.ok(named[0].detail.includes(`${PATHS.raw}/${raw} has no url in its front-matter`), named[0].detail);
+});
+
 test('preflight: a corpus of known-unknowns only does not pass with its EVIDENCE.md gone', () => {
   const dir = makePassingProject();
   corrupt(dir, PATHS.discovery, (text) => text.replace('| CLOSED | E-01: 10 requests per minute, 1,000 credits |', '| KNOWN-UNKNOWN | day one: read the limits page |'));
@@ -581,6 +622,28 @@ test('two rows for one URL fetched the SAME DAY is still a duplicate', () => {
   const dupes = runCheck('hygiene', snapshot(dir)).filter((f) => f.rule === 'duplicate-url');
   assert.equal(dupes.length, 1, 'a same-day duplicate stopped being reported');
   assert.match(dupes[0].detail, /same day/);
+});
+
+// Independent audit 2026-11-04, FP-036 (B-6): the warning said "on the same day" whatever the two rows'
+// Retrieved cells held. A row below the current one, citing an older capture of its URL, is warned of
+// with the two rows dated apart: each row's date is named now, and the day only where it is one.
+test("duplicate-url names the two rows' dates, and the same day only where it is one", () => {
+  const dir = makePassingProject();
+  const existing = fs.readdirSync(resolve(dir, PATHS.raw)).find((name) => name.endsWith('.md'));
+  const day = existing.slice(0, 10);
+  const earlier = new Date(`${day}T00:00:00Z`);
+  earlier.setUTCDate(earlier.getUTCDate() - 1);
+  const before = earlier.toISOString().slice(0, 10);
+  const older = `${PATHS.raw}/${before}-limits-example-older.md`;
+  fs.copyFileSync(resolve(dir, `${PATHS.raw}/${existing}`), resolve(dir, older));
+  const evidence = readText(resolve(dir, PATHS.evidence), '');
+  const add = (date, raw) => writeText(resolve(dir, PATHS.evidence),
+    `${evidence.trimEnd()}\n| E-02 | ${date} | P | https://example.invalid/docs/limits | A second read. | ${raw} |\n`);
+  const said = () => runCheck('hygiene', snapshot(dir)).filter((f) => f.rule === 'duplicate-url').map((f) => f.detail);
+  add(before, older);
+  assert.deepEqual(said(), [`E-02, retrieved ${before}, cites the same URL as E-01, retrieved ${day} - one row per fetched page`]);
+  add(day, `${PATHS.raw}/${existing}`);
+  assert.deepEqual(said(), [`E-02 cites the same URL as E-01 on the same day, ${day} - one row per fetched page`]);
 });
 
 test('transport-provenance goes quiet about a superseded row nothing relies on', () => {

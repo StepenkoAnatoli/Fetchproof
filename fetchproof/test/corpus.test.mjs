@@ -1214,6 +1214,51 @@ test('a header over a delimiter row that GitHub makes no table of is named once,
   }
 });
 
+// The reader's residuals after #441. A delimiter row led by `-` and a space opens a list item on GitHub,
+// which then makes no table of the header above (cmark-gfm's blocks.c opens the item before it tries a
+// table), and the reason given was "GitHub does not read it as a table", with a blank line above the
+// header for remedy, which changes nothing. And a carriage return alone in the header or the delimiter row
+// was "heads no table", the two lines named alike, where GitHub makes a table at that line all the same - a
+// carriage return before the header, or one more after the delimiter row (review D's G7 and G7b, rendered
+// 2026-11-07: the table, and a header with no rows); the writers said "its lines end with a carriage return
+// alone" there, and to end them with LF or CR LF.
+test('a header over a delimiter row GitHub reads as a list item, or a carriage return alone in either line, is named as GitHub shows it', () => {
+  const [head, delimiter] = EVIDENCE_HEAD.split('\n');
+  const CR = String.fromCharCode(13);
+  const dashes = HEADERS.evidence.map(() => '-').join(' | ');
+  const rows = 'No check reads its rows, and a new table would leave them behind and number its own from the first id again.';
+  const beside = 'A new table could stand beside it and number its own rows from the first id again.';
+  const judged = (held) => `cannot be judged: its ${held} holds a carriage return alone, which GitHub reads as a line end and the kit does not, so no check can tell whether GitHub shows it`;
+  const marker = "its delimiter row starts with `-` and a space, which GitHub reads as a list item's marker, so it is no delimiter row";
+  // [name, body, the reader's words after the header, the line the writers name, their words after it]
+  const cases = [
+    ['a delimiter row led by a list marker', `${head}\n${dashes}\n${eRow('E-01')}`,
+      `heads no table on GitHub: ${marker} - start the delimiter row with a pipe, as |---|---|`,
+      3, `is not a table on GitHub: ${marker}. ${rows} Start the delimiter row with a pipe, as |---|---|, then run again.`],
+    ['a carriage return alone before the header (G7)', `${CR}${head}\n${delimiter}\n${eRow('E-01')}`,
+      `${judged('header')} - remove the carriage return`, 4, `${judged('header')}. ${beside} Remove the carriage return, then run again.`],
+    ['one carriage return more after the delimiter row (G7b)', `${head}\n${delimiter}${CR}${CR}\n${eRow('E-01')}`,
+      `${judged('delimiter row')} - remove the carriage return`, 3, `${judged('delimiter row')}. ${beside} Remove the carriage return, then run again.`],
+    ['one carriage return more after the header', `${head}${CR}${CR}\n${delimiter}\n${eRow('E-01')}`,
+      'heads no table on GitHub: its header holds a carriage return alone, which GitHub reads as a line end - remove the carriage return',
+      3, `is not a table on GitHub: its header holds a carriage return alone, which GitHub reads as a line end. ${rows} Remove the carriage return, then run again.`],
+    ['one more after each', `${head}${CR}${CR}\n${delimiter}${CR}${CR}\n${eRow('E-01')}`,
+      'heads no table on GitHub: each of its header and its delimiter row holds a carriage return alone, which GitHub reads as a line end - remove the carriage returns',
+      3, `is not a table on GitHub: each of its header and its delimiter row holds a carriage return alone, which GitHub reads as a line end. ${rows} Remove the carriage returns, then run again.`],
+    // Text before the header on its line: there the carriage return ends a line, as in a file whose lines end with
+    // one, and removing it would join the two - so they stay named so, as on many pages of the frozen renders.
+    ['text before the header, a carriage return between', `Intro.${CR}${head}\n${delimiter}\n${eRow('E-01')}`, null, 4,
+      `cannot be judged: its lines end with a carriage return alone, which GitHub reads as a line end and the kit does not, so no check can tell whether GitHub shows it. ${beside} End its lines with LF or CR LF, then run again.`],
+  ];
+  for (const [name, body, says, line, refused] of cases) {
+    const text = `# Evidence\n\n${body}\n`;
+    const table = parseTable(text, HEADERS.evidence);
+    assert.equal(table.found, false, name);
+    assert.deepEqual(splits(table).map((p) => [p.line, p.detail]), says ? [[3, `\`${head.slice(0, 40)}\` ${says}`]] : [], name);
+    assert.equal(refusal(text, PATHS.evidence), `refusing to write to ${PATHS.evidence}: the table at line ${line} ${refused}`, name);
+  }
+});
+
 // F-E: the separator test backtracked over a long delimiter-like line, and each row run on below a
 // line that ended the table walked back to it, so both took time in the square of their length.
 test('the reader takes linear time on long delimiter-like lines, rows run on below a culprit, and a long tag', () => {
@@ -1279,6 +1324,44 @@ test('the writers refuse, writing nothing, where the reader stops above rows Git
   }
   assert.throws(() => assertTablesWritable(dir), (err) => err.code === 'TABLE_HIDDEN');
   assert.equal(readText(file), before, 'the file was written');
+});
+
+// The reader residual: the culprit's naming. The line a table ends at was named by its cells - "does not
+// start with |, ... add the leading pipe" - where what ends the table on GitHub is the column it stands at,
+// below a table in a list item or indented 4 past it, or a carriage return alone in it, whose raw character
+// the words printed; and a row-shaped line the reader stops at was not named - a footnote definition, or a
+// row past the cells GitHub fills in (cmark-gfm's MAX_AUTOCOMPLETED_CELLS, 0x80000) - while each row below
+// it was named as standing after a line "which is not a row".
+test('the line a table ends at is named by what ends the table on GitHub', () => {
+  const [head, delimiter] = EVIDENCE_HEAD.split('\n');
+  const CR = String.fromCharCode(13);
+  const read = `${EVIDENCE_HEAD}\n${eRow('E-01')}`;
+  const prose = 'so GitHub ends the table there and no check reads the rows below it - indent it as the rows above it are if it is a row, or put a blank line above it if it is prose';
+  // [name, body, the table's line, the line named, the words]
+  const cases = [
+    ['a line of two cells at column 0 below a table in a list item', `- The rows:\n\n  ${head}\n  ${delimiter}\n  ${eRow('E-01')}\na | b\n${eRow('E-02')}`, 5, 8,
+      `\`a | b\` stands at a column where the list item or footnote holding the table ends, ${prose}`],
+    ['a line of two cells indented 4 past the table', `${read}\n    a | b\n${eRow('E-02')}`, 3, 6,
+      `\`a | b\` is indented 4 or more spaces past the table, ${prose}`],
+    ['a carriage return alone in a line of two cells', `${read}\nx | y${CR}z\n${eRow('E-02')}`, 3, 6,
+      'row `x` holds a carriage return alone, which GitHub reads as a line end, so no check reads it or the rows below it - remove the carriage return'],
+    ["a footnote definition of the header's cells, a row below it", `See.[^n]\n\n${read}\n[^n]: ${eRow('E-02').slice(2, -2)}\n${eRow('E-03')}`, 5, 8,
+      '`[^n]: E-02 | 2026-01-01 | P | https://ex` starts a footnote definition, which GitHub shows below the body or not at all, so the table '
+      + 'ends there and no check reads it or the rows below it - lead it with | if it is a row, or move the footnote definition below the table'],
+  ];
+  for (const [name, body, table, line, says] of cases) {
+    const text = `# Evidence\n\n${body}\n`;
+    assert.deepEqual(splits(parseTable(text, HEADERS.evidence)).map((p) => [p.line, p.detail]), [[line, says]], name);
+    assert.equal(refusal(text, PATHS.evidence), `refusing to write to ${PATHS.evidence}: the table at line ${table} is not read whole - at line ${line}, ${says}. `
+      + 'A row written now would be numbered and placed as if the rows no check reads were not there. Fix that line, then run again.', name);
+  }
+  // Past the cells GitHub fills in: 1,025 columns over rows of one cell, where the 514th row is past them.
+  const columns = ['ID', ...Array.from({ length: 1024 }, (_, k) => `c${k}`)];
+  const rows = Array.from({ length: 520 }, (_, k) => `| E-${k + 1} |`).join('\n');
+  const wide = parseTable(`# Evidence\n\n${tableRow(columns)}\n|${columns.map(() => '---').join('|')}|\n${rows}\n`, HEADERS.evidence);
+  assert.equal(wide.rows.length, 513);
+  assert.deepEqual(splits(wide).map((p) => [p.line, p.detail]), [[518, 'row `E-514` comes after the rows above it leave more than 524,288 cells for GitHub '
+    + 'to fill in, past which GitHub ends a table, so no check reads it or the rows below it - write out the cells the rows leave out, or split the table']]);
 });
 
 // F2: GitHub moves a footnote definition something refers to to the end of the page, so a table in
@@ -1382,18 +1465,36 @@ test('the reader takes linear time on nested footnote definitions nothing refers
 
 // F5 and F6: a header GitHub reads as more of a paragraph is named with what holds that paragraph,
 // and a lazy header's leading space - an empty first cell on GitHub - is named as that, not as a
-// count whose remedy gave a table shifted one column.
+// count whose remedy gave a table shifted one column. Where that empty cell makes the counts match,
+// GitHub makes the table one column off - the frozen render bf1fb7e822bd46aea23f (both modes: a header
+// of an empty cell, then ID) - and "heads no table" said it made none, with a remedy that left the
+// counts apart. A lazy header below a block quote's paragraph is never asked about: its delimiter row
+// stands on a `>` line; the writer named the table GitHub makes there as one on a list item's marker line
+// (the reader residuals: a lazy header one column off, and the block quote's words no input reached).
 test("a lazy header is named with the block that holds its paragraph, and with the leading space GitHub reads as a cell", () => {
   const [head, delimiter] = U_TABLE.split('\n');
   const item = (delim) => `# Discovery\n\n## Unknowns\n\n- Item text\n ${head}\n  ${delim}\n  ${uRow('U-1', 'OPEN')}\n`;
-  for (const delim of [delimiter, `${delimiter}---|`]) {
-    const table = parseTable(item(delim), HEADERS.unknowns);
-    assert.equal(table.found, false, delim);
-    const named = splits(table);
-    assert.equal(named.length, 1, JSON.stringify(table.problems));
-    assert.equal(named[0].line, 6);
-    assert.match(named[0].detail, /its header stands below a list item's paragraph with less indentation than its content, so GitHub reads it as more of that paragraph, and its leading space as an empty first cell - indent the header as the delimiter row is$/, named[0].detail);
-  }
+  const apart = parseTable(item(delimiter), HEADERS.unknowns);
+  assert.equal(apart.found, false);
+  const said = splits(apart);
+  assert.equal(said.length, 1, JSON.stringify(apart.problems));
+  assert.equal(said[0].line, 6);
+  assert.match(said[0].detail, /heads no table on GitHub: its header stands below a list item's paragraph with less indentation than its content, so GitHub reads it as more of that paragraph, and its leading space as an empty first cell - indent the header as the delimiter row is$/, said[0].detail);
+
+  const shifted = item(`${delimiter}---|`);
+  const off = parseTable(shifted, HEADERS.unknowns);
+  assert.equal(off.found, false);
+  assert.deepEqual(splits(off).map((p) => [p.line, p.detail]), [[6, `\`${head.slice(0, 40)}\` heads a table GitHub shows one column off: its header `
+    + "stands below a list item's paragraph with less indentation than its content, so GitHub takes it into that paragraph with its "
+    + 'leading space, which it reads as an empty first cell, and the delimiter row, one cell longer than the header as written, makes a '
+    + "table of it with each column name one column right of its cells - indent the header as the delimiter row is, and drop the delimiter row's extra cell"]]);
+  assert.match(refusal(shifted), /: the table at line 6 is shown on GitHub one column off: its header stands below a list item's paragraph .* Indent the header as the delimiter row is, and drop the delimiter row's extra cell, then run again[.]$/);
+
+  // Below a block quote's paragraph the reader names nothing, as before; the writer names a quote.
+  const quoted = `# Discovery\n\n## Unknowns\n\n> Quoted text\n ${head}\n> ${delimiter}---|\n> ${uRow('U-1', 'OPEN')}\n`;
+  assert.deepEqual([parseTable(quoted, HEADERS.unknowns).found, splits(parseTable(quoted, HEADERS.unknowns))], [false, []]);
+  assert.equal(refusal(quoted), 'refusing to write to research/DISCOVERY.md: the table at line 6 is shown on GitHub, but no check reads it: it '
+    + 'stands in a block quote. A new table would stand beside it and number its own rows from the first id again. Move it out of the quote, then run again.');
 
   const footnote = parseTable(`# Discovery\n\n## Unknowns\n\nSee.[^n]\n\n[^n]: Some text\n${liveTable('OPEN')}\n`, HEADERS.unknowns);
   assert.equal(footnote.found, false);
@@ -2473,6 +2574,27 @@ test('a select left open where its block ends makes the tables after it doubt', 
   assert.match(refusal(page('<select>')), /: the end of the file cannot be judged: a `<select>` at line 5 is left open where its block ends/);
 });
 
+// The reader residual: the end-of-file refusal's words. The block pass's doubt - a `<select>` an HTML block
+// leaves open - was kept over a text in doubt above it, which the inline pass finds after it, so the end of
+// the file was refused in the later one's words, and the footnotes GitHub shows after a footnote holding
+// both were named with it too; ADR-0203 names the first.
+test('the end of the file, and of a footnote, is named by the first doubt in it, whichever pass found it', () => {
+  const span = 'Text <?x > <!-- ?> end.';
+  const block = ['<div>', '<select>', '</div>'];
+  const comment = (at) => `the raw HTML at line ${at} leaves an HTML comment open in the browser, which hides what GitHub writes after it up to the next \`-->\``;
+  const escape = (at) => `Write the raw HTML that starts at line ${at} in a code span, or escape each \`<\` in it, then run again.`;
+  const end = 'so no check can tell whether GitHub shows a table written there.';
+  assert.equal(refusal(page([span, '', ...block, '', 'More.'].join('\n'))),
+    `refusing to write to research/DISCOVERY.md: the end of the file cannot be judged: ${comment(5)}, ${end} ${escape(5)}`);
+  assert.equal(refusal(page([...block, '', span, '', 'More.'].join('\n'))), 'refusing to write to research/DISCOVERY.md: the end of the file cannot be '
+    + `judged: a \`<select>\` at line 6 is left open where its block ends, and the browser drops the tables GitHub writes after it until the select is closed, ${end} `
+    + 'Close the select inside its block, then run again.');
+  // A footnote's doubt leaves the footnotes GitHub shows after it so: the first in it names the table in the next.
+  const note = page(['See[^a] and[^b].', '', `[^a]: ${span}`, '', ...padBy(4, block.join('\n')).split('\n'), '', '[^b]: Live.', '', padBy(4, liveTable('OPEN'))].join('\n'));
+  assert.equal(refusal(note), `refusing to write to research/DISCOVERY.md: the table at line 15 cannot be judged: ${comment(7)}, so no check can tell whether `
+    + `GitHub shows it. A row written now could go to a table GitHub hides. ${escape(7)}`);
+});
+
 // The re-review of H: the inline scan read each line of a span without its line end, which the
 // browser reads as white space - it ends a tag's name and an unquoted value, and the tagfilter writes
 // a filtered tag out as text before one, at the span's first `<`. So a quoted value or a comment the
@@ -2613,8 +2735,12 @@ test('a filtered name before a form feed, a vertical tab or a slash is written a
   const T = liveTable('OPEN');
   const VT = String.fromCharCode(11);
   const FF = String.fromCharCode(12);
-  const inline = (at, name) => `the raw HTML at line ${at} holds a \`<${name}>\` start tag that GitHub writes as it stands, and the browser reads what GitHub writes after it as that element's text`;
-  const block = (at, name) => `an HTML block holds, at line ${at}, a \`<${name}>\` start tag that GitHub writes as it stands, and the browser reads what GitHub writes after it as that element's text`;
+  // Past a form feed or a slash the browser's own reading of the name is the raw-text one; past a vertical tab, a
+  // quote mark or `=` only GitHub's markdown rendering's is, and the words name that rendering: they said "the
+  // browser" (found fixing the re-review of 934a194, C37-F1).
+  const MD = "GitHub's markdown rendering";
+  const inline = (at, name, reader = 'the browser') => `the raw HTML at line ${at} holds a \`<${name}>\` start tag that GitHub writes as it stands, and ${reader} reads what GitHub writes after it as that element's text`;
+  const block = (at, name, reader = 'the browser') => `an HTML block holds, at line ${at}, a \`<${name}>\` start tag that GitHub writes as it stands, and ${reader} reads what GitHub writes after it as that element's text`;
   // Each span below starts at line 5, which the inline remedy names (the re-review of 934a194, C37-F2),
   // asking for each of its `<` escaped (the re-review of 09fba94, C37b-F4).
   const INLINE = 'write the raw HTML that starts at line 5 in a code span, or escape each `<` in it';
@@ -2627,20 +2753,20 @@ test('a filtered name before a form feed, a vertical tab or a slash is written a
     ['FF4', ['<div>', `<textarea${FF}>`, '</div>', '', T], 9, block(6, 'textarea'), BLOCK],
     ['K3', [`<style${FF}>`, '.a { color: red }', '</style>', '', T], 9, block(5, 'style'), BLOCK],
     ['FF5', [`Superseded <style${FF}media="x"> kept below.`, '', ARCHIVED, '', '<div>', '</style/x>', '</div>', '', T], 7, inline(5, 'style'), INLINE],
-    ['V1', [`Text <title${VT}x=' a="b' c> end.`, '', T], 7, inline(5, 'title'), INLINE],
-    ['V2', [`Superseded <title${VT}x=' a="b' c> kept below.`, '', ARCHIVED, '', '<div class="x">', '</div>', '', T], 7, inline(5, 'title'), INLINE],
-    ['V4', [`Text <style${VT}media=' a="b' c> end.`, '', T], 7, inline(5, 'style'), INLINE],
-    ['V5', [`- Item <script${VT}src=' a="b' c> end.`, '', T], 7, inline(5, 'script'), INLINE],
-    ['V7', [`Text <title${VT}x=' <!-- ' c> end.`, '', T], 7, inline(5, 'title'), INLINE],
-    ['V9', [`Text <title${VT}> end.`, '', T], 7, inline(5, 'title'), INLINE],
+    ['V1', [`Text <title${VT}x=' a="b' c> end.`, '', T], 7, inline(5, 'title', MD), INLINE],
+    ['V2', [`Superseded <title${VT}x=' a="b' c> kept below.`, '', ARCHIVED, '', '<div class="x">', '</div>', '', T], 7, inline(5, 'title', MD), INLINE],
+    ['V4', [`Text <style${VT}media=' a="b' c> end.`, '', T], 7, inline(5, 'style', MD), INLINE],
+    ['V5', [`- Item <script${VT}src=' a="b' c> end.`, '', T], 7, inline(5, 'script', MD), INLINE],
+    ['V7', [`Text <title${VT}x=' <!-- ' c> end.`, '', T], 7, inline(5, 'title', MD), INLINE],
+    ['V9', [`Text <title${VT}> end.`, '', T], 7, inline(5, 'title', MD), INLINE],
     ['R2', ['<div>', '<title/x>', '</div>', '', T], 9, block(6, 'title'), BLOCK],
     ['R6', ['<div>', '<script/x>', '</div>', '', T], 9, block(6, 'script'), BLOCK],
     ['R7', ['<div>', '<title/ >', '</div>', '', T], 9, block(6, 'title'), BLOCK],
-    ['B1', ['<div>', `<script${VT}>`, '</div>', '', T], 9, block(6, 'script'), BLOCK],
-    ['B5', ['<div>', '<script"x>', '</div>', '', T], 9, block(6, 'script'), BLOCK],
-    ['I1', [`Text <?x > <script${VT}x> ?> end.`, '', T], 7, inline(5, 'script'), INLINE],
-    ['I2', ['Text <?x > <title"x> ?> end.', '', T], 7, inline(5, 'title'), INLINE],
-    ['I3', ['Text <?x > <title=x> ?> end.', '', T], 7, inline(5, 'title'), INLINE],
+    ['B1', ['<div>', `<script${VT}>`, '</div>', '', T], 9, block(6, 'script', MD), BLOCK],
+    ['B5', ['<div>', '<script"x>', '</div>', '', T], 9, block(6, 'script', MD), BLOCK],
+    ['I1', [`Text <?x > <script${VT}x> ?> end.`, '', T], 7, inline(5, 'script', MD), INLINE],
+    ['I2', ['Text <?x > <title"x> ?> end.', '', T], 7, inline(5, 'title', MD), INLINE],
+    ['I3', ['Text <?x > <title=x> ?> end.', '', T], 7, inline(5, 'title', MD), INLINE],
     // Read from text as well, as GitHub may have closed the comment above it, the block opens raw text
     // where the kit's own reading, still in the comment, opens none: the two readings part (`alt`).
     ['AL', ['<div>', '<!-- hidden', '</div>', '', 'Text <!-- x --> more.', '', '<div>', '<title/x>', '-->', '</div>', '', T], 16,
@@ -2649,8 +2775,8 @@ test('a filtered name before a form feed, a vertical tab or a slash is written a
     // GitHub shows these two in both modes - a `<textarea>` its markdown mode takes for no raw text, a
     // `<title>` it does not end in an HTML block there - and no check tells the modes' readings apart:
     // refused (ADR-0203, decision 8).
-    ['V0b', [`Text <textarea${VT}x="<!--"> end.`, '', T], 7, inline(5, 'textarea'), INLINE],
-    ['V8', ['<div>', `<title${VT}>`, '</div>', '', T], 9, block(6, 'title'), BLOCK],
+    ['V0b', [`Text <textarea${VT}x="<!--"> end.`, '', T], 7, inline(5, 'textarea', MD), INLINE],
+    ['V8', ['<div>', `<title${VT}>`, '</div>', '', T], 9, block(6, 'title', MD), BLOCK],
   ];
   for (const [id, body, line, why, remedy] of doubted) {
     const text = page(body.join('\n'));
@@ -2665,8 +2791,8 @@ test('a filtered name before a form feed, a vertical tab or a slash is written a
   const v3 = page(['<div>', `<title${VT}x=' a="b' c>`, '</div>', '', T].join('\n'));
   const held = parseTable(v3, HEADERS.unknowns);
   assert.deepEqual([held.found, splits(held).map((p) => p.line)], [false, [9]], 'V3');
-  assert.ok(splits(held)[0].detail.endsWith(` cannot be judged: ${block(6, 'title')}, so no check can tell whether GitHub shows it - ${BLOCK}`), `V3: ${splits(held)[0].detail}`);
-  assert.equal(refusal(v3), `refusing to write to research/DISCOVERY.md: the table at line 9 cannot be judged: ${block(6, 'title')}, so no check can tell whether GitHub shows it. A new table could stand beside it and number its own rows from the first id again. Write its \`<\` as \`&lt;\`, then run again.`);
+  assert.ok(splits(held)[0].detail.endsWith(` cannot be judged: ${block(6, 'title', MD)}, so no check can tell whether GitHub shows it - ${BLOCK}`), `V3: ${splits(held)[0].detail}`);
+  assert.equal(refusal(v3), `refusing to write to research/DISCOVERY.md: the table at line 9 cannot be judged: ${block(6, 'title', MD)}, so no check can tell whether GitHub shows it. A new table could stand beside it and number its own rows from the first id again. Write its \`<\` as \`&lt;\`, then run again.`);
   // `/>`, a space or `>` after the name is written out as text, and a name that goes on is another element: judged.
   for (const [id, body, line] of [
     ['R8', ['<div>', '<title/>', '</div>', '', T], 9],

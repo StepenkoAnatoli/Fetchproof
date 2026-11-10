@@ -5,6 +5,24 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: the reader's and the checks' words say what GitHub shows, and a remedy that works** (the review of #441,
+  finding 3; the reader residuals left after #441's reviews; found fixing the re-review of 934a194, C37-F1;
+  independent audit 2026-11-04, FP-034 (B-4) and FP-036 (B-6); ADR-0199 and ADR-0203, amended). Words only: the
+  gate's frozen corpus keeps every verdict, with no false pass and the same 161 named over-refusals. An evidence
+  table a fence or a comment left open above it hides was `evidence-unparsed` with "restore the file" for remedy,
+  which undid every edit since: `citations` and `corpus-shape` name the block, the line it starts at and how to
+  close it, and point to hygiene's `table-split` for any other reason the reader names. A lazy header GitHub makes a
+  table of one column off was "heads no table", with a remedy that left its counts apart; a delimiter row led by
+  `- ` was "GitHub does not read it as a table", remedied by a blank line that changes nothing; a carriage return
+  alone in a header's or a delimiter row's line was "heads no table" where GitHub makes the table, and "its lines
+  end with a carriage return alone" where only that line held one. Each is named as GitHub shows it now. The line a
+  table ends at was named by its cells - "add the leading pipe" - where the column it stands at, its indentation or
+  a carriage return in it ended the table, and that carriage return was printed raw, moving the terminal's cursor
+  back over the words; a footnote definition, or a row past the 524,288 cells GitHub fills in, ended a table
+  unnamed while each row below it was named as standing after a line "which is not a row". Each is named by what
+  ends it now. The end of the file was refused in the words of a doubt below the first one; raw text only GitHub's
+  markdown rendering reads was worded as the browser's; `corpus-shape`'s `capture-no-url` named no capture; and
+  `duplicate-url` said "on the same day" of two rows dated apart. Each says what is so now.
 - **Fixed: `audit` writes its bundle and its audits only in research/audits itself, under a name it can print, and
   prints each manifest field as one line; two lone surrogate escapes no longer join; an ellipsis after a URL no longer
   counts its parent folder as reached for; and the glued link's remedy names the place that works** (the re-review of

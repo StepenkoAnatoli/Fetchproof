@@ -52,6 +52,10 @@ export function escapeCell(value) {
 const BACKSLASH = String.fromCharCode(92);
 const VERTICAL_TAB = String.fromCharCode(11);
 const FORM_FEED = String.fromCharCode(12);
+const CARRIAGE_RETURN = String.fromCharCode(13);
+// A line named in a reader's words, with each carriage return alone shown as a space: printed as it stands,
+// it moved a terminal's cursor back over the words (the reader residuals: the culprit's naming).
+const crFree = (text) => String(text).split(CARRIAGE_RETURN).join(' ');
 
 /**
  * `text` with a backslash written before every `<` that no backslash escapes yet, so that GitHub
@@ -1530,7 +1534,10 @@ function feedHtml(owner, text, line, filter = true, whole = [text, 0]) {
         else if (name === 'input' || name === 'keygen') owner.select = 0;
         if (owner.cell) cellTag(owner, name, false, line, k);
         const raw = owner.raw ? null : sticky(RAW_TEXT, text, k + 1);
-        if (raw) owner.raw = { line: line + 1, name: raw[0].toLowerCase(), start: owner.span };
+        // The browser opens raw text where its own reading of the name (`name`) is the raw-text one; past a
+        // vertical tab, a quote mark or `=` after it only GitHub's markdown rendering does, and the words name
+        // that rendering (`markdown`): they said "the browser" there (found fixing the re-review of 934a194, C37-F1).
+        if (raw) owner.raw = { line: line + 1, name: raw[0].toLowerCase(), start: owner.span, ...(name === raw[0].toLowerCase() ? {} : { markdown: true }) };
         leave(3);
         i = k + 1;
       }
@@ -2204,10 +2211,24 @@ export function hiddenLines(lines) {
     const heads = [];
     rowCellTexts(tip.last, delimiter, heads).forEach((text, k) => pending.push({ text, lines: [tip.lastLine], cell: 'head',
       place: [tip.lastAt + heads[k][0], tip.lastAt + heads[k][1]], ...heldNow() }));
-    const made = { line: tip.lastLine, gline: tip.lastSeg + 1, text: tip.last, cr: segs[tip.lastLine] > 1 || segs[line] > 1, rows: 0 };
+    const crIn = crInOf(tip.lastLine, line);
+    const made = { line: tip.lastLine, gline: tip.lastSeg + 1, text: tip.last, cr: Boolean(crIn), crIn, rows: 0 };
     tables.push(made);
     tip = { type: 'table', line: tip.lastLine, cols: delimiter, rows: 1, nonEmpty: delimiter, made };
     return true;
+  };
+  // Which of a table's lines a carriage return alone ends or parts, as its words name them (`crIn`): 'line'
+  // where it ends a line that text goes on past - the one line the header and the delimiter row both stand
+  // on, or text beside either on its line, as a file whose lines end with one has - and the header's, the
+  // delimiter row's, or both, where nothing else stands on that line: one carriage return too many there.
+  // Only "its lines end with a carriage return alone" was said, where only the delimiter row held one (the
+  // reader residual: the culprit's naming).
+  const crInOf = (head, delimiter) => {
+    if (head === delimiter) return 'line';
+    const held = [head, delimiter].filter((k) => segs[k] > 1);
+    if (!held.length) return null;
+    if (held.some((k) => lines[k].split(CARRIAGE_RETURN).filter((part) => /[^ \t]/.test(part)).length > 1)) return 'line';
+    return held.map((k) => (k === head ? 'header' : 'delimiter')).join(' ');
   };
   let stopped = false;
   const segment = (text, first) => {
@@ -2328,12 +2349,17 @@ export function hiddenLines(lines) {
         if (top?.type === 'footnote') top.taker = true;
         return;
       } else if (!indented && depth < 100 && (k = sticky(FOOTNOTE, s, fns))) {
-        opens('block', true);
+        // A table it ends is ended by a footnote definition (`endWhy` 'footnote'), which the reader names.
+        opens('footnote', true);
         advance(fns + k[0].length - offset, false);
         const record = { kind: 'footnote', line: line + 1, from: line, to: line };
         definitions.push({ label: normalizeLabel(k[1]), record });
         push({ type: 'footnote', record, seg: gseg });
       } else if (indent < 4 && depth < 100 && (k = listMarker(s, fns, contType === 'para'))) {
+        // A delimiter row led by `-` and a space is a list item's marker to GitHub, which opens the item before
+        // it tries a table (blocks.c), so the header above heads no table: named as that, not as a paragraph
+        // GitHub "does not read as a table", whose remedy, a blank line above the header, changes nothing.
+        if (contType === 'para' && outcome[tip.lastLine] === null && delimiterCells(s.slice(fns, -1)) > 0) outcome[tip.lastLine] = { why: 'marker' };
         opens('block');
         const markerOffset = indent;
         advance(fns + k - offset, false);
@@ -2355,18 +2381,27 @@ export function hiddenLines(lines) {
         return;
       } else if (!indented && contType === 'para') {
         // A header taken in lazily keeps its leading space, which GitHub reads as an empty first
-        // cell: a table of shifted columns where the counts then match, none where they do not (F5).
+        // cell: a table of shifted columns where the counts then match (`shifted`), none where they do
+        // not (F5). One below a block quote's paragraph is not marked so: the quote takes the delimiter
+        // row only on a line that starts with `>`, which the header search never reads as one
+        // (`headerAt`), and the table GitHub makes there is named as one in a block quote (`unreadShape`).
         const header = tip.lastLine;
         const lazyHead = tip.lastLazy;
         const result = tableHeader();
-        if (lazyHead && (result === true || result.why === 'cells')) outcome[header] ??= { why: 'lazy-header', under: lazyHead };
+        if (lazyHead && lazyHead !== 'quote' && (result === true || result.why === 'cells')) {
+          outcome[header] ??= { why: 'lazy-header', under: lazyHead, ...(result === true ? { shifted: true } : {}) };
+        }
         outcome[header] ??= result;
         if (result !== true) break;
         return;
       } else if (!indented && contType === 'table') {
         // A table takes every line it can read a cell in, and no lazy line; past half a million
-        // cells it would have to fill in, GitHub ends it.
-        if (blank || tip.cols * tip.rows - tip.nonEmpty > 0x80000) break;
+        // cells it would have to fill in, GitHub ends it (`endWhy` 'cap', which the reader names).
+        if (blank) break;
+        if (tip.cols * tip.rows - tip.nonEmpty > 0x80000) {
+          endWhy[line] ??= 'cap';
+          break;
+        }
         tip.rows += 1;
         tip.made.rows += 1;
         tip.nonEmpty += Math.min(rowCells(s.slice(fns, -1)), tip.cols);
@@ -2677,11 +2712,16 @@ export function hiddenLines(lines) {
     if (m && k >= m.line - 1) unsure[k] ??= m;
   }
   for (const [k, m] of rowMarks) unsure[k] ??= m;
+  // An owner's doubt is the first in the file, of the one the block pass set and its first text in doubt:
+  // the pass's may stand below that text, and the end of the file was refused in the later one's words
+  // (the reader residual: the end-of-file refusal's words).
+  const firstOf = (held, m) => (held && held.line <= m.line ? held : m);
   for (const [holder, m] of earliest) {
-    if (!holder) body.unsure ??= m;
+    if (!holder) body.unsure = firstOf(body.unsure, m);
     else {
       if (!owners.has(holder)) owners.set(holder, { state: 0, since: 0, record: null });
-      owners.get(holder).unsure ??= m;
+      const owner = owners.get(holder);
+      owner.unsure = firstOf(owner.unsure, m);
     }
   }
   // GitHub writes the footnotes below the body, in their order: an owner `unsure` leaves every one shown
@@ -2716,8 +2756,16 @@ export function hiddenLines(lines) {
     const k = record === open ? noteCloser : record === first?.record ? firstCloser : -1;
     return note[i] && k >= 0 && sooner(k, i) ? { record, closer: k } : null;
   };
+  // A header or a delimiter row a carriage return alone ends or parts: which of the two (`in`, `crInOf`), and
+  // whether GitHub makes a table at the header's line all the same (`made`), as it does past a carriage return
+  // before `| ID |` or one carriage return more after the delimiter row - then no check can judge it, where none
+  // is made it heads none.
+  const madeAt = new Map(tables.map((t) => [t.line, t]));
   const heads = outcome.map((result, i) => {
-    if (segs[i] > 1 || segs[i + 1] > 1) return { why: 'cr' };
+    if (segs[i] > 1 || segs[i + 1] > 1) {
+      const made = madeAt.get(i);
+      return { why: 'cr', in: made?.crIn ?? crInOf(i, i + 1), made: Boolean(made) };
+    }
     if (wasRowOf[i] >= 0) return { why: 'row', table: wasRowOf[i] + 1 };
     return result ?? { why: 'paragraph' };
   });
@@ -2831,13 +2879,38 @@ const NOT_A_TABLE = {
     'write it as |---|---|'],
   visited: ['an earlier delimiter row in the same paragraph had another cell count, and GitHub then makes no table of that paragraph',
     'put a blank line above the header'],
-  cr: ['the header or the delimiter row holds a carriage return alone, which GitHub reads as a line end',
-    'remove the carriage return'],
+  // A delimiter row GitHub reads as a list item's marker (the reader residual: `- | -` as a delimiter row).
+  marker: ["its delimiter row starts with `-` and a space, which GitHub reads as a list item's marker, so it is no delimiter row",
+    'start the delimiter row with a pipe, as |---|---|'],
   paragraph: ['GitHub does not read it as a table', 'put a blank line above the header'],
 };
 
-const HOLDER = { item: 'a list item', footnote: 'a footnote definition', quote: 'a block quote' };
+// The containers a lazy header can stand below and be asked about: one below a block quote's paragraph
+// never is (`hiddenLines` does not mark it, as the header search does not take its delimiter row).
+const HOLDER = { item: 'a list item', footnote: 'a footnote definition' };
 
+// Which of a table's lines a carriage return alone ends or parts (`hiddenLines`: a table's `crIn`, a
+// header's `in`), in words. Only the line both stand on was named before, whatever line held it.
+const CR_IN = {
+  line: 'its lines end with a carriage return alone',
+  header: 'its header holds a carriage return alone',
+  delimiter: 'its delimiter row holds a carriage return alone',
+  'header delimiter': 'each of its header and its delimiter row holds a carriage return alone',
+};
+// A carriage return alone in a table's lines (`CR_IN`), as the reader and the writers name it: the reason,
+// then the remedy - a line end where it ends the one line the header and the delimiter row stand on, and
+// removed where it is one too many; `made` where GitHub makes a table there all the same.
+const crWords = (crIn, made) => [`${CR_IN[crIn]}, which GitHub reads as a line end${made ? ' and the kit does not' : ''}`,
+  crIn === 'line' ? 'end its lines with LF or CR LF' : crIn === 'header delimiter' ? 'remove the carriage returns' : 'remove the carriage return'];
+
+/**
+ * Why GitHub makes no table of a header over a delimiter row, as the reader read it: `[reason, remedy]`,
+ * and a third, `shows`, where that is not what GitHub does - 'shifted' where it makes a table of it one
+ * column off (a lazy header whose leading space, an empty first cell, makes the counts match), 'unknown'
+ * where it may make one that no check can follow (a carriage return alone in either line, where GitHub
+ * makes a table at that line all the same). Both were named as "heads no table" (the reader residuals:
+ * a lazy header one column off; 'cr' given where only the delimiter row holds one).
+ */
 function notATable(why) {
   if (why.why === 'cells') return [`its delimiter row has ${why.delimiter} cells and the header ${why.header}`, 'give the delimiter row one cell per column'];
   if (why.why === 'row') {
@@ -2845,9 +2918,17 @@ function notATable(why) {
       'put a blank line above the header'];
   }
   if (why.why === 'lazy-header') {
-    return [`its header stands below ${HOLDER[why.under] ?? HOLDER.item}'s paragraph with less indentation than its content, so GitHub `
+    const holder = HOLDER[why.under] ?? HOLDER.item;
+    if (why.shifted) {
+      return [`its header stands below ${holder}'s paragraph with less indentation than its content, so GitHub takes it into that `
+        + 'paragraph with its leading space, which it reads as an empty first cell, and the delimiter row, one cell longer than the '
+        + 'header as written, makes a table of it with each column name one column right of its cells',
+      "indent the header as the delimiter row is, and drop the delimiter row's extra cell", 'shifted'];
+    }
+    return [`its header stands below ${holder}'s paragraph with less indentation than its content, so GitHub `
       + 'reads it as more of that paragraph, and its leading space as an empty first cell', 'indent the header as the delimiter row is'];
   }
+  if (why.why === 'cr') return why.made ? [...crWords(why.in, true), 'unknown'] : crWords(why.in, false);
   if (why.why === 'lazy' && why.under === 'footnote') {
     return ["its header and delimiter row stand below a footnote definition's paragraph with less indentation than its content "
       + '(4 spaces), so GitHub reads them as more of that paragraph', 'put a blank line above it, or indent it 4 spaces to keep it in the footnote'];
@@ -2971,8 +3052,8 @@ function readTable(text, header) {
     if (unread) {
       const shape = unreadShape(unread, lines);
       const line = unread.cr ? unread.gline : unread.line + 1;
-      const [reason, remedy] = UNREAD[shape];
-      const head = `\`${lines[unread.line].trim().slice(0, 40)}\``;
+      const [reason, remedy] = unreadWords(unread, shape);
+      const head = `\`${crFree(lines[unread.line].trim()).slice(0, 40)}\``;
       out.problems.push({
         kind: 'table-split',
         line,
@@ -2983,7 +3064,7 @@ function readTable(text, header) {
             + `${reason} - ${remedy}`,
         text: lines[unread.line].trim(),
       });
-      done.unread = { line, shape, before: start + 1 };
+      done.unread = { line, shape, before: start + 1, ...(unread.crIn ? { crIn: unread.crIn } : {}) };
     }
     // A second table with this one's columns that GitHub shows after it - the body by line, then the
     // footnotes in their order - holds rows no check reads: the gate judged the first only, and a row
@@ -3026,10 +3107,16 @@ function readTable(text, header) {
     const named = refused >= 0 ? refused : cut;
     if (named < 0) return done;
     const head = lines[named].trim();
+    const head40 = crFree(head).slice(0, 40);
     let detail;
     if (refused >= 0) {
-      const [reason, remedy] = notATable(read.heads[named]);
-      detail = `\`${head.slice(0, 40)}\` heads no table on GitHub: ${reason} - ${remedy}`;
+      // GitHub may make a table of it all the same, one column off or past a carriage return alone, which
+      // "heads no table" said it did not (`notATable`'s `shows`).
+      const [reason, remedy, shows] = notATable(read.heads[named]);
+      const lead = `\`${head40}\``;
+      detail = shows === 'shifted' ? `${lead} heads a table GitHub shows one column off: ${reason} - ${remedy}`
+        : shows === 'unknown' ? `${lead} cannot be judged: ${reason}, so no check can tell whether GitHub shows it - ${remedy}`
+          : `${lead} heads no table on GitHub: ${reason} - ${remedy}`;
     } else if (read.note[named]) {
       // A comment the body leaves open hides the footnotes, which GitHub shows below the body.
       const cause = read.open.runaway
@@ -3037,19 +3124,28 @@ function readTable(text, header) {
           + 'holding it ends, and left open to the end of the page, so no check reads the table - close the comment inside its block'
         : `${blockNamed(read.open)} is never closed, so the rest of the page is in it and no check reads the table - `
           + 'close it where it should end';
-      detail = `\`${head.slice(0, 40)}\` is hidden on GitHub: it stands in a footnote definition, which GitHub shows below `
+      detail = `\`${head40}\` is hidden on GitHub: it stands in a footnote definition, which GitHub shows below `
         + `the body, and ${cause}`;
     } else if (read.open.runaway) {
-      detail = `\`${head.slice(0, 40)}\` is hidden on GitHub: an HTML comment that starts at line ${read.open.line} is cut off `
+      detail = `\`${head40}\` is hidden on GitHub: an HTML comment that starts at line ${read.open.line} is cut off `
         + `at line ${read.open.runaway}, where the block holding it ends, and GitHub leaves it open to the end of the file, `
         + 'so no check reads the table - close the comment inside its block';
     } else {
       const shown = { fence: 'is shown as code', html: 'is not shown as a table' }[read.open.kind] ?? 'is hidden';
-      detail = `\`${head.slice(0, 40)}\` ${shown} on GitHub: `
+      detail = `\`${head40}\` ${shown} on GitHub: `
         + `${blockNamed(read.open)} is never closed, so the rest of the file is in it on GitHub and no check reads the table - `
         + 'close it where it should end';
     }
-    out.problems.push({ kind: 'table-split', line: named + 1, detail, text: head });
+    // What hides it, kept for a check that names the table lost: the block, from the line it starts at, and
+    // how to close it - "restore the file" was the evidence table's remedy (the review of #441, finding 3).
+    const note = Boolean(read.note[named]);
+    const hiddenBy = refused >= 0 ? null : read.open.runaway
+      ? { block: `${note ? 'in a footnote definition, which GitHub shows below the body, past' : 'below'} an HTML comment that starts at `
+          + `line ${read.open.line} and is cut off at line ${read.open.runaway}, where the block holding it ends, which GitHub leaves `
+          + `open to the end of the ${note ? 'page' : 'file'}`, close: 'close the comment inside its block' }
+      : { block: `${note ? 'in a footnote definition, which GitHub shows below the body, inside' : 'in'} ${blockNamed(read.open)}, `
+          + 'which is never closed', close: 'close it where it should end' };
+    out.problems.push({ kind: 'table-split', line: named + 1, detail, text: head, ...(hiddenBy ? { hiddenBy } : {}) });
     return done;
   }
 
@@ -3102,24 +3198,46 @@ function readTable(text, header) {
   // The line the table ended at is named once when it is what GitHub still shows in the table and
   // the reader stopped at - a pipe-bearing line that splits to the wrong number of cells - or a
   // row GitHub shows apart from it, with why; the rows run on below it are its consequence, not
-  // each a finding of their own.
+  // each a finding of their own. What ended the table is named before the cell count, a pipe-bearing
+  // line's too: past a carriage return alone, outside the item, indented 4 or at a footnote definition,
+  // "add the leading pipe" changed nothing. A footnote definition, or the cap on the cells GitHub fills
+  // in, a row-shaped line ends is named where a row the stray scan names stands right below it, so that
+  // naming it adds no refusal; the rows below were named after a line "which is not a row" (the reader
+  // residual: the culprit's naming).
   const endedBy = lines[end]?.trim() ?? '';
   const why = read.endWhy[end] ?? null;
-  const endId = splitRow(endedBy)[0] || endedBy.slice(0, 40);
+  const endId = crFree((splitRow(endedBy)[0] || endedBy).slice(0, 40));
+  const culprit = pipeBearing(endedBy) && !rowShaped(endedBy);
+  const rowLike = culprit || rowShaped(endedBy);
+  const apart = !isSeparator(lines[end + 1] ?? '');
+  const strayNext = (k) => k < lines.length && !(hidden[k] && !(hidden[k].kind === 'html' && hidden[k].type >= 6))
+    && rowShaped(lines[k].trim()) && !isSeparator(lines[k]) && !isSeparator(lines[k + 1] ?? '');
+  const stops = culprit || (rowShaped(endedBy) && strayNext(end + 1));
   let named = '';
-  if (pipeBearing(endedBy) && !rowShaped(endedBy)) {
-    named = `\`${endedBy.slice(0, 40)}\` does not start with |, and splits to ${splitRow(endedBy).length} cells, not the header's `
-      + `${out.header.length}, so the table ended there and no check reads the rows below it - `
-      + 'add the leading pipe if it is a row, or a blank line above it if it is prose';
-  } else if (rowShaped(endedBy) && why === 'outside' && !isSeparator(lines[end + 1] ?? '')) {
-    named = `row \`${endId}\` stands at a column where the list item or footnote holding the table ends, so GitHub shows it `
-      + 'outside the table and no check reads it - indent it as the rows above it are';
-  } else if (rowShaped(endedBy) && why === 'cr') {
+  if (rowLike && why === 'cr') {
     named = `row \`${endId}\` holds a carriage return alone, which GitHub reads as a line end, so no check reads it or the `
       + 'rows below it - remove the carriage return';
+  } else if (rowShaped(endedBy) && why === 'outside' && apart) {
+    named = `row \`${endId}\` stands at a column where the list item or footnote holding the table ends, so GitHub shows it `
+      + 'outside the table and no check reads it - indent it as the rows above it are';
   } else if (rowShaped(endedBy) && why === 'indented') {
     named = `row \`${endId}\` is indented 4 or more spaces past the table, so GitHub shows it as code and no check reads it - `
       + 'indent it as the rows above it are';
+  } else if (culprit && (why === 'outside' || why === 'indented') && apart) {
+    named = `\`${crFree(endedBy.slice(0, 40))}\` ${why === 'outside' ? 'stands at a column where the list item or footnote holding the table ends'
+      : 'is indented 4 or more spaces past the table'}, so GitHub ends the table there and no check reads the rows below it - `
+      + 'indent it as the rows above it are if it is a row, or put a blank line above it if it is prose';
+  } else if (why === 'footnote' && stops) {
+    named = `\`${crFree(endedBy.slice(0, 40))}\` starts a footnote definition, which GitHub shows below the body or not at all, so the `
+      + 'table ends there and no check reads it or the rows below it - lead it with | if it is a row, or move the footnote '
+      + 'definition below the table';
+  } else if (why === 'cap' && stops) {
+    named = `row \`${endId}\` comes after the rows above it leave more than 524,288 cells for GitHub to fill in, past which GitHub `
+      + 'ends a table, so no check reads it or the rows below it - write out the cells the rows leave out, or split the table';
+  } else if (culprit) {
+    named = `\`${crFree(endedBy.slice(0, 40))}\` does not start with |, and splits to ${splitRow(endedBy).length} cells, not the header's `
+      + `${out.header.length}, so the table ended there and no check reads the rows below it - `
+      + 'add the leading pipe if it is a row, or a blank line above it if it is prose';
   } else if (endedBy.startsWith('|') && why === null && rowCells(endedBy) === 0) {
     named = `row \`${endId}\` holds no cell, so GitHub ends the table there and no check reads the rows below it - `
       + 'remove the line, or put a cell in it';
@@ -3371,7 +3489,9 @@ export function readCaptures(root, { known = null, sketches: wantSketches = true
     }
     const { front, body } = parseCapture(text);
     if (!front.url) {
-      problems.push({ kind: 'capture-no-url', file: rel, detail: 'capture has no url in its front-matter' });
+      // Named by its file, as every other capture problem is: corpus-shape prints the detail, and "capture
+      // has no url" left the agent to open every capture (independent audit 2026-11-04, FP-034 (B-4)).
+      problems.push({ kind: 'capture-no-url', file: rel, detail: `${rel} has no url in its front-matter` });
     }
     if (wantSketches) sketches.set(rel, sketch(body));
     renderFailures.set(rel, countRenderFailures(body));
@@ -4390,7 +4510,7 @@ function writeCheck(text, header) {
   for (const t of tables) {
     if (!t.cr && (at[t.line] || headerAt(lines, t.line, header))) continue;
     if (!namesHeader(splitRow(t.text.trim()), header)) continue;
-    return { table, hidden: { kind: 'unread', line: t.cr ? t.gline : t.line + 1, shape: unreadShape(t, lines), open: false } };
+    return { table, hidden: { kind: 'unread', line: t.cr ? t.gline : t.line + 1, shape: unreadShape(t, lines), ...(t.crIn ? { crIn: t.crIn } : {}), open: false } };
   }
   if (held) return { table, hidden: { ...held, open: false } };
   // What leaves the body in doubt leaves its end so too, and the table the writer would start there
@@ -4410,7 +4530,14 @@ const UNREAD = {
   marker: ["its header starts on the line of a list item's marker or a footnote definition's label",
     'start the header on a line of its own'],
 };
-const unreadShape = (t, lines) => (t.cr ? 'cr' : /^\s*>/.test(lines[t.line]) ? 'quote' : t.text.trim().startsWith('|') ? 'marker' : 'pipes');
+// A table whose header or delimiter row stands on a line led by `>` is in a block quote: a header GitHub took in
+// lazily below a quote's paragraph has no `>`, and was named as one on a list item's marker line (the reader
+// residual: a lazy header in a block quote).
+const unreadShape = (t, lines) => (t.cr ? 'cr' : [lines[t.line], lines[t.line + 1] ?? ''].some((l) => /^\s*>/.test(l)) ? 'quote'
+  : t.text.trim().startsWith('|') ? 'marker' : 'pipes');
+// `UNREAD`'s words for a table, a carriage return's naming the line that holds it (`crIn`): "its lines end with
+// a carriage return alone" was said where only its delimiter row held one (the reader residual).
+const unreadWords = (t, shape) => (shape === 'cr' && t.crIn ? crWords(t.crIn, true) : UNREAD[shape]);
 
 function tableHiddenError(rel, hidden) {
   let detail;
@@ -4452,14 +4579,17 @@ function tableHiddenError(rel, hidden) {
       + 'holding it ends, and GitHub leaves it open to the end of the file, so a table below it is not read, and a row '
       + 'written at its end would be hidden too. Close the comment inside its block, then run again.';
   } else if (hidden.kind === 'not-a-table') {
-    const [reason, remedy] = notATable(hidden.why);
-    detail = `the table at line ${hidden.line} is not a table on GitHub: ${reason}. No check reads its rows, and a new `
+    const [reason, remedy, shows] = notATable(hidden.why);
+    const is = shows === 'shifted' ? `is shown on GitHub one column off: ${reason}`
+      : shows === 'unknown' ? `cannot be judged: ${reason}, so no check can tell whether GitHub shows it`
+        : `is not a table on GitHub: ${reason}`;
+    detail = `the table at line ${hidden.line} ${is}. No check reads its rows, and a new `
       + 'table would leave them behind and number its own from the first id again. '
       + `${remedy[0].toUpperCase()}${remedy.slice(1)}, then run again.`;
   } else if (hidden.kind === 'unread') {
     // Of a file whose lines a carriage return alone ends the kit cannot tell what GitHub shows (F-5);
     // a table before the one the checks read is named with it (F-1).
-    const [reason, remedy] = UNREAD[hidden.shape];
+    const [reason, remedy] = unreadWords(hidden, hidden.shape);
     const Remedy = `${remedy[0].toUpperCase()}${remedy.slice(1)}`;
     const cr = hidden.shape === 'cr';
     const before = hidden.before ? ` before the table at line ${hidden.before} that the checks read` : '';

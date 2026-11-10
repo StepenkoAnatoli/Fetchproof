@@ -98,11 +98,13 @@ function discoveryContract(corpus) {
 // ---------------------------------------------------------------- 2. citations
 
 /**
- * The evidence table this corpus lost, as `{ rule, detail }`, or null (ADR-0199). A missing
+ * The evidence table this corpus lost, as `{ rule, detail, hidden }`, or null (ADR-0199). A missing
  * `research/EVIDENCE.md`, a directory in its place, or a file holding no evidence table was read
  * as an empty table: corpus-shape said the corpus parsed cleanly, citations vouched for its zero
  * rows, and a corpus of known-unknowns passed (independent audit 2026-11-04, FP-011). Both
  * checks name it, in every gated project, as raw-missing and contract-missing are named.
+ * `hidden`: where the reader named why it read no table there, the remedy that fixes it in place
+ * (`hiddenTable`); null where the file is to be restored.
  */
 function lostEvidenceTable(corpus) {
   const file = corpus.evidenceFile;
@@ -113,12 +115,31 @@ function lostEvidenceTable(corpus) {
       detail: file.unreadable
         ? `${PATHS.evidence} is not a readable file (a directory, or a file that could not be read)`
         : `${PATHS.evidence} does not exist`,
+      hidden: null,
     };
   }
   return {
     rule: 'evidence-unparsed',
     detail: `${PATHS.evidence} holds no evidence table (a header row of ${HEADERS.evidence.join(' | ')}, outside a code block or an HTML comment)`,
+    hidden: hiddenTable(corpus, PATHS.evidence),
   };
+}
+
+/**
+ * The remedy for a table the reader named as there and unread in `rel` - its `table-split` from the
+ * branch that reads no table - or null. A block never closed above the header is named with the line
+ * it starts at, and how to close it (the problem's `hiddenBy`); any other cause, a header GitHub makes
+ * no table of or a table no check can judge, is hygiene's table-split, which names it and the fix, as
+ * ADR-0233 sends a map's reader there. "Restore the file" was the evidence table's remedy where a fence
+ * or a comment left open above it hid it, and restoring it undid every edit since (review of #441,
+ * finding 3).
+ */
+function hiddenTable(corpus, rel) {
+  const why = corpus.problems.find((p) => p.kind === 'table-split' && p.artifact === rel);
+  if (!why) return null;
+  return why.hiddenBy
+    ? `the table is there, but its header at line ${why.line} is ${why.hiddenBy.block} - ${why.hiddenBy.close}`
+    : `the table is there, but hygiene's table-split at ${rel}:${why.line} names what keeps it from GitHub - make that fix`;
 }
 
 /** A quote's first 40 characters, for a finding that does not print the whole of it. */
@@ -145,7 +166,9 @@ function citations(corpus) {
   const lost = lostEvidenceTable(corpus);
   if (lost) {
     return [finding('fail', 'citations', lost.rule,
-      `${lost.detail} - every citation rests on a row of that table, so none can be checked; restore the file (from git, or from the handoff it came in) rather than editing the citations that now point at nothing`)];
+      `${lost.detail} - every citation rests on a row of that table, so none can be checked; `
+      + `${lost.hidden ? `${lost.hidden}, rather than restoring the file or editing` : 'restore the file (from git, or from the handoff it came in) rather than editing'} `
+      + 'the citations that now point at nothing')];
   }
   const out = [];
   let quoted = 0;
@@ -1356,8 +1379,13 @@ function hygiene(corpus) {
         && (held.retrieved !== row.retrieved || fetchedEach(row));
       // The same ID twice is duplicate-id's to name, not a second row citing the same URL.
       if (!isRefresh && held.id.toUpperCase() !== row.id.toUpperCase()) {
-        out.push(finding('warn', 'hygiene', 'duplicate-url',
-          `${row.id} cites the same URL as ${held.id} on the same day - one row per fetched page`,
+        // The days are the two Retrieved cells': "on the same day" was said of rows dated apart
+        // (independent audit 2026-11-04, FP-036 (B-6)).
+        const dated = (r) => (r.retrieved ? `retrieved ${r.retrieved}` : 'with no Retrieved date');
+        const pair = held.retrieved === row.retrieved
+          ? `${row.id} cites the same URL as ${held.id} ${row.retrieved ? `on the same day, ${row.retrieved}` : 'and neither row gives a Retrieved date'}`
+          : `${row.id}, ${dated(row)}, cites the same URL as ${held.id}, ${dated(held)}`;
+        out.push(finding('warn', 'hygiene', 'duplicate-url', `${pair} - one row per fetched page`,
           { row: row.id, line: row.line }));
       }
     }
@@ -1509,7 +1537,8 @@ function corpusShape(corpus) {
   const lost = lostEvidenceTable(corpus);
   if (lost) {
     out.push(finding('fail', 'corpus-shape', lost.rule,
-      `${lost.detail} - a gated project keeps its evidence table there; restore the file rather than editing the citations that now point at nothing`));
+      `${lost.detail} - a gated project keeps its evidence table there; `
+      + `${lost.hidden ? `${lost.hidden}, rather than restoring the file or editing` : 'restore the file rather than editing'} the citations that now point at nothing`));
   }
   // The plan is required and a gate marker, as the contract, the evidence table and raw/ are, and its
   // loss was the one corpus-shape passed over: a truncated plan failed and a missing one passed

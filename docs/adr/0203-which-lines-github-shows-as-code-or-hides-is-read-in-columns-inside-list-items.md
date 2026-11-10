@@ -13,8 +13,9 @@
   and I-F2, and the re-reviews of 934a194 (2026-11-08), C37-F1 to C37-F3, of 09fba94
   (2026-11-09), C37b-F1 to C37b-F6, of 04f91ef (2026-11-09), C37c-F1 to C37c-F3, of a638fba
   (2026-11-09), C36e-F1 to C36e-F3, of 4de067e (2026-11-09), C37d-F1 to C37d-F6, of
-  ef0eb1c (2026-11-09), C36f-F2, and of c8ff62d (2026-11-10), C37e-F1 to C37e-F3, and the
-  reader gate's first batch of random pages (2026-11-09; ADR-0239)
+  ef0eb1c (2026-11-09), C36f-F2, and of c8ff62d (2026-11-10), C37e-F1 to C37e-F3, the
+  reader gate's first batch of random pages (2026-11-09; ADR-0239), and the reader residuals
+  left after #441's reviews (2026-11-10)
 - **Extends:** the F01 fix of the same branch (independent audit 2026-11-04, F01: a table in a
   code block or an HTML comment is not the table), which had no ADR
 - **Freeze (ADR-0117):** a bug fix. F01's rule is that a table GitHub shows as code or hides is
@@ -1137,3 +1138,79 @@ the reader reads; where the span in doubt is another on the line than the one a 
 for that backslash, as the amendment above says.
 
 Trigger to revisit: as the amendment above's.
+
+## Amendment, 2026-11-10 - the reader's words say what GitHub shows: a table one column off, past a carriage return or a list marker, and the line a table ends at
+
+The reader residuals left after #441's reviews named decision 5's words wrong in five shapes, decision 1's `endUnsure`
+short of its own "first", and the 2026-11-08 amendment's raw text worded by the wrong rendering. Words only: each
+shape is refused, or judged, as before - no problem is added or dropped where a table is read or refused - and the
+writers refuse in the same words (ADR-0204). A bug fix under ADR-0117: no new check, flag, error code or format.
+
+- **A lazy header one column off.** Decision 5 names a lazy header's leading space as the empty first cell GitHub
+  reads (F5). Where that cell makes the header's count the delimiter row's, GitHub makes the table, one column off
+  (the frozen render bf1fb7e822bd46aea23f, both modes: a header of an empty cell, then `ID`), and the reader said
+  "heads no table on GitHub", with a remedy - indent the header as the delimiter row is - that left the counts
+  apart. It says "heads a table GitHub shows one column off", that the delimiter row, one cell longer than the
+  header as written, makes the table, and to drop that cell too; the writers say the table "is shown on GitHub one
+  column off" (`notATable`'s third value, `shows`).
+- **No words for a block quote's lazy header.** `notATable` named a lazy header below a block quote's paragraph, and
+  no input reached it: the delimiter row of such a table stands on a `>` line, which the header search never takes.
+  The writers named the table GitHub makes there as one on a list item's marker line (`unreadShape` read the
+  header's line for `>`); they read the delimiter row's line too, and name a block quote.
+- **A delimiter row led by a list marker.** `- | - | -` below a header opens a list item (cmark-gfm's `blocks.c`
+  opens it before it tries a table), so GitHub makes no table, and the reason given was "GitHub does not read it as
+  a table", with a blank line above the header for remedy, which changes nothing. The marker is named, and the
+  remedy is to start the row with a pipe (`why` 'marker').
+- **A carriage return alone, by the line it stands on.** Decision 5's "a carriage return alone stands in either
+  line" said "heads no table" where GitHub makes a table at that line all the same - past a carriage return before
+  the header, or one more after the delimiter row (review D's G7 and G7b, rendered 2026-11-07: the table, and a
+  header with no rows) - and named the header and the delimiter row alike; the writers said "its lines end with a
+  carriage return alone" there. The reader now says which (`crInOf`): 'line' where the carriage return ends a line
+  that text goes on past - the one line the header and the delimiter row stand on, or text beside either on its
+  line, as in a file whose lines end with one - named "its lines end with a carriage return alone", to end them
+  with LF or CR LF, as before; the header's, the delimiter row's, or both, where nothing else stands on that line,
+  one carriage return too many, named so, to remove it. Where GitHub makes a table there, the reader says the table
+  cannot be judged, as the writers did.
+- **The line a table ends at.** Decision 5 names the line that ends the rows where GitHub shows it apart from the
+  table. A pipe-bearing line that splits to another count than the header's was named by its cells - "does not start
+  with |, ... add the leading pipe" - where what ended the table on GitHub was the column it stands at below a table
+  in a list item or a footnote, its indentation 4 past the table, or a carriage return alone in it, whose raw
+  character the words printed, moving a terminal's cursor back over them. Each is named by what ends it now; a
+  carriage return alone in a name the words quote is a space (`crFree`), and a row's first cell is cut at 40
+  characters, as the line's own is. A footnote definition, and a row past the cells GitHub fills in (cmark-gfm's
+  `MAX_AUTOCOMPLETED_CELLS`, 0x80000: 524,288), end a table at a row-shaped line the reader stopped at and did not
+  name, while each row below was named as standing after a line "which is not a row": that line is named now where
+  a row the stray-row scan names stands right below it (`endWhy` 'footnote', 'cap'), and the rows run on below it
+  are its consequence, as decision 5 has it.
+- **The first doubt is the first in the file.** Decision 1's `endUnsure`, "the first of those that leaves the body's
+  end in doubt", kept a doubt the block pass sets - a `<select>` an HTML block leaves open, a paragraph GitHub may
+  write inside a tag - over a text in doubt above it, which the inline pass, run after the block pass, finds; the
+  end of the file was refused in the words of the later one. It is the first in the file now, of the two; so is a
+  footnote definition's, which leaves every footnote GitHub shows after it in doubt.
+- **The rendering that reads raw text.** The amendment of 2026-11-08 reads the raw text a filtered tag opens by
+  either rendering's name for it, and a record of it was worded "the browser reads" whichever rendering's it was.
+  Past a vertical tab, a quote mark or `=` after the name, only GitHub's markdown rendering reads the name so (the
+  browser's name runs on), and the words say so (`markdown`; found fixing the re-review of 934a194, C37-F1).
+- **Measured.** ADR-0239's frozen corpus, 4,529 pages: the same verdict on every page - the table read, judged or
+  refused, its line and row IDs, the writers' record's kind and line, the problems' kinds - 0 false passes, and the
+  same 161 over-refusals, each named. The words moved on 77 pages: 63 a raw-text tag only the markdown rendering
+  reads; 6 a carriage return alone beside a header or a delimiter row; 5 a name with its carriage returns as spaces;
+  one each a lazy header one column off, a line at the item's column, and a line holding a carriage return. 110 more
+  carry the line a carriage return stands on in the writers' record (`crIn`), their words as before. The worktree's
+  1,231 Markdown files read alike for each of the kit's headers.
+
+Rejected alternatives:
+
+- **Remove the carriage return, wherever it stands in the header's line.** Where text stands before the header on
+  its line - 92 pages of the frozen corpus - that joins the two lines, and the header is no header; there the
+  carriage return is a line end, and the old words were right.
+- **Name a lazy header below a block quote's paragraph in the reader, and a row-shaped footnote definition or a row
+  past the cap with nothing below it.** GitHub shows no table, or no row, there either, and naming them adds a
+  refusal where none was: a verdict, not words. Left open.
+- **Name a table's own doubt by the first in the file too.** A table past both a text in doubt and an HTML block's
+  `<select>` is named with the record that marked its line first, the block pass's; both are true causes, and the
+  remedy of either leaves the other named on the next run. The end of the file has decision 1's rule.
+
+Trigger to revisit: as the amendments above; or a render of a carriage return alone beside a header that reads
+otherwise than `crInOf`; or a gate batch that draws a delimiter row led by a list marker, a footnote definition or a
+cap ending a table, and reads otherwise.
