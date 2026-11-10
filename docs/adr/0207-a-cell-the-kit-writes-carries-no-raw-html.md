@@ -1,6 +1,6 @@
 # ADR-0207 — A cell the kit writes carries no raw HTML: each `<` is escaped, but a URL's
 
-- **Date:** 2026-11-08 (amended twice the same day, and three times on 2026-11-09, below)
+- **Date:** 2026-11-08 (amended twice the same day, three times on 2026-11-09 and once on 2026-11-10, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/corpus.mjs` (`escapeRawHtml`; `escapedCells` behind `appendRow` and
   `upsertRow`), `fetchproof/lib/artifact-state.mjs` (`findingsReviewState`),
@@ -12,7 +12,9 @@
   in `brief.mjs`, and `collection-attempts` in `checks.mjs`; by the third amendment, `escapeRawHtml`,
   `escapeAroundCode`, `urlMatch` and `wwwMatch` in `corpus.mjs`, the known unknowns' parts in
   `brief.mjs` and `renderGateWarnings` in `render.mjs`; by the fourth amendment, `backtickCloser`,
-  `codeSpans` and the reader's `footnoteRefs` in `corpus.mjs`; by the fifth, `codeSpans`
+  `codeSpans` and the reader's `footnoteRefs` in `corpus.mjs`; by the fifth, `codeSpans`; by the sixth, `codeSpan`,
+  `unescapeMarkdown` and `shownText` in `corpus.mjs`, `collection-attempts` in `checks.mjs` again, the
+  manifests' topic in `lib/audit.mjs` and `lib/artifact.mjs`, and `bin/new-project.mjs`
 - **Prompted by:** the fresh-eyes review of #441 and #442 (2026-11-08), M-H1, high, a regression of
   #441: the kit's own collector wrote a page's text into a cell that put the cell's own table in
   doubt, and every later write to that table was refused. Amended for the fresh-eyes re-review of
@@ -24,7 +26,8 @@
   found the third amendment's code spans paired where GitHub pairs none, in the writer and the reader;
   and again for the re-review of a638fba (2026-11-09), C36e-F2 and C36e-F3, which found the fourth
   amendment's writer refusing a span GitHub pairs after a bare link holding a backtick (C36e-F1, the
-  reader's, is ADR-0203's amendment of that date).
+  reader's, is ADR-0203's amendment of that date). And on 2026-11-10 for three items its amendments named as not
+  covered.
 - **Relates to:** ADR-0203 (decision 8: raw HTML in a cell that leaves the browser in a comment or a
   quoted value puts the cell's own table in doubt), ADR-0204 (the writers refuse such a table),
   ADR-0003 (one writer family), ADR-0087 and ADR-0192 (a quote is compared normalized), ADR-0016
@@ -287,9 +290,11 @@ Rejected alternatives:
 Not covered: a row written before keeps its raw `<` and its URL as given (decision 4), and where a
 bare URL runs into such a `<` the refusal's remedy - a code span or an escaped `<` - does not
 work there: a backslash before the URL's `:` does, or a space after the URL (the reader's words,
-ADR-0203, are not changed here). A topic holding a `<` shows its backslash where it is read back
+ADR-0203, are not changed here). (They are by ADR-0203's amendment of 2026-11-10.) A topic holding a
+`<` shows its backslash where it is read back
 outside Markdown: the audit's manifest, the package manifest's `topic` and `new-project`'s
-"already a project about" line. A topic that opens as a heading, a quote or a list item is written
+"already a project about" line. (Shown as given since the amendment of 2026-11-10.) A topic that opens
+as a heading, a quote or a list item is written
 so in the map's Topic section, as before; no table is hidden by it. A `<select>` a reviewer wrote
 by hand into a cell, which the cell's end closes, is copied as it stands where a gate warning
 quotes that cell, into the brief's list of warnings, where nothing closes it. (Covered by the
@@ -395,7 +400,8 @@ Decision:
    (Since the third amendment they end it there too.)
 4. **`collection-attempts` compares the cited row's URL with the ledger's as a URL** (`urlKey`), as
    its neighbours - `url-mismatch`, staleness, supersession - compare it (C36b-F3). A URL a
-   KNOWN-UNKNOWN's Evidence cell names is still found in the cell's text as written.
+   KNOWN-UNKNOWN's Evidence cell names is still found in the cell's text as written. (And read as GitHub shows it
+   since the amendment of 2026-11-10.)
 
 Rejected alternatives:
 
@@ -578,7 +584,7 @@ Consequences:
   `www.` after one before a code span, puts its table in doubt, and the writers refuse that table
   (ADR-0204) until it is escaped. For a URL glued so the refusal's remedy does not undo it, as the
   first amendment's Not covered records for a row written before; a backslash before the URL's `:`
-  does.
+  does. (The refusal says so since ADR-0203's amendment of 2026-11-10.)
 - Not covered: a prior's code spans (above).
 
 Trigger to revisit: GitHub's autolink extension reads a vertical tab or a form feed as a space - read
@@ -708,7 +714,7 @@ Consequences:
   an owner - between runs one longer than any it holds. A text holding a run of 80 backticks or more
   gets a fence GitHub pairs none of, and its raw HTML is read: a query holding a run of 80 and
   `<?x > <!-- ?>` hid the rest of its page in both modes (rendered 2026-11-09). The reader now puts that
-  page in doubt, where it judged it; the writer is not changed here.
+  page in doubt, where it judged it; the writer is not changed here. (It is by the amendment of 2026-11-10.)
 
 Trigger to revisit: a render of runs of 80 and 81, or of a memo shape above, that reads otherwise than
 `backtickCloser` (GitHub's renderer moved) - read `inlines.c` again; a code span of a warning or a part
@@ -761,3 +767,67 @@ Rejected alternatives:
 
 Trigger to revisit: as the fourth amendment's; or a code span after a bare link is reported with a backslash it should
 not show - compare `codeSpans` with the reader's reading of that text.
+
+## Amendment, 2026-11-10 - a topic read outside Markdown shows as given, a URL an Evidence text names is read as GitHub shows it, and `codeSpan` writes a fence GitHub pairs
+
+Three items this record's amendments named as not covered, followed up: a topic holding a `<` shows its backslash where
+it is read back outside Markdown (the first amendment's, found while fixing the fresh-eyes re-review of ab08129, F1);
+a URL a KNOWN-UNKNOWN's Evidence cell names is found in the cell's text only as written (the second amendment's decision
+4, found while fixing the re-review of c0bdbbf, C36b-F3); and `codeSpan` given a run of 80 backticks or more (the
+fourth amendment's, found while fixing the re-review of 86ffe70). The reader's words for a bare URL glued to raw HTML,
+the first amendment's other item, are ADR-0203's amendment of this date. A bug fix under ADR-0117, done under the
+instruction and decisions this record cites: no check, flag, refusal, code, configuration key or file format is added.
+
+1. **A topic read back outside Markdown shows as given.** The map's Topic is written through `escapeLine`, so a topic
+   holding a `<` was read back with a backslash before it, and printed so where nothing reads Markdown: the audit
+   manifest's `topic`, which `audit --list` prints, the package manifest's `topic`, and `new-project`'s "already a
+   project about" line (`Styling the \<select> element`). Those three now read it through `unescapeMarkdown`
+   (corpus.mjs), which drops the backslash the writers put before an ASCII punctuation character. The topic as read,
+   `corpus.map.topic`, is unchanged, and with it the audit's title and file, its slug (`makeSlug` drops punctuation and
+   backslashes alike), its fingerprint and every hash over the corpus; `new-project` still compares a topic given again
+   with the Topic as written.
+2. **A URL an Evidence text names is read as GitHub shows it.** A KNOWN-UNKNOWN whose Evidence names the page it failed
+   to fetch read as never reached for - a warning, a FAIL under `--strict` - where the URL's `<` stood as `\<`, as the
+   reader's remedy asks, as `appendRow` writes a cell (`https\://docs.example.com/v1/users/\<id>`), as `%3C`, or as
+   `&lt;`. Now `collection-attempts` reads the text as GitHub shows it (`shownText`: the backslash escapes dropped, the
+   entities the kit decodes decoded), takes each run from an `http` or `https` scheme to the next white space, and that
+   run with up to eight trailing punctuation characters taken off one by one, and compares each with the ledger's URLs
+   by `urlKey`, which reads `<` and `%3C` alike; the cell as written is still matched as a string. The check can then
+   pass where it warned, so a verdict under `--strict` can move from FAIL; over the repository's 44 corpora its
+   findings are the same (read 2026-11-10).
+3. **`codeSpan` writes a fence GitHub pairs.** It fenced a text with a run one longer than any it holds, so a text
+   holding a run of 80 backticks or more had an opener of 81 or more, which cmark-gfm pairs with nothing
+   (`MAXBACKTICKS`), and its raw HTML was read: `decompose`'s failed search query holding a run of 80 and
+   `<?x > <!-- ?>` hid the rest of the map in both modes (the frozen render c388a0097016dcf0d781 of ADR-0239's corpus).
+   Now the fence is that run where it is 80 or shorter; else the shortest length from 1 to 80 that no run of the text
+   has, as cmark-gfm closes a span only at a run of the opener's length (frozen renders 0959948bd3ae9ababe69 and
+   9f02d9a5acab7ad40a58 show a span of a short fence around a run of 81 whole, in both modes); and where the text holds a
+   run of every length from 1 to 80, the text is written with a backslash before each ASCII punctuation character,
+   which GitHub shows as the text, in no span.
+
+Rejected alternatives:
+
+- **Read the map's Topic back unescaped in `readCorpus`**, for these three as for the rest. The first amendment rejected
+  it: an audit of a project whose map holds its topic escaped would change its title's bytes under an unchanged
+  fingerprint, which `writeImmutable` refuses (`IMMUTABLE_AUDIT`), and every Markdown place that writes the topic
+  would need an escape of its own. Unescaped only where the text leaves Markdown, nothing else moves.
+- **Match each spelling the writers give a ledger URL** - as fetched, through `escapeUrl`, through `escapeRawHtml` and
+  `unglued` - in the cell. A list of the writers' spellings misses the one a person writes (`&lt;`, a backslash before
+  another character) and the next a writer adds; read as shown, every spelling GitHub shows as the URL is one.
+- **Refuse a query holding a run of 80 backticks or more at `decompose`.** A refusal of its own, which the freeze would
+  have to lift, for a text the writer can write whole.
+
+Consequences:
+
+- A topic holding a `<`, a code fence or an escaped `:` shows as given in the manifests and in `new-project`'s line; an
+  audit written before keeps the manifest entry it was written with.
+- A KNOWN-UNKNOWN that names a URL the ledger holds, in any spelling GitHub shows as that URL, reads as reached for. A
+  URL followed by more than eight punctuation characters before the next space is not found, nor one GitHub shows only
+  through an entity the kit does not decode.
+- A text holding a run of every length from 1 to 80 - at least 3,240 backticks - shows as text, with no code span.
+- In the first amendment's Not covered, the topic is covered here and the reader's words in ADR-0203's amendment of this
+  date; in the fourth's, `codeSpan` is covered here. A row written before keeps its raw `<` and its URL as given.
+
+Trigger to revisit: a plain-text output found printing the map's Topic as written - read it through `unescapeMarkdown`;
+the kit decodes another entity a writer may put in a URL - `shownText` reads it too; cmark-gfm's `MAXBACKTICKS` moves -
+`codeSpan` follows it.

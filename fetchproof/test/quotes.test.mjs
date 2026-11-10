@@ -824,8 +824,9 @@ test('a quote whose `<` is escaped still matches a capture that holds it raw, an
 // The re-review of 545851b, C15b-F4 (ADR-0238). evidence-context prints a page's hidden characters as escapes
 // (`printable`), and a sentence copied from its excerpt held the escape - six or ten characters - where the
 // capture holds one character the comparison drops or folds: quote-not-found, a FAIL under every policy. Each
-// escape the kit prints such a character as now compares as that character, on both sides; no other does.
-test("a hidden character's escape, as the kit prints it, compares as that character, and no other escape does (the re-review of 545851b, C15b-F4)", () => {
+// escape the kit prints such a character as now compares as that character, on both sides; that no other does is
+// the next test's (a pair of surrogate escapes of any character was read: the re-review of 74647cc, C15c-F1).
+test("a hidden character's escape, as the kit prints it, compares as that character (the re-review of 545851b, C15b-F4)", () => {
   const { printable, unescapePrinted } = render;
   const sentence = (mark) => `The free plan allows${mark} 10 requests per minute per team.`;
   const marks = [0x9, 0xad, 0x200b, 0x200c, 0x200d, 0x2060, 0xfeff, 0x200e, 0xfe0f, 0xe0041, 0x85, 0x2028, 0x1b, 0x7f];
@@ -847,4 +848,63 @@ test("a hidden character's escape, as the kit prints it, compares as that charac
   // A page's own text of that shape, and a quote copied from it, compare as one.
   const docs = 'Write \\u2028 in a JSON string where a line separator is meant.';
   assert.equal(anchorFound([docs], `Escapes. ${docs} Done.`), true);
+});
+
+// The re-review of 74647cc, C15c-F1: each surrogate escape was read alone, a lone surrogate being a character
+// `printable` escapes, so two of them joined into any character past U+FFFF - an emoji, or a mathematical bold
+// letter NFKC folds to ASCII - and a quote whose shown text was escapes alone was found, where the code before
+// that commit said quote-not-found. Only an escape the kit writes for a character it escapes reads back: two
+// surrogate escapes as `printableJson` writes a character it escapes; one with no partner beside it as the unit,
+// which never pairs; the braced form past U+FFFF alone, without a leading zero; lower-case hex; no `\u` form of a
+// control JSON writes short. On the code before, the pairs, the braced forms and the upper-case hex were read.
+test('only an escape the kit writes for a hidden character reads back, and two surrogate escapes of a character it prints as it is stay text (the re-review of 74647cc, C15c-F1)', () => {
+  const { unescapePrinted } = render;
+  const BS = String.fromCharCode(92);
+  const unit = (code) => String.fromCharCode(code);
+  const esc4 = (code) => `${BS}u${code.toString(16).padStart(4, '0')}`;
+  const pair = (code) => { const s = String.fromCodePoint(code); return esc4(s.charCodeAt(0)) + esc4(s.charCodeAt(1)); };
+  // Text the kit never writes for a hidden character stays text: two surrogate escapes of an emoji or of a bold
+  // digit, a braced escape below U+10000 or with a leading zero, upper-case hex, LF and TAB in JSON's `\u` form.
+  for (const text of [pair(0x1f600), pair(0x1d7d7), `${BS}u{a}`, `${BS}u{200b}`, `${BS}u{0e0041}`, `${BS}u200B`, esc4(0xa), esc4(0x9)]) {
+    assert.equal(unescapePrinted(text), text, JSON.stringify(text));
+  }
+  // What the kit writes reads back: two escapes of a tag character, JSON's escape of ESC, a lone surrogate.
+  assert.equal(unescapePrinted(pair(0xe0041)), String.fromCodePoint(0xe0041));
+  assert.equal(unescapePrinted(`${esc4(0x1b)}[2J`), `${unit(0x1b)}[2J`);
+  assert.equal(unescapePrinted(`a${esc4(0xd83d)}b`), `a${unit(0xd83d)}b`);
+  // A lone surrogate escape never pairs: not with the escapes after it, not with a raw partner on either side.
+  assert.equal(unescapePrinted(`${esc4(0xd83d)}${pair(0x1f600)}`), `${unit(0xd83d)}${pair(0x1f600)}`);
+  assert.equal(unescapePrinted(`${esc4(0xd83d)}${unit(0xde00)}`), `${esc4(0xd83d)}${unit(0xde00)}`);
+  assert.equal(unescapePrinted(`${unit(0xd83d)}${esc4(0xde00)}`), `${unit(0xd83d)}${esc4(0xde00)}`);
+  // The re-review's quote: each letter and digit of the sentence as the two escapes of its bold form, which shows
+  // none of them - not found, in `anchorFound` and through the citations check; nor is the figure alone so written.
+  const sentence = 'The free plan allows 10 requests per minute per team.';
+  const bold = Array.from(sentence, (ch) => {
+    const c = ch.codePointAt(0);
+    if (c >= 65 && c <= 90) return pair(0x1d400 + c - 65);
+    if (c >= 97 && c <= 122) return pair(0x1d41a + c - 97);
+    if (c >= 48 && c <= 57) return pair(0x1d7ce + c - 48);
+    return ch;
+  }).join('');
+  assert.equal(anchorFound([bold], `Pricing. ${sentence} More.`), false, 'a quote spelled in escapes was found');
+  assert.equal(anchorFound([`The free plan allows ${pair(0x1d7cf)}${pair(0x1d7ce)} requests per minute per team.`], `Pricing. ${sentence} More.`), false);
+  const judged = quotedToken(sentence, `Free plan: 10 requests per minute. [quote: ${bold}]`);
+  assert.deepEqual(judged.filter((f) => f.rule === 'quote-not-found').map((f) => f.severity), ['fail'], JSON.stringify(judged.map((f) => `${f.severity} ${f.rule}`)));
+});
+
+// The re-review of 74647cc, C15c-F2: the comparison reads a capture's own text shaped like the kit's escapes too, so
+// that a quote copied from it and the text compare as one (ADR-0238), and verdicts moved both ways for a capture of
+// code or a specification. Kept, as ADR-0238's amendment decides: read on the quote's side alone, a quote copied
+// word for word from such a capture would fail (B3). Pinned, as the spacing rule's merges are: a quote that leaves
+// such a text out is found (B1), and one that drops its backslash is not (C1) - the other way round before ADR-0238.
+// A guard: it held on the code before.
+test("a capture's own escape text compares as the character it names, and a quote copied from it as one (the re-review of 74647cc, C15c-F2)", () => {
+  const BS = String.fromCharCode(92);
+  const b1 = `Rules. Passwords may not contain ${BS}u200b characters in this field. End.`;
+  assert.equal(anchorFound(['Passwords may not contain characters in this field.'], b1), true, 'KNOWN: B1, the escape text left out, is found');
+  const c1 = `Docs. Insert ${BS}u200b between the two words to allow a break. End.`;
+  assert.equal(anchorFound(['Insert u200b between the two words to allow a break.'], c1), false, 'KNOWN: C1, its backslash dropped, is not found');
+  assert.equal(anchorFound([`Insert ${BS}u200b between the two words to allow a break.`], c1), true, 'C1 copied as it stands');
+  const code = `Call printf("Hello${BS}x0aWorld") to print two lines.`;
+  assert.equal(anchorFound([code], `Code. ${code} End.`), true, 'B3: copied as the capture shows it');
 });

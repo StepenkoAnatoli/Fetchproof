@@ -34,7 +34,7 @@ import {
 } from './core.mjs';
 import { buildZip } from './archive.mjs';
 import { checkEntryName, pathKey, forbiddenSegment, gitDirectoryNames } from './artifact-zip.mjs';
-import { readCorpus } from './corpus.mjs';
+import { readCorpus, unescapeMarkdown } from './corpus.mjs';
 import { recoveryClaimPrefix } from './provenance.mjs';
 import { deriveState, findingsReviewState } from './artifact-state.mjs';
 export { deriveState, findingsReviewState };
@@ -566,7 +566,9 @@ export function createArtifact({
     kind: derived.kind,
     state: derived.state,
     buildAuthorized: derived.buildAuthorized,
-    topic: String(corpus.map?.topic || corpus.plan?.topic || 'Untitled topic').slice(0, 4096),
+    // Plain text, the map's Topic read as GitHub shows it: the backslash `escapeLine` writes before a `<` is
+    // Markdown's, not the topic's (ADR-0207, amended).
+    topic: String((corpus.map?.topic ? unescapeMarkdown(corpus.map.topic) : '') || corpus.plan?.topic || 'Untitled topic').slice(0, 4096),
     producer: { name: 'fetchproof', version: producerVersion, platform, runtime },
     source: {
       repository: String(repository), ref: String(ref), commit: String(commit), workflow: String(workflow),

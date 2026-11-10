@@ -151,7 +151,11 @@ const LONE_URL = /^https?:\/\/\S+$/i;
  * task; ADR-0212). There, a Finding that is one http(s) URL and nothing else is the collector's draft,
  * and so is one the same as a URL the capture's fetches asked for, which the ledger's command records
  * (`requestedUrl`): an asked URL holding a space is no lone URL, and its untouched row read as
- * rewritten (the re-review of c0bdbbf, C36b-F5; ADR-0212, amended).
+ * rewritten (the re-review of c0bdbbf, C36b-F5; ADR-0212, amended). And one the same as a URL the
+ * plan asks for (`research/plan.json`'s `urls`): a fetch whose command names no URL - a ledger an
+ * older collector wrote, a transport that records none - asked for one there, and the row read as
+ * rewritten as before (found while fixing the re-review of c0bdbbf, C36b-F5; ADR-0212's second
+ * amendment).
  */
 export function findingsReviewState(root, corpus) {
   const rows = corpus.evidence ?? [];
@@ -165,6 +169,10 @@ export function findingsReviewState(root, corpus) {
     const url = requestedUrl(entry.cmd);
     if (url) asked.set(entry.raw, [...(asked.get(entry.raw) ?? []), url]);
   }
+  // And the URLs the plan asks for, a plain URL or one with its reason (`planProblems`).
+  const planned = (Array.isArray(corpus.plan?.urls) ? corpus.plan.urls : [])
+    .map((entry) => (typeof entry === 'string' ? entry : entry?.url))
+    .filter((url) => typeof url === 'string' && url.trim());
   for (const row of rows) {
     const capture = captureOf(corpus, row);
     if (!capture?.file) { unresolved.push(row.id); continue; }
@@ -187,7 +195,8 @@ export function findingsReviewState(root, corpus) {
     if (sameAsDrafted(row.finding, extracted)) unrewritten.push(row.id);
     else if (!front.title && !firstFinding(body, '')
       && (LONE_URL.test(String(row.finding ?? '').split(BACKSLASH).join('').trim())
-        || (asked.get(capture.file) ?? []).some((url) => sameAsDrafted(row.finding, url)))) unrewritten.push(row.id);
+        || (asked.get(capture.file) ?? []).some((url) => sameAsDrafted(row.finding, url))
+        || planned.some((url) => sameAsDrafted(row.finding, url)))) unrewritten.push(row.id);
   }
   return { reviewed: unrewritten.length === 0 && unresolved.length === 0, unrewritten, unresolved };
 }

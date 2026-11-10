@@ -13,7 +13,7 @@ import {
   PATHS, resolve, relative, isInside, exists, readJson, writeJson, writeText, readText, today,
   makeSlug, sha256, canonicalJson, compareText,
 } from './core.mjs';
-import { readCorpus, claimOf, captureOf, traceOf } from './corpus.mjs';
+import { readCorpus, claimOf, captureOf, traceOf, unescapeMarkdown } from './corpus.mjs';
 import { runPreflight } from './preflight.mjs';
 import { briefSection, judgedSection, BRIEF_SECTIONS } from './brief.mjs';
 import { writeZip } from './archive.mjs';
@@ -304,7 +304,10 @@ export function writeAudit(root, { date = today(), force = false, env = process.
     return { written: false, reason: `the gate fails (${verdict.counts.fail} blocking finding(s)) - an audit renders only when it passes`, verdict };
   }
 
-  const topic = corpus.map.topic || corpus.plan?.topic || 'untitled';
+  // The manifest stores the topic as plain text, the map's Topic read as GitHub shows it: written into Markdown with
+  // a backslash before a `<` (`escapeLine`), it was stored and listed with that backslash (ADR-0207, amended). The
+  // audit's own heading keeps the map's Markdown, and so does the fingerprint; a slug reads both alike.
+  const topic = (corpus.map.topic ? unescapeMarkdown(corpus.map.topic) : '') || corpus.plan?.topic || 'untitled';
   const made = makeSlug(topic);
   const fingerprint = fingerprintOf(corpus, verdict);
   // Choosing the version, writing the immutable files and updating the manifest are one

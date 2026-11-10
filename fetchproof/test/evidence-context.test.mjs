@@ -557,6 +557,28 @@ test("an unknown a builder's request wrote prints its wording, why it blocks and
   } finally { cleanup(root); }
 });
 
+// The re-review of 74647cc, C15c-F3: three texts said a contract holding an emoji sequence reads as typed, and one
+// that a contract worded in Persian does. The unknown's own lines print the joiners U+200C and U+200D as typed, and
+// every other character `printable` escapes as an escape - an emoji's U+FE0F and a directional mark among them, as
+// ADR-0218 decides (a directional mark reorders what a terminal shows; a variation selector is a hidden character an
+// agent's context should see); the texts now say so (ADR-0218's third amendment). Pinned: it held on the code before.
+test("an unknown's wording shows an emoji's U+FE0F and a directional mark as escapes, and its joiners as typed (the re-review of 74647cc, C15c-F3)", () => {
+  const root = fixture();
+  try {
+    const BS = String.fromCharCode(92);
+    const cp = (...codes) => String.fromCodePoint(...codes);
+    const flag = cp(0x1f3f3, 0xfe0f, 0x200d, 0x1f308);
+    const technologist = cp(0x1f469, 0x200d, 0x1f4bb);
+    const discovery = path.join(root, PATHS.discovery);
+    fs.writeFileSync(discovery, fs.readFileSync(discovery, 'utf8').replace('What is the rate limit?',
+      `What is the ${flag} limit for API${cp(0x200f)}, ${technologist}, ${cp(0x61c)}100 and ${PERSIAN}?`));
+    const text = renderContext(evidenceContext(readCorpus(root), 'U-1'));
+    const shown = `What is the ${cp(0x1f3f3)}${BS}ufe0f${cp(0x200d, 0x1f308)} limit for API${BS}u200f, ${technologist}, ${BS}u061c100 and ${PERSIAN}?`;
+    assert(text.split('\n')[0].endsWith(shown), safe(text));
+    assert(!rawHidden(text).filter((c) => !JOINER.test(c)).length, safe(text));
+  } finally { cleanup(root); }
+});
+
 // The re-review of 545851b, C15b-F1, from the command; and C15b-F5: no test ran --all or --all --json over such
 // text - the C15-F2 test above runs U-1 and U-1 --json - so `printableJson` kept to the answer for one unknown
 // would have passed them all. Here a page's text (U-1's cited row) and a request's wording (U-3) in one corpus.

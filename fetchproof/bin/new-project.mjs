@@ -9,7 +9,7 @@ import path from 'node:path';
 import { parseFlags, kitCommand, refuseUnknownFlags, checkFlagValues, writeFailure } from '../lib/core.mjs';
 import { scaffoldProject, LAYOUT, GATE_MARKERS, validateProject, UNTITLED_TOPIC } from '../lib/scaffold.mjs';
 import { resolveTopic } from '../lib/decompose.mjs';
-import { escapeLine } from '../lib/corpus.mjs';
+import { escapeLine, unescapeMarkdown } from '../lib/corpus.mjs';
 import { KIT_HOME } from '../lib/machine.mjs';
 
 const { flags, positional } = parseFlags(process.argv.slice(2));
@@ -84,7 +84,8 @@ if (result.skipped.length && result.skipped.length <= 5) process.stdout.write(` 
 if (result.backups.length) process.stdout.write(`  kept the replaced content as ${result.backups.join(', ')}\n`);
 
 if (existingTopic && !flags.force) {
-  process.stdout.write(`  already a project about "${existingTopic}" - existing files were kept\n`);
+  // Named as GitHub shows the heading: the backslash the scaffold writes before a `<` is Markdown's (ADR-0207, amended).
+  process.stdout.write(`  already a project about "${unescapeMarkdown(existingTopic)}" - existing files were kept\n`);
   const asked = typeof flags.topic === 'string' ? flags.topic.trim() : '';
   // The heading holds the topic as the scaffold writes it into Markdown (`escapeLine`), or as given by a
   // scaffold from before it did: the same topic holding a `<` is not another one.

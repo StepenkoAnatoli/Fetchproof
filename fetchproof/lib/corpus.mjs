@@ -413,13 +413,69 @@ export function escapeLine(text) {
 }
 
 /**
+ * `text`, Markdown the writers wrote, as GitHub shows its characters: each backslash that escapes an ASCII
+ * punctuation character dropped, and the character kept. That undoes `escapeLine`, `escapeRawHtml` and
+ * `escapeAnywhere`, which write nothing but such backslashes, so a topic the scaffold wrote into the map reads back
+ * as it was given; a backslash the text held before such a character is dropped too, as GitHub drops it. The map's
+ * Topic is read as written, Markdown wherever it goes (ADR-0207, amended); where it is printed or stored as plain
+ * text - the audit's and the package's manifests, `new-project`'s "already a project about" line - it is read so:
+ * `Styling the <select> element` had shown the backslash before `<select>` there (found while fixing the fresh-eyes
+ * re-review of ab08129, and named in ADR-0207's amendment of 2026-11-08 as not covered).
+ */
+export function unescapeMarkdown(text) {
+  return String(text ?? '').replace(ESCAPED_PUNCT, '$1');
+}
+
+/**
+ * `text`, one run of inline Markdown, as GitHub shows its characters: as `unescapeMarkdown` reads it, and each entity
+ * reference the kit decodes (`entityAt`) read as its character - `&lt;` as `<`; the rest as written, the syntax of a
+ * code span or a link included. A URL holding a `<` is written into a cell with a backslash before it, as the reader's
+ * remedy asks and the writers write it (`appendRow` puts one before such a URL's `:` too), or as `&lt;`; so read, a cell
+ * names the URL the ledger holds (`collection-attempts`).
+ */
+export function shownText(text) {
+  const s = String(text ?? '');
+  if (!s.includes(BACKSLASH) && !s.includes('&')) return s;
+  let out = '';
+  for (let p = 0; p < s.length;) {
+    if (s[p] === BACKSLASH && PUNCT.test(s[p + 1] ?? '')) {
+      out += s[p + 1];
+      p += 2;
+      continue;
+    }
+    const entity = s[p] === '&' ? entityAt(s, p) : null;
+    out += entity && !entity.unknown ? entity.value : s[p];
+    p = entity && !entity.unknown ? entity.end : p + 1;
+  }
+  return out;
+}
+
+/**
  * `text` as an inline code span, which GitHub shows as it stands: between runs of backticks one
  * longer than any it holds, with a space inside each where it begins or ends with one. In a span
  * of one backtick, a backtick in the text closed it, and what followed was read as Markdown.
+ *
+ * A fence GitHub pairs, as the writer places one - first in its paragraph, or after text holding no
+ * backtick - where nothing before it leaves a run unclosed (`backtickCloser`): one longer than any run
+ * the text holds while that is `MAX_BACKTICKS` or fewer, else the shortest the text holds no run of,
+ * which the closer search reaches past the longer runs. A text holding a run of 80 or more was fenced
+ * with 81 or more, which cmark-gfm pairs none of, so the text was read as Markdown: a failed search's
+ * query holding a run of 80 and `<?x > <!-- ?>` hid the rest of the map on GitHub in both modes, and the
+ * reader put the map's end in doubt (found while fixing the re-review of 86ffe70; ADR-0207's fourth
+ * amendment, not covered, whose trigger this is). A text with a run of every length from 1 to 80 -
+ * more than 3,000 backticks - leaves no fence GitHub pairs, and is written as text: each ASCII
+ * punctuation character behind a backslash, which GitHub shows alone, so nothing in it is read as
+ * Markdown - no span, link, entity or raw HTML.
  */
 export function codeSpan(text) {
   const s = String(text ?? '');
-  const fence = '`'.repeat(Math.max(0, ...(s.match(/`+/g) ?? []).map((run) => run.length)) + 1);
+  const runs = new Set();
+  for (const [run] of s.matchAll(/`+/g)) runs.add(run.length);
+  let length = 1;
+  for (const run of runs) length = Math.max(length, run + 1);
+  if (length > MAX_BACKTICKS) for (length = 1; runs.has(length);) length += 1;
+  if (length > MAX_BACKTICKS) return s.replace(PUNCT_ALL, (c) => `${BACKSLASH}${c}`);
+  const fence = '`'.repeat(length);
   const pad = s.startsWith('`') || s.endsWith('`') ? ' ' : '';
   return `${fence}${pad}${s}${pad}${fence}`;
 }
@@ -599,6 +655,8 @@ const sticky = (re, s, p) => { re.lastIndex = p; return re.exec(s); };
 // punctuation behind a backslash, the autolinks it tries before raw HTML, and the characters a run of
 // text ends before - the autolink extension's `:` and `w` among them.
 const PUNCT = /[!-/:-@[-`{-~]/;
+const PUNCT_ALL = new RegExp(PUNCT.source, 'g');
+const ESCAPED_PUNCT = new RegExp(`${BACKSLASH}${BACKSLASH}(${PUNCT.source})`, 'g');
 const AUTOLINK_URI = /<[A-Za-z][A-Za-z0-9.+-]{1,31}:[^\x00-\x20<>]*>/y;
 const AUTOLINK_EMAIL = /<[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*>/y;
 const INLINE_SPECIAL = /[\n`\\&<[\]!:w]/g;
@@ -1699,7 +1757,8 @@ function feedMarkdown(md, text, line, filter, from = 0, whole = [text, 0]) {
  *   tight, so the tag reads it - not a heading or a table the paragraph turns out, nor link reference
  *   definitions alone (`why` 'tight', the tag's `record`, `after` the text's first line; C37c-F1; a bogus
  *   comment's record carries `bogus` and its `opener`, C37d-F6). An inline record carries
- *   `start`, the line of its span's first `<` (C37-F2).
+ *   `start`, the line of its span's first `<` (C37-F2), and `glued` where a bare link GitHub makes runs
+ *   into a span that starts on that line (`gluedOnLine`), whose remedy is not the escape alone.
  * - `endUnsure` the first of those that leaves the body in doubt, `{ record, line, why }`, so the end
  *   of the file and a table written there too - or null.
  */
@@ -2337,7 +2396,9 @@ export function hiddenLines(lines) {
   for (const entry of pending) {
     const { text, lines: where } = entry;
     entry.spans = [];
-    for (const ref of footnoteRefs(text, refmap, entry.spans)) {
+    // And the bare links, where raw HTML may stand: one that runs into a span changes its remedy (`gluedOnLine`).
+    entry.links = text.includes('<') ? [] : null;
+    for (const ref of footnoteRefs(text, refmap, entry.spans, entry.links)) {
       const bytes = Buffer.byteLength(ref.label, 'utf8');
       const label = bytes >= 1 && bytes <= 1000 ? normalizeLabel(ref.label) : null;
       if (label !== null) refs.add(label);
@@ -2403,7 +2464,24 @@ export function hiddenLines(lines) {
   const earliest = new Map();
   const rowMarks = [];
   const threads = new Map();
-  for (const { text, lines: where, spans, cell, hider: own, foot } of pending) {
+  // Whether a bare link GitHub makes in `text` (`links`) runs up to the first `<` of a raw HTML span that starts on the
+  // 1-based line `line`: GitHub's autolink extension runs a link up to a space or a `<`, so a backslash or a backtick
+  // written before that `<` is taken into the link, and the `<` opens the raw HTML still - the remedy's escape and code
+  // span leave the table in doubt, and GitHub hid it in both modes (the fresh-eyes re-review of ab08129, F2's remedies
+  // r1 to r3, rendered 2026-11-08). A backslash before the link's `:`, or before the dot after its `www`, makes no
+  // link there, as the writers make none (`unglued`).
+  const gluedOnLine = (text, where, spans, links, line) => {
+    if (!links?.length || !spans?.length) return false;
+    const stops = new Set(links.map((link) => linkStop(text, link.end)));
+    let row = 0;
+    let nl = text.indexOf('\n');
+    for (const { start } of spans) {
+      while (nl >= 0 && nl < start) { row += 1; nl = text.indexOf('\n', nl + 1); }
+      if (where[row] + 1 === line && stops.has(start)) return true;
+    }
+    return false;
+  };
+  for (const { text, lines: where, spans, links, cell, hider: own, foot } of pending) {
     if (!spans?.length || (foot && foot.order === undefined)) continue;
     const holder = foot;
     const hider = own ?? (foot ? below(foot, where[0]) : null);
@@ -2450,8 +2528,9 @@ export function hiddenLines(lines) {
     if (!u) continue;
     if (hider) scratch.done = true;
     const { raw, start, markdown, quoted, pi } = u;
+    const glued = !u.record && start !== undefined && gluedOnLine(text, where, spans, links, start);
     const mark = u.record ? { record: u.record, line: u.line, why: u.why }
-      : { record: { kind: u.kind, line: u.line, inline: true, start, ...(raw ? { raw } : {}), ...(markdown ? { markdown, quoted } : {}), ...(pi ? { pi } : {}) }, line: u.line, why: u.why };
+      : { record: { kind: u.kind, line: u.line, inline: true, start, ...(raw ? { raw } : {}), ...(markdown ? { markdown, quoted } : {}), ...(pi ? { pi } : {}), ...(glued ? { glued } : {}) }, line: u.line, why: u.why };
     const key = holder || null;
     if (!earliest.has(key) || u.line < earliest.get(key).line) earliest.set(key, mark);
     if (wasRowOf[where[0]] >= 0) rowMarks.push([wasRowOf[where[0]], mark]);
@@ -3853,15 +3932,22 @@ const ordinal = (n) => ORDINAL[n - 1] ?? `${n}${n % 100 >= 11 && n % 100 <= 13 ?
 const openerNamed = ({ label, nth, of }) => `${of > 1 ? `the ${ordinal(nth)} ` : ''}\`${label}\``;
 function doubtWords({ record, closer, after, why }) {
   const reader = record.markdown ? "GitHub's markdown rendering" : 'the browser';
-  const escape = `write the raw HTML that starts at line ${record.start ?? record.line} in a code span, or escape each \`<\` in it`;
+  // Where a bare link runs into the raw HTML (`glued`), a backslash or a backtick written before its `<` is the link's,
+  // and the escape or the code span left the table in doubt, and hidden on GitHub: the link is undone first, as the
+  // writers undo it (`unglued`; found while fixing the fresh-eyes re-review of ab08129, F2).
+  const glued = Boolean(record.inline && record.glued);
+  const runsIn = glued ? '; a bare web address runs into that raw HTML, and its link takes in a backslash or a backtick written before its `<`' : '';
+  const escape = glued
+    ? `write a backslash before that address's \`:\`, or before the dot after its \`www\`, and escape each \`<\` of the raw HTML that starts at line ${record.start ?? record.line}`
+    : `write the raw HTML that starts at line ${record.start ?? record.line} in a code span, or escape each \`<\` in it`;
   if (why === 'raw') {
     const where = record.inline ? `the raw HTML at line ${record.line} holds` : `an HTML block holds, at line ${record.line},`;
     if (record.pi) {
       return [`${where} a \`<?\` before a character past ASCII, and a \`<\` before its \`>\` that ${reader} reads as part of a `
-        + 'processing instruction if it takes that character for a letter, and as HTML if not', record.inline ? escape : 'write each `<` between that `<?` and the next `>` as `&lt;`'];
+        + `processing instruction if it takes that character for a letter, and as HTML if not${runsIn}`, record.inline ? escape : 'write each `<` between that `<?` and the next `>` as `&lt;`'];
     }
     return [`${where} a \`<${record.raw}>\` start tag that GitHub writes as it stands, and ${reader} reads what GitHub writes `
-      + 'after it as that element\'s text', record.inline ? escape : 'write its `<` as `&lt;`'];
+      + `after it as that element's text${runsIn}`, record.inline ? escape : 'write its `<` as `&lt;`'];
   }
   if (why === 'select') {
     return [`a \`<select>\` at line ${record.line} is left open where its block ends, and the browser drops the tables GitHub `
@@ -3890,7 +3976,7 @@ function doubtWords({ record, closer, after, why }) {
           : record.pi ? `leaves a \`<?\` open in ${reader}, which reads what GitHub writes after it as part of a processing instruction or as HTML`
             : record.quoted ? `leaves a quoted value open in ${reader}, which ends it at the next quote mark GitHub writes, which can come before the table`
               : `leaves a tag open in ${reader}, which ends it at the next \`>\` GitHub writes, which can come before the table`;
-    return [`the raw HTML at line ${record.line} ${reason}`, record.inline ? escape : `write ${openerNamed(record.opener)} at line ${record.line} as \`&lt;${record.opener.label.slice(1)}\``];
+    return [`the raw HTML at line ${record.line} ${reason}${runsIn}`, record.inline ? escape : `write ${openerNamed(record.opener)} at line ${record.line} as \`&lt;${record.opener.label.slice(1)}\``];
   }
   if (after) {
     return [`${blockNamed(record)} is left open where its HTML block ends, and GitHub may close it before the HTML block at `

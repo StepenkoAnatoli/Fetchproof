@@ -1160,6 +1160,39 @@ test('collection-attempts: a KNOWN-UNKNOWN citing an E-row fetched from a URL ho
   assert.deepEqual(findings.filter((f) => f.severity !== 'pass').map((f) => f.detail), []);
 });
 
+// Found while fixing the re-review of c0bdbbf (2026-11-08), C36b-F3: collection-attempts matched a ledger URL in a
+// KNOWN-UNKNOWN's Evidence text as a string, in the text as written. The text is Markdown, and a URL holding a `<` is
+// written there with a backslash before it - as the reader's remedy asks, and as `appendRow` writes a cell, a backslash
+// before its `:` too - or as `%3C` or `&lt;`; so an unknown that named the page it failed to fetch, citing no row,
+// read as never reached for, and failed the gate under --strict. Each URL the text names, read as GitHub shows it, is
+// compared as a URL (`urlKey`). A URL the ledger holds no fetch of is still warned. On the code before, each spelling
+// below was warned.
+test('collection-attempts: a KNOWN-UNKNOWN naming a URL holding a `<` whose fetch failed was reached for, however the cell spells it', () => {
+  const BS = String.fromCharCode(92);
+  const url = 'https://docs.example.com/v1/users/<id>';
+  const tail = ' (a login wall); day one: ask the vendor';
+  const runScrape = (u) => ({ ok: false, url: u, error: 'HTTP 401 - a login wall', cmd: `stub scrape ${u}`, transport: 'stub-transport' });
+  const cases = [
+    ['as appendRow writes it', `tried ${url}${tail}`, 0],
+    ['its < escaped by hand', `tried ${url.replace('<', `${BS}<`)}${tail}`, 0],
+    ['%3C', `tried ${url.replace('<', '%3C')}.${tail}`, 0],
+    ['%3C and %3E', `tried (${url.replace('<', '%3C').replace('>', '%3E')})${tail}`, 0],
+    ['&lt;', `tried ${url.replace('<', '&lt;')}${tail}`, 0],
+    ['another URL', `tried ${url.replace('<id>', `${BS}<other>`)}${tail}`, 1],
+  ];
+  for (const [name, cell, warned] of cases) {
+    const dir = makeProject();
+    assert.equal(collectOne(dir, url, { runScrape, corpus: readCorpus(dir) }).status, 'failed');
+    const byHand = name !== 'as appendRow writes it';
+    appendRow(dir, PATHS.discovery, HEADERS.unknowns, ['U-1', 'What is the rate limit of the users endpoint?', 'It sizes the client queue',
+      'KNOWN-UNKNOWN', byHand ? 'EVIDENCE-CELL' : cell]);
+    if (byHand) corrupt(dir, PATHS.discovery, (text) => text.replace('EVIDENCE-CELL', cell));
+    const corpus = snapshot(dir);
+    assert.deepEqual(corpus.problems.filter((p) => p.kind === 'table-split'), [], `${name}: the contract's table is in doubt`);
+    assert.equal(warnings(runCheck('collection-attempts', corpus)).length, warned, `${name}: ${corpus.unknowns[0].evidence}`);
+  }
+});
+
 test('corroboration: a KNOWN-UNKNOWN is not asked for sources it was never going to have', () => {
   const dir = makePassingProject();
   corrupt(dir, PATHS.discovery, (text) => text.replace('| CLOSED |', '| KNOWN-UNKNOWN |'));

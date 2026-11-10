@@ -5,6 +5,28 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: nine escaping follow-ups - the remedy for raw HTML a bare link runs into, a topic shown as given, a URL in an
+  Evidence text read as GitHub shows it, a plan's URL read as asked for, `audit` printing escaped, a code span GitHub
+  pairs, and the quote check reading only the kit's own escapes** (found while fixing the fresh-eyes re-review of
+  ab08129, F1 and F2, the re-review of c0bdbbf, C36b-F3 and C36b-F5, the re-review of 2fe548f, C15-F2, and the re-review
+  of 86ffe70; and the re-review of 74647cc, C15c-F1 to C15c-F3; ADR-0203, ADR-0207, ADR-0212, ADR-0218 and ADR-0238
+  amended). A row written before the writers undid a bare link glued to raw HTML was refused with a remedy - a code
+  span, or each `<` escaped - that left the table in doubt, and hidden on GitHub: the refusal now says that the address
+  runs into the raw HTML and asks first for a backslash before its `:`, or the dot after its `www`, which, followed,
+  gets the next row written. A topic holding a `<` showed a backslash in the audit and package manifests, in
+  `audit --list` and in `new-project`'s line; they show it as given. `collection-attempts` matched a ledger URL in a
+  KNOWN-UNKNOWN's Evidence text as written, so the URL with its `<` escaped, as `%3C` or as `&lt;` read as never reached
+  for, a FAIL under `--strict`: the text is read as GitHub shows it and each URL in it compared as a URL. Over a page
+  with no title and no sentence, behind a redirect, an untouched row whose URL held a space and whose fetch recorded no
+  URL in its command read as rewritten: a URL the plan asks for counts as asked for too. `audit --show` printed a page's
+  ESC sequence, U+2028 and U+0085 raw: it prints each line escaped, the joiners as typed. `codeSpan` gave a text holding
+  a run of 80 backticks or more a fence GitHub never pairs, and `decompose`'s failed query hid the rest of the map: the
+  fence is one GitHub pairs. The quote check read any two surrogate escapes as the character they name, so a quote
+  spelled wholly in escapes of mathematical bold letters was found (C15c-F1): only an escape the kit writes for a
+  hidden character is read now. What a page's own escape text moves is named in ADR-0238 and pinned by a test
+  (C15c-F2), and three texts that said a contract holding an emoji sequence reads as typed now say that its U+FE0F and a
+  directional mark show as escapes (C15c-F3). Over the repository's 44 corpora no quote's verdict, problem,
+  collection-attempts finding or review state changes. Twelve tests.
 - **Fixed: a split row folds where its Status reads and is refused where GitHub shows another ID or
   Status, a near-miss ID is named and not read, and a retrieval date is an ISO day in every time
   zone** (independent audit 2026-11-04, FP-038 (B-9), FP-037 (B-7) with its cases T10 and T13, FP-012
@@ -118,10 +140,12 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   characters. A request holding U+2028, U+0085, a clipboard write (ESC ] 52 ... BEL) and a tag character was
   printed raw into the collector's reviewer's terminal and context, in the answer for that unknown and in
   `--all`: two lines beginning PASS (C15b-F1). Those lines are escaped now as a page's text is, but for the
-  joiners U+200C and U+200D, so a contract worded in Persian still reads as typed; `--json` was clean and is
-  unchanged. Since the entry below for the re-review of 2fe548f, the excerpt, the Finding and the extractor's
-  pick show a page's hidden characters as escapes, and a sentence copied from them into `[quote: ...]` - a
-  zero-width space, a soft hyphen, a TAB, an emoji's variation selector or a Persian joiner in it - failed
+  joiners U+200C and U+200D, so a word of Persian, an Indic conjunct or an emoji sequence they join still reads
+  as typed, and an emoji's U+FE0F or a directional mark shows as an escape (corrected for the re-review of 74647cc,
+  C15c-F3); `--json` was clean and is unchanged. Since the entry below for the re-review of 2fe548f, the excerpt,
+  the Finding and the extractor's pick show a page's hidden characters as escapes, and a sentence copied from
+  them into `[quote: ...]` - a zero-width space, a soft hyphen, a TAB, an emoji's variation selector or a
+  Persian joiner in it - failed
   `citations/quote-not-found`, a FAIL under every policy, where it had been found (C15b-F4, a regression of
   that entry). The quote comparison now reads each escape the kit prints such a character as, on both sides,
   as the character: the repository's 557 quotes compare as before, and the help says that a sentence copied

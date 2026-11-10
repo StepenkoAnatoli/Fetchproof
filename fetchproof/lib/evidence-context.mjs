@@ -216,8 +216,12 @@ const contractText = (text) => String(text).split(JOINER).map((part, at) => (at 
  * row (`applyRequest`), whose intake asks of `fact` and `blocks` only text of at most 300 characters, so
  * a request's U+2028, U+0085 and clipboard write reached the collector's reviewer as two lines beginning
  * PASS (the re-review of 545851b, C15b-F1; ADR-0218, amended again). The joiners print as typed
- * (`contractText`), as the operator's folder does: escaped, a contract worded in Persian, or holding an
- * Indic conjunct or an emoji sequence, showed escapes in its words, in the one place it is read whole.
+ * (`contractText`), as the operator's folder does: escaped, a word of Persian, an Indic conjunct or an
+ * emoji sequence showed escapes where it is joined, in the one place the contract is read whole. A
+ * contract's other hidden characters show as escapes still - an emoji's U+FE0F, which the rainbow flag
+ * and many such sequences hold, and a directional mark, which a Persian or Arabic text may hold - as a
+ * page's do: a directional mark reorders what a terminal shows, and a variation selector is a hidden
+ * character an agent's context should see (the re-review of 74647cc, C15c-F3; ADR-0218's third amendment).
  */
 export function renderContext(context) {
   if (!context.ok) {

@@ -133,28 +133,74 @@ export function printable(value, { asGiven = [] } = {}) {
   }
 }
 
-// One escape as `printable` and `printableJson` write it: `\xNN`, `\uNNNN`, or `\u{N}` past U+FFFF.
-const PRINTED_ESCAPE = /\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|u\{([0-9a-fA-F]{1,6})\})/g;
-const ESCAPED_ONE = new RegExp(UNPRINTABLE.source, 'u');
+// The joiners U+200C and U+200D, which Persian's words, an Indic conjunct and an emoji sequence are spelled with.
+const JOINER = /(\p{Join_Control})/u;
 
 /**
- * `text` with each escape `printable` writes - `\xNN`, `\uNNNN`, `\u{N}` - read back as the character
- * it names, where that is a character `printable` escapes; every other backslash as it stands, so
- * `\x41` stays four characters. The quote comparison reads both of its sides so (`normalizeForMatch`):
- * evidence-context escapes a page's hidden characters in its excerpt, its Finding and the extractor's
- * pick (ADR-0218, amended), and a sentence copied from them into `[quote: ...]` held `\u200b`, `\xad`
- * or `\x09` where the capture holds the character, and was quote-not-found, a FAIL under every policy
- * (the re-review of 545851b, C15b-F4; ADR-0238). Not an inverse: a page's own six characters `\u2028`
- * print as a real U+2028 does, and both are read as U+2028 - on both sides, so a quote copied from the
- * capture itself compares with it as it did. A surrogate is read as the code unit it names, so a
- * pair written as two escapes, as `printableJson` writes one, reads as its character.
+ * A document a person reads whole, as `printable` writes it, line by line - each line feed, and the carriage
+ * return before one, kept as the line end it is - but for the joiners U+200C and U+200D, which print as typed:
+ * escaped run by run between them, the rule evidence-context keeps for the unknown's own lines (`contractText`,
+ * ADR-0218's second amendment), where a word of Persian, an Indic conjunct or an emoji sequence showed escapes
+ * where it is joined; a joiner begins no line, drives no terminal and spells nothing alone. Every other character
+ * `printable` escapes shows as an escape, an emoji's U+FE0F and a directional mark among them.
+ * Split, not `asGiven`, whose search for its next match starts again at each one: over a long run of joiners that
+ * is quadratic. `audit` prints what it reads from the audit folder so: an audit holds the contract's, the map's and
+ * the brief's words beside a page's text - the evidence rows' Findings and URLs - with no field to tell them apart,
+ * and `audit --show` printed a page's ESC sequence, U+2028 and U+0085 as they were (found while fixing the
+ * re-review of 2fe548f, C15-F2; named in ADR-0218's amendments as not covered; ADR-0218's third amendment).
+ */
+export function printableLines(text) {
+  const lines = String(text).split('\n');
+  return lines.map((line, at) => {
+    const end = at < lines.length - 1 && line.endsWith('\r') ? '\r' : '';
+    const words = end ? line.slice(0, -1) : line;
+    return `${words.split(JOINER).map((part, k) => (k % 2 ? part : printable(part))).join('')}${end}`;
+  }).join('\n');
+}
+
+// The spellings the kit writes a character it escapes in, lower-case hex as each writes it: `printable`'s `\x` and
+// two digits to U+00FF, `\u` and four to U+FFFF, `\u{N}` past it; and JSON's `\u` and four, which JSON.stringify
+// writes for a control it does not write as `\b`, `\t`, `\n`, `\f` or `\r`, and `printableJson` for the rest,
+// two of them for a character past U+FFFF (`high`, `low`).
+const BACKSLASH = String.fromCharCode(92);
+const KIT_ESCAPE = new RegExp(`${BACKSLASH}${BACKSLASH}(?:u(d[89ab][0-9a-f]{2})${BACKSLASH}${BACKSLASH}u(d[c-f][0-9a-f]{2})|x([0-9a-f]{2})|u([0-9a-f]{4})|u[{]([1-9a-f][0-9a-f]{4,5})[}])`, 'g');
+const JSON_SHORT = new Set([0x8, 0x9, 0xa, 0xc, 0xd]);
+const ESCAPED_ONE = new RegExp(UNPRINTABLE.source, 'u');
+const isHigh = (unit) => unit >= 0xd800 && unit <= 0xdbff;
+const isLow = (unit) => unit >= 0xdc00 && unit <= 0xdfff;
+
+/**
+ * `text` with each escape the kit writes for a character `printable` escapes (`KIT_ESCAPE`) read back as that
+ * character, and every other backslash as it stands: `\x41`, `\u00e9` and `\u{1f600}` stay text, and so does a
+ * spelling the kit never writes - `\u{a}`, `\u200B`, `\u000a`. The quote comparison reads both of its sides so
+ * (`normalizeForMatch`): evidence-context escapes a page's hidden characters in its excerpt, its Finding and the
+ * extractor's pick (ADR-0218, amended), and a sentence copied from them into `[quote: ...]` held `\u200b`, `\xad`
+ * or `\x09` where the capture holds the character, and was quote-not-found, a FAIL under every policy (the
+ * re-review of 545851b, C15b-F4; ADR-0238). Not an inverse: a page's own six characters `\u2028` print as a real
+ * U+2028 does, and both are read as U+2028 - on both sides, so a quote copied from the capture itself compares
+ * with it as it did.
+ *
+ * Each surrogate escape was read alone, a lone surrogate being one `printable` escapes, so two of them joined into
+ * any character past U+FFFF - an emoji, or a mathematical letter NFKC folds to ASCII - and a quote whose shown text
+ * was escapes alone was found (the re-review of 74647cc, C15c-F1; ADR-0238, amended). Two read as their character
+ * only where it is one the kit escapes, as `printableJson` writes it, and stay text otherwise; a surrogate escape
+ * with no partner beside it reads as the code unit it names, as `printable` writes one an excerpt's cut left
+ * alone, and never pairs: one beside a raw partner stays text.
  */
 export function unescapePrinted(text) {
-  return String(text).replace(PRINTED_ESCAPE, (escape, byte, unit, point) => {
+  const s = String(text);
+  return s.replace(KIT_ESCAPE, (escape, high, low, byte, unit, point, at) => {
+    if (high) {
+      const pair = String.fromCharCode(Number.parseInt(high, 16), Number.parseInt(low, 16));
+      return ESCAPED_ONE.test(pair) ? pair : escape;
+    }
     const code = Number.parseInt(byte ?? unit ?? point, 16);
-    if (code > 0x10ffff) return escape;
+    if (code > 0x10ffff || (unit !== undefined && JSON_SHORT.has(code))) return escape;
     const character = String.fromCodePoint(code);
-    return ESCAPED_ONE.test(character) ? character : escape;
+    if (!ESCAPED_ONE.test(character)) return escape;
+    if (isHigh(code) && isLow(s.charCodeAt(at + escape.length))) return escape;
+    if (isLow(code) && isHigh(s.charCodeAt(at - 1))) return escape;
+    return character;
   });
 }
 

@@ -3647,6 +3647,66 @@ test('a cell with a URL glued to raw HTML leaves its table judged, and the next 
   }
 });
 
+// Found while fixing the same re-review, F2: a row written before the writers undid the bare link holds
+// a web address glued to raw HTML, and the reader's remedy for it - the raw HTML in a code span, or each
+// of its `<` escaped - left the table in doubt when followed, and GitHub hid it in both modes (the
+// re-review's remedies r1 to r3, rendered 2026-11-08): the link runs up to the `<` and takes in the
+// backslash or the backtick written before it. Where a bare link runs into the raw HTML, the reason says
+// so, and the remedy undoes the link first as the writers do - a backslash before the address's `:`, or
+// before the dot after its `www` (each shape rendered by GitHub in both modes, 2026-11-08, showing the
+// text). Followed, the table is judged and the next row written; raw HTML no link runs into keeps its
+// words. On the code before, the remedy was the code span or the escape alone.
+test('the remedy for raw HTML a bare web address runs into undoes the link first, and followed, gets the table judged', () => {
+  const T = liveTable('OPEN');
+  const BS = String.fromCharCode(92);
+  const BT = String.fromCharCode(96);
+  const E = String.fromCharCode(0xe9);
+  const pi = '<?x > <!-- ?>';
+  const escaped = `${BS}<?x > ${BS}<!-- ?>`;
+  const runsIn = '; a bare web address runs into that raw HTML, and its link takes in a backslash or a backtick written before its `<`';
+  const comment = (at) => `the raw HTML at line ${at} leaves an HTML comment open in the browser, which hides what GitHub writes after it up to the next \`-->\``;
+  const undo = (at) => `a backslash before that address's \`:\`, or before the dot after its \`www\`, and escape each \`<\` of the raw HTML that starts at line ${at}`;
+  // [id, the body's lines, the line of the header in doubt, why, the line the remedy names, the lines with the remedy followed]
+  for (const [id, body, line, why, at, followed] of [
+    ['raw', [`See http://x.example/${pi} b.`], 7, comment(5), 5, [`See http${BS}://x.example/${escaped} b.`]],
+    ['each `<` escaped', [`See http://x.example/${escaped} b.`], 7, comment(5), 5, [`See http${BS}://x.example/${escaped} b.`]],
+    ['code span', [`See http://x.example/${BT}${pi}${BT} b.`], 7, comment(5), 5, [`See http${BS}://x.example/${escaped} b.`]],
+    ['www', [`See www.x.example/${pi} b.`], 7, comment(5), 5, [`See www${BS}.x.example/${escaped} b.`]],
+    ['upper case', [`See HTTPS://x.example/a${pi} b.`], 7, comment(5), 5, [`See HTTPS${BS}://x.example/a${escaped} b.`]],
+    ['raw text', ['See http://x.example/<?x >', 'a <title> ?> end.'], 8,
+      "the raw HTML at line 6 holds a `<title>` start tag that GitHub writes as it stands, and the browser reads what GitHub writes after it as that element's text",
+      5, [`See http${BS}://x.example/${BS}<?x >`, `a ${BS}<title> ?> end.`]],
+    ['pi', [`See http://x.example/<?${E} <title/x> ?> end.`], 7,
+      "the raw HTML at line 5 holds a `<?` before a character past ASCII, and a `<` before its `>` that GitHub's markdown rendering reads as part of a processing instruction if it takes that character for a letter, and as HTML if not",
+      5, [`See http${BS}://x.example/${BS}<?${E} ${BS}<title/x> ?> end.`]],
+  ]) {
+    const text = page([...body, '', T].join('\n'));
+    assert.ok(splits(parseTable(text, HEADERS.unknowns))[0]?.detail.endsWith(` cannot be judged: ${why}${runsIn}, so no check can tell whether GitHub shows it - write ${undo(at)}`), id);
+    assert.equal(refusal(text), `refusing to write to research/DISCOVERY.md: the table at line ${line} cannot be judged: ${why}${runsIn}, so no check can tell whether GitHub shows it. A row written now could go to a table GitHub hides. Write ${undo(at)}, then run again.`, id);
+    const fixed = page([...followed, '', T].join('\n'));
+    assert.deepEqual([statuses(fixed), splits(parseTable(fixed, HEADERS.unknowns)), tableHidden(fixed, HEADERS.unknowns)], [[['U-1', 'OPEN']], [], null], `${id}, followed`);
+  }
+  // A row of the evidence table written so before: refused in these words, and with the remedy followed,
+  // the next row is written.
+  const dir = makeProject();
+  const file = resolve(dir, PATHS.evidence);
+  const old = 'request http://localhost/<?php if ($a > 1) echo "<!--"; ?> before the block';
+  appendRow(dir, PATHS.evidence, HEADERS.evidence, ['E-01', '2026-11-08', 'S', 'https://php.example/one', 'PLACEHOLDER', 'research/raw/a.md']);
+  writeText(file, readText(file).replace('PLACEHOLDER', () => old));
+  const at = readText(file).trimEnd().split('\n').length;
+  let threw = null;
+  try { appendRow(dir, PATHS.evidence, HEADERS.evidence, eCells('E-02')); } catch (err) { threw = err; }
+  assert.equal(threw?.code, 'TABLE_HIDDEN', threw?.message ?? 'the row was written');
+  assert.ok(threw.message.includes(`: ${comment(at)}${runsIn}, so no check can tell whether GitHub shows it.`), threw.message);
+  assert.ok(threw.message.endsWith(` Write ${undo(at)}, then run again.`), threw.message);
+  writeText(file, readText(file).replace(old, () => old.replace('http:', `http${BS}:`).split('<').join(`${BS}<`)));
+  appendRow(dir, PATHS.evidence, HEADERS.evidence, eCells('E-02'));
+  assert.deepEqual(parseTable(readText(file), HEADERS.evidence).rows.map((r) => r.ID), ['E-01', 'E-02']);
+  // Raw HTML that no bare link runs into - a space before its `<` - keeps its words.
+  const apart = tableHidden(page([`See http://x.example/ ${pi} b.`, '', T].join('\n')), HEADERS.unknowns);
+  assert.deepEqual([apart?.reason, apart?.remedy], [comment(5), 'write the raw HTML that starts at line 5 in a code span, or escape each `<` in it']);
+});
+
 // The same re-review, F3: a URL reaches the URL cells as another machine or a search spelled it -
 // `urlProblem` asks only that `new URL()` parse it - and `https://docs.example.com/<?x><!--?>` from a
 // builder's request put the evidence and the sources tables in doubt (GitHub hid both pages after
@@ -3709,6 +3769,36 @@ test('codeSpan holds any text whole', () => {
   assert.equal(codeSpan('docs.example.com'), `${BT}docs.example.com${BT}`);
   assert.equal(codeSpan(`a ${BT}b${BT} <!-- c`), `${BT}${BT}a ${BT}b${BT} <!-- c${BT}${BT}`);
   assert.equal(codeSpan(`${BT}${BT}${BT}x`), `${BT.repeat(4)} ${BT.repeat(3)}x ${BT.repeat(4)}`);
+});
+
+// Found while fixing the re-review of 86ffe70 (2026-11-09; ADR-0207's fourth amendment, not covered): `codeSpan`
+// fenced a text with a run one longer than any it holds, so a text holding a run of 80 backticks or more got a fence
+// of 81 or more, which cmark-gfm pairs none of (`MAXBACKTICKS`), and the text's raw HTML was read: a failed search's
+// query holding a run of 80 and `<?x > <!-- ?>` hid the rest of the map on GitHub in both modes (rendered 2026-11-09).
+// The fence is one GitHub pairs - past 80, the shortest length the text holds no run of - and a text holding every
+// length from 1 to 80 is written as text. Each is placed as decompose places a query, above a table the reader must
+// judge. On the code before, a run of 80 got a fence of 81, and the table below was in doubt.
+test('codeSpan writes a fence GitHub pairs, or the text as text, whatever runs of backticks the text holds', () => {
+  const BT = String.fromCharCode(96);
+  const BS = String.fromCharCode(92);
+  const { codeSpan, tableHidden } = corpusLib;
+  const pi = '<?x > <!-- ?>';
+  const page = (span) => `Search failures:\n\n- ${span} on serpapi: HTTP 503\n\n| ID | Text |\n|---|---|\n| R-1 | after |\n`;
+  for (const [run, fence] of [[79, 80], [80, 1], [81, 1], [200, 1]]) {
+    const text = `rate limits ${BT.repeat(run)} ${pi} docs`;
+    const span = codeSpan(text);
+    assert.equal(span, `${BT.repeat(fence)}${text}${BT.repeat(fence)}`, `a run of ${run}: not a fence of ${fence} around the text`);
+    assert.equal(tableHidden(page(span), ['ID', 'Text']), null, `a run of ${run}: the table below is in doubt`);
+  }
+  // Shorter runs beside a long one, and a text that opens with its run of 80: a space between it and the fence.
+  const both = `${BT.repeat(80)} a ${BT} b ${BT.repeat(2)} ${pi}`;
+  assert.equal(codeSpan(both), `${BT.repeat(3)} ${both} ${BT.repeat(3)}`);
+  assert.equal(tableHidden(page(codeSpan(both)), ['ID', 'Text']), null, 'runs of 80, 1 and 2: the table below is in doubt');
+  // A run of every length from 1 to 80 leaves no fence GitHub pairs: the text is written as text.
+  const every = `${Array.from({ length: 80 }, (_, i) => BT.repeat(i + 1)).join('x')} ${pi} a.b`;
+  const asText = codeSpan(every);
+  assert.equal(asText, every.replace(/[!-/:-@[-`{-~]/g, (c) => `${BS}${c}`), 'not each punctuation character behind a backslash');
+  assert.equal(tableHidden(page(asText), ['ID', 'Text']), null, 'every length: the table below is in doubt');
 });
 
 // The re-review of c0bdbbf (2026-11-08), C36b-F4: `unglued` read the whole text again for each bare URL glued to

@@ -1,6 +1,6 @@
 # ADR-0218 — A command's JSON carries the network's and a package's text redacted and as JSON's own escapes, its lines escape every field the network wrote, and the operator's own folder prints as typed
 
-- **Date:** 2026-11-08 (amended twice on 2026-11-09, below)
+- **Date:** 2026-11-08 (amended twice on 2026-11-09 and on 2026-11-10, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/render.mjs` (`printable`'s `asGiven`; the new `printableJson` and
   `cleanStrings`), `fetchproof/bin/collect-remote.mjs` (`--json`, `die`, the run, status and retry
@@ -10,7 +10,7 @@
   amendment, the download's catch in `collect-remote.mjs` and `fetch_corpus`'s in `mcp.mjs`,
   `fetchproof/lib/evidence-context.mjs` (`renderContext`) and `fetchproof/bin/evidence-context.mjs`
   (`--json`); by the second amendment, the same two catches again and `renderContext`'s lines for the
-  unknown itself
+  unknown itself; by the third, `bin/audit.mjs` and `printableLines` in `render.mjs`
 - **Prompted by:** two residuals of #442, named in ADR-0200's consequences and carried into the
   brief of 2026-11-06 (`fetchproof-audit-rest-brief-2026-11-06.md`, the known open items from
   `fetchproof-p1-fixes-progress.md`, "Residuals"): `collect-remote --json` and the MCP server's
@@ -254,7 +254,7 @@ Consequences:
 - Not covered, as before: the checks' quotes of corpus text, the JSON of `preflight`, `doctor` and
   `measure`, and decompose's progress lines. Found while fixing C15-F2 and not fixed here:
   `audit --show` prints an audit as its file holds it (`bin/audit.mjs`), and an audit holds the
-  evidence rows' Findings and URLs.
+  evidence rows' Findings and URLs. (Covered by the third amendment.)
 
 Trigger to revisit, added: a failed write is found where `UNKNOWN` and the way back to the run are the
 wrong advice - a package held open that picking the run up again meets again: name the write in
@@ -286,7 +286,8 @@ check, refusal, code, exit or file format is added.
    written, the rejected alternative's other reason, which holds - and every other character
    `printable` escapes is escaped. Split on the joiners, not passed as decision 5's `asGiven`, whose
    search starts again at each match: over a long cell of joiners, a received package's, that is
-   quadratic.
+   quadratic. (A word or a sequence the joiners join reads as written; an emoji's U+FE0F and a
+   directional mark show as escapes: the third amendment, item 2.)
 2. **A failed package write over a package already there is named by the folder's real path as typed
    too** (C15b-F2). `writeBytes` resolves a target that exists through `fs.realpathSync` and writes its
    scratch beside the real path, so Node's error names the folder by it: where `--out` or `out_dir`
@@ -340,8 +341,56 @@ Consequences:
   spelling Node's error carries: the first amendment's consequence holds through a link too.
 - A quote copied from the excerpt as printed is found (ADR-0238).
 - Not covered, as before: the contract's other printers - preflight's findings quote DISCOVERY.md, as
-  this record's "the checks' quotes of corpus text" - and `audit --show`.
+  this record's "the checks' quotes of corpus text" - and `audit --show`. (`audit --show`: covered by the third
+  amendment.)
 
 Trigger to revisit, added: a contract is found that the escapes make unreadable beyond its joiners - a
 script that needs another default-ignorable character to be read: keep that one as typed too, with the
 case in hand.
+
+## Amendment, 2026-11-10 - `audit` prints what it reads from the audit folder escaped, and the contract's other hidden characters are named
+
+Two items the amendments above left: `audit --show`, which both name as not covered, and three texts the second made
+false (the re-review of 74647cc, 2026-11-09, C15c-F3, low, words). A bug fix under ADR-0117, done under the instruction
+and decisions this record cites: no flag, check, refusal, code, exit or file format is added.
+
+1. **`audit` prints what it reads from the audit folder escaped, line by line** (found while fixing the re-review of
+   2fe548f, C15-F2; the first amendment's Not covered). `audit --show` printed an audit as its file holds it, and an
+   audit holds the evidence rows' Findings and URLs, a page's text: its ESC, BEL, U+2028, U+0085, U+202E and tag
+   characters reached the terminal raw, and a reader that splits lines on them read three lines beginning PASS. Now
+   `--show` prints the file through `printableLines` (render.mjs) - each line through `printable`, run by run between
+   the joiners U+200C and U+200D, which print as typed, the rule `contractText` keeps for the unknown's lines, as an
+   audit holds the contract's, the map's and the brief's words beside the page's with no field to tell them apart; each
+   line feed, and the carriage return before one, kept as the line end it is. `--list` and the run's own lines print a
+   topic, a version, a slug and a failure's reason the same way.
+2. **The contract's other hidden characters show as escapes, and three texts said otherwise** (C15c-F3). `contractText`
+   keeps the two joiners as typed and nothing else, so an emoji's U+FE0F - which the rainbow flag, heart on fire and the
+   keycaps hold - and a directional mark, U+200F or U+061C, print as escapes in the unknown's lines. The second
+   amendment's item 1 said a contract "holding an Indic conjunct or an emoji sequence, reads as it was written",
+   evidence-context.mjs's comment said the same, and the CHANGELOG that "a contract worded in Persian still reads as
+   typed": true of a word or a sequence the joiners join, not of one holding U+FE0F or of a text holding a mark. The
+   behaviour stands, as this record decides it: a directional mark reorders what a terminal shows of the text after it,
+   the reason decision 1 escapes the format characters by property, and ADR-0238 kept the variation selectors and the
+   marks escaped in the excerpt for that reason; the second amendment's trigger keeps another character as typed only
+   for a contract the escapes make unreadable, and a flag that shows its `\ufe0f`, or a Persian line its `\u200f`, is
+   read. The three texts now say so, and a test pins the lines.
+
+Rejected alternatives:
+
+- **U+FE0F kept as typed too** (the re-review's other remedy, which the second amendment's trigger allows with a case in
+  hand). A run of variation selectors is a hidden text an agent reads, the reason `printable` escapes them by property,
+  and a flag with its selector escaped is still read; kept, it would be a list by character beside `printable`'s
+  properties, which this record's base decision left behind.
+- **`--show` printing the file as it holds it, and its help naming the cost.** The help would send its reader to the
+  file this command prints, and the escapes cost a reader nothing the audit holds: the file, its bytes and its version
+  are unchanged (`IMMUTABLE_AUDIT`).
+
+Consequences:
+
+- `audit --show`, `--list` and the run's lines hold no raw character `printable` escapes but the joiners.
+- evidence-context's unknown lines show an emoji's U+FE0F and a directional mark as escapes, as they did; the texts say
+  so. The first and second amendments' "Not covered" items for `audit --show` are covered here.
+
+Trigger to revisit, added: an audit's reader found needing a character `printableLines` escapes as typed - a script
+that needs another default-ignorable character to be read: keep that one as typed too, as the second amendment's
+trigger says for the contract.

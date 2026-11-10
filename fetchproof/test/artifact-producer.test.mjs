@@ -724,6 +724,19 @@ test('the package name never carries the topic, and falls back to the run id', (
   assert.ok(!built.name.includes('Dana'), 'the topic must never be in the filename');
 });
 
+// Found while fixing the fresh-eyes re-review of ab08129 (2026-11-08), and named in ADR-0207's amendment of that date
+// as not covered: the map holds its topic as one line of Markdown (`escapeLine`), and the package's manifest, which is
+// plain text, carried it so - a backslash before a `<`. It carries the topic as GitHub shows it now, as it was given.
+// On the code before, the manifest's topic held the backslash.
+test('the package manifest carries a topic holding a `<` as given, with no backslash the Markdown escape wrote', async () => {
+  const { escapeLine } = await import('../lib/corpus.mjs');
+  const topic = 'Styling the <select> element';
+  const root = collectedProject();
+  writeText(resolve(root, 'research/MAP.md'), readText(resolve(root, 'research/MAP.md')).replace('Fixture topic', escapeLine(topic)));
+  assert.equal(readCorpus(root).map.topic, escapeLine(topic), 'the fixture did not hold the topic as the scaffold writes it');
+  assert.equal(build(root).manifest.topic, topic);
+});
+
 test('the run id is required, and the API version is recorded with it', () => {
   const root = collectedProject();
   assert.throws(() => createArtifact({ root, ...IDENTITY, workflowRunId: undefined }), /workflowRunId is required/);

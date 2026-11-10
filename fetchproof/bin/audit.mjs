@@ -6,7 +6,7 @@
 
 import { parseFlags, refuseUnknownFlags, checkFlagValues, PATHS, kitCommand, writeFailure, exitAfterFlush } from '../lib/core.mjs';
 import { writeAudit, listVersions, resolveVersion, zipAudit, readAuditFile } from '../lib/audit.mjs';
-import { heading } from '../lib/render.mjs';
+import { heading, printableLines } from '../lib/render.mjs';
 import { isGatedOrRefuse } from '../lib/gate.mjs';
 import { GATE_MARKERS } from '../lib/scaffold.mjs';
 const { flags } = parseFlags(process.argv.slice(2));
@@ -24,6 +24,12 @@ if (flags.topic !== undefined && !flags.zip) {
   process.exit(2);
 }
 const root = process.cwd();
+// What this command reads from research/audits/ - an audit's text, the manifest's topics, slugs and file names -
+// travels with the corpus and holds a page's text and a request's words: it is printed through `printableLines`,
+// so a page's ESC sequence, U+2028 or U+0085 prints as an escape, not as a terminal's command or a line of its
+// making, and the contract's joiners print as typed (found while fixing the re-review of 2fe548f, C15-F2;
+// ADR-0218, amended).
+const shown = printableLines;
 
 if (flags.help) {
   process.stdout.write(`audit - the immutable, pasteable snapshot of one research pass.
@@ -66,9 +72,9 @@ if (flags.zip) {
     process.exit(2);
   }
   if (!result.ok) {
-    process.stderr.write(`${result.reason}\n`);
-    if (result.known?.length) process.stderr.write(`known topics: ${result.known.join(', ')}\n`);
-    if (result.fix) process.stderr.write(`${result.fix}\n`);
+    process.stderr.write(`${shown(result.reason)}\n`);
+    if (result.known?.length) process.stderr.write(`known topics: ${shown(result.known.join(', '))}\n`);
+    if (result.fix) process.stderr.write(`${shown(result.fix)}\n`);
     process.exit(result.exit);
   }
   process.stdout.write(`${result.file}  (${result.count} file(s), ${result.bytes} bytes)\n`);
@@ -79,7 +85,7 @@ if (flags.list) {
   const { topics } = listVersions(root);
   if (!topics.length) { process.stdout.write('no audits yet\n'); process.exit(0); }
   for (const topic of topics) {
-    process.stdout.write(`${topic.slug}  latest v${topic.latest}  [${topic.versions.map((v) => `v${v}`).join(' ')}]  ${topic.topic}\n`);
+    process.stdout.write(`${shown(`${topic.slug}  latest v${topic.latest}  [${topic.versions.map((v) => `v${v}`).join(' ')}]  ${topic.topic}`)}\n`);
   }
   await exitAfterFlush(0);
 }
@@ -88,15 +94,15 @@ if (typeof flags.show === 'string') {
   const { known } = listVersions(root);
   const slug = known.includes(flags.show) ? flags.show : known.find((k) => k.startsWith(flags.show));
   if (!slug) {
-    process.stderr.write(`no audits for "${flags.show}". Known topics: ${known.join(', ') || '(none)'}\n`);
+    process.stderr.write(`no audits for "${flags.show}". Known topics: ${shown(known.join(', ')) || '(none)'}\n`);
     process.exit(1);
   }
   const held = resolveVersion(root, slug, typeof flags.version === 'string' ? flags.version : null);
-  if (!held) { process.stderr.write(`no such version for "${slug}"\n`); process.exit(1); }
-  if (!held.main) { process.stderr.write(`the manifest records no audit file for "${slug}" v${held.version}\n`); process.exit(1); }
+  if (!held) { process.stderr.write(`no such version for "${shown(slug)}"\n`); process.exit(1); }
+  if (!held.main) { process.stderr.write(`the manifest records no audit file for "${shown(slug)}" v${shown(held.version)}\n`); process.exit(1); }
   const read = readAuditFile(root, held.main);
-  if (read.text === null) { process.stderr.write(`${read.reason}${read.outside ? ` - refusing to show it. Repair ${PATHS.audits}/index.json` : ''}\n`); process.exit(1); }
-  process.stdout.write(read.text);
+  if (read.text === null) { process.stderr.write(`${shown(read.reason)}${read.outside ? ` - refusing to show it. Repair ${PATHS.audits}/index.json` : ''}\n`); process.exit(1); }
+  process.stdout.write(shown(read.text));
   await exitAfterFlush(0);
 }
 
@@ -129,23 +135,24 @@ try {
   process.exit(2);
 }
 if (!result.written) {
-  process.stdout.write(`${result.reason}\n`);
+  process.stdout.write(`${shown(result.reason)}\n`);
   process.exit(result.verdict && !result.verdict.pass ? 1 : 0);
 }
 
-process.stdout.write(`${heading(`audit v${result.version}`)}\n`);
-process.stdout.write(`${result.main}\n`);
-for (const file of result.subtopics) process.stdout.write(`${file}\n`);
+const version = shown(result.version);
+process.stdout.write(`${heading(`audit v${version}`)}\n`);
+process.stdout.write(`${shown(result.main)}\n`);
+for (const file of result.subtopics) process.stdout.write(`${shown(file)}\n`);
 if (result.continued) {
-  process.stdout.write(`\ncontinuing ${result.continued.as} as v${result.version}: the slug spelling changed, the topic did not\n`
-    + `  (it would be ${result.continued.from} today; audits keep the name they were first written under)\n`);
+  process.stdout.write(`\ncontinuing ${shown(result.continued.as)} as v${version}: the slug spelling changed, the topic did not\n`
+    + `  (it would be ${shown(result.continued.from)} today; audits keep the name they were first written under)\n`);
 }
 const others = held.filter((slug) => slug !== result.slug);
 if (!held.includes(result.slug) && others.length) {
-  process.stdout.write(`\nThis started a NEW topic, \`${result.slug}\` - the map's topic line decides the\n`
-    + `slug, and it does not match the one audits are already held under: ${others.join(', ')}.\n`
+  process.stdout.write(`\nThis started a NEW topic, \`${shown(result.slug)}\` - the map's topic line decides the\n`
+    + `slug, and it does not match the one audits are already held under: ${shown(others.join(', '))}.\n`
     + 'Audits are never rewritten, so both chains stay; `audit.mjs --list` shows them, and\n'
     + '`--zip` needs to be told which one.\n');
 }
-const topicFlag = others.length ? ` --topic ${result.slug}` : '';
+const topicFlag = others.length ? ` --topic ${shown(result.slug)}` : '';
 process.stdout.write(`\nOne attachment instead of ${result.subtopics.length + 1} pastes:\n  ${kitCommand('audit.mjs', `--zip${topicFlag}`)}\n`);

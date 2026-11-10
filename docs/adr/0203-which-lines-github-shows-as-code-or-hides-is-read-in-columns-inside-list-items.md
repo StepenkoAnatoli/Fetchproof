@@ -1,9 +1,9 @@
 # ADR-0203 — Which lines GitHub shows as code or hides is read in columns, inside list items
 
-- **Date:** 2026-11-06 (amended 2026-11-07, 2026-11-08 and 2026-11-09)
+- **Date:** 2026-11-06 (amended 2026-11-07 to 2026-11-10)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/corpus.mjs` (`hiddenLines`, `footnoteRefs`, `feedHtml`, `parseTable`,
-  `notATable`, `tableHidden`)
+  `notATable`, `tableHidden`; by the amendment of 2026-11-10, `doubtWords`)
 - **Prompted by:** the fresh-eyes review of PR #441 (2026-11-06), findings 3 and 4, the
   re-review of its fix (2026-11-06), findings 1-5, the re-review of 9b9afaa (2026-11-07),
   findings F-A to F-E and N1, the re-review of 88fe19a (2026-11-07), findings F2-F6, the
@@ -964,3 +964,46 @@ Rejected alternatives:
 Trigger to revisit: as the amendments above; or a render of a paragraph past a footnote definition or link reference
 definitions in a tight list item that the reader reads otherwise; or a cmark-gfm release that marks a blank line on
 another block (blocks.c, `add_text_to_container`).
+
+## Amendment, 2026-11-10 - raw HTML a bare web address runs into is named, and its remedy undoes the link first
+
+ADR-0207's first amendment (2026-11-08) recorded as not covered that where a bare URL runs into raw HTML, in a row
+written before the writers escaped it, this record's remedy - write the raw HTML that starts at a line in a code span,
+or escape each `<` in it - does not work, and left this record's words as they were. GitHub's autolink extension runs
+the link up to the first space or `<` and takes in a backslash or a backtick written before that `<`, which then opens
+the raw HTML still. Followed, the remedy left the table in doubt in the kit and hidden on GitHub in both modes (the
+fresh-eyes re-review of ab08129, 2026-11-08, F2's remedies r1 to r3; frozen renders 4d7e6f50, e8364ac1 and 8a501a7f of
+ADR-0239's corpus). Found while fixing that finding. A bug fix under ADR-0117, done under the owner's instruction of
+2026-11-06 and decisions of 2026-11-08 (D4): no check, flag, refusal, code or format is added, and which tables are in
+doubt is unchanged - only the words of one shape.
+
+Decision: where a bare link GitHub makes - read as the reader reads it (`footnoteRefs`: `urlMatch` at a `:`,
+`wwwMatch` at a `w`, outside every bracket) - stops at the first `<` of a raw HTML span that starts on the line the
+remedy names (`gluedOnLine` in `hiddenLines`; the record's `glued`), the reason adds "a bare web address runs into that
+raw HTML, and its link takes in a backslash or a backtick written before its `<`", and the remedy reads "write a
+backslash before that address's `:`, or before the dot after its `www`, and escape each `<` of the raw HTML that starts
+at line N". That is the shape the writers write (`unglued`, ADR-0207's first amendment), which GitHub shows as the text,
+with no link, in both modes (frozen renders 394923ae, 71f7c2b7, 39b2f819, 580ac8fe and 1ea01281, 2026-11-08).
+Followed, the kit judges the table and the next row is written. Raw HTML no bare link runs into keeps the code span or
+the escape. Over the repository's 44 corpora no problem reads otherwise, and over ADR-0239's 2,495 frozen pages no
+verdict moves; 55 of them get these words (read 2026-11-10).
+
+Rejected alternatives:
+
+- **An autolink, `<url>`, as the remedy** (the follow-up's own example). ADR-0207's first amendment rejected it for the
+  writers, and its reasons hold for a person who follows the words: the quote comparison drops a backslash but not `<`
+  or `>`, so a quote copied from the cell would no longer match its capture, and a `www.` address is no autolink
+  between angle brackets unless a scheme is written into it, which changes the text.
+- **A space after the address, or `&lt;` for its `<`** (the re-review's r4 and r6, which GitHub shows): each changes the
+  text a quote is compared on, as that amendment found.
+- **Every inline remedy worded so.** Where no link runs into the span, a backslash before a `:` asks for a change that
+  undoes nothing.
+
+Consequences:
+
+- A row written before the writers undid the bare link is refused with words that, followed, get the next row written.
+- The remedy asks for the backslash wherever a bare link runs into a raw HTML span that starts on the line it names,
+  though the span in doubt may be another one on that line; followed there, it costs a backslash that undoes a link.
+
+Trigger to revisit: GitHub's autolink extension ends a bare link otherwise (ADR-0207's trigger) - read it as GitHub
+does in `urlMatch`, `wwwMatch` and `linkStop`, and the remedy follows.

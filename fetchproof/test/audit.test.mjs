@@ -692,3 +692,23 @@ test('the audit prints a gate warning carrying raw HTML from outside with its th
   }
   assert.ok(text.includes(`charset "${BS}<?x > ${BS}<!-- ?>"`), text.slice(0, 1500));
 });
+
+// Found while fixing the fresh-eyes re-review of ab08129 (2026-11-08), and named in ADR-0207's amendment of that date
+// as not covered: the map holds its topic as one line of Markdown (`escapeLine`), a backslash before a `<`, and the
+// audit stored and listed it so in its manifest, which is plain text. The manifest holds the topic as GitHub shows it;
+// the audit's heading keeps the map's Markdown, and the fingerprint the map's text, so an unchanged corpus keeps its
+// version. On the code before, the manifest held the backslash.
+test('the audit manifest stores a topic holding a `<` as given, and the audit heading keeps it escaped', async () => {
+  const { escapeLine } = await import('../lib/corpus.mjs');
+  const topic = 'Styling the <select> element';
+  const dir = makePassingProject();
+  corrupt(dir, PATHS.map, (text) => text.replace('Fixture topic', escapeLine(topic)));
+  const out = writeAudit(dir, { force: true, env: {} });
+  assert.equal(out.written, true, out.reason);
+  assert.equal(out.slug, 'styling-the-select-element');
+  assert.equal(readManifest(dir).topics[out.slug].topic, topic, 'the manifest does not hold the topic as given');
+  assert.deepEqual(listVersions(dir).topics.map((t) => t.topic), [topic]);
+  assert.equal(readText(resolve(dir, out.main)).split('\n')[0].startsWith(`# Audit - ${escapeLine(topic)} (v0.1, `), true, 'the audit heading is not Markdown that shows the topic');
+  const again = writeAudit(dir, { env: {} });
+  assert.equal(again.written, false, 'an unchanged corpus earned a new version');
+});

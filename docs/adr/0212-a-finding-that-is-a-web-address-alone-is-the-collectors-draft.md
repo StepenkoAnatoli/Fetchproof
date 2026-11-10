@@ -1,6 +1,6 @@
 # ADR-0212 — A Finding that is a web address alone, over a page with no title and no sentence, is the collector's draft
 
-- **Date:** 2026-11-08 (amended the same day, below)
+- **Date:** 2026-11-08 (amended the same day and on 2026-11-10, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/artifact-state.mjs` (`findingsReviewState`)
 - **Prompted by:** the fresh-eyes re-review of ab08129 (2026-11-08), a lead its breaker found
@@ -92,7 +92,35 @@ Consequences: such a row reads as unrewritten where the ledger's command names t
 every entry a transport wrote does. An entry whose command names no URL leaves the space case to the
 lone-URL rule, which misses it; and one whose command does not quote the URL - none a transport
 writes - is read up to its space. The repository's corpora with evidence read as before (44, read
-2026-11-08).
+2026-11-08). (A URL the plan asks for is read too since the
+amendment of 2026-11-10.)
 
 Trigger to revisit: as above; and a transport writes its command otherwise than `command()` does -
 read the URL asked for as it writes it.
+
+## Amendment, 2026-11-10 - a URL the plan asks for is the collector's draft too
+
+The first amendment reads the URL asked for from the ledger's command and named what that leaves: "An entry whose
+command names no URL leaves the space case to the lone-URL rule, which misses it". Found while fixing the re-review of
+c0bdbbf, C36b-F5: asked for as `http://api.example.invalid/v1/a b`, fetched as `.../a%20b` over a page with no title
+and no sentence (`{"rpm": 60}`), an untouched row read as rewritten - `reviewed: true` - where the entry's command was
+empty, said `agent page fetch`, or named another URL: a ledger an older collector wrote, or a transport that records
+none. A bug fix under ADR-0117, done under the instruction and decisions this record cites; no key or format is added.
+
+Decision: there, a Finding the same as a URL the plan asks for (`research/plan.json`'s `urls`, each a URL or one with
+its reason, as `planProblems` reads them), compared as ADR-0208 compares a draft (`sameAsDrafted`), is the collector's
+draft too. The collector fetches the plan's URLs as written and drafts the one it asked for, so the plan names it where
+the command does not.
+
+Rejected alternatives:
+
+- **Let the lone URL hold a space**, and **a new key for the URL asked for**: the first amendment's reasons hold.
+- **Read the request plans too** (`research/requests/`). auto-collect's transports write the URL asked for into the
+  command, which the first amendment reads; read too, the requests would add a reader of files this state never read,
+  for no fetch the kit makes.
+
+Consequences: such a row reads as unrewritten where the plan names its URL. Left: a fetch whose command names no URL, of
+a URL the plan does not name, that holds a space - none the kit's collectors make. The repository's 44 corpora read as
+before (2026-11-10).
+
+Trigger to revisit: as above; and a collector found fetching a URL that neither its command nor the plan names.

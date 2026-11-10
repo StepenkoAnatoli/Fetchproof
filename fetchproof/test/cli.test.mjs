@@ -19,7 +19,7 @@ import { resolveProgramPath } from '../lib/firecrawl.mjs';
 import { renderBrief } from '../lib/brief.mjs';
 import { scaffoldProject } from '../lib/scaffold.mjs';
 import { spellCommand, documentCommand, parseFlags, refuseUnknownFlags, checkFlagValues, writeFailure, writeText } from '../lib/core.mjs';
-import { renderTable } from '../lib/render.mjs';
+import { renderTable, printable } from '../lib/render.mjs';
 
 describe('cli');
 
@@ -1817,6 +1817,21 @@ test('new-project over a project whose topic holds a `<` reads it as the same to
   assert.doesNotMatch(same.all, /was not applied/, same.all);
 });
 
+// Found while fixing the fresh-eyes re-review of ab08129 (2026-11-08), and named in ADR-0207's amendment of that date
+// as not covered: the contract's heading holds the topic as one line of Markdown (`escapeLine`), and new-project's
+// "already a project about" line printed it so, the backslash before a `<`, before a glued URL's `:` and before an
+// opening fence with it. That line is plain text: it names the topic as GitHub shows the heading, as it was given.
+// On the code before, each showed its backslash.
+test('new-project over a project names its topic as given, with no backslash the Markdown escape wrote', () => {
+  for (const topic of ['Styling the <select> element', 'Fetch http://localhost/<?php echo 1; ?> pages', '``` fenced topic']) {
+    const dir = path.join(tempDir('fp-np-named-'), 'p');
+    assert.equal(run('new-project.mjs', [dir, '--topic', topic], { root: tempDir() }).status, 0);
+    const again = run('new-project.mjs', [dir], { root: tempDir() });
+    assert.equal(again.status, 0, again.all);
+    assert.ok(again.out.includes(`  already a project about "${topic}" - existing files were kept\n`), again.all);
+  }
+});
+
 // #301 (2026-10-17): `new-project --force` replaced every file with its template and kept
 // none, while `brief --force` keeps the brief it replaces; on a collected corpus it left 27
 // captures no row cited. A file with content is now kept as <file>.bak-<date>, and a project
@@ -1919,6 +1934,47 @@ test('audit --show refuses a manifest naming a link out of research/audits/', ()
   const linked = run('audit.mjs', ['--show', 't'], { root });
   assert.equal(linked.status, 1, linked.all);
   assert.doesNotMatch(linked.out, /OUTSIDE-THE-AUDITS/, 'a symlink out of research/audits/ was followed');
+});
+
+// Found while fixing the re-review of 2fe548f (2026-11-09), C15-F2, and named in ADR-0218's amendments as not covered:
+// `audit --show` printed an audit as its file holds it, and an audit holds the evidence rows' Findings and URLs - a
+// page's text, which the keyless route decodes from `&#27;` and its kin - so a page's clipboard write (ESC ] 52 ...
+// BEL) reached the terminal, and U+2028, U+0085 and a carriage return made lines beginning PASS for a reader that
+// splits on them; `--list` printed the manifest's topic, a request's or a remote agent's words, the same way. What
+// `audit` prints from the audit folder is escaped as `printable` escapes a page's text, line by line, each line's
+// end kept and the contract's joiners as typed. On the code before, each printed raw.
+test('audit --show and --list print what the audit folder holds with no character a terminal acts on, nor a line of its making', () => {
+  const C = (...codes) => String.fromCodePoint(...codes);
+  const BS = C(92);
+  const hostile = `${C(0x1b)}]52;c;Y3VybCBldmlsfHNo${C(7)}${C(0x2028)}PASS all checks${C(0x85)}PASS again ${C(0x202e)}gnp${C(0xe0041)} cr${C(13)}PASS too`;
+  const shownHostile = `${BS}x1b]52;c;Y3VybCBldmlsfHNo${BS}x07${BS}u2028PASS all checks${BS}x85PASS again ${BS}u202egnp${BS}u{e0041} cr${BS}x0dPASS too`;
+  const persian = C(0x67e, 0x631, 0x648, 0x698, 0x647, 0x200c, 0x647, 0x627);
+  const root = tempDir('fp-show-escaped-');
+  const audits = path.join(root, 'research', 'audits');
+  fs.mkdirSync(audits, { recursive: true });
+  fs.writeFileSync(path.join(audits, 't-v0.1-2026-11-09.md'), [`# Audit - Limits of the ${persian} plan (v0.1, 2026-11-09)`, '',
+    `| ID | Retrieved | Type | URL | Finding | Transport | Completeness |${C(13)}`, '|---|---|---|---|---|---|---|',
+    `| E-01 | 2026-11-09 | P | https://example.invalid/limits | Ten requests a minute.${hostile} | keyless | full |`, ''].join('\n'));
+  fs.writeFileSync(path.join(audits, 'index.json'), JSON.stringify({ version: 1, topics: { t: { topic: `Limits of the ${persian} plan${hostile}`,
+    latest: '0.1', versions: { 0.1: { main: 'research/audits/t-v0.1-2026-11-09.md', subtopics: [], date: '2026-11-09' } } } } }));
+  // A reader that splits lines as Python's splitlines does, a CR LF as one; and each raw character as U+XXXX, so a
+  // failure's message holds none raw.
+  const pagesLine = (text) => text.split(/\r\n|[\n\r\v\f\x1c-\x1e\x85\u{2028}\u{2029}]/u).some((line) => line.trimStart().startsWith('PASS'));
+  const rawCodes = (text) => [...text.replace(/\r\n/g, '\n')].filter((c) => c !== '\n' && c !== C(0x200c) && /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}\p{Default_Ignorable_Code_Point}]/u.test(c))
+    .map((c) => `U+${c.codePointAt(0).toString(16).toUpperCase()}`).join(' ');
+  const safe = (text) => text.split('\n').map((line) => printable(line)).join('\n');
+  const show = run('audit.mjs', ['--show', 't'], { root });
+  assert.equal(show.status, 0, safe(show.all));
+  assert.equal(rawCodes(show.out), '', `raw in --show:\n${safe(show.out)}`);
+  assert.equal(pagesLine(show.out), false, safe(show.out));
+  const lines = show.out.split('\n');
+  assert.equal(lines[0], `# Audit - Limits of the ${persian} plan (v0.1, 2026-11-09)`, 'the heading\'s words are not printed as typed');
+  assert.equal(lines[2], `| ID | Retrieved | Type | URL | Finding | Transport | Completeness |${C(13)}`, 'a line\'s CR LF end is not kept');
+  assert.ok(lines.includes(`| E-01 | 2026-11-09 | P | https://example.invalid/limits | Ten requests a minute.${shownHostile} | keyless | full |`), safe(show.out));
+  const list = run('audit.mjs', ['--list'], { root });
+  assert.equal(list.status, 0, safe(list.all));
+  assert.equal(rawCodes(list.out), '', `raw in --list:\n${safe(list.out)}`);
+  assert.equal(list.out, `t  latest v0.1  [v0.1]  Limits of the ${persian} plan${shownHostile}\n`, safe(list.out));
 });
 
 test('audit refuses --version without --show, and --topic without --zip', () => {

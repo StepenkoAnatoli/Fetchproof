@@ -140,14 +140,18 @@ function unwrap(quote) {
  * and the space a transport writes beside punctuation (ADR-0192).
  */
 export function normalizeForMatch(text) {
-  // First, each escape `printable` writes, read as the character it names (`unescapePrinted`), so
-  // that what follows treats it as the character. evidence-context prints a page's hidden
-  // characters as escapes in its excerpt, its Finding and the extractor's pick, and a sentence
-  // copied from them, as the kit's guidance has a quote copied, held the escape where the capture
-  // holds the character: a zero-width space, a soft hyphen, a TAB, an emoji's variation selector or
-  // a Persian joiner made it quote-not-found, a FAIL under every policy, which it had not been while
-  // the excerpt printed them raw (the re-review of 545851b, C15b-F4; ADR-0238). Read on both sides,
-  // so a capture's own text of that shape, and a quote copied from it, compare as one.
+  // First, each escape the kit writes for a character `printable` escapes, read as the character it
+  // names (`unescapePrinted`), so that what follows treats it as the character. evidence-context
+  // prints a page's hidden characters as escapes in its excerpt, its Finding and the extractor's
+  // pick, and a sentence copied from them, as the kit's guidance has a quote copied, held the escape
+  // where the capture holds the character: a zero-width space, a soft hyphen, a TAB, an emoji's
+  // variation selector or a Persian joiner made it quote-not-found, a FAIL under every policy, which
+  // it had not been while the excerpt printed them raw (the re-review of 545851b, C15b-F4; ADR-0238).
+  // No other escape is read: two surrogate escapes of a character the kit prints as it is had joined
+  // into it, so a quote spelled wholly in escapes was found (the re-review of 74647cc, C15c-F1). Read
+  // on both sides, so a capture's own text of that shape, and a quote copied from it, compare as one;
+  // a quote that leaves such a text out is found, and one that drops its backslash is not (C15c-F2,
+  // decided in ADR-0238's amendment: read on the quote's side alone, a word-for-word copy would fail).
   return unescapePrinted(String(text ?? ''))
     .normalize('NFKC')
     // Unicode's format characters (General_Category=Cf): the soft hyphen a PDF extractor

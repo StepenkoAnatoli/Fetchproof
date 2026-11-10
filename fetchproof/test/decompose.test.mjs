@@ -846,3 +846,25 @@ test('the map written over a topic and search results holding raw HTML keeps its
   }
   assert.ok(map.includes(`: HTTP 500 ${esc} upstream`), 'the vendor error is not written with its HTML escaped');
 });
+
+// Found while fixing the re-review of 86ffe70 (2026-11-09; ADR-0207's fourth amendment, not covered): the map lists a
+// failed search's query in a code span (`codeSpan`), which fenced a query holding a run of 80 backticks with 81, a
+// fence GitHub pairs none of, so the query's raw HTML was read and hid the rest of the map on GitHub in both modes,
+// and the reader put the map's end in doubt. The query is fenced as GitHub pairs a span now. On the code before, the
+// fence was 81 and a table written at the map's end was in doubt.
+test('the map lists a failed query holding a run of 80 backticks and raw HTML with nothing after it in doubt', () => {
+  const BT = String.fromCharCode(96);
+  const dir = makeProject();
+  const topic = `rate limits ${BT.repeat(80)} <?x > <!-- ?> docs`;
+  const adapter = {
+    name: 'stub-transport',
+    search: (query) => ({ ok: false, query, results: [], error: 'HTTP 503' }),
+    runScrape: (url) => ({ ok: false, url, error: 'not fetched in this test' }),
+  };
+  decompose(dir, { topic, adapter, maxScrapes: 0, log: () => {} });
+  const map = readText(resolve(dir, PATHS.map));
+  const line = map.split('\n').find((l) => l.startsWith('- ') && l.endsWith(' on stub-transport: HTTP 503'));
+  assert.ok(line, `the failed query is not listed:\n${map}`);
+  assert.equal(line, `- ${BT}${topic}${BT} on stub-transport: HTTP 503`, 'the query is not in a fence GitHub pairs');
+  assert.equal(tableHidden(map, ['ID', 'Text']), null, 'a table written at the map\'s end is in doubt');
+});

@@ -8,7 +8,7 @@
 // the verdict's single judgement, in lib/preflight.mjs.
 
 import { hostOf, siteOf, PATHS, HEADERS, resolve, exists, ageInDays, isoDay, urlKey, readText, kitCommand, compareText } from './core.mjs';
-import { captureOf, traceOf, citedIds, nearMissIds, stripReviewNotes, parseCapture, ledgerRank, requestedUrl, malformedOverridesDetail } from './corpus.mjs';
+import { captureOf, traceOf, citedIds, nearMissIds, stripReviewNotes, parseCapture, ledgerRank, requestedUrl, malformedOverridesDetail, shownText } from './corpus.mjs';
 import { documentGroups, closestPair, MIN_SHINGLES, SHINGLE_WORDS } from './similarity.mjs';
 import { coverageOfUniversals } from './dimensions.mjs';
 import { verifyLedger } from './provenance.mjs';
@@ -1238,6 +1238,23 @@ function evidenceSupersession(corpus) {
 
 // ---------------------------------------------------------------- 10. collection-attempts
 
+// The http(s) URLs a cell names, read as GitHub shows it (`shownText`): each run from a scheme to the next white space,
+// and that run with its trailing punctuation off, one character at a time up to `TRAILING` of them, as a sentence or a
+// bracket may end there; a longer tail is no URL's, and each try parses the run again.
+const TRAILING = 8;
+function namedUrls(text) {
+  const out = [];
+  for (const [run] of shownText(text).matchAll(/https?:\/\/\S+/gi)) {
+    let url = run;
+    for (let cut = 0; url && cut <= TRAILING; cut += 1) {
+      out.push(url);
+      if (!/[!-/:-@[-`{-~]$/.test(url)) break;
+      url = url.slice(0, -1);
+    }
+  }
+  return out;
+}
+
 function collectionAttempts(corpus) {
   const out = [];
   let reached = null;
@@ -1251,11 +1268,18 @@ function collectionAttempts(corpus) {
     // neighbours compare it: the writers write the cell with its `<` as `%3C` (ADR-0207), and the
     // ledger keeps the URL as fetched, so compared as strings a page the kit fetched read as
     // never reached for, and failed the gate under --strict (the re-review of c0bdbbf, C36b-F3).
+    // A URL the Evidence text names is compared so too: the text is Markdown, and a URL holding a `<` is written there
+    // with a backslash before it - as the reader's remedy asks, and as `appendRow` writes a cell, a backslash before its
+    // `:` too - or as `%3C`, as the writers write a URL cell, or `&lt;`. Matched as a string in the cell as written, a
+    // KNOWN-UNKNOWN that named the page it failed to fetch read as never reached for, and failed the gate under
+    // --strict (found while fixing the re-review of c0bdbbf, C36b-F3). Read as GitHub shows it (`shownText`), each
+    // URL it names is compared by `urlKey`; the cell as written is still matched as a string.
     const citedUrls = unknown.cites
       .map((id) => corpus.evidence.find((row) => row.id.toUpperCase() === id.toUpperCase())?.url)
       .filter(Boolean);
     reached ??= new Set(corpus.ledger.entries.filter((entry) => entry.url).map((entry) => urlKey(entry.url)));
     const attempted = citedUrls.some((url) => reached.has(urlKey(url)))
+      || namedUrls(unknown.evidence).some((url) => reached.has(urlKey(url)))
       || corpus.ledger.entries.some((entry) => entry.url && unknown.evidence.includes(entry.url));
     if (attempted) continue;
     out.push(finding('warn', 'collection-attempts', 'unknown-attempted',

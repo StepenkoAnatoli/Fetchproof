@@ -2257,3 +2257,28 @@ test('an untouched row over a title-less page behind a redirect is unrewritten w
   writeText(file, readText(file).replace(`| ${asked} |`, '| The API allows 60 requests a minute. |'));
   assert.deepEqual(findingsReviewState(dir, readCorpus(dir)).unrewritten, [], 'a claim written over the draft did not count as a rewrite');
 });
+
+// Found while fixing the re-review of c0bdbbf (2026-11-08), C36b-F5: the URL asked for is read from the ledger's
+// command, and a fetch whose command names no URL - a ledger an older collector wrote, a transport that records none -
+// left the case to the lone-URL rule, which a URL holding a space misses: behind a redirect, an untouched row over a
+// page with no title and no sentence read as rewritten, the fail-open the test above closes. The plan names the URLs
+// it asks for (`research/plan.json`'s `urls`), and a Finding the same as one is the collector's draft too. A claim
+// written over it still counts as a rewrite. On the code before, the row read as reviewed.
+test('an untouched row over a title-less page behind a redirect is unrewritten when the URL asked for holds a space and the fetch names no URL', () => {
+  const asked = 'http://api.example.invalid/v1/a b';
+  for (const cmd of ['', 'agent page fetch']) {
+    const dir = makeProject(undefined, { content: true });
+    const plan = resolve(dir, PATHS.plan);
+    writeText(plan, `${JSON.stringify({ ...JSON.parse(readText(plan)), urls: [{ url: asked, why: 'the free tier limits' }] }, null, 2)}\n`);
+    const runScrape = () => ({ ok: true, url: 'https://api.example.invalid/v1/a%20b', title: '', markdown: '{"rpm": 60}', statusCode: 200,
+      transport: 'stub-transport', completeness: 'full', omitted: '', cmd });
+    assert.equal(collectOne(dir, asked, { runScrape, corpus: readCorpus(dir) }).status, 'collected');
+    assert.deepEqual(readCorpus(dir).evidence.map((e) => e.finding), [asked], 'the row is not the collector\'s draft');
+    const state = findingsReviewState(dir, readCorpus(dir));
+    assert.deepEqual(state.unrewritten, ['E-01'], `the command ${JSON.stringify(cmd)}`);
+    assert.equal(state.reviewed, false, 'a corpus nobody reviewed was judged reviewed');
+    const file = resolve(dir, PATHS.evidence);
+    writeText(file, readText(file).replace(`| ${asked} |`, '| The API allows 60 requests a minute. |'));
+    assert.deepEqual(findingsReviewState(dir, readCorpus(dir)).unrewritten, [], 'a claim written over the draft did not count as a rewrite');
+  }
+});
