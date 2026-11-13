@@ -1,9 +1,9 @@
 # ADR-0227 — The tail repair ends a whole last ledger entry that lacks only its newline, and the append still refuses until it does
 
-- **Date:** 2026-11-09
+- **Date:** 2026-11-09 (amended 2026-11-13, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/provenance.mjs` (`repairLedgerTail`), `fetchproof/bin/doctor.mjs`
-  (`--fix-arity`: its help and its repaired line)
+  (`--fix-arity`: its help and its repaired line; by the amendment, where its lines go beside `--json`)
 - **Prompted by:** found 2026-11-09 while fixing the independent audit 2026-11-04's FP-017 (E-3),
   whose loop - the collector refuses and names `doctor --fix-arity`, which then does nothing - it
   repeats by another door: a ledger whose last line is a whole entry with no newline after it.
@@ -101,3 +101,46 @@ with `entrySha256` and `line` left out (`entryHash`), and `prev` is the previous
   would change the evidence.
 - A writer of the ledger that writes an entry and its newline in separate calls: a missing newline
   would then no longer mean that a write was cut at its last byte.
+
+## Amendment, 2026-11-13 - beside `--json`, the repair's lines go to stderr and stdout is the report alone
+
+The phase-2 review of the CLI output and escaping (2026-11-10), F3 (low; the same at 74b9885, and the independent audit
+2026-11-04's FP-017 fix added a second line on that path): `doctor --fix-arity --json` wrote the repair's lines - this
+record's "repaired: ...", "no repair made: ..." and "remaining, not repaired here: ..." - on stdout before the JSON
+report, so stdout did not parse (`Unexpected token 'r', "repaired: "... is not valid JSON`); and over a chain broken
+before its tail it exited 1 with "no repair made: chain-broken-before-tail" alone on stdout and no report. The help lists
+the two flags together. A bug fix under ADR-0117, done under the owner's instruction of 2026-11-06 to do every fix the
+reviews found (the brief, "The owner's words") and the owner's decisions of 2026-11-08 (D4): no flag, check, refusal,
+code, exit or file format is added.
+
+1. **With `--json`, the repair's lines go to stderr, word for word, and stdout is the JSON report alone** - the report
+   `doctor --json` writes, after the repair as before.
+2. **A chain broken before its tail is refused as before**, its line on stderr; with `--json` the report follows on
+   stdout, and the exit is 1, as it was. Without `--json` nothing changes: the lines on stdout, the refusal on stderr, no
+   report after a refusal.
+3. **A refusal the repair cannot get past** - a named refusal (`FILE_UNREADABLE`, `LOCK_HELD`, `LOCK_STUCK`) or a write
+   the system refused - stays exit 2 with its words on stderr and nothing on stdout, as ADR-0252's amendment decides; its
+   words print through `printableLines` now (ADR-0218's amendment of 2026-11-13).
+
+Rejected alternatives:
+
+- **Refusing `--fix-arity` beside `--json`, exit 2.** A refusal of its own under the freeze, and a script that passes
+  both - the help names them together - would lose the repair it gets today.
+- **The repair's result in the JSON report**, a field of its own. A change to doctor's `--json` format under the freeze,
+  for what the repair's lines already say.
+- **The repair's lines dropped under `--json`.** An operator who runs it by hand would not learn what the repair did;
+  on stderr they still read it, and a script parses stdout.
+- **Exit 1 with stdout empty over a broken chain.** stdout would still not be JSON for a script that asked for it, and
+  the report holds the chain's finding.
+
+Consequences:
+
+- `doctor --fix-arity --json`'s stdout parses: the report alone. A script that read "repaired:" from stdout with
+  `--json` beside it reads it on stderr; without `--json` the lines are where they were.
+- Over a chain broken before its tail, `--json` gives the report and exit 1, where it gave one line and exit 1.
+- Tests: one new, offline, red on 8657276, in `doctor.test.mjs`: `doctor --fix-arity --json` over a torn tail - stdout
+  parses, the repaired line on stderr, the exit the report's - and over a chain broken before its tail - stdout parses,
+  `ok` false, both lines on stderr, exit 1.
+
+Trigger to revisit, added: a consumer found needing the repair's result inside the JSON - decide a field, with that
+consumer in hand.

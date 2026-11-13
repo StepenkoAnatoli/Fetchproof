@@ -62,8 +62,11 @@ const policy = collectionPolicy();
 // What this program prints of a file it did not write - the machine config V8 could not parse, plan.json's topic and its
 // problems, a named refusal's quote of a table - prints through the printable family, one field as one line of
 // `printableLine`, a text whose line feeds are the kit's through `printableLines` (ADR-0218, amended): a plan topic
-// or a table's header holding an ESC sequence reached the terminal raw, as preflight's findings did.
-if (spends && !policy.mayCollect) await refuseUnspent(`${printableLines(collectionRefusal(policy))}\n`);
+// or a table's header holding an ESC sequence reached the terminal raw, as preflight's findings did. The refusal's
+// reason, which quotes the machine config, is one field: `printableLines` keeps a line feed as a line end, and V8's
+// words over a config that does not parse quote its text, line feeds and all (the sweep of the phase-2 review of the
+// CLI output, 2026-11-10, F1's class).
+if (spends && !policy.mayCollect) await refuseUnspent(`${printableLines(collectionRefusal({ ...policy, reason: printableLine(policy.reason) }))}\n`);
 
 if (flags.status) {
   const plan = readPlan(root, typeof flags.plan === 'string' ? flags.plan : '');

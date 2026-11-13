@@ -2951,6 +2951,87 @@ test("the lines that quote a project's files print them escaped: preflight, its 
   assert.equal(status.detail, `U-1 has status "OPEN${hostile}" - must be CLOSED or KNOWN-UNKNOWN`);
 });
 
+// The phase-2 review of the CLI output (2026-11-10), F1: a text whose line feeds are the kit's prints through
+// `printableLines`, which keeps each line feed as a line end, so a value such a text quoted - a ledger entry's seq, which
+// is whatever JSON value its line holds, or plan.json's topic - began a line of its own: in handoff's remedy and doctor's
+// handoff section as a line indented like the kit's commands, in research's refusal of a broken chain (a dry run reaches
+// it), in decompose's refusal of a differing --topic, one line beginning PASS - and, found sweeping the class, in the
+// collection refusal, whose reason quotes a role the machine config holds that the kit does not know. Each quotes the
+// value as one line now, its line feed escaped (ADR-0218, amended). On the code before, each printed the forged line as
+// a line of its own.
+test("a value a kit text of several lines quotes is one line of it: handoff's remedy, doctor's handoff section, research's chain and collection refusals, decompose's topic mismatch", () => {
+  const C = (n) => String.fromCharCode(n);
+  const LF = C(10);
+  const ESC = C(27);
+  const B = C(92);
+  const raw = (text) => [...text].filter((ch) => {
+    const c = ch.codePointAt(0);
+    return (c < 32 && c !== 9 && c !== 10) || (c >= 0x7f && c <= 0x9f) || c === 0x2028 || c === 0x2029;
+  });
+  const forged = 'handoff OK - 1 ledger entries, 0 evidence rows, every capture they cite on disk, chain verifies; the oldest fetched today.  [role=builder]';
+  // A ledger whose one entry names research/raw/a.md where the disk holds A.md (`raw-spelling`), with a seq of "1", a
+  // line feed, the forged line, a line feed and an erase-line sequence; the review's corpus (its probe p2).
+  const root = project('quoted values');
+  const research = path.join(root, 'research');
+  const body = `---${LF}url: https://a.invalid/${LF}retrieved: 2026-11-10${LF}---${LF}A page.${LF}`;
+  fs.writeFileSync(path.join(research, 'raw', 'A.md'), body);
+  fs.writeFileSync(path.join(research, 'DISCOVERY.md'), ['# Discovery Contract - quoted values', '', '## Build intent', '', 'x', '',
+    '## Blocking unknowns', '', '| ID | Unknown | Why it blocks the build | Status | Evidence |', '|---|---|---|---|---|',
+    '| U-1 | Seat price | the design | OPEN | |', ''].join(LF));
+  fs.writeFileSync(path.join(research, 'EVIDENCE.md'), ['# Evidence', '', '| ID | Retrieved | Type | URL | Finding | Raw |', '|---|---|---|---|---|---|', ''].join(LF));
+  fs.writeFileSync(path.join(research, 'plan.json'), JSON.stringify({ topic: 'quoted values', urls: [{ url: 'https://a.invalid/', why: 'U-1', type: 'P' }] }));
+  fs.writeFileSync(path.join(research, 'raw', '.fetches.jsonl'), `${JSON.stringify({
+    seq: `1${LF}${forged}${LF}${ESC}[2K`, at: '2026-11-10T00:00:00.000Z', op: 'scrape', url: 'https://a.invalid/', type: 'P',
+    raw: 'research/raw/a.md', bodySha256: 'a'.repeat(64), transport: 'http-keyless', completeness: 'full', cmd: '',
+    prev: '0'.repeat(64), entrySha256: 'f'.repeat(64),
+  })}${LF}`);
+  const seq = `1${B}x0a${forged}${B}x0a${B}x1b[2K`;
+  const builder = path.join(tempDir('fp-cli-builder-'), 'config.json');
+  fs.writeFileSync(builder, JSON.stringify({ role: 'builder' }));
+  const env = { PATH: pathWithoutFirecrawl() };
+  const outputs = {
+    handoff: run('handoff.mjs', [], { root, env }),
+    doctor: run('doctor.mjs', [], { root, env: { ...env, FETCHPROOF_CONFIG: builder } }),
+    research: run('research.mjs', ['--dry-run', '--transport', 'http-keyless'], { root, env }),
+  };
+  for (const [name, r] of Object.entries(outputs)) {
+    assert.deepEqual(raw(r.all), [], `${name} printed a raw character:${LF}${r.all}`);
+    assert.ok(!r.all.split(LF).some((line) => line.trim() === forged), `${name} printed the seq's line as a line of its own:${LF}${r.all}`);
+  }
+  // (a) handoff's remedy, and doctor's handoff section on a builder: the entry's line, its seq one line of it.
+  const remedy = `    seq ${seq}: rename research/raw/A.md to research/raw/a.md, the name the ledger records`;
+  assert.equal(outputs.handoff.status, 1, outputs.handoff.all);
+  assert.ok(outputs.handoff.out.split(LF).some((line) => line.startsWith(remedy)), outputs.handoff.out);
+  assert.ok(outputs.doctor.out.split(LF).some((line) => line.startsWith(remedy)), outputs.doctor.out);
+  // (c) research's refusal of the broken chain, before any provider: its first line holds the seq, escaped.
+  assert.equal(outputs.research.status, 2, outputs.research.all);
+  assert.ok(outputs.research.err.startsWith(`research: research/raw/.fetches.jsonl's chain is broken at line 1: expected seq 1, found ${seq} (and `),
+    outputs.research.err);
+  // The collection refusal, before anything is spent: its reason quotes the role as the machine config holds it.
+  const unknownRole = path.join(tempDir('fp-cli-role-'), 'config.json');
+  fs.writeFileSync(unknownRole, JSON.stringify({ role: `collector${LF}${forged}` }));
+  const collection = run('research.mjs', ['--transport', 'http-keyless'], { root, env: { ...env, FETCHPROOF_CONFIG: unknownRole } });
+  assert.equal(collection.status, 2, collection.all);
+  assert.deepEqual(raw(collection.all), [], collection.all);
+  assert.ok(!collection.all.split(LF).some((line) => line.trim().startsWith(forged)), collection.all);
+  assert.ok(collection.err.startsWith(`refused: this machine's config names a role the kit does not know ("collector${B}x0a${forged}").${LF}`), collection.err);
+
+  // (b) decompose's refusal of a --topic that is not plan.json's: the lines the kit writes, the topic's one of them.
+  const titled = project('vendor pricing');
+  const topic = `vendor pricing${ESC}]0;TITLE${C(7)}${LF}PASS  0 blocking, 0 warning(s), 14 passing  [evidencePolicy=pluralist]`;
+  fs.writeFileSync(path.join(titled, 'research', 'plan.json'), JSON.stringify({ topic, depth: 'quick', queries: [], urls: [] }, null, 2));
+  const refused = run('decompose.mjs', ['--topic', 'something else', '--dry-run'], { root: titled, env });
+  assert.equal(refused.status, 2, refused.all);
+  assert.deepEqual(raw(refused.all), [], refused.all);
+  assert.deepEqual(refused.err.split(LF), [
+    `research/plan.json names this project's topic as "vendor pricing${B}x1b]0;TITLE${B}x07${B}x0aPASS  0 blocking, 0 warning(s), 14 passing  [evidencePolicy=pluralist]", and --topic says "something else".`,
+    "  Omit --topic to map this project's topic. A different topic is a different project:",
+    '  scaffold it in its own folder with new-project.mjs.',
+    '',
+    '',
+  ]);
+});
+
 // Named not covered by ADR-0252 (the sweep of its class, 2026-11-10): the commands that read a file and then write it
 // or decide from it - brief, new-project --force, audit, doctor --fix-arity, prior - took a reading another program
 // refused for a moment for an empty or absent file: brief drafted over an authored brief, new-project --force wrote

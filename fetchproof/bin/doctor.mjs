@@ -28,19 +28,28 @@ Run it, fix what it says, run it again. Stop at READY.
   process.exit(0);
 }
 
+// Whether the repair refused a chain broken before its tail: exit 1, after the report when --json asks for one.
+let brokenBeforeTail = false;
 if (flags['fix-arity']) {
+  // With --json, stdout is the report's JSON alone: the repair's own lines go to stderr, where a person still reads them.
+  // They went to stdout before the JSON, so stdout did not parse (the phase-2 review of the CLI output, 2026-11-10, F3;
+  // ADR-0227, amended).
+  const say = (text) => (flags.json ? process.stderr : process.stdout).write(text);
   let repair;
   try {
     repair = repairLedgerTail(root);
   } catch (err) {
     // The kit's own refusals - a ledger another program will not let the repair read, a held lock - are its message
-    // and exit 2, as research.mjs answers them (ADR-0252): re-thrown, they printed a stack under exit 1.
+    // and exit 2, as research.mjs answers them (ADR-0252): re-thrown, they printed a stack under exit 1. Printed through
+    // `printableLines`, as research.mjs prints them: a held lock's refusal quotes what the lock file holds, another
+    // host's words, and runs to several lines of the kit's own (the sweep of the phase-2 review of the CLI output,
+    // 2026-11-10, F1's class; ADR-0218, amended).
     const why = NAMED_RUN_REFUSALS.has(err?.code) ? err.message : writeFailure(err);
     if (!why) throw err;
-    process.stderr.write(`${why} No repair was made.\n`);
+    process.stderr.write(`${printableLines(why)} No repair was made.\n`);
     process.exit(2);
   }
-  process.stdout.write(!repair.repaired
+  say(!repair.repaired
     ? `no repair made: ${repair.reason}\n`
     : repair.reason === 'newline-added'
       ? `repaired: added the newline the ledger lacked after its last entry, line ${repair.line}\n`
@@ -53,7 +62,7 @@ if (flags['fix-arity']) {
     const named = (p) => `${p.rule}${p.kind ? `/${p.kind}` : ''}: ${p.detail}${p.file && !p.detail.includes(p.file) ? ` (${p.file})` : ''}`;
     // The chain's details name what the ledger holds - a capture's name, a seq value - so they print as one line of
     // `printableLine`, as every line of doctor that quotes what the kit did not write (ADR-0218, amended).
-    process.stdout.write(`remaining, not repaired here: ${printableLine(left.slice(0, 3).map(named).join('; '))}`
+    say(`remaining, not repaired here: ${printableLine(left.slice(0, 3).map(named).join('; '))}`
       + `${left.length > 3 ? `; and ${left.length - 3} more - ${kitCommand('preflight.mjs')} names each` : ''}\n`);
   }
   if (!repair.repaired && repair.reason === 'chain-broken-before-tail') {
@@ -62,7 +71,8 @@ if (flags['fix-arity']) {
       ? ` (line ${first.line}${first.rule === 'ledger-unparsed' ? ' does not parse' : `: ${first.detail}`}${more.length ? `, and ${more.length} more` : ''})`
       : '';
     process.stderr.write(`the chain is broken before its tail${printableLine(where)} - this is not a torn write, and no repair may invent a link\n`);
-    process.exit(1);
+    if (!flags.json) process.exit(1);
+    brokenBeforeTail = true;
   }
 }
 
@@ -70,7 +80,7 @@ const report = { kitVersion: KIT_VERSION, ...runDoctor(root) };
 
 if (flags.json) {
   process.stdout.write(`${printableJson(JSON.stringify(report, null, 2))}\n`);
-  await exitAfterFlush(report.ok ? 0 : 1);
+  await exitAfterFlush(report.ok && !brokenBeforeTail ? 0 : 1);
 }
 
 const order = { critical: 0, fail: 1, warn: 2, info: 3, pass: 4 };

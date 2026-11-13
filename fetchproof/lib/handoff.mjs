@@ -21,6 +21,14 @@ import { readCorpus, captureOf, traceOf, misspelledCitation, misspellingFix, spe
 import { verifyLedger } from './provenance.mjs';
 import { briefState, judgedSection, JUDGED_SECTIONS } from './brief.mjs';
 import { freshnessDay, supersededRows, hiddenTable } from './checks.mjs';
+import { printableLine } from './render.mjs';
+
+// The remedies are texts whose line feeds are the kit's, printed through `printableLines`, which keeps each line feed
+// as a line end: a value one quotes that the kit did not write - a capture's name, a ledger entry's seq, a Raw cell,
+// git's words - is quoted as one line of `printableLine` where it is embedded, its own line feed escaped with the rest,
+// so it cannot begin a line of its own, indented like the commands below it (the phase-2 review of the CLI output,
+// 2026-11-10, F1; ADR-0218, amended). The report's values stay as they are: `misspelled`, `altered`, `lineEndings` and
+// the findings carry them, and `--json` prints them so.
 
 /**
  * How the corpus goes into git, as the kit prints it: everything under research/ the ignore
@@ -104,7 +112,7 @@ export function alteredRemedy(files = [], { isRepo = true, refused = null } = {}
     'match the hash the ledger recorded, and not by line endings. An edited capture is not',
     'evidence, and the ledger is never edited to agree with one.',
     '',
-    `Affected: ${named.join(', ')}${more}`,
+    `Affected: ${named.map(printableLine).join(', ')}${more}`,
     '',
   ];
 
@@ -112,7 +120,7 @@ export function alteredRemedy(files = [], { isRepo = true, refused = null } = {}
     return [
       ...head,
       ...(refused ? [
-        `BUT git refused to read this folder's repository: ${refused}`,
+        `BUT git refused to read this folder's repository: ${printableLine(refused)}`,
         'No command below would run until that is fixed - git\'s own message says how - so none is',
         'printed; fix it, then run handoff again.',
       ] : [
@@ -205,7 +213,7 @@ export const NAMES_FILE = 'handoff-names.txt';
 function unsafeNote(files, commands) {
   return files.length ? [
     '',
-    `Not printed as a command, because a shell or git would read part of the name: ${files.join(', ')}.`,
+    `Not printed as a command, because a shell or git would read part of the name: ${files.map(printableLine).join(', ')}.`,
     'No quoting is safe for these in every shell (cmd expands %NAME% even inside quotes,',
     'PowerShell expands $name), so let git read the names from a file instead: put each one',
     `on a line of its own, exactly as listed, in a file named ${NAMES_FILE} at the project`,
@@ -247,10 +255,10 @@ export function lineEndingRemedy(files = [], { isRepo = true, pinned = false, re
       'the default on Windows, smudges every text file leaving the object store, and the',
       'body hashes were taken over LF bytes.',
       '',
-      `Affected: ${named.join(', ')}${more}`,
+      `Affected: ${named.map(printableLine).join(', ')}${more}`,
       '',
       ...(refused ? [
-        `BUT git refused to read this folder's repository: ${refused}`,
+        `BUT git refused to read this folder's repository: ${printableLine(refused)}`,
         'No command below would run until that is fixed - git\'s own message says how - so none is',
         'printed; fix it, then run handoff again. Do not delete anything first.',
       ] : [
@@ -266,7 +274,7 @@ export function lineEndingRemedy(files = [], { isRepo = true, pinned = false, re
     'the default on Windows - smudges every text file leaving the object store, and the',
     'body hashes were taken over LF bytes. The corpus is whole; fix it here.',
     '',
-    `Affected: ${named.join(', ')}${more}`,
+    `Affected: ${named.map(printableLine).join(', ')}${more}`,
     '',
     // Every indented line is a plain git command: it runs as written in cmd, PowerShell and
     // a POSIX shell alike. `printf` exists in none of the first two, and a trailing `# ...`
@@ -606,7 +614,7 @@ export function misspelledRemedy(misspelled = []) {
     'on one machine and another on the next. The name the ledger records is the capture\'s - the',
     'ledger is evidence and is not rewritten - so the file and every Raw cell take it:',
     '',
-    ...[...byFix].map(([fix, who]) => `    ${who.join(', ')}: ${fix}`),
+    ...[...byFix].map(([fix, who]) => `    ${printableLine(`${who.join(', ')}: ${fix}`)}`),
     '',
     'Make the change where the corpus is kept (the collector machine), commit and push it, then',
     'pull here.',

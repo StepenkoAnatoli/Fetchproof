@@ -5,6 +5,22 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a value a kit text of several lines quotes - a ledger entry's seq, a plan's topic, a capture's name, a lock
+  holder's host - no longer prints a line of its own, and `doctor --fix-arity --json` prints the JSON alone on stdout**
+  (the phase-2 review of the CLI output and escaping, 2026-11-10, F1 and the sweep of its class, and F3; ADR-0218 and
+  ADR-0227, amended). The texts whose line feeds are the kit's print through `printableLines`, which keeps each line feed
+  as a line end and could not tell a quoted value's from the kit's: a ledger entry whose seq is "1", a line feed and a
+  forged line printed that line in handoff's remedy and doctor's handoff section, indented like the commands below it,
+  and in research's and decompose's refusal of the broken chain, which a dry run reaches; plan.json's topic did so in
+  decompose's refusal of a differing `--topic`, one line beginning PASS; and so, found sweeping the class, did a
+  capture's name in handoff's remedies and prior's refusal, the holder's host and pid in `LOCK_HELD` and `LOCK_STUCK`,
+  what the Firecrawl CLI printed for `--version` in `CLI_INCOMPATIBLE`, and a role the machine config holds in the
+  collection refusal; `doctor --fix-arity` printed a named refusal as it stood. Each value is one line of its text now,
+  its line feed shown as `\x0a`, and the reports' fields keep it as it is, in `--json` too, where
+  handoff's `remedy`, the kit's words, shows it as printed. `doctor --fix-arity --json` wrote the repair's lines on
+  stdout before the JSON, so stdout did not parse; they go to stderr now, and over a chain broken before its tail the
+  report follows the refusal, exit 1 as before. Preflight's verdicts do not move.
+
 - **Fixed: an install state that does not parse is no longer written back, a held capture is no longer paid for again,
   install-hooks saves the mode before it writes anything, and a link at index.json is replaced only with this project's
   manifest, whose fields alone a render writes back** (round 5 of the phase-2 review of the locks, 2026-11-13, F1 to F9;

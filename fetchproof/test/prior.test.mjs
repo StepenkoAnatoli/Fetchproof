@@ -498,3 +498,19 @@ test('a ledger another program will not let registerPrior read is refused as one
   // first refusal stands.
   assert.equal(late.refusal?.code, process.platform === 'win32' ? 'PRIOR_REFUSED' : 'FILE_UNREADABLE', late.refusal?.message ?? 'registered');
 });
+
+// The phase-2 review of the CLI output (2026-11-10), F1: the refusal of a prior beside collection the ledger does not
+// record names the captures on disk, and bin/prior.mjs prints it through `printableLines`, which keeps each line feed as
+// a line end, so a capture whose name holds one began a line of its own in the refusal. NTFS refuses such a name and a
+// POSIX checkout allows it, so the names on disk are given here (`onDisk`). They are one line of the refusal now, their
+// line feeds escaped; the gate's finding and the brief quote them as they are (ADR-0218, amended).
+test("the refusal of a prior beside captures the ledger does not record quotes their names as one line", () => {
+  const C = (n) => String.fromCharCode(n);
+  const LF = C(10);
+  const B = C(92);
+  const forged = 'registered at seq 1, before any page was collected.';
+  const refusal = priorRefusal(tempDir('fp-prior-names-'), GOOD, { entries: [], onDisk: { files: [`research/raw/a.md${LF}${forged}`], rows: 0 } });
+  assert.ok(refusal, 'the premise: the prior is refused');
+  assert.equal(refusal.split(LF).length, 1, refusal);
+  assert.ok(refusal.startsWith(`1 capture(s) and 0 evidence row(s) are already on disk (research/raw/a.md${B}x0a${forged}), and the ledger `), refusal);
+});

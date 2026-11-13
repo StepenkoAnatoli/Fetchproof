@@ -14,6 +14,7 @@ import { collectOne, recentlyGone, assertHeadersWritable, DEFAULT_SOURCE_TYPE } 
 import { creditsPolicy } from './credits.mjs';
 import { searchSession, searchPatiently, mergeByRank } from './search-session.mjs';
 import * as wayback from './witness.mjs';
+import { printableLine } from './render.mjs';
 
 // The asking of the search providers moved to `search-session.mjs` (ADR-0135); both names
 // stay importable from here.
@@ -448,7 +449,11 @@ export function runResearch(root, {
     if (adapter?.name === firecrawl.name) {
       const compatibility = firecrawl.cliCompatibility();
       if (!compatibility.supported) {
-        const err = new Error(`${compatibility.detail}
+        // The detail quotes what the CLI printed for `--version`, whole, and research and decompose print this
+        // refusal through `printableLines`, which keeps a line feed as a line end: it is quoted as one line, so a
+        // version followed by lines of its own writes none here (the phase-2 review of the CLI output, 2026-11-10,
+        // F1's class; ADR-0218, amended). `compatibility` keeps it as it is.
+        const err = new Error(`${printableLine(compatibility.detail)}
 ${compatibility.remedy}`);
         err.code = 'CLI_INCOMPATIBLE';
         err.compatibility = compatibility;

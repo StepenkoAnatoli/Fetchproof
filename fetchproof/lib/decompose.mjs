@@ -22,6 +22,7 @@ import { assertAppendable } from './provenance.mjs';
 import { urlKey, matchesQuery, isWebUrl } from './research-run.mjs';
 import { searchSession } from './search-session.mjs';
 import { KIT_ROOT, UNTITLED_TOPIC } from './scaffold.mjs';
+import { printableLine } from './render.mjs';
 
 export const RECIPE_DIR = path.join(KIT_ROOT, 'recipes');
 
@@ -164,8 +165,12 @@ export function resolveTopic(root, asked) {
   if (!given && !own) return { error: 'this project has no topic yet - pass --topic "<what is being researched>"' };
   if (!given) return { topic: own };
   if (own && !same(own, given)) {
+    // plan.json's topic is quoted as one line: decompose prints this text through `printableLines`, which keeps a line
+    // feed as a line end, and a topic holding one - a plan written by hand or cloned; a request cannot carry it - wrote
+    // its own lines into the refusal, one beginning PASS (the phase-2 review of the CLI output, 2026-11-10, F1;
+    // ADR-0218, amended). `--topic` is the operator's own text, as typed.
     return {
-      error: `research/plan.json names this project's topic as "${own}", and --topic says "${given}".\n`
+      error: `research/plan.json names this project's topic as "${printableLine(own)}", and --topic says "${given}".\n`
         + '  Omit --topic to map this project\'s topic. A different topic is a different project:\n'
         + '  scaffold it in its own folder with new-project.mjs.',
     };

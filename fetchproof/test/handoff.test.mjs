@@ -6,7 +6,7 @@ import { test, describe, assert, makePassingProject, corrupt, tempDir, fs, path,
 import { evaluate } from '../lib/gate.mjs';
 import { TEMPLATE_DIR } from '../lib/scaffold.mjs';
 import { PATHS, HEADERS, resolve, writeText, today } from '../lib/core.mjs';
-import { verifyHandoff, handoffRemedy, HANDOFF_REMEDY, lineEndingRemedy, alteredRemedy, safePathspec, insideRepository, repositoryState, NAMES_FILE, PIN_LINES } from '../lib/handoff.mjs';
+import { verifyHandoff, handoffRemedy, HANDOFF_REMEDY, lineEndingRemedy, alteredRemedy, misspelledRemedy, safePathspec, insideRepository, repositoryState, NAMES_FILE, PIN_LINES } from '../lib/handoff.mjs';
 import { readCorpus } from '../lib/corpus.mjs';
 import { runDoctor } from '../lib/doctor.mjs';
 import { appendFetch } from '../lib/provenance.mjs';
@@ -604,6 +604,46 @@ test('a git refusal is explained as a refusal, not as absent metadata', () => {
   // A spawn that failed for a reason other than "no git" is a refusal with that reason.
   const eacces = () => ({ error: Object.assign(new Error('spawn git EACCES'), { code: 'EACCES' }), status: null, stdout: '', stderr: '' });
   assert.match(repositoryState('/any/where', { run: eacces }).refused, /EACCES/);
+});
+
+// The phase-2 review of the CLI output (2026-11-10), F1: the remedies quote the captures' names, a ledger entry's seq and
+// git's words in a text bin/handoff.mjs and doctor print through `printableLines`, which keeps each line feed as a line
+// end, so a name holding a line feed began a line of its own, beside the kit's commands and indented like them - in
+// `Affected:`, in the list of names no command is printed for, in the line of a name spelled two ways. NTFS refuses
+// such a name, a POSIX checkout allows it, so the names are given here rather than made on disk. Each is one line of its
+// remedy now, its line feed escaped (ADR-0218, amended).
+test("a name, a seq or git's words a remedy quotes is one line of the remedy, its line feed escaped", () => {
+  const C = (n) => String.fromCharCode(n);
+  const LF = C(10);
+  const B = C(92);
+  const forged = '    git checkout HEAD -- research/raw/.fetches.jsonl';
+  const name = `research/raw/a.md${LF}${forged}`;
+  const shown = `research/raw/a.md${B}x0a${forged}`;
+  const refused = `fatal: detected dubious ownership in repository at 'C:/corpus'${LF}${forged}`;
+  const remedies = {
+    altered: alteredRemedy([name], { isRepo: true }),
+    'altered, git refusing': alteredRemedy([name], { isRepo: false, refused }),
+    'line endings': lineEndingRemedy([name], { isRepo: true }),
+    'line endings, git refusing': lineEndingRemedy([name], { isRepo: false, refused }),
+    misspelled: misspelledRemedy([
+      { seq: `1${LF}${forged}`, fix: `rename research/raw/A.md to ${name}` },
+      { row: 'E-01', fix: `write the Raw cell as ${name}` },
+    ]),
+  };
+  for (const [label, remedy] of Object.entries(remedies)) {
+    const lines = remedy.split(LF);
+    assert.ok(!lines.some((line) => line.trim() === forged.trim()), `${label}: a quoted value wrote a line of its own:${LF}${remedy}`);
+    assert.ok(remedy.includes(shown), `${label}: ${remedy}`);
+  }
+  // Where each is quoted: `Affected:`, the names no command is printed for, git's words, the misspelled entry's line.
+  assert.ok(remedies.altered.includes(`Affected: ${shown}${LF}`), remedies.altered);
+  assert.ok(remedies.altered.includes(`would read part of the name: ${shown}.`), remedies.altered);
+  assert.ok(remedies['line endings'].includes(`would read part of the name: ${shown}.`), remedies['line endings']);
+  for (const label of ['altered, git refusing', 'line endings, git refusing']) {
+    assert.ok(remedies[label].includes(`repository: fatal: detected dubious ownership in repository at 'C:/corpus'${B}x0a${forged}${LF}`), remedies[label]);
+  }
+  assert.ok(remedies.misspelled.includes(`${LF}    seq 1${B}x0a${forged}: rename research/raw/A.md to ${shown}${LF}`), remedies.misspelled);
+  assert.ok(remedies.misspelled.includes(`${LF}    E-01: write the Raw cell as ${shown}${LF}`), remedies.misspelled);
 });
 
 test('a report holding both causes prints both remedies', () => {

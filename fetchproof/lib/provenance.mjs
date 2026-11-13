@@ -25,6 +25,7 @@ import {
 } from './core.mjs';
 import { readLedger, ledgerOf } from './corpus.mjs';
 import { rawPath, spelledOnDisk, TWO_SPELLINGS } from './corpus.mjs';
+import { printableLine } from './render.mjs';
 
 import { kitCommand } from './core.mjs';
 // LIVENESS, not age (ADR-0025).
@@ -378,7 +379,7 @@ export function recoverStaleLock(file) {
 /** A lock judged stale that could not be removed: LOCK_STUCK, with the command that removes it. */
 function stuckRefusal(file, why, err, words = COLLECTOR_WORDS) {
   const stuck = new Error(
-    `${words.lock} looks stale (${why}) but could not be removed (${err.code}): ${file}. ${words.outcome}\n`
+    `${words.lock} looks stale (${printableLine(why)}) but could not be removed (${err.code}): ${file}. ${words.outcome}\n`
     + `No ${words.holder} is holding it, so remove it by hand: ${process.platform === 'win32' ? `del "${file}"` : `rm ${file}`}`,
   );
   stuck.code = 'LOCK_STUCK';
@@ -452,11 +453,17 @@ function heldRefusal(file, why, blocker, words = COLLECTOR_WORDS) {
   const own = Boolean(pid) && pid === process.pid && blocker.holder?.host === os.hostname();
   const live = Boolean(words.live) && !own && !blocker.claim && Number.isInteger(pid) && blocker.holder?.host === os.hostname();
   const age = Math.round(lockAge(blocker.file) / 60_000);
-  const remove = process.platform === 'win32' ? `del "${blocker.file}"` : `rm "${blocker.file}"`;
-  const look = process.platform === 'win32' ? `tasklist /FI "PID eq ${pid}"` : `ps -p ${pid} -o pid,lastcomm,args`;
+  // What the lock file and a claim's name hold is quoted as one line: they are another process's words - another
+  // host's, in a folder a sync tool shares, or a file a cloned corpus carried - and research and decompose print this
+  // refusal through `printableLines`, which keeps a line feed as a line end (the phase-2 review of the CLI output,
+  // 2026-11-10, F1's class; ADR-0218, amended). `pid` itself is compared as it is.
+  const shownPid = printableLine(String(pid));
+  const claimed = printableLine(blocker.file);
+  const remove = process.platform === 'win32' ? `del "${claimed}"` : `rm "${claimed}"`;
+  const look = process.platform === 'win32' ? `tasklist /FI "PID eq ${shownPid}"` : `ps -p ${shownPid} -o pid,lastcomm,args`;
   const refusal = new Error(
-    `${words.section} is still held (${why}): ${file}. ${words.outcome}\n`
-    + (blocker.claim ? `The lock looks stale, and another process's recovery of it is under way: ${blocker.file}\n` : '')
+    `${words.section} is still held (${printableLine(why)}): ${file}. ${words.outcome}\n`
+    + (blocker.claim ? `The lock looks stale, and another process's recovery of it is under way: ${claimed}\n` : '')
     + `The ${what} is ${age}m old.\n`
     + (own
       ? `Pid ${pid} is this process itself, and the ${what} is not this step's: another thread or another copy of the kit in this process took it or left it, or a process before this one had the same number.\n`
@@ -466,12 +473,12 @@ function heldRefusal(file, why, blocker, words = COLLECTOR_WORDS) {
           + `To see which process it is: ${look}\n`
           + `If it is not a fetchproof process, the one that took the lock has ended and its number now belongs to another program: delete the lock file: ${remove}`
         : (pid
-          ? `If pid ${pid} is not a fetchproof run, its number has been REUSED and the ${what} is stale:\n`
+          ? `If pid ${shownPid} is not a fetchproof run, its number has been REUSED and the ${what} is stale:\n`
             + `  ${look}\n`
             + `A live pid is never evicted automatically, because ${words.slow} looks identical to a hung one.\n`
           : '')
         + (blocker.claim
-          ? `If that recovery is genuinely gone, delete its claim, not the lock: ${blocker.file} - the next run recovers the lock itself.`
+          ? `If that recovery is genuinely gone, delete its claim, not the lock: ${claimed} - the next run recovers the lock itself.`
           : 'If that holder is genuinely gone, delete the lock file.')),
   );
   refusal.code = 'LOCK_HELD';
@@ -781,8 +788,12 @@ export function assertAppendable(root) {
   const broken = chainProblems(ledger.entries);
   if (broken.length) {
     const first = broken[0];
+    // The detail quotes the entry's own seq, whatever JSON value the line holds, and research and decompose print this
+    // refusal through `printableLines`, which keeps a line feed as a line end: so it is quoted as one line, and a seq of
+    // "1" and a line feed no longer writes a line of its own under "research:" (the phase-2 review of the CLI output,
+    // 2026-11-10, F1; ADR-0218, amended). The problem's detail itself stays as it is: verifyLedger's findings carry it.
     const err = new Error(
-      `${PATHS.ledger}'s chain is broken at line ${first.line}: ${first.detail}${broken.length > 1 ? ` (and ${broken.length - 1} more)` : ''} - refusing to append onto it: `
+      `${PATHS.ledger}'s chain is broken at line ${first.line}: ${printableLine(first.detail)}${broken.length > 1 ? ` (and ${broken.length - 1} more)` : ''} - refusing to append onto it: `
       + 'every fetch recorded after the break is refused by handoff and preflight with the rest of the chain. '
       + 'The chain is tamper-evidence, and the kit cannot repair what it cannot vouch for: restore the ledger that verified '
       + `(git checkout -- ${PATHS.ledger}), or start the corpus again. Nothing was collected.`,

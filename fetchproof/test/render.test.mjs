@@ -224,11 +224,11 @@ test('the gates, doctor, handoff, research, decompose and prior print what they 
   const calls = {
     'bin/gate.mjs': ["printableLine(finding.detail ?? '')", 'printableLine(verdict.reason)', 'printableLine(fix)', 'printableJson(JSON.stringify('],
     'hooks/edit-gate.mjs': ["printableLine(f.detail ?? '')", 'printableLine(verdict.reason)', 'printableLine(verdict.fix)', 'printableLine(err.message)'],
-    'bin/doctor.mjs': ['printableLine(String(r.detail)', 'printableLines(remedy.detail)', 'printableJson(JSON.stringify('],
+    'bin/doctor.mjs': ['printableLine(String(r.detail)', 'printableLines(remedy.detail)', 'printableJson(JSON.stringify(', 'printableLines(why)'],
     'bin/handoff.mjs': ["printableLine(finding.detail ?? '')", 'printableLines(remedy)', 'printableJson(JSON.stringify('],
     'bin/preflight.mjs': ['printableJson(JSON.stringify('],
-    'bin/research.mjs': ['printableLines(err.message)', 'printableLines(collectionRefusal(policy))', 'printableLine(plan.topic)'],
-    'bin/decompose.mjs': ['printable(line)', 'printableLines(err.message)', 'printableLines(resolved.error)', 'printableLine(result.recipe)'],
+    'bin/research.mjs': ['printableLines(err.message)', 'printableLines(collectionRefusal({ ...policy, reason: printableLine(policy.reason) }))', 'printableLine(plan.topic)'],
+    'bin/decompose.mjs': ['printable(line)', 'printableLines(err.message)', 'printableLines(resolved.error)', 'printableLine(result.recipe)', 'printableLines(collectionRefusal({ ...policy, reason: printableLine(policy.reason) }))'],
     'bin/prior.mjs': ['printableLines(prior.text.trim())', 'printableLines(err.message)'],
   };
   for (const [script, expected] of Object.entries(calls)) {

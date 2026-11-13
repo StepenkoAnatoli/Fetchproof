@@ -78,7 +78,8 @@ if (flags.recipes) {
 const spends = !flags['dry-run'];
 const policy = collectionPolicy();
 if (spends && !policy.mayCollect) {
-  process.stderr.write(`${printableLines(collectionRefusal(policy))}\n`);
+  // The reason quotes the machine config, one field, as research.mjs prints it.
+  process.stderr.write(`${printableLines(collectionRefusal({ ...policy, reason: printableLine(policy.reason) }))}\n`);
   process.exit(2);
 }
 

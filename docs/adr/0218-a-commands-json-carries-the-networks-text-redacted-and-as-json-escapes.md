@@ -1,6 +1,6 @@
 # ADR-0218 — A command's JSON carries the network's and a package's text redacted and as JSON's own escapes, its lines escape every field the network wrote, and the operator's own folder prints as typed
 
-- **Date:** 2026-11-08 (amended twice on 2026-11-09 and three times on 2026-11-10, below)
+- **Date:** 2026-11-08 (amended twice on 2026-11-09, three times on 2026-11-10 and once on 2026-11-13, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/render.mjs` (`printable`'s `asGiven`; the new `printableJson` and
   `cleanStrings`), `fetchproof/bin/collect-remote.mjs` (`--json`, `die`, the run, status and retry
@@ -11,7 +11,9 @@
   `fetchproof/lib/evidence-context.mjs` (`renderContext`) and `fetchproof/bin/evidence-context.mjs`
   (`--json`); by the second amendment, the same two catches again and `renderContext`'s lines for the
   unknown itself; by the third, `bin/audit.mjs` and `printableLines` in `render.mjs`; by the fifth,
-  `renderFindings` in `render.mjs` and the printers of `bin/` and `hooks/` it names
+  `renderFindings` in `render.mjs` and the printers of `bin/` and `hooks/` it names; by the sixth, the
+  remedies of `lib/handoff.mjs`, the refusals of `lib/provenance.mjs`, `lib/prior.mjs`, `lib/decompose.mjs` and
+  `lib/research-run.mjs`, and `bin/doctor.mjs`, `bin/research.mjs` and `bin/decompose.mjs`
 - **Prompted by:** two residuals of #442, named in ADR-0200's consequences and carried into the
   brief of 2026-11-06 (`fetchproof-audit-rest-brief-2026-11-06.md`, the known open items from
   `fetchproof-p1-fixes-progress.md`, "Residuals"): `collect-remote --json` and the MCP server's
@@ -503,3 +505,92 @@ Consequences:
 Trigger to revisit, added: a validator's or a conformance runner's line is found printing a hostile vector's or record's
 text where it matters - escape it there, and in its Python twin; a printer is found showing escaped a text the operator
 must type as given - keep it as given, as decision 5 keeps the folder.
+
+## Amendment, 2026-11-13 - a value a text of several lines quotes is one line of it
+
+The phase-2 review of the CLI output and escaping (2026-11-10), F1 (medium, security): the fifth amendment's "one field
+as one line" did not hold for a field that a text of the kit's own lines quotes. `printableLines` keeps every line feed,
+and the carriage return before one, as a line end, and it cannot tell a value's line feed from the kit's. A ledger
+entry's seq - whatever JSON value its line holds - printed lines of its own in handoff's remedy and doctor's handoff
+section, one indented like the kit's commands below it; plan.json's topic did so in decompose's refusal of a differing
+`--topic`, a line beginning PASS among them; the first chain problem's seq in research's and decompose's
+`LEDGER_CHAIN_BROKEN`, which a dry run reaches; and, by reading, a capture's name in handoff's `Affected:`, in the names
+no command is printed for and in prior's `PRIOR_REFUSED` (NTFS refuses such a name; a POSIX checkout allows it). The
+review's probes printed the forged lines; the lines that quote the same values as findings showed them as `\x0a`.
+
+Sweeping the class - every caller of `printableLines`, and every text of several lines a printer prints another way -
+found four more. `LOCK_HELD` and `LOCK_STUCK` quote what the lock file holds, the holder's host and pid, and a recovery
+claim's name: another host's words in a folder a sync tool shares, or a file a cloned corpus carried. `CLI_INCOMPATIBLE`
+quotes what the Firecrawl CLI printed for `--version`, whole. The collection refusal's reason quotes the machine config:
+a role the kit does not know, as the file holds it, or V8's words over a config that does not parse, which quote its
+text. And `doctor --fix-arity` printed a named refusal as it stood, where research.mjs prints one through
+`printableLines` (ADR-0252's amendment of 2026-11-10 added that branch after the fifth amendment's sweep). A bug fix
+under ADR-0117, done under the instruction and decisions this record cites: no flag, check, refusal, code, exit or file
+format is added, and every value a `--json` consumer parses from the reports' fields is unchanged.
+
+1. **A value a text of several lines quotes is one line of `printableLine` where the text embeds it**, its own line
+   feed and carriage return escaped with the rest. The printers keep `printableLines`, whose pass over such a text then
+   changes nothing more in it, since `printable` never escapes a backslash. The sites: lib/handoff.mjs -
+   `alteredRemedy`'s and `lineEndingRemedy`'s `Affected:` names and git's words (`refused`), the names `unsafeNote`
+   lists, and `misspelledRemedy`'s line for each change, which names the rows, an entry's seq and the two spellings;
+   lib/provenance.mjs - `assertAppendable`'s quote of the first chain problem, the holder's words (`why`) in
+   `heldRefusal` and `stuckRefusal`, the holder's pid and a recovery claim's path in `heldRefusal`; lib/prior.mjs - the
+   refusal's quote of `unrecordedDetail`; lib/decompose.mjs - `resolveTopic`'s quote of plan.json's topic;
+   lib/research-run.mjs - `CLI_INCOMPATIBLE`'s quote of the CLI's detail. The collection refusal's reason is escaped by
+   its two printers, research.mjs and decompose.mjs, which hand `collectionRefusal` the policy with its `reason` through
+   `printableLine`.
+2. **`doctor --fix-arity` prints a named refusal through `printableLines`**, as research.mjs prints it.
+3. **The data keeps the values as they are.** A chain problem's detail, `unrecordedDetail`, `misspellingFix`,
+   `cliCompatibility`'s detail and the policy's `reason` are unchanged: they are findings' details, the brief's words and
+   doctor's report - data that travels, as the fifth amendment's first rejected alternative says. handoff's `--json`
+   carries the values in `misspelled`, `altered`, `lineEndings` and the findings; its `remedy`, like the detail of
+   doctor's `handoff-remedy` finding, is the kit's words, and shows such a value escaped, as printed.
+
+Left as given, named so that it is not taken as missed: `--topic`, which decompose's refusal quotes beside plan.json's
+topic - the operator's own text, as this record prints the operator's folder; the project's folder and the kit's path in
+the commands the remedies and the lock refusals print (decision 5); the paths `FILE_UNREADABLE` and `CONFIG-UNREADABLE`
+name, which `brief`, `new-project` and `install-hooks` print as they stand - the operator's folders and the kit's words,
+for no lock or ledger text reaches those three; a document printed whole, whose line ends are its own - the audit
+`audit --show` prints, the prior's own text under `prior`'s heading. `TABLE_HIDDEN` and `UNSUPPORTED_HEADER` quote a
+table's lines and cells, which hold no line feed. `audit` prints a named refusal as one line already (the fourth
+amendment).
+
+Rejected alternatives:
+
+- **Composers that return their lines, printed `lines.map(printableLine)`** (the review's other fix, which keeps the
+  escape where the text is printed). `handoffRemedy` is a string the report carries - `remedy` in handoff's `--json`, the
+  detail of doctor's `handoff-remedy` finding in its `--json` - and a named refusal is an Error's message, made at a dozen
+  sites in five modules and printed by seven commands. Lines would change a `--json` shape under the freeze, or need a
+  second form beside each string, and every site would build its lines; one call where a value is embedded leaves the
+  printers and the shapes as they are.
+- **The value escaped in the data** - in `chainProblems`' detail, `unrecordedDetail`, `misspellingFix`,
+  `cliCompatibility`'s detail or the policy's reason. Each travels into findings, `--json`, a package's verdict or the
+  brief, and an escape written there stays there (the fifth amendment's first rejected alternative).
+- **A mark for the kit's own line ends that `printableLines` splits on alone.** A second encoding inside the kit's
+  texts, which every composer would write and every other reader strip, for what one call per value does.
+- **The collection refusal's reason escaped in lib/machine.mjs.** It would load render.mjs, and corpus.mjs with it,
+  into every reading of the machine config - the edit hook's, the spawned probes' of the suite - for a text two printers
+  print: about 40 to 90 ms a process, measured on Windows.
+- **`printable` for each value.** It escapes the joiners, which the second, fourth and fifth amendments print as typed.
+
+Consequences:
+
+- No line these printers write begins with a value the kit did not write: a seq, a topic, a name, a host, a pid or a
+  CLI's version holding a line feed shows it as `\x0a` inside the line that quotes it, and every other word is as it
+  was. The remedies print the same commands: a name holding a line feed is not a safe pathspec, so it was never printed
+  as one.
+- handoff's `--json` `remedy`, and the `handoff-remedy` detail in doctor's `--json`, show such a value escaped; the values
+  stay where they were.
+- Preflight's verdicts do not move: printing only.
+- Tests: five new, offline, each red on 8657276, and one changed. In `cli.test.mjs`, the review's three over its corpus -
+  handoff's remedy and doctor's handoff section on a builder, research's refusal of the broken chain on a dry run,
+  decompose's refusal of a differing `--topic` - and research's collection refusal over a role holding a line feed. In
+  `handoff.test.mjs`, the name outlets over a name holding one, given rather than made on disk: `Affected:`, the names
+  `unsafeNote` lists, git's words, `misspelledRemedy`'s seq and names. In `prior.test.mjs`, `PRIOR_REFUSED` over such a
+  capture's name; in `concurrency.test.mjs`, `LOCK_HELD` over a host and a pid holding one; in `hardening.test.mjs`,
+  `CLI_INCOMPATIBLE` over a stub CLI that prints a line after its version. `render.test.mjs`'s pins of the printers name
+  doctor's `printableLines(why)` and the two printers' escaped reason.
+
+Trigger to revisit, added: a text of several lines found quoting a value outside the sites above - a new remedy, a new
+refusal - quote the value as one line where the text embeds it; a consumer found reading handoff's `--json` `remedy` for
+a name - point it at `misspelled`, `altered` and `lineEndings`, which carry the names as they are.

@@ -781,3 +781,27 @@ test('the stale-lock recovery serves any lock file, not only the collector\'s', 
   assert.equal(readText(lock), live);
   assert.deepEqual(fs.readdirSync(folder), ['meter.lock'], 'a recovery claim was left behind');
 });
+
+// The sweep of the phase-2 review of the CLI output (2026-11-10), F1's class: LOCK_HELD quotes what the lock file holds -
+// the holder's host and its pid, whatever JSON values they are - and research, decompose and doctor --fix-arity print it
+// through `printableLines`, which keeps each line feed as a line end, so a lock another host's run wrote in a folder a
+// sync tool shares, or one a cloned corpus carried, wrote lines of its own into the refusal. Each is one line of it now,
+// its line feed escaped (ADR-0218, amended).
+test("a held lock's refusal quotes the holder's host and pid as one line each", () => {
+  const C = (n) => String.fromCharCode(n);
+  const LF = C(10);
+  const B = C(92);
+  const forged = 'PASS  0 blocking, 0 warning(s), 14 passing';
+  for (const holder of [
+    { pid: 4242, host: `elsewhere${LF}${forged}`, nonce: 'foreign' },
+    { pid: `4242${LF}${forged}`, host: os.hostname(), nonce: 'no-pid' },
+  ]) {
+    const dir = makeProject();
+    writeText(resolve(dir, PATHS.lock), JSON.stringify({ ...holder, at: new Date().toISOString() }));
+    let error = null;
+    try { withLock(dir, () => {}, { waitMs: 50 }); } catch (err) { error = err; }
+    assert.equal(error?.code, 'LOCK_HELD', `${holder.nonce}: ${error?.message ?? 'no error at all'}`);
+    assert.ok(!error.message.split(LF).some((line) => line.trimStart().startsWith(forged)), `${holder.nonce}: the holder wrote a line of its own:${LF}${error.message}`);
+    assert.ok(error.message.includes(`${B}x0a${forged}`), `${holder.nonce}: ${error.message}`);
+  }
+});

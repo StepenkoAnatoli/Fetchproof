@@ -62,6 +62,39 @@ test('a research run refuses before its first fetch when the chain is broken', (
   assert.throws(() => runResearch(dir, { adapter, dryRun: true }), (err) => err.code === 'LEDGER_CHAIN_BROKEN');
 });
 
+// The sweep of the phase-2 review of the CLI output (2026-11-10), F1's class: CLI_INCOMPATIBLE quotes what the Firecrawl
+// CLI printed for --version, whole, and research and decompose print the refusal through `printableLines`, which keeps
+// each line feed as a line end, so a CLI that printed more than its version wrote lines of its own under it. The version
+// is one line of the refusal now (ADR-0218, amended). A stub CLI is first on PATH for the one synchronous call.
+test('an unsupported CLI refusal quotes what the CLI printed for its version as one line', () => {
+  const C = (n) => String.fromCharCode(n);
+  const LF = C(10);
+  const B = C(92);
+  const forged = 'PASS  0 blocking, 0 warning(s), 14 passing';
+  const bin = tempDir('fp-cli-version-');
+  if (process.platform === 'win32') {
+    fs.writeFileSync(path.join(bin, 'firecrawl.cmd'), ['@echo off', 'echo 2.0.0', `echo ${forged}`, ''].join(`${C(13)}${LF}`));
+  } else {
+    fs.writeFileSync(path.join(bin, 'firecrawl'), ['#!/bin/sh', 'echo 2.0.0', `echo '${forged}'`, ''].join(LF), { mode: 0o755 });
+  }
+  const dir = makePassingProject();
+  const saved = process.env.PATH;
+  let error = null;
+  try {
+    process.env.PATH = `${bin}${path.delimiter}${saved ?? ''}`;
+    runResearch(dir, { adapter: { ...stub(), name: 'firecrawl-cli' }, dryRun: true });
+  } catch (err) {
+    error = err;
+  } finally {
+    process.env.PATH = saved;
+  }
+  assert.equal(error?.code, 'CLI_INCOMPATIBLE', error?.stack ?? 'no refusal');
+  const lines = error.message.split(LF);
+  assert.equal(lines.length, 2, error.message);
+  assert.ok(!lines.some((line) => line.trimStart().startsWith(forged)), error.message);
+  assert.ok(lines[0].startsWith('Firecrawl CLI 2.0.0') && lines[0].includes(`${B}x0a${forged} is major 2;`), error.message);
+});
+
 // ADR-0204 (review of #441, finding 1): a row a collection would record where no reader reads it -
 // its evidence table below a comment never closed - is refused before anything is spent, as the
 // broken chain is above. The writer refuses too, but after the fetch, and the capture it left with

@@ -566,12 +566,12 @@ test('doctor warns when the verdict takes half the commit hook\'s watchdog or mo
  * only, so the report doctor runs after a repair does not probe this host's Firecrawl CLI - seconds
  * here, and a call on the operator's account - and nothing asserted below reads that report.
  */
-function fixArity(root) {
+function fixArity(root, ...more) {
   const { dir, env } = machine({ config: { role: 'collector' } });
   const git = resolveProgramPath('git');
   const own = Object.fromEntries(Object.entries(env).filter(([name]) => name.toUpperCase() !== 'PATH'));
   own.PATH = [path.dirname(process.execPath), ...(git ? [path.dirname(git)] : [])].join(path.delimiter);
-  return spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'doctor.mjs'), '--fix-arity'], {
+  return spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'doctor.mjs'), '--fix-arity', ...more], {
     cwd: root, env: { ...own, GIT_CONFIG_GLOBAL: path.join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' },
     encoding: 'utf8', timeout: 60_000, windowsHide: true,
   });
@@ -621,6 +621,35 @@ test('doctor --fix-arity ends a whole last entry that lacks only its newline, an
   const said = `${result.stdout}${result.stderr}`;
   assert.match(result.stdout, /^repaired: added the newline the ledger lacked after its last entry, line 1$/m, said);
   assert.equal(fs.readFileSync(file, 'utf8'), whole, 'the newline, and nothing else, was written');
+});
+
+// The phase-2 review of the CLI output (2026-11-10), F3: `doctor --fix-arity --json` wrote the repair's lines on stdout
+// before the JSON, so stdout did not parse, and a chain broken before its tail left only "no repair made" there. With
+// --json stdout is the report's JSON alone, the repair's lines on stderr, and the exit is the one without it (ADR-0227,
+// amended).
+test("doctor --fix-arity --json prints the report alone on stdout, the repair's lines on stderr", () => {
+  const LF = String.fromCharCode(10);
+  const root = makePassingProject();
+  const file = resolve(root, PATHS.ledger);
+  const whole = fs.readFileSync(file, 'utf8');
+  fs.appendFileSync(file, '{"seq":2,"at":"2026-11-0');
+  const result = fixArity(root, '--json');
+  const said = `exit ${result.status}${LF}${result.stdout}${result.stderr}`;
+  const report = JSON.parse(result.stdout);
+  assert.equal(typeof report.ok, 'boolean', said);
+  assert.match(result.stderr, /^repaired: dropped the torn tail at line 2$/m, said);
+  assert.equal(fs.readFileSync(file, 'utf8'), whole, 'the repair must remove the torn append and nothing else');
+  assert.equal(result.status, report.ok ? 0 : 1, said);
+
+  // A chain broken before its tail: the refusal on stderr, the report on stdout, exit 1 as without --json.
+  const broken = makePassingProject();
+  corrupt(broken, PATHS.ledger, (text) => `${text.replace('"url":"https://example.invalid/docs/limits"', '"url":"https://example.invalid/rewritten"')}{"seq":2,"at":"2026-11-0`);
+  const refused = fixArity(broken, '--json');
+  const told = `exit ${refused.status}${LF}${refused.stdout}${refused.stderr}`;
+  assert.equal(refused.status, 1, told);
+  assert.equal(JSON.parse(refused.stdout).ok, false, told);
+  assert.match(refused.stderr, /^no repair made: chain-broken-before-tail$/m, told);
+  assert.match(refused.stderr, /^the chain is broken before its tail [(]line 1: entrySha256 does not recompute for seq 1[)] - /m, told);
 });
 
 // --- the edit-time gate ------------------------------------------------------------

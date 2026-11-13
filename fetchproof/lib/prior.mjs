@@ -41,6 +41,7 @@ import fs from 'node:fs';
 import { resolve, exists, readText, writeText, sha256, PATHS, HEADERS } from './core.mjs';
 import { readLedger, readCaptures, parseTable, CAPTURE_MAX_BYTES } from './corpus.mjs';
 import { appendFetch, withLock } from './provenance.mjs';
+import { printableLine } from './render.mjs';
 
 import { kitCommand } from './core.mjs';
 /** The ledger op that marks a registered prior. */
@@ -173,7 +174,11 @@ function collectionRefusal(root, entries, onDisk = null) {
   }
   const unrecorded = unrecordedCollection(entries, onDisk ?? collectedOnDisk(root));
   if (unrecorded) {
-    return `${unrecordedDetail(unrecorded)}. A prediction registered now would be dated before evidence `
+    // The names of the captures on disk are quoted as one line: bin/prior.mjs prints this refusal through
+    // `printableLines`, which keeps a line feed as a line end, and a name holding one - a POSIX checkout allows it -
+    // wrote a line of its own there (the phase-2 review of the CLI output, 2026-11-10, F1; ADR-0218, amended). The
+    // gate's finding and the brief quote `unrecordedDetail` as it is: a finding's detail is data that travels.
+    return `${printableLine(unrecordedDetail(unrecorded))}. A prediction registered now would be dated before evidence `
       + 'already in hand';
   }
   return null;
