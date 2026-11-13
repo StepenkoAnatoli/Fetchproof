@@ -328,10 +328,10 @@ test("validate's PASS text says what remains by the package's state, and calls n
     + `A collected corpus is evidence, not an approved brief. ${whatRemains(state)}\n`), collected.out);
 });
 
-// A validation lists at most MAX_PROBLEMS_PER_CODE problems of one code, then says how many more it found (the
-// phase-2 review of the remote route, round 2, 2026-11-13, its open question 2; ADR-0263): the 700 missing files
-// are 100 listed and one problem for the other 600, and the names are long enough that the report still passes a
-// pipe's 64 KiB.
+// A validation lists at most MAX_PROBLEMS_PER_KIND problems of one kind, then says how many more it found (the
+// phase-2 review of the remote route, round 2, 2026-11-13, its open question 2, and round 3, R3-F2; ADR-0263,
+// amended): the 700 missing files are 100 listed and one problem for the other 600, and the names are long enough
+// that the report still passes a pipe's 64 KiB.
 test('large validation reports drain piped stdout in JSON and text modes', () => {
   const { payload, manifest } = basePackage(collectedProject());
   const template = manifest.files.find((entry) => entry.path.startsWith('project/research/raw/'));
@@ -346,7 +346,7 @@ test('large validation reports drain piped stdout in JSON and text modes', () =>
   const parsed = JSON.parse(json.out);
   const missing = parsed.errors.filter((error) => error.code === 'FILE-MISSING');
   assert.equal(missing.length, 101);
-  assert.equal(missing.at(-1).message, '600 more FILE-MISSING problems were found and are not listed: a validation lists the first 100 of each code');
+  assert.equal(missing.at(-1).message, '600 more FILE-MISSING problems were found and are not listed: a validation lists the first 100 problems of each kind');
   assert.ok(Buffer.byteLength(json.out) > 65536);
   const text = run(['validate', '--file', file], { maxBuffer: 4 * 1024 * 1024 });
   assert.equal(text.code, 1, text.err);

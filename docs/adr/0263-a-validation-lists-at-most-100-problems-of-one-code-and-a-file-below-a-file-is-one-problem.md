@@ -83,3 +83,67 @@ Both are measured by counting in the tests, never by a clock: 499 problems where
 - A real package's report needs more than 100 problems of one code to be understood: raise the number, with the case
   in hand.
 - Another check is found to draw more than one problem for each entry: bound it at its source, as decision 1 does.
+
+## Amendment, 2026-11-13 - the limit is for each kind of problem, not each code
+
+Prompted by the phase-2 review of the remote route, round 3, 2026-11-13, R3-F2.
+
+One limit for all problems was rejected above because it "would hide a problem of another - a credential found, a
+forged authorization - behind them; a limit for each code keeps every kind in the list". It did not, because one code
+stands for several rules. `FILE-UNDECLARED` is a file the manifest does not declare, a never-packaged path such as
+`GATE_OFF`, a `.git`, `node_modules` or `.firecrawl` segment, and a folder git takes for a repository; `SECRET-DETECTED` a
+credential file by name, a credential pattern in a file's text and the manifest's own flag; `ZIP-PATH` every name rule
+of the reader - a name ending in a space and one that climbs out of the archive alike - and both refusals of another
+spelling. The undeclared-file check runs first, so a hundred undeclared notes left a `.git` whose config runs an
+fsmonitor, a bare repository and `GATE_OFF` unlisted; a hundred `.pem` files a credential pattern in a note's text; and
+a hundred names ending in a space an entry that climbs out of the archive (reproduced 2026-11-13 on 83db928 with the
+review's probes). The verdict stayed FAIL, but collect-remote saves a package before it validates it, and whoever
+extracts one to see what is wrong was no longer told that it carries a repository.
+
+1. **A validation lists at most 100 problems of each kind** (`MAX_PROBLEMS_PER_KIND`, which was `MAX_PROBLEMS_PER_CODE`).
+   A kind is one rule of one check: the code, where the code has one rule or its rules together cannot fill the limit -
+   each problem of `MANIFEST-HASH-MISSING`, and each `ZIP-READ` that names no kind, ends the validation, and
+   `AUTHORIZATION-INCONSISTENT` draws at most eight; else the rule, which the check names in words and the report does
+   not carry (`kind`, kept inside the validator; no field is added). The reader names its fourteen
+   name rules, an encrypted entry and one that is not a regular file, an unsupported compression method, an entry over
+   the size limit and the package over it, a file declared as a folder too and a file below another file, and its five
+   ways a local header can fail; the validator names an undeclared file, each never-packaged path and a recovery claim,
+   each forbidden segment, a repository, a credential file by name, each credential pattern found in a file's text, the
+   manifest's own flag, each path the kit reads spelled another way, a ledger name packaged under another spelling, a
+   body that does not read, five reasons of `MANIFEST-SCHEMA`, a path declared twice and the manifest declared in
+   `files`, the two declared-role checks of the ledger, a corpus that does not read, and each finding of handoff's
+   chain check. The first problem of every kind is listed.
+2. **The problem that closes a kind's list names the kind**: "50 more FILE-UNDECLARED problems (a file the manifest does
+   not declare) were found and are not listed: a validation lists the first 100 problems of each kind". Where a code has
+   one rule it reads as before, with "the first 100 problems of each kind" for "the first 100 of each code".
+
+The kinds are a fixed set, named in the code, and each lists at most 101 problems, so a report stays bounded as before; it
+can list more than it did, up to 100 of each kind where it listed 100 of each code.
+
+**Freeze (ADR-0117).** The limit this record lifted the freeze for, made to do what its reason said. No check, code,
+field or format is added.
+
+Rejected:
+
+- **Running the dangerous checks before the undeclared-file loop**, the review's alternative for `FILE-UNDECLARED`. It
+  mends one code - `SECRET-DETECTED` and `ZIP-PATH` keep the hole - and makes an order of checks a promise nothing pins.
+- **A code for each kind.** A format change: a code reaches `--json`, `structuredContent` and every consumer that switches
+  on codes (ADR-0205).
+- **The kind taken from the problem's own words, its names left out, or a kind for each entry.** The first breaks when
+  the words change; the second is no bound.
+- **Listing, past the limit, the first problem of each code not yet listed.** A code's second rule would still hide
+  behind its first.
+
+Consequences:
+
+- A FAIL report names every kind of problem a package holds - a `.git`, a repository, a never-packaged path, a credential
+  in a file's text, an entry that climbs out of the archive - however many problems of another kind of the same code come
+  before it.
+- The closing problems end "the first 100 problems of each kind", where they ended "the first 100 of each code"; nothing
+  in the kit reads those words, and a consumer that matched the old ones matches no more.
+- Not covered, as before: the text renderer's first line counts the problems listed.
+- Round 2's commit also moved a preflight verdict, under `--strict`: a planted source sibling one key from a named one was
+  no longer `source-unnamed`. ADR-0215's amendment of this date (round 3) records it and its fix.
+
+Trigger to revisit: one kind is found to stand for two dangers - split it; another check is found to draw more than one
+problem for each entry - bound it at its source.

@@ -182,12 +182,34 @@ test('a capture on disk one default-ignorable code point from its ledger entry i
   fs.renameSync(resolve(dir, file), resolve(dir, spelled));
   assert.deepEqual(verifyLedger(dir).problems.map((p) => [p.rule, p.file, p.onDisk]), [['raw-spelling', file, spelled]]);
   const failed = runPreflight(dir).failures.find((f) => f.check === 'provenance' && f.rule === 'raw-spelling');
-  assert.ok(failed?.detail.includes(`rename ${spelled} to ${file}, the name the ledger records (with git mv, so that git records the new name where the filesystem reads the two as one file)`), failed?.detail);
+  assert.ok(failed?.detail.includes(`rename ${spelled} to ${file}, the name the ledger records, with git mv`), failed?.detail);
   for (const text of [failed.detail, misspellingFix({ cited: file, file: spelled, named: file })]) {
     assert.doesNotMatch(text, /change of case/, text);
   }
-  assert.equal(misspellingFix({ cited: spelled, file: spelled, named: file }), `write the Raw cell as ${file}, and rename ${spelled} to ${file}, the name the ledger records `
-    + '(with git mv, so that git records the new name where the filesystem reads the two as one file)');
+  assert.ok(misspellingFix({ cited: spelled, file: spelled, named: file }).startsWith(`write the Raw cell as ${file}, and rename ${spelled} to ${file}, the name the ledger records, with git mv`));
+});
+
+// The phase-2 review of the remote route, round 3, 2026-11-13, R3-F3: the rename said "with git mv, so that git records
+// the new name where the filesystem reads the two as one file" - and there `git mv X Y` refuses: it finds Y taken, by the
+// file X itself ("fatal: destination exists"). Seen 2026-11-13 with git 2.55.0.windows.5 on NTFS, which reads an accented
+// letter and its capital as one name where git's core.ignorecase (an ASCII comparison) does not, and on the review's
+// stand-in, a hard link: the direct git mv exited 128, two steps through a name of its own recorded the rename, and a
+// rename outside git left git the old name beside the new. The remedy names the two steps, in every finding about two
+// spellings (`misspellingFix`, which the chain's raw-spelling now words its rename by). The suite runs on no such
+// filesystem, so the words are pinned.
+test('the rename for two spellings of one capture is done with git mv in two steps through a name of its own (the phase-2 review of the remote route, round 3, 2026-11-13, R3-F3)', async () => {
+  const { misspellingFix } = await import('../lib/corpus.mjs');
+  const dir = makePassingProject();
+  const file = readCorpus(dir).captures.entries[0].file;
+  const spelled = `${file.slice(0, -'.md'.length)}${String.fromCodePoint(0x200b)}.md`;
+  fs.renameSync(resolve(dir, file), resolve(dir, spelled));
+  const steps = `rename ${spelled} to ${file}, the name the ledger records, with git mv in two steps through a name of its own - `
+    + `git mv ${spelled} ${spelled}.renaming, then git mv ${spelled}.renaming ${file} - since where the filesystem reads the two as one file `
+    + 'a direct git mv refuses ("destination exists") and a rename outside git leaves git the old name';
+  assert.equal(misspellingFix({ cited: file, file: spelled, named: file }), steps);
+  assert.equal(misspellingFix({ cited: spelled, file: spelled, named: file }), `write the Raw cell as ${file}, and ${steps}`);
+  const failed = runPreflight(dir).failures.find((f) => f.check === 'provenance' && f.rule === 'raw-spelling');
+  assert.ok(failed?.detail.includes(`; ${steps}: the ledger is evidence and is not rewritten`), failed?.detail);
 });
 
 // Arena, 2026-09-28 (the F-02 follow-up): the two sanctioned ledger rewrites opened the

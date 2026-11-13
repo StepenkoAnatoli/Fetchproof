@@ -149,10 +149,11 @@ export function ledgerNamesSpelledAnotherWay(ledgerText, names) {
  * The clause both refusals share: why a second spelling is not a name (ADR-0215). A spelling one
  * code point HFS+ ignores apart is one too (the phase-2 review of the remote route, 2026-11-10, F1),
  * and so is one any default-ignorable code point apart, which a Linux folder that folds case ignores
- * (round 2, 2026-11-13, R2-F1).
+ * (round 2, 2026-11-13, R2-F1), and one a compatibility form apart, which a ZFS dataset that normalizes
+ * by NFKC folds (round 3, 2026-11-13, R3-F1).
  */
 function twoMeanings(canonical) {
-  return `which a filesystem that folds case or Unicode form (Windows, macOS), or ignores a default-ignorable code point such as U+200C (HFS+, a Linux folder that folds case), reads as ${canonical} and one that does not (Linux) reads as a path of its own, so the package would mean one thing on one machine and another on the next`;
+  return `which a filesystem that folds case or Unicode form (Windows, macOS) or a compatibility form such as a fullwidth letter (a ZFS dataset that normalizes by NFKC), or ignores a default-ignorable code point such as U+200C (HFS+, a Linux folder that folds case), reads as ${canonical} and one that does not (Linux) reads as a path of its own, so the package would mean one thing on one machine and another on the next`;
 }
 
 function loadArtifactSchema(root = KIT_ROOT) {
@@ -174,20 +175,31 @@ function problem(code, message, { path: at = null, remedy = null } = {}) {
 const SEVERITY = Object.freeze({ BLOCKED: 3, FAIL: 2, INCOMPLETE: 1, PASS: 0 });
 
 /**
- * The problems of one code a validation lists; past them, one more problem of that code says how many
- * more it found. A package within the reader's limits could draw millions of problems - a file below
- * another file was one per pair, 2,373,250 at those limits, about 5 billion characters as JSON, past
- * the longest string V8 makes - so `validate --json`, collect-remote and the MCP server crashed on it
- * instead of answering FAIL (the phase-2 review of the remote route, round 2, 2026-11-13, its open
- * question 2; ADR-0263). The verdict is the same: a problem not listed still counts.
+ * The problems of one kind a validation lists; past them, one more problem of that code says how many
+ * more of that kind it found. A package within the reader's limits could draw millions of problems - a
+ * file below another file was one per pair, 2,373,250 at those limits, about 5 billion characters as
+ * JSON, past the longest string V8 makes - so `validate --json`, collect-remote and the MCP server
+ * crashed on it instead of answering FAIL (the phase-2 review of the remote route, round 2, 2026-11-13,
+ * its open question 2; ADR-0263). The verdict is the same: a problem not listed still counts.
+ *
+ * Of each kind, not of each code: one code stands for several rules - FILE-UNDECLARED for an undeclared
+ * file, a never-packaged path, a `.git` segment and a repository; SECRET-DETECTED for a credential file
+ * by name and a credential in a file's text; ZIP-PATH for every name rule - and a hundred harmless
+ * problems of a code hid the one that named a `.git` whose config runs an fsmonitor, a repository,
+ * GATE_OFF, a credential or an entry that climbs out of the archive (round 3, 2026-11-13, R3-F2;
+ * ADR-0263, amended). A kind is one rule of one check: the code where the code has one rule or its rules
+ * together cannot fill the limit - each problem of MANIFEST-HASH-MISSING, and each ZIP-READ that names
+ * no kind, ends the validation, and AUTHORIZATION-INCONSISTENT draws at most eight - else the rule,
+ * which the check names in words (`kind`) and the report does not carry. The first problem of every
+ * kind is listed.
  */
-export const MAX_PROBLEMS_PER_CODE = 100;
+export const MAX_PROBLEMS_PER_KIND = 100;
 
-/** The problem that stands for those of `code` past the limit. */
-function unlistedProblems(code, count) {
+/** The problem that stands for those of `code` and `kind` past the limit. */
+function unlistedProblems(code, kind, count) {
   const one = count === 1;
-  return problem(code, `${count} more ${code} problem${one ? '' : 's'} ${one ? 'was' : 'were'} found and ${one ? 'is' : 'are'} not listed: `
-    + `a validation lists the first ${MAX_PROBLEMS_PER_CODE} of each code`);
+  return problem(code, `${count} more ${code} problem${one ? '' : 's'}${kind ? ` (${kind})` : ''} ${one ? 'was' : 'were'} found and ${one ? 'is' : 'are'} not listed: `
+    + `a validation lists the first ${MAX_PROBLEMS_PER_KIND} problems of each kind`);
 }
 
 function worse(a, b) { return SEVERITY[a] >= SEVERITY[b] ? a : b; }
@@ -222,15 +234,22 @@ export function validateArtifact({
   let manifestSchemaValid = false;
   let workdir = null;
 
-  // Each problem decides the verdict; at most MAX_PROBLEMS_PER_CODE of one code are listed (ADR-0263).
-  const listed = new Map();     // code -> problems listed
-  const unlisted = new Map();   // code -> problems found past the limit
-  const reject = (verdict, code, ...args) => {
+  // Each problem decides the verdict; at most MAX_PROBLEMS_PER_KIND of one kind are listed (ADR-0263, amended). A
+  // code raised for more than one rule passes the rule as `kind`, in words, which the problem does not carry.
+  const listed = new Map();     // the code and the kind -> problems listed
+  const unlisted = new Map();   // the code and the kind -> { code, kind, count } found past the limit
+  const reject = (verdict, code, message, { kind = null, ...about } = {}) => {
     status = worse(status, verdict);
-    const count = listed.get(code) ?? 0;
-    if (count >= MAX_PROBLEMS_PER_CODE) { unlisted.set(code, (unlisted.get(code) ?? 0) + 1); return; }
-    listed.set(code, count + 1);
-    errors.push(problem(code, ...args));
+    const at = JSON.stringify([code, kind]);
+    const count = listed.get(at) ?? 0;
+    if (count >= MAX_PROBLEMS_PER_KIND) {
+      const past = unlisted.get(at) ?? { code, kind, count: 0 };
+      past.count += 1;
+      unlisted.set(at, past);
+      return;
+    }
+    listed.set(at, count + 1);
+    errors.push(problem(code, message, about));
   };
 
   try {
@@ -261,7 +280,7 @@ export function validateArtifact({
       // Structural faults stop everything: nothing below may inflate an entry from a
       // container that has already been shown to lie about its own shape.
       for (const p of zip.problems) {
-        reject('FAIL', p.code, p.detail, { path: p.path ?? null, remedy: 'this package is not safe to extract; regenerate it from the original corpus' });
+        reject('FAIL', p.code, p.detail, { kind: p.kind ?? null, path: p.path ?? null, remedy: 'this package is not safe to extract; regenerate it from the original corpus' });
       }
       return report();
     }
@@ -325,12 +344,12 @@ export function validateArtifact({
       ? Number(version.split('.')[0]) : NaN;
     if (manifest?.format !== 'fetchproof-artifact') {
       reject('FAIL', 'MANIFEST-SCHEMA', `${MANIFEST_PATH} does not declare format "fetchproof-artifact"`,
-        { path: MANIFEST_PATH, remedy: 'this is not a Fetchproof artifact' });
+        { kind: 'a manifest of another format', path: MANIFEST_PATH, remedy: 'this is not a Fetchproof artifact' });
       return report();
     }
     if (!Number.isInteger(major) || major < OLDEST_FORMAT_MAJOR) {
       reject('FAIL', 'MANIFEST-SCHEMA', `${MANIFEST_PATH} has a missing, malformed or below-oldest formatVersion`,
-        { path: MANIFEST_PATH, remedy: 'regenerate the artifact' });
+        { kind: 'a formatVersion this validator cannot read', path: MANIFEST_PATH, remedy: 'regenerate the artifact' });
       return report();
     }
     if (major > SUPPORTED_FORMAT_MAJOR) {
@@ -344,7 +363,7 @@ export function validateArtifact({
     const schemaDoc = schema ?? loadArtifactSchema();
     const schemaErrors = validateJsonSchema(manifest, schemaDoc);
     for (const e of schemaErrors) {
-      reject('FAIL', 'MANIFEST-SCHEMA', `${e.path}: ${e.message}`, { path: MANIFEST_PATH, remedy: 'regenerate the artifact' });
+      reject('FAIL', 'MANIFEST-SCHEMA', `${e.path}: ${e.message}`, { kind: 'a value the schema refuses', path: MANIFEST_PATH, remedy: 'regenerate the artifact' });
     }
     if (schemaErrors.length) {
       // The schema already refuses a false authorization claim through its if/then/else,
@@ -362,7 +381,7 @@ export function validateArtifact({
     // Each major carries its own names (ADR-0107). The schema lists both eras' values, so the
     // pairing is checked here, where the message can say which name belongs to which format.
     for (const problem of eraProblems(manifest, major)) {
-      reject('FAIL', 'MANIFEST-SCHEMA', problem, { path: MANIFEST_PATH, remedy: 'regenerate the artifact' });
+      reject('FAIL', 'MANIFEST-SCHEMA', problem, { kind: 'a name of the other format major', path: MANIFEST_PATH, remedy: 'regenerate the artifact' });
     }
 
     // ---- correlation --------------------------------------------------------------
@@ -379,14 +398,14 @@ export function validateArtifact({
     const byPath = new Map();
     for (const entry of declaredFiles) {
       if (byPath.has(entry.path)) {
-        reject('FAIL', 'FILE-DUPLICATE', `${entry.path} is declared more than once in the manifest`, { path: entry.path, remedy: 'regenerate the artifact' });
+        reject('FAIL', 'FILE-DUPLICATE', `${entry.path} is declared more than once in the manifest`, { kind: 'a path declared more than once', path: entry.path, remedy: 'regenerate the artifact' });
         continue;
       }
       byPath.set(entry.path, entry);
       if (entry.path === MANIFEST_PATH || entry.path === MANIFEST_DIGEST_PATH) {
         reject('FAIL', 'FILE-DUPLICATE',
           `${entry.path} must not appear in "files" - the manifest cannot carry its own digest and stay correct about it`,
-          { path: entry.path, remedy: 'regenerate the artifact' });
+          { kind: 'the manifest or its digest declared in files', path: entry.path, remedy: 'regenerate the artifact' });
       }
     }
 
@@ -394,7 +413,7 @@ export function validateArtifact({
     for (const name of payload) {
       if (byPath.has(name)) continue;
       reject('FAIL', 'FILE-UNDECLARED', `${name} is in the package but not declared in the manifest`,
-        { path: name, remedy: 'every payload file must be declared; regenerate the artifact' });
+        { kind: 'a file the manifest does not declare', path: name, remedy: 'every payload file must be declared; regenerate the artifact' });
     }
     for (const [name] of byPath) {
       if (name === MANIFEST_PATH || name === MANIFEST_DIGEST_PATH) continue;
@@ -415,18 +434,19 @@ export function validateArtifact({
         if (hit === undefined && key.startsWith(`${forbiddenKey}/`)) hit = forbiddenName;
       }
       // A recovery claim, as a file or a folder, under any spelling: named as it is spelled.
-      if (hit === undefined && forbiddenPrefixes.some((prefix) => key.startsWith(prefix))) hit = name;
+      const claim = hit === undefined && forbiddenPrefixes.some((prefix) => key.startsWith(prefix));
+      if (claim) hit = name;
       if (hit === undefined) continue;
       let named = name;
-      if (name !== hit && key === pathKey(hit)) named = `${name} is ${hit} ${name.endsWith('/') ? 'as a folder' : 'where case and Unicode form are folded and default-ignorable code points dropped'}, and ${hit}`;
+      if (name !== hit && key === pathKey(hit)) named = `${name} is ${hit} ${name.endsWith('/') ? 'as a folder' : 'where case, Unicode form and compatibility forms are folded and default-ignorable code points dropped'}, and ${hit}`;
       else if (name !== hit) named = `${name} makes a folder ${hit}, and ${hit}`;
       reject('FAIL', 'FILE-UNDECLARED', `${named} must never be packaged - it is machine-local state, not evidence`,
-        { path: name, remedy: 'regenerate the artifact with a producer that excludes it' });
+        { kind: claim ? 'a recovery claim, never packaged' : `${hit}, never packaged`, path: name, remedy: 'regenerate the artifact with a producer that excludes it' });
     }
     for (const name of payload) {
       if (!FORBIDDEN_NAME.test(name)) continue;
       reject('FAIL', 'SECRET-DETECTED', `${name} is a credential file by name and must never be packaged`,
-        { path: name, remedy: 'rotate anything this package may have exposed, then regenerate the artifact' });
+        { kind: 'a credential file by name', path: name, remedy: 'rotate anything this package may have exposed, then regenerate the artifact' });
     }
 
     // A repository, a dependency tree or a vendor cache - a `.git`, `node_modules` or
@@ -442,7 +462,7 @@ export function validateArtifact({
       if (hit === '.git') carriesRepository = true;
       reject('FAIL', 'FILE-UNDECLARED',
         `${name} carries a ${hit} segment and must never be packaged - a package is a research corpus, not a repository, dependency tree or vendor cache`,
-        { path: name, remedy: 'regenerate the artifact with a producer that excludes it' });
+        { kind: `a ${hit} segment`, path: name, remedy: 'regenerate the artifact with a producer that excludes it' });
     }
 
     // A repository with no `.git` in it - a folder holding HEAD beside objects and refs, or beside
@@ -457,7 +477,7 @@ export function validateArtifact({
       const list = `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
       reject('FAIL', 'FILE-UNDECLARED',
         `${folder === '' ? 'the package\'s root' : `${folder}/`} holds ${list}, which git takes for a repository though nothing there is named .git: a git command run in it, or in a folder below, obeys that repository's config, which can name a hook or an fsmonitor to run. It must never be packaged - a package is a research corpus, not a repository`,
-        { path: paths[0], remedy: 'regenerate the artifact with a producer that excludes it' });
+        { kind: 'a folder git takes for a repository', path: paths[0], remedy: 'regenerate the artifact with a producer that excludes it' });
     }
 
     // A path the kit reads by name, spelled another way (independent audit 2026-11-04, F03;
@@ -473,7 +493,7 @@ export function validateArtifact({
       spelledOtherwise = true;
       const subject = variant.spelled === name.replace(/\/$/, '') ? name : `${name} sits in ${variant.spelled}, and ${variant.spelled}`;
       reject('FAIL', 'ZIP-PATH', `${subject} is ${variant.path} spelled another way, ${twoMeanings(variant.path)}`,
-        { path: name, remedy: `spell it exactly ${variant.path}, then package the project again` });
+        { kind: `${variant.path} spelled another way`, path: name, remedy: `spell it exactly ${variant.path}, then package the project again` });
     }
 
     // ---- bytes ---------------------------------------------------------------------
@@ -488,7 +508,7 @@ export function validateArtifact({
         // the same: "download the artifact again" alone left a second failure with no next step (found
         // 2026-11-09, while ADR-0232's remedies were written; ADR-0243).
         reject('FAIL', 'ZIP-READ', `${name} could not be read: ${err.message}`,
-          { path: name, remedy: 'download the artifact again; if it fails the same way, the package itself is damaged - regenerate it from the original corpus' });
+          { kind: 'a file whose body does not read', path: name, remedy: 'download the artifact again; if it fails the same way, the package itself is damaged - regenerate it from the original corpus' });
         continue;
       }
       bodies.set(name, body);
@@ -502,7 +522,7 @@ export function validateArtifact({
           { path: name, remedy: 'download the artifact again or regenerate it from the original corpus' });
       }
       if (typeof entry.mediaType !== 'string' || entry.mediaType.trim() === '') {
-        reject('FAIL', 'MANIFEST-SCHEMA', `${name} declares an empty mediaType`, { path: name, remedy: 'regenerate the artifact' });
+        reject('FAIL', 'MANIFEST-SCHEMA', `${name} declares an empty mediaType`, { kind: 'a file declaring an empty mediaType', path: name, remedy: 'regenerate the artifact' });
       }
     }
 
@@ -512,7 +532,7 @@ export function validateArtifact({
     for (const { seq, named, packaged } of ledgerNamesSpelledAnotherWay(bodies.get(LEDGER_PATH)?.toString('utf8'), zip.names)) {
       spelledOtherwise = true;
       reject('FAIL', 'ZIP-PATH', `seq ${seq} of the ledger names ${named}, and the package holds it only as ${packaged}, ${twoMeanings(named)}`,
-        { path: packaged, remedy: `spell it exactly ${named}, as the ledger does, then package the project again` });
+        { kind: 'a file the ledger names, packaged under another spelling', path: packaged, remedy: `spell it exactly ${named}, as the ledger does, then package the project again` });
     }
 
     // ---- secrets, by content ---------------------------------------------------------
@@ -533,12 +553,12 @@ export function validateArtifact({
         const line = text.slice(0, match.index).split('\n').length;
         reject('FAIL', 'SECRET-DETECTED',
           `${name}:${line} matches the ${pattern.name} credential pattern`,
-          { path: name, remedy: 'treat the credential as compromised and rotate it, then regenerate the artifact without it' });
+          { kind: `the ${pattern.name} credential pattern in a file's text`, path: name, remedy: 'treat the credential as compromised and rotate it, then regenerate the artifact without it' });
       }
     }
     if (manifest.privacy?.containsSecrets === true) {
       reject('FAIL', 'SECRET-DETECTED', 'the manifest declares privacy.containsSecrets: true',
-        { path: MANIFEST_PATH, remedy: 'a package that knows it carries a secret must not be distributed; rotate and regenerate' });
+        { kind: 'a manifest that declares a secret', path: MANIFEST_PATH, remedy: 'a package that knows it carries a secret must not be distributed; rotate and regenerate' });
     }
 
     // ---- authorization consistency -----------------------------------------------------
@@ -563,10 +583,10 @@ export function validateArtifact({
     const ledgerRoles = declaredFiles.filter((f) => f.role === 'PROVENANCE_LEDGER');
     if (ledgerRoles.length > 1) {
       reject('FAIL', 'LEDGER-INVALID', `the manifest declares ${ledgerRoles.length} files with role PROVENANCE_LEDGER; there is exactly one chain`,
-        { path: MANIFEST_PATH, remedy: 'regenerate the artifact' });
+        { kind: 'more than one PROVENANCE_LEDGER', path: MANIFEST_PATH, remedy: 'regenerate the artifact' });
     } else if (ledgerRoles.length === 1 && ledgerRoles[0].path !== LEDGER_PATH) {
       reject('FAIL', 'LEDGER-INVALID', `the provenance ledger is declared at ${ledgerRoles[0].path}; it must be ${LEDGER_PATH}`,
-        { path: ledgerRoles[0].path, remedy: 'regenerate the artifact' });
+        { kind: 'a PROVENANCE_LEDGER at another path', path: ledgerRoles[0].path, remedy: 'regenerate the artifact' });
     }
 
     // The ledger is required when the package CLAIMS EVIDENCE, not merely when it carries
@@ -670,8 +690,8 @@ export function validateArtifact({
         : manifest.state === 'HUMAN_REVIEW_REQUIRED' ? 'REVIEW_REQUIRED' : manifest.state,
       // The reviewer's own declaration (format 1.1.0, ADR-0074); a 1.0.0 package has none.
       reviewedBy: manifestSchemaValid ? manifest.review?.by ?? 'undeclared' : 'undeclared',
-      // Each code past the limit is closed by one problem saying how many more were found (ADR-0263).
-      errors: [...errors, ...[...unlisted].map(([code, count]) => unlistedProblems(code, count))],
+      // Each kind past the limit is closed by one problem saying how many more were found (ADR-0263, amended).
+      errors: [...errors, ...[...unlisted.values()].map(({ code, kind, count }) => unlistedProblems(code, kind, count))],
       warnings,
     };
   }
@@ -782,7 +802,7 @@ function provenanceProblems(projectRoot) {
   try {
     corpus = readCorpus(projectRoot);
   } catch (err) {
-    out.push({ code: 'LEDGER-INVALID', message: `the packaged corpus could not be read: ${err.message}`, path: 'project/', remedy: 'regenerate the artifact from a project that passes `handoff.mjs`' });
+    out.push({ code: 'LEDGER-INVALID', kind: 'a corpus that does not read', message: `the packaged corpus could not be read: ${err.message}`, path: 'project/', remedy: 'regenerate the artifact from a project that passes `handoff.mjs`' });
     return out;
   }
 
@@ -796,6 +816,8 @@ function provenanceProblems(projectRoot) {
             : 'LEDGER-INVALID';
     out.push({
       code,
+      // The rule, for the limit (ADR-0263, amended): handoff's finding, and what a chain finding found.
+      kind: `handoff's ${finding.name}${finding.kind ? `/${finding.kind}` : ''}`,
       message: finding.detail,
       path: 'project/research/',
       remedy: code === 'CAPTURE-HASH-MISMATCH'

@@ -5,6 +5,28 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a `.git`, a `HEAD` or a second brief spelled in compatibility forms no longer validates PASS, a FAIL report
+  names every kind of problem a package holds, the rename the two-spellings findings advise works where the two names are
+  one file, a name and its own upper case are one name, and a planted source sibling beside a named one is named again**
+  (the phase-2 review of the remote route, round 3, 2026-11-13, R3-F1 to R3-F4 and its reading of round 2's verdicts;
+  ADR-0215 and ADR-0263, amended). The key the validator and the producer compare package names by took NFC, which keeps
+  every compatibility character, so a `.git` in fullwidth letters or with a one dot leader (U+2024) for its dot, a `HEAD`
+  in fullwidth letters beside `objects` and `refs`, a second brief `BRIEF`, U+2024, `md` and `GATE`, U+FF3F, `OFF` each
+  validated PASS and authorized building - each the plain name to a ZFS dataset that normalizes file names by NFKC. The key
+  is Unicode's NFKC_Casefold now, its case folded by the key's own rounds and normalized again after them, applied a
+  segment at a time; each such spelling is refused as the plain one is, and the producer leaves such a folder out. A name
+  that merely holds a compatibility character still travels; two names one compatibility form apart, such as `x2.md` and
+  `x`, U+00B2, `.md`, are one name and `ZIP-CASE-COLLISION`. The key was not normalized after the case was folded, so eight
+  Greek letters such as U+0390 had a key apart from their own upper case; every key is a fixed point now, read for every
+  case pair. A validation listed the first 100 problems of each code, and one code stands for several rules, so 100
+  undeclared notes hid a `.git` whose config runs an fsmonitor, a repository or `GATE_OFF`, 100 `.pem` files a credential
+  in a file's text, and 100 names ending in a space an entry that climbs out of the archive; it lists the first 100 of each
+  kind now, and the problem that closes a kind's list names the kind. The rename every finding about two spellings advises
+  said "with git mv", which refuses ("destination exists") where the filesystem reads the two names as one file; it is two
+  git mv steps through a name of its own now. And `source-unnamed` passed over any `.source.html` one key from a source the
+  ledger names, so one planted beside the named file was named by nothing, and under `preflight --strict` such a project
+  went from FAIL to PASS; only the file the ledger's entry resolves to on disk is passed over now.
+
 - **Fixed: a vertical tab GitHub keeps at a row's edge, a character before a row's first `|` that GitHub reads as a
   cell of its own, and a later table whose header GitHub reads past a carriage return alone no longer let the reader
   judge a page GitHub shows otherwise than it reads it; the gate reads its sentinel as a line of a text and in a table's

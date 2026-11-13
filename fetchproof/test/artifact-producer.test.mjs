@@ -688,6 +688,61 @@ test('a .git or a HEAD spelled with any default-ignorable code point never trave
   }
 });
 
+// The phase-2 review of the remote route, round 3, 2026-11-13, R3-F1, the producer's side: the key took NFC, which keeps
+// every compatibility character, so a `.git` in fullwidth letters or with a one dot leader for its dot travelled, and so
+// did a HEAD in fullwidth letters beside objects and refs - each the plain name to a ZFS dataset that normalizes by NFKC -
+// and a second brief spelled with a one dot leader, a small full stop or in fullwidth letters was packaged. The key takes
+// NFKC now (ADR-0215, amended 2026-11-13, round 3): such a folder is left out as a `.git` is, such a brief is refused before
+// anything is written, and a name that merely holds a compatibility character - fullwidth letters, a vulgar fraction -
+// still travels.
+test('a .git or a HEAD spelled in compatibility forms never travels, and a second brief so spelled is refused (the phase-2 review of the remote route, round 3, 2026-11-13, R3-F1)', () => {
+  const cp = (...points) => String.fromCodePoint(...points);
+  const NL = String.fromCharCode(10);
+  const TAB = String.fromCharCode(9);
+  const fullwidth = (s) => [...s].map((c) => cp(c.codePointAt(0) + 0xfee0)).join('');
+  const shown = (rel) => [...rel].map((c) => { const n = c.codePointAt(0); return n >= 0x20 && n < 0x7f ? c : `<U+${n.toString(16).toUpperCase().padStart(4, '0')}>`; }).join('');
+  const config = `[core]${NL}${TAB}fsmonitor = ./fsmonitor.sh${NL}`;
+  const root = collectedProject();
+  const left = {
+    [`docs/a/${fullwidth('.git')}/config`]: config,
+    [`docs/b/${cp(0x2024)}git/config`]: config,
+    [`docs/c/.${cp(0x1d420, 0x1d422, 0x1d42d)}/HEAD`]: `ref: refs/heads/main${NL}`,
+    [`docs/vendored/${fullwidth('HEAD')}`]: `ref: refs/heads/main${NL}`,
+    'docs/vendored/objects/info/packs': `x${NL}`,
+    'docs/vendored/refs/heads/main': `${'1'.repeat(40)}${NL}`,
+  };
+  const kept = `docs/${fullwidth('Report')} ${cp(0xbd)}.md`;
+  for (const [rel, body] of [...Object.entries(left), [kept, `A note.${NL}`]]) {
+    fs.mkdirSync(path.dirname(resolve(root, rel)), { recursive: true });
+    writeText(resolve(root, rel), body);
+  }
+  const names = collectProjectFiles(root);
+  for (const rel of Object.keys(left)) assert.ok(!names.includes(rel), `${shown(rel)} must not be packaged`);
+  assert.ok(names.includes(kept), 'a document whose name holds fullwidth letters and a vulgar fraction should travel');
+  const file = path.join(scratch, 'compatibility-forms.zip');
+  fs.writeFileSync(file, build(root).bytes);
+  const result = validateArtifact({ file, tempRoot: scratch });
+  assert.equal(result.status, 'PASS', `the package fails its own read-back: ${result.errors.map((e) => `${e.code} ${shown(e.message)}`).join('; ')}`);
+
+  const approved = approvedProject();
+  const research = path.join(approved, 'research');
+  for (const second of [`BRIEF${cp(0x2024)}md`, `BRIEF${cp(0xfe52)}md`, `${fullwidth('BRIEF')}.md`]) {
+    fs.writeFileSync(path.join(research, second), `# UNREVIEWED CONTENT${NL}`, 'utf8');
+    try {
+      // Where the names fold the write replaced the brief; the listing shows both.
+      listedAlso(research, ['BRIEF.md', second], () => {
+        assert.throws(
+          () => build(approved),
+          (err) => err.code === 'UNPACKAGEABLE_NAME' && err.message.includes(`research/${second}`) && /a compatibility form folds [(]a ZFS dataset that normalizes by NFKC[)]/.test(err.message),
+          `a second brief spelled ${shown(second)} must be refused before anything is written`,
+        );
+      });
+    } finally {
+      fs.rmSync(path.join(research, second), { force: true });
+    }
+  }
+});
+
 // Independent audit 2026-11-04, F03, its producer follow-up: the never-packaged paths were
 // matched by exact spelling while the walk lists names as they are stored, so
 // `research/gate_off` - the gate override itself where case folds - was packaged, and the

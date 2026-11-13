@@ -4396,14 +4396,27 @@ export function readCorpus(root, { sketches = true, strict = false } = {}) {
   for (const p of captures.problems) problems.push({ ...p, artifact: PATHS.raw });
   for (const p of ledger.problems) problems.push({ ...p, artifact: PATHS.ledger });
   // A source sibling (ADR-0140) that no fetch names is a planted file, not a source: readCaptures
-  // never indexes a sibling, so nothing else would see it (breaker review, 2026-10-04). Named in any
-  // spelling (ADR-0248): one the ledger spells another way is verifyLedger's `raw-spelling`, and this
-  // said to remove the file.
-  const namedSources = new Set(ledger.entries.map((e) => e.source).filter(Boolean).map(spellingKey));
+  // never indexes a sibling, so nothing else would see it (breaker review, 2026-10-04). The sibling an
+  // entry names is the file of its name or, where the file is on disk only in another spelling, that
+  // file - verifyLedger's `raw-spelling`, which says to rename it, where this said to remove it
+  // (ADR-0248, decision 3): `spelledOnDisk`, which verifyLedger asks too. Any other sibling one key from
+  // a named source was taken for it all the same, so a planted `.source.html` beside the source the
+  // ledger names, one letter case, default-ignorable code point or compatibility form from it, was named
+  // by nothing, and under `preflight --strict` a project whose only finding this was went from FAIL to
+  // PASS (the phase-2 review of the remote route, round 3, 2026-11-13, reading round 2's verdicts;
+  // ADR-0215, amended). The folder is still compared by its key, as before; the file by its name.
+  const rawKey = spellingKey(PATHS.raw);
+  const listings = new Map();
+  const namedSources = new Set();
+  for (const source of ledger.entries.map((e) => e.source).filter(Boolean)) {
+    const onDisk = spelledOnDisk(root, source, listings) ?? rawPath(source);
+    const slash = onDisk.lastIndexOf('/');
+    if (slash !== -1 && spellingKey(onDisk.slice(0, slash)) === rawKey) namedSources.add(onDisk.slice(slash + 1));
+  }
   for (const name of listFiles(at(PATHS.raw)).sort()) {
     if (!name.endsWith('.source.html')) continue;
     const rel = `${PATHS.raw}/${name}`;
-    if (namedSources.has(spellingKey(rel))) continue;
+    if (namedSources.has(name)) continue;
     problems.push({ kind: 'source-unnamed', artifact: PATHS.raw, file: rel,
       detail: `${rel} is a source sibling that no fetch in the ledger names - the collector writes a source beside its capture and records it; remove the file` });
   }
@@ -4627,8 +4640,9 @@ export function rawPath(text) {
  * The key under which some filesystem takes two recorded paths for one file: `pathKey` of the
  * `rawPath` (ADR-0197, ADR-0215). NTFS and APFS fold letter case, APFS Unicode form as well, Mac OS
  * Extended ignores some code points, a Linux folder that folds case every default-ignorable one (the key
- * drops them all: ADR-0215, amended 2026-11-10 and 2026-11-13), Linux otherwise none of these - so two
- * paths one key apart are one capture on the collector and none on a Linux builder.
+ * drops them all: ADR-0215, amended 2026-11-10 and 2026-11-13), a ZFS dataset that normalizes by NFKC
+ * folds compatibility forms (the key folds them too: amended again 2026-11-13, round 3), Linux otherwise
+ * none of these - so two paths one key apart are one capture on the collector and none on a Linux builder.
  * Nothing joins by it: it finds the near miss, so that a finding names both spellings, on every
  * machine, where it said a capture or a ledger entry was missing (ADR-0248).
  */
@@ -4746,13 +4760,14 @@ function recordedPaths(entries) {
 // amended 2026-11-10), and a pair one of them apart was worded as letter case or Unicode form, which it is not (found
 // fixing the phase-2 review of the remote route, F1, 2026-11-10). It drops every default-ignorable code point since, and a
 // Linux folder that folds case drops each, so the words name them all (the phase-2 review of the remote route, round 2,
-// 2026-11-13, R2-F1; ADR-0215, amended 2026-11-13).
-export const TWO_SPELLINGS = 'a filesystem that folds letter case (Windows, macOS), Unicode form (macOS) or a default-ignorable code point, '
-  + 'such as a zero-width non-joiner (Mac OS Extended drops sixteen of them, a Linux folder that folds case every one), reads the two '
-  + 'as one file, and one that does not (Linux) as two';
+// 2026-11-13, R2-F1; ADR-0215, amended 2026-11-13). And it folds compatibility forms since, which a ZFS dataset that
+// normalizes by NFKC folds and macOS does not (round 3, 2026-11-13, R3-F1).
+export const TWO_SPELLINGS = 'a filesystem that folds letter case (Windows, macOS), Unicode form (macOS), a compatibility form such as a '
+  + 'fullwidth letter (a ZFS dataset that normalizes by NFKC) or a default-ignorable code point, such as a zero-width non-joiner (Mac OS '
+  + 'Extended drops sixteen of them, a Linux folder that folds case every one), reads the two as one file, and one that does not (Linux) as two';
 
 /**
- * The capture a Raw cell names in another spelling - letter case, Unicode form, a default-ignorable code point - when it names none
+ * The capture a Raw cell names in another spelling - letter case, Unicode form, a compatibility form, a default-ignorable code point - when it names none
  * as written: the capture's own name, or null. The first in the capture folder's order where a
  * filesystem that keeps case apart holds two (ADR-0248).
  */
@@ -4786,15 +4801,23 @@ export function misspelledCitation(corpus, row) {
 
 /**
  * What to change so that the Raw cell and the file both spell the name the ledger records, in words:
- * the Raw cell rewritten, the file renamed, or both (ADR-0248). With git mv, because a filesystem that
- * reads the two names as one file shows git no change in a rename done otherwise; it said "so that git
- * records a change of case alone", beside the point for two names a Unicode form or a default-ignorable
- * code point apart (the phase-2 review of the remote route, round 2, 2026-11-13, its open question 1).
+ * the Raw cell rewritten, the file renamed, or both (ADR-0248). The rename with git mv, because where the
+ * filesystem reads the two names as one file a rename done otherwise leaves git the old name: git finds
+ * it still there. And in two steps, through a name of its own, because there a direct git mv refuses -
+ * it finds the new name taken, by the file itself ("destination exists"). Seen 2026-11-13 with git 2.55
+ * on NTFS, which reads an accented letter and its capital as one name where git's core.ignorecase, an
+ * ASCII comparison, does not: the direct git mv exited 128, the two steps recorded the rename, and a
+ * rename outside git left the old name in git's index beside the new. The words said "with git mv, so that
+ * git records the new name where the filesystem reads the two as one file", the command that fails there
+ * (the phase-2 review of the remote route, round 3, 2026-11-13, R3-F3), and before that "so that git
+ * records a change of case alone" (round 2, its open question 1).
  */
 export function misspellingFix({ cited, file, named }) {
   return [
     cited !== named ? `write the Raw cell as ${named}` : '',
-    file !== named ? `rename ${file} to ${named}, the name the ledger records (with git mv, so that git records the new name where the filesystem reads the two as one file)` : '',
+    file !== named ? `rename ${file} to ${named}, the name the ledger records, with git mv in two steps through a name of its own - `
+      + `git mv ${file} ${file}.renaming, then git mv ${file}.renaming ${named} - since where the filesystem reads the two as one file `
+      + 'a direct git mv refuses ("destination exists") and a rename outside git leaves git the old name' : '',
   ].filter(Boolean).join(', and ');
 }
 

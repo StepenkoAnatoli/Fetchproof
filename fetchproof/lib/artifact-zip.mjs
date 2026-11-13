@@ -87,40 +87,46 @@ function fail(code, message, entry = null) {
  * inside the archive by its own text or it is refused. Normalising first would let
  * `a/../../b` become `../b` and then be judged, when the honest answer is that an entry
  * containing `..` at all has no business in a research artifact.
+ *
+ * Each refusal names its rule as `kind`, in words: every rule here is a `ZIP-PATH`, and a
+ * validation lists the first problems of each kind, not of each code, so a hundred names ending in
+ * a space do not hide the one that climbs out of the archive (the phase-2 review of the remote
+ * route, round 3, 2026-11-13, R3-F2; ADR-0263, amended). The kind is the validator's to count by
+ * and is never part of a report.
  */
 export function checkEntryName(name) {
   if (typeof name !== 'string' || name.length === 0) {
-    return { ok: false, code: 'ZIP-PATH', detail: 'an entry has an empty name' };
+    return { ok: false, code: 'ZIP-PATH', kind: 'an empty name', detail: 'an entry has an empty name' };
   }
   if (name.length > ZIP_LIMITS.maxNameLength) {
-    return { ok: false, code: 'ZIP-PATH', detail: `entry name is ${name.length} characters, over the ${ZIP_LIMITS.maxNameLength} limit` };
+    return { ok: false, code: 'ZIP-PATH', kind: 'a name over the length limit', detail: `entry name is ${name.length} characters, over the ${ZIP_LIMITS.maxNameLength} limit` };
   }
   // The escape is deliberate. A literal NUL in source is invisible in every editor,
   // every diff and every review, so the one check whose job is to notice an invisible
   // byte must not itself depend on one having been typed correctly.
   if (name.indexOf('\u0000') !== -1) {
-    return { ok: false, code: 'ZIP-PATH', detail: 'entry name contains a NUL byte' };
+    return { ok: false, code: 'ZIP-PATH', kind: 'a name holding a NUL byte', detail: 'entry name contains a NUL byte' };
   }
   if (name.includes('\\')) {
     // A backslash is a path separator on the machine this is most likely to be opened on,
     // so an entry carrying one means two different things on two platforms. Refused
     // rather than translated: a name that means different things is not a name.
-    return { ok: false, code: 'ZIP-PATH', detail: `entry "${name}" contains a backslash` };
+    return { ok: false, code: 'ZIP-PATH', kind: 'a name holding a backslash', detail: `entry "${name}" contains a backslash` };
   }
   if (/[\r\n]/.test(name)) {
-    return { ok: false, code: 'ZIP-PATH', detail: 'entry name contains a line break' };
+    return { ok: false, code: 'ZIP-PATH', kind: 'a name holding a line break', detail: 'entry name contains a line break' };
   }
   if (name.startsWith('/')) {
-    return { ok: false, code: 'ZIP-PATH', detail: `entry "${name}" is an absolute path` };
+    return { ok: false, code: 'ZIP-PATH', kind: 'an absolute path', detail: `entry "${name}" is an absolute path` };
   }
   if (/^[A-Za-z]:/.test(name)) {
-    return { ok: false, code: 'ZIP-PATH', detail: `entry "${name}" carries a drive letter` };
+    return { ok: false, code: 'ZIP-PATH', kind: 'a name carrying a drive letter', detail: `entry "${name}" carries a drive letter` };
   }
   if (name.split('/').includes('..')) {
-    return { ok: false, code: 'ZIP-PATH', detail: `entry "${name}" climbs out of the archive` };
+    return { ok: false, code: 'ZIP-PATH', kind: 'a name that climbs out of the archive', detail: `entry "${name}" climbs out of the archive` };
   }
   if (name.split('/').includes('.')) {
-    return { ok: false, code: 'ZIP-PATH', detail: `entry "${name}" contains a "." segment` };
+    return { ok: false, code: 'ZIP-PATH', kind: 'a name with a "." segment', detail: `entry "${name}" contains a "." segment` };
   }
   // Names another platform reads as a different name (independent audit 2026-11-04, F03).
   // Each was judged here by its spelling and written elsewhere by its meaning:
@@ -129,25 +135,26 @@ export function checkEntryName(name) {
   // translated, for the backslash's reason above (ADR-0032).
   const segments = name.split('/');
   if (segments.includes('')) {
-    return { ok: false, code: 'ZIP-PATH', detail: `entry "${name}" has an empty segment, which extractors drop, so it lands on another entry's path` };
+    return { ok: false, code: 'ZIP-PATH', kind: 'a name with an empty segment', detail: `entry "${name}" has an empty segment, which extractors drop, so it lands on another entry's path` };
   }
   const banned = /[<>:"|?*\u0001-\u001f]/.exec(name);
   if (banned) {
     return {
       ok: false,
       code: 'ZIP-PATH',
+      kind: 'a name holding a character Windows does not allow',
       detail: `entry "${name}" contains ${JSON.stringify(banned[0])}, which Windows does not allow in a name: an extractor there writes another (Python's zipfile writes "_", so GATE?OFF lands as GATE_OFF), and ":" opens a stream of another file`,
     };
   }
   for (const segment of segments) {
     if (/[. ]$/.test(segment)) {
-      return { ok: false, code: 'ZIP-PATH', detail: `entry "${name}" has a segment ending in a dot or a space, which Windows drops: "${segment}" is "${segment.replace(/[. ]+$/, '')}" there` };
+      return { ok: false, code: 'ZIP-PATH', kind: 'a segment ending in a dot or a space', detail: `entry "${name}" has a segment ending in a dot or a space, which Windows drops: "${segment}" is "${segment.replace(/[. ]+$/, '')}" there` };
     }
     if (DEVICE_NAME.test(segment)) {
-      return { ok: false, code: 'ZIP-PATH', detail: `entry "${name}" is named for a Windows device ("${segment}"), which a write there reaches instead of a file` };
+      return { ok: false, code: 'ZIP-PATH', kind: 'a name of a Windows device', detail: `entry "${name}" is named for a Windows device ("${segment}"), which a write there reaches instead of a file` };
     }
     if (SHORT_NAME.test(segment)) {
-      return { ok: false, code: 'ZIP-PATH', detail: `entry "${name}" is shaped like a Windows short name ("${segment}"), which on a volume that makes them opens the file already holding that short name` };
+      return { ok: false, code: 'ZIP-PATH', kind: 'a name shaped like a Windows short name', detail: `entry "${name}" is shaped like a Windows short name ("${segment}"), which on a volume that makes them opens the file already holding that short name` };
     }
   }
   return { ok: true };
@@ -194,11 +201,19 @@ const DEFAULT_IGNORABLE_ANYWHERE = /\p{Default_Ignorable_Code_Point}/gu;
 
 /**
  * The one identity of an entry name: the key under which a filesystem may take two
- * spellings for one file (independent audit 2026-11-04, F03). NFC, then upper- and
- * lower-cased twice - wider than any one filesystem on purpose: NTFS folds case but not
- * Unicode form, APFS folds both, and the long s upper-cases to S. A key that folds too much
- * refuses an exotic pair of names; one that folds too little lets one entry land on another.
- * Every duplicate, collision and forbidden-path comparison asks it, never the raw spelling.
+ * spellings for one file (independent audit 2026-11-04, F03). Every default-ignorable code
+ * point dropped, then NFKC, then upper- and lower-cased twice, then NFKC again where the case
+ * changed - wider than any one filesystem on purpose: NTFS folds case but not Unicode form, APFS
+ * folds case and canonical form, a ZFS dataset made to normalize by NFKC or NFKD folds compatibility
+ * forms, a Linux folder that folds case drops every default-ignorable code point, and the long s
+ * upper-cases to S. A key that folds too much refuses an exotic pair of names; one that folds too
+ * little lets one entry land on another. Every duplicate, collision and forbidden-path comparison
+ * asks it, never the raw spelling.
+ *
+ * That is Unicode's own widest fold for comparing names, NFKC_Casefold - "NFKC, CaseFolding, and
+ * removal of Default_Ignorable_Code_Points", repeated "until a stable result is produced"
+ * (DerivedNormalizationProps.txt, Unicode 17.0.0) - with the case folded by upper- then lower-casing,
+ * which joins whatever a filesystem that compares upper-cased names joins too (the dotless i and i).
  *
  * Twice, because one round is not a fixed point for one letter (review of #441, finding 6;
  * ADR-0215): the capital sharp s, U+1E9E, has no upper case of its own and lower-cases to ß,
@@ -206,19 +221,53 @@ const DEFAULT_IGNORABLE_ANYWHERE = /\p{Default_Ignorable_Code_Point}/gu;
  * Unicode case folding joins all three. A second round folds that ß as well, and changes no
  * other key: a scan of every code point finds U+1E9E the only one a single round leaves short.
  *
- * Before either, every default-ignorable code point is dropped (`DEFAULT_IGNORABLE_ANYWHERE`; the
+ * Before any of it, every default-ignorable code point is dropped (`DEFAULT_IGNORABLE_ANYWHERE`; the
  * phase-2 review of the remote route, 2026-11-10, F1, and round 2, 2026-11-13, R2-F1; ADR-0215,
  * amended): HFS+ compares `.g` + U+200C + `it` as `.git`, and a Linux folder that folds case
  * compares `.g` + U+200B + `it` so too, so a `.git`, a bare repository's `HEAD` or a second brief
  * spelled with one was another name to every check here and the same name to an extraction there,
  * where git obeys the repository. Dropped from the key only: a name travels as it is spelled, and a
- * Persian name keeps its U+200C, an emoji its U+FE0F. The fold never crosses a `/` - no code point
- * composes or changes case with one, checked over every code point - so a name's key is its
- * segments' keys joined by `/`.
+ * Persian name keeps its U+200C, an emoji its U+FE0F.
+ *
+ * NFKC, not NFC (round 3, 2026-11-13, R3-F1; ADR-0215, amended): NFC keeps every compatibility
+ * character, so a `.git` spelled with fullwidth letters (U+FF0E U+FF47 U+FF49 U+FF54) or with a one
+ * dot leader for its dot (U+2024), a `HEAD` in fullwidth letters and a second brief `BRIEF` + U+2024 +
+ * `md` were names of their own here, and the plain names to a ZFS dataset that normalizes by NFKC.
+ * And NFKC again after the case rounds where they changed the name, because "Default Case Folding
+ * does not preserve normalization forms" (the Unicode Standard 17.0, section 3.13): U+0390 lower-cases
+ * to three code points and its own upper case, spelled out, composed to two, so a name and its upper
+ * case had two keys (round 3, R3-F4). Every key is a fixed point, for whole names as for code points.
+ *
+ * The fold never crosses a `/`. NFKC makes one of the fullwidth solidus and of U+2100, U+2101, U+2105
+ * and U+2106 (U+2100 is "a/c"), none of which is a separator in a name, so a name whose fold makes
+ * one is folded a segment at a time and the slash made inside a segment is kept in its key as the
+ * fullwidth solidus: the fullwidth solidus and U+2100 still fold alike, and neither folds onto a
+ * nested path. No other code point composes or changes case with a `/` - checked over every code
+ * point - so any other name is folded whole, and a name's key is always its segments' keys joined
+ * by `/`.
  */
 export function pathKey(name) {
+  const text = String(name).replace(DEFAULT_IGNORABLE_ANYWHERE, '');
+  const compatible = text.normalize('NFKC');
+  if (slashCount(compatible) === slashCount(text)) return casedKey(compatible);
+  return text.split('/').map((segment) => casedKey(segment.normalize('NFKC')).split('/').join(FULLWIDTH_SOLIDUS)).join('/');
+}
+
+/** A slash the fold makes inside a segment, as its key keeps it: U+FF0F, which NFKC reads as a slash. */
+const FULLWIDTH_SOLIDUS = String.fromCodePoint(0xff0f);
+
+/** How many `/` a text holds. */
+function slashCount(text) {
+  let count = 0;
+  for (let at = text.indexOf('/'); at !== -1; at = text.indexOf('/', at + 1)) count += 1;
+  return count;
+}
+
+/** A text already in NFKC, upper- and lower-cased twice, and in NFKC again if that changed it. */
+function casedKey(compatible) {
   const round = (text) => text.toUpperCase().toLowerCase();
-  return round(round(String(name).replace(DEFAULT_IGNORABLE_ANYWHERE, '').normalize('NFC')));
+  const cased = round(round(compatible));
+  return cased === compatible ? compatible : cased.normalize('NFKC');
 }
 
 /**
@@ -235,8 +284,8 @@ const FORBIDDEN_SEGMENT_BY_KEY = new Map(FORBIDDEN_SEGMENTS.map((segment) => [pa
 /**
  * The forbidden segment `name` carries - in its canonical spelling, so a message names
  * `.git` however the entry spelled it - or null. Compared by `pathKey`, the one identity
- * (ADR-0197): a case or Unicode-form variant of a forbidden segment, or one spelled with a
- * default-ignorable code point, folds onto it. The name is folded once, and its key split where the name
+ * (ADR-0197): a case, Unicode-form or compatibility-form variant of a forbidden segment (`.GIT`,
+ * fullwidth letters), or one spelled with a default-ignorable code point, folds onto it. The name is folded once, and its key split where the name
  * splits: one fold per segment cost a call per segment, 500 for a name the reader admits (the
  * phase-2 review of the remote route, 2026-11-10, F3).
  */
@@ -515,7 +564,8 @@ const S_IFDIR = 0o040000;
 
 /**
  * Judge the container from its table of contents alone. Returns `{ problems }`, and a
- * caller that finds any problem must not inflate anything.
+ * caller that finds any problem must not inflate anything. A problem whose code stands for
+ * more than one rule names its rule as `kind`, as `checkEntryName`'s refusals do (ADR-0263, amended).
  */
 export function inspectEntries(entries, { limits = ZIP_LIMITS } = {}) {
   const problems = [];
@@ -528,12 +578,12 @@ export function inspectEntries(entries, { limits = ZIP_LIMITS } = {}) {
   for (const entry of entries) {
     const named = checkEntryName(entry.name.replace(/\/$/, '') || entry.name);
     if (!named.ok) {
-      problems.push({ code: named.code, detail: named.detail, path: entry.name });
+      problems.push({ code: named.code, kind: named.kind, detail: named.detail, path: entry.name });
       continue;
     }
 
     if (entry.flags & 0x1) {
-      problems.push({ code: 'ZIP-SPECIAL-ENTRY', detail: `entry "${entry.name}" is encrypted`, path: entry.name });
+      problems.push({ code: 'ZIP-SPECIAL-ENTRY', kind: 'an encrypted entry', detail: `entry "${entry.name}" is encrypted`, path: entry.name });
       continue;
     }
     if (entry.unixMode !== null) {
@@ -542,6 +592,7 @@ export function inspectEntries(entries, { limits = ZIP_LIMITS } = {}) {
       if (type !== 0 && type !== S_IFREG && type !== S_IFDIR) {
         problems.push({
           code: 'ZIP-SPECIAL-ENTRY',
+          kind: 'an entry that is not a regular file',
           detail: `entry "${entry.name}" is not a regular file (unix mode 0o${type.toString(8)}) - symlinks and device nodes have no place in a research artifact`,
           path: entry.name,
         });
@@ -549,7 +600,7 @@ export function inspectEntries(entries, { limits = ZIP_LIMITS } = {}) {
       }
     }
     if (entry.method !== 0 && entry.method !== 8) {
-      problems.push({ code: 'ZIP-READ', detail: `entry "${entry.name}" uses compression method ${entry.method}; only store and deflate are supported`, path: entry.name });
+      problems.push({ code: 'ZIP-READ', kind: 'an entry compressed by a method this reader does not read', detail: `entry "${entry.name}" uses compression method ${entry.method}; only store and deflate are supported`, path: entry.name });
       continue;
     }
 
@@ -572,21 +623,23 @@ export function inspectEntries(entries, { limits = ZIP_LIMITS } = {}) {
     // for two Unicode forms of one name (an accent composed or decomposed), which macOS
     // folds and Linux and Windows do not, and for a name spelled with a default-ignorable
     // code point (`BRI` + U+200C + `EF.md` beside `BRIEF.md`, the second extracted onto the
-    // reviewed one on HFS+; U+200B there, in a Linux folder that folds case), so the key is
-    // pathKey, not the spelling.
+    // reviewed one on HFS+; U+200B there, in a Linux folder that folds case), and for two
+    // compatibility forms of one name (`BRIEF` + U+2024 + `md`, a one dot leader for the dot, beside
+    // `BRIEF.md`, one file on a ZFS dataset that normalizes by NFKC; the phase-2 review of the remote
+    // route, round 3, 2026-11-13, R3-F1), so the key is pathKey, not the spelling.
     const key = pathKey(entry.name);
     const first = folded.get(key);
     if (first === undefined) folded.set(key, entry.name);
     else if (first !== entry.name) {
       problems.push({
         code: 'ZIP-CASE-COLLISION',
-        detail: `"${entry.name}" and "${first}" differ only in case or Unicode form, or by a default-ignorable code point (a Linux folder that folds case ignores each, HFS+ sixteen of them); on a filesystem that folds them one silently overwrites the other`,
+        detail: `"${entry.name}" and "${first}" differ only in case or Unicode form, a compatibility form such as a fullwidth letter among them, or by a default-ignorable code point (a Linux folder that folds case ignores each, HFS+ sixteen of them, and a ZFS dataset that normalizes by NFKC folds compatibility forms); on a filesystem that folds them one silently overwrites the other`,
         path: entry.name,
       });
     }
 
     if (entry.uncompressedSize > limits.maxEntryBytes) {
-      problems.push({ code: 'ZIP-SIZE-LIMIT', detail: `"${entry.name}" declares ${entry.uncompressedSize} bytes, over the ${limits.maxEntryBytes} per-entry limit`, path: entry.name });
+      problems.push({ code: 'ZIP-SIZE-LIMIT', kind: 'an entry over the size limit', detail: `"${entry.name}" declares ${entry.uncompressedSize} bytes, over the ${limits.maxEntryBytes} per-entry limit`, path: entry.name });
     }
     totalBytes += entry.uncompressedSize;
 
@@ -623,6 +676,7 @@ export function inspectEntries(entries, { limits = ZIP_LIMITS } = {}) {
     if (directory !== undefined) {
       problems.push({
         code: 'ZIP-PATH-COLLISION',
+        kind: 'a file declared as a folder too',
         detail: `file "${file}" is also declared as a directory${directory === file ? '' : `, spelled "${directory}/"`}`,
         path: file,
       });
@@ -630,6 +684,7 @@ export function inspectEntries(entries, { limits = ZIP_LIMITS } = {}) {
     for (const { parent, prefix } of below.get(file) ?? []) {
       problems.push({
         code: 'ZIP-PATH-COLLISION',
+        kind: 'a file below another file',
         detail: `file "${parent}" is also a directory prefix of "${file}"${parent === prefix ? '' : `, spelled "${prefix}"`}`,
         path: file,
       });
@@ -637,7 +692,7 @@ export function inspectEntries(entries, { limits = ZIP_LIMITS } = {}) {
   }
 
   if (totalBytes > limits.maxTotalBytes) {
-    problems.push({ code: 'ZIP-SIZE-LIMIT', detail: `the package declares ${totalBytes} uncompressed bytes, over the ${limits.maxTotalBytes} limit` });
+    problems.push({ code: 'ZIP-SIZE-LIMIT', kind: 'the package over the size limit', detail: `the package declares ${totalBytes} uncompressed bytes, over the ${limits.maxTotalBytes} limit` });
   }
 
   return { problems, totalBytes };
@@ -670,22 +725,22 @@ export function inspectLocalHeaders(buf, entries) {
   for (const entry of entries) {
     const at = entry.localOffset;
     if (at + 30 > buf.length || buf.readUInt32LE(at) !== SIG_LOCAL) {
-      problems.push({ code: 'ZIP-READ', detail: `entry "${entry.name}" has no local header where the directory says it does`, path: entry.name });
+      problems.push({ code: 'ZIP-READ', kind: 'an entry with no local header', detail: `entry "${entry.name}" has no local header where the directory says it does`, path: entry.name });
       continue;
     }
     const nameEnd = at + 30 + buf.readUInt16LE(at + 26);
     const start = nameEnd + buf.readUInt16LE(at + 28);
     if (start > buf.length) {
-      problems.push({ code: 'ZIP-READ', detail: `entry "${entry.name}" has a local header that runs past the end of the file`, path: entry.name });
+      problems.push({ code: 'ZIP-READ', kind: 'a local header past the end of the file', detail: `entry "${entry.name}" has a local header that runs past the end of the file`, path: entry.name });
       continue;
     }
     if (start + entry.compressedSize > buf.length) {
-      problems.push({ code: 'ZIP-READ', detail: `entry "${entry.name}" runs past the end of the file`, path: entry.name });
+      problems.push({ code: 'ZIP-READ', kind: 'an entry that runs past the end of the file', detail: `entry "${entry.name}" runs past the end of the file`, path: entry.name });
       continue;
     }
     const flags = buf.readUInt16LE(at + 6);
     if (!(flags & DATA_DESCRIPTOR) && (buf.readUInt32LE(at + 18) === U32_MAX || buf.readUInt32LE(at + 22) === U32_MAX)) {
-      problems.push({ code: 'ZIP-READ', detail: `entry "${entry.name}" uses ZIP64 size fields in its local header, which this reader does not implement`, path: entry.name });
+      problems.push({ code: 'ZIP-READ', kind: 'an entry with ZIP64 sizes in its local header', detail: `entry "${entry.name}" uses ZIP64 size fields in its local header, which this reader does not implement`, path: entry.name });
       continue;
     }
     const differs = [];
@@ -707,6 +762,7 @@ export function inspectLocalHeaders(buf, entries) {
     if (differs.length) {
       problems.push({
         code: 'ZIP-READ',
+        kind: 'a local header that disagrees with the central directory',
         detail: `entry "${entry.name}": its local header disagrees with the central directory on ${differs.join(', ')} - an extractor that reads the local header gets another entry than the one listed`,
         path: entry.name,
       });

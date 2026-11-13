@@ -302,3 +302,121 @@ Consequences:
 Trigger to revisit: a real project's package is refused for two names one default-ignorable code point apart that
 it needs as two files - narrow the set to what the filesystems in use drop, with the case in hand; or the pinned
 ranges fail on a Node release - read Unicode's current list, and follow it. The rest of this record stands.
+
+## Amendment, 2026-11-13 - the key folds compatibility forms and is normalized after the case, and a source sibling is the file its entry names
+
+Prompted by the phase-2 review of the remote route, round 3, 2026-11-13: R3-F1, R3-F3 and R3-F4, and its reading of the
+preflight verdicts round 2 moved (`source-unnamed` under `preflight --strict`).
+
+Three rounds have each found another spelling of `.git`, `HEAD` or the brief that some filesystem takes for the plain
+name: the sixteen code points HFS+ ignores (2026-11-10), every default-ignorable code point (round 2, above), and now
+compatibility forms. The key took NFC, which keeps every compatibility character, so `.git` spelled in fullwidth letters
+(U+FF0E U+FF47 U+FF49 U+FF54), with a one dot leader (U+2024) or a small full stop (U+FE52) for its dot, or in
+mathematical letters; a whole repository in such a folder, its `HEAD` in fullwidth letters; a `HEAD` in fullwidth letters
+beside `objects` and `refs`; a second brief `BRIEF`, U+2024, `md`; and `GATE`, U+FF3F, `OFF` each validated PASS with
+building authorized (reproduced 2026-11-13 on 83db928 with the review's probes). OpenZFS gives a dataset a
+`normalization` property, `none`, `formC`, `formD`, `formKC` or `formKD`, which makes the filesystem "perform a Unicode
+normalization of file names whenever two file names are compared"; names are stored as written, and the property is set
+when the dataset is made (zfsprops(7), the man page of OpenZFS's master branch, read 2026-11-13). Under `formKC` or
+`formKD` each of those spellings is the plain name. The review counted 582 code points past U+007F that NFKC reads as a
+letter of one of these names.
+
+And the key was a fixed point for single code points only, where this record said every key was one: "Default Case
+Folding does not preserve normalization forms" (the Unicode Standard 17.0, chapter 3, section 3.13, read 2026-11-13).
+U+0390 lower-cases to three code points; its own upper case, spelled out, U+0399 U+0308 U+0301, was composed by NFC into
+U+03AA U+0301 before its case was folded, which gave it another key - eight Greek letters so - and a name and its own
+upper case were two names to the case collision and one to macOS and to a Linux folder that folds case.
+
+1. **The key is Unicode's NFKC_Casefold, its case folded by the rounds.** Unicode defines one fold for loose matching:
+   NFKC_Casefold "removes certain variations from characters: case, compatibility, and default-ignorables", "constructed
+   by applying NFKC, CaseFolding, and removal of Default_Ignorable_Code_Points", repeated "until a stable result is
+   produced", and applied to a string it "must apply NFC after mapping each character, because characters may interact"
+   (DerivedNormalizationProps-17.0.0.txt of 2025-01-27, read 2026-11-13; the standard's R5, toNFKC_Casefold, in section
+   3.13 says the same). `pathKey` drops every default-ignorable code point as before, takes NFKC where it took NFC, folds
+   case by its two rounds of upper- and lower-casing, and takes NFKC again where the rounds changed the name. The rounds
+   join each pair case folding joins - all 1,602 pairs of simple case folding, as a regular expression's case-insensitive
+   match reads them, and each of the 1,561 code points whose folding changes them with its upper case lower-cased, read
+   2026-11-13 on Node 24.20.0, Unicode 17.0; the test reads every one of the 3,037 code points with a case of their own -
+   and the pairs a filesystem that compares upper-cased names joins too, the dotless i with i. No
+   filesystem the kit knows of folds wider: NTFS folds case; APFS case and canonical form; HFS+ case, canonical form and
+   sixteen default-ignorable code points; a Linux folder that folds case case, canonical form and every default-ignorable
+   one; a ZFS dataset case, and one of the four normalization forms.
+2. **A name is folded a segment at a time.** NFKC makes a `/` of five code points in Unicode 17 - U+FF0F, and U+2100,
+   U+2101, U+2105 and U+2106, "a/c" and its kin - none a separator in a name. A name whose NFKC holds more slashes than it
+   does is folded segment by segment, and a slash its fold makes stays in that segment's key as the fullwidth solidus,
+   which NFKC reads as a slash itself: U+2100 and `a`, U+FF0F, `c` are still one name, and neither is the folder `a`
+   holding `c`. Any other name is folded whole, which gives the same, since no code point composes or changes case with a
+   `/` (the test of 2026-11-10, over every code point). A name's key is its segments' keys joined by `/`, so
+   `forbiddenSegment`, `gitDirectories`, `spelledAnotherWay` and `filesBelowFiles` still split a key where its name splits.
+3. **Every key is a fixed point, of whole names too.** The test reads the key of every code point, and of each code
+   point's upper case, lower case, decomposition and the decomposition's upper and lower case: each is the code point's
+   own key and folds to itself.
+4. **A source sibling is the file its entry names.** `readCorpus` passed over any `.source.html` one key from a source the
+   ledger names, so a planted one beside the named file - one letter case from it where a filesystem keeps case apart (since
+   ADR-0248), one default-ignorable code point (since round 2) or one compatibility form (now) - was named by nothing, and
+   under `preflight --strict`, which fails every warning, a project whose only finding it was went from FAIL to PASS. The
+   round-2 amendment above recorded that as a consequence; it was a defect: ADR-0248's decision 3 exempts "a source sibling
+   so named", the file an entry names, on disk only in another spelling, which `verifyLedger` names `raw-spelling`.
+   `readCorpus` exempts the file each entry's source resolves to on disk (`spelledOnDisk`, which `verifyLedger` asks), and
+   any other sibling is `source-unnamed` again.
+5. **The rename for two spellings is two git mv steps.** The round-2 amendment above made the rename a `raw-spelling`
+   finding asks for say "with git mv, so that git records the new name where the filesystem reads the two as one file".
+   There `git mv X Y` refuses: it finds Y taken, by X itself ("fatal: destination exists"). Seen 2026-11-13 with git
+   2.55.0.windows.5 on NTFS, which reads an accented letter and its capital as one name where git's `core.ignorecase`
+   compares ASCII alone, and on the review's stand-in, a hard link: the direct git mv exited 128, two git mv steps through
+   a name of its own recorded the rename, and a rename outside git left git the old name beside the new. Every finding
+   about two spellings now gives the two steps (`misspellingFix`, whose words the chain's `raw-spelling` takes too).
+
+The words follow: the case collision, the validator's refusals of a path the kit reads spelled another way and of a
+never-packaged path, the producer's two refusals and the corpus's `TWO_SPELLINGS` name a compatibility form, and the ZFS
+dataset that folds one.
+
+**Freeze (ADR-0117).** Bug fixes: ADR-0197 promised one identity wider than any filesystem, this record a key that folds
+to itself, and ADR-0248 the exemption of the sibling so named alone. No check, code, flag or format is added.
+
+Rejected:
+
+- **Refusing a segment that is not the plain ASCII spelling of `.git`, `HEAD`, a path the kit reads or a never-packaged
+  path but folds to one**, the other answer to the class. It is two identities, which ADR-0197 refuses and the amendment
+  above refused for default-ignorable code points: `ABC.md` beside the same name in fullwidth letters is one file on such
+  a dataset, and the case collision would not see it. And it is a new check, where the key is a bug fix. Folded further
+  - its accents dropped - it would answer an extractor that writes names through a best-fit conversion, which maps
+  characters NFKC keeps; that is the trigger below.
+- **Refusing a compatibility character in a name.** A Japanese name in fullwidth forms, a vulgar fraction, a superscript
+  would be refused on every machine, where the fold refuses only a pair.
+- **Unicode's own case folding in place of the rounds.** JavaScript has none, and the rounds join every pair it joins and
+  more (decision 1, read over every pair).
+- **A slash the fold makes kept as a slash**: a name's key would cross a separator, and `docs/a`, U+2100, `b` would be a
+  nested path to every check that splits a key. **Kept as a NUL or as U+2215**: a control character in such a key, or a
+  division slash typed in a name, which NFKC keeps apart from a slash, joined with one.
+- **NFC after the case rounds**, the review's smallest fix. NFKC there keeps the key in one form whatever the rounds
+  make; no case mapping in Unicode 17 makes a compatibility character from a name in NFKC, so the two give the same keys
+  today (read 2026-11-13 over every code point and its upper case, lower case and decomposition).
+- **Folding until the key stops changing.** One pass is stable for every code point and every case form of one (the
+  test), and a loop has no bound to state.
+- **Exempting a source sibling by its exact name alone.** The ledger's own source, on disk only in another spelling, would
+  be told to be removed where `raw-spelling` tells to rename it - the two remedies ADR-0248 made one.
+
+Consequences:
+
+- A package holding a `.git`, a repository's `HEAD`, a second spelling of a path the kit reads or a never-packaged path,
+  spelled in compatibility forms, is FAIL on every machine and authorizes nothing; the producer leaves such a folder out
+  and refuses such a brief before it writes.
+- What a legitimate package loses: two names one compatibility form apart no longer travel side by side - `x2.md` beside
+  `x`, U+00B2, `.md`; a name in fullwidth letters beside its ASCII spelling; a name in halfwidth katakana beside the same
+  in fullwidth - `ZIP-CASE-COLLISION`, and the producer refuses them. Each alone travels. None of the 1,915 files tracked
+  in this repository, and none of the Raw cells of its evidence tables or the `raw` and `source` fields of its ledgers,
+  holds a compatibility character, and the fold joins no pair among them (scanned 2026-11-13 on 83db928).
+- The corpus's `spellingKey` folds them too: a capture or a Raw cell one compatibility form from another is `raw-spelling`
+  where it was `raw-missing`, FAIL to FAIL. `source-unnamed` fires again for a planted sibling beside a named source; a
+  warning, so a verdict moves only under `--strict`, PASS to FAIL, for a project holding such a file - none tracked does.
+- One NFKC where there was one NFC, and a second only for a name whose case the rounds change: linear in the name, and the
+  count of characters folded (2026-11-10) still pins it.
+- Not covered: an extractor that writes names through a best-fit conversion (Windows' ANSI file functions), which maps
+  characters NFKC keeps; it is no filesystem, and its tables differ by code page.
+
+Trigger to revisit: an extractor in use is found to write names through a best-fit conversion - refuse every spelling of
+`.git`, `HEAD`, the paths the kit reads and the never-packaged paths that is not their own but folds to them as far as that
+conversion folds; a real package is refused for two names one compatibility form apart that it needs as two files -
+narrow the fold, with the case in hand; the fixed-point or case-pair test names a code point on a Node release - fold
+until stable. The rest of this record stands.

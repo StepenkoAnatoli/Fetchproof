@@ -24,7 +24,7 @@ import {
   canonicalJson, sha256, nowIso, writeText,
 } from './core.mjs';
 import { readLedger, ledgerOf } from './corpus.mjs';
-import { rawPath, spelledOnDisk, TWO_SPELLINGS } from './corpus.mjs';
+import { rawPath, spelledOnDisk, TWO_SPELLINGS, misspellingFix } from './corpus.mjs';
 import { printableLine } from './render.mjs';
 
 import { kitCommand } from './core.mjs';
@@ -940,10 +940,13 @@ export function verifyLedger(root, { corpus = null } = {}) {
       continue;
     }
     if (at.spelled) {
+      // The rename in `misspellingFix`'s words, which the citation and handoff findings use: a direct git mv refuses
+      // where the filesystem reads the two names as one file (the phase-2 review of the remote route, round 3,
+      // 2026-11-13, R3-F3).
       problems.push({ rule: 'raw-spelling', line: entry.line, file, onDisk: at.spelled, seq: entry.seq,
         detail: `${file}, the ${what} named by seq ${entry.seq}, is on disk only as ${at.spelled} - ${TWO_SPELLINGS}, so the ledger names it on `
-          + `one machine and nothing on the next; rename ${at.spelled} to ${rawPath(file)}, the name the ledger records (with git mv, so that git `
-          + 'records the new name where the filesystem reads the two as one file): the ledger is evidence and is not rewritten' });
+          + `one machine and nothing on the next; ${misspellingFix({ cited: rawPath(file), file: at.spelled, named: rawPath(file) })}: `
+          + 'the ledger is evidence and is not rewritten' });
       continue;
     }
     if (problem === 'missing') {

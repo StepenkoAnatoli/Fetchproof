@@ -1372,6 +1372,50 @@ test('the capital sharp s, the sharp s and "ss" are one name, and every key fold
   assert.deepEqual(loose, [], `these code points have a key that folds again: ${loose.join(', ')}`);
 });
 
+// The phase-2 review of the remote route, round 3, 2026-11-13, R3-F4: the key took NFC, folded case, and normalized no
+// more, and "Default Case Folding does not preserve normalization forms" (the Unicode Standard 17.0, section 3.13): U+0390
+// lower-cases to three code points, U+03B9 U+0308 U+0301, while its own upper case spelled out, U+0399 U+0308 U+0301, was
+// composed by NFC into two, U+03AA U+0301, and lower-cased so - another key, which was no fixed point either. Eight Greek
+// letters had a key apart from their own upper case, so a name and its upper case were two files to the case collision and
+// one to macOS and to a Linux folder that folds case; "every key is a fixed point" held for keys of single code points only.
+// The key is normalized again after the case rounds (ADR-0215, amended 2026-11-13, round 3). Read for every case pair the
+// Node running the suite knows, and every decomposition, counted, not timed.
+test('a name, its own upper and lower case and its decomposition have one key, and every key of them is a fixed point (the phase-2 review of the remote route, round 3, 2026-11-13, R3-F4)', () => {
+  const cp = (...points) => String.fromCodePoint(...points);
+  const hex = (point) => `U+${point.toString(16).toUpperCase().padStart(4, '0')}`;
+  const show = (s) => [...s].map((c) => hex(c.codePointAt(0))).join(' ');
+  let pairs = 0;
+  let decomposed = 0;
+  const apart = [];
+  for (let point = 0; point <= 0x10ffff; point += 1) {
+    if (point >= 0xd800 && point <= 0xdfff) continue;
+    const c = cp(point);
+    const upper = c.toUpperCase();
+    const lower = c.toLowerCase();
+    const nfd = c.normalize('NFD');
+    if (upper === c && lower === c && nfd === c) continue;
+    if (upper !== c || lower !== c) pairs += 1;
+    if (nfd !== c) decomposed += 1;
+    const key = pathKey(c);
+    for (const form of new Set([upper, lower, nfd, nfd.toUpperCase(), nfd.toLowerCase()])) {
+      if (form === c) continue;
+      const formKey = pathKey(form);
+      if (formKey !== key) apart.push(`${hex(point)}: ${show(form)} has the key ${show(formKey)}, it ${show(key)}`);
+      else if (pathKey(formKey) !== formKey) apart.push(`${hex(point)}: the key of ${show(form)} folds again`);
+    }
+  }
+  assert.ok(pairs > 2500, `only ${pairs} code points have an upper or a lower case of their own: the case pairs were not read`);
+  assert.ok(decomposed > 10000, `only ${decomposed} code points decompose`);
+  assert.deepEqual(apart.slice(0, 20), [], `${apart.length} forms have a key of their own`);
+  for (const point of [0x390, 0x3b0, 0x1fd2, 0x1fd3, 0x1fd7, 0x1fe2, 0x1fe3, 0x1fe7]) {
+    assert.equal(pathKey(cp(point).toUpperCase()), pathKey(cp(point)), `${hex(point)} and its own upper case`);
+  }
+  // And as names: the case collision sees the pair.
+  const entry = (name) => ({ name, flags: 0, method: 0, unixMode: null, isDirectory: false, uncompressedSize: 1, compressedSize: 1 });
+  const problems = artifactZip.inspectEntries([entry(`project/docs/${cp(0x390)}.md`), entry(`project/docs/${cp(0x399, 0x308, 0x301)}.md`)]).problems;
+  assert.ok(problems.some((p) => p.code === 'ZIP-CASE-COLLISION'), JSON.stringify(problems));
+});
+
 // The phase-2 review of the remote route, 2026-11-10, F1: pathKey folded case and Unicode form only, so a `.git`
 // spelled with a code point HFS+ ignores when it compares names - `.g`, U+200C, `it` - was no `.git` to the
 // validator, a HEAD so spelled no HEAD beside objects and refs, and a brief so spelled no second brief: each
@@ -1507,9 +1551,107 @@ test('a .git, a HEAD or a second brief spelled with any default-ignorable code p
   }
   assert.equal(listed, 4174, 'the ranges Unicode lists hold 4,174 code points');
   assert.deepEqual(kept, [], `the key keeps these default-ignorable code points: ${kept.slice(0, 20).join(', ')}`);
+  // NFKC since round 3 (R3-F1, below): a no-break space keeps its place as a space.
   for (const point of [0x0600, 0x06dd, 0x110bd, 0xfff9, 0xfffb, 0x13430, 0x00a0, 0x2028]) {
-    assert.equal(pathKey(`a${cp(point)}b`), `a${cp(point)}b`.normalize('NFC').toLowerCase(), `${hex(point)} is no default-ignorable code point`);
+    assert.equal(pathKey(`a${cp(point)}b`), `a${cp(point)}b`.normalize('NFKC').toLowerCase(), `${hex(point)} is no default-ignorable code point`);
   }
+});
+
+// The phase-2 review of the remote route, round 3, 2026-11-13, R3-F1: the key took NFC, which keeps every compatibility
+// character, so a `.git` spelled in fullwidth letters (U+FF0E U+FF47 U+FF49 U+FF54), with a one dot leader (U+2024) or a
+// small full stop (U+FE52) for its dot, or in mathematical letters, a HEAD in fullwidth letters or modifier capitals beside
+// objects and refs, a second brief spelled with a one dot leader and GATE_OFF spelled with a fullwidth low line each
+// validated PASS and authorized building. A ZFS dataset made to normalize by NFKC or NFKD compares names so normalized
+// (OpenZFS's zfsprops, normalization), and there each is the plain name. The key takes NFKC now - with the default-ignorable
+// code points dropped and the case folded, Unicode's NFKC_Casefold (DerivedNormalizationProps.txt, Unicode 17.0.0), the
+// case folded by its rounds - and keeps a slash NFKC makes inside a segment there (ADR-0215, amended 2026-11-13, round 3).
+// A name that merely holds a compatibility character still travels; two names one compatibility form apart are one name.
+test('a .git, a HEAD or a second brief spelled in compatibility forms is refused and authorizes nothing (the phase-2 review of the remote route, round 3, 2026-11-13, R3-F1)', () => {
+  const cp = (...points) => String.fromCodePoint(...points);
+  const NL = String.fromCharCode(10);
+  const TAB = String.fromCharCode(9);
+  const fullwidth = (s) => [...s].map((c) => cp(c.codePointAt(0) + 0xfee0)).join('');
+  const hex = (point) => `U+${point.toString(16).toUpperCase().padStart(4, '0')}`;
+  const shown = (s) => [...String(s)].map((c) => { const n = c.codePointAt(0); return n >= 0x20 && n < 0x7f ? c : `<${hex(n)}>`; }).join('');
+  const run = (label, payload) => {
+    const file = writeFixture(scratch, `compatibility-${label.replace(/[^A-Za-z0-9]+/g, '-')}`, seal(payload, clone(approved.manifest)));
+    return validateArtifact({ file, tempRoot: scratch });
+  };
+  const head = text(`ref: refs/heads/main${NL}`);
+  const config = text(`[core]${NL}${TAB}bare = false${NL}${TAB}worktree = .${NL}${TAB}fsmonitor = ./fsmonitor.sh${NL}`);
+  const added = (...entries) => [...copyPayload(approved.payload), ...entries];
+  const repository = (folder, named = 'HEAD', objects = 'objects', refs = 'refs') => [
+    { name: `${folder}/${named}`, data: head },
+    { name: `${folder}/config`, data: config },
+    { name: `${folder}/${objects}/info/packs`, data: text('') },
+    { name: `${folder}/${refs}/heads/main`, data: text(`${'1'.repeat(40)}${NL}`) },
+  ];
+  const unreviewed = text(`# UNREVIEWED CONTENT${NL}`);
+  const segment = /carries a [.]git segment and must never be packaged/;
+  const bare = /which git takes for a repository though nothing there is named [.]git/;
+  const refused = [
+    ['a .git in fullwidth letters, holding a repository whose HEAD is in fullwidth letters',
+      added(...repository(`project/${fullwidth('.git')}`, fullwidth('HEAD'))), 'FILE-UNDECLARED', segment],
+    ['a .git whose dot is a one dot leader', added({ name: `project/${cp(0x2024)}git/config`, data: config }), 'FILE-UNDECLARED', segment],
+    ['a .git whose dot is a small full stop, below project/', added({ name: `project/docs/${cp(0xfe52)}git/config`, data: config }), 'FILE-UNDECLARED', segment],
+    ['a .git in mathematical bold letters', added({ name: `project/.${cp(0x1d420, 0x1d422, 0x1d42d)}/config`, data: config }), 'FILE-UNDECLARED', segment],
+    ['a bare repository whose HEAD is in fullwidth letters', added(...repository('project/docs', fullwidth('HEAD'))), 'FILE-UNDECLARED', bare],
+    ['project/ itself a bare repository, its HEAD in modifier capitals', added(...repository('project', cp(0x1d34, 0x1d31, 0x1d2c, 0x1d30))), 'FILE-UNDECLARED', bare],
+    ['a bare repository whose objects and refs are in fullwidth letters', added(...repository('project/docs', 'HEAD', fullwidth('objects'), fullwidth('refs'))), 'FILE-UNDECLARED', bare],
+    ['a second brief whose dot is a one dot leader', added({ name: `project/research/BRIEF${cp(0x2024)}md`, data: unreviewed }), 'ZIP-CASE-COLLISION', /a compatibility form such as a fullwidth letter among them/],
+    ['a second brief in fullwidth letters', added({ name: `project/research/${fullwidth('BRIEF')}.md`, data: unreviewed }), 'ZIP-CASE-COLLISION', /a compatibility form such as a fullwidth letter among them/],
+    ['the only brief, its dot fullwidth', copyPayload(approved.payload).map((entry) => (entry.name === 'project/research/BRIEF.md'
+      ? { ...entry, name: `project/research/BRIEF${cp(0xff0e)}md` } : entry)), 'ZIP-PATH', /is project[/]research[/]BRIEF[.]md spelled another way, which a filesystem that folds case or Unicode form [(]Windows, macOS[)] or a compatibility form/],
+    ['the gate override, its low line fullwidth', added({ name: `project/research/GATE${cp(0xff3f)}OFF`, data: text('') }), 'FILE-UNDECLARED', /must never be packaged - it is machine-local state/],
+  ];
+  for (const [label, payload, code, expected] of refused) {
+    const result = run(label, payload);
+    const said = result.errors.map((e) => `${e.code} ${shown(e.path ?? '')}: ${shown(e.message)}`).join(NL);
+    assert.equal(result.status, 'FAIL', `${label}: expected FAIL, got ${result.status}${NL}${said}`);
+    assert.equal(result.buildAuthorized, false, `${label}: must not authorize a build`);
+    assert.ok(result.errors.some((e) => e.code === code && expected.test(e.message)), `${label}: expected ${code} saying ${expected}${NL}${said}`);
+  }
+
+  // The names are not refused, their keys are: each folds onto the plain name.
+  for (const [spelled, plain] of [[fullwidth('.git'), '.git'], [`${cp(0x2024)}git`, '.git'], [`${cp(0xfe52)}git`, '.git'],
+    [fullwidth('HEAD'), 'HEAD'], [`BRIEF${cp(0x2024)}md`, 'BRIEF.md'], [`GATE${cp(0xff3f)}OFF`, 'GATE_OFF']]) {
+    assert.equal(pathKey(spelled), pathKey(plain), shown(spelled));
+    assert.equal(checkEntryName(`project/docs/${spelled}`).ok, true, `${shown(spelled)}: the name is not refused, its key is`);
+  }
+  assert.equal(forbiddenSegment(`project/docs/${fullwidth('.git')}/config`), '.git');
+
+  // A name that merely holds a compatibility character travels and authorizes; two names one compatibility form apart are one.
+  const travels = run('a name holding compatibility characters', added({ name: `project/docs/${fullwidth('Report')} ${cp(0xbd)}.md`, data: text(`A note.${NL}`) }));
+  assert.equal(travels.status, 'PASS', travels.errors.map((e) => `${e.code}: ${shown(e.message)}`).join(NL));
+  assert.equal(travels.buildAuthorized, true);
+  const pair = run('a pair one compatibility form apart', added({ name: 'project/docs/x2.md', data: text(`one${NL}`) }, { name: `project/docs/x${cp(0xb2)}.md`, data: text(`two${NL}`) }));
+  assert.equal(pair.status, 'FAIL', pair.errors.map((e) => `${e.code}: ${shown(e.message)}`).join(NL));
+  assert.ok(pair.errors.some((e) => e.code === 'ZIP-CASE-COLLISION'), JSON.stringify(pair.errors.map((e) => e.code)));
+
+  // Every code point whose NFKC is not its NFC folds as its NFKC does - but where that NFKC holds a slash, which is no
+  // separator in a name: the slash stays inside its segment, as a fullwidth solidus, and the key keeps the name's segments.
+  let compatible = 0;
+  const makers = [];
+  const apart = [];
+  for (let point = 0; point <= 0x10ffff; point += 1) {
+    if (point >= 0xd800 && point <= 0xdfff) continue;
+    const c = cp(point);
+    const nfkc = c.normalize('NFKC');
+    if (nfkc === c.normalize('NFC')) continue;
+    compatible += 1;
+    if (!nfkc.includes('/')) {
+      if (pathKey(c) !== pathKey(nfkc)) apart.push(hex(point));
+      continue;
+    }
+    makers.push(hex(point));
+    const key = pathKey(`a${c}b`);
+    if (key.includes('/') || pathKey(`docs/a${c}b/x.md`) !== `docs/${key}/x.md` || pathKey(key) !== key) apart.push(`${hex(point)} (a slash)`);
+  }
+  assert.ok(compatible > 3000, `only ${compatible} code points have a compatibility form`);
+  assert.ok(makers.length > 0, 'no code point folds to a slash here: the rule for one is not exercised');
+  assert.deepEqual(apart, [], `these code points do not fold as their NFKC does: ${apart.slice(0, 20).join(', ')}`);
+  assert.equal(pathKey(cp(0x2100)), pathKey(`a${cp(0xff0f)}c`), 'U+2100 and a, U+FF0F, c are one name');
+  assert.notEqual(pathKey(cp(0x2100)), pathKey('a/c'), 'and neither is the folder a holding c');
 });
 
 // The linear checks below fold a name once and split its key where the name splits (the phase-2 review of the
@@ -1657,8 +1799,9 @@ test('a repository in a top-level folder named only with code points the key dro
 // k*m + k(k-1)/2 problems: 2,373,250 within the reader's limits, about 5 billion characters as JSON, past the longest
 // string V8 makes, so `validate --json`, collect-remote and the MCP server would crash on such a package instead of
 // answering FAIL. Each file below a file is one problem now, naming the shallowest file above it, and a validation
-// lists at most 100 problems of one code, then one more saying how many more it found (ADR-0263). Counted, not timed.
-test('a file below a file is one problem for each file, and a validation lists at most 100 problems of one code (the phase-2 review of the remote route, round 2, 2026-11-13, open question 2)', async () => {
+// lists at most 100 problems of one kind - of one code until round 3's R3-F2, below - then one more saying how many
+// more of that kind it found (ADR-0263, amended). Counted, not timed.
+test('a file below a file is one problem for each file, and a validation lists at most 100 problems of one kind (the phase-2 review of the remote route, round 2, 2026-11-13, open question 2)', async () => {
   // Spelled another way, a folder above is still a file above, and its spelling is named as the file spells it.
   assert.deepEqual(artifactZip.filesBelowFiles(['docs/a', 'docs/A/B/c.md', 'docs/a/b', 'docs/x.md']), [
     { file: 'docs/A/B/c.md', parent: 'docs/a', prefix: 'docs/A' },
@@ -1671,8 +1814,6 @@ test('a file below a file is one problem for each file, and a validation lists a
   assert.equal(collisions.length, 49 + 450, `one problem for each file below a file, not one for each of the ${50 * 450 + (50 * 49) / 2} pairs`);
   assert.ok(collisions.every((p) => p.detail.startsWith('file "project/docs/a" is also a directory prefix of ')), collisions[0]?.detail);
   // The validator lists the first 100 and says how many more it found; the verdict is the same.
-  const validatorModule = await import('../lib/artifact-validator.mjs');
-  assert.equal(validatorModule.MAX_PROBLEMS_PER_CODE, 100);
   const stopped = basePackage(makeProject(undefined, { content: true }));
   const file = writeFixture(scratch, 'files-below-files', seal([...copyPayload(stopped.payload), ...[...chain, ...below].map((name) => ({ name, data: Buffer.alloc(0) }))],
     clone(stopped.manifest), { recomputeFiles: false }));
@@ -1680,9 +1821,74 @@ test('a file below a file is one problem for each file, and a validation lists a
   assert.equal(result.status, 'FAIL');
   const listed = result.errors.filter((e) => e.code === 'ZIP-PATH-COLLISION');
   assert.equal(listed.length, 101, `${listed.length} ZIP-PATH-COLLISION problems listed`);
-  assert.equal(listed.at(-1).message, '399 more ZIP-PATH-COLLISION problems were found and are not listed: a validation lists the first 100 of each code');
+  assert.equal(listed.at(-1).message, '399 more ZIP-PATH-COLLISION problems (a file below another file) were found and are not listed: a validation lists the first 100 problems of each kind');
   assert.equal(listed.at(-1).path, null);
   assert.equal(result.errors.at(-1), listed.at(-1), 'the count closes the list');
+  const validatorModule = await import('../lib/artifact-validator.mjs');
+  assert.equal(validatorModule.MAX_PROBLEMS_PER_KIND, 100);
+});
+
+// The phase-2 review of the remote route, round 3, 2026-11-13, R3-F2: a validation listed the first 100 problems of each
+// code, and one code stands for several rules - FILE-UNDECLARED for an undeclared file, a never-packaged path, a .git
+// segment and a repository; SECRET-DETECTED for a credential file by name and one in a file's text; ZIP-PATH for every name
+// rule - so 100 harmless problems of a code, checked first, hid the one naming a .git whose config runs an fsmonitor, a bare
+// repository, GATE_OFF, a credential in a file's text or an entry that climbs out of the archive. The verdict stayed FAIL;
+// the report no longer said why the package is dangerous to extract - collect-remote saves the ZIP before it validates.
+// ADR-0263 gave a limit for each code as what keeps every kind in the list; it did not. The limit is for each kind now, and
+// the first problem of every kind is listed (ADR-0263, amended 2026-11-13). Counted, not timed.
+test('a validation lists the first 100 problems of each kind, so a hundred of one kind hide none of another kind of their code (the phase-2 review of the remote route, round 3, 2026-11-13, R3-F2)', async () => {
+  const NL = String.fromCharCode(10);
+  const TAB = String.fromCharCode(9);
+  const padded = (i) => String(i).padStart(3, '0');
+  const declaring = (manifest, entries) => {
+    for (const entry of entries) {
+      manifest.files.push({ path: entry.name, role: 'OTHER', mediaType: 'application/octet-stream', byteLength: entry.data.length, sha256: sha256(entry.data) });
+    }
+    manifest.files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    return manifest;
+  };
+  const config = text(`[core]${NL}${TAB}fsmonitor = ./fsmonitor.sh${NL}`);
+  const notes = Array.from({ length: 150 }, (_, i) => ({ name: `project/docs/notes/n${padded(i)}.md`, data: text(`note ${i}${NL}`) }));
+  const closing = (code, kind) => `50 more ${code} problems (${kind}) were found and are not listed: a validation lists the first 100 problems of each kind`;
+  const cases = [
+    ['a .git beside 150 undeclared notes', [{ name: 'project/.git/config', data: config }], notes,
+      'FILE-UNDECLARED', /carries a [.]git segment/, 'a file the manifest does not declare'],
+    ['a bare repository beside 150 undeclared notes', [
+      { name: 'project/docs/repo/HEAD', data: text(`ref: refs/heads/main${NL}`) },
+      { name: 'project/docs/repo/config', data: config },
+      { name: 'project/docs/repo/objects/info/packs', data: text('') },
+      { name: 'project/docs/repo/refs/heads/main', data: text(`${'1'.repeat(40)}${NL}`) },
+    ], notes, 'FILE-UNDECLARED', /which git takes for a repository/, 'a file the manifest does not declare'],
+    ['GATE_OFF beside 150 undeclared notes', [{ name: 'project/research/GATE_OFF', data: text('') }], notes,
+      'FILE-UNDECLARED', /GATE_OFF must never be packaged/, 'a file the manifest does not declare'],
+    ['a credential in a file\'s text beside 150 credential files by name', [
+      ...Array.from({ length: 150 }, (_, i) => ({ name: `project/docs/certs/c${padded(i)}.pem`, data: text(`x${NL}`) })),
+      { name: 'project/research/notes.md', data: text(`a key: fc-${'a1b2c3d4'.repeat(3)}${NL}`) },
+    ], [], 'SECRET-DETECTED', /matches the firecrawl-key credential pattern/, 'a credential file by name'],
+  ];
+  for (const [label, dangerous, undeclared, code, says, other] of cases) {
+    const file = writeFixture(scratch, `kinds-${label.replace(/[^A-Za-z0-9]+/g, '-')}`, seal([...copyPayload(approved.payload), ...dangerous, ...undeclared],
+      declaring(clone(approved.manifest), dangerous), { recomputeFiles: false }));
+    const result = validateArtifact({ file, tempRoot: scratch });
+    const listed = result.errors.filter((e) => e.code === code);
+    const said = `${listed.length} ${code} listed, the last: ${listed.at(-1)?.message}`;
+    assert.equal(result.status, 'FAIL', label);
+    assert.equal(result.buildAuthorized, false, label);
+    assert.ok(listed.some((e) => says.test(e.message)), `${label}: no listed problem says ${says}; ${said}`);
+    // The other kind is still limited, and the problem that closes its list names the kind.
+    assert.equal(listed.filter((e) => e.path !== null && !says.test(e.message)).length, 100, `${label}: ${said}`);
+    assert.ok(listed.some((e) => e.path === null && e.message === closing(code, other)), `${label}: ${said}`);
+  }
+
+  // A name rule behind a hundred of another: 150 names ending in a space, then one that climbs out of the archive.
+  const slip = [...Array.from({ length: 150 }, (_, i) => ({ name: `project/docs/note ${padded(i)} `, data: 'x' })), { name: 'project/../../.bashrc', data: 'echo x' }];
+  const result = validateArtifact({ file: writeFixture(scratch, 'kinds-slip', rawZip(slip)), tempRoot: scratch });
+  assert.equal(result.status, 'FAIL');
+  assert.ok(result.errors.some((e) => e.code === 'ZIP-PATH' && /climbs out of the archive/.test(e.message)),
+    `the entry that climbs out is not listed: ${result.errors.at(-1)?.message}`);
+  assert.equal(result.errors.at(-1).message, closing('ZIP-PATH', 'a segment ending in a dot or a space'));
+  const validatorModule = await import('../lib/artifact-validator.mjs');
+  assert.equal(validatorModule.MAX_PROBLEMS_PER_KIND, 100);
 });
 
 test('the fixture scratch directory is removed', () => {

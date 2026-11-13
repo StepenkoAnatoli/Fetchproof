@@ -184,7 +184,7 @@ export function collectProjectFiles(root) {
       const variant = spelledAnotherWay(`project/${childRel}`);
       if (variant) {
         const [spelled, canonical] = [variant.spelled, variant.path].map((p) => p.slice('project/'.length));
-        refused.push({ rel: childRel, detail: `"${spelled}" is ${canonical} spelled another way, read as ${canonical} where case or Unicode form folds (Windows, macOS) or a default-ignorable code point is dropped (HFS+, a Linux folder that folds case), and as a path of its own where neither is (Linux)` });
+        refused.push({ rel: childRel, detail: `"${spelled}" is ${canonical} spelled another way, read as ${canonical} where case or Unicode form folds (Windows, macOS), a compatibility form folds (a ZFS dataset that normalizes by NFKC) or a default-ignorable code point is dropped (HFS+, a Linux folder that folds case), and as a path of its own where none is (Linux)` });
         continue;
       }
       if (!realInside(root, abs)) { outside.push(childRel); continue; }
@@ -211,8 +211,9 @@ export function collectProjectFiles(root) {
     if (!realInside(root, abs)) { outside.push(top); continue; }
     walk(abs, top);
   }
-  // Two files differing only in case are one file on Windows and macOS, and two Unicode
-  // forms of one name are one file on macOS. The reader refuses such a package
+  // Two files differing only in case are one file on Windows and macOS, two Unicode
+  // forms of one name are one file on macOS, and two compatibility forms - a fullwidth letter
+  // and its ASCII one - on a ZFS dataset that normalizes by NFKC. The reader refuses such a package
   // (ZIP-CASE-COLLISION, the same pathKey comparison), but only after it was written - in
   // CI, at the collect job's last step, after the credits were spent (Arena break test 10,
   // 2026-09-28). Asked here, before a byte is written.
@@ -220,7 +221,7 @@ export function collectProjectFiles(root) {
   for (const rel of out) {
     const first = folded.get(pathKey(rel));
     if (first === undefined) folded.set(pathKey(rel), rel);
-    else if (first !== rel) refused.push({ rel: `${first} and ${rel}`, detail: 'they differ only in case or Unicode form, or by a default-ignorable code point (a Linux folder that folds case ignores each, HFS+ sixteen of them), and on a filesystem that folds them one silently overwrites the other' });
+    else if (first !== rel) refused.push({ rel: `${first} and ${rel}`, detail: 'they differ only in case or Unicode form, a compatibility form such as a fullwidth letter among them, or by a default-ignorable code point (a Linux folder that folds case ignores each, HFS+ sixteen of them, and a ZFS dataset that normalizes by NFKC folds compatibility forms), and on a filesystem that folds them one silently overwrites the other' });
   }
   // A file that is, spelled another way, the folder another file sits in - `docs/a` beside
   // `docs/A/child.md` - is two paths here and a file-folder contradiction where the names

@@ -15,6 +15,8 @@ import { command as keylessCommand } from '../lib/http-transport.mjs';
 import { command as firecrawlCommand } from '../lib/firecrawl.mjs';
 import { command as browserCommand } from '../lib/browser-transport.mjs';
 import { isWebUrl } from '../lib/research-run.mjs';
+import { collectOne } from '../lib/collect.mjs';
+import { verifyLedger } from '../lib/provenance.mjs';
 
 describe('corpus');
 
@@ -390,8 +392,11 @@ test('the words for two spellings of one capture name each fold the key makes, w
   const { TWO_SPELLINGS } = corpusLib;
   // The key drops every default-ignorable code point since, and a Linux folder that folds case drops each, so the words
   // name them all (the phase-2 review of the remote route, round 2, 2026-11-13, R2-F1; ADR-0215, amended 2026-11-13).
+  // And compatibility forms since, which a ZFS dataset that normalizes by NFKC folds and macOS does not (round 3,
+  // 2026-11-13, R3-F1; ADR-0215, amended 2026-11-13).
   for (const fold of ['letter case (Windows, macOS)', 'Unicode form (macOS)', 'a default-ignorable code point',
-    'Mac OS Extended drops sixteen of them', 'a Linux folder that folds case every one']) {
+    'Mac OS Extended drops sixteen of them', 'a Linux folder that folds case every one',
+    'a compatibility form such as a fullwidth letter (a ZFS dataset that normalizes by NFKC)']) {
     assert.ok(TWO_SPELLINGS.includes(fold), `${fold}: ${TWO_SPELLINGS}`);
   }
   assert.ok(TWO_SPELLINGS.endsWith('reads the two as one file, and one that does not (Linux) as two'), TWO_SPELLINGS);
@@ -4453,6 +4458,43 @@ test('a source sibling no ledger entry names is a corpus problem', () => {
   const problems = readCorpus(dir).problems.filter((p) => p.kind === 'source-unnamed');
   assert.equal(problems.length, 1, JSON.stringify(readCorpus(dir).problems));
   assert.match(problems[0].detail, /planted\.source\.html/);
+});
+
+// The phase-2 review of the remote route, round 3, 2026-11-13, reading round 2's preflight verdicts: a source sibling one
+// key from a source the ledger names was taken for it whatever else lay beside it, so a planted `.source.html` next to the
+// named source, one default-ignorable code point (round 2's key), a compatibility form (round 3's) or a letter case (a
+// filesystem that keeps case apart) from it, was named by nothing - and under `preflight --strict`, which fails every
+// warning, a project whose only finding it was went from FAIL to PASS. ADR-0248 exempts "a source sibling so named": the
+// file an entry names, on disk only in another spelling, which verifyLedger names raw-spelling. Only that one is exempt
+// now; any other is a source no fetch names, as before the key folded it (ADR-0215, amended 2026-11-13, round 3).
+test('a source sibling beside the source the ledger names, one key from it, is a source no fetch names (the phase-2 review of the remote route, round 3, 2026-11-13)', () => {
+  const cp = (...points) => String.fromCodePoint(...points);
+  const NL = String.fromCharCode(10);
+  const dir = makeProject();
+  const body = 'The free plan allows 10 requests per minute. '.repeat(40);
+  const scrape = (u) => ({ ok: true, url: u, title: 'Limits', markdown: `# Limits${NL}${NL}${body}`, source: `<html><body><p>${body}</p></body></html>`,
+    statusCode: 200, transport: 'stub-transport', completeness: 'full', omitted: '', cmd: `stub scrape ${u}` });
+  const outcome = collectOne(dir, 'https://x.invalid/limits', { runScrape: scrape, corpus: readCorpus(dir), transportName: 'stub-transport' });
+  assert.equal(outcome.status, 'collected', outcome.reason);
+  const sibling = outcome.entry.file.replace(/[.]md$/, '.source.html');
+  assert.equal(readCorpus(dir).ledger.entries.at(-1).source, sibling, 'the fixture: the ledger names the source');
+  const unnamed = () => readCorpus(dir).problems.filter((p) => p.kind === 'source-unnamed').map((p) => p.file).sort();
+  assert.deepEqual(unnamed(), [], 'the source the ledger names is no problem');
+
+  // Planted beside it: one zero-width space, and one fullwidth hyphen-minus, from its name.
+  const stem = sibling.slice(0, -'.source.html'.length);
+  const dash = stem.lastIndexOf('-');
+  const planted = [`${stem}${cp(0x200b)}.source.html`, `${stem.slice(0, dash)}${cp(0xff0d)}${stem.slice(dash + 1)}.source.html`].sort();
+  for (const name of planted) writeText(resolve(dir, name), '<html>planted</html>');
+  assert.deepEqual(unnamed(), planted, 'each planted sibling is a source no fetch names');
+  const strict = runPreflight(dir, { strict: true }).failures.filter((f) => f.check === 'corpus-shape' && f.rule === 'source-unnamed');
+  for (const name of planted) assert.ok(strict.some((f) => f.detail.includes(name)), `--strict fails the gate on ${name}`);
+
+  // The file the ledger names, on disk only in another spelling, is the chain's raw-spelling, not a source no fetch names.
+  for (const name of planted) fs.rmSync(resolve(dir, name));
+  fs.renameSync(resolve(dir, sibling), resolve(dir, planted[0]));
+  assert.deepEqual(unnamed(), [], 'the source on disk only in another spelling is named by the chain, which says to rename it');
+  assert.ok(verifyLedger(dir).problems.some((p) => p.rule === 'raw-spelling' && p.onDisk === planted[0]), JSON.stringify(verifyLedger(dir).problems));
 });
 
 test('a plan that will not parse is reported, never absorbed', () => {
