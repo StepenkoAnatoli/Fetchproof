@@ -7,7 +7,7 @@
 import { parseFlags, refuseUnknownFlags, checkFlagValues, writeFailure, exitAfterFlush, KIT_VERSION, kitCommand, NAMED_RUN_REFUSALS } from '../lib/core.mjs';
 import { runDoctor } from '../lib/doctor.mjs';
 import { repairLedgerTail } from '../lib/provenance.mjs';
-import { renderTable, heading, printableLine, printableLines, printableJson } from '../lib/render.mjs';
+import { renderTable, heading, printableLine, printableLines, printableJson, printsAsTyped } from '../lib/render.mjs';
 
 const { flags } = parseFlags(process.argv.slice(2));
 refuseUnknownFlags(flags, ['fix-arity', 'help', 'json']);
@@ -46,7 +46,10 @@ if (flags['fix-arity']) {
     // 2026-11-10, F1's class; ADR-0218, amended).
     const why = NAMED_RUN_REFUSALS.has(err?.code) ? err.message : writeFailure(err);
     if (!why) throw err;
-    process.stderr.write(`${printableLines(why)} No repair was made.\n`);
+    // The working folder as it is, as research.mjs prints a refusal: the lock refusals' commands name the lock by its path,
+    // and escaped, a folder spelled with a zero-width space was named as one that is not there (the phase-2 review of the
+    // CLI output and escaping, round 2, 2026-11-13, finding 4; ADR-0218, amended 2026-11-13).
+    process.stderr.write(`${printableLines(why, { asGiven: printsAsTyped(root) ? [root] : [] })} No repair was made.\n`);
     process.exit(2);
   }
   say(!repair.repaired

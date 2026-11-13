@@ -61,10 +61,10 @@ modules = modules.map((exports) => new Proxy(exports, {
 }));
 const [
   { parseFlags, flagList, refuseUnknownFlags, checkFlagValues, kitCommand, PATHS, resolve, isDirectory },
-  { evaluate, readStagedPaths, splitPathList, stdinIsReadable, gatedState, unreadableMarker, stagedProjects, trackedContracts, shellWord, SUITE_RULE, headEvidenceRemoval },
+  { evaluate, readStagedPaths, splitPathList, stdinIsReadable, gatedState, unreadableMarker, stagedProjects, trackedContracts, SUITE_RULE, headEvidenceRemoval },
   { posture },
   { recordDiagnostic },
-  { printableLine, printableJson, printsAsTyped },
+  { printableLine, printableJson, printsAsTyped, printsInCommand },
 ] = modules;
 shown = printableLine;
 
@@ -268,12 +268,21 @@ const where = (v) => (v.project ? ` in ${printableLine(v.project)}` : '');
 // A project's folder as the Fix and GATE_OFF lines name it, the text the operator types or copies: as it is. Escaped, a
 // folder spelled with a zero-width space was named as one that is not there, and the printed `cd` did not run (the
 // phase-2 review of the CLI output and escaping, 2026-11-10, F4, a regression of ADR-0218's fifth amendment). One holding
-// a character that ends a line, drives a terminal or reorders what it shows cannot print so (`printsAsTyped`): it is
-// named escaped, and its Fix line says so and prints no command into it, as handoff names a capture it cannot quote
-// (ADR-0218, amended 2026-11-13).
+// a character that ends a line, drives a terminal, reorders what it shows or is hidden text - a run of tag characters
+// spelled a sentence the BLOCKED line showed escaped and these lines carried raw (round 2, 2026-11-13, finding 3) -
+// cannot print so (`printsAsTyped`): it is named escaped, and its Fix line says so and prints no command into it, as
+// handoff names a capture it cannot quote (ADR-0218, amended 2026-11-13).
 const typed = (folder) => (printsAsTyped(folder) ? folder : printableLine(folder));
-const NAMED_ESCAPED = 'The folder is named escaped - its name holds a character that ends a line, drives a terminal or reorders '
-  + 'what it shows - so no command into it is printed.';
+const NAMED_ESCAPED = 'The folder is named escaped - its name holds a character that ends a line, drives a terminal, reorders '
+  + 'what it shows or hides text - so no command into it is printed.';
+// The `cd` into a folder is printed only where cmd.exe, PowerShell and sh all read it as the folder (`printsInCommand`):
+// bare when it holds letters, digits, `.`, `_`, `-` and `/` alone, else in plain double quotes. It was quoted by sh's
+// rules alone (a backslash before `$`, the backtick, `"`), which PowerShell does not have: there the printed `cd` into a
+// folder named `p$(...)` ran what the name held, and cmd and PowerShell never reached `cost-$5-tier` (the phase-2 review
+// of the CLI output and escaping, round 2, 2026-11-13, finding 1; ADR-0218, amended 2026-11-13).
+const word = (folder) => (/^[A-Za-z0-9._/-]+$/.test(folder) ? folder : `"${folder}"`);
+const NO_COMMAND = 'No command into the folder is printed - cmd.exe, PowerShell or sh would read part of its name as something '
+  + 'else (a quote, $, %, !, the backtick, a backslash, [ ] * ?, or a leading -) - so change into it yourself.';
 // What the gate could not tell is the posture's only when nothing judged blocks; beside a block it is named.
 if (!blocked.length) undecided();
 for (const group of unsure) process.stderr.write(`research gate: ${printableLine(cannotTell(group))}, so it was not judged\n`);
@@ -308,12 +317,14 @@ research gate: BLOCKED${where(v)} - ${printableLine(verdict.reason)}
     process.stderr.write(`  ${finding.severity}  ${finding.check}/${finding.rule}  ${printableLine(finding.detail ?? '')}\n`);
   }
   // A project below the cwd is where its fix runs, and its GATE_OFF is its own (#309). The fix quotes what the gate judged
-  // - a restore names the captures - and prints as one line of printableLine; the folder as `typed` names it.
+  // - a restore names the captures - and prints as one line of printableLine; the folder as `typed` names it, and a `cd`
+  // into it only where every shell reads it as the folder (`word`).
   const { fix } = verdict;
   const line = printableLine(fix);
   const run = !v.project ? line
     : !printsAsTyped(v.project) ? `(from ${typed(v.project)}) ${line}\n${NAMED_ESCAPED}`
-      : /^(node|git) /.test(fix) ? `cd ${shellWord(v.project)} && ${line}` : `(from ${shellWord(v.project)}) ${line}`;
+      : !printsInCommand(v.project) ? `(from ${v.project}) ${line}\n${NO_COMMAND}`
+        : /^(node|git) /.test(fix) ? `cd ${word(v.project)} && ${line}` : `(from ${word(v.project)}) ${line}`;
   process.stderr.write(`
 Fix: ${run}
 `);

@@ -1,6 +1,6 @@
 # ADR-0218 — A command's JSON carries the network's and a package's text redacted and as JSON's own escapes, its lines escape every field the network wrote, and the operator's own folder prints as typed
 
-- **Date:** 2026-11-08 (amended twice on 2026-11-09, three times on 2026-11-10 and twice on 2026-11-13, below)
+- **Date:** 2026-11-08 (amended twice on 2026-11-09, three times on 2026-11-10 and three times on 2026-11-13, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/render.mjs` (`printable`'s `asGiven`; the new `printableJson` and
   `cleanStrings`), `fetchproof/bin/collect-remote.mjs` (`--json`, `die`, the run, status and retry
@@ -16,7 +16,12 @@
   `lib/research-run.mjs`, and `bin/doctor.mjs`, `bin/research.mjs` and `bin/decompose.mjs`; by the seventh,
   `cannotStart`, the Fix and GATE_OFF lines in `fetchproof/bin/gate.mjs`, the edit hook's "Judged by" and its JSON,
   `printsAsTyped` in `render.mjs`, `evidenceAt` in `fetchproof/lib/corpus.mjs` and the refusals of
-  `fetchproof/bin/export-warc.mjs` and `fetchproof/bin/artifact.mjs`
+  `fetchproof/bin/export-warc.mjs` and `fetchproof/bin/artifact.mjs`; by the eighth, `printsInCommand`, `UNTYPED` and the
+  `asGiven` of `printableLine` and `printableLines` in `render.mjs`, the Fix line in `fetchproof/bin/gate.mjs` and the
+  restore fix in `fetchproof/lib/gate.mjs` (`shellWord` removed), `evidenceAt` again, the lock refusals' commands in
+  `fetchproof/lib/provenance.mjs` and their printers (`bin/research.mjs`, `bin/decompose.mjs`, `bin/prior.mjs`,
+  `bin/doctor.mjs`, `bin/audit.mjs`), `research --status`'s providers, `misspelledRemedy` in `fetchproof/lib/handoff.mjs`
+  and the edit hook's "Judged by"
 - **Prompted by:** two residuals of #442, named in ADR-0200's consequences and carried into the
   brief of 2026-11-06 (`fetchproof-audit-rest-brief-2026-11-06.md`, the known open items from
   `fetchproof-p1-fixes-progress.md`, "Residuals"): `collect-remote --json` and the MCP server's
@@ -677,3 +682,157 @@ Tests: seven, each red on f9f98d2 - the render group's `printsAsTyped`, the gate
 level, the staged-scope group's Fix and GATE_OFF lines, the hook group's error met before a project was found (with a
 kit whose render.mjs cannot load, a guard) and the edit hook's "Judged by", the warc group's refused `--out`, and the
 artifact CLI group's refused `--output`.
+
+## Amendment, 2026-11-13 - a command names a path only where every shell reads it as written, hidden text is named escaped, a link's target prints escaped, and a lock's command reaches the lock
+
+The phase-2 review of the CLI output and escaping, round 2 (2026-11-13), findings 1 to 7. Finding 1 fired the seventh
+amendment's trigger, "a shell is found where a folder that `shellWord` quotes does not reach the folder"; finding 4 the
+fifth's, a printer showing escaped a text the operator must type as given; findings 2 and 3 are regressions of the
+seventh amendment, finding 4 of the sixth for `doctor --fix-arity`. A bug fix under ADR-0117, done under the instruction
+and decisions this record cites: no flag, check, code, exit or file format is added, and every value a parser reads from
+a `--json` is unchanged but the words of the commit gate's `fix` for a capture no command can name.
+
+1. **A printed command names a path only where cmd.exe, PowerShell and sh all read it as written** (finding 1). The Fix
+   line's `cd` quoted the folder by sh's rules alone (`shellWord`: a backslash before `"`, the backslash, `$` and the
+   backtick), which PowerShell does not have: in Windows PowerShell 5.1 the printed `cd` into a folder named `p$(...)`
+   ran what the name held, and neither PowerShell nor cmd.exe reached `docs/cost-$5-tier`; PowerShell 7, which parses
+   `&&`, runs the whole line (by reading). The restore fix quoted a ledgered capture's name the same way, and git read a
+   `[12]` in it as a pattern whatever the shell did. No one quoting is read as written by all three (ADR-0070, for
+   handoff), so `printsInCommand` (render.mjs) holds for a path that prints as typed (item 3), does not begin with `-`,
+   which sh's `cd` takes for an option, and holds none of the double quote, the curly double quotes PowerShell takes for
+   one (U+201C to U+201E), `$`, the backtick, `%`, `!`, the backslash, `*`, `?`, `[` and `]`. The curly quotes, `%`,
+   `!` and the brackets were checked on 2026-11-13 in Windows PowerShell 5.1, cmd.exe and Git for Windows' bash:
+   PowerShell ended a double-quoted string at U+201D and ran what followed it; cmd.exe expanded `%NAME%` inside double
+   quotes; an interactive bash took `!` for its history; PowerShell's `cd "dir[1]"` entered `dir1`. `$` and the
+   backtick are the review's own runs; `*` and `?` are every one of these shells' wildcards, and NTFS refuses both in a
+   name where a POSIX name may hold them. The `cd` names such a folder bare when it holds letters, digits,
+   `.`, `_`, `-` and `/` alone, else in plain double quotes, no escape inside; any other folder is named as it is, with no
+   command, and a line says why: "No command into the folder is printed - cmd.exe, PowerShell or sh would read part of its
+   name as something else (a quote, $, %, !, the backtick, a backslash, [ ] * ?, or a leading -) - so change into it
+   yourself." The restore fix names a capture in its checkout only by handoff's `safePathspec` (ADR-0070), which git
+   reads as written too; any other is named, with the names file handoff's `unsafeNote` gives
+   (`git --literal-pathspecs checkout HEAD --pathspec-from-file=restore-names.txt`). `shellWord` is gone. The lock
+   refusals' commands take the same rule (item 4).
+2. **A refused `--out` or `--output` names the path as typed, and where a link leads it elsewhere, that spelling
+   escaped** (finding 2). The seventh amendment's item 4 named "the path as typed, or its real spelling within the cwd",
+   and the real spelling is a link's: `exports` linked into a folder under research/raw/ named with U+2028, a line
+   beginning PASS and U+202E - or a default output name linked to a target holding ESC and BEL - put the target's name
+   raw into the refusal, where the operator had typed neither. `evidenceAt` names the path typed, resolved and relative
+   to the working folder as typed when it lies there, and, where the real path relative to the real working folder is
+   another, adds "(on disk <path>)" through `quote`, which escapes it as it escapes the evidence IDs: it is the disk's
+   name, not the operator's text. Each is relative to its own working folder, so a working folder reached through a link
+   or an 8.3 short name adds nothing; the comparisons still run on the real paths.
+3. **A folder whose name holds hidden text is named escaped** (finding 3). `printsAsTyped` held for every character but a
+   control, a line or paragraph separator, a bidirectional control and a lone surrogate, so a run of tag characters -
+   ASCII no one sees, spelling a command - a run of variation selectors, a byte each, and a Hangul filler printed raw in
+   the commit gate's Fix and GATE_OFF lines and in the edit hook's "Judged by", where the BLOCKED line beside them showed
+   the same name escaped. Decision 1 keeps out of a payload what "hides", and the third amendment calls a run of
+   variation selectors "a hidden text an agent reads". The class is closed by Unicode property, as the runtime's Unicode
+   data has it (Unicode 17.0 in Node 24's ICU). Untyped is also a `Default_Ignorable_Code_Point` that is not a format
+   character (`Cf`) - DerivedCoreProperties.txt derives the property from PropList.txt's Other_Default_Ignorable_Code_Point,
+   `Cf` and `Variation_Selector`: the variation selectors, the Hangul fillers, the combining grapheme joiner, the
+   Mongolian free variation selectors, the Khmer inherent vowels and the code points reserved as ignorable - and a format
+   character that extends the character before it (`Cf` with `Grapheme_Extend`, which PropList.txt's
+   Other_Grapheme_Extend gives the tag characters U+E0020 to U+E007F), but never a joiner (`Join_Control`, U+200C and
+   U+200D), with which Persian words and Indic conjuncts are spelled: 4,132 code points the class let through before. An
+   emoji sequence Unicode recommends (UTS #51's RGI set, `\p{RGI_Emoji}`) is set aside first, one picture hiding nothing,
+   so a folder an emoji picker named - a heart with its U+FE0F - and a subdivision flag, its tag characters included,
+   print as typed. What stays typed is the seventh amendment's: the zero-width space, the word joiner, the byte-order
+   mark, the soft hyphen and the joiners - format characters that stand alone between two graphemes, lay the text out
+   and spell nothing. The NAMED_ESCAPED line and "Judged by" now say "reorders what it shows or hides text".
+4. **A lock refusal's command names the lock by its path on disk** (findings 4 and 6). `notALockFile`, `stuckRefusal` and
+   `heldRefusal` (lib/provenance.mjs) build their `rmdir`, `del` or `rm` through `removal`: the path in plain double
+   quotes where `printsInCommand` holds for it (its names joined by `/` to ask) and its last name, where another process
+   chose it (a recovery claim's), holds nothing `printableLine` escapes; otherwise no command, and the line says so. A
+   claim's own name is escaped in the text, and its folder is not. The printers - research, decompose, prior,
+   `doctor --fix-arity` and audit - escaped the whole refusal, the project's folder in the command included, so a folder
+   spelled with a zero-width space, or with an emoji's U+FE0F as one an emoji picker named, was named as one that is not
+   there, and the printed command left the lock. Each now passes its working folder as `asGiven` - decision 5's
+   mechanism, which `printableLine` and `printableLines` now take as `printable` does - when `printsAsTyped` holds for
+   it. On POSIX `stuckRefusal` left the path unquoted, so a project path holding a space split the `rm` into two
+   operands (finding 6). `heldRefusal` prints the command that looks a pid up only for a pid that is a whole number, the
+   one a lock records: a pid holding anything else had been printed into it.
+5. **`research --status` prints the search providers `.usage.jsonl` names as one line of `printableLine`** (finding 5),
+   as the plan's topic above them. The file can be one the kit did not write - a sync tool's, a zip's, a forced clone's
+   - and a provider's name wrote an ESC sequence and a line beginning PASS into the status AGENTS.md has an agent read
+   before collecting; the fifth amendment's sweep missed it.
+6. **handoff's misspelled remedy prints each change through `printable`** (finding 7), a joiner escaped with every other
+   character a terminal draws as nothing: through `printableLine`, which keeps the joiners, two names one zero-width
+   non-joiner apart - the case the remedy exists for - printed as "rename X to X". Where a line holds an escape, three
+   lines above the changes say the names are shown escaped, that the escape is not the name, and that `handoff --json`
+   lists both names as they are, in `misspelled`.
+7. **The sixth and seventh amendments' words are corrected.** The sixth's "Left as given ... the project's folder and
+   the kit's path in the commands the remedies and the lock refusals print (decision 5)" held at none of the printers:
+   the project's folder in a lock refusal's command is as given now (item 4), and the kit's path in a remedy's command
+   prints escaped where its name holds a character `printable` escapes - not covered, below. The seventh's "the `cd`
+   through `shellWord`", and its consequence that the Fix line's `cd` works as printed, held in sh alone (item 1); its
+   item 4's "or its real spelling within the cwd" is item 2's defect.
+
+Rejected alternatives:
+
+- **A command quoted for each shell, or for the shell the kit detects.** The kit prints one line for an operator or an
+  agent who runs it in any shell - an agent's tool in bash, the operator in PowerShell, a script in cmd.exe - and cannot
+  tell which will; a detected shell is the parent process's, not the one the line is pasted into. Three commands on
+  every Fix line, for a folder name met rarely, read worse than none.
+- **PowerShell's single quotes, or sh's.** cmd.exe has no single quotes; inside sh's a `'` cannot be escaped, and
+  PowerShell doubles it. Each reads the other's quoting otherwise - the seventh amendment's reason for refusing ANSI-C
+  quoting.
+- **`shellWord` kept, with a line saying it is for sh.** A command printed for one shell and run in another ran a name's
+  `$(...)`: the finding.
+- **The review's set of characters** (`$`, `%`, `"`, `!`, the backslash and the backtick). PowerShell's `cd` reads `[`
+  and `]` as a pattern and ends a double-quoted string at U+201C to U+201E, measured above; `*` and `?` are patterns to
+  PowerShell and cmd.exe alike, and legal in a POSIX name.
+- **A leading `-` passed after `--`.** cmd.exe and PowerShell take no `--` for `cd`; the folder is named instead.
+- **Every default-ignorable code point untyped but the joiners** - UAX #31's advice for identifiers ("The use of
+  default-ignorable characters in identifiers is problematic", section 2.3). It reverses the seventh amendment's decision
+  for the zero-width space, the word joiner, the byte-order mark and the soft hyphen - F4's case, a folder pasted with a
+  title - which is the owner's to make, and is named for the owner.
+- **The review's list** (the tag block, the variation selectors but U+FE0F, the Hangul fillers), **or a list of the
+  seven characters that print as typed.** A list leaves out what the review did not try - the combining grapheme joiner,
+  the Mongolian free variation selectors, the Khmer inherent vowels, the reserved ignorables - and what a later Unicode
+  adds; the properties follow the runtime's Unicode data. U+FE0F is typed only inside an emoji Unicode recommends, where
+  it hides nothing; after a letter it is a variation selector like the others.
+- **`evidenceAt` given a second callback for the path** (the review's other fix: as it is where `printsAsTyped` holds,
+  else escaped). It still names the disk's spelling where the operator typed another.
+- **The link's target left out of the refusal.** The operator would read that `exports/corpus.warc.gz` is inside
+  research/raw/, with nothing saying a link leads there.
+- **The composers escaping all but the project's folder, and the printers printing the text as it stands.** Five
+  printers would print a refusal raw, and one missed would print a lock file's words raw: ADR-0200's reason for escaping
+  where text is printed. The printers hold the working folder already.
+- **The rename routed through a names file, as `unsafeNote` routes a checkout.** `git mv` reads no names from a file
+  (`git mv -h`, git 2.55): there is no such command to print.
+
+Consequences:
+
+- A Fix line prints a `cd` only into a folder cmd.exe, PowerShell and sh all reach as printed; a folder holding `$`, `%`,
+  `!`, a backtick, a bracket, a curly double quote or a leading `-` gets none, and the line says why. The restore fix
+  prints a checkout only for names of `[A-Za-z0-9._/-]`.
+- A folder named with tag characters outside an RGI flag, a variation selector outside an RGI emoji (an ideographic
+  variation sequence among them), a Hangul filler or a combining grapheme joiner is named escaped, with no command into
+  it: the cost the review named. A folder an emoji picker named prints as typed.
+- A refused `--out` or `--output` through a link names what was typed and, after it, where the link leads, escaped.
+- A lock refusal's command removes the lock in a folder spelled with a zero-width space, a soft hyphen or an emoji; in a
+  folder holding hidden text or a character a shell reads, the refusal names the lock and prints no command.
+- Preflight's verdicts do not move: printing only. The commit gate's `--json` `fix` changes its words for a capture no
+  command can name; every other value a parser reads is unchanged.
+- Not covered, named so it is not taken as fixed: the kit's own path in a printed command (`kitCommand`,
+  `node "<kit home>/bin/..."`) is in double quotes for every shell, so a kit home holding `$`, `%` or a backtick has
+  item 1's class, and one holding a character `printable` escapes prints escaped in a remedy - the seventh amendment's
+  not-covered item, widened. The operator installs the kit, at `~/.agents/fetchproof` by default.
+
+Trigger to revisit, added: a shell the kit names found reading a path `printsInCommand` passes as something else - add
+the character; a Unicode version whose new default-ignorable format characters hide text standing alone - weigh them
+against item 3's class; the owner deciding UAX #31's advice for the zero-width space and its neighbours; a kit met
+installed in a folder whose name holds a character item 1 names.
+
+Tests: sixteen new, each red on 5e8af0b, and three changed, offline. The render group: `printsAsTyped` over the class by
+property (every code point compared with the properties, the RGI emoji kept, hidden text behind one refused),
+`printsInCommand`, and `printableLine`'s and `printableLines`' `asGiven`; the staged-scope group: a folder holding
+hidden text named escaped, and the `cd` printed only into a folder every shell reads as written; the gate group: the
+restore fix for a capture named `a$(b)[1].md`; the hook group: "Judged by" over hidden text; the warc and artifact CLI
+groups: a refused `--out` and `--output` through a link, and a default export name linked (where a file link can be
+made); the prior and doctor groups: the lock's command in folders spelled with a zero-width space and an emoji, and in
+prior no command for hidden text; the concurrency group: LOCK_HELD's claim in such folders, and LOCK_STUCK's quoted `rm`
+on POSIX; the cli group: `research --status`'s providers; the handoff group: two spellings one joiner apart. Changed:
+`printsAsTyped`'s pin (the hidden characters move to the new test), the printers' pins in the render group, and the
+NAMED_ESCAPED words in the staged-scope group.

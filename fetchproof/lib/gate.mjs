@@ -19,7 +19,7 @@ import { runPreflight, verdictContext, readGateState, fixCommand } from './prefl
 import { readCorpus } from './corpus.mjs';
 import { isGitRepo } from './machine.mjs';
 import { recordOverride } from './provenance.mjs';
-import { CORPUS_ADD } from './handoff.mjs';
+import { CORPUS_ADD, safePathspec } from './handoff.mjs';
 
 export const DEFAULT_CODE_PATHS = Object.freeze(['src', 'lib', 'bin', 'scripts', 'app']);
 
@@ -1165,11 +1165,6 @@ export function readHeadLedger(root, { top = null, run = gitCapture } = {}) {
   return typeof text === 'string' ? text : null;
 }
 
-/** A path as a shell reads one word: as it is when plain, else double-quoted. */
-export function shellWord(word) {
-  return /^[\w./@+=:,-]+$/.test(word) ? word : `"${String(word).replace(/(["\\$`])/g, '\\$1')}"`;
-}
-
 /** A ledger entry as a commit keeps it (#312): by seq and the files it names, so the sanctioned
  *  `rebuildLedger` migration, which keeps both, keeps the entry. */
 function ledgerKey(entry) {
@@ -1189,6 +1184,9 @@ function ledgerEntries(text) {
   return entries;
 }
 
+/** The file the restore fix has the operator list a capture's name in when no command can name it. */
+const RESTORE_NAMES = 'restore-names.txt';
+
 /**
  * What a commit takes away from the evidence HEAD holds (#312), as a block's reason and fix, or
  * null when it takes nothing. Three ways: the ledger itself deleted; an entry HEAD records gone
@@ -1204,8 +1202,26 @@ function evidenceRemoval(snapshot, stagedPaths, { listDeleted, headLedger }) {
   try { headText = headLedger(); } catch { headText = null; }
   const head = ledgerEntries(headText);
   const staged = snapshot?.ledger?.present ? snapshot.ledger.entries : [];
-  const restore = (files) => `restore ${files.length === 1 ? 'it' : 'them'} (git checkout HEAD -- ${files.slice(0, 5).map(shellWord).join(' ')}); `
-    + 'collecting a page again adds a capture and a ledger line beside the old ones, and never replaces one';
+  // A name goes into the printed checkout only as handoff prints one (`safePathspec`, ADR-0070): letters, digits, `.`, `_`,
+  // `-` and `/`, which every shell and git read as written. The names come from the ledger, another process's text, and
+  // were quoted by sh's rules alone: in PowerShell a capture named `a$(...).md` ran what the name held, and a `[12]` is a
+  // pattern to git whatever the shell did (the phase-2 review of the CLI output and escaping, round 2, 2026-11-13,
+  // finding 1; ADR-0218, amended 2026-11-13). Any other name is named, and git reads it from a file, as handoff's
+  // `unsafeNote` has it read one.
+  const restore = (files) => {
+    const named = files.slice(0, 5);
+    const safe = named.filter(safePathspec);
+    const unsafe = named.filter((file) => !safePathspec(file));
+    const them = (list) => (list.length === 1 ? 'it' : 'them');
+    const byCommand = !safe.length ? []
+      : [`restore ${!unsafe.length ? them(files) : `the ${safe.length === 1 ? 'one' : 'ones'} a command can name`} (git checkout HEAD -- ${safe.join(' ')})`];
+    const byFile = !unsafe.length ? []
+      : [`restore ${unsafe.join(', ')} from a file, as no command can name ${them(unsafe)} - a shell or git would read part of `
+        + `the name: put each name on a line of its own, exactly as listed, in a file named ${RESTORE_NAMES} at the project `
+        + `root, run git --literal-pathspecs checkout HEAD --pathspec-from-file=${RESTORE_NAMES}, and delete the file`];
+    return `${[...byCommand, ...byFile].join('; and ')}; `
+      + 'collecting a page again adds a capture and a ledger line beside the old ones, and never replaces one';
+  };
   const integrity = 'a capture is never removed, and an integrity failure is never committable, whatever else is staged';
 
   if (head.length && !snapshot?.ledger?.present) {

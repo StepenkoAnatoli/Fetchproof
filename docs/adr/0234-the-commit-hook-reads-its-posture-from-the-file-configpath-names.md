@@ -1,6 +1,6 @@
 # ADR-0234 — The commit hook reads its posture from the file `configPath` names, the one beside `FETCHPROOF_HOME`'s folder included
 
-- **Date:** 2026-11-09 (amended 2026-11-10 and 2026-11-13, below)
+- **Date:** 2026-11-09 (amended 2026-11-10 and twice on 2026-11-13, below)
 - **Status:** accepted
 - **Area:** `fetchproof/githooks/pre-commit` (which file the posture reader reads: `agents_config`
   and the choice of `CONFIG`; its header); `README.md` ("When the commit gate cannot judge", the
@@ -8,7 +8,8 @@
   and the machine seam of `docs/ARCHITECTURE.md`; by the amendment of 2026-11-10, the reader's
   `posture_without_kit` and `object_shaped`, `fetchproof/bin/install-hooks.mjs`'s help and the
   "fail open" term in `CONTEXT.md`; by the amendment of 2026-11-13, the reader's `fail_open_in`, `json_tokens`,
-  `json_value` and `object_shaped`, and the hook's header
+  `json_value` and `object_shaped`, and the hook's header; by the second of 2026-11-13, the hook's header again and
+  the posture rows of `fetchproof/test/hook.test.mjs`
 - **Prompted by:** a finding of 2026-11-09, made while the README's "When the commit gate cannot
   judge" was written - that change stated the hook's reading as it was, in that section and in the
   `FETCHPROOF_CONFIG` row, and named it for a fix
@@ -265,3 +266,52 @@ Tests: 37, in the hook group. 32 posture rows - the review's 21 shapes the two r
 and 3 configs that must stay readable (pretty-printed as the kit writes one; CRLF line ends and TAB indents; strings
 holding JSON's marks, a URL and escapes) - of which 25 are red on f9f98d2; and the five `NOT_MIRRORED` rows, two of them
 red on f9f98d2, where the hook allowed (false then true; the key spelled with an escape).
+
+## Amendment, 2026-11-13 - where the hook is the stricter reader is two classes, and each posture row lays its files before each reader
+
+The phase-2 review of the CLI output and escaping, round 2 (2026-11-13), findings 8 and 9, both new with the amendment
+above. A correction of this record's words and of a test; neither reader changes. A bug fix under ADR-0117: no flag,
+check, code, exit or file format is added.
+
+1. **Where the two read a config apart, the hook is the stricter reader in two classes, not five shapes** (finding 9).
+   The amendment above named five shapes, and its consequence held doctor's posture line to be the hook's "for every
+   config and snapshot but the five shapes of item 3". The reader's own rules (its item 2) make each a class. A file that
+   escapes any of U+0040 to U+007F anywhere - in any key or value, whatever it says of failOpen: `{"role":
+   "\u0062uilder"}` with no failOpen at all, a URL escaping `@` beside `"failOpen": true` - is fail-closed to the hook
+   (exit 1) and read by the module as it parses. And a "failOpen" anywhere - a key at any depth, a string's value, an
+   array's element - that is not followed on its own line by a colon, `true` and a comma, a closing brace or the line end
+   is fail-closed to the hook, where the module reads the top-level key's last value alone: a nested failOpen saying
+   false, null or `{}` beside a top-level true or none, the key and its true on two lines, false and then true, the word
+   as a string or an element. The five shapes are five members of the two. Each reads fail-open to the module (exit 0)
+   where it says nothing else; none reads looser in the hook (the review tried 18 shapes and its verifier more). The
+   hook's header and the map's githooks entry name the two classes; two `NOT_MIRRORED` rows pin a member of each beyond
+   the five: a value that escapes a letter with no failOpen, and a nested failOpen null beside a top-level true.
+2. **Each posture row lays its config and snapshot before each reader** (finding 8). The row loop asked `posture()`
+   first, and `readMachineConfig` refreshes `<config>.last-good` from a config that parses, so the row's snapshot had
+   become the config before the hook's reader ran: the row "readable fail-closed, snapshot fail-open: the config decides"
+   passed a reader changed to let a snapshot that parses decide first. `layPosture` (test/hook.test.mjs) writes the
+   row's config and snapshot, and removes a snapshot the row has none of, before the module and again before the hook's
+   reader; the `NOT_MIRRORED` loop does the same.
+
+Rejected alternatives:
+
+- **The hook's reader run before `posture()`** (the review's first fix). The module would then read after the hook, and
+  a reader that wrote the snapshot - none does now - would hide the module's mistake the same way; laying the files
+  before each keeps both readers' inputs the row's.
+- **A longer list of shapes.** A list is what the review found short; the classes are what the reader's code decides.
+- **The classes made to agree** - escapes decoded and the top-level key's last value read in sh: a loosening of the
+  hook, the owner's, as above.
+
+Consequences:
+
+- doctor's posture line is the hook's posture in the same environment for every config and snapshot outside the two
+  classes; inside them the hook blocks where doctor reports fail-open.
+- Preflight's verdicts do not move, and neither reader does.
+
+Trigger to revisit, added: a config found that the hook reads fail-open and the module fail-closed, which neither class
+allows; or one the two read apart outside both classes.
+
+Tests: two new rows in the hook group's `NOT_MIRRORED`, which pin what both readers do and pass on 5e8af0b - the finding
+was the words; and the posture rows' loop changed, so the row of finding 8 fails on a reader that lets a snapshot that
+parses decide first (a line saying so put at the top of `posture_without_kit`), where it passed. Taking the escape test
+out of `fail_open_in` fails the new escape row.

@@ -7,7 +7,7 @@
 import { parseFlags, refuseUnknownFlags, checkFlagValues, operatorPath, kitCommand, writeFailure } from '../lib/core.mjs';
 import { readLedger } from '../lib/corpus.mjs';
 import { readPrior, readPriorSource, registerPrior, unrecordedDetail, MIN_PRIOR, PRIOR_PATH } from '../lib/prior.mjs';
-import { heading, printableLine, printableLines } from '../lib/render.mjs';
+import { heading, printableLine, printableLines, printsAsTyped } from '../lib/render.mjs';
 import { isGatedOrRefuse } from '../lib/gate.mjs';
 import { GATE_MARKERS } from '../lib/scaffold.mjs';
 const { flags, positional } = parseFlags(process.argv.slice(2));
@@ -107,6 +107,7 @@ try {
     + `Collect next. Whatever comes back, this is what you thought first.\n`);
   process.exit(0);
 } catch (err) {
-  process.stderr.write(`${writeFailure(err, root) ?? printableLines(err.message)}\n`);
+  // The working folder as it is, as research.mjs prints a refusal (ADR-0218, decision 5, amended 2026-11-13).
+  process.stderr.write(`${writeFailure(err, root) ?? printableLines(err.message, { asGiven: printsAsTyped(root) ? [root] : [] })}\n`);
   process.exit(2);
 }

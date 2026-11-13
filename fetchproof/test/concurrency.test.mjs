@@ -805,3 +805,42 @@ test("a held lock's refusal quotes the holder's host and pid as one line each", 
     assert.ok(error.message.includes(`${B}x0a${forged}`), `${holder.nonce}: ${error.message}`);
   }
 });
+
+// The phase-2 review of the CLI output and escaping, round 2 (2026-11-13), finding 4: LOCK_HELD named a recovery claim by
+// its whole path escaped, so in a project whose folder is spelled with a zero-width space, or an emoji's U+FE0F as one an
+// emoji picker named, the claim it told the operator to delete, and the command that deletes it, named a file that is not
+// there. The claim's own name, another process's, is escaped; its folder, the project's, is as it is (ADR-0218, amended
+// 2026-11-13). The claim names this process on another thread, so it is waited on and the refusal's own branch is taken.
+test("a held lock's refusal names a recovery claim in a folder spelled with a hidden character by its path on disk", () => {
+  const C = (n) => String.fromCodePoint(n);
+  const remove = process.platform === 'win32' ? 'del' : 'rm';
+  for (const spelled of [`proj${C(0x200b)}x`, `notes ${C(0x2764)}${C(0xfe0f)} research`]) {
+    const dir = makeProject(path.join(tempDir('fp-claim-folder-'), spelled));
+    deadHolder(dir);
+    const claim = `${resolve(dir, PATHS.lock)}.recover-00000000c0ffee00`;
+    writeText(claim, JSON.stringify({ pid: process.pid, host: os.hostname(), thread: -1, nonce: '00000000c0ffee00', at: new Date().toISOString() }));
+    let error = null;
+    try { withLock(dir, () => {}, { waitMs: 50 }); } catch (err) { error = err; }
+    assert.equal(error?.code, 'LOCK_HELD', `${spelled}: ${error?.message ?? 'no error at all'}`);
+    assert.ok(error.message.includes(`recovery of it is under way: ${claim}\n`), error.message);
+    const [, named] = error.message.match(new RegExp(`delete the claim, not the lock: ${remove} "([^"]+)"`)) ?? [];
+    assert.equal(named, claim, error.message);
+    assert.ok(fs.existsSync(named), `the claim the printed command names is not there: ${error.message}`);
+  }
+});
+
+// The same review, finding 6: off Windows, LOCK_STUCK printed `rm <path>` unquoted, so a project path holding a space
+// split the command it tells the operator to run into two operands - the first word's file removed where it is one, and
+// the lock left. It is quoted, as its siblings' commands are. The platform is set for the attempt, so every host runs it.
+test('a stale lock this process cannot remove is named with an rm that quotes its path', () => {
+  const dir = makeProject(path.join(tempDir('fp-stuck-space-'), 'My Project'));
+  const lock = resolve(dir, PATHS.lock);
+  writeText(lock, JSON.stringify({ pid: 999_999, host: os.hostname(), nonce: 'dead', at: new Date().toISOString() }));
+  const attempt = lockAttempt(dir, `
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    const fs = (await import('node:fs')).default;
+    fs.unlinkSync = (target) => { const err = new Error('EACCES: permission denied, unlink ' + target); err.code = 'EACCES'; throw err; };
+  `);
+  assert.equal(attempt.error?.code, 'LOCK_STUCK', `the refusal was not named: ${JSON.stringify(attempt.error)}`);
+  assert.ok(attempt.error.message.includes(`so remove it by hand: rm "${lock}"`), attempt.error.message);
+});

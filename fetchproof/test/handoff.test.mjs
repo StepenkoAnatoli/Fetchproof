@@ -650,6 +650,32 @@ test("a name, a seq or git's words a remedy quotes is one line of the remedy, it
   assert.ok(remedies.misspelled.includes(`${LF}    E-01: write the Raw cell as ${shown}${LF}`), remedies.misspelled);
 });
 
+// The phase-2 review of the CLI output and escaping, round 2 (2026-11-13), finding 7: the misspelled remedy printed each
+// change through printableLine, which keeps the joiners as typed, so two names one zero-width non-joiner apart - the case
+// the remedy exists for, a Persian word spelled with and without one - printed as "rename X to X". Each change prints
+// through `printable`, the joiner escaped too, and the remedy says the names are shown escaped and where handoff --json
+// holds them as they are (ADR-0218, amended 2026-11-13). Names one ASCII letter's case apart print as before, with no note.
+test('the misspelled remedy shows two spellings one joiner apart as two, and says they are shown escaped', () => {
+  const C = (n) => String.fromCharCode(n);
+  const LF = C(10);
+  const B = C(92);
+  const ZWNJ = C(0x200c);
+  const disk = 'research/raw/2026-11-13-miravam.md';
+  const ledger = `research/raw/2026-11-13-mi${ZWNJ}ravam.md`;
+  const remedy = misspelledRemedy([{ seq: 4, fix: `rename ${disk} to ${ledger}, the name the ledger records` }]);
+  assert.ok(!remedy.includes(ZWNJ), `the joiner printed raw, so the two names read as one:${LF}${remedy}`);
+  assert.ok(remedy.includes(`${LF}    seq 4: rename ${disk} to research/raw/2026-11-13-mi${B}u200cravam.md, the name the ledger records${LF}`), remedy);
+  assert.ok(remedy.includes('handoff --json lists both names as they are, in misspelled)'), remedy);
+  // Names a zero-width space apart printed the target escaped already; the remedy now says the escape is not the name to
+  // type, so it sends no one to `git mv` to the escaped text.
+  const spaced = misspelledRemedy([{ seq: 4, fix: `rename ${disk} to research/raw/2026-11-13-mi${C(0x200b)}ravam.md, the name the ledger records` }]);
+  assert.ok(!spaced.includes(C(0x200b)), spaced);
+  assert.ok(spaced.split(LF).join(' ').includes('type the name as the ledger spells it, not the escape'), spaced);
+  const cased = misspelledRemedy([{ seq: 4, fix: 'rename research/raw/A.md to research/raw/a.md, the name the ledger records' }]);
+  assert.ok(cased.includes(`${LF}    seq 4: rename research/raw/A.md to research/raw/a.md, the name the ledger records${LF}`), cased);
+  assert.ok(!cased.includes('handoff --json lists both names'), `a note for names that print as they are:${LF}${cased}`);
+});
+
 test('a report holding both causes prints both remedies', () => {
   const dir = makePassingProject();
   const capture = readCorpus(dir).captures.entries[0];

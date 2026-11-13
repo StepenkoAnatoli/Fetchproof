@@ -5,6 +5,33 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: the commit gate prints a `cd` or a restore only where cmd.exe, PowerShell and sh all read it as written; a
+  folder whose name holds hidden text is named escaped; a refused `--out` through a link names the link's target
+  escaped; a lock refusal's command reaches the lock; `research --status` escapes the providers it reads; the misspelled
+  remedy shows two spellings one joiner apart; and a posture row sees a reader that lets the snapshot decide** (the
+  phase-2 review of the CLI output and escaping, round 2, 2026-11-13, findings 1 to 9; ADR-0218 and ADR-0234 amended).
+  This corrects the entry below for the Fix line, whose `cd` worked as printed in sh alone, and for "the five shapes",
+  which are two classes. The Fix line's `cd` quoted a folder by sh's rules alone, which PowerShell does not read: in
+  Windows PowerShell the printed `cd` into a folder named `p$(...)` ran what the name held, and neither PowerShell nor
+  cmd.exe reached `docs/cost-$5-tier`; the restore fix quoted a ledgered capture's name the same way, and git read a
+  `[12]` in it as a pattern. A `cd` is printed only into a folder holding no quote, curly double quote, `$`, `%`, `!`,
+  backtick, backslash, `*`, `?`, `[` or `]`, and not beginning with `-`, in plain double quotes; any other is named with
+  no command and a line saying why, and a capture named outside letters, digits, `.`, `_`, `-` and `/` is restored from
+  a names file, as handoff restores one. A folder whose name held a run of tag characters - ASCII no one sees - a run of
+  variation selectors or a Hangul filler printed raw in the Fix and GATE_OFF lines and the edit hook's "Judged by":
+  hidden text is told by Unicode property now, an emoji Unicode recommends set aside, and such a folder is named escaped.
+  A refused `export-warc --out` or `artifact create --output` through a link named the link's target as the disk spells
+  it, raw - U+2028, a line beginning PASS, U+202E, ESC: it names the path as typed and, after it, the target escaped. A
+  lock refusal's `rmdir`, `del` or `rm` named a project folder spelled with a zero-width space or an emoji escaped, so it
+  reached no file, and on POSIX `rm` left a path holding a space unquoted: the printers keep the working folder as
+  given, and each command is quoted, or not printed where a shell would read part of the path. `research --status`
+  printed the search providers `.usage.jsonl` names raw, an ESC sequence and a forged PASS line among them: one line of
+  `printableLine` now. The misspelled remedy kept a zero-width non-joiner raw, so two spellings printed alike: it is
+  escaped, with a line saying so and where `handoff --json` holds the names. The posture row for a fail-closed config
+  beside a fail-open snapshot asked the module first, which refreshed the snapshot from the config, so a reader letting
+  the snapshot decide passed it: each row lays its files before each reader. Preflight's verdicts do not move.
+  Eighteen tests added, offline; three changed, and the hook group's two posture loops.
+
 - **Fixed: on Windows the suite's runner removes a vendor key or a kit variable whose name is spelled in another
   letter case, and the test that asks for the live collect can spend nothing whatever its environment holds; a name
   Windows refuses for a character is named, and an output named for a device, or ending in a dot or a space, is

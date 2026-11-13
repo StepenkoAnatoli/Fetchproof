@@ -10,7 +10,7 @@ import { selectTransport, TRANSPORT_NAMES, SEARCH_PROVIDER_NAMES, unusedKeyNote 
 import { decompose, searchSummary, resolveTopic, RECIPE_DIR } from '../lib/decompose.mjs';
 import { UNIVERSAL_DIMENSIONS } from '../lib/dimensions.mjs';
 import { internalRedirectsSetting } from '../lib/runtime.mjs';
-import { printable, printableLine, printableLines } from '../lib/render.mjs';
+import { printable, printableLine, printableLines, printsAsTyped } from '../lib/render.mjs';
 
 const { flags } = parseFlags(process.argv.slice(2));
 refuseUnknownFlags(flags, ['help', 'topic', 'dry-run', 'force', 'limit', 'max-scrapes', 'recipe', 'recipes', 'transport', 'search-transport']);
@@ -174,7 +174,8 @@ try {
   // no reader reads - are answered as research.mjs answers them: the message and exit 2.
   // Re-thrown, they printed a stack trace under exit 1, which reads as FAIL (ADR-0204).
   if (NAMED_RUN_REFUSALS.has(err?.code)) {
-    process.stderr.write(`decompose: ${printableLines(err.message)}\n`);
+    // The working folder as it is, as research.mjs prints it (ADR-0218, decision 5, amended 2026-11-13).
+    process.stderr.write(`decompose: ${printableLines(err.message, { asGiven: printsAsTyped(root) ? [root] : [] })}\n`);
     process.exit(2);
   }
   throw err;

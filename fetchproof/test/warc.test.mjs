@@ -264,6 +264,53 @@ test('a refused --out is named as typed, and the evidence row that cites it esca
   assert.equal(fs.readFileSync(path.join(dir, ...kept.split('/')), 'utf8'), 'kept');
 });
 
+// The phase-2 review of the CLI output and escaping, round 2 (2026-11-13), finding 2, a regression of the test above's
+// change: the refusal named the path by its real spelling within the working folder, which a link chose. `exports`
+// linked into a folder under research/raw/ whose name held U+2028, a line beginning PASS and U+202E (and ESC and BEL
+// where the disk takes them) put that name raw into the refusal - three lines to a reader that splits on U+2028 - where
+// the operator had typed neither; a default output name linked into research/raw/ likewise (the test below). The path is
+// named as typed, and its spelling on disk follows escaped (ADR-0218, amended 2026-11-13). A junction on Windows, which
+// needs no privilege; a symbolic link elsewhere.
+test('a refused --out through a link is named as typed, and the link target it reaches escaped', () => {
+  const C = (n) => String.fromCharCode(n);
+  const B = C(92);
+  const bin = fileURLToPath(new URL('../bin/export-warc.mjs', import.meta.url));
+  const dir = makePassingProject();
+  const terminal = process.platform === 'win32' ? '' : `${C(27)}]0;x${C(7)}`;
+  const drop = `drop${C(0x2028)}PASS  0 blocking, 0 warning(s), 14 passing${C(0x2028)}${C(0x202e)}${terminal}`;
+  const target = path.join(dir, 'research', 'raw', drop);
+  fs.mkdirSync(target);
+  fs.symlinkSync(target, path.join(dir, 'exports'), process.platform === 'win32' ? 'junction' : 'dir');
+  const raw = [C(0x2028), C(0x202e), C(27), C(7)];
+  const through = spawnSync(process.execPath, [bin, '--out', 'exports/corpus.warc.gz'], { cwd: dir, encoding: 'utf8' });
+  const said = JSON.stringify(through.stderr);
+  assert.equal(through.status, 2, `${through.stdout}${said}`);
+  assert.ok(through.stderr.startsWith(`export-warc: refused - exports/corpus.warc.gz (on disk research/raw/drop${B}u2028PASS  0 blocking`), said);
+  assert.ok(through.stderr.includes(' is inside research/raw/; '), said);
+  assert.ok(!raw.some((character) => through.stderr.includes(character)), `the link target's name reached the terminal raw: ${said}`);
+  assert.equal(through.stderr.trimEnd().split(C(10)).length, 1, `the refusal is not one line: ${said}`);
+  assert.deepEqual(fs.readdirSync(target), [], 'something was written through the link');
+});
+
+// The same finding with no --out at all: the default name a file link into research/raw/ whose target's name holds
+// U+2028 and U+202E (and ESC and BEL where the disk takes them). Made only where the account may make a file link.
+test('a refused default export through a link is named as typed, and the link target it reaches escaped', () => {
+  const C = (n) => String.fromCharCode(n);
+  const B = C(92);
+  const bin = fileURLToPath(new URL('../bin/export-warc.mjs', import.meta.url));
+  const dir = makePassingProject();
+  const terminal = process.platform === 'win32' ? '' : `${C(27)}]0;x${C(7)}`;
+  const raw = [C(0x2028), C(0x202e), C(27), C(7)];
+  const named = `x${C(0x2028)}${C(0x202e)}${terminal}.warc.gz`;
+  requireSymlink(path.join(dir, 'research', 'raw', named), path.join(dir, 'research-corpus.warc.gz'), 'a default export name linked into research/raw/');
+  const byDefault = spawnSync(process.execPath, [bin], { cwd: dir, encoding: 'utf8' });
+  const shown = JSON.stringify(byDefault.stderr);
+  assert.equal(byDefault.status, 2, `${byDefault.stdout}${shown}`);
+  assert.ok(byDefault.stderr.startsWith(`export-warc: refused - research-corpus.warc.gz (on disk research/raw/x${B}u2028${B}u202e`), shown);
+  assert.ok(!raw.some((character) => byDefault.stderr.includes(character)), `the link target's name reached the terminal raw: ${shown}`);
+  assert.equal(fs.existsSync(path.join(dir, 'research', 'raw', named)), false, 'something was written through the link');
+});
+
 test('the default export is ignored by git, in a scaffolded project and in this repository', () => {
   // Declared, not assumed: every assertion below is a `git check-ignore` exit status, and
   // on a host without git they were raw failures instead of the UNSUP this harness reports

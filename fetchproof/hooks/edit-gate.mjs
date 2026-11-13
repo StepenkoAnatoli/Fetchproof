@@ -346,10 +346,12 @@ if (mode === 'off') emit('allow', `the edit gate is off (editGate.mode=off); the
 // and hands them to the agent as they are, so each prints as one line of `printableLine` (ADR-0218, amended). The folder
 // is where the fix is run, so it is named as it is: escaped, a folder spelled with a zero-width space was named as one
 // that is not there (the phase-2 review of the CLI output and escaping, 2026-11-10, F4's neighbour). One holding a
-// character that ends a line, drives a terminal or reorders what it shows cannot be named so (`printsAsTyped`), and is
-// named escaped, saying so (ADR-0218, amended 2026-11-13).
+// character that ends a line, drives a terminal, reorders what it shows or is hidden text cannot be named so
+// (`printsAsTyped`), and is named escaped, saying so (ADR-0218, amended 2026-11-13): a run of tag characters in the
+// folder's name, ASCII no one sees, stood raw in the reason the operator is shown and the context the agent is handed
+// (the phase-2 review of the CLI output and escaping, round 2, 2026-11-13, finding 3).
 const judgedAt = (dir) => (printsAsTyped(dir) ? dir : `${printableLine(dir)} (named escaped: the folder's name holds a character `
-  + 'that ends a line, drives a terminal or reorders what it shows)');
+  + 'that ends a line, drives a terminal, reorders what it shows or hides text)');
 const lines = [
   'Research gate: the build is not ready.',
   ...(path.resolve(judgedBy) !== cwd ? [`Judged by the project at ${judgedAt(judgedBy)}, which this edit belongs to; run its fix there.`] : []),

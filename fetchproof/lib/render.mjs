@@ -123,9 +123,14 @@ function escaped(text) {
  * a printed line, escapes and all, is found in the capture it came from (ADR-0238).
  */
 export function printable(value, { asGiven = [] } = {}) {
-  const text = String(value);
-  const kept = asGiven.map(String).filter((part) => part !== '' && text.includes(part));
-  if (!kept.length) return escaped(text);
+  return keptAsGiven(String(value), asGiven, escaped);
+}
+
+// `text` with each place it quotes one of `asGiven` as it is - the longer of two that begin at one place - and every run
+// between them through `escape`.
+function keptAsGiven(text, asGiven, escape) {
+  const kept = (Array.isArray(asGiven) ? asGiven : []).map(String).filter((part) => part !== '' && text.includes(part));
+  if (!kept.length) return escape(text);
   let out = '';
   let at = 0;
   for (;;) {
@@ -138,8 +143,8 @@ export function printable(value, { asGiven = [] } = {}) {
         part = candidate;
       }
     }
-    if (start === -1) return out + escaped(text.slice(at));
-    out += escaped(text.slice(at, start)) + part;
+    if (start === -1) return out + escape(text.slice(at));
+    out += escape(text.slice(at, start)) + part;
     at = start + part.length;
   }
 }
@@ -159,14 +164,14 @@ const JOINER = /(\p{Join_Control})/u;
  * beside a page's text - the evidence rows' Findings and URLs - with no field to tell them apart, and it printed a
  * page's ESC sequence, U+2028 and U+0085 as they were (found while fixing the re-review of 2fe548f, C15-F2; named in
  * ADR-0218's amendments as not covered; ADR-0218's third amendment). A field `audit` reads from the audit folder
- * prints as one line (`printableLine`).
+ * prints as one line (`printableLine`). `asGiven` as `printableLine` takes it, line by line.
  */
-export function printableLines(text) {
+export function printableLines(text, options) {
   const lines = String(text).split('\n');
   return lines.map((line, at) => {
     const end = at < lines.length - 1 && line.endsWith('\r') ? '\r' : '';
     const words = end ? line.slice(0, -1) : line;
-    return `${printableLine(words)}${end}`;
+    return `${printableLine(words, options)}${end}`;
   }).join('\n');
 }
 
@@ -177,26 +182,75 @@ export function printableLines(text) {
  * document's line ends, so `--list` printed a topic holding them as three lines, two beginning PASS; and `--zip`
  * printed the bundle's name, made of the manifest's key, version and date, as it stood, its U+2028 and U+0085 raw
  * (the re-review of 90d6b4e, C41-F2; ADR-0218, amended).
+ *
+ * `{ asGiven }` names the operator's own folder, as `printable` takes it (decision 5): each place the line quotes it
+ * prints as it is. The lock refusals name the project's folder in the command that removes the lock, and their
+ * printers escaped it, so a folder spelled with a zero-width space was named as one that is not there and the command
+ * reached no file (the phase-2 review of the CLI output and escaping, round 2, 2026-11-13, finding 4; ADR-0218, amended
+ * 2026-11-13). A printer passes only a folder `printsAsTyped` holds for. Any other second argument - an index, from
+ * `map` - is no option.
  */
-export function printableLine(text) {
-  return String(text).split(JOINER).map((part, k) => (k % 2 ? part : printable(part))).join('');
+export function printableLine(text, options) {
+  return keptAsGiven(String(text), options?.asGiven, (run) => run.split(JOINER).map((part, k) => (k % 2 ? part : printable(part))).join(''));
 }
 
 // What a folder cannot carry into a line a person types or copies as it is: a control (`Cc`: a line feed, ESC, U+0085),
 // a line or paragraph separator, which end a line for some readers, a bidirectional control, which reorders what the
-// terminal shows around it, and a surrogate that pairs with nothing, which a UTF-8 writer prints as U+FFFD.
-const UNTYPED = /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}\p{Cs}]/u;
+// terminal shows around it, a surrogate that pairs with nothing, which a UTF-8 writer prints as U+FFFD - and a hidden
+// character that is text, not a control of the text: one Unicode lets a renderer draw as nothing that is not a format
+// character (`Default_Ignorable_Code_Point` outside `Cf`, DerivedCoreProperties.txt: the variation selectors, the Hangul
+// fillers, the combining grapheme joiner, the code points reserved as ignorable), and a format character that extends
+// the character before it (`Cf` with `Grapheme_Extend`, which PropList.txt's Other_Grapheme_Extend gives the tag
+// characters U+E0020-E007F), but for the joiners (`Join_Control`), which Persian's words and an Indic conjunct are
+// spelled with. A run of tag characters behind one letter spells ASCII no one sees, and one of variation selectors a
+// byte each; both printed raw in the Fix and GATE_OFF lines and in "Judged by" (the phase-2 review of the CLI output and
+// escaping, round 2, 2026-11-13, finding 3; ADR-0218, amended 2026-11-13). A format character that stands alone - the
+// zero-width space, the word joiner, the byte-order mark, the soft hyphen - controls how the text is laid out, spells
+// nothing alone, and prints so.
+const UNTYPED = /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}\p{Cs}[[[\p{Default_Ignorable_Code_Point}--\p{Cf}][\p{Cf}&&\p{Grapheme_Extend}]]--\p{Join_Control}]]/v;
+// An emoji Unicode recommends (UTS #51's RGI emoji set: emoji-sequences.txt and emoji-zwj-sequences.txt) is one picture,
+// and what its sequence holds - an emoji's U+FE0F, a subdivision flag's tag characters - hides nothing: such a folder
+// prints as typed, as one an emoji picker named does.
+const RGI_EMOJI = /\p{RGI_Emoji}/gv;
 
 /**
  * Whether a folder a printed command or path names - the text the operator types or copies as given - prints as it is:
- * it holds no character that ends a line, drives a terminal or reorders what it shows (`UNTYPED`). A zero-width space, a
- * byte-order mark or a variation selector prints so; escaped, the command named a folder that is not there, and did not
+ * it holds no character that ends a line, drives a terminal, reorders what it shows or is text hidden from the person
+ * who reads the line (`UNTYPED`), outside an emoji Unicode recommends. A zero-width space, a byte-order mark, a soft
+ * hyphen, a joiner or an emoji's U+FE0F prints so; escaped, the command named a folder that is not there, and did not
  * run (the phase-2 review of the CLI output and escaping, 2026-11-10, F4, a regression of ADR-0218's fifth amendment).
  * A folder this answers false for is named escaped, and no command into it is printed, as handoff names a capture it
  * cannot quote (`unsafeNote`; ADR-0218, amended 2026-11-13).
  */
 export function printsAsTyped(text) {
-  return !UNTYPED.test(String(text));
+  return !UNTYPED.test(String(text).replace(RGI_EMOJI, ' '));
+}
+
+// What a shell the kit names - cmd.exe, Windows PowerShell 5.1 and PowerShell 7, a POSIX sh - reads inside plain double
+// quotes as something other than the name's own character, or as a pattern: the double quote, and the curly ones
+// PowerShell takes for it (U+201C, U+201D, U+201E: the text after one runs as code there); `$` and the backtick, which sh
+// and PowerShell expand, `$(...)` running a command; `%`, which cmd.exe expands as `%NAME%` inside quotes; `!`, an
+// interactive bash's history; the backslash, sh's escape inside quotes and a separator to cmd and PowerShell; `[` and
+// `]`, which PowerShell's Set-Location and Remove-Item read as a pattern - `cd "dir[1]"` enters dir1; and `*` and `?`,
+// a pattern to every one of them (NTFS refuses both in a name; a POSIX name may hold them). The curly quotes, `%`, `!`
+// and the brackets were checked 2026-11-13 in Windows PowerShell 5.1, cmd.exe and Git for Windows' bash; `$` and the
+// backtick by the review's own runs.
+const SHELL_READS = new Set(['"', '$', '`', '%', '!', String.fromCharCode(92), '*', '?', '[', ']',
+  String.fromCharCode(0x201c), String.fromCharCode(0x201d), String.fromCharCode(0x201e)]);
+
+/**
+ * Whether a path, its names joined by `/`, can be named in a printed command - in plain double quotes, with no escape -
+ * that every shell the kit names reads as the path itself: it prints as typed (`printsAsTyped`), holds no character a
+ * shell reads otherwise (`SHELL_READS`), and does not begin with `-`, which sh's `cd` takes for an option. No one quoting
+ * is read as written by cmd.exe, PowerShell and sh alike, so a path this answers false for is named with no command, as
+ * handoff names a capture it cannot quote (ADR-0070). The commit gate's `cd` quoted a folder by sh's rules alone, and in
+ * PowerShell the printed `cd` into a folder named `p$(...)` ran what the name held (the phase-2 review of the CLI output
+ * and escaping, round 2, 2026-11-13, finding 1; ADR-0218, amended 2026-11-13). A caller holding a Windows path joins its
+ * names with `/` before it asks, and prints the path as it is.
+ */
+export function printsInCommand(text) {
+  const word = String(text);
+  return word !== '' && !word.startsWith('-') && printsAsTyped(word) && ![...word].some((character) => SHELL_READS.has(character));
 }
 
 // The spellings the kit writes a character it escapes in, lower-case hex as each writes it: `printable`'s `\x` and

@@ -6,7 +6,7 @@
 
 import { parseFlags, refuseUnknownFlags, checkFlagValues, PATHS, kitCommand, writeFailure, exitAfterFlush, NAMED_RUN_REFUSALS } from '../lib/core.mjs';
 import { writeAudit, listVersions, resolveVersion, zipAudit, readAuditFile } from '../lib/audit.mjs';
-import { heading, printableLines, printableLine } from '../lib/render.mjs';
+import { heading, printableLines, printableLine, printsAsTyped } from '../lib/render.mjs';
 import { isGatedOrRefuse } from '../lib/gate.mjs';
 import { GATE_MARKERS } from '../lib/scaffold.mjs';
 const { flags } = parseFlags(process.argv.slice(2));
@@ -136,7 +136,8 @@ try {
   // The kit's own refusals - a manifest or an audit another program will not let the render read, a held lock - are
   // its message and exit 2, with nothing written (ADR-0252): re-thrown, they printed a stack under exit 1.
   if (NAMED_RUN_REFUSALS.has(err?.code)) {
-    process.stderr.write(`audit: ${shown(err.message)}\n`);
+    // The working folder as it is, as research.mjs prints a refusal (ADR-0218, decision 5, amended 2026-11-13).
+    process.stderr.write(`audit: ${printableLine(err.message, { asGiven: printsAsTyped(root) ? [root] : [] })}\n`);
     process.exit(2);
   }
   const why = writeFailure(err, root);

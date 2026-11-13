@@ -4550,6 +4550,13 @@ export function readCorpus(root, { sketches = true, strict = false } = {}) {
  * had escaped the whole refusal, so a path typed with a zero-width space was named as one that is
  * not there (the phase-2 review of the CLI output and escaping, 2026-11-10, F4's neighbours;
  * ADR-0218, amended 2026-11-13).
+ *
+ * The path is the one typed, relative to the working folder when it lies there, and never its real
+ * spelling, which a link chose: `exports` linked into a folder under research/raw/ named with U+2028
+ * and a line beginning PASS, or a default output name linked to a target holding ESC and BEL, put
+ * the target's name raw into the refusal, where the operator had typed neither (the phase-2 review
+ * of the CLI output and escaping, round 2, 2026-11-13, finding 2). Where the real path is another
+ * than the one typed, it follows, through `quote` - a name the disk holds, not the operator's text.
  */
 const CORPUS_FILES = Object.freeze({
   discovery: 'the Discovery Contract', map: 'the subtopic map', evidence: 'the evidence table',
@@ -4577,7 +4584,12 @@ export function evidenceAt(root, target, { cwd = process.cwd(), quote = (text) =
   const within = (dir, abs) => { const rel = path.relative(fold(dir), fold(abs)); return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel)); };
   const at = real(target);
   const here = real(cwd);
-  const shown = within(here, at) && !same(at, here) ? relative(here, at) : path.resolve(target);
+  // Each relative to its own working folder, so that a working folder reached through a link adds nothing.
+  const typed = path.resolve(target);
+  const typedHere = path.resolve(cwd);
+  const asTyped = within(typedHere, typed) && !same(typed, typedHere) ? relative(typedHere, typed) : typed;
+  const asOnDisk = within(here, at) && !same(at, here) ? relative(here, at) : at;
+  const shown = `${asTyped}${same(asOnDisk, asTyped) ? '' : ` (on disk ${quote(asOnDisk)})`}`;
 
   const projects = [real(root)];
   if (isDirectory(path.join(here, 'research'))) projects.push(here);

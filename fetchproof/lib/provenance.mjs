@@ -25,7 +25,7 @@ import {
 } from './core.mjs';
 import { readLedger, ledgerOf } from './corpus.mjs';
 import { rawPath, spelledOnDisk, TWO_SPELLINGS, misspellingFix } from './corpus.mjs';
-import { printableLine } from './render.mjs';
+import { printableLine, printsInCommand } from './render.mjs';
 
 import { kitCommand } from './core.mjs';
 // LIVENESS, not age (ADR-0025).
@@ -377,11 +377,34 @@ export function recoverStaleLock(file) {
   }
 }
 
-/** A lock judged stale that could not be removed: LOCK_STUCK, with the command that removes it. */
+/**
+ * The command that removes `file` - `<verb> "<file>"` - or null where no command can name it as it is: every shell the
+ * kit names must read the path in plain double quotes as the path (`printsInCommand`, its names joined by `/` to ask),
+ * and its last name, where another process chose it (a recovery claim's), must hold nothing `printableLine` escapes, as
+ * the refusal prints that name escaped. The project's folder in the path is the operator's own and prints as it is
+ * (decision 5; its printers keep the working folder as given), so a folder spelled with a zero-width space is named as
+ * the one on disk; escaped, the printed `rmdir` reached no file and the lock stayed (the phase-2 review of the CLI output
+ * and escaping, round 2, 2026-11-13, finding 4; ADR-0218, amended 2026-11-13).
+ */
+function removal(verb, file) {
+  const name = path.basename(file);
+  return printsInCommand(file.split(path.sep).join('/')) && printableLine(name) === name ? `${verb} "${file}"` : null;
+}
+
+// What a refusal says where `removal` names no command.
+const NO_COMMAND = ' (no command is printed for it: a shell, or the terminal, would read part of its path as something else)';
+
+/**
+ * A lock judged stale that could not be removed: LOCK_STUCK, with the command that removes it. On POSIX the command left
+ * the path unquoted, so a project path holding a space (`My Project`) split it into two operands - the first word's file
+ * removed where it is one, and the lock left (the phase-2 review of the CLI output and escaping, round 2, 2026-11-13,
+ * finding 6); it is quoted as `notALockFile`'s and `heldRefusal`'s are.
+ */
 function stuckRefusal(file, why, err, words = COLLECTOR_WORDS) {
+  const remove = removal(process.platform === 'win32' ? 'del' : 'rm', file);
   const stuck = new Error(
     `${words.lock} looks stale (${printableLine(why)}) but could not be removed (${err.code}): ${file}. ${words.outcome}\n`
-    + `No ${words.holder} is holding it, so remove it by hand: ${process.platform === 'win32' ? `del "${file}"` : `rm ${file}`}`,
+    + `No ${words.holder} is holding it, so remove it by hand${remove ? `: ${remove}` : NO_COMMAND}`,
   );
   stuck.code = 'LOCK_STUCK';
   return stuck;
@@ -394,13 +417,14 @@ function stuckRefusal(file, why, err, words = COLLECTOR_WORDS) {
  */
 function notALockFile(file, kind, words = COLLECTOR_WORDS) {
   const win = process.platform === 'win32';
-  let remove = win ? `del "${file}"` : `rm "${file}"`;
-  if (kind === 'directory') remove = win ? `rmdir "${file}"` : `rm -r "${file}"`;
-  else if (win && kind === 'symbolic link' && pointsAtFolder(file)) remove = `rmdir "${file}"`;
+  let verb = win ? 'del' : 'rm';
+  if (kind === 'directory') verb = win ? 'rmdir' : 'rm -r';
+  else if (win && kind === 'symbolic link' && pointsAtFolder(file)) verb = 'rmdir';
+  const remove = removal(verb, file);
   const refusal = new Error(
     `${words.lock} is a ${kind}, not a lock file: ${file}. ${words.outcome}\n`
     + `A ${words.holder} only ever writes a file there, so no ${words.holder} made this ${kind} and none will remove it. `
-    + `Look at it, then remove it by hand: ${remove}`,
+    + `Look at it, then remove it by hand${remove ? `: ${remove}` : NO_COMMAND}`,
   );
   refusal.code = 'LOCK_STUCK';
   return refusal;
@@ -457,25 +481,29 @@ function heldRefusal(file, why, blocker, words = COLLECTOR_WORDS) {
   // What the lock file and a claim's name hold is quoted as one line: they are another process's words - another
   // host's, in a folder a sync tool shares, or a file a cloned corpus carried - and research and decompose print this
   // refusal through `printableLines`, which keeps a line feed as a line end (the phase-2 review of the CLI output,
-  // 2026-11-10, F1's class; ADR-0218, amended). `pid` itself is compared as it is.
+  // 2026-11-10, F1's class; ADR-0218, amended). `pid` itself is compared as it is. The claim's own name is escaped and
+  // its folder, the project's, is not: escaped whole, the path the refusal told the operator to delete was not there
+  // (the phase-2 review of the CLI output and escaping, round 2, 2026-11-13, finding 4). A command names it only where
+  // `removal` can, and the look-up only a pid that is a number, the one a lock records.
   const shownPid = printableLine(String(pid));
-  const claimed = printableLine(blocker.file);
-  const remove = process.platform === 'win32' ? `del "${claimed}"` : `rm "${claimed}"`;
-  const look = process.platform === 'win32' ? `tasklist /FI "PID eq ${shownPid}"` : `ps -p ${shownPid} -o pid,lastcomm,args`;
+  const claimed = `${path.dirname(blocker.file)}${path.sep}${printableLine(path.basename(blocker.file))}`;
+  const removed = removal(process.platform === 'win32' ? 'del' : 'rm', blocker.file);
+  const remove = removed ? `: ${removed}` : NO_COMMAND;
+  const look = !Number.isInteger(pid) ? null
+    : process.platform === 'win32' ? `tasklist /FI "PID eq ${pid}"` : `ps -p ${pid} -o pid,lastcomm,args`;
   const refusal = new Error(
     `${words.section} is still held (${printableLine(why)}): ${file}. ${words.outcome}\n`
     + (blocker.claim ? `The lock looks stale, and another process's recovery of it is under way: ${claimed}\n` : '')
     + `The ${what} is ${age}m old.\n`
     + (own
       ? `Pid ${pid} is this process itself, and the ${what} is not this step's: another thread or another copy of the kit in this process took it or left it, or a process before this one had the same number.\n`
-        + `Restart this process - a ${what} whose pid is gone is recovered at once - or delete the ${blocker.claim ? 'claim, not the lock' : 'lock file'}: ${remove}`
+        + `Restart this process - a ${what} whose pid is gone is recovered at once - or delete the ${blocker.claim ? 'claim, not the lock' : 'lock file'}${remove}`
       : live
         ? `${words.live(pid)}\n`
           + `To see which process it is: ${look}\n`
-          + `If it is not a fetchproof process, the one that took the lock has ended and its number now belongs to another program: delete the lock file: ${remove}`
+          + `If it is not a fetchproof process, the one that took the lock has ended and its number now belongs to another program: delete the lock file${remove}`
         : (pid
-          ? `If pid ${shownPid} is not a fetchproof run, its number has been REUSED and the ${what} is stale:\n`
-            + `  ${look}\n`
+          ? `If pid ${shownPid} is not a fetchproof run, its number has been REUSED and the ${what} is stale${look ? `:\n  ${look}` : '.'}\n`
             + `A live pid is never evicted automatically, because ${words.slow} looks identical to a hung one.\n`
           : '')
         + (blocker.claim

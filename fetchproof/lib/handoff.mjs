@@ -21,7 +21,7 @@ import { readCorpus, captureOf, traceOf, misspelledCitation, misspellingFix, spe
 import { verifyLedger } from './provenance.mjs';
 import { briefState, judgedSection, JUDGED_SECTIONS } from './brief.mjs';
 import { freshnessDay, supersededRows, hiddenTable } from './checks.mjs';
-import { printableLine } from './render.mjs';
+import { printable, printableLine } from './render.mjs';
 
 // The remedies are texts whose line feeds are the kit's, printed through `printableLines`, which keeps each line feed
 // as a line end: a value one quotes that the kit did not write - a capture's name, a ledger entry's seq, a Raw cell,
@@ -602,10 +602,19 @@ function gitEntryAbove(dir) {
  * lost, so neither of those remedies applies, and each sent the operator to the wrong machine or to
  * restore a ledger that was whole. The file and every Raw cell take the name the ledger records. One
  * line per change, naming the rows and entries it settles.
+ *
+ * Each line prints through `printable`, a joiner escaped with every other character a terminal draws as
+ * nothing: through `printableLine`, which keeps the joiners as typed, two names one zero-width
+ * non-joiner apart - the case this remedy exists for - printed as "rename X to X" (the phase-2 review of
+ * the CLI output and escaping, round 2, 2026-11-13, finding 7; ADR-0218, amended 2026-11-13). The lines
+ * then say the names are shown escaped, that the escape is not the name, and where `--json` holds them as
+ * they are; `git mv` reads no names from a file, so no names file can carry the rename.
  */
 export function misspelledRemedy(misspelled = []) {
   const byFix = new Map();
   for (const m of misspelled) byFix.set(m.fix, [...(byFix.get(m.fix) ?? []), m.row ?? `seq ${m.seq}`]);
+  const changes = [...byFix].map(([fix, who]) => `${who.join(', ')}: ${fix}`);
+  const hidden = changes.some((change) => printable(change) !== change);
   return [
     'A capture is named in two spellings that differ only in letter case, Unicode form or a',
     'default-ignorable code point. Nothing failed to travel and no ledger entry is lost: a filesystem',
@@ -614,8 +623,13 @@ export function misspelledRemedy(misspelled = []) {
     'does not (Linux) as two, so this corpus means one thing on one machine and another on the next.',
     'The name the ledger records is the capture\'s - the ledger is evidence and is not rewritten - so',
     'the file and every Raw cell take it:',
+    ...(hidden ? [
+      '(each character a terminal would not show as itself - a zero-width joiner or non-joiner too - is',
+      'shown as its escape below, so the two spellings read apart; type the name as the ledger spells it,',
+      'not the escape: handoff --json lists both names as they are, in misspelled)',
+    ] : []),
     '',
-    ...[...byFix].map(([fix, who]) => `    ${printableLine(`${who.join(', ')}: ${fix}`)}`),
+    ...changes.map((change) => `    ${printable(change)}`),
     '',
     'Make the change where the corpus is kept (the collector machine), commit and push it, then',
     'pull here.',

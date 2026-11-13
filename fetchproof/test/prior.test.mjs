@@ -514,3 +514,33 @@ test("the refusal of a prior beside captures the ledger does not record quotes t
   assert.equal(refusal.split(LF).length, 1, refusal);
   assert.ok(refusal.startsWith(`1 capture(s) and 0 evidence row(s) are already on disk (research/raw/a.md${B}x0a${forged}), and the ledger `), refusal);
 });
+
+// The phase-2 review of the CLI output and escaping, round 2 (2026-11-13), finding 4: bin/prior.mjs prints a lock refusal
+// through `printableLines`, which escaped the project's folder in the command that removes the lock, so in a folder
+// spelled with a zero-width space, or an emoji's U+FE0F as one an emoji picker named, the printed `rmdir` reached no file
+// and the lock stayed. The folder prints as it is (ADR-0218, decision 5, amended 2026-11-13); one whose name holds hidden
+// text is named escaped, and no command is printed for it.
+test('a lock refusal names the lock in a folder spelled with a hidden character by its path on disk, or prints no command', () => {
+  const C = (n) => String.fromCodePoint(n);
+  const remove = process.platform === 'win32' ? 'rmdir' : 'rm -r';
+  for (const spelled of [`proj${C(0x200b)}x`, `notes ${C(0x2764)}${C(0xfe0f)} research`]) {
+    const dir = makeProject(path.join(tempDir('fp-prior-folder-'), spelled));
+    const lock = resolve(dir, PATHS.lock);
+    fs.mkdirSync(lock, { recursive: true });
+    const r = priorCli(dir, [GOOD]);
+    const said = JSON.stringify(`exit ${r.status}: ${r.stderr}`);
+    assert.equal(r.status, 2, said);
+    const [, named] = r.stderr.match(new RegExp(`remove it by hand: ${remove} "([^"]+)"`)) ?? [];
+    assert.equal(named, lock, said);
+    assert.ok(fs.statSync(named).isDirectory(), `the path the printed command names is not there: ${said}`);
+  }
+  const tags = [...'rm -rf ~'].map((ch) => C(0xe0000 + ch.codePointAt(0))).join('');
+  const dir = makeProject(path.join(tempDir('fp-prior-folder-'), `proj${tags}`));
+  fs.mkdirSync(resolve(dir, PATHS.lock), { recursive: true });
+  const r = priorCli(dir, [GOOD]);
+  const said = JSON.stringify(`exit ${r.status}: ${r.stderr}`);
+  assert.equal(r.status, 2, said);
+  assert.ok(![...tags].some((character) => r.stderr.includes(character)), `the folder's hidden text reached the terminal raw: ${said}`);
+  assert.ok(r.stderr.includes('remove it by hand (no command is printed for it: '), said);
+  assert.doesNotMatch(r.stderr, new RegExp(`${remove} "`), said);
+});

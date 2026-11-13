@@ -652,6 +652,27 @@ test("doctor --fix-arity --json prints the report alone on stdout, the repair's 
   assert.match(refused.stderr, /^the chain is broken before its tail [(]line 1: entrySha256 does not recompute for seq 1[)] - /m, told);
 });
 
+// The phase-2 review of the CLI output and escaping, round 2 (2026-11-13), finding 4, a regression of the sweep that made
+// `doctor --fix-arity` print a named refusal through `printableLines`: the command that removes a lock it cannot take named
+// the project's folder escaped, so in a folder spelled with a zero-width space, or an emoji's U+FE0F as one an emoji
+// picker named, the printed `rmdir` reached no file and the lock stayed. The folder prints as it is (ADR-0218, decision 5,
+// amended 2026-11-13).
+test('doctor --fix-arity names a lock it cannot take, in a folder spelled with a hidden character, by its path on disk', () => {
+  const C = (n) => String.fromCodePoint(n);
+  const remove = process.platform === 'win32' ? 'rmdir' : 'rm -r';
+  for (const spelled of [`proj${C(0x200b)}x`, `notes ${C(0x2764)}${C(0xfe0f)} research`]) {
+    const root = makePassingProject(path.join(tempDir('fp-arity-folder-'), spelled));
+    const lock = resolve(root, PATHS.lock);
+    fs.mkdirSync(lock);
+    const result = fixArity(root);
+    const said = JSON.stringify(`exit ${result.status}: ${result.stderr}`);
+    assert.equal(result.status, 2, said);
+    const [, named] = result.stderr.match(new RegExp(`remove it by hand: ${remove} "([^"]+)"`)) ?? [];
+    assert.equal(named, lock, said);
+    assert.ok(fs.statSync(named).isDirectory(), `the path the printed command names is not there: ${said}`);
+  }
+});
+
 // --- the edit-time gate ------------------------------------------------------------
 
 test('installEditGate writes exactly one registration, pointing at the current hook', () => {

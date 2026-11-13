@@ -218,6 +218,30 @@ test('create names a refused --output as typed, and the evidence row that cites 
   assert.equal(fs.existsSync(path.join(root, ...typed.split('/'))), false, 'nothing was written at the refused path');
 });
 
+// The phase-2 review of the CLI output and escaping, round 2 (2026-11-13), finding 2, a regression of the test above's
+// change: the refusal named the path by its real spelling within the working folder, which a link chose, so `exports`
+// linked into a folder under research/raw/ whose name held U+2028, a line beginning PASS and U+202E (and ESC and BEL
+// where the disk takes them) put that name raw into the refusal. The path is named as typed, and its spelling on disk
+// follows escaped (ADR-0218, amended 2026-11-13). A junction on Windows, which needs no privilege; a symbolic link
+// elsewhere.
+test('create names a refused --output through a link as typed, and the link target it reaches escaped', () => {
+  const C = (n) => String.fromCharCode(n);
+  const root = collectedProject();
+  const identity = ['--client-ref', 'probe', '--repository', 'o/r', '--ref', 'main',
+    '--commit', '0123456789abcdef0123456789abcdef01234567', '--workflow', 'collect.yml', '--run-id', '1'];
+  const terminal = process.platform === 'win32' ? '' : `${C(27)}]0;x${C(7)}`;
+  const target = path.join(root, 'research', 'raw', `drop${C(0x2028)}PASS  0 blocking, 0 warning(s), 14 passing${C(0x2028)}${C(0x202e)}${terminal}`);
+  fs.mkdirSync(target);
+  fs.symlinkSync(target, path.join(root, 'exports'), process.platform === 'win32' ? 'junction' : 'dir');
+  const r = run(['create', '--root', '.', '--output', 'exports/pkg.zip', ...identity], { cwd: root });
+  const said = JSON.stringify(r.err);
+  assert.equal(r.code, 3, `expected a refusal, got exit ${r.code}\n${r.out}${said}`);
+  assert.ok(r.err.startsWith(`artifact create: refused - exports/pkg.zip (on disk research/raw/drop${C(92)}u2028PASS  0 blocking`), said);
+  assert.ok(![C(0x2028), C(0x202e), C(27), C(7)].some((character) => r.err.includes(character)), `the link target's name reached the terminal raw: ${said}`);
+  assert.equal(r.err.trimEnd().split(C(10)).length, 1, `the refusal is not one line: ${said}`);
+  assert.deepEqual(fs.readdirSync(target), [], 'something was written through the link');
+});
+
 // Found 2026-10-11 (#286): a repeated --ref was joined with a comma into the manifest, and
 // the package it wrote validated PASS with `"ref": "a,b"`.
 test('create refuses a flag given twice by name, and writes nothing', () => {

@@ -15,7 +15,7 @@ import { selectTransport, TRANSPORTS, TRANSPORT_NAMES, SEARCH_PROVIDER_NAMES, un
 import { runResearch, searchSummaryLine, readPlan, planFrom, planProblems, planWarnings, contractUnknownIds, usageSummary, topicMatch, DEPTHS, DEPTH_SCRAPES } from '../lib/research-run.mjs';
 import { parseCapture, readLedger, duplicateKey } from '../lib/corpus.mjs';
 import { readPrior } from '../lib/prior.mjs';
-import { heading, printable, printableLine, printableLines } from '../lib/render.mjs';
+import { heading, printable, printableLine, printableLines, printsAsTyped } from '../lib/render.mjs';
 const { flags } = parseFlags(process.argv.slice(2));
 refuseUnknownFlags(flags, ['depth', 'dry-run', 'fallback', 'force', 'help', 'no-fallback', 'only', 'plan', 'refresh-days', 'search-transport', 'status', 'transport', 'witness'], { repeatable: ['only'] });
 checkFlagValues(flags, { depth: { choices: DEPTHS }, 'refresh-days': { int: true, min: 0 }, plan: 'value', only: 'value', transport: 'value', 'search-transport': 'value' });
@@ -86,6 +86,11 @@ if (flags.status) {
     process.stderr.write(`${printableLine(err.message)}\n`);
     process.exit(2);
   }
+  // The search providers are the names research/raw/.usage.jsonl gives - a key of a row's searchesOn, or an older row's
+  // searchTransport - and that file can be one the kit did not write (a synced folder, a zip, a clone that forced it in):
+  // they printed raw, an ESC sequence and a line beginning PASS among them, in the status AGENTS.md has an agent read
+  // before collecting (the phase-2 review of the CLI output and escaping, round 2, 2026-11-13, finding 5). One field,
+  // one line of printableLine, as the plan's topic above it.
   process.stdout.write(`${heading('corpus')}
 captures on disk   ${usage.captures}
 evidence rows      ${usage.evidence}
@@ -99,7 +104,7 @@ ${heading('machine')}
 role               ${policy.role}${policy.mayCollect ? '' : ' - this machine must NOT collect'}
 transport          ${transport.name} (${transport.why})
 search transport   ${transport.search.name}${transport.search.sameAsFetch ? ' - same meter as fetch' : ` (${transport.search.why})`}
-searches (this project) ${usage.search.lastHour} in the last hour, ${usage.search.thisMonth} this month${usage.search.providers.length ? ` (${usage.search.providers.join(', ')})` : ''}
+searches (this project) ${usage.search.lastHour} in the last hour, ${usage.search.thisMonth} this month${usage.search.providers.length ? ` (${printableLine(usage.search.providers.join(', '))})` : ''}
                    free-tier caps are ${usage.search.perHourCap}/hour and ${usage.search.perMonthCap}/month; ${usage.search.caveat}
 ${usage.search.creditsEstimate ? `                   ≈${usage.search.creditsEstimate} credits this month on search, as the adapter estimated them - doctor shows the real balance\n` : ''}${(transport.search.adapter?.METER_NOTES ?? [])
   // The selected search adapter says what the numbers mean for its vendor (U-9, U-10). A
@@ -272,7 +277,9 @@ try {
   // bin/prior.mjs gives the same two ledger refusals. Re-thrown, that sentence arrived under
   // a stack trace and exit 1, which reads as FAIL, checked and wrong (found 2026-10-01).
   if (NAMED_RUN_REFUSALS.has(err?.code)) {
-    process.stderr.write(`research: ${printableLines(err.message)}\n`);
+    // The working folder as it is, where the refusal names it - the lock refusals' commands name the lock by its path
+    // (ADR-0218, decision 5, amended 2026-11-13).
+    process.stderr.write(`research: ${printableLines(err.message, { asGiven: printsAsTyped(root) ? [root] : [] })}\n`);
     process.exit(2);
   }
   throw err;

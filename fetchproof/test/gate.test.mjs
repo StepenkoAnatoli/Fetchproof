@@ -270,6 +270,33 @@ test('diff-scope: deleting or renaming a ledgered capture blocks, naming the fil
   }
 });
 
+// The phase-2 review of the CLI output and escaping, round 2 (2026-11-13), finding 1: the restore fix quoted a ledgered
+// capture's name by sh's rules alone - `git checkout HEAD -- "research/raw/a\$(b)[1].md"` - so PowerShell ran the name's
+// `$(b)`, and git read its `[1]` as a pattern whatever the shell did. A name holding anything but letters, digits, `.`,
+// `_`, `-` and `/` is named, and git reads it from a file, as handoff names one (ADR-0070; ADR-0218, amended 2026-11-13);
+// a name every shell and git read as written keeps its command.
+test('diff-scope: the restore fix prints no command naming a capture a shell or git would read part of', () => {
+  const { dir, run, rel } = committedProject();
+  const odd = `${PATHS.raw}/a$(b)[1].md`;
+  writeText(resolve(dir, odd), `# A page\n\n${'Words on the page. '.repeat(40)}`);
+  appendFetch(dir, { op: 'scrape', url: 'https://example.invalid/a', type: 'P', raw: odd, transport: 'firecrawl-cli', completeness: 'full', cmd: 'firecrawl scrape https://example.invalid/a' });
+  run(['add', '-A', '-f']);
+  run(fixtureCommitArgs('a capture named with $ and [ ]'));
+  run(['--literal-pathspecs', 'rm', '-q', odd]);
+  const alone = judgeIndex(dir);
+  assert.equal(alone.allow, false, `git rm of a ledgered capture was committable: ${alone.reason}`);
+  assert.ok(alone.reason.includes(odd), alone.reason);
+  assert.ok(!alone.fix.includes('git checkout HEAD --'), `a printed command names the capture: ${alone.fix}`);
+  assert.ok(alone.fix.includes(`restore ${odd} from a file, as no command can name it`), alone.fix);
+  assert.ok(alone.fix.includes('git --literal-pathspecs checkout HEAD --pathspec-from-file=restore-names.txt'), alone.fix);
+  // Beside it, a capture a command can name keeps its command.
+  run(['--literal-pathspecs', 'rm', '-q', rel]);
+  const both = judgeIndex(dir);
+  assert.equal(both.allow, false, both.reason);
+  assert.ok(both.fix.includes(`restore the one a command can name (git checkout HEAD -- ${rel})`), both.fix);
+  assert.ok(both.fix.includes(`restore ${odd} from a file`), both.fix);
+});
+
 test('diff-scope: a capture that is not in HEAD yet is unfinished, not deleted - still committable', () => {
   const { dir, run } = committedProject();
   // A second fetch, its ledger line staged and its capture not: a part-staged corpus.

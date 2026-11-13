@@ -184,12 +184,15 @@ GATE_TIMEOUT="${OPERATOR_TIMEOUT:-120}"
 # EVERY failOpen key the file names must say true, then a comma, a closing brace or the end of
 # its line: the module reads the top-level key alone, the last of two where a file names it
 # twice, and a line saying true had been taken for the whole file, so a fail-closed config
-# holding a nested or an earlier `"failOpen": true` read fail-open here (round 2, R3). Where
-# that reads fail-closed a config the module reads fail-open - a nested key saying false and
-# none at the top level, a key and its true on two lines, false and then true, the word as a
-# string's value - the hook is the stricter reader, and the ADR names each. A key spelled with
-# an escape (`"fail\u004fpen"`) is one this grep cannot see, so a file that escapes a letter
-# reads fail-closed.
+# holding a nested or an earlier `"failOpen": true` read fail-open here (round 2, R3). A key
+# spelled with an escape (`"fail\u004fpen"`) is one this grep cannot see, so a file that
+# escapes a letter reads fail-closed. Where this reads fail-closed a config the module reads
+# fail-open, the hook is the stricter reader, in two classes, not a list of shapes (ADR-0234,
+# amended 2026-11-13): a file that escapes any of U+0040 to U+007F anywhere, in any key or
+# value, whatever it says of failOpen; and a "failOpen" anywhere - a key at any depth, a
+# string's value, an array's element - that is not followed on its own line by a colon, true
+# and a comma, a closing brace or the line end: a nested key saying false, null or {} beside
+# a top-level true or none, a key and its true on two lines, false and then true.
 fail_open_in() {
   if grep -q '\\u00[4-7][0-9a-fA-F]' "$1"; then return 1; fi
   grep -q '"failOpen"' "$1" || return 0
