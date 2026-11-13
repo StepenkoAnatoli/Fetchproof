@@ -638,7 +638,9 @@ test('the workflows that hold a key deny every job all cache access', () => {
   // docs/decisions/2026-09-26-actions-sept-changes U-4.
   for (const name of ['collect.yml', 'live-collection.yml']) {
     const file = path.join(WORKFLOWS, name);
-    if (!fs.existsSync(file)) continue;
+    // There, or this test fails: it skipped a missing file and guarded nothing (the fresh-eyes review of
+    // the test-runner fixes, 2026-11-09, finding 5).
+    assert.ok(fs.existsSync(file), `${name} is not there - renamed or removed - so its cache access went unchecked`);
     const text = executable(fs.readFileSync(file, 'utf8'));
     assert.ok(/^cache-mode:\s*none\s*$/m.test(text),
       `${name} does not declare a top-level \`cache-mode: none\`, so its jobs may read and write the Actions cache`);

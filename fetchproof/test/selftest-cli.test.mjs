@@ -67,3 +67,22 @@ test('the commands the selftest comment says refuse an old Node are the entrypoi
   assert.ok(refusing.length, 'no entrypoint calls requireRuntime: this reader no longer finds the calls');
   assert.deepEqual(named, refusing, 'the selftest comment and the entrypoints that refuse an old Node disagree');
 });
+
+// The fresh-eyes review of the test-runner fixes (2026-11-09), finding 6: live-collect.test.mjs said
+// `FETCHPROOF_LIVE=1 SERPAPI_API_KEY=... node fetchproof/bin/selftest.mjs` runs the live collect, and
+// the runner keeps the opt-in and removes the key (ADR-0123), so the file's OFF test passed and the run
+// ended "all tests passed", exit 0, having run nothing live. Asked for, it is UNSUP now, by name
+// (ADR-0247). The child is given the opt-in and what the runner leaves the file - no key, and a home
+// of its own - so nothing here can reach a vendor whatever the runner does.
+test('a live collect asked for under the runner is reported as not run, never as a pass', () => {
+  const home = tempDir('fp-live-asked-home-');
+  const env = { ...process.env, FETCHPROOF_LIVE: '1', HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home };
+  for (const name of ['SERPAPI_API_KEY', 'FIRECRAWL_API_KEY', 'TAVILY_API_KEY', 'FETCHPROOF_ALLOW_UNSUP', 'FETCHPROOF_CONFIG', 'FETCHPROOF_HOME']) delete env[name];
+  const result = runGroups(['live-collect'], env);
+  assert.equal(result.status, 1, output(result));
+  assert.match(result.stdout, /^UNSUP live-collect > LIVE COLLECT was asked for, and cannot run without a SerpAPI key$/m, output(result));
+  assert.match(result.stdout, /NO-LIVE-KEY/);
+  assert.match(result.stdout, /removes SERPAPI_API_KEY and FIRECRAWL_API_KEY and gives the run a scratch home/);
+  assert.match(result.stdout, /0 passed, 0 failed, 1 unsupported/);
+  assert.doesNotMatch(result.stdout, /all tests passed|NOT a full pass/);
+});

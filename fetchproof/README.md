@@ -579,15 +579,18 @@ node fetchproof/bin/selftest.mjs            # all of it
 node fetchproof/bin/selftest.mjs gate hook  # just these files
 ```
 
-2834 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
+2838 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
 the assertions settled (ADR-0021), and each test is raced against a watchdog
-(`FETCHPROOF_TEST_TIMEOUT`, default 60s; a test that says so is given up to ten periods).
+(`FETCHPROOF_TEST_TIMEOUT`, default 60s; a test that says so is given up to ten periods, and a
+child process a test waits for is given half of one, in whole milliseconds).
 
 A prerequisite this host cannot provide - no POSIX shell, no git, no python, and no
 Chromium or Chrome for the two LIVE browser tests (`NO-BROWSER`) - is reported as `UNSUP`
 with its reason code and **blocks**. It is never a silent skip: a test that
 returns early on a missing prerequisite prints `ok` having asserted nothing, which is
-the same false green one layer up.
+the same false green one layer up. The live collect asked for with `FETCHPROOF_LIVE=1` is
+reported as `UNSUP` too (`NO-LIVE-KEY`): the runner removes the vendor keys and gives the run
+a scratch home (ADR-0123), so that test cannot run under it (ADR-0247).
 
 A full pass therefore needs a browser on PATH; the hosted CI images carry one, and a
 runner image that dropped it would block CI rather than pass without the two tests. For a

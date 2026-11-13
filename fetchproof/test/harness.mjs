@@ -142,6 +142,17 @@ export const TEST_TIMEOUT = (() => {
   return value;
 })();
 
+/**
+ * Half the watchdog, in whole milliseconds: the bound a test gives a child process it waits for
+ * synchronously, so the one setting that bounds a hang (FETCHPROOF_TEST_TIMEOUT) bounds the
+ * child too, and the test still has time to say what the child did. A whole number, because
+ * `spawnSync` takes its `timeout` as an unsigned integer and throws ERR_OUT_OF_RANGE before it
+ * spawns anything: `TEST_TIMEOUT / 2`, written at each such test, was 30000.5 for a watchdog
+ * of 60001 - one this check accepts - and five tests failed on a number, not on what they
+ * test (the fresh-eyes review of the test-runner fixes, 2026-11-09, finding 2).
+ */
+export const CHILD_TIMEOUT = Math.floor(TEST_TIMEOUT / 2);
+
 const pending = [];
 let currentFile = '';
 
@@ -383,10 +394,18 @@ export function sleepSync(ms) {
  * passes code that a slower one would expose. Two jobs the test expects to cost about the same are
  * slowed alike by a busy host, so their ratio is what is read.
  *
- * A round over `bound` is run again at once, alternating, the fastest of each side kept, because noise
- * only ever adds time; still over, the whole is measured again `apartMs` later, from scratch, and only
- * a second reading over the bound is reported: one slow stretch of the host can cover both rounds
- * (http-linear's BT2-1). A round under the bound is the answer, so work within it costs one round.
+ * A measurement is sampled as http-linear.test.mjs samples the extractor (`equalWorkMs`): `light()`
+ * once, untimed, then three rounds, alternating, the fastest of each side kept, because noise only
+ * ever adds time. The warm-up takes off the light side what a first call alone pays - compiling the
+ * code, a cold cache, the first read of a file the test has just written - and the rounds take off
+ * either side a delay that came once. Noise on the light side shrinks the ratio, so a reading within
+ * the bound needs it as much as one over it: answered on one round, as it was, a single slow light
+ * run read work 6x as costly as within 4x (the fresh-eyes review of the test-runner fixes, 2026-11-09,
+ * finding 3). A measurement over the bound after two rounds ends there, as http-linear's does, so a
+ * superlinear regression does not repeat its slow side; still over, the whole is measured again
+ * `apartMs` later, from scratch, and only a second reading over the bound is reported: one slow
+ * stretch of the host can cover both rounds (http-linear's BT2-1). So work within the bound costs a
+ * warm-up and three rounds, and work over it a warm-up and two rounds, twice.
  * Returns `{ over, result }`: null, or both readings in `say(ratio, lightMs, heavyMs)`'s words; and
  * what the last `heavy()` returned, for the test's own assertions. `now` and `sleep` are the clock;
  * harness.test.mjs replaces them to check this sampling.
@@ -395,16 +414,17 @@ export function withinCost(heavy, light, { bound = 4, apartMs = 5_000, now = () 
   say = (ratio, lightMs, heavyMs) => `the heavy side took ${ratio}x as long as the light one (${lightMs} ms -> ${heavyMs} ms)` } = {}) {
   let result;
   const measure = () => {
+    light();
     let low = Infinity;
     let high = Infinity;
-    for (let round = 0; round < 2; round += 1) {
+    for (let round = 0; round < 3; round += 1) {
       let started = now();
       light();
       low = Math.min(low, now() - started);
       started = now();
       result = heavy();
       high = Math.min(high, now() - started);
-      if (high <= bound * Math.max(low, 1)) break;
+      if (round >= 1 && high > bound * Math.max(low, 1)) break;
     }
     // A floor of 1 ms: below it a ratio is the clock's resolution, not the work.
     return { low: Math.max(low, 1), high };

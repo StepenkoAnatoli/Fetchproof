@@ -2667,6 +2667,30 @@ test('a missing directory counts as a refused write only for mkdir, not for a mi
   assert.equal(writeFailure(copy, '/elsewhere'), null, 'a missing copy SOURCE was blamed on the destination');
 });
 
+// The fresh-eyes review of the test-runner fixes (2026-11-09), finding 1: Windows answers a name over
+// 255 UTF-16 units with ENOENT - from open, from rename and from a recursive mkdir - where Linux and
+// macOS answer ENAMETOOLONG, so `export-warc --out` with a name of 256 characters reached the top as a
+// Node stack and exit 1 there (warc.test.mjs runs that end to end on each platform). Asked as Windows
+// on every platform here: the name's own ENOENT is named, and no other ENOENT is.
+test('on Windows an ENOENT for a path holding a name over 255 UTF-16 units is named, and no other ENOENT is', () => {
+  const failure = (syscall, fields, platform = 'win32') => writeFailure(Object.assign(new Error('ENOENT'), { code: 'ENOENT', syscall, ...fields }), '/elsewhere', { platform });
+  const tooLong = 'a name in the path is longer than Windows allows - 255 UTF-16 units per name';
+  const long = `/x/${'y'.repeat(248)}.warc.gz`;
+  assert.equal(failure('rename', { path: '/x/.yyy.tmp-1-ab', dest: long, target: long }), `could not write ${long}: ENOENT (${tooLong}).`,
+    'the rename onto the operator\'s name, as writeBytes reports it');
+  assert.equal(failure('open', { path: long }), `could not write ${long}: ENOENT (${tooLong}).`);
+  const folder = `/x/${'d'.repeat(256)}/out.warc.gz`;
+  assert.equal(failure('mkdir', { path: folder }), `could not write ${folder}: ENOENT (${tooLong}).`, 'a folder\'s name over the limit was blamed on a link');
+  const astral = `/x/${String.fromCodePoint(0x1F600).repeat(128)}`;
+  assert.ok(String(failure('open', { path: astral })).includes(tooLong), '128 characters outside the BMP are 256 units');
+
+  assert.equal(failure('open', { path: `/x/${'y'.repeat(255)}` }), null, 'a name at the limit is not over it');
+  assert.equal(failure('rename', { path: '/x/.a.tmp-1-ab', dest: '/x/gone/a.md', target: '/x/gone/a.md' }), null, 'a missing folder or scratch was blamed on the name');
+  assert.equal(failure('copyfile', { path: '/kit/src.mjs', dest: '/h/dst.mjs' }), null, 'a missing copy SOURCE was blamed on the destination');
+  assert.equal(failure('rename', { target: long }, 'linux'), null, 'off Windows such a name is ENAMETOOLONG, and an ENOENT is something else');
+  assert.match(String(failure('mkdir', { path: '/h/.agents/fetchproof' })), /a folder on the path cannot be created/, 'the mkdir rule still answers a short path');
+});
+
 test('doctor --fix-arity names a refused lock write, exit 2, and prints no stack', () => {
   const root = makePassingProject(tempDir('fp-refused-'));
   const loader = path.join(tempDir('fp-loader-'), 'enospc.mjs');

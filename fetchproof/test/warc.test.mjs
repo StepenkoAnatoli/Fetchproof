@@ -110,14 +110,18 @@ test('a refused write is named in words, and one record is "1 record"', () => {
   assert.doesNotMatch(`${r.stdout}${r.stderr}`, /node:fs|^\s+at /m);
 
   // Found 2026-09-30 (break-test, PR #172): a name over the filesystem's 255-byte limit was
-  // a Node stack and exit 1, because ENAMETOOLONG was not a named refusal. POSIX only: on
-  // Windows the same length is a MAX_PATH question about the whole path.
-  if (process.platform !== 'win32') {
-    r = spawnSync(process.execPath, [bin, '--out', path.join(dir, `${'y'.repeat(248)}.warc.gz`)], { cwd: dir, encoding: 'utf8' });
-    assert.equal(r.status, 2, r.stderr);
-    assert.match(r.stderr, /could not write .*: ENAMETOOLONG \(/);
-    assert.doesNotMatch(`${r.stdout}${r.stderr}`, /node:fs|^\s+at /m);
-  }
+  // a Node stack and exit 1, because ENAMETOOLONG was not a named refusal. On every platform
+  // since 2026-11-09: this half returned on Windows, taking the length for a MAX_PATH question
+  // about the whole path, and there the same name was the same stack - Windows answers a name
+  // over 255 UTF-16 units with ENOENT, which was not named either (the fresh-eyes review of the
+  // test-runner fixes, 2026-11-09, finding 1). 256 characters is over both limits.
+  const long = `${'y'.repeat(248)}.warc.gz`;
+  r = spawnSync(process.execPath, [bin, '--out', path.join(dir, long)], { cwd: dir, encoding: 'utf8' });
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /could not write .*: (ENAMETOOLONG|ENOENT) \([^)]*longer than/);
+  assert.ok(r.stderr.includes(long), r.stderr);
+  assert.doesNotMatch(`${r.stdout}${r.stderr}`, /node:fs|^\s+at /m);
+  assert.deepEqual(fs.readdirSync(dir).filter((f) => f.includes('.tmp-')), [], 'the refused write left its scratch file');
 
   const empty = tempDir();
   fs.mkdirSync(path.join(empty, 'research'));

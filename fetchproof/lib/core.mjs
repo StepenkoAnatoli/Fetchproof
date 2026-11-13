@@ -679,17 +679,34 @@ const WRITE_REFUSALS = Object.freeze({
 // call is not named: a missing copy SOURCE would be blamed on the destination.
 const MKDIR_ENOENT = 'a folder on the path cannot be created - most often a link to something that no longer exists';
 
+// One ENOENT is the name's own. Windows holds a name of at most 255 UTF-16 units in a folder, and
+// answers a longer one with ENOENT, not ENAMETOOLONG - from open, from rename and from a recursive
+// mkdir alike (Node 24.20.0 on Windows 11, 2026-11-09). So `export-warc --out` with a name of 256
+// characters wrote its scratch file, failed the rename onto that name, and reached the top as a
+// Node stack and exit 1, where Linux and macOS answer ENAMETOOLONG, named above (the fresh-eyes
+// review of the test-runner fixes, 2026-11-09, finding 1). It is named so on Windows only, and only
+// when the path the error reports holds such a name: no such path can exist there, so the call
+// fails whatever else is or is not missing. Every other ENOENT keeps the rule above.
+const WINDOWS_NAME_UNITS = 255;
+const WINDOWS_NAME_TOO_LONG = `a name in the path is longer than Windows allows - ${WINDOWS_NAME_UNITS} UTF-16 units per name`;
+const holdsNameTooLongForWindows = (where) => path.win32.normalize(String(where)).split(path.win32.sep)
+  .some((name) => name.length > WINDOWS_NAME_UNITS);
+
 /**
  * One line naming a write the environment refused - `could not write <file>: <CODE>
  * (<why>).` - or null when `err` is not such a refusal. Entrypoints that write catch with
  * this and exit 2: an environment fact ("your folder is read-only") reached the top as a
  * Node stack trace, exit 1, which reads as a bug in the kit (found 2026-09-28). Anything
- * else is re-thrown by the caller, so a genuine bug keeps its stack.
+ * else is re-thrown by the caller, so a genuine bug keeps its stack. `platform` is the
+ * tests' seam: Windows's rule for a name over its limit is checked on every platform.
  */
-export function writeFailure(err, cwd = process.cwd()) {
-  const why = WRITE_REFUSALS[err?.code] ?? (err?.code === 'ENOENT' && err.syscall === 'mkdir' ? MKDIR_ENOENT : undefined);
+export function writeFailure(err, cwd = process.cwd(), { platform = process.platform } = {}) {
+  const where = err?.target ?? err?.dest ?? err?.path;
+  const enoent = err?.code === 'ENOENT';
+  const why = WRITE_REFUSALS[err?.code]
+    ?? (enoent && platform === 'win32' && where && holdsNameTooLongForWindows(where) ? WINDOWS_NAME_TOO_LONG : undefined)
+    ?? (enoent && err.syscall === 'mkdir' ? MKDIR_ENOENT : undefined);
   if (!why) return null;
-  const where = err.target ?? err.dest ?? err.path;
   const shown = where ? (isInside(cwd, path.resolve(cwd, where)) ? path.relative(cwd, path.resolve(cwd, where)) : where) : 'a file';
   return `could not write ${shown}: ${err.code} (${why}).`;
 }

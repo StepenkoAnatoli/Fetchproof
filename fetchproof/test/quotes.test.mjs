@@ -2,7 +2,7 @@
 // row's capture. Research: docs/decisions/2026-09-28-quote-anchors.
 
 import { spawnSync } from 'node:child_process';
-import { test, describe, assert, makePassingProject, corrupt, TEST_TIMEOUT } from './harness.mjs';
+import { test, describe, assert, makePassingProject, corrupt, CHILD_TIMEOUT } from './harness.mjs';
 import { PATHS, readText, resolve } from '../lib/core.mjs';
 import { readCorpus, parseCapture } from '../lib/corpus.mjs';
 import { runCheck } from '../lib/checks.mjs';
@@ -284,18 +284,18 @@ test('an ellipsis does not bridge a page: the fragments must lie in one passage'
 // the page lacks, tried every chain before failing - time exponential in the fragment count:
 // twenty copies of `alpha beta gamma` over 680 characters did not finish in 3 s. Run in a child
 // process with a timeout, so a regression fails here instead of holding the suite: half the test's
-// own watchdog, so the one setting that bounds a hang (FETCHPROOF_TEST_TIMEOUT) bounds this one, where
-// a fixed 10 s was an absolute bound of its own (independent audit 2026-11-04, FP-042 (C-6)). The search is
-// driven past the fragment cap on purpose (`maxFragments: Infinity`, ADR-0217): this pins the
-// search itself, which the cap bounds but does not replace.
+// own watchdog (CHILD_TIMEOUT), so the one setting that bounds a hang (FETCHPROOF_TEST_TIMEOUT) bounds
+// this one, where a fixed 10 s was an absolute bound of its own (independent audit 2026-11-04, FP-042
+// (C-6)). The search is driven past the fragment cap on purpose (`maxFragments: Infinity`, ADR-0217):
+// this pins the search itself, which the cap bounds but does not replace.
 test('a quote of repeated fragments is judged in bounded time, whether it is found or not', () => {
   const script = [
     `const { anchorFound, quoteAnchors } = await import(${JSON.stringify(new URL('../lib/quotes.mjs', import.meta.url).href)});`,
     "const verdict = (n, tail) => anchorFound(quoteAnchors('[quote: ' + Array(n).fill('alpha beta gamma').concat(tail).join(' ... ') + ']')[0].fragments, 'alpha beta gamma '.repeat(2 * n), { maxFragments: Infinity });",
     "console.log(JSON.stringify([verdict(20, ['absent final fragment']), verdict(20, []), verdict(400, ['absent final fragment']), verdict(400, [])]));",
   ].join(' ');
-  const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: TEST_TIMEOUT / 2, windowsHide: true });
-  assert.equal(run.error?.code, undefined, `the search did not finish within ${TEST_TIMEOUT / 2000} s`);
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: CHILD_TIMEOUT, windowsHide: true });
+  assert.equal(run.error?.code, undefined, `the search did not finish within ${CHILD_TIMEOUT / 1000} s`);
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual(JSON.parse(run.stdout), [false, true, false, true], 'twenty and four hundred fragments, without and with the page holding them all');
 });
@@ -311,20 +311,26 @@ test('a quote of repeated fragments is judged in bounded time, whether it is fou
 // is timed against itself now (equalWork): a thousand fragments over 200 KB against eight searches
 // of 125 over 25 KB, which take about as long when the search is linear in the page and an eighth
 // as long when it reads every occurrence of every fragment. In a child still, given half the test's
-// watchdog, because a search gone superlinear is synchronous and no watchdog reaches it.
+// watchdog (CHILD_TIMEOUT), because a search gone superlinear is synchronous and no watchdog reaches
+// it. A reading over the bound is measured again `apartMs` later, and the child times two searches:
+// each wait is at most a sixth of the child's bound - the default 5 s under the default watchdog - so
+// linear code that read over the bound once still answers in time under a short watchdog, where one
+// wait of 5 s filled the 5 s a watchdog of 10 s leaves the child (the fresh-eyes review of the
+// test-runner fixes, 2026-11-09, finding 2).
 test('a quote of a thousand fragments over a 200 KB page is judged in time in proportion to the page, found or not', () => {
+  const apartMs = Math.min(5_000, Math.floor(CHILD_TIMEOUT / 6));
   const script = [
     `const { anchorFound } = await import(${JSON.stringify(new URL('../lib/quotes.mjs', import.meta.url).href)});`,
     `const { equalWork } = await import(${JSON.stringify(new URL('./harness.mjs', import.meta.url).href)});`,
     "const head = (k) => ['alpha beta gamma delta', ...Array(k).fill('a')];",
     "const page = (k) => 'alpha beta gamma delta ' + 'a '.repeat(100 * k);",
-    "const timed = (tail) => equalWork((k) => [[...head(k), ...tail], page(k)], ([fragments, body]) => anchorFound(fragments, body, { maxFragments: Infinity }), { size: 1000 });",
+    `const timed = (tail) => equalWork((k) => [[...head(k), ...tail], page(k)], ([fragments, body]) => anchorFound(fragments, body, { maxFragments: Infinity }), { size: 1000, apartMs: ${apartMs} });`,
     "const far = (z) => 'alpha beta gamma delta ' + 'a '.repeat(2000) + 'z'.repeat(z) + ' omega';",
     "const slid = (z) => anchorFound([...head(400), 'omega'], far(z), { maxFragments: Infinity });",
     "console.log(JSON.stringify([timed([]), timed(['zzz']), slid(250), slid(400)]));",
   ].join(' ');
-  const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: TEST_TIMEOUT / 2, windowsHide: true });
-  assert.equal(run.error?.code, undefined, `the search did not finish within ${TEST_TIMEOUT / 2000} s`);
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: CHILD_TIMEOUT, windowsHide: true });
+  assert.equal(run.error?.code, undefined, `the search did not finish within ${CHILD_TIMEOUT / 1000} s`);
   assert.equal(run.status, 0, run.stderr);
   const [found, missing, reached, unreached] = JSON.parse(run.stdout.trim().split(/\r?\n/).pop());
   assert.deepEqual([found.result, missing.result], [true, false], 'the page holds the quote; then it lacks the final fragment');

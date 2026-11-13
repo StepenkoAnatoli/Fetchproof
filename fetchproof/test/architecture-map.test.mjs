@@ -258,6 +258,17 @@ test('no current document claims a capability that has no entrypoint', () => {
     `these current documents name a capability with no bin/ entrypoint behind it:\n  ${claims.join('\n  ')}`);
 });
 
+// A workflow the tests below read is there, or they fail: each returned when its file was missing, so
+// with live-collection.yml renamed the seven tests of the paid live workflow still printed ok, guarding
+// nothing (the fresh-eyes review of the test-runner fixes, 2026-11-09, finding 5). The return was kept
+// for CI's archive tree, which holds .github/workflows as a checkout does - and bin/selftest.mjs runs
+// nowhere without it.
+function workflow(name) {
+  const file = path.join(REPO, '.github', 'workflows', name);
+  assert(fs.existsSync(file), `.github/workflows/${name} is not there - renamed or removed - so this test would assert nothing`);
+  return file;
+}
+
 test('the live workflow does not swallow the checks that decide its result', () => {
   // The first version of live-collection.yml ran handoff and preflight and then discarded
   // both exit codes with `|| true`, so a green run proved only that the repository was
@@ -266,8 +277,7 @@ test('the live workflow does not swallow the checks that decide its result', () 
   //
   // This pins the property rather than the wording: the commands that decide the result
   // may not be suffixed with a swallow.
-  const file = path.join(REPO, '.github', 'workflows', 'live-collection.yml');
-  if (!fs.existsSync(file)) return;                      // the workflow is optional
+  const file = workflow('live-collection.yml');
   const yaml = fs.readFileSync(file, 'utf8');
 
   const swallowed = yaml.split('\n')
@@ -294,8 +304,7 @@ test('the live workflow refuses an auto-created environment before it spends (E-
   // requiring a marker variable an auto-created environment cannot have. This workflow did
   // not - and on its first dispatch, 2026-09-26, it named `live-collection` before anyone
   // had created it. It failed safely only because the new environment had no key.
-  const file = path.join(REPO, '.github', 'workflows', 'live-collection.yml');
-  if (!fs.existsSync(file)) return;
+  const file = workflow('live-collection.yml');
   const lines = fs.readFileSync(file, 'utf8').split('\n').filter((line) => !line.trim().startsWith('#'));
   const at = (re) => lines.findIndex((line) => re.test(line));
 
@@ -316,8 +325,7 @@ test('the live workflow gives its scratch plan something to collect', () => {
   // step that edits it only set budgets. research.mjs therefore collected nothing, wrote no
   // ledger, and the next step failed "collection produced no fetch ledger" - on every run,
   // with every key in place. The workflow had never been run, so nothing had noticed.
-  const file = path.join(REPO, '.github', 'workflows', 'live-collection.yml');
-  if (!fs.existsSync(file)) return;
+  const file = workflow('live-collection.yml');
   const lines = fs.readFileSync(file, 'utf8').split('\n').filter((line) => !line.trim().startsWith('#'));
   assert(lines.some((line) => /plan\.queries\s*=\s*\[\s*\{/.test(line)),
     'the scratch plan is never given a query, so the run collects nothing and fails');
@@ -330,8 +338,7 @@ test('the live workflow fills its plan before it runs research.mjs at all, dry r
   // THEN wrote the query - fine until d20c686 (2026-09-27) made research.mjs refuse an
   // empty plan, dry run included, which is right for a person and fatal here. The test
   // above checked a query was written; nothing checked it was written FIRST.
-  const file = path.join(REPO, '.github', 'workflows', 'live-collection.yml');
-  if (!fs.existsSync(file)) return;
+  const file = workflow('live-collection.yml');
   const text = fs.readFileSync(file, 'utf8');
   const step = text.slice(text.indexOf('name: collect into a scratch project'), text.indexOf('name: a ledger was written'))
     .split('\n').filter((line) => !line.trim().startsWith('#') && !line.trim().startsWith('//'));
@@ -347,8 +354,7 @@ test('the live workflow hands the search key to collection, so the search seam i
   // Its header says to run it "after changing lib/serpapi.mjs" - but only FIRECRAWL_API_KEY
   // reached the collection step, so a SerpAPI key in the environment was never read and the
   // merged search (ADR-0027) was never exercised. Absent key: unchanged behaviour.
-  const file = path.join(REPO, '.github', 'workflows', 'live-collection.yml');
-  if (!fs.existsSync(file)) return;
+  const file = workflow('live-collection.yml');
   const text = fs.readFileSync(file, 'utf8');
   const step = text.slice(text.indexOf('name: collect into a scratch project'), text.indexOf('name: a ledger was written'));
   assert(/SERPAPI_API_KEY:\s*\$\{\{\s*secrets\.SERPAPI_API_KEY\s*\}\}/.test(step),
@@ -367,8 +373,7 @@ test('the live workflow requires integrity, not research sufficiency', () => {
   //
   // What collection CAN answer is integrity: the chain verifies, captures are on disk,
   // the corpus parses. Those are required per-check instead.
-  const file = path.join(REPO, '.github', 'workflows', 'live-collection.yml');
-  if (!fs.existsSync(file)) return;
+  const file = workflow('live-collection.yml');
   const yaml = fs.readFileSync(file, 'utf8');
   const executable = yaml.split('\n').filter((line) => !line.trim().startsWith('#'));
 
@@ -389,8 +394,7 @@ test('the live workflow can exercise every fetch transport the kit registers', (
   // the dispatch offered firecrawl-cli and http-keyless only, and the header's "when to run
   // it" list did not name lib/browser-transport.mjs. A transport nobody can run live is
   // tested only against stubs, which is the gap this workflow exists to close.
-  const file = path.join(REPO, '.github', 'workflows', 'live-collection.yml');
-  if (!fs.existsSync(file)) return;
+  const file = workflow('live-collection.yml');
   const text = fs.readFileSync(file, 'utf8');
   const options = text.match(/transport:[\s\S]*?options:\s*\[([^\]]*)\]/);
   assert(options, 'the transport input no longer lists its options');
@@ -407,7 +411,7 @@ test('no workflow prints a secret\'s value, even to say whether it is set', () =
   // into "yes***", so the step titled "never printed" relied on the masker to keep its word.
   // A presence check tests the variable; it never expands it where output goes.
   const dir = path.join(REPO, '.github', 'workflows');
-  if (!fs.existsSync(dir)) return;
+  assert(fs.existsSync(dir), '.github/workflows is not there, so no workflow was read');
   for (const name of fs.readdirSync(dir).filter((f) => f.endsWith('.yml'))) {
     const lines = fs.readFileSync(path.join(dir, name), 'utf8').split('\n');
     lines.forEach((line, i) => {
@@ -422,8 +426,7 @@ test('no workflow prints a secret\'s value, even to say whether it is set', () =
 test('CI regenerates the derived files before it checks the tree is clean', () => {
   // Found 2026-09-29 (break-test PR #140): timeline.mjs and export-warc.mjs dirtied the
   // repository, and CI's clean-tree check never ran them, so it could not notice.
-  const file = path.join(REPO, '.github', 'workflows', 'offline-suite.yml');
-  if (!fs.existsSync(file)) return;
+  const file = workflow('offline-suite.yml');
   const text = fs.readFileSync(file, 'utf8');
   const regen = text.indexOf("name: the corpus's derived files regenerate to their committed bytes");
   const clean = text.indexOf('name: the suite left the working tree clean');
@@ -436,8 +439,7 @@ test('CI regenerates the derived files before it checks the tree is clean', () =
 test('CI runs the suite once from a git archive tree, and the required check waits for it', () => {
   // Found 2026-09-30 (break-test): a ZIP download has no .git, and one test assumed it did.
   // Every CI leg runs from a checkout, so nothing could notice.
-  const file = path.join(REPO, '.github', 'workflows', 'offline-suite.yml');
-  if (!fs.existsSync(file)) return;
+  const file = workflow('offline-suite.yml');
   const text = fs.readFileSync(file, 'utf8');
   const at = text.indexOf('\n  archive-tree:\n');
   assert(at !== -1, 'no archive-tree job');

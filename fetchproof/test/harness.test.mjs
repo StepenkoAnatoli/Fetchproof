@@ -576,9 +576,12 @@ test('equalWork, and withinCost under it, read linear work as linear on a busy h
   const measured = (host, size = 80_000) => equalWork((k) => k, host.run, { size, now: host.now, sleep: host.sleep });
 
   // Linear work on a host five times slower throughout - the load that crossed the absolute bounds.
+  // Within the bound is read on the fastest of three rounds, after the light side once untimed.
   const busy = costedHost(linear, () => 5);
   assert.deepEqual(measured(busy), { superlinear: null, result: 80_000 });
-  assert.equal(busy.runs.filter((r) => r.n === 80_000).length, 1, 'a round under the bound is run again');
+  assert.equal(busy.runs.filter((r) => r.n === 80_000).length, 3, 'linear work was not read on three rounds');
+  assert.equal(busy.runs.filter((r) => r.n === 10_000).length, 32, 'the eight small runs were not run once untimed and then in three rounds');
+  assert.equal(busy.runs[8].n, 10_000, 'the first large run was timed before the light side had run once untimed');
 
   // Quadratic work reads eight times as long, both times, and is named with both readings.
   const square = costedHost(quadratic);
@@ -588,16 +591,16 @@ test('equalWork, and withinCost under it, read linear work as linear on a busy h
   assert.equal(large.length, 4, 'two rounds in each of two measurements');
   assert.ok(large[2].start - large[1].end >= 5_000, 'the second measurement was not taken apart from the first');
 
-  // One slow round (a cold start, a run preempted) is run again at once, and the second answers.
+  // One slow large run (a cold start, a run preempted) is outweighed by the two rounds after it.
   const cold = costedHost(linear, (start, n) => (n === 80_000 && start < 500 ? 6 : 1));
   assert.equal(measured(cold).superlinear, null);
-  assert.equal(cold.runs.filter((r) => r.n === 80_000).length, 2, 'one slow round was taken for a slow host and measured apart');
+  assert.equal(cold.runs.filter((r) => r.n === 80_000).length, 3, 'one slow round was read as the work, or measured again apart');
 
   // A slow stretch of the host over both rounds of the first measurement's large runs, on linear
   // work: over the bound once, measured again from scratch, and read as linear.
   const stretch = costedHost(linear, (start, n) => (n === 80_000 && start < 2_000 ? 6 : 1));
   assert.equal(measured(stretch).superlinear, null, 'one slow stretch of the host was reported as superlinear work');
-  assert.equal(stretch.runs.filter((r) => r.n === 80_000).length, 3, 'two rounds over the bound, then one under it, apart');
+  assert.equal(stretch.runs.filter((r) => r.n === 80_000).length, 5, 'two rounds over the bound, then three under it, apart');
 
   // Below the clock's resolution there is no ratio to read: a millisecond floor on the small side.
   assert.equal(measured(costedHost(() => 0)).superlinear, null);
@@ -610,4 +613,57 @@ test('equalWork, and withinCost under it, read linear work as linear on a busy h
   assert.deepEqual(withinCost(reads(1), reads(1), { now: jobs.now, sleep: jobs.sleep }), { over: null, result: 1 });
   assert.deepEqual(withinCost(reads(32), reads(1), { now: jobs.now, sleep: jobs.sleep, say: (ratio, light, heavy) => `${ratio}x, ${light} -> ${heavy}` }),
     { over: '32.0x, 8 -> 256; measured 5 s earlier: 32.0x, 8 -> 256', result: 32 });
+});
+
+// The fresh-eyes review of the test-runner fixes (2026-11-09), finding 3: a measurement read "within
+// the bound" on its first round, and the light side runs first and cold. Noise there only lowers the
+// ratio, and nothing measured it again, so one slow light run read work 6x as costly - a regression
+// these tests exist to catch - as within 4x. The light side now runs once untimed, and "within" is
+// read on the fastest of three rounds, as http-linear.test.mjs reads the extractor.
+test('a slow light side in the first round does not read superlinear work as within the bound', async () => {
+  const { equalWork } = await import('./harness.mjs');
+  // Eight runs over an eighth of the input take 80 ms, one over the whole 480 ms: 6x.
+  const sixfold = (n) => (n === 80_000 ? 480 : n / 1000);
+  const measured = (host) => equalWork((k) => k, host.run, { size: 80_000, now: host.now, sleep: host.sleep });
+  const read = /^one input 8 times the size took 6\.0x as long as 8 of the smaller \(80 ms -> 480 ms\); measured 5 s earlier: /;
+
+  // A cold start: the very first run six times as slow - 130 ms for the eight, 3.7x on one round.
+  const cold = costedHost(sixfold, (start, n) => (n === 10_000 && start === 0 ? 6 : 1));
+  assert.match(String(measured(cold).superlinear), read, 'a cold first run read superlinear work as within the bound');
+
+  // A slow stretch over every light run before the first large one, the untimed run included.
+  let largeRun = false;
+  const slowFirst = costedHost(sixfold, (start, n) => {
+    if (n === 80_000) largeRun = true;
+    return n === 10_000 && !largeRun ? 1.625 : 1;
+  });
+  assert.match(String(measured(slowFirst).superlinear), read, 'a slow first round read superlinear work as within the bound');
+});
+
+// The fresh-eyes review of the test-runner fixes (2026-11-09), finding 2: three tests bounded a child at
+// `TEST_TIMEOUT / 2`, which is 30000.5 under a watchdog of 60001 - one the harness accepts - and spawnSync
+// throws ERR_OUT_OF_RANGE for it before it spawns, so five tests failed on a number. Their bound is
+// CHILD_TIMEOUT now, half the watchdog in whole milliseconds; no test divides the watchdog for one.
+test('a child is bounded by half the watchdog in whole milliseconds, under an odd watchdog too, and no test divides it for a bound of its own', () => {
+  for (const [watchdog, half] of [['60001', 30000], ['75', 37]]) {
+    const child = runChild(`
+process.env.FETCHPROOF_TEST_TIMEOUT = ${JSON.stringify(watchdog)};
+const { CHILD_TIMEOUT } = await import(${JSON.stringify(HARNESS)});
+const { spawnSync } = await import('node:child_process');
+let spawned = 'spawned';
+try { spawnSync(process.execPath, ['-e', ''], { timeout: CHILD_TIMEOUT, windowsHide: true }); } catch (err) { spawned = err.code ?? err.message; }
+console.log(JSON.stringify({ CHILD_TIMEOUT, spawned }));
+`);
+    assert.deepEqual(JSON.parse(child.stdout.trim().split(/\r?\n/).pop() || '{}'), { CHILD_TIMEOUT: half, spawned: 'spawned' },
+      `FETCHPROOF_TEST_TIMEOUT=${watchdog}: ${child.stdout}${child.stderr}`);
+  }
+  const dir = path.join(KIT_ROOT, 'test');
+  const divided = [];
+  for (const name of fs.readdirSync(dir).filter((n) => n.endsWith('.test.mjs')).sort()) {
+    fs.readFileSync(path.join(dir, name), 'utf8').split('\n').forEach((line, i) => {
+      const code = line.replace(/(^|\s)\/\/.*$/, '');
+      if (/\btimeout\s*:[^,}]*\bTEST_TIMEOUT\s*\/(?![/*])/.test(code)) divided.push(`${name}:${i + 1}: ${line.trim()}`);
+    });
+  }
+  assert.deepEqual(divided, [], `these bound a child by a share of the watchdog that need not be a whole number - use CHILD_TIMEOUT:\n  ${divided.join('\n  ')}`);
 });

@@ -193,7 +193,9 @@ test('the kit README has no parent-relative link, because it ships standalone', 
   // the installed kit - which is everybody not reading the repository. Absolute URLs
   // resolve from both places; a relative one resolves from exactly one.
   const readme = path.join(KIT_ROOT, 'README.md');
-  if (!fs.existsSync(readme)) return;
+  // There, or this test fails: it returned when the README was missing, though every checkout and every
+  // deployed kit carries it (the fresh-eyes review of the test-runner fixes, 2026-11-09, finding 5).
+  assert.ok(fs.existsSync(readme), 'fetchproof/README.md is not there, so no link in it was checked');
   const text = fs.readFileSync(readme, 'utf8');
   const broken = text.split('\n')
     .map((line, i) => ({ line, at: i + 1 }))

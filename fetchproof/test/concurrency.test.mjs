@@ -4,7 +4,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import { pathToFileURL } from 'node:url';
-import { test, describe, assert, makeProject, makePassingProject, tempDir, cleanup, fs, path, KIT_ROOT, TEST_TIMEOUT } from './harness.mjs';
+import { test, describe, assert, makeProject, makePassingProject, tempDir, cleanup, fs, path, KIT_ROOT, CHILD_TIMEOUT } from './harness.mjs';
 import { PATHS, resolve, readText, writeText } from '../lib/core.mjs';
 import { readCorpus, readLedger } from '../lib/corpus.mjs';
 import { repairLedgerTail } from '../lib/provenance.mjs';
@@ -413,7 +413,7 @@ test('a lock whose write fails closes its descriptor, removes its own file, and 
  * A spin is COUNTED, not timed: each removal of the lock is counted, and past a thousand the child
  * says it spun and stops. The refusal is one removal; a bound of 10 s on the attempt stood for it,
  * one a loaded host could cross (independent audit 2026-11-04, FP-042 (C-6)). The deadline is half
- * the test's watchdog, so the setting that bounds a hang bounds this one too.
+ * the test's watchdog (CHILD_TIMEOUT), so the setting that bounds a hang bounds this one too.
  */
 function lockAttempt(dir, body) {
   const script = `
@@ -437,10 +437,10 @@ function lockAttempt(dir, body) {
     process.stdout.write(JSON.stringify({ entered, error, removals, lockRemovals }));
   `;
   const child = spawnSync(process.execPath, ['--input-type=module', '-e', script, dir], {
-    encoding: 'utf8', timeout: TEST_TIMEOUT / 2, windowsHide: true,
+    encoding: 'utf8', timeout: CHILD_TIMEOUT, windowsHide: true,
     env: { ...process.env, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE },
   });
-  assert.equal(child.signal, null, `the attempt was still running when it was killed at ${TEST_TIMEOUT / 2000} s: ${child.stderr?.slice(0, 200)}`);
+  assert.equal(child.signal, null, `the attempt was still running when it was killed at ${CHILD_TIMEOUT / 1000} s: ${child.stderr?.slice(0, 200)}`);
   assert.equal(child.status, 0, `the attempt died instead of answering: ${String(child.stderr).slice(0, 300)}`);
   const answer = JSON.parse(String(child.stdout));
   assert.ok(!answer.spun, `the attempt spun: ${answer.removals} removals of the lock, and no refusal`);

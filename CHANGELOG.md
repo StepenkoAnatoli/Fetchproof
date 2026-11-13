@@ -5,6 +5,34 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: on Windows `export-warc --out` with a name over 255 characters is refused by name, not a stack; a
+  child a test waits for is bounded by half the watchdog in whole milliseconds; "within the bound" is read on
+  the fastest of three rounds after a warm-up; a test of a workflow fails when the workflow is not there; and
+  a live collect asked for under the runner is reported as not run** (the fresh-eyes review of the test-runner
+  fixes, 2026-11-09, findings 1, 2, 3, 5 and 6 - its finding 4 corrects the entry for those fixes, further
+  down this list; ADR-0247). Windows answers a name over 255 UTF-16 units with ENOENT, not ENAMETOOLONG, so
+  `export-warc --out` with a name of 256 characters wrote its scratch file, failed the rename onto that name
+  and reached the top as a Node stack and exit 1 - and warc.test.mjs, whose half for that name returned on
+  Windows, printed ok. `writeFailure` now names an ENOENT on Windows whose path holds such a name, "a name in
+  the path is longer than Windows allows", so the command exits 2 there as it does elsewhere, and the half
+  runs on every platform; `new-project` into a folder of such a name, which blamed "a link to something that
+  no longer exists", names the length too. Three tests bounded a child at `TEST_TIMEOUT / 2`, which is 30000.5
+  under a FETCHPROOF_TEST_TIMEOUT of 60001 - a value the harness accepts - and spawnSync threw
+  ERR_OUT_OF_RANGE before it spawned: five tests failed on a number. They use `CHILD_TIMEOUT`, half the
+  watchdog rounded down, and the quote search's child waits at most a sixth of it between two measurements,
+  where one wait of 5 s filled the 5 s a watchdog of 10 s left it. `withinCost` and `equalWork` read "within
+  the bound" on one round, and the light side runs first and cold: noise there only lowers the ratio, so one
+  slow light run read work 6x as costly as within 4x. They now run the light side once untimed and read
+  "within" on the fastest of three rounds, as http-linear.test.mjs reads the extractor; the tests timed so
+  take about three times as long (14.6 s to 41.6 s across them, measured on Windows). Ten tests in
+  architecture-map, one in collector-workflow and the kit README's link test returned, or skipped, when the
+  file they read was not there: with live-collection.yml renamed, the seven tests of the paid live workflow
+  printed ok. Each now fails, naming the file. live-collect.test.mjs said `FETCHPROOF_LIVE=1
+  SERPAPI_API_KEY=... node fetchproof/bin/selftest.mjs` runs the live collect, but the runner keeps the opt-in
+  and removes the key (ADR-0123), so its OFF test passed and the run read "all tests passed". Asked for with
+  no key, it is now UNSUP, `NO-LIVE-KEY`, naming the runner's scrub; how a live run may carry keys is the
+  owner's to decide. Four tests.
+
 - **Fixed: an `<svg>` and a void element in one HTML block, an `<svg>` end tag GitHub's gfm rendering does not close
   at, a line with no `|` straight under a table, a table a tag left open takes in, and a later table in a closed block
   that holds other text no longer let the reader judge a page GitHub shows otherwise than it reads it; the gate counts
@@ -819,10 +847,12 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   readable file (`plan-missing`); a plan that parses to no object is `plan-unparsed`, as one that does
   not parse is; and a header lacking a canonical column is refused as `UNSUPPORTED_HEADER`, before a
   collection spends, a dry run too, exit 2. None of the 44 committed corpora is judged differently.
-- **Fixed: a test file run on its own refuses where it passed having run nothing, no test passes having
-  skipped its case on a platform, the suite reads this repository's own corpus where it is, and no test is
-  judged against an absolute clock** (independent audit 2026-11-04, FP-013 (C-1), FP-039 (C-2), FP-040 (C-3)
-  and FP-042 (C-6), with the same clock bounds found in the corpus reader's and the quote search's tests).
+- **Fixed: a test file run on its own refuses where it passed having run nothing, thirteen tests that passed
+  having skipped their case on a platform, or where the host refused a symlink, no longer do, the suite reads
+  this repository's own corpus where it is, and 31 tests are no longer judged against an absolute clock**
+  (independent audit 2026-11-04, FP-013 (C-1), FP-039 (C-2), FP-040 (C-3) and FP-042 (C-6), with the same
+  clock bounds found in the corpus reader's and the quote search's tests; the headline corrected 2026-11-09,
+  see the end).
   `test()` only queues and `bin/selftest.mjs` alone runs the queue, so
   `node fetchproof/test/provenance.test.mjs` printed nothing and exited 0, and `node --test` on the file
   printed `pass 1`, with no test run: the harness now refuses an entry module named `*.test.mjs`, or a
@@ -854,6 +884,14 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   its directory is judged, inflating to the per-entry limit rather than the size an entry declares, or
   reading a sheet of a workbook whose sheet count is refused; the corpus reader reading an oversized capture;
   a staged path looked up on disk one by one; a search spawned again after its child failed.
+  Corrected 2026-11-09 (the fresh-eyes review of these fixes, finding 4): the headline said no test passes
+  having skipped its case on a platform and none is judged against an absolute clock. Four tests still left a
+  half unrun on Windows and printed ok there - export-warc's name over 255 characters, which crashed there
+  (run on every platform since the fix for that review further up this list), a folder this user may not
+  search (also skipped as root), and two proxy variables whose names differ only in case, in the browser
+  guard's and the keyless route's tests - and three asserted a file's POSIX mode only where files have one.
+  Four bounds still held a clock: three on the browser guard's launch allowance, and the 20 s a SerpAPI
+  stand-in that never answers is given.
 - **Fixed: a remote collection's remedies are in its caller's words, a download that fails is named for what
   failed, what remains after a PASS is said by the package's state, and the remote route offers `deep`** (three
   residuals of #442; the fresh-eyes review of #441 and #442, C5-F3 and M-L1; independent audit 2026-11-04, FP-074
