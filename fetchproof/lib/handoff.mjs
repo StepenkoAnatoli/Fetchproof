@@ -357,7 +357,10 @@ export function verifyHandoff(root, { corpus = null, now = new Date() } = {}) {
     findings.push({
       name: 'handoff-ledger-missing',
       severity: 'fail',
-      detail: `${PATHS.ledger} is not in this checkout - the corpus arrived without its ledger`,
+      // A ledger that leads out of the project is not read (`readLedger`, ADR-0270): it travelled, as a link.
+      detail: snapshot.ledger.outside
+        ? `${PATHS.ledger} ${snapshot.ledger.outside.what} - not read; ${snapshot.ledger.outside.fix}`
+        : `${PATHS.ledger} is not in this checkout - the corpus arrived without its ledger`,
     });
   } else if (!snapshot.ledger.entries.length && !ledgerUnparsed.length) {
     findings.push({

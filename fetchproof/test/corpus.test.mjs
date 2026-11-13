@@ -1,7 +1,7 @@
 // The corpus has one owner (ADR-0003), and the format's joins live with it (ADR-0015).
 
 import { spawnSync } from 'node:child_process';
-import { test, describe, assert, makePassingProject, makeProject, corrupt, fs, path, KIT_ROOT, requireSymlink, equalWork, withinCost } from './harness.mjs';
+import { test, describe, assert, makePassingProject, makeProject, corrupt, fs, path, KIT_ROOT, requireSymlink, equalWork, withinCost, tempDir } from './harness.mjs';
 import { PATHS, HEADERS, resolve, writeText, readText, sha256File, isRegularFile, urlKey } from '../lib/core.mjs';
 import {
   readCorpus, readCaptures, readLedger, parseTable, parseCapture, splitRow, escapeCell, tableRow,
@@ -5670,5 +5670,83 @@ test('a table another program will not let the writer read is never written over
     write();
     const rows = parseTable(fs.readFileSync(file, 'utf8'), header).rows;
     assert.deepEqual(rows.map((row) => row.cells[header === HEADERS.evidence ? 3 : 0]), ['https://example.invalid/docs/limits', 'https://example.invalid/docs/new'], rel);
+  }
+});
+
+// Round 7 of the phase-2 review of the locks (2026-11-13), the class behind F1, F3, F7 and F10, and the peer's re-review of
+// 5e8af0b (2026-11-13), C64-F7: seven rounds found link, junction and loop forms one file at a time, each judged by the
+// code that met it, or by none. The kit has one rule for every file and folder it reads or writes in a project, judged
+// before a byte is read or written (`leadsOut`, ADR-0270): the project's own - nothing there yet, or a file, a folder or a
+// link whose real path is inside - or a link at the name or on the path that leads out, names nothing, or loops back to
+// itself, naming the link. A project that lives under a link, and one spelled with the long-path prefix, are judged by
+// their real path. The rule's own cases here; each reader and writer that asks it, in the tests of its own.
+test('the kit\'s one rule for a file of the project: inside, out through a link, a link that names nothing, a loop; judged by real path', async () => {
+  const core = await import('../lib/core.mjs');
+  assert.equal(typeof core.leadsOut, 'function', 'the kit has no one rule for a file of the project');
+  const { leadsOut, plainPath } = core;
+  const root = makeProject();
+  const at = (rel) => resolve(root, rel);
+  const judged = (rel, base = root) => {
+    const found = leadsOut(base, resolve(base, rel));
+    return found && { problem: found.problem, link: found.link && path.relative(root, found.link).split(path.sep).join('/') };
+  };
+  assert.equal(judged('research/none/x.md'), null, 'nothing there yet, under folders of the project');
+  assert.equal(judged(PATHS.evidence), null, 'a file of the project');
+  assert.deepEqual(leadsOut(root, path.join(root, '..', 'elsewhere.md')), { problem: 'outside', link: null }, 'a name spelled out of the project');
+  fs.mkdirSync(at('research/kept'));
+  fs.symlinkSync(at('research/kept'), at('research/alias'), 'junction');
+  assert.equal(judged('research/alias/x.md'), null, 'a link to a folder of the project');
+  const away = tempDir('fp-rule-away-');
+  fs.symlinkSync(away, at('research/away'), 'junction');
+  assert.deepEqual(judged('research/away/x.md'), { problem: 'outside', link: 'research/away' });
+  assert.deepEqual(judged('research/away'), { problem: 'outside', link: 'research/away' });
+  const gone = tempDir('fp-rule-gone-');
+  fs.symlinkSync(gone, at('research/gone'), 'junction');
+  fs.rmSync(gone, { recursive: true, force: true });
+  assert.deepEqual(judged('research/gone/x.md'), { problem: 'dangling', link: 'research/gone' });
+  fs.symlinkSync(at('research/self'), at('research/self'), 'junction');
+  assert.deepEqual(judged('research/self/x.md'), { problem: 'loop', link: 'research/self' });
+  // A project reached through a link of its own is judged by its real path.
+  const through = path.join(tempDir('fp-rule-through-'), 'project');
+  fs.symlinkSync(root, through, 'junction');
+  assert.equal(leadsOut(through, resolve(through, PATHS.evidence)), null, 'a project reached through a link');
+  assert.deepEqual(leadsOut(through, resolve(through, 'research/away/x.md'))?.problem, 'outside');
+  // The long-path prefix, dropped before a path is resolved.
+  const BS = String.fromCharCode(92);
+  assert.equal(plainPath(`${BS}${BS}?${BS}C:${BS}work${BS}p`, { platform: 'win32' }), `C:${BS}work${BS}p`);
+  assert.equal(plainPath(`${BS}${BS}.${BS}C:${BS}work`, { platform: 'win32' }), `C:${BS}work`);
+  assert.equal(plainPath(`${BS}${BS}?${BS}UNC${BS}host${BS}share${BS}p`, { platform: 'win32' }), `${BS}${BS}host${BS}share${BS}p`);
+  assert.equal(plainPath(`${BS}${BS}?${BS}C:${BS}work`, { platform: 'linux' }), `${BS}${BS}?${BS}C:${BS}work`);
+  if (process.platform === 'win32') {
+    const spelled = `${BS}${BS}?${BS}${path.resolve(root)}`;
+    assert.equal(leadsOut(spelled, `${spelled}${BS}research${BS}EVIDENCE.md`), null, 'a project spelled with the long-path prefix');
+    assert.equal(leadsOut(spelled, `${spelled}${BS}research${BS}away${BS}x.md`)?.problem, 'outside');
+  }
+});
+
+// Round 7 of the phase-2 review of the locks (2026-11-13), F3: a clone's link at the ledger, plan.json, kit.json or a
+// table, to a file outside the project, was read by every reader - preflight, the gate, handoff, doctor, research - and a
+// file that was no JSON had JSON.parse's reading of its first characters printed. A file of the corpus that is not the
+// project's own is read by no reader (ADR-0270): the gate's reading takes it for no file and names it, a blocking
+// `file-outside`, none of its text; a writer's reading (`strict`) refuses it, `LINK_OUT`.
+test('a file of the corpus that is a link out of the project is never read: the gate names it and fails, and a writer\'s reading refuses it', () => {
+  const SECRET = 'fake-secret-beside-the-clone';
+  const elsewhere = tempDir('fp-corpus-outside-');
+  for (const rel of [PATHS.sources, PATHS.plan, PATHS.kit, PATHS.ledger]) {
+    const dir = makePassingProject();
+    const outside = path.join(elsewhere, `${path.basename(rel)}.txt`);
+    writeText(outside, `${SECRET} {\n| a | b |\n`);
+    fs.rmSync(resolve(dir, rel), { force: true });
+    requireSymlink(outside, resolve(dir, rel), `a link at ${rel} to a file outside the project`);
+    const corpus = readCorpus(dir);
+    assert.ok(!JSON.stringify(corpus).includes(SECRET), `${rel}: the corpus read the file the link names`);
+    const named = corpus.problems.filter((p) => p.kind === 'file-outside');
+    assert.deepEqual(named.map((p) => p.file), [rel], `${rel}: ${JSON.stringify(corpus.problems.map((p) => p.kind))}`);
+    assert.ok(named[0].detail.startsWith('is a link that leads out of the project - the kit reads only the project\'s own files, so it was not read; '), named[0].detail);
+    const verdict = runPreflight(dir);
+    assert.ok(!JSON.stringify(verdict).includes(SECRET), `${rel}: a check quoted the file the link names`);
+    assert.ok(verdict.failures.some((f) => f.check === 'corpus-shape' && f.rule === 'file-outside'), `${rel}: ${JSON.stringify(verdict.failures.map((f) => `${f.check}/${f.rule}`))}`);
+    assert.throws(() => readCorpus(dir, { strict: true }), (err) => err?.code === 'LINK_OUT' && err.message.startsWith(`${rel} is a link that leads out of the project.`) && !err.message.includes(SECRET), rel);
+    assert.equal(fs.readFileSync(outside, 'utf8'), `${SECRET} {\n| a | b |\n`, `${rel}: the file the link names was written`);
   }
 });

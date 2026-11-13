@@ -239,7 +239,11 @@ test('a real spawn failure retains the admitted charge and explicit unknown-spen
   assert(/actual spend unknown/.test(status.requests[0].detail), status.requests[0].detail);
 });
 
-test('a failed exit with measured spend settles its in-flight reservation', async () => {
+// Round 7 of the phase-2 review of the locks (2026-11-13), F2: research.mjs exits 0 for a run whose pages failed, and
+// a failed exit only for its refusals and a credit stop, so a failed exit that reports, nothing stopped or interrupted,
+// is a refusal - the collector's, which the next request meets too. It still settles at what it measured, and now
+// pauses the queue in research.mjs's words, where the test asserted that nothing paused.
+test('a failed exit with measured spend settles its in-flight reservation, and pauses the queue in research.mjs\'s words', async () => {
   const { env, projects } = fixture();
   saveAutoCollect({ perRequestPages: 4, dailyPages: 10 }, env);
   recordSpend(2, env);
@@ -254,7 +258,9 @@ test('a failed exit with measured spend settles its in-flight reservation', asyn
   });
   const status = await collector.cycle();
   assertEqual(status.spent.pages, 3, 'failed measured exit double-charged its allowance or lost earlier spend');
-  assertEqual(status.paused, '');
+  assert(status.paused.startsWith(`research.mjs refused after it paid for 1 page(s) during request attempt in ${projects[0]}; 1 page(s) were charged, and the requests after it wait. `),
+    `the queue did not pause on a refusal after a paid page: ${JSON.stringify(status.paused)}`);
+  assert(status.paused.endsWith('Fix the cause, then press Resume. research.mjs said: offline failed exit'), status.paused);
   assertEqual(status.requests[0].status, 'failed');
   assertEqual(status.requests[0].pages, 1);
 });
@@ -911,6 +917,111 @@ test('a research child stopped by a capture another program holds reports what i
   assertEqual(status.spent.pages, 0, 'pages were charged for a run that paid for none');
   assert(status.paused.startsWith('research.mjs refused before it paid for a page during request attempt in '), `the queue did not pause: ${JSON.stringify(status.paused)}`);
   assert(status.paused.includes('cannot be read (EBUSY)'), `the pause is not in research.mjs's words: ${status.paused}`);
+});
+
+// Round 7 of the phase-2 review of the locks (2026-11-13), F2, a regression of the commit that taught research.mjs to report
+// what a refusal on a page had measured: a refusal met once a page was paid for - the ledger's append refused, here, as a
+// read-only ledger or a full disk refuses it - reported its page and exited 2, and the queue read that as the request's own
+// outcome: no pause, and the same check failed every queued request on it, each paying its page, each for good, Resume
+// after the repair finding nothing left to collect. Before that commit such a run sent no report and paused as unmeasured.
+// The queue now pauses in research.mjs's words, the page charged: the next request waits, and Resume collects it. The real
+// child, offline: a preload answers the keyless fetch with a page, counts it, refuses the ledger's append and any
+// connection but a pipe's.
+test('a research child refused once it paid for a page pauses the queue in its words: the page is charged, the next request waits, and Resume after the repair collects it', async () => {
+  const { env, projects } = fixture();
+  const dir = projects[0];
+  saveAutoCollect({ perRequestPages: 1, dailyPages: 10 }, env);
+  Object.assign(env, { FETCHPROOF_TRANSPORT: 'http-keyless', FETCHPROOF_SEARCH_TRANSPORT: 'http-keyless' });
+  // One page on record first, so the ledger is there, chained, before the requests.
+  const earlier = collectOne(dir, 'https://93.184.216.34/earlier', { corpus: readCorpus(dir), transportName: 'stub', type: 'P', usedFor: 'U-1',
+    runScrape: (asked) => ({ ok: true, url: asked, title: 'Earlier', markdown: '# Earlier\n\nAn earlier page states the limit.\n', statusCode: 200, transport: 'stub' }) });
+  assertEqual(earlier.status, 'collected', JSON.stringify(earlier));
+  fs.writeFileSync(path.join(dir, 'research/requests/attempt.json'), JSON.stringify({ fact: 'The limit', blocks: 'the retry design', urls: ['https://93.184.216.34/page-1'], maxPages: 1 }));
+  fs.writeFileSync(path.join(dir, 'research/requests/next.json'), JSON.stringify({ fact: 'The other limit', blocks: 'the queue after a refusal', urls: ['https://93.184.216.34/page-2'], maxPages: 1 }));
+  const scratch = tempDir('fp-paid-refusal-');
+  const fetched = path.join(scratch, 'fetched.txt');
+  const preload = path.join(scratch, 'paid.cjs');
+  fs.writeFileSync(preload, [
+    "const cp = require('child_process');",
+    "const fs = require('fs');",
+    "const net = require('net');",
+    "const path = require('path');",
+    `const ledger = ${JSON.stringify(path.resolve(dir, 'research', 'raw', '.fetches.jsonl'))};`,
+    `const fetched = ${JSON.stringify(fetched)};`,
+    'const spawnSync = cp.spawnSync;',
+    'cp.spawnSync = function (command, args, options) {',
+    "  if (!(Array.isArray(args) && args.length === 1 && /http-transport[.]mjs$/.test(String(args[0])))) return spawnSync.apply(this, arguments);",
+    "  const job = JSON.parse(String(options && options.input || '{}'));",
+    "  fs.appendFileSync(fetched, job.url + '\\n');",
+    "  const words = 'The API allows sixty requests per minute per key, and a key may be rotated at any time by its owner.';",
+    "  const body = '<!doctype html><html><head><title>Limits</title></head><body><main><h1>Limits</h1><p>' + words + '</p><p>' + words + '</p></main></body></html>';",
+    "  const answer = { ok: true, url: job.url, statusCode: 200, contentType: 'text/html; charset=utf-8', contentEncoding: '', contentRange: '', body, decodeFallback: '', error: '' };",
+    "  return { status: 0, signal: null, pid: 0, output: [null, JSON.stringify(answer), ''], stdout: JSON.stringify(answer), stderr: '' };",
+    '};',
+    "require('module').syncBuiltinESMExports();",
+    'const append = fs.appendFileSync;',
+    'fs.appendFileSync = function (p, ...rest) {',
+    "  if (typeof p === 'string' && path.resolve(p) === ledger) throw Object.assign(new Error('EPERM: operation not permitted, open ' + p), { code: 'EPERM' });",
+    '  return append.call(this, p, ...rest);',
+    '};',
+    "globalThis.fetch = async () => { throw new Error('offline test: no network'); };",
+    'const connect = net.Socket.prototype.connect;',
+    'net.Socket.prototype.connect = function (...args) {',
+    '  const first = Array.isArray(args[0]) ? args[0][0] : args[0];',
+    "  if ((first && typeof first === 'object' && first.path) || (typeof first === 'string' && Number.isNaN(Number(first)))) return connect.apply(this, args);",
+    "  throw new Error('offline test: no connection');",
+    '};',
+  ].join('\n'));
+  let children = 0;
+  let repaired = false;
+  // Until the repair, the real child; after it, a stand-in for a run that succeeds.
+  const queue = offlineQueue(env, dir, (command, args, options) => {
+    children += 1;
+    return repaired ? Promise.resolve(ONE_PAGE) : execFile(command, ['--require', preload, ...args], { ...options, timeout: 60_000 });
+  });
+  let status = await queue.cycle();
+  assertEqual(children, 1, 'the next request met the same refusal in the same check');
+  assertEqual(fs.readFileSync(fetched, 'utf8').trim().split('\n').length, 1, 'more than the one page was paid for');
+  const [row, next] = status.requests;
+  assertEqual(row.id, 'attempt');
+  assertEqual(row.status, 'failed', JSON.stringify(row));
+  assert(row.detail.includes('EPERM'), row.detail);
+  assert(!row.detail.includes('accounting unavailable'), row.detail);
+  assertEqual(row.pages, 1, 'the paid page was not counted against the request');
+  assertEqual(status.spent.pages, 1, 'the paid page was not charged, or more than it was');
+  assert(status.paused.startsWith(`research.mjs refused after it paid for 1 page(s) during request attempt in ${dir}; 1 page(s) were charged, and the requests after it wait. Fix the cause, then press Resume. research.mjs said: `),
+    `the queue did not pause: ${JSON.stringify(status.paused)}`);
+  assert(status.paused.includes('EPERM'), `the pause is not in research.mjs's words: ${status.paused}`);
+  assertEqual(next.id, 'next');
+  assertEqual(next.status, 'waiting', JSON.stringify(next));
+  assert(!fs.existsSync(path.join(dir, 'research/requests/next.result.json')), 'the next request was answered');
+  // The operator repairs the cause and presses Resume.
+  repaired = true;
+  queue.resume();
+  status = await queue.cycle();
+  assertEqual(children, 2, 'Resume did not collect the next request, or collected the failed one again');
+  assertEqual(status.requests.find((r) => r.id === 'next')?.status, 'collected', JSON.stringify(status.requests));
+  assertEqual(status.requests.find((r) => r.id === 'attempt')?.status, 'failed', JSON.stringify(status.requests));
+  assertEqual(status.paused, '');
+});
+
+// Round 7 of the phase-2 review of the locks (2026-11-13), F4: research.mjs prints a refusal of the kit's own as
+// "research: " and its message, whose lines end in the remedy - the collector's lock a live run holds ends "If that holder
+// is genuinely gone, delete the lock file." The pause and the request's result took the output's last line, so they gave
+// the remedy without its cause, and told an operator to delete the lock of a run still collecting. Both now take the
+// refusal's first line, the last line that begins "research: ".
+test('a refusal of several lines is paused on and failed in its cause line, not in the remedy that ends it', async () => {
+  const { env, dir } = measuredFixture();
+  const cause = 'research: research/raw/.collect.lock is held by a run that is still collecting (pid 4242, on this host).';
+  const remedy = 'If that holder is genuinely gone, delete the lock file.';
+  const queue = offlineQueue(env, dir, () => Promise.resolve({ code: 2, output: `searching\n${cause}\nWait for it to finish.\n${remedy}\n`,
+    accounting: { type: 'fetchproof-accounting', spent: 0, stoppedOn: '' } }));
+  const status = await queue.cycle();
+  const row = status.requests[0];
+  assertEqual(row.status, 'failed', JSON.stringify(row));
+  assert(row.detail.endsWith(`research.mjs exited 2: ${cause}`), `the result is not in the refusal's cause: ${row.detail}`);
+  assert(status.paused.endsWith(`research.mjs said: ${cause}`), `the pause is not in the refusal's cause: ${status.paused}`);
+  assert(!status.paused.includes(remedy), status.paused);
 });
 
 // F6: the in-flight pause was the run's words alone - request id and pages - and a settlement clears

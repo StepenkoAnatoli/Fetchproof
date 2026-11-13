@@ -890,7 +890,10 @@ test('a failed exit with valid accounting charges measured pages rather than the
   assertEqual(status.requests[0].status, 'failed');
   assertEqual(status.requests[0].pages, 2);
   assertEqual(status.spent.pages, 2);
-  assertEqual(status.paused, '');
+  // A failed exit that reports is one of research.mjs's refusals, and pauses the queue in its words, whatever it
+  // measured - its last line bounded as the detail's is (round 7 of the phase-2 review of the locks, 2026-11-13, F2).
+  assert(status.paused.startsWith('research.mjs refused after it paid for 2 page(s) during request first in '), JSON.stringify(status.paused).slice(0, 300));
+  assert(status.paused.length < 1600, `a long diagnostic line escaped the pause's bound: ${status.paused.length}`);
   assert(status.requests[0].detail.length < 1200, 'a long diagnostic line escaped the detail bound');
   assert(status.requests[0].output.length < 66_000, 'failed output escaped the diagnostic bound');
 });

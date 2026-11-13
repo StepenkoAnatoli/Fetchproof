@@ -689,7 +689,8 @@ export function runDoctor(root, { env = process.env, gitPaths = {}, probe = prob
 
     const chain = corpus.chain;
     if (!chain.present) {
-      findings.push(f('fail', 'ledger-missing', `${PATHS.ledger} is absent`));
+      // A ledger that leads out of the project is not read (`readLedger`, ADR-0270), and named so.
+      findings.push(f('fail', 'ledger-missing', chain.outside ? `${PATHS.ledger} ${chain.outside.what} - not read; ${chain.outside.fix}` : `${PATHS.ledger} is absent`));
     } else if (!chain.ok) {
       findings.push(f('fail', 'ledger-chain', `${chain.problems.length} chain problem(s): ${chain.problems.slice(0, 3).map((p) => p.rule).join(', ')}`));
     } else {

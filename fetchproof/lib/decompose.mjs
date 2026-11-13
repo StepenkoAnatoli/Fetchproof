@@ -10,7 +10,7 @@
 import path from 'node:path';
 import {
   PATHS, HEADERS, resolve, exists, readText, readTextOrAbsent, readFileState, fileUnreadable, parseJson, writeText, today, hostOf,
-  uniq, listFiles, keepBackup,
+  uniq, listFiles, keepBackup, ownPath, leadsOut, leadsOutRefusal,
 } from './core.mjs';
 import {
   readCorpus, cacheDecision, tableRow, appendJsonLine, parseCapture, parseTable, sectionOf, assertTablesWritable,
@@ -147,6 +147,9 @@ function scrubError(text) {
  */
 export function resolveTopic(root, asked) {
   const planFile = resolve(root, PATHS.plan);
+  // A plan that is not the project's own file is not read (`leadsOut`, ADR-0270), and named.
+  const judged = leadsOut(root, planFile);
+  if (judged) return { error: leadsOutRefusal(root, planFile, judged).message, unreadable: true };
   const read = readFileState(planFile, { retry: true });
   if (read.text === undefined && !read.absent) return { error: fileUnreadable(planFile, read).message, unreadable: true };
   // A duplicate object key keeps only the LAST value in JSON.parse, and the topic is what
@@ -495,7 +498,9 @@ export function decompose(root, {
     throw err;
   }
 
-  const file = resolve(root, PATHS.map);
+  // The map is the project's own file, or nothing is read or written (`ownPath`, ADR-0270): redrafted through a clone's
+  // link, it was written to the file the link named (the phase-2 review of the locks, round 7, 2026-11-13, F1's class).
+  const file = ownPath(root, resolve(root, PATHS.map));
   // A map that is there and cannot be read is refused before anything is spent (`readTextOrAbsent`,
   // ADR-0252): read as the empty text it held no judged rows, so the redraft went over them without --force
   // and kept no backup - a dry run too, which writes where there is no map (round 4 of the phase-2 review
@@ -537,6 +542,11 @@ export function decompose(root, {
   // or into a table whose header holds a column the writer does not write (a residual of #442).
   assertTablesWritable(root);
   assertHeadersWritable(root);
+  // And the folder its captures go in and the usage log it appends to are the project's own files
+  // (`ownPath`, ADR-0270), asked before anything is spent, as `runResearch` asks them: the map's write and the usage row come
+  // after the searches and the pages (the phase-2 review of the locks, round 7, 2026-11-13, F1's class and F7); the map is
+  // judged where it is read, above.
+  for (const rel of [PATHS.raw, PATHS.usage]) ownPath(root, resolve(root, rel));
   const corpus = readCorpus(root);
 
   let material = [];

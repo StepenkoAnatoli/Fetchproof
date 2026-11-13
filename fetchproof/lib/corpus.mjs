@@ -12,6 +12,7 @@ import path from 'node:path';
 import {
   PATHS, HEADERS, resolve, relative, exists, isDirectory, readText, readJson, readTextOrAbsent,
   writeText, appendLine, listFiles, sha256File, ageInDays, hostOf, parseJson, urlKey, projectFile,
+  leadsOut, leadsOutWords, leadsOutRefusal, ownPath, realPath, readFileState, fileUnreadable,
 } from './core.mjs';
 import { sketch } from './similarity.mjs';
 import { parseJsonNoDuplicates } from './release/json.mjs';
@@ -4385,9 +4386,21 @@ function strayCapture(captures, file, ledger, rows) {
  * `FILE_UNREADABLE` (`readTextOrAbsent`, ADR-0252), where it read as no ledger at all - every capture
  * a stray, every failure of the run's none (round 4 of the phase-2 review of the locks, 2026-11-10, F3).
  * Otherwise such a ledger reads as one that is not there, as the gate has always read it.
+ *
+ * A ledger that leads out of the project - a link at its name or on its path, one that names nothing, a loop (`leadsOut`,
+ * ADR-0270) - is never read: `strict` refuses it, `LINK_OUT`, and otherwise it is a ledger that is not there whose
+ * `outside` says why, `{ what, fix }`. Read through a clone's link, a file outside the project was the ledger: every line
+ * of it that did not parse was a problem quoting JSON.parse's words - its first characters - which preflight, handoff,
+ * doctor, the commit gate and the edit hook printed, and the remedy offered for its last line emptied it (the phase-2
+ * review of the locks, round 7, 2026-11-13, F1 and F3).
  */
-export function readLedger(root, { strict = false } = {}) {
+export function readLedger(root, { strict = false, realRoot = null } = {}) {
   const file = resolve(root, PATHS.ledger);
+  const judged = leadsOut(root, file, { realRoot });
+  if (judged) {
+    if (strict) throw leadsOutRefusal(root, file, judged);
+    return { ...ledgerOf(null), outside: leadsOutWords(root, file, judged) };
+  }
   return ledgerOf(strict ? readTextOrAbsent(file, null) : readText(file));
 }
 
@@ -4427,12 +4440,15 @@ function isIsoTime(text) {
  * override of kind `undefined`, so preflight counted it and doctor printed "undefined x1"
  * (independent audit 2026-11-04, FP-050 (E-7); ADR-0236). Malformation is reported, never absorbed,
  * and the log is the operator's record (ADR-0081): nothing here rewrites or drops a line. A leading
- * byte-order mark is read past, as the ledger's is.
+ * byte-order mark is read past, as the ledger's is. A log that leads out of the project (`leadsOut`, ADR-0270) is not
+ * read, and holds none. `text` is the log as a caller has read it already - `readCorpus`, which reads it as it reads the
+ * rest of the corpus, strictly for the render (the peer's re-review of 5e8af0b, 2026-11-13, C64-F1).
  */
-function overrideLog(root) {
+function overrideLog(root, { text: given } = {}) {
   const entries = [];
   const malformed = [];
-  const text = readText(resolve(root, PATHS.overrides));
+  const file = resolve(root, PATHS.overrides);
+  const text = given !== undefined ? given : (leadsOut(root, file) ? null : readText(file));
   if (text === null) return { entries, malformed };
   const bom = String.fromCharCode(0xfeff);
   (text.startsWith(bom) ? text.slice(1) : text).split(/\r?\n/).forEach((line, idx) => {
@@ -4469,8 +4485,13 @@ export function malformedOverridesDetail(malformed) {
     + 'The log is the operator\'s record, and the kit never rewrites it';
 }
 
+/**
+ * Append one JSON line to the project's log `rel` - the usage, failure and witness logs - once it is the project's own
+ * file (`ownPath`, ADR-0270): a clone's link at research/raw/.usage.jsonl appended each run's row to the file it named,
+ * a dangling one created that file, wherever it was (the phase-2 review of the locks, round 7, 2026-11-13, F1's class).
+ */
 export function appendJsonLine(root, rel, value) {
-  return appendLine(resolve(root, rel), JSON.stringify(value));
+  return appendLine(ownPath(root, resolve(root, rel)), JSON.stringify(value));
 }
 
 // ---------------------------------------------------------------- the snapshot
@@ -4492,11 +4513,43 @@ function jsonKind(value) {
  * cannot be read refuses, FILE_UNREADABLE, where a reading another program refused was an empty table, judged and
  * written into an immutable audit (round 6 of the phase-2 review of the locks, 2026-11-13, F3). The captures are read as
  * `readCaptures` reads them, strict or not.
+ *
+ * Under `strict` only a reading the system refused refuses (a `code`: another program holding the file, a permission):
+ * something other than a file at a name - a folder, a fifo - reads as no file, as the gate reads it. It was refused as
+ * FILE_UNREADABLE, "move it out of the way", a folder at research/SOURCES.md, BRIEF.md or kit.json whose corpus the gate
+ * passes; and the override log is read as the rest is, where it was read as a reader reads, so a log another program held
+ * was no record and a new immutable version left the overrides on record out (the peer's re-review of 5e8af0b,
+ * 2026-11-13, C64-F2 and C64-F1).
+ *
+ * And every file is judged before it is read (`leadsOut`, ADR-0270): one that leads out of the project through a link,
+ * or whose link names nothing or loops, is never read - `strict` refuses it, `LINK_OUT`, and otherwise it reads as no
+ * file and is one problem, `file-outside`, naming it and the link, which corpus-shape blocks on as it blocks on a capture
+ * outside (ADR-0076). Read through a clone's link, a file outside the project was the plan, the ledger or kit.json, and
+ * the problems quoting JSON.parse's words printed its first characters (the phase-2 review of the locks, round 7,
+ * 2026-11-13, F3); a loop at research/BRIEF.md was told to wait (C64-F2).
  */
 export function readCorpus(root, { sketches = true, strict = false } = {}) {
   const at = (rel) => resolve(root, rel);
-  const read = strict ? (rel) => readTextOrAbsent(at(rel), null) : (rel) => readText(at(rel));
   const problems = [];
+  let realRoot = null;
+  try { realRoot = realPath(root); } catch { /* left to each judgement */ }
+  const outside = new Map();   // rel -> leadsOut's words, for a file never read
+  const read = (rel) => {
+    const judged = leadsOut(root, at(rel), { realRoot });
+    if (judged) {
+      if (strict) throw leadsOutRefusal(root, at(rel), judged);
+      const { what, fix } = leadsOutWords(root, at(rel), judged);
+      outside.set(rel, { what, fix });
+      problems.push({ kind: 'file-outside', artifact: rel, file: rel,
+        detail: `${what} - the kit reads only the project's own files, so it was not read; ${fix}` });
+      return null;
+    }
+    if (!strict) return readText(at(rel));
+    const state = readFileState(at(rel), { retry: true });
+    if (state.text !== undefined) return state.text;
+    if (state.absent || state.notFile) return null;
+    throw fileUnreadable(at(rel), state);
+  };
 
   const discoveryText = read(PATHS.discovery);
   const evidenceText = read(PATHS.evidence);
@@ -4552,7 +4605,9 @@ export function readCorpus(root, { sketches = true, strict = false } = {}) {
 
   // The ledger first: its order is what says which of two same-day captures of a URL is the
   // later one (`newer`), and a capture no fetch recorded ranks below every one a fetch did.
-  const ledger = readLedger(root, { strict });
+  // Read as the rest of the corpus is (`read`): judged first, and under `strict` a folder in its place is no ledger.
+  const ledger = ledgerOf(read(PATHS.ledger));
+  if (outside.has(PATHS.ledger)) ledger.outside = outside.get(PATHS.ledger);
   const captures = readCaptures(root, { rank: ledgerRank(ledger.entries), sketches });
   for (const p of captures.problems) problems.push({ ...p, artifact: PATHS.raw });
   for (const p of ledger.problems) problems.push({ ...p, artifact: PATHS.ledger });
@@ -4656,8 +4711,9 @@ export function readCorpus(root, { sketches = true, strict = false } = {}) {
     }
   }
 
-  // The override log, read once: its records, and the lines that are none (ADR-0236).
-  const overrideLines = overrideLog(root);
+  // The override log, read once, as the rest of the corpus is (`read`): its records, and the lines that are none
+  // (ADR-0236).
+  const overrideLines = overrideLog(root, { text: read(PATHS.overrides) });
   return {
     root,
     intent: sectionOf(discoveryText, 'Build intent'),
@@ -5475,7 +5531,10 @@ export function assertTablesWritable(root, tables = [[PATHS.evidence, HEADERS.ev
   // A table another program will not let this check read is refused too (`readTextOrAbsent`, ADR-0252):
   // read as the empty text it passed, and the writer then wrote the file over with its one row. A caller
   // that has read the file already gives its text as a third element, so the check judges what it writes.
-  for (const [rel, header, text = readTextOrAbsent(resolve(root, rel), '')] of tables) {
+  // And a table that is not the project's own file is refused before it is read, `LINK_OUT` (`ownPath`, ADR-0270): read
+  // through a clone's link, it passed, and the row was written to the file the link named once the page was paid for
+  // (the phase-2 review of the locks, round 7, 2026-11-13, F1).
+  for (const [rel, header, text = readTextOrAbsent(ownPath(root, resolve(root, rel)), '')] of tables) {
     const hidden = tableHidden(text, header);
     if (hidden) throw tableHiddenError(rel, hidden);
   }
@@ -5506,9 +5565,12 @@ function escapedCells(header, cells) {
  * header and the one new row, the contract's build intent and every other row gone, then committed and
  * pushed by the collector (round 4 of the phase-2 review of the locks, 2026-11-10, F1). `text` is the
  * file as the caller read it, so that the ids it numbered from and the row written come from one reading.
+ * A table that is not the project's own file is refused, `LINK_OUT`, and nothing is written (`ownPath`, ADR-0270):
+ * `writeText` writes through a link, and a clone's link at research/EVIDENCE.md had the row written to a file outside
+ * the project - a Markdown table appended to a .gitconfig (the phase-2 review of the locks, round 7, 2026-11-13, F1).
  */
 export function appendRow(root, rel, header, cells, { text: given = null } = {}) {
-  const file = resolve(root, rel);
+  const file = ownPath(root, resolve(root, rel));
   const text = given ?? readTextOrAbsent(file, '');
   // Started below a fence or a comment never closed, the table was written inside it, read by
   // nothing, and its row numbered from the first id again on every run - E-01 cited by the
@@ -5550,10 +5612,11 @@ function appendChecked(file, text, header, cells, table) {
  * Replace the row whose first cell matches, or append it when there is none. Its cells carry no
  * raw HTML (`escapedCells`); the key, a URL or an id, is matched as the writers write it, or as
  * given, as a row written before they escaped it holds it. A file that is there and cannot be read
- * is refused, and nothing written, as `appendRow` refuses it (ADR-0252).
+ * is refused, and nothing written, as `appendRow` refuses it (ADR-0252), and so is one that is not the project's own
+ * file (`ownPath`, ADR-0270).
  */
 export function upsertRow(root, rel, header, cells) {
-  const file = resolve(root, rel);
+  const file = ownPath(root, resolve(root, rel));
   const text = readTextOrAbsent(file, '');
   const { table, hidden } = writeCheck(text, header);
   if (hidden) throw tableHiddenError(rel, hidden);

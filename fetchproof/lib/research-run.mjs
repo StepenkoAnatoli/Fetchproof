@@ -6,7 +6,7 @@
 // Every scrape spends a credit, so the budget is a first-class input: a tier caps the
 // run, a cache hit is never an attempt, and `--dry-run` spends nothing.
 
-import { PATHS, HEADERS, resolve, readJson, readText, today, hostOf, uniq, sleepSync, urlKey, operatorPath } from './core.mjs';
+import { PATHS, HEADERS, resolve, readJson, readText, today, hostOf, uniq, sleepSync, urlKey, operatorPath, ownPath, leadsOut, isInside } from './core.mjs';
 import * as firecrawl from './firecrawl.mjs';
 import { readCorpus, cacheDecision, appendJsonLine, parseTable, assertTablesWritable } from './corpus.mjs';
 import { assertAppendable } from './provenance.mjs';
@@ -168,7 +168,9 @@ export function planWarnings(plan) {
 }
 
 export function readPlan(root, file = '') {
-  return planFrom(readJson(file ? operatorPath(root, file) : resolve(root, PATHS.plan), null));
+  // A plan named inside the project that is not the project's own file is read as no plan (`leadsOut`, ADR-0270).
+  const at = file ? operatorPath(root, file) : resolve(root, PATHS.plan);
+  return planFrom(isInside(root, at) && leadsOut(root, at) ? null : readJson(at, null));
 }
 
 /**
@@ -474,6 +476,12 @@ ${compatibility.remedy}`);
     // spent. `appendFetch` asks again under the lock; this is the copy that runs before the
     // money. A dry run is refused the same way, as the CLI check above is: a preview that
     // says "this will collect" onto a chain that cannot record it is worse than no preview.
+    // First, every file and folder of the project the run writes besides the ledger and the tables (which their own
+    // checks judge) is the project's own (`ownPath`, ADR-0270): research/raw, where the captures and the lock go, and the
+    // logs appended beside them. research/raw linked out of the project was refused only once a page was paid for, and a
+    // clone's link at a log had each row appended to the file it named (the phase-2 review of the locks, round 7,
+    // 2026-11-13, F7 and F1's class).
+    for (const rel of [PATHS.raw, PATHS.usage, PATHS.failures, ...(witness ? [PATHS.witnesses] : [])]) ownPath(root, resolve(root, rel));
     assertAppendable(root);
     // And an evidence or sources table no reader reads, which the writer would refuse only
     // after the fetch, leaving the capture with no row (ADR-0204). A dry run too, as above.
@@ -868,7 +876,10 @@ export const FREE_TIER_PER_HOUR = 50;
 export const FREE_TIER_PER_MONTH = 250;
 
 export function searchUsage(root, { now = new Date(), provider = '' } = {}) {
-  const lines = readText(resolve(root, PATHS.usage), '').trim();
+  // A log that is not the project's own file is not read (`leadsOut`, ADR-0270): read through a clone's link, the provider
+  // names of a file outside the project were printed by `--status` (the phase-2 review of the locks, round 7, F3's class).
+  const file = resolve(root, PATHS.usage);
+  const lines = leadsOut(root, file) ? '' : readText(file, '').trim();
   const rows = lines ? lines.split('\n').map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean) : [];
 
   const hourAgo = now.getTime() - 3600_000;

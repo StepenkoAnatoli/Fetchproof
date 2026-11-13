@@ -7,7 +7,7 @@
 //
 // `--dry-run` and `--status` still work there, because they spend nothing.
 
-import { parseFlags, flagList, refuseUnknownFlags, checkFlagValues, resolve, readText, readFileState, parseJson, operatorPath, kitCommand, writeFailure, NAMED_RUN_REFUSALS } from '../lib/core.mjs';
+import { parseFlags, flagList, refuseUnknownFlags, checkFlagValues, resolve, readText, readFileState, parseJson, operatorPath, kitCommand, writeFailure, NAMED_RUN_REFUSALS, isInside, leadsOut, leadsOutRefusal } from '../lib/core.mjs';
 import { collectionPolicy, collectionRefusal, loadConfig } from '../lib/machine.mjs';
 import { findBrowser } from '../lib/browser-transport.mjs';
 import { internalRedirectsSetting } from '../lib/runtime.mjs';
@@ -150,7 +150,14 @@ let planned;
   const planPath = typeof flags.plan === 'string' ? flags.plan : 'research/plan.json';
   // Named before "empty": readPlan reads an unparseable or missing file as the defaults, so a
   // trailing comma was reported as "no queries and no urls" (found 2026-09-27).
-  const read = readFileState(operatorPath(root, planPath), { retry: true });
+  // A plan named inside the project is the project's own file, or it is not read (`leadsOut`, ADR-0270): read through a
+  // clone's link, a file outside the project was the plan, and its refusal quoted JSON.parse's words - the file's first
+  // characters (the phase-2 review of the locks, round 7, 2026-11-13, F3). A plan the operator names outside the project
+  // is read where it is, as typed.
+  const planAt = operatorPath(root, planPath);
+  const planJudged = isInside(root, planAt) ? leadsOut(root, planAt) : null;
+  if (planJudged) await refuseUnspent(`${leadsOutRefusal(root, planAt, planJudged).message} Nothing was collected.\n`);
+  const read = readFileState(planAt, { retry: true });
   if (read.absent) {
     await refuseUnspent(`${planPath} does not exist - nothing to collect. new-project writes research/plan.json.\n`);
   }

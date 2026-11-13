@@ -7,7 +7,8 @@ command, flag, configuration field, provider, transport, request/result field or
 added. ADR-0010's collector boundary and ADR-0129's operator decision remain in force.
 Amended by ADR-0237 (2026-11-09; decision 1: the report is also sent, a measured 0, when
 research.mjs refuses before its first provider call), and again (2026-11-10; decision 4:
-such a refusal pauses the queue in research.mjs's words).
+such a refusal pauses the queue in research.mjs's words); and by ADR-0252 and ADR-0237
+(2026-11-13; decision 4: a refusal after a paid page pauses the queue too).
 
 ## Context
 
@@ -60,6 +61,13 @@ claimed for every Node version.
    collector's, which the next request meets too. It records its 0 and the failed result, and
    also pauses the queue in research.mjs's words: with no pause, one check failed every queued
    request on it, each for good.)*
+   *(Amended by ADR-0252 and ADR-0237, 2026-11-13: so does a failed exit whose report counts
+   pages, nothing stopped or interrupted. research.mjs exits 0 for a run whose pages failed, and
+   reports a failed exit only for its refusals and a credit stop, so such an exit is a refusal met
+   after a paid page - the collector's, which the next request meets too. It records its spend and
+   the failed result, and pauses the queue in research.mjs's words: with no pause, one check ran
+   every queued request into it, each paying its page. "An ordinary failed exit with a valid
+   measurement" that pauses nothing no longer comes from research.mjs.)*
 5. Research diagnostics retain a bounded tail and disclose truncation. They are redacted
    for presentation and labeled as diagnostic output. Result detail is bounded too; an
    oversized final line cannot escape the output bound through another field. Other

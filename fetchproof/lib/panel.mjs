@@ -25,7 +25,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { KIT_VERSION, readJson, readText, homeCommand } from './core.mjs';
+import { KIT_VERSION, readJson, readText, homeCommand, leadsOut } from './core.mjs';
 import { KIT_HOME, configPath, readMachineConfig, saveConfig, repoTopLevel } from './machine.mjs';
 import { SEARCH_KEY } from './transport.mjs';
 import { createAutoCollect, execFile } from './auto-collect.mjs';
@@ -330,6 +330,9 @@ export function createPanel({
     if (req.method === 'GET' && route === '/api/brief') {
       const file = path.join(currentProject, 'research', 'BRIEF.md');
       let size;
+      // The project's own file only (`leadsOut`, ADR-0270): a clone's link at research/BRIEF.md had the panel show the file
+      // it named (the phase-2 review of the locks, round 7, 2026-11-13, F3's class).
+      if (leadsOut(currentProject, file)) return refuse(res, 403, 'research/BRIEF.md is not a file of this project by its real path - a link on its path leads out of the project, names nothing or loops; the panel shows only the project files');
       try { size = fs.statSync(file).size; } catch { return refuse(res, 404, 'this project has no research/BRIEF.md yet'); }
       if (size > MAX_BRIEF_BYTES) return refuse(res, 413, 'research/BRIEF.md is larger than the panel shows; open it in an editor');
       return send(res, 200, { path: file, text: readText(file, '') });

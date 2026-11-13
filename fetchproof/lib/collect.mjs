@@ -12,7 +12,7 @@ import path from 'node:path';
 import {
   PATHS, HEADERS, resolve, today, nowIso, sha256, titleFromUrl, hostOf, urlDigest, writeText, readText, readTextOrAbsent, exists,
   sleepSync, urlKey, ageInDays, realInside, foldLineEndings, projectFile, NAMED_RUN_REFUSALS, readFileState, fileUnreadable,
-  writeFailure, shownPath,
+  writeFailure, shownPath, ownPath, leadsOut, leadsOutWords, RENAME_RETRIES,
 } from './core.mjs';
 import { retryWaitMs } from './firecrawl.mjs';
 import { standingFailure } from './fetch-failure.mjs';
@@ -29,7 +29,8 @@ import { firstFinding } from './finding.mjs';
  * dangling one was followed and the page created outside the project, and one to a file had
  * that file read for the duplicate check. The folder it goes in is judged by REAL path, so a
  * research/raw that links out is refused, while a project that merely lives under a link
- * (macOS /tmp is one) is not.
+ * (macOS /tmp is one) is not. The folder is judged by the rule every file of the project is judged by (`leadsOut`,
+ * ADR-0270), which names a link on the path that names nothing or loops too; the name's own rule stays the stricter one.
  */
 function assertCapturePath(root, abs) {
   const refuse = (where, why) => {
@@ -41,10 +42,8 @@ function assertCapturePath(root, abs) {
   let link = false;
   try { link = fs.lstatSync(abs).isSymbolicLink(); } catch { /* nothing there yet */ }
   if (link) refuse(abs, 'the capture\'s name is a link');
-  let dir = path.dirname(abs);
-  while (!exists(dir) && path.dirname(dir) !== dir) dir = path.dirname(dir);
-  const inside = (() => { try { return fs.realpathSync(dir) === fs.realpathSync(root); } catch { return false; } })() || realInside(root, dir);
-  if (!inside) refuse(dir, 'a link in this path leads out of the project');
+  const judged = leadsOut(root, abs);
+  if (judged) refuse(judged.link ?? path.dirname(abs), leadsOutWords(root, abs, judged).what);
 }
 
 /** `research/raw/2026-09-13-rate-limits-firecrawl-552467ff.md` */
@@ -83,21 +82,30 @@ export function writeSource(root, captureFile, source, markdown) {
     return { omitted: `the source is ${(bytes / 1024 / 1024).toFixed(1)} MB, over the ${CAPTURE_MAX_BYTES / 1024 / 1024} MB a file under research/raw may be - not kept` };
   }
   const abs = resolve(root, file);
+  let wrote = false;
   try {
     assertCapturePath(root, abs);
     if (exists(abs)) {
       if (readText(abs) !== text) return { omitted: `${file} already stands beside this capture with other content - not kept, a capture's files are written once` };
     } else {
       writeText(abs, text);
+      wrote = true;
     }
     // Hashed inside the try: a reading of the sibling another program refuses past the retry is a source not kept,
     // where it stopped the run between the fetch and the ledger entry, the page paid for and unrecorded (round 6 of the
     // phase-2 review of the locks, 2026-11-13, F1).
     return { file, sha256: bodyHashOf(root, file) };
   } catch (err) {
-    return { omitted: err?.code === 'FILE_UNREADABLE' && err.unreadable
-      ? `${file} ${err.unreadable} - not kept`
-      : `${file} could not be written (${err.code ?? err.message}) - not kept` };
+    const why = err?.code === 'FILE_UNREADABLE' && err.unreadable ? err.unreadable : `could not be written (${err?.code ?? err?.message})`;
+    if (!wrote) return { omitted: `${file} ${why} - not kept` };
+    // This call wrote the sibling and cannot read it back for its hash: it is removed, as a refused write's scratch is,
+    // so that "not kept" is so. It stayed, recorded "not kept", and every later reading of the corpus named it a file
+    // no fetch names, to be removed (the phase-2 review of the locks, round 7, 2026-11-13, F5). A removal another
+    // program's hold refuses too is said: the sibling stands, written and not recorded.
+    try { fs.rmSync(abs, { force: true }); } catch { /* said below */ }
+    return { omitted: exists(abs)
+      ? `${file} ${why} - written, and not recorded: it cannot be read for its hash, so no entry vouches for it; remove it once it can be read`
+      : `${file} ${why} - not kept` };
   }
 }
 
@@ -181,6 +189,38 @@ export function bodyHashOf(root, file, { waitMs = 0, sleep = sleepSync } = {}) {
 }
 
 /**
+ * The waits between a page's fetch and its ledger entry, out of one budget of `total` (`LOCK_WAIT_MS`, two minutes)
+ * taken when the fetch returns: `left()` is what is left of it, which each step - the capture's reading for its hash,
+ * the ledger's reading, the append - is given as its `waitMs`, and `sleep(what)` is the run's `sleep` for the step on
+ * `what`, which counts what it waits against the budget and logs one line once a step's waits pass its first 0.6 s of
+ * tries. Each step had a budget of its own, so one page could wait about six minutes in silence, the run holding the
+ * collector's lock, where the documents said two; and a run stopped by an operator or a tool's timeout in that silence
+ * left the page paid for and unrecorded (the phase-2 review of the locks, round 7, 2026-11-13, F6). Past the budget a
+ * step's waits are its first 0.6 s alone, so a page waits at most two minutes and three times 0.6 s.
+ */
+export function stretchWaits(sleep = sleepSync, log = () => {}, total = LOCK_WAIT_MS) {
+  let waited = 0;
+  // A step's first tries, 20 ms doubling (`RENAME_RETRIES` of them), are 620 ms: a wait past them is the long one.
+  const firstTries = Array.from({ length: RENAME_RETRIES }, (_, i) => 20 * 2 ** i).reduce((sum, ms) => sum + ms, 0);
+  return {
+    left: () => Math.max(0, total - waited),
+    sleep: (what) => {
+      let step = 0;
+      let said = false;
+      return (ms) => {
+        step += ms;
+        waited += ms;
+        if (!said && step > firstTries) {
+          said = true;
+          log(`  waiting    up to ${Math.ceil(Math.max(0, total - waited) / 1000)}s for ${what} - another program holds it; the page is paid for, and is recorded once the file can be read`);
+        }
+        sleep(ms);
+      };
+    },
+  };
+}
+
+/**
  * Why a page is being fetched, in words. `cacheDecision` answers in codes for the code that
  * branches on them; this is for the operator reading the log. Printed verbatim, the code for
  * "no capture yet" made a fresh fetch log as "collected <url> - not-collected".
@@ -253,11 +293,12 @@ export function recentlyGone(root, url, { refreshDays = 30, force = false, now =
  * that is asked before a collection (ADR-0204, decision 3), and judged by `alignToHeader` itself,
  * so the two refuse the same headers; the refusal names the file, and is a named run refusal
  * (core.mjs). A table another program will not let this check read is refused too, as
- * `assertTablesWritable` refuses it (`readTextOrAbsent`, ADR-0252).
+ * `assertTablesWritable` refuses it (`readTextOrAbsent`, ADR-0252), and so is one that is not the project's own file,
+ * before it is read (`ownPath`, ADR-0270).
  */
 export function assertHeadersWritable(root, tables = [[PATHS.evidence, HEADERS.evidence], [PATHS.sources, HEADERS.sources]]) {
   for (const [rel, header] of tables) {
-    const table = parseTable(readTextOrAbsent(resolve(root, rel), ''), header);
+    const table = parseTable(readTextOrAbsent(ownPath(root, resolve(root, rel)), ''), header);
     // No table: the writer starts one with this header, which holds nothing to refuse.
     if (!table.found) continue;
     try {
@@ -319,9 +360,6 @@ export function collectOne(root, url, {
     // ledger, every capture was a stray, its page paid for again, and the entry then appended
     // started the chain again at seq 1.
     const ledger = readLedger(root, { strict: true }).entries;
-    // Every entry this page appends records a fetch already paid for: the ledger's reading and the append wait out
-    // another program's hold (`appendFetch`'s `fetched`, through this run's `sleep`).
-    const chain = { fetched: true, sleep };
     const fresh = refreshCaptures(root, corpus, ledger);
     let decision = cacheDecision(fresh, url, { refreshDays, force, now, ledger, rows: corpus.evidence });
     // A capture on record for this page that neither reading of the captures could read - another program holding it
@@ -343,6 +381,11 @@ export function collectOne(root, url, {
     assertTablesWritable(root);
     // And a header the writer would refuse only once the page is paid for (a residual of #442).
     assertHeadersWritable(root);
+    // And the folder the capture goes in, by the kit's one rule (`ownPath`, ADR-0270), before the fetch: `writeRaw` judges
+    // it only after, so research/raw linked out of the project (ADR-0076's unsupported layout, a junction to another drive
+    // or a clone's link) cost a page on every run, refused once it was paid for (the phase-2 review of the locks, round 7,
+    // 2026-11-13, F7).
+    ownPath(root, resolve(root, PATHS.raw));
 
     // A rate limit is not a failure, it is an instruction to wait. Bounded, because a
     // vendor that keeps refusing is a different problem from a busy minute, and a
@@ -400,6 +443,10 @@ export function collectOne(root, url, {
     // (`unrecorded`); a later run takes what it left for nothing and fetches the page again (ADR-0240).
     let entry = null;
     const recording = (step) => { try { return step(); } catch (err) { throw unrecorded(err, entry?.file ?? null); } };
+    // Every step from here to the entry - the capture's reading for its hash, the ledger's reading and the append - waits
+    // out another program's hold out of one budget, taken now the fetch has returned (`stretchWaits`).
+    const stretch = stretchWaits(sleep, log);
+    const chain = { fetched: true, sleep: stretch.sleep(PATHS.ledger), waitMs: stretch.left };
 
     if (!result?.ok) {
       recording(() => appendFetch(root, {
@@ -431,7 +478,7 @@ export function collectOne(root, url, {
     // The capture just written is read back for its hash as a writer reads, a held reading waited out as the append's is
     // (`bodyHashOf`): one reading, refused for a moment, left the paid page unrecorded (round 6 of the phase-2 review of
     // the locks, 2026-11-13, F1).
-    const bodySha256 = recording(() => bodyHashOf(root, entry.file, { waitMs: LOCK_WAIT_MS, sleep }));
+    const bodySha256 = recording(() => bodyHashOf(root, entry.file, { waitMs: stretch.left(), sleep: stretch.sleep(entry.file) }));
     const source = writeSource(root, entry.file, result.source, result.markdown);
     recording(() => appendFetch(root, {
       op: 'scrape',
@@ -464,7 +511,7 @@ export function collectOne(root, url, {
     // written over with it (`readTextOrAbsent`, ADR-0252). A refusal from here on comes after the fetch, and says what
     // it leaves (`afterFetch`).
     const kept = (write, unwritten) => { try { return write(); } catch (err) { throw afterFetch(err, entry.file, unwritten); } };
-    const evidenceText = kept(() => readTextOrAbsent(resolve(root, PATHS.evidence), ''), [PATHS.evidence, PATHS.sources]);
+    const evidenceText = kept(() => readTextOrAbsent(ownPath(root, resolve(root, PATHS.evidence)), ''), [PATHS.evidence, PATHS.sources]);
     const onDisk = parseTable(evidenceText, HEADERS.evidence);
     kept(() => upsertRow(root, PATHS.sources, HEADERS.sources, [entry.url, type, result.title || titleFromUrl(entry.url), date, usedFor]),
       [PATHS.evidence, PATHS.sources]);

@@ -398,3 +398,108 @@ Consequences:
 Trigger to revisit: a manifest kept on purpose as a link to a file outside the project - then the trigger above, with
 the reading judged first; a record shape added to the manifest - then it joins what `recordedAudits` gathers in its one
 pass.
+
+## Amendment, 2026-11-13 - an audit records name read once, a record's names held to strings, a loop named, a corrupt manifest a refusal, a byte-order mark read past, the staged audit's restore, names held to the family's alphabet, and the long-path prefix
+
+Round 7 of the phase-2 review of the locks (2026-11-13, fresh eyes on `5e8af0b`) and the peer's re-review of `5e8af0b`
+(2026-11-13, the amendment above as built) found these gaps, each measured with their probes on Windows and driven again
+on `9f8fd60` and on this change:
+
+- **F8 (cost).** To find the old record a render continues, `continuedSlug` read each untitled record's main audit for
+  the topic it states - once per record: a crafted manifest of many untitled records naming one large audit kept the
+  render inside the collector's lock for records times its size (806 MiB read for 100 records of an 8 MiB file).
+- **F9 (a crash, C61-F6's class).** A record's topic, latest, a version's main, file or date, or a subtopic's file that
+  is a JSON object is read as a name, and an object holding its own `toString` cannot be one: `audit --list`, `--show`,
+  `--zip` and a render continuing an untitled record threw a TypeError with a stack.
+- **F10 (stuck).** research/audits a link to itself was read as "not there, the project's own", and then refused as
+  "cannot be looked at (ELOOP) - another program may be holding it", which no wait ends.
+- **C64-F3 (words, exit).** The render's refusal of a manifest that does not parse carried no `refused` mark: `audit`
+  printed it on stdout and exited 0, and never showed its fix.
+- **C64-F4 (words).** A manifest saved with a byte-order mark - Notepad saves one - was refused as "does not parse as
+  JSON", with no place, where every other JSON file a person saves is read past one; "move" as the remedy started a
+  second v0.1. And the place item 2 above names was counted by line feeds alone: a manifest saved with carriage returns
+  alone was told line 1, and "said by line and column" was untrue where JSON.parse gives no position.
+- **C64-F5 (words).** Item 6 above named a committed audit's restore. For an audit staged and not yet committed,
+  `git rm --cached` took it out of the index, the checkout of HEAD then failed - HEAD holds no such path - and the audit
+  was left untracked, with the line ends an editor or a checkout rewrote.
+- **C64-F6 (security).** A clone's manifest key such as `x$(whoami)` passed every rule a name is held to, and stood
+  unquoted in the restore a remedy prints and in the bundle hint after a render - commands an operator pastes, where
+  the shell runs it.
+- **C64-F7 (stuck).** From a working folder spelled with the long-path prefix, Node's real path threw EISDIR for every
+  file: `--list` listed nothing, and a link at index.json to the project's own manifest was told "remove the link".
+
+Decided:
+
+1. **Each main audit is read once** (F8): `continuedSlug` keeps the topic each main audit states, by its name, for the
+   render, however many records name it.
+2. **A record's names are strings** (F9). A topic or latest that is not a string; a version that is not an object, or
+   whose main, file or date is not a string, or whose subtopics are not a list of strings; a 2026-09-14 record's
+   subtopic that is not an object of versions, or a version of it whose file is not a string - each is a manifest that
+   does not parse as one, refused by its key, as item 3 above refuses a record that is not an object: "<file> does not
+   parse (its record of "old" holds a topic that is a JSON object, not a string)". The readers read no audits from it.
+3. **A loop is named as one** (F10). index.json and research/audits are judged by ADR-0270's rule (`projectsOwn`,
+   `auditTarget`'s folder): "research/audits/index.json cannot be reached - research/audits is a link that leads back to
+   itself: nothing is behind it, and waiting does not change that - refusing to read it or to write the bundle", "remove
+   the link research/audits, or put a folder or a file of the project in its place, then run again". A link at
+   index.json itself that names nothing keeps item 1's words.
+4. **A manifest that does not parse is a refusal** (C64-F3): marked `refused`, so `audit` prints its reason and its fix,
+   "repair or move <file>, then re-run", on stderr and exits 1.
+5. **A byte-order mark is read past, and a carriage return ends a line** (C64-F4). The manifest is read as every other
+   JSON file a person saves (`parseJson`); a fault is placed by line and column with a carriage return alone, or a
+   carriage return and a line feed, ending a line, as an editor counts; where JSON.parse gives no position - a letter
+   or a comment first, white space alone - nothing is said of where.
+6. **The restore names the staged audit's case** (C64-F5): "restore it as git holds it, line ends included: committed,
+   git rm --cached <file>, then git -c core.autocrlf=false -c core.eol=lf checkout HEAD -- <file>; staged and not yet
+   committed, delete <file>, then git -c core.autocrlf=false -c core.eol=lf checkout -- <file> (git checkout -- <file>
+   alone leaves line ends a checkout rewrote as they are)". Run as worded in a repository where the audit is staged and
+   its line ends rewritten, the second writes back the bytes the render wrote, still staged.
+7. **A name the family makes is spelled in its alphabet** (C64-F6, `auditTarget`'s `alphabet`): lower-case letters,
+   digits, hyphens and dots - every name the family makes is (`makeSlug`, a version, a date, an extension, the
+   2026-09-14 shape's slug). A key, version or date that makes a name holding any other character is refused before
+   anything is written: "the audit's name research/audits/x$(whoami)-v0.1-2026-11-13.md, made of the manifest's key
+   "x$(whoami)" this topic's audits are held under, holds "$", a character no name the kit makes holds - its names are
+   lower-case letters, digits, hyphens and dots, and a command naming this one could run part of it - refusing to write
+   it", "repair research/audits/index.json". The bundle's name and its hint are held to it too.
+8. **The long-path prefix is dropped** (C64-F7): the manifest's link and the audits are resolved as `realInside` resolves
+   them (`realPath`, ADR-0270), so a project spelled with the prefix lists, shows, zips and renders as it does spelled
+   plainly.
+
+**Freeze (ADR-0117).** Item 7 is a new refusal, a name rule beside item 1's of the amendment of 2026-11-10; items 2 and 3
+are the existing corrupt-manifest and outside refusals for more shapes; item 4 an exit, items 5 and 6 words, item 1 a
+cost, item 8 a reading. No command, flag, configuration key, error code or file format is added. The freeze is lifted
+for them by the owner's instruction of 2026-11-06 to do every fix the audits found (the brief
+`fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words") and the owner's decisions of 2026-11-08
+(`fetchproof-audit-rest-owner-decisions.md`, D4: keep the freeze, record the lift per item).
+
+Rejected alternatives:
+
+- **Quoting the key where a command is printed** (the review's other fix). A key holding a quote breaks out of its
+  quoting, and bash, cmd and PowerShell escape one differently; a name the kit never makes is refused before it is a
+  file, and every printer is safe with it.
+- **Refusing only the shell's characters** - `$`, a backquote, a semicolon, a quote. The list differs by shell and
+  grows; the family's own alphabet is short, and a manifest the kit wrote never leaves it.
+- **Reading each untitled record's audit with a cap on its size.** A cap is a guess at what an audit may be; read once,
+  the cost is the files', as for every other reader.
+- **Skipping a record with a field of the wrong kind, and rendering the rest.** The render writes the manifest back, and
+  the record would be dropped or written unseen; refused by its key, the operator repairs it, as item 3 above decided.
+- **Asking git which case holds, inside the remedy** - a script in the words. The remedy names commands an operator
+  runs as they read; `git status` shows whether the audit is committed or staged, and the words name both cases.
+
+Consequences:
+
+- A manifest a clone or an editor gave a key with an upper-case letter, a space or a shell's character is refused by the
+  render and the bundle, exit 1, until the key is repaired; the readers still list it.
+- `audit` over a manifest that does not parse exits 1, where it exited 0; a script now sees the failure.
+- A manifest saved with a byte-order mark is read; one that does not parse is placed by an editor's line count.
+- A render over many untitled records costs one reading of each audit they name.
+- Tests: offline. New, in `audit.test.mjs`: an audit untitled records name read once, for 1 record and 60 alike; a
+  record holding an object where a name goes refused by its key, no command of the family throwing; research/audits a
+  link to itself refused as a loop; a manifest that does not parse marked refused, with its fix; a manifest with a
+  byte-order mark read, and a fault in one with carriage-return line ends placed by its line; a key holding a character
+  no name the family makes refused before the write, for a render and for the bundle; a project spelled with the
+  long-path prefix listing its audits, and its in-project link at index.json told to replace the link; the staged
+  audit's restore run as worded with real git. Changed: the committed restore's test, here and in `cli.test.mjs`,
+  expects both cases' words.
+
+Trigger to revisit: a manifest the kit itself wrote refused for its alphabet; a platform where the family's names need a
+character outside it.

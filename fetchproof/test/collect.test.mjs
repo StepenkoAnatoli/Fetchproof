@@ -5,10 +5,10 @@ import { test, describe, assert, makeProject, makePassingProject, fs, path, KIT_
 import { PATHS, resolve, readText, writeText, writeJson, today, writeFailure } from '../lib/core.mjs';
 import { readCorpus, parseTable, cacheDecision, CAPTURE_MAX_BYTES } from '../lib/corpus.mjs';
 import { HEADERS } from '../lib/core.mjs';
-import { collectOne, writeRaw, writeSource, captureName, bodyHashOf } from '../lib/collect.mjs';
+import { collectOne, writeRaw, writeSource, captureName, bodyHashOf, sourcePathFor } from '../lib/collect.mjs';
 import { rateLimitWaitMs } from '../lib/firecrawl.mjs';
 import { topicMatch } from '../lib/research-run.mjs';
-import { verifyLedger, entryHash } from '../lib/provenance.mjs';
+import { verifyLedger, entryHash, LOCK_WAIT_MS } from '../lib/provenance.mjs';
 import { findingsReviewState } from '../lib/artifact-state.mjs';
 import * as checksModule from '../lib/checks.mjs';
 import { supersededRows } from '../lib/checks.mjs';
@@ -2628,5 +2628,164 @@ test('a refusal met on a page carries what the run had paid for when it came', (
     assert.ok(reading.refused >= 1, `${label}: the premise: no reading was refused`);
     assert.equal(refusal?.code, 'FILE_UNREADABLE', `${label}: ${refusal?.message ?? 'the run went on'}`);
     assert.equal(refusal.measured, measured, label);
+  }
+});
+
+// Round 7 of the phase-2 review of the locks (2026-11-13), F1: a clone can carry a link at research/EVIDENCE.md,
+// research/SOURCES.md or the ledger to a file outside the project. The collector judged none of them: it paid for the
+// page, then wrote the row or the entry through the link, to the file the link named. Each is judged before the fetch by
+// the kit's one rule (ADR-0270): a link that leads out, or names nothing, is refused, `LINK_OUT`, naming the link and none
+// of what it names - nothing paid, nothing written. A link to a file of the project is the project's own, written through
+// as before (ADR-0079). requireSymlink names a host that refuses a file link, UNSUP.
+test('a table or the ledger that is a link out of the project, or a link that names nothing, is refused before the page is fetched; one to a file of the project is written through', () => {
+  const url = 'https://example.invalid/docs/new';
+  const elsewhere = tempDir('fp-linked-table-');
+  for (const rel of [PATHS.evidence, PATHS.sources, PATHS.ledger]) {
+    for (const how of ['out', 'nothing']) {
+      const dir = makePassingProject();
+      const target = path.join(elsewhere, `${how}-${path.basename(rel)}`);
+      if (how === 'out') fs.copyFileSync(resolve(dir, rel), target);
+      const kept = how === 'out' ? fs.readFileSync(target) : null;
+      fs.rmSync(resolve(dir, rel));
+      requireSymlink(target, resolve(dir, rel), `${rel} as a link out of the project`);
+      let fetched = 0;
+      let refusal = null;
+      try {
+        collectOne(dir, url, { corpus: readCorpus(dir), transportName: 'stub', runScrape: (asked) => { fetched += 1; return stubAdapter().runScrape(asked); } });
+      } catch (err) { refusal = err; }
+      const label = `${rel} is a link that ${how === 'out' ? 'leads out of the project' : 'names nothing'}`;
+      assert.equal(fetched, 0, `${label}: the page was paid for (${refusal?.message ?? 'the run went on'})`);
+      assert.equal(refusal?.code, 'LINK_OUT', `${label}: ${refusal?.message}`);
+      assert.ok(refusal.message.startsWith(label), refusal.message);
+      assert.ok(!refusal.message.includes(elsewhere), `${label}: the refusal names where the link leads: ${refusal.message}`);
+      if (how === 'out') assert.deepEqual(fs.readFileSync(target), kept, `${label}: written through the link`);
+      else assert.equal(fs.existsSync(target), false, `${label}: the file the link names was created`);
+    }
+  }
+  // A link to a file of the project is the project's own: the row is written through it, and the link stays.
+  const dir = makePassingProject();
+  const inside = resolve(dir, 'research/kept/EVIDENCE.md');
+  fs.mkdirSync(path.dirname(inside), { recursive: true });
+  fs.renameSync(resolve(dir, PATHS.evidence), inside);
+  requireSymlink(inside, resolve(dir, PATHS.evidence), 'a link at research/EVIDENCE.md to a file of the project');
+  assert.equal(collectOne(dir, url, { corpus: readCorpus(dir), transportName: 'stub', runScrape: stubAdapter().runScrape }).status, 'collected');
+  assert.ok(fs.readFileSync(inside, 'utf8').includes(url), 'the row was not written through the link to the project\'s own file');
+  assert.ok(fs.lstatSync(resolve(dir, PATHS.evidence)).isSymbolicLink(), 'the link was replaced by a file');
+});
+
+// Round 7 of the phase-2 review of the locks (2026-11-13), F7: research/raw leading out of the project - a junction to
+// another drive, or a clone's link - was judged only by the capture's write, after the page was paid for: every run paid
+// a page and was refused. It is judged before the fetch now, by the kit's one rule (ADR-0270), and the run's checks before
+// its first search judge it, and the logs beside the ledger, as a dry run's do: nothing searched, fetched or written.
+test('research/raw or a log beside the ledger leading out of the project is refused before anything is searched or fetched', () => {
+  const url = 'https://example.invalid/docs/new';
+  {
+    const dir = makePassingProject();
+    const elsewhere = tempDir('fp-raw-outside-');
+    const raw = resolve(dir, PATHS.raw);
+    fs.cpSync(raw, elsewhere, { recursive: true });
+    fs.rmSync(raw, { recursive: true, force: true });
+    fs.symlinkSync(elsewhere, raw, 'junction');
+    const before = fs.readdirSync(elsewhere).sort();
+    let fetched = 0;
+    let refusal = null;
+    try {
+      collectOne(dir, url, { corpus: readCorpus(dir), transportName: 'stub', runScrape: (asked) => { fetched += 1; return stubAdapter().runScrape(asked); } });
+    } catch (err) { refusal = err; }
+    assert.equal(fetched, 0, `research/raw linked out: the page was paid for (${refusal?.message ?? 'the run went on'})`);
+    assert.equal(refusal?.code, 'LINK_OUT', refusal?.message);
+    assert.ok(refusal.message.includes(`leads out of the project through the link ${PATHS.raw}`), refusal.message);
+    assert.deepEqual(fs.readdirSync(elsewhere).sort(), before, 'a file was written where research/raw leads');
+  }
+  for (const rel of [PATHS.usage, PATHS.failures]) {
+    const dir = makePassingProject();
+    writeJson(resolve(dir, PATHS.plan), { topic: 'Fixture topic', depth: 'quick', refreshDays: 30, limit: 8, perQuery: 1, maxScrapes: 10, prefer: [],
+      queries: [{ q: 'fixture rate limits' }], urls: [url] });
+    const outside = path.join(tempDir('fp-log-outside-'), 'log.jsonl');
+    fs.writeFileSync(outside, 'kept\n');
+    requireSymlink(outside, resolve(dir, rel), `a link at ${rel} to a file outside the project`);
+    let asked = 0;
+    const adapter = { ...stubAdapter(), runScrape: (u) => { asked += 1; return stubAdapter().runScrape(u); }, search: (q) => { asked += 1; return stubAdapter().search(q); } };
+    let refusal = null;
+    try { runResearch(dir, { adapter, sleep: () => {} }); } catch (err) { refusal = err; }
+    assert.equal(asked, 0, `${rel}: a search or a page was paid for (${refusal?.message ?? 'the run went on'})`);
+    assert.equal(refusal?.code, 'LINK_OUT', `${rel}: ${refusal?.message}`);
+    assert.equal(refusal.beforeSpending, true, `${rel}: the refusal is not marked as made before anything was spent`);
+    assert.equal(fs.readFileSync(outside, 'utf8'), 'kept\n', `${rel}: written through the link`);
+  }
+});
+
+// Round 7 of the phase-2 review of the locks (2026-11-13), F5: a source sibling the collector wrote and then could not
+// read back for its hash was recorded "not kept", and stayed: every later reading of the corpus named it a file no fetch
+// names, to be removed. What it wrote and cannot vouch for is removed now, so "not kept" is so.
+test('a source sibling the collector wrote and cannot read back for its hash is removed, as its entry says', () => {
+  const dir = makePassingProject();
+  const url = 'https://example.invalid/docs/sourced';
+  const capture = `${PATHS.raw}/${captureName(url, { date: today(), title: 'Sourced' })}`;
+  const sibling = resolve(dir, sourcePathFor(capture));
+  const reading = refuseReadings(sibling);
+  let outcome;
+  try {
+    outcome = collectOne(dir, url, { corpus: readCorpus(dir), transportName: 'stub', sleep: () => {},
+      runScrape: (asked) => ({ ok: true, url: asked, title: 'Sourced', markdown: '# Sourced\n\nThe API allows 60 requests per minute.\n',
+        source: '<html><body><h1>Sourced</h1><p>The API allows 60 requests per minute.</p></body></html>', statusCode: 200, transport: 'stub', completeness: 'full' }) });
+  } finally { reading.stop(); }
+  assert.ok(reading.refused >= 1, 'the premise: the sibling\'s reading was not refused');
+  assert.equal(outcome.status, 'collected', JSON.stringify(outcome));
+  const entry = readCorpus(dir).ledger.entries.filter((e) => e.url === url).at(-1);
+  assert.equal(entry.source, undefined, JSON.stringify(entry));
+  assert.ok(String(entry.sourceOmitted).endsWith(' - not kept'), entry.sourceOmitted);
+  assert.equal(fs.existsSync(sibling), false, `the sibling recorded "${entry.sourceOmitted}" stayed on disk`);
+  assert.deepEqual(readCorpus(dir).problems.filter((p) => p.kind === 'source-unnamed'), [], 'the corpus names a sibling no fetch names');
+});
+
+// Round 7 of the phase-2 review of the locks (2026-11-13), F6: the capture's reading for its hash, the ledger's reading
+// and the append were each given a wait of LOCK_WAIT_MS of their own, so one page could hold the collector's lock about six
+// minutes between its fetch and its entry, in silence, where the documents said two. They share one budget now, taken as
+// the fetch returns (`stretchWaits`), and a wait past a step's first tries is said. Here the capture and the ledger are each
+// held as long as a wait of its own allowed: the capture is waited out, the budget is spent, and the ledger's reading is
+// refused saying what the page leaves. The waits go through the run's `sleep`: no clock is read. Off Windows a held file is
+// not waited for (the tests before).
+test('the waits between a page\'s fetch and its ledger entry share one budget of LOCK_WAIT_MS, and are said', () => {
+  const url = 'https://example.invalid/docs/new';
+  const dir = makePassingProject();
+  const ledger = path.resolve(resolve(dir, PATHS.ledger));
+  const name = `${PATHS.raw}/${captureName(url, { date: today(), title: 'New page' })}`;
+  const capture = path.resolve(resolve(dir, name));
+  let fetched = 0;
+  const runScrape = (asked) => {
+    fetched += 1;
+    return { ok: true, url: asked, title: 'New page', markdown: '# New page\n\nThe new page states a fact.\n', statusCode: 200, transport: 'stub', completeness: 'full' };
+  };
+  let waited = 0;
+  const sleep = (ms) => { waited += ms; };
+  const said = [];
+  // Each refused for 243 tries - all a wait of LOCK_WAIT_MS of its own allowed - then let go.
+  const refused = new Map([[capture, 0], [ledger, 0]]);
+  const read = fs.readFileSync;
+  fs.readFileSync = function (p, ...rest) {
+    const at = path.resolve(String(p));
+    if (fetched > 0 && refused.has(at) && refused.get(at) < 243) {
+      refused.set(at, refused.get(at) + 1);
+      throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${p}'`), { code: 'EBUSY', syscall: 'open', path: String(p) });
+    }
+    return read.call(this, p, ...rest);
+  };
+  let refusal = null;
+  try {
+    collectOne(dir, url, { runScrape, corpus: readCorpus(dir), transportName: 'stub', sleep, log: (line) => said.push(line) });
+  } catch (err) { refusal = err; } finally { fs.readFileSync = read; }
+  assert.equal(fetched, 1);
+  assert.ok(refusal, 'the run went on over files held past the budget');
+  assert.ok((writeFailure(refusal, dir) ?? refusal.message).includes('no ledger entry records the fetch'), refusal.message);
+  if (process.platform === 'win32') {
+    assert.ok(waited <= LOCK_WAIT_MS + 3 * 620, `the page held the collector's lock ${waited} ms between its fetch and its entry, past the ${LOCK_WAIT_MS} ms its wait allows`);
+    assert.ok(waited > 100_000, `the premise: waited ${waited} ms`);
+    const waiting = said.filter((line) => line.startsWith('  waiting    up to '));
+    assert.equal(waiting.length, 1, `the wait was not said once: ${JSON.stringify(said)}`);
+    assert.ok(waiting[0].includes(`s for ${name} - another program holds it; the page is paid for, and is recorded once the file can be read`), waiting[0]);
+  } else {
+    // Off Windows a held file is not waited for, as a held rename is not: the capture's first refused reading stops the run.
+    assert.equal(waited, 0, `off Windows a held file was waited for: ${waited} ms`);
   }
 });

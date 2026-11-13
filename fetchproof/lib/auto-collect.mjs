@@ -119,6 +119,17 @@ const tail = (s, n = RUN_OUTPUT_BYTES) => {
   return bytes.length > n ? `[... earlier output truncated ...]\n${bytes.subarray(-n).toString('utf8')}` : text;
 };
 const lastLine = (s) => tail(String(s ?? '').trim().split(/\r?\n/).filter(Boolean).pop() ?? '', 1000);
+/**
+ * research.mjs's refusal in its output: the last line it began with "research: " - the first line of a refusal of the
+ * kit's own, which names the cause - else the last line, which is a write refusal's one line, or a summary's. A refusal
+ * of several lines ends in its remedy, and the last line alone was the remedy of a lock a live collector holds, "If that
+ * holder is genuinely gone, delete the lock file.", in the pause and the builder's result, without its cause (the
+ * phase-2 review of the locks, round 7, 2026-11-13, F4), as `gitReason` takes git's cause line.
+ */
+const refusalLine = (output) => {
+  const said = String(output ?? '').split(/\r?\n/).filter((line) => line.startsWith('research: ')).pop();
+  return said === undefined ? lastLine(output) : tail(said, 1000);
+};
 // Git puts the cause before multi-line advice; kit run summaries still use lastLine.
 const gitReason = (output) => {
   const cause = String(output ?? '').split(/\r?\n/).find((line) => /^(fatal|error):/.test(line));
@@ -203,8 +214,13 @@ export function createAutoCollect({
     runs.set(cacheKey(dir, item.id), { status: 'waiting', detail: `${unreadable}; nothing is collected or written for this request until a check can read it` });
     note(`${item.id}: ${unreadable}; the request waits for the next check`);
   };
-  /** A `FILE_UNREADABLE` refusal in the words of a waiting row: the file as the repository names it, and why. */
+  /**
+   * A `FILE_UNREADABLE` refusal in the words of a waiting row: the file as the repository names it, and why. A `LINK_OUT` one
+   * - a file of the corpus leading out of the project through a link, or whose link names nothing or loops (ADR-0270) -
+   * waits the same way: it is the collector's corpus, and refused for good, every queued request was refused on it.
+   */
   const unreadableOf = (top, err) => `${relTo(top, err.file)} ${err.unreadable}`;
+  const waits = (err) => err?.code === 'FILE_UNREADABLE' || err?.code === 'LINK_OUT';
   const firstLine = (err) => String(err?.message ?? err).split('\n')[0];
   const kit = (script, args, cwd, commandEnv = env, accountingPages = null) => exec(nodePath, [path.join(kitRoot, 'bin', script), ...args],
     { cwd, env: commandEnv, ...(accountingPages === null ? {} : { accountingPages }) });
@@ -647,7 +663,7 @@ export function createAutoCollect({
           if (!resumePlan || typeof resumePlan !== 'object' || Array.isArray(resumePlan)) throw new Error('partial request plan is invalid');
         }
       } catch (err) {
-        if (err?.code === 'FILE_UNREADABLE') return waitOn(dir, item, unreadableOf(top, err));
+        if (waits(err)) return waitOn(dir, item, unreadableOf(top, err));
         return refuse(top, dir, item, [err.message]);
       }
     }
@@ -698,9 +714,11 @@ export function createAutoCollect({
       // request waiting with nothing written, its reservation settled at 0 (ADR-0252). A new topic cannot
       // wait once its folder is scaffolded above: the next check would find the folder and refuse the request
       // as one that "already exists", so it is refused now, in words that name the file.
-      if (err?.code === 'FILE_UNREADABLE') {
+      if (waits(err)) {
         if (!topic) return waitOn(dir, item, unreadableOf(top, err));
-        return refuse(top, dir, item, [`${unreadableOf(top, err)} just after this request's new topic was scaffolded, so nothing was collected for it - another program may have been holding it`]);
+        // A link out of the project, or one that names nothing or loops (`LINK_OUT`, ADR-0270), is no program's hold.
+        const held = err.code === 'LINK_OUT' ? '' : ' - another program may have been holding it';
+        return refuse(top, dir, item, [`${unreadableOf(top, err)} just after this request's new topic was scaffolded, so nothing was collected for it${held}`]);
       }
       return refuse(top, dir, item, [err.message]);
     }
@@ -732,16 +750,27 @@ export function createAutoCollect({
     // a capture, a table or the ledger another program holds - which may come after the run's searches,
     // so the words say "before it paid for a page", true of both (round 6 of the phase-2 review of the
     // locks, 2026-11-13, F4).
-    const refusedUnspent = spent === 0 && !stoppedOn && !run.timedOut && !run.signal && run.code !== 0;
+    // And one met once a page was paid for - the capture's write, the ledger's append, a table's rename refused, a
+    // read-only ledger, a disk with no room for a capture - reports that page, measured, and pauses the queue too: such a
+    // refusal is the collector's, and the next request meets it. Read as the request's own outcome, it paused nothing,
+    // and one check failed every queued request on it, for good, each paying its searches and its page (the phase-2
+    // review of the locks, round 7, 2026-11-13, F2). research.mjs exits 0 for a run whose pages failed - that is the
+    // request's own outcome - and reports a failed exit only for its refusals and a credit stop, so every failed exit
+    // that reports, nothing stopped or interrupted, is such a refusal. It is settled at what it measured.
+    const refused = !stoppedOn && !run.timedOut && !run.signal && run.code !== 0;
+    const said = refusalLine(run.output);
     const pauseReason = stoppedOn
       ? `credits ran out on ${stoppedOn} during request ${item.id}. Top up and press Resume, `
         + 'or finish it in a terminal - auto-collect never switches to the free transports by itself.'
       : run.timedOut || run.signal
         ? `research.mjs was interrupted during request ${item.id}; ${spent} page(s) measured this attempt. Inspect the run before pressing Resume.`
-        : refusedUnspent
+        : refused && spent === 0
           ? `research.mjs refused before it paid for a page during request ${item.id} in ${dir}; nothing was charged, and the requests after it wait. `
-            + `Fix the cause, then press Resume. research.mjs said: ${lastLine(run.output)}`
-          : '';
+            + `Fix the cause, then press Resume. research.mjs said: ${said}`
+          : refused
+            ? `research.mjs refused after it paid for ${spent} page(s) during request ${item.id} in ${dir}; ${spent} page(s) were charged, and the requests after it wait. `
+              + `Fix the cause, then press Resume. research.mjs said: ${said}`
+            : '';
     settle(item, reservation, spent, redact(pauseReason));
     const output = `Accounting: ${spent} page(s) measured this attempt${stoppedOn ? `; credits ran out on ${stoppedOn}` : ''}.\n\nDiagnostic output (not accounting):\n${redact(tail(run.output))}`;
 
@@ -788,14 +817,14 @@ export function createAutoCollect({
       return;
     }
     if (run.code !== 0 || run.timedOut || run.signal) return fail(top, dir, item, target,
-      `research.mjs ${run.timedOut || run.signal ? 'was interrupted' : `exited ${run.code}`}: ${lastLine(run.output)}`,
+      `research.mjs ${run.timedOut || run.signal ? 'was interrupted' : `exited ${run.code}`}: ${refusalLine(run.output)}`,
       run.output, paths, (resume?.pagesSpent ?? 0) + spent, 'measured');
 
     let outcome;
     try {
       outcome = runOutcome(target, { ledgerBefore, usageBefore }, request, spent);
     } catch (err) {
-      if (err?.code !== 'FILE_UNREADABLE') throw err;
+      if (!waits(err)) throw err;
       // The ledger or the usage line that says what this run's fetches came to cannot be read. Read as none,
       // a run whose every fetch failed was recorded collected, its builder told to read captures never written
       // (round 4 of the phase-2 review of the locks, 2026-11-10, F3). The run is settled at what it measured,
@@ -1090,7 +1119,7 @@ export function createAutoCollect({
         let resume;
         try { resume = await resumeInfo(top, dir, item, current.settings); } catch (err) {
           // A contract that cannot be read says nothing of the row a partial request resumes (ADR-0252).
-          if (err?.code === 'FILE_UNREADABLE') { waitOn(dir, item, unreadableOf(top, err)); continue; }
+          if (waits(err)) { waitOn(dir, item, unreadableOf(top, err)); continue; }
           await refuse(top, dir, item, [err.message]);
           continue;
         }

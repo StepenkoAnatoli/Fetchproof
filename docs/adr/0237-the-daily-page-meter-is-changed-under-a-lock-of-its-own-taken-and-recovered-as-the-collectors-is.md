@@ -357,6 +357,8 @@ amendment above; F2 and F3 came with it.
    come after the run's searches, where "before its first provider call" would not be true.)*
    A failed exit that measured a page pauses nothing, as before (ADR-0149 decision 4, ADR-0152
    decision 3).
+   *(Amended below, 2026-11-13: it pauses too - since `5e8af0b` such an exit is research.mjs's refusal after a paid
+   page, which the next request meets.)*
 2. **A record written at a later check binds what the collector wrote** (F2). A trusted-result
    record that could be written nowhere - the meter's lock held past its wait, and its file beside
    the meter refused - was kept as the request's name alone, and a later check wrote it by hashing
@@ -653,3 +655,44 @@ Triggers, added:
 - An oversized request seen to change at the same size into one whose answer would differ: then a hash of its bytes.
 - A run seen left uncommitted after the child for want of a ledger reading more than once: then its outcome judged at
   a later check from a record of its starting points written beside the request.
+
+## Amendment, 2026-11-13 - a refusal after a paid page pauses the queue too
+
+Round 7 of the phase-2 review of the locks (2026-11-13, F2, a regression of `5e8af0b`) found the cascade the amendment of
+2026-11-10 above stopped for a refusal before the first page, back for a refusal after one. `5e8af0b` taught
+research.mjs to report what a refusal met on a page had measured (ADR-0252, amended 2026-11-13, item 4): such a run, a
+page paid for and its ledger's append refused, reported 1 and exited 2, and the queue read it as the request's own
+outcome - settled, failed, nothing paused - so one check ran every queued request into the same refusal, each paying
+its page, each failed for good, and Resume after the repair found nothing left to collect. Measured offline with three
+queued requests and a read-only ledger: three children, three pages, three failures; before `5e8af0b` the run sent no
+report, and the queue paused on it as unmeasured.
+
+Decided: **a failed exit that reports, nothing stopped and nothing interrupted, pauses the queue whatever it
+measured.** It is settled at what it measured and failed in research.mjs's words, and the pause says what was charged:
+"research.mjs refused after it paid for 1 page(s) during request <id> in <project>; 1 page(s) were charged, and the
+requests after it wait. Fix the cause, then press Resume. research.mjs said: ..." - its cause line, the last line that
+begins "research: " (ADR-0252, amended 2026-11-13, items 1 and 2). A measured 0 pauses in the words of the amendment of
+2026-11-10.
+
+The rejected alternative of 2026-11-10, **"Pausing on every failed exit"**, was set aside because "a failed run that
+measured its pages is the request's own outcome". `5e8af0b` made that untrue: research.mjs exits 0 for a run whose
+pages failed, and a failed exit only for its refusals and a credit stop, which the report names (`stoppedOn`), so every
+failed exit that reports a page is now such a refusal. It is taken up for that reason; the other rejected alternative,
+telling the refusal by research.mjs's words or its exit code, stands - the pause is decided on the report and the
+exit's being a failure, not on a code or a word.
+
+**Freeze (ADR-0117).** The queue's existing pause on one more exit, in new words; nothing is added. The freeze is lifted
+for it by the owner's instruction of 2026-11-06 to do every fix the audits found (the brief
+`fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words") and the owner's decisions of 2026-11-08
+(`fetchproof-audit-rest-owner-decisions.md`, D4: keep the freeze, record the lift per item).
+
+Consequences:
+
+- A refusal after a paid page holds the queue until Resume, the page charged and the request failed; Resume without
+  the repair lets the next request meet it, one request for each Resume.
+- Tests: in `auto-reservation.test.mjs`, the real research child refused once it paid for a page, offline, pausing the
+  queue with the next request collected after the repair and Resume; changed, the three tests that asserted no pause
+  after a failed exit that measured pages (`auto-reservation.test.mjs`, `panel.test.mjs`, `requests.test.mjs`).
+
+Trigger, added: a refusal after a paid page seen to pause the queue for a condition of the request's own - then
+research.mjs says which in its report.

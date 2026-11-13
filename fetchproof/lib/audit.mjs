@@ -12,7 +12,7 @@ import path from 'node:path';
 import {
   PATHS, resolve, relative, isInside, realInside, exists, readJson, writeJson, writeText, readText, today,
   readFileState, readTextOrAbsent, fileUnreadable, isRegularFile,
-  makeSlug, sha256, canonicalJson, compareText,
+  makeSlug, sha256, canonicalJson, compareText, leadsOut, leadsOutWords, realPath, plainPath, parseJson,
 } from './core.mjs';
 import { readCorpus, claimOf, captureOf, traceOf, unescapeMarkdown } from './corpus.mjs';
 import { runPreflight } from './preflight.mjs';
@@ -72,9 +72,12 @@ export function readManifestState(root) {
   const read = readFileState(file, { retry: true });
   if (read.absent) return { state: 'absent', manifest: emptyManifest(), file };
   if (read.text === undefined) return { state: 'unreadable', manifest: null, file, unreadable: read };
-  const { text } = read;
+  // A byte-order mark in front - Notepad saves one - is read past, as every other JSON file a person saves is (`parseJson`):
+  // the manifest alone was refused "does not parse as JSON", with no place, and "move" as the remedy started a second
+  // v0.1 (the peer's re-review of 5e8af0b, 2026-11-13, C64-F4).
+  const text = read.text.charCodeAt(0) === 0xFEFF ? read.text.slice(1) : read.text;
   try {
-    const parsed = JSON.parse(text || '{}');
+    const parsed = parseJson(text || '{}');
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object');
     // Its `topics` is the manifest: one that is there and holds no topics object is no manifest the render can continue,
     // and was a crash at the first record written into it.
@@ -87,6 +90,8 @@ export function readManifestState(root) {
     for (const [key, record] of Object.entries(parsed.topics ?? {})) {
       if (!isObject(record)) throw new Error(`its record of "${key}" is ${jsonKind(record)}, not an object`);
       if (record.versions !== undefined && !isObject(record.versions)) throw new Error(`the versions of its record of "${key}" are ${jsonKind(record.versions)}, not an object`);
+      const shapeProblem = recordShapeProblem(record);
+      if (shapeProblem) throw new Error(`its record of "${key}" holds ${shapeProblem}`);
     }
     // The manifest is its known fields, and the render writes back nothing else: read as `{ ...emptyManifest(),
     // ...parsed }`, a file copied in from the machine config kept the search key, which every render then wrote back
@@ -95,12 +100,42 @@ export function readManifestState(root) {
   } catch (err) {
     // JSON.parse's own words are never repeated: they quote the text - its first characters, or a window round the
     // fault - and a manifest that does not parse may be no manifest at all (C61-F5). Where it stops parsing is said by
-    // line and column, which quote nothing.
+    // line and column where JSON.parse gives a position, which quote nothing; where it gives none - a letter or a comment
+    // first, white space alone - nothing is said of where (C64-F4).
     return { state: 'corrupt', manifest: null, file, error: err instanceof SyntaxError ? `as JSON${jsonFault(err, text)}` : `(${err.message})` };
   }
 }
 
 const isObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * What in a topic's record no reader of the family can use, in words, or '': its `topic` or `latest` that is not a
+ * string; a version that is not an object, or whose `main`, `file` or `date` is not a string, or whose `subtopics` are
+ * not a list of strings; a 2026-09-14 record's subtopic that is not an object, its versions not an object of objects, or a
+ * version's `file` not a string. Each is read as a name or a word - a property key, a path, the bundle's name - and a
+ * JSON object holding its own `toString` made `audit --list`, `--show` and `--zip` throw a TypeError with a stack, and a
+ * render continuing an untitled record too (the phase-2 review of the locks, round 7, 2026-11-13, F9; C61-F6's class).
+ */
+function recordShapeProblem(record) {
+  const notString = (value) => value !== undefined && typeof value !== 'string';
+  for (const field of ['topic', 'latest']) if (notString(record[field])) return `a ${field} that is ${jsonKind(record[field])}, not a string`;
+  for (const [version, held] of Object.entries(isObject(record.versions) ? record.versions : {})) {
+    if (!isObject(held)) return `a version "${version}" that is ${jsonKind(held)}, not an object`;
+    for (const field of ['main', 'file', 'date']) if (notString(held[field])) return `a version "${version}" whose ${field} is ${jsonKind(held[field])}, not a string`;
+    if (held.subtopics !== undefined && !(Array.isArray(held.subtopics) && held.subtopics.every((file) => typeof file === 'string'))) {
+      return `a version "${version}" whose subtopics are not a list of file names`;
+    }
+  }
+  if (record.subtopics === undefined) return '';
+  if (!isObject(record.subtopics)) return `subtopics that are ${jsonKind(record.subtopics)}, not an object`;
+  for (const [id, sub] of Object.entries(record.subtopics)) {
+    if (!isObject(sub) || (sub.versions !== undefined && !isObject(sub.versions))) return `a subtopic "${id}" that is not an object of versions`;
+    for (const [version, held] of Object.entries(sub.versions ?? {})) {
+      if (!isObject(held) || notString(held.file)) return `a subtopic "${id}" whose version "${version}" names no file as a string`;
+    }
+  }
+  return '';
+}
 
 /** What a parsed JSON value is, in words: 'a JSON array', 'JSON null', 'a JSON string', 'a JSON object'. */
 function jsonKind(value) {
@@ -116,16 +151,23 @@ function jsonFault(err, text) {
   const at = /\bat position (\d+)/.exec(String(err?.message ?? ''))?.[1];
   if (at === undefined) return '';
   const before = String(text).slice(0, Number(at));
-  return ` (at line ${before.split('\n').length}, column ${Number(at) - before.lastIndexOf('\n')})`;
+  // A carriage return alone ends a line too, as an editor shows it: counted by line feeds alone, a file saved with
+  // carriage returns alone was told line 1 (the peer's re-review of 5e8af0b, 2026-11-13, C64-F4).
+  const ends = before.match(/\r\n|\r|\n/g) ?? [];
+  const lineStart = Math.max(before.lastIndexOf('\n'), before.lastIndexOf('\r')) + 1;
+  return ` (at line ${ends.length + 1}, column ${Number(at) - lineStart + 1})`;
 }
 
 /**
  * Is `file` a file of this project by its real path - or not there at all, which the reading that follows answers? A
- * link to a file outside the project, a dangling link, or a folder above it leading out through a link is not.
+ * link to a file outside the project, a dangling link, or a folder above it leading out through a link is not; nor is a
+ * name a loop stands on: research/audits a link to itself was read as "not there, own", and refused "cannot be looked at
+ * (ELOOP) - another program may be holding it", which waiting never ends (the phase-2 review of the locks, round 7,
+ * 2026-11-13, F10). The kit's one rule for a file of the project (`leadsOut`, ADR-0270), which also judges research/audits
+ * leading out with no index.json in it, where ENOENT was read as the project's own.
  */
 function projectsOwn(root, file) {
-  try { fs.lstatSync(file); } catch { return true; }
-  return realInside(root, file);
+  return !leadsOut(root, file);
 }
 
 export function readManifest(root) {
@@ -265,6 +307,14 @@ export function fingerprintOf(corpus, verdict = null) {
  *               a character Windows refuses is: a key of about 236 characters made a name NTFS refuses, and the write
  *               died with Node's ENOENT and its stack; on Linux the reading before it was refused as a held file
  *               (the peer's re-review of 8657276, 2026-11-13, C54-F4). `makeSlug` caps a slug at 60.
+ *   'alphabet' - it holds a character no name the family makes holds, `character` naming it: every name it makes is lower-case
+ *               letters, digits, hyphens and dots (`makeSlug`, a version, a date, an extension). A clone's continued key
+ *               `x$(whoami)` passed every rule above, and the restore an audit's remedy prints, and the bundle hint after a
+ *               render, carried it unquoted into a command an operator pastes, where the shell runs it; quoted, a name
+ *               holding a quote still breaks out, and bash and PowerShell escape one differently (the peer's re-review of
+ *               5e8af0b, 2026-11-13, C64-F6).
+ * The folder is judged by the kit's one rule for a file of the project (`leadsOut`, ADR-0270), which resolves a working folder
+ * spelled with the long-path prefix (C64-F7), and names a loop or a link that names nothing on the way.
  */
 const WINDOWS_REFUSES = `<>:"|?*${String.fromCharCode(92)}`;
 
@@ -284,14 +334,16 @@ function auditTarget(root, file) {
   if (character) return { abs, problem: 'windows', character };
   const bytes = Buffer.byteLength(name, 'utf8');
   if (bytes > NAME_MAX_BYTES) return { abs, problem: 'long', bytes };
+  const foreign = [...name].find((c) => !NAME_ALPHABET.includes(c));
+  if (foreign) return { abs, problem: 'alphabet', character: foreign };
   let link = false;
   try { link = fs.lstatSync(abs).isSymbolicLink(); } catch { /* nothing there yet */ }
   if (link) return { abs, problem: 'link' };
-  let held = dir;
-  while (!exists(held) && path.dirname(held) !== held) held = path.dirname(held);
-  const same = (() => { try { return fs.realpathSync(held) === fs.realpathSync(root); } catch { return false; } })();
-  return { abs, problem: same || realInside(root, held) ? null : 'folder' };
+  return { abs, problem: leadsOut(root, dir) ? 'folder' : null };
 }
+
+/** The characters a name the audit family makes is spelled in (`auditTarget`'s 'alphabet'). */
+const NAME_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789-.';
 
 /**
  * The refusal of a name `auditTarget` judged: `{ reason, fix }`. `made` says what made the name - the manifest's key,
@@ -300,6 +352,14 @@ function auditTarget(root, file) {
 function targetRefusal(root, { problem, abs, character, bytes }, { file, made, what }) {
   const at = `${PATHS.audits}/${file}`;
   const dir = path.resolve(resolve(root, PATHS.audits));
+  if (problem === 'alphabet') {
+    const shown = character === ' ' ? 'a space' : `"${character}"`;
+    return {
+      reason: `the ${what}'s name ${at}, made of ${made}, holds ${shown}, a character no name the kit makes holds - its names are `
+        + `lower-case letters, digits, hyphens and dots, and a command naming this one could run part of it - refusing to write it`,
+      fix: `repair ${PATHS.audits}/${MANIFEST}`,
+    };
+  }
   if (problem === 'outside' || problem === 'hidden' || problem === 'windows' || problem === 'long') {
     // The words say where the name lands. A name that resolves to another file of research/audits itself - a key
     // `E:x` on drive E:, a date `x/../y` - was said to put the file "in a folder below" (the re-review of d747660,
@@ -351,7 +411,9 @@ function linkedManifest(root, abs) {
   try { parsed = JSON.parse(text); } catch { return ''; }
   const object = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
   if (!object(parsed) || !Object.hasOwn(parsed, 'topics') || !object(parsed.topics)) return '';
-  try { return relative(fs.realpathSync(root), fs.realpathSync(abs)); } catch { return ''; }
+  // Resolved as `realInside` resolves them (`realPath`): from a working folder spelled with the long-path prefix the root
+  // threw EISDIR, and a link at index.json to this project's own manifest was told "remove the link" (C64-F7).
+  try { return relative(realPath(root), realPath(abs)); } catch { return ''; }
 }
 
 /** How `targetRefusal` names a character Windows does not allow in a file name. */
@@ -392,7 +454,10 @@ function linkOut(root, dir) {
  * peer's re-review of 364f88c, 2026-11-13, C61-F2). And the restore is the one that undoes a checkout's line ends too:
  * `git checkout -- <file>` leaves a file whose line ends a checkout under core.autocrlf=true rewrote as it is, since git
  * finds it unchanged; taken out of the index and checked out of HEAD with the conversion off, it is written as git holds
- * it (C61-F3, measured with git 2.55 on Windows).
+ * it (C61-F3, measured with git 2.55 on Windows). That restore is a committed audit's: for one staged and not yet
+ * committed, `git rm --cached` took it out of the index and the checkout of HEAD then failed, HEAD holding no such path, the audit
+ * left untracked with its CRLF bytes; such an audit is restored from the index - the file deleted, then checked out with
+ * the conversion off (the peer's re-review of 5e8af0b, 2026-11-13, C64-F5).
  */
 function judgeAudit(root, rel, body, { recorded = null, own = null } = {}) {
   const there = readTextOrAbsent(resolve(root, rel), null);
@@ -409,8 +474,9 @@ function judgeAudit(root, rel, body, { recorded = null, own = null } = {}) {
           + `audit takes the same name: change the topic line of ${PATHS.map}, or render on another day, then run again`
         : recorded
           ? `${PATHS.audits}/${MANIFEST} records ${rel}, so it stays as it is: render without --force, which keeps it - and if it `
-            + `was changed since it was written, restore it as git holds it, line ends included: git rm --cached ${rel}, then `
-            + `git -c core.autocrlf=false -c core.eol=lf checkout HEAD -- ${rel} (git checkout -- ${rel} alone leaves line ends a `
+            + `was changed since it was written, restore it as git holds it, line ends included: committed, git rm --cached ${rel}, then `
+            + `git -c core.autocrlf=false -c core.eol=lf checkout HEAD -- ${rel}; staged and not yet committed, delete ${rel}, then `
+            + `git -c core.autocrlf=false -c core.eol=lf checkout -- ${rel} (git checkout -- ${rel} alone leaves line ends a `
             + 'checkout rewrote as they are) - then run again'
           : `${PATHS.audits}/${MANIFEST} does not record ${rel}: restore the manifest that records it, or move that file out of `
             + `${PATHS.audits}, then run again`,
@@ -556,6 +622,16 @@ function subtopicAudit(corpus, row, { version, date, verdict }) {
  * re-review of 364f88c, 2026-11-13, C61-F5).
  */
 function outsideRefusal(root, { what, writesManifest = false }) {
+  // A loop, or a link above index.json that names nothing, on the manifest's path: the rule's own words, naming the link
+  // (`leadsOut`, ADR-0270). A loop at research/audits was said to lead out of the project, or to be held by another
+  // program (F10). A link at index.json itself that names nothing keeps the words below: it holds no history, and is
+  // removed (ADR-0250, amended 2026-11-10).
+  const judged = leadsOut(root, manifestPath(root));
+  const atName = Boolean(judged?.link) && plainPath(path.resolve(judged.link)) === plainPath(path.resolve(manifestPath(root)));
+  if (judged?.problem === 'loop' || (judged?.problem === 'dangling' && !atName)) {
+    const words = leadsOutWords(root, manifestPath(root), judged);
+    return { reason: `${PATHS.audits}/${MANIFEST} ${words.what} - refusing to read it or to write the ${what}`, fix: words.fix };
+  }
   const target = auditTarget(root, MANIFEST);
   if (target.problem === 'folder') return targetRefusal(root, target, { file: MANIFEST, made: '', what });
   if (target.problem === 'link' && writesManifest) return targetRefusal(root, target, { file: MANIFEST, made: '', what: 'manifest' });
@@ -579,9 +655,13 @@ function renderableManifest(root) {
   if (held.state === 'outside') return { refusal: { written: false, refused: true, ...outsideRefusal(root, { what: 'audit', writesManifest: true }) } };
   if (held.state === 'unreadable') throw fileUnreadable(held.file, held.unreadable);
   if (held.state === 'corrupt') {
+    // A refusal, `refused`: `audit` prints it and its fix on stderr and exits 1, as the `outside` refusal beside it. Without the
+    // mark it printed the reason on stdout and exited 0, and never showed the fix (the peer's re-review of 5e8af0b,
+    // 2026-11-13, C64-F3).
     return {
       refusal: {
         written: false,
+        refused: true,
         reason: `${held.file} does not parse ${held.error}. Refusing to render: treating a corrupt manifest as an empty one restarts the version count and overwrites an immutable audit.`,
         fix: `repair or move ${held.file}, then re-run`,
       },
@@ -722,8 +802,18 @@ function continuedSlug(root, manifest, topic, made) {
   if (sameText) return sameText;
   const legacy = legacySlug(topic);
   const untitled = keys.filter((key) => typeof topics[key]?.topic !== 'string');
+  // Each main audit is read once, whatever number of records name it: read once per record, a crafted manifest of many
+  // untitled records naming one large audit kept the render inside the collector's lock for records times its size -
+  // 806 MiB read for 100 records of an 8 MiB file (the phase-2 review of the locks, round 7, 2026-11-13, F8).
+  const stated = new Map();
+  const statedBy = (key) => {
+    const main = versionIn(manifest, key)?.main;
+    if (typeof main !== 'string' || !main) return null;
+    if (!stated.has(main)) stated.set(main, auditedTopic(root, main));
+    return stated.get(main);
+  };
   return untitled.find((key) => key === legacy)
-    ?? untitled.find((key) => auditedTopic(root, manifest, key) === topic)
+    ?? untitled.find((key) => statedBy(key) === topic)
     ?? made;
 }
 
@@ -734,15 +824,14 @@ function legacySlug(topic) {
 }
 
 /**
- * The `topic:` an old record's latest main audit states in its front matter, or null. The audit is read as a writer
+ * The `topic:` the main audit `main` - an old record's latest - states in its front matter, or null. The audit is read as a writer
  * reads (`readAuditFile`'s `strict`): one that is there and cannot be read is refused, FILE_UNREADABLE, nothing
  * written. Read as no audit, the record was "another topic", the render started a new chain under `made`, and from then
  * on that chain was the one continued - the old record never again - and `audit` said the topic had changed (round 5
  * of the phase-2 review of the locks, 2026-11-13, F5; left as a report by ADR-0252's amendment of 2026-11-10).
  */
-function auditedTopic(root, manifest, key) {
-  const held = versionIn(manifest, key);
-  const text = held?.main ? readAuditFile(root, held.main, { strict: true }).text : null;
+function auditedTopic(root, main) {
+  const text = readAuditFile(root, main, { strict: true }).text;
   const raw = text?.match(/^topic:[ \t]*(.+)$/m)?.[1]?.trim();
   if (!raw) return null;
   try { return raw.startsWith('"') ? JSON.parse(raw) : raw; } catch { return null; }
@@ -774,10 +863,10 @@ export function readAuditFile(root, file, { strict = false } = {}) {
   // Both comparisons are kept: plain against plain still catches a manifest naming ../..
   // when the target does not exist and realpath cannot say anything.
   let auditsReal = auditsDir;
-  try { auditsReal = fs.realpathSync(auditsDir); } catch { /* not created yet; plain check still applies */ }
+  try { auditsReal = realPath(auditsDir); } catch { /* not created yet; plain check still applies */ }
   const abs = resolve(root, file);
   let real = abs;
-  try { real = fs.realpathSync(abs); } catch { /* checked as a plain path below */ }
+  try { real = realPath(abs); } catch { /* checked as a plain path below */ }
   if (!isInside(auditsDir, abs) || (exists(abs) && !isInside(auditsReal, real))) {
     return { text: null, outside: true, reason: `the manifest names ${file}, which resolves outside ${PATHS.audits}/` };
   }

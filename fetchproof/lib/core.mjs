@@ -205,13 +205,173 @@ export function tempFreeSpace() {
  * and has resolved it once: `verifyLedger` resolved the root again for every entry, each time a
  * walk of every folder above it (independent audit 2026-11-04, FP-016 (E-2); ADR-0220). Without
  * it the root is resolved here, as before.
+ *
+ * Both are resolved as `realPath` resolves them, the long-path prefix dropped: with `audit` started in a working folder
+ * spelled with it, `fs.realpathSync` threw EISDIR for the root and every file, so every index.json was outside -
+ * `--list` listed nothing, and a link at index.json to a file of the project was told "remove the link" (the peer's
+ * re-review of 5e8af0b, 2026-11-13, C64-F7; ADR-0270).
  */
 export function realInside(root, abs, { realRoot = null } = {}) {
   try {
-    return isInside(realRoot ?? fs.realpathSync(root), fs.realpathSync(abs));
+    return isInside(realRoot ?? realPath(root), realPath(abs));
   } catch {
     return false;
   }
+}
+
+const BACKSLASH = String.fromCharCode(92);
+
+/**
+ * `p` without the prefix Windows reads before a path to lift its length limit or to name a device - two backslashes, a
+ * question mark or a dot, a backslash - where a drive letter follows, and as two backslashes where `UNC` and a share
+ * follow; anywhere else, and off Windows, `p` as it is. Node's `fs.realpathSync` walks a path's names itself and cannot
+ * walk one so spelled: it threw EISDIR for a working folder a program started the kit in that way (C64-F7, ADR-0270).
+ * `platform` is the tests' seam.
+ */
+export function plainPath(p, { platform = process.platform } = {}) {
+  const text = String(p ?? '');
+  if (platform !== 'win32') return text;
+  for (const mark of ['?', '.']) {
+    for (const sep of [BACKSLASH, '/']) {
+      const lead = `${sep}${sep}${mark}${sep}`;
+      if (!text.startsWith(lead)) continue;
+      const rest = text.slice(lead.length);
+      if (/^[A-Za-z]:$/.test(rest.slice(0, 2)) && (rest.length === 2 || rest[2] === BACKSLASH || rest[2] === '/')) return rest;
+      if (/^unc$/i.test(rest.slice(0, 3)) && (rest[3] === BACKSLASH || rest[3] === '/')) return `${BACKSLASH}${BACKSLASH}${rest.slice(4)}`;
+    }
+  }
+  return text;
+}
+
+/** `fs.realpathSync` of `p` with the long-path prefix dropped (`plainPath`); throws as it throws. */
+export function realPath(p) {
+  return fs.realpathSync(plainPath(p));
+}
+
+/**
+ * Where a file or folder the kit reads or writes in the project at `root` leads, judged before a byte of it is read or
+ * written (ADR-0270): null where it is the project's own - nothing there yet, under folders of the project; or a file,
+ * a folder or a link whose real path is inside the project - else `{ problem, link }`:
+ *   'outside'  - its real path, or the real path of the nearest folder above it on disk, is outside the project: a link
+ *                at the name (a symbolic link, a junction, any reparse point the system resolves), or one on the path
+ *   'dangling' - a link at the name or on the path names nothing: written through, it would create the file it names,
+ *                wherever that is, and read through, it holds nothing of the project's
+ *   'loop'     - a link at the name or on the path leads back to itself: nothing is behind it, and waiting never ends it
+ * `link` is the nearest link on the path from the name up to the root - the name itself where the name is one - or null.
+ * The name itself is judged by its spelling first: one that climbs out of the project is `outside`.
+ *
+ * One rule for every such file - the tables, the ledger and the logs beside it, the plan, kit.json, the contract, the
+ * map, the brief, the override log, research/raw, the audits - shared by the collector, the readers, `doctor
+ * --fix-arity`, the audit family and the render. They each judged their own, or nothing: a clone's link at
+ * research/EVIDENCE.md or the ledger was written through to a file outside the project, after the page was paid for,
+ * and a linked ledger, plan.json or kit.json was read by every reader, which printed JSON.parse's quote of its first
+ * characters (the phase-2 review of the locks, round 7, 2026-11-13, F1, F3, F7 and F10; the peer's re-review of
+ * 5e8af0b, C64-F2 and C64-F7). A link that stays inside the project is the project's (ADR-0076), and a project that
+ * lives under a link is judged by its real path. A system refusal of the look itself (EACCES, EPERM) is not judged
+ * here: the reading or the writing that follows names it. `realRoot`: the root's real path, resolved once by a caller
+ * that judges many files (ADR-0220).
+ */
+export function leadsOut(root, abs, { realRoot = null } = {}) {
+  const top = plainPath(path.resolve(String(root)));
+  const at = plainPath(path.resolve(String(abs)));
+  if (at !== top && !isInside(top, at)) return { problem: 'outside', link: null };
+  let rootReal = realRoot;
+  if (rootReal === null) {
+    try { rootReal = fs.realpathSync(top); } catch { return null; }   // no root to judge by: every reading fails on its own
+  }
+  let probe = at;
+  for (;;) {
+    try {
+      fs.lstatSync(probe);
+      break;
+    } catch (err) {
+      if (err?.code === 'ELOOP') return { problem: 'loop', link: nearestLink(top, probe) };
+      if (err?.code !== 'ENOENT' && err?.code !== 'ENOTDIR') return null;
+      const up = path.dirname(probe);
+      if (up === probe || probe === top) return null;
+      probe = up;
+    }
+  }
+  let real;
+  try {
+    real = fs.realpathSync(probe);
+  } catch (err) {
+    if (err?.code === 'ELOOP') return { problem: 'loop', link: nearestLink(top, probe) };
+    if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') return { problem: 'dangling', link: nearestLink(top, probe) };
+    return null;
+  }
+  return real === rootReal || isInside(rootReal, real) ? null : { problem: 'outside', link: nearestLink(top, probe) };
+}
+
+/** The nearest name from `at` up to `top`, not `top` itself, that is a link (a junction too), or null. */
+function nearestLink(top, at) {
+  for (let probe = at; probe !== top && isInside(top, probe); probe = path.dirname(probe)) {
+    try { if (fs.lstatSync(probe).isSymbolicLink()) return probe; } catch { /* not on disk, or not to be looked at */ }
+  }
+  return null;
+}
+
+/**
+ * What `leadsOut` found, in words: `{ what, fix }` - what the file is, from its project-relative name on, and the step
+ * that ends it. They name the kit's own file and the link on its path, as the project names them, and never a byte or
+ * a name the link points at.
+ */
+export function leadsOutWords(root, abs, judged) {
+  const top = plainPath(path.resolve(String(root)));
+  const name = (p) => relative(top, plainPath(path.resolve(String(p))));
+  const link = judged?.link ? name(judged.link) : '';
+  const self = Boolean(link) && link === name(abs);
+  if (judged?.problem === 'loop') {
+    const loop = 'a link that leads back to itself: nothing is behind it, and waiting does not change that';
+    return {
+      what: self ? `is ${loop}` : `cannot be reached - ${link || 'a link on its path'} is ${loop}`,
+      fix: `remove the link ${link || 'on its path'}, or put a folder or a file of the project in its place, then run again`,
+    };
+  }
+  if (judged?.problem === 'dangling') {
+    return {
+      what: self ? 'is a link that names nothing: written through, it would create the file it names, wherever that is'
+        : `lies through the link ${link || 'on its path'}, which names nothing: written through, it would create the file it names, wherever that is`,
+      fix: self ? 'remove the link, or put the file of the project in its place, then run again'
+        : `remove the link ${link || 'on its path'}, or put a folder of the project in its place, then run again`,
+    };
+  }
+  return {
+    what: self ? 'is a link that leads out of the project'
+      : link ? `leads out of the project through the link ${link}` : 'is not a file of this project by its real path',
+    fix: self ? 'replace the link with what it names, or remove it, then run again'
+      : `make ${link || 'each folder on its path'} a folder of the project, then run again`,
+  };
+}
+
+/**
+ * The refusal of a file `leadsOut` judged: `LINK_OUT`, its message naming the file as the project names it, what it is,
+ * that nothing was read from it or written to it, and the step that ends it; `file` its absolute path, `link` the link
+ * found and `problem` what was found. A named run refusal (`NAMED_RUN_REFUSALS`): every command that reads or writes
+ * the project prints it as its message, exit 2.
+ */
+export function leadsOutRefusal(root, abs, judged) {
+  const { what, fix } = leadsOutWords(root, abs, judged);
+  const shown = relative(plainPath(path.resolve(String(root))), plainPath(path.resolve(String(abs))));
+  const err = new Error(`${shown} ${what}. The kit reads and writes only the project's own files, so nothing was read from `
+    + `it or written to it: ${fix}.`);
+  err.code = 'LINK_OUT';
+  err.file = path.resolve(String(abs));
+  err.unreadable = what;   // as a `FILE_UNREADABLE` refusal says why, for a caller that names the file itself
+  err.link = judged?.link ?? null;
+  err.problem = judged?.problem ?? 'outside';
+  return err;
+}
+
+/**
+ * `abs`, the project's own file - or `LINK_OUT` thrown (`leadsOutRefusal`) where `leadsOut` finds it leads out of the
+ * project, names nothing or loops. Every writer of a file the kit keeps in a project, and every reader that acts on one,
+ * asks this before its first byte (ADR-0270).
+ */
+export function ownPath(root, abs, { realRoot = null } = {}) {
+  const judged = leadsOut(root, abs, { realRoot });
+  if (judged) throw leadsOutRefusal(root, abs, judged);
+  return abs;
 }
 
 // ---------------------------------------------------------------- filesystem
@@ -617,7 +777,8 @@ export function writeBytes(p, data, encoding = null, { platform = process.platfo
 export function keepBackup(root, rel, text, date = today()) {
   let backup = `${rel}.bak-${date}`;
   for (let n = 2; exists(resolve(root, backup)); n += 1) backup = `${rel}.bak-${date}-${n}`;
-  writeText(resolve(root, backup), text);
+  // The project's own file, or nothing is written (`ownPath`, ADR-0270).
+  writeText(ownPath(root, resolve(root, backup)), text);
   return backup;
 }
 
@@ -815,6 +976,9 @@ export const NAMED_RUN_REFUSALS = Object.freeze(new Set([
   // the map - is there and cannot be read: another program holding it, a permission, a directory in its
   // place. Read as the empty text, a table was written over with its one new row (ADR-0252).
   'FILE_UNREADABLE',
+  // ownPath: a file the kit reads or writes in the project leads out of it through a link, or a link on its path names
+  // nothing or loops - refused before a byte is read or written (ADR-0270).
+  'LINK_OUT',
 ]));
 
 /**

@@ -5,6 +5,36 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a link in a cloned project no longer has the collector, `doctor --fix-arity` or a reader read or write
+  outside the project; a refusal after a paid page pauses the queue again; the waits after a fetch are bounded and said;
+  and the audit family holds its names to its own alphabet** (the phase-2 review of the locks, round 7, 2026-11-13, F1 to
+  F10, and the peer's re-review of 5e8af0b, 2026-11-13, C64-F1 to C64-F7; ADR-0270, new; ADR-0252, ADR-0250 and
+  ADR-0237, amended). A clone can carry a link at any name. One at research/EVIDENCE.md, SOURCES.md or the ledger, to a
+  file outside the project, had the collector pay for the page and then write the row or the entry to the file it named,
+  and `doctor --fix-arity` repair that file; a linked ledger, plan.json or kit.json was read by preflight, the gate,
+  handoff, doctor, the hook and research, which printed JSON.parse's reading of its first characters; research/raw linked
+  out cost a page every run before it was refused; research/audits a link to itself was told to wait for another
+  program. One rule now judges every file and folder the kit reads or writes in a project, before a byte of it is read
+  or written: a link at the name or on the path that leads out of the project, names nothing or loops back to itself is
+  refused by the writers, `LINK_OUT`, exit 2 - the collector before the fetch - naming the file and the link and never
+  what it names, and the gate reads it as no file and fails, `corpus-shape`/`file-outside`. A link inside the project, a
+  project that lives under a link and a working folder spelled with the long-path prefix are the project's own; from such
+  a folder `audit --list` lists the audits again. So a preflight verdict moves: a project keeping a file of its corpus
+  outside itself through a link now fails. A refusal met after a paid page - the ledger's append refused, a disk with no
+  room - is the collector's, and the next request meets it: since research.mjs reports such a page the queue ran every
+  queued request into it, each paying its page, each failed for good; it pauses now, "research.mjs refused after it paid
+  for 1 page(s) ...", the page charged, and the pause and the request's result quote research.mjs's cause line, where a
+  lock a live run holds was told "delete the lock file". The capture's reading, the ledger's reading and the append after
+  a fetch share one budget of two minutes, said once a step waits, where one page could hold the collector's lock six
+  minutes in silence; a source sibling written and not read back for its hash is removed, as "not kept" says. A manifest
+  key such as `x$(whoami)` is refused before anything is written - every name the audit family writes is lower-case
+  letters, digits, hyphens and dots - where it stood unquoted in the restore and the bundle hint printed to paste; a
+  record holding an object where a name goes is refused by its key, where every command of the family crashed; each
+  audit untitled records name is read once by a render; a manifest that does not parse exits 1 with its fix, where it
+  exited 0; one saved with a byte-order mark is read, and a fault is placed by an editor's line count, and only where
+  JSON.parse gives a position; the restore names a staged audit's case; and the render reads a folder at SOURCES.md,
+  BRIEF.md or kit.json as the gate does, and refuses while another program holds the override log.
+
 - **Fixed: an `<svg>` or a `<math>` nested in one an HTML block left open, a void element past an `<svg>` its block
   opened with an end tag after it, and a line with no `|` that a carriage return alone parts straight under a table no
   longer let the reader judge a page GitHub shows otherwise than it reads it; a later table in a closed block, a line

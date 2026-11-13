@@ -3,12 +3,16 @@
 // `research/TIMELINE.md` is deliberately OUTSIDE the chain and never part of a gate
 // decision: it exists so a person can read what happened in order.
 
-import { PATHS, resolve, writeText, nowIso, appendLine, documentCommand, compareText } from './core.mjs';
+import { PATHS, resolve, writeText, nowIso, appendLine, documentCommand, compareText, ownPath } from './core.mjs';
 import { readCorpus, escapeRawHtml } from './corpus.mjs';
 
-/** The gate records through here, so nothing else has to know where the log lives. */
+/**
+ * The gate records through here, so nothing else has to know where the log lives. The log is the project's own file or
+ * nothing is appended (`ownPath`, ADR-0270): the commit gate appended its line through a clone's link to the file it named,
+ * on every commit (the phase-2 review of the locks, round 7, 2026-11-13, F1's class); the gate goes on without the line.
+ */
 export function recordDiagnostic(root, event) {
-  return appendLine(resolve(root, PATHS.diagnostics), JSON.stringify({ at: nowIso(), ...event }));
+  return appendLine(ownPath(root, resolve(root, PATHS.diagnostics)), JSON.stringify({ at: nowIso(), ...event }));
 }
 
 /**
@@ -78,6 +82,7 @@ export function renderTimeline(root, { corpus = null } = {}) {
     ...events.map((e) => `| ${when(e.at)} | ${e.kind} | ${escapeRawHtml(String(e.detail).replace(/\s+/g, ' ').trim()).replace(/\|/g, '\\|')} |`),
     '',
   ];
-  writeText(resolve(root, PATHS.timeline), `${lines.join('\n')}\n`);
+  // The project's own file, or nothing is written (`ownPath`, ADR-0270).
+  writeText(ownPath(root, resolve(root, PATHS.timeline)), `${lines.join('\n')}\n`);
   return { file: PATHS.timeline, events: events.length };
 }

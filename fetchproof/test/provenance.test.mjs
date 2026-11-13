@@ -5,7 +5,7 @@
 import { test, describe, assert, makePassingProject, makeProject, corrupt, tempDir, fs, path, appendLine, requireSymlink } from './harness.mjs';
 import { PATHS, resolve, sha256, writeText, readText } from '../lib/core.mjs';
 import { verifyHandoff } from '../lib/handoff.mjs';
-import { appendFetch, verifyLedger, repairLedgerTail, rebuildLedger, withLock, entryHash, isLineEndingRewrite, hashText } from '../lib/provenance.mjs';
+import { appendFetch, verifyLedger, repairLedgerTail, rebuildLedger, withLock, entryHash, isLineEndingRewrite, hashText, recordOverride } from '../lib/provenance.mjs';
 import { runPreflight } from '../lib/preflight.mjs';
 import { readCorpus } from '../lib/corpus.mjs';
 import { traceOf } from '../lib/corpus.mjs';
@@ -646,4 +646,37 @@ test('a ledger another program will not let the tail repair read is not "ledger-
   // The other program lets go: the torn tail is dropped.
   const repaired = repairLedgerTail(dir);
   assert.deepEqual([repaired.repaired, repaired.reason], [true, 'tail-dropped'], JSON.stringify(repaired));
+});
+
+// Round 7 of the phase-2 review of the locks (2026-11-13), F1 and F3: a clone can carry a link at the ledger to a file
+// outside the project. `doctor --fix-arity` repaired the file the link named - emptied it, or wrote it over and back
+// lossily though the repair was refused - and every reader read it: the chain's checks quoted JSON.parse's reading of its
+// first characters. A ledger that is not the project's own file is refused by the writers, `LINK_OUT`, nothing looked at
+// or written, and read by the readers as no ledger, named for the link it is - none of its text (ADR-0270). The override
+// log a GATE_OFF records is refused the same way. A ledger linked to a file of the project is the project's own.
+test('a ledger that is a link out of the project is never repaired, rebuilt or quoted, and an override log so linked is never written', () => {
+  const SECRET = 'not-a-ledger-fake-secret';
+  const outside = path.join(tempDir('fp-ledger-outside-'), 'notes.txt');
+  const text = `${SECRET} line one\n{"seq":1,"op":"scrape","note":"${SECRET}"`;
+  writeText(outside, text);
+  const dir = makePassingProject();
+  const ledger = resolve(dir, PATHS.ledger);
+  fs.rmSync(ledger);
+  requireSymlink(outside, ledger, 'a link at the ledger to a file outside the project');
+  const refusedSo = (err) => err?.code === 'LINK_OUT' && err.message.startsWith(`${PATHS.ledger} is a link that leads out of the project.`) && !err.message.includes(SECRET);
+  assert.throws(() => repairLedgerTail(dir), refusedSo, 'the tail repair');
+  assert.throws(() => rebuildLedger(dir, (entry) => entry), refusedSo, 'the rebuild');
+  assert.equal(fs.readFileSync(outside, 'utf8'), text, 'the file the link names was written');
+  const chain = verifyLedger(dir);
+  assert.equal(chain.present, false, JSON.stringify(chain).slice(0, 300));
+  assert.deepEqual(chain.problems.map((p) => p.rule), ['ledger-missing']);
+  assert.ok(chain.problems[0].detail.startsWith(`${PATHS.ledger} is a link that leads out of the project - not read; `), chain.problems[0].detail);
+  const verdict = runPreflight(dir);
+  assert.ok(!JSON.stringify(verdict).includes(SECRET), 'a reader quoted the file the link names');
+  // The override log, linked out: GATE_OFF's record is refused, and the file it names is left as it was.
+  const log = path.join(path.dirname(outside), 'overrides.txt');
+  writeText(log, 'kept\n');
+  requireSymlink(log, resolve(dir, PATHS.overrides), 'a link at research/overrides.log to a file outside the project');
+  assert.throws(() => recordOverride(dir, 'GATE_OFF', 'edit gate'), (err) => err?.code === 'LINK_OUT', 'the override record');
+  assert.equal(fs.readFileSync(log, 'utf8'), 'kept\n', 'the override was written through the link');
 });

@@ -21,7 +21,7 @@ import crypto from 'node:crypto';
 import { threadId } from 'node:worker_threads';
 import {
   PATHS, GENESIS, resolve, exists, projectFile, readText, readTextOrAbsent, ensureDir, appendLine,
-  canonicalJson, sha256, nowIso, writeText,
+  canonicalJson, sha256, nowIso, writeText, ownPath, realPath,
 } from './core.mjs';
 import { readLedger, ledgerOf } from './corpus.mjs';
 import { rawPath, spelledOnDisk, TWO_SPELLINGS, misspellingFix } from './corpus.mjs';
@@ -46,7 +46,10 @@ import { kitCommand } from './core.mjs';
 // it would expire precisely during the slow fetch it exists to protect.
 const STUB_STALE_MS = 30_000;
 const FOREIGN_STALE_MS = 15 * 60_000;
-/** How long a collector waits on another's lock - and, once a page is paid for, on a file another program holds (`appendFetch`). */
+/**
+ * How long a collector waits on another's lock - and, once a page is paid for, on the files another program holds between
+ * its fetch and its entry, in all (`appendFetch`, `collectOne`'s `stretchWaits`).
+ */
 export const LOCK_WAIT_MS = 120_000;
 const held = new Map(); // the lock file, resolved -> { token, depth }
 
@@ -794,9 +797,15 @@ export function chainProblems(entries) {
  * chain broken by the kit itself - whenever the program let the append through (round 4 of the phase-2
  * review of the locks, 2026-11-10, F1's class). `waitMs` waits out a sharing violation past the reading's retry
  * (`readFileState`), for an entry recording a fetch already paid for (`appendFetch`).
+ *
+ * And a ledger that is not the project's own file - a link at its name or on its path leading out of the project, one
+ * that names nothing, a loop - is refused before it is read, `LINK_OUT` (`ownPath`, ADR-0270): read through, a clone's
+ * link passed this check, and once the page was paid for the entry was appended to the file the link named, outside the
+ * project; a dangling one created that file (the phase-2 review of the locks, round 7, 2026-11-13, F1). `runResearch`
+ * asks this before the first fetch, so such a ledger costs nothing.
  */
 export function assertAppendable(root, { waitMs = 0, sleep: pause = sleep } = {}) {
-  const text = readTextOrAbsent(resolve(root, PATHS.ledger), null, { waitMs, sleep: pause });
+  const text = readTextOrAbsent(ownPath(root, resolve(root, PATHS.ledger)), null, { waitMs, sleep: pause });
   const ledger = ledgerOf(text);
   if (ledger.problems.length) {
     const err = new Error(
@@ -842,12 +851,16 @@ export function assertAppendable(root, { waitMs = 0, sleep: pause = sleep } = {}
  * (`LOCK_WAIT_MS`), through `sleep`: a program holding the ledger for a moment once the page was fetched - a sync client
  * reading it - left the page paid for and unrecorded, and the next run paid for it again (round 6 of the phase-2 review of
  * the locks, 2026-11-13, F1). Given up there, the page is fetched and paid for again by a later run (ADR-0240).
+ *
+ * `waitMs`, where given, is what is left of the budget the caller's page waits out of - a number, or a function asked
+ * at each step (`collectOne`'s `stretchWaits`): the reading and the append each had the whole two minutes, so with the
+ * capture's reading before them one page could wait about six (the phase-2 review of the locks, round 7, 2026-11-13, F6).
  */
-export function appendFetch(root, fields, { fetched = false, sleep: pause = sleep } = {}) {
-  const waitMs = fetched ? LOCK_WAIT_MS : 0;
+export function appendFetch(root, fields, { fetched = false, sleep: pause = sleep, waitMs: given = null } = {}) {
+  const budget = () => (!fetched ? 0 : typeof given === 'function' ? given() : (given ?? LOCK_WAIT_MS));
   return withLock(root, () => {
     // Validate the ledger BEFORE writing to it (the reasons are on assertAppendable).
-    const ledger = assertAppendable(root, { waitMs, sleep: pause });
+    const ledger = assertAppendable(root, { waitMs: budget(), sleep: pause });
 
     const last = ledger.entries[ledger.entries.length - 1] ?? null;
     const entry = {
@@ -881,14 +894,18 @@ export function appendFetch(root, fields, { fetched = false, sleep: pause = slee
     }
     if (fields.sourceOmitted) entry.sourceOmitted = String(fields.sourceOmitted);
     entry.entrySha256 = entryHash(entry);
-    appendLine(resolve(root, PATHS.ledger), JSON.stringify(entry), { retry: true, waitMs, sleep: pause });
+    appendLine(resolve(root, PATHS.ledger), JSON.stringify(entry), { retry: true, waitMs: budget(), sleep: pause });
     return entry;
   });
 }
 
-/** Overrides are unchained and go to their own log - nothing else maintains the chain. */
+/**
+ * Overrides are unchained and go to their own log - nothing else maintains the chain. The log is the project's own file
+ * or nothing is appended (`ownPath`, ADR-0270): doctor and the commit gate appended through a clone's link to the file it
+ * named (the phase-2 review of the locks, round 7, 2026-11-13, F1's class).
+ */
 export function recordOverride(root, kind, detail = '') {
-  return appendLine(resolve(root, PATHS.overrides), `${nowIso()}\t${kind}\t${detail}`);
+  return appendLine(ownPath(root, resolve(root, PATHS.overrides)), `${nowIso()}\t${kind}\t${detail}`);
 }
 
 // ---------------------------------------------------------------- verify
@@ -915,13 +932,19 @@ export function recordOverride(root, kind, detail = '') {
  * 2026-11-04, FP-035 (B-5), FP-049 (E-6)).
  */
 export function verifyLedger(root, { corpus = null } = {}) {
+  // The project's real path once, not once a file - the ledger's own judgement included (`readLedger`'s `realRoot`,
+  // ADR-0270). If it cannot be resolved, projectFile resolves it for each file and judges each as it always did.
+  let realRoot = null;
+  try { realRoot = realPath(root); } catch { /* left to projectFile */ }
   // With no snapshot given, the ledger alone is read: `readCorpus` also read, parsed and
   // sketched every capture, for an index and a fingerprint this walk never looks at (FP-016).
-  const ledger = corpus ? corpus.ledger : readLedger(root);
+  const ledger = corpus ? corpus.ledger : readLedger(root, { realRoot });
   const problems = [...ledger.problems.map((p) => ({ rule: 'ledger-unparsed', ...p }))];
 
   if (!ledger.present) {
-    return { present: false, ok: false, entries: [], problems: [{ rule: 'ledger-missing', detail: `${PATHS.ledger} is absent` }], lineEndings: [] };
+    // A ledger that leads out of the project is not read (`readLedger`, ADR-0270), and named so, not "absent".
+    const detail = ledger.outside ? `${PATHS.ledger} ${ledger.outside.what} - not read; ${ledger.outside.fix}` : `${PATHS.ledger} is absent`;
+    return { present: false, outside: ledger.outside ?? null, ok: false, entries: [], problems: [{ rule: 'ledger-missing', detail }], lineEndings: [] };
   }
 
   const lineEndings = [];
@@ -934,10 +957,6 @@ export function verifyLedger(root, { corpus = null } = {}) {
     named.push({ entry, file: entry.raw, hash: entry.bodySha256, what: 'capture' });
     if (entry.source) named.push({ entry, file: entry.source, hash: entry.sourceSha256, what: 'source' });
   }
-  // The project's real path once, not once a file. If it cannot be resolved, projectFile
-  // resolves it for each file and judges each as it always did.
-  let realRoot = null;
-  try { realRoot = fs.realpathSync(root); } catch { /* left to projectFile */ }
   const looked = new Map();   // the name as an entry spells it -> where it is, then what its bytes hash to
   const listings = new Map(); // each folder's listing, for the spelling on disk
   const look = (file) => {
@@ -1049,14 +1068,19 @@ export function verifyLedger(root, { corpus = null } = {}) {
  */
 export function repairLedgerTail(root) {
   const file = resolve(root, PATHS.ledger);
+  // A ledger that is not the project's own file is refused before anything is looked at or written, `LINK_OUT`
+  // (`ownPath`, ADR-0270): repaired through a clone's link, the file it named was emptied, or written over and back
+  // lossily, though the repair was refused (the phase-2 review of the locks, round 7, 2026-11-13, F1).
+  ownPath(root, file);
   // Look before locking: the lock lives in research/raw/, and creating that folder makes
   // any directory a gated project (a gate marker). No ledger, nothing to repair.
   if (!exists(file)) return { repaired: false, reason: 'ledger-missing' };
   return withLock(root, () => {
     // A ledger that is there and cannot be read is refused, FILE_UNREADABLE (`readTextOrAbsent`, ADR-0252), where a
     // reading another program refused for a moment answered "ledger-missing", and doctor printed "no repair made:
-    // ledger-missing" of a ledger on disk (named not covered by ADR-0252, the sweep of its class, 2026-11-10).
-    const text = readTextOrAbsent(file, null);
+    // ledger-missing" of a ledger on disk (named not covered by ADR-0252, the sweep of its class, 2026-11-10). Judged
+    // again under the lock, as it is read.
+    const text = readTextOrAbsent(ownPath(root, file), null);
     if (text === null) return { repaired: false, reason: 'ledger-missing' };
     const lines = text.split(/\r?\n/);
     while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
@@ -1093,7 +1117,9 @@ export function repairLedgerTail(root) {
  * that is broken for any reason other than the hashes it is about to recompute.
  */
 export function rebuildLedger(root, migrate, { note = 'metadata migration' } = {}) {
-  // As repairLedgerTail: taking the lock would create research/raw/ where no ledger is.
+  // As repairLedgerTail: a ledger that is not the project's own file is refused, `LINK_OUT` (ADR-0270), and taking the
+  // lock would create research/raw/ where no ledger is.
+  ownPath(root, resolve(root, PATHS.ledger));
   if (!exists(resolve(root, PATHS.ledger))) {
     return { rebuilt: false, reason: 'ledger-missing', problems: [{ rule: 'ledger-missing', detail: `${PATHS.ledger} is absent` }] };
   }

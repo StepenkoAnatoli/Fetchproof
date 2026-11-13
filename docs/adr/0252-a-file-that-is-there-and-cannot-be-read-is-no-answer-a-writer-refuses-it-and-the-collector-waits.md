@@ -511,7 +511,8 @@ Decided:
    is read as the amendment of 2026-11-10 to ADR-0237 reads a refusal before the first provider call - nothing charged,
    the queue paused in research.mjs's words - and the pause now says "research.mjs refused before it paid for a page",
    true of both, where "before its first provider call" is not true of a refusal met after the run's searches. A
-   measured page or more pauses nothing, as before (ADR-0149, decision 4). Item 4 of this ADR's Decision covers the
+   measured page or more pauses nothing, as before (ADR-0149, decision 4). *(Amended below, 2026-11-13, item 1: it
+   pauses too, the page charged - with no pause, one check ran every queued request into the same refusal.)* Item 4 of this ADR's Decision covers the
    page's refusals so, and its Consequences' "charged at its reservation, unmeasured" no longer holds: such a run is
    charged what it measured.
 5. **The audit render reads its corpus as a writer reads** (F3). `readCorpus(root, { strict: true })` reads the
@@ -599,3 +600,102 @@ Trigger to revisit: a hold seen to outlast the two minutes between a fetch and i
 the capture at the next run, which ADR-0240 decides against today; a capture the render could not read seen in an
 immutable audit's verdict - then the render reads the captures strictly; the pages a refused run paid seen missing from
 `research.mjs --status` - then the usage row written before research.mjs exits.
+
+## Amendment, 2026-11-13 - a refusal after a paid page pauses the queue, a refusal is said by its cause, a source not kept is removed, the waits after a fetch share one budget, and the strict reading reads the override log and a folder as the gate does
+
+Round 7 of the phase-2 review of the locks (2026-11-13, fresh eyes on `5e8af0b`, the amendment above as built) and the
+peer's re-review of `5e8af0b` (2026-11-13) found, in this record's area, these gaps, each measured with their probes and
+driven again on `9f8fd60` and on this change:
+
+- **F2 (money, a regression of the amendment above).** Its item 4 made research.mjs report what a page's refusal had
+  measured, and kept "a measured page or more pauses nothing, as before (ADR-0149, decision 4)". A refusal met once a
+  page is paid for - the ledger's append refused by a read-only ledger, a capture's write by a full disk, a table's
+  rename - is the collector's, and the next request meets it: three queued requests ran three research children, paid
+  three pages and failed, each for good, and Resume after the repair found nothing left to collect. Before the
+  amendment above such a run sent no report, and the queue paused on it as unmeasured.
+- **F4 (words).** research.mjs prints a refusal of the kit's own as "research: " and its message, whose lines end in a
+  remedy. auto-collect took the output's last line for the pause and the request's result: for the collector's lock a
+  live run holds, "If that holder is genuinely gone, delete the lock file." - the remedy without its cause, said of a
+  run still collecting.
+- **F5 (data).** A source sibling the collector wrote and could not read back for its hash (item 1 above) was recorded
+  "not kept", and stayed: every later reading of the corpus named it a file no fetch names, to be removed.
+- **F6 (time).** Item 1's three waits - the capture's reading for its hash, the ledger's reading, the append - each had
+  `LOCK_WAIT_MS` of its own: one page could hold the collector's lock about six minutes between its fetch and its
+  entry, 358,860 ms measured, with nothing said, where the Consequences above say "up to two minutes".
+- **F7 (money).** research/raw linked out of the project was judged only by the capture's write, after the page was
+  paid for (ADR-0270).
+- **C64-F1 (data).** Item 5's strict reading left research/overrides.log out: read as no overrides while another program
+  held it, a new version recorded "overrides-recorded: false" over a log that holds some.
+- **C64-F2 (stuck).** Item 5's strict reading refused a folder at research/SOURCES.md, BRIEF.md or kit.json, which the
+  gate reads as no file and passes - the audit of a passing corpus refused - and told a loop there to wait for another
+  program.
+
+Decided:
+
+1. **A refusal after a paid page pauses the queue** (F2). A failed exit that reports, nothing stopped and nothing
+   interrupted, is read as research.mjs's refusal whatever it measured - research.mjs exits 0 for a run whose pages
+   failed, the request's own outcome, and a failed exit only for its refusals and for a credit stop, which the report
+   names (`stoppedOn`) - so the run is settled at what it measured, the request is failed in research.mjs's words, and
+   the queue pauses in them: "research.mjs refused after it paid for 1 page(s) during request <id> in <project>; 1
+   page(s) were charged, and the requests after it wait. Fix the cause, then press Resume. research.mjs said: ...". A
+   measured 0 keeps the words of the amendment above. Its item 4's "a measured page or more pauses nothing, as before"
+   no longer holds, and ADR-0149's decision 4 and ADR-0237's amendment of 2026-11-10 are amended with it.
+2. **A refusal is said by its cause** (F4). The pause and the request's result take the last line of research.mjs's
+   output that begins "research: " - a refusal's first line, which names its cause - and the output's last line where
+   none does, as before.
+3. **A source sibling written and not read back is removed** (F5). `writeSource` removes the sibling it wrote when its
+   reading for the hash is refused, so "not kept" is so. A removal the hold refuses too is said: "<file> cannot be read
+   (EBUSY) - written, and not recorded: it cannot be read for its hash, so no entry vouches for it; remove it once it
+   can be read".
+4. **The waits between a fetch and its entry share one budget, and are said** (F6, `stretchWaits`). The capture's
+   reading for its hash, the ledger's reading and the append wait out of `LOCK_WAIT_MS`, taken when the fetch returns;
+   past it a step is given its first tries alone, 0.6 s, so a page waits at most two minutes and three times 0.6 s.
+   Once a step waits past its first tries the run says so, once: `waiting    up to 120s for research/raw/<capture> -
+   another program holds it; the page is paid for, and is recorded once the file can be read`. Measured on this
+   change: the capture held for all a wait of its own allowed, then the ledger's reading, 120,240 ms in all, and the
+   refusal says what the page leaves (item 2 of the amendment above).
+5. **research/raw is judged before the fetch** (F7), by ADR-0270's rule: leading out of the project, it is refused,
+   `LINK_OUT`, nothing paid.
+6. **The strict reading reads the override log, and a folder as the gate reads it** (C64-F1, C64-F2). `readCorpus`'s
+   strict reading reads research/overrides.log with the rest - one that is there and cannot be read refuses the render,
+   `FILE_UNREADABLE`, nothing written - and reads a folder at a file's name as the gate does, as no file; a link that
+   loops, names nothing or leads out of the project is refused as one, `LINK_OUT` (ADR-0270).
+
+**Freeze (ADR-0117).** No command, flag, configuration key, error code, check or file format is added here: item 1 is
+the queue's existing pause on one more exit, items 2 and 3 are words and a removal, item 4 a bound and a line of the
+run's log, item 6 `FILE_UNREADABLE`'s refusal at one more file and one refusal fewer; item 5 and `LINK_OUT` are
+ADR-0270's, which records their lift. The freeze is lifted for these by the owner's instruction of 2026-11-06 to do
+every fix the audits found (the brief `fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words") and the
+owner's decisions of 2026-11-08 (`fetchproof-audit-rest-owner-decisions.md`, D4: keep the freeze, record the lift per
+item).
+
+Rejected alternatives:
+
+- **Telling such a refusal by a field of the report research.mjs sends** (the trigger of ADR-0237's amendment of
+  2026-11-10). The report is ADR-0149's three fields, which auto-collect requires exactly; a fourth changes the format,
+  and research.mjs's exits already tell the two apart: a failed exit that reports is a refusal, or a credit stop, which
+  the report names.
+- **Pausing only for the refusals the collector cannot outlive** - a read-only file, a full disk - and not for a hold.
+  The report does not say which, and a hold past two minutes meets the next request as surely.
+- **A budget of its own for each step, shorter.** The bound would hold, but one long hold on one file - a sync client
+  reading the ledger, the common case - would be refused sooner than it is.
+- **Leaving the sibling, named in `sourceOmitted`.** Every reading of the corpus would name it, to be removed by hand.
+- **The output's first line for the cause.** The run prints its progress first.
+
+Consequences:
+
+- A refusal after a paid page pauses the queue, the page charged; Resume without the repair lets the next request meet
+  it, one request for each Resume, as for a refusal before the first page.
+- A page waits at most about two minutes between its fetch and its entry, said once a step waits past 0.6 s; a hold on
+  the capture and then on the ledger refuses the page sooner, where it was recorded after up to six minutes.
+- A render refuses while the override log is held; a folder at SOURCES.md, BRIEF.md or kit.json no longer refuses it.
+- Tests: offline. New: in `auto-reservation.test.mjs`, the real research child refused once it paid for a page, the
+  queue paused in its words with the page charged and the next request collected after the repair and Resume, and a
+  refusal of several lines paused on and failed in its cause line; in `collect.test.mjs`, a source sibling written and
+  not read back removed, and the waits after a fetch bounded by one budget and said; in `audit.test.mjs`, a folder at
+  SOURCES.md, BRIEF.md or kit.json rendered, a loop there refused, and an override log held refusing the render.
+  Changed: the tests that asserted no pause after a failed exit that measured pages - `auto-reservation.test.mjs`,
+  `panel.test.mjs`, `requests.test.mjs` - assert the pause.
+
+Trigger to revisit: a pause on a failed exit seen for a condition of the request's own - then research.mjs says which in
+its report; a hold seen to need both two-minute waits - then a budget for each file.

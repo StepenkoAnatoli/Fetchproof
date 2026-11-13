@@ -38,7 +38,7 @@
 // characters of nothing"`, and it is not meant to.
 
 import fs from 'node:fs';
-import { resolve, exists, readText, writeText, sha256, PATHS, HEADERS } from './core.mjs';
+import { resolve, exists, readText, writeText, sha256, PATHS, HEADERS, ownPath, leadsOut } from './core.mjs';
 import { readLedger, readCaptures, parseTable, CAPTURE_MAX_BYTES } from './corpus.mjs';
 import { appendFetch, withLock } from './provenance.mjs';
 import { printableLine } from './render.mjs';
@@ -118,7 +118,8 @@ export function unrecordedDetail({ files, rows }) {
  */
 export function readPrior(root, { entries = null, onDisk = null } = {}) {
   const abs = resolve(root, PRIOR_PATH);
-  const text = readText(abs, null);
+  // A prior that is not the project's own file is not read (`leadsOut`, ADR-0270): the brief quotes it whole.
+  const text = leadsOut(root, abs) ? null : readText(abs, null);
   const list = entries ?? [];
   const entry = priorOf(list);
   const scrapesBefore = entry
@@ -254,7 +255,8 @@ export function registerPrior(root, text, { at = null } = {}) {
     const refusal = priorRefusal(root, text, { entries, onDisk });
     if (refusal) throw refused(refusal);
     const body = `${String(text).trim()}\n`;
-    const abs = resolve(root, PRIOR_PATH);
+    // The project's own file, or nothing is written (`ownPath`, ADR-0270).
+    const abs = ownPath(root, resolve(root, PRIOR_PATH));
     writeText(abs, body);
     try {
       const entry = appendFetch(root, {

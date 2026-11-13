@@ -172,5 +172,8 @@ if (!held.includes(result.slug) && others.length) {
     + 'Audits are never rewritten, so both chains stay; `audit.mjs --list` shows them, and\n'
     + '`--zip` needs to be told which one.\n');
 }
+// The slug is a name the render wrote under, so it is spelled in the family's alphabet - lower-case letters, digits,
+// hyphens and dots - and the command below runs nothing else when pasted (`auditTarget`'s 'alphabet'): a clone's continued
+// key `x$(whoami)` was printed here as it was (the peer's re-review of 5e8af0b, 2026-11-13, C64-F6).
 const topicFlag = others.length ? ` --topic ${shown(result.slug)}` : '';
 process.stdout.write(`\nOne attachment instead of ${result.subtopics.length + 1} pastes:\n  ${kitCommand('audit.mjs', `--zip${topicFlag}`)}\n`);

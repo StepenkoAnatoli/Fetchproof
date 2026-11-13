@@ -50,6 +50,11 @@ records together; another durable file or measurement format is not needed.
    failed exit whose valid report is 0, nothing stopped or interrupted. It is settled at 0,
    which refunds its allowance, and pauses in research.mjs's words, so the next request waits
    for the operator instead of meeting the same refusal.)*
+   *(Amended by ADR-0252 and ADR-0237, 2026-11-13: so does a refusal after a paid page - a failed
+   exit whose valid report counts pages, nothing stopped or interrupted, is research.mjs's refusal,
+   since it exits 0 for a run whose pages failed. It is settled at what it measured and pauses in
+   research.mjs's words; with no pause, one check ran every queued request into it, each paying its
+   page.)*
 4. Missing, invalid, duplicate or over-allowance reporting retains the full admitted
    charge and an actual-spend-unknown pause. A spawn failure without a valid report follows
    the same conservative policy, even if it might have attempted no page. A valid measured

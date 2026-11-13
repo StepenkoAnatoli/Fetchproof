@@ -2039,6 +2039,8 @@ test('new-project --force on a project whose ledger holds entries exits 2 and ch
 // manifest does not record is the manifest's to restore, or moved out (ADR-0250, amended 2026-11-13).
 // The peer's re-review of 364f88c (2026-11-13), C61-F3: the restore named, `git checkout -- <file>`, leaves line ends a
 // checkout rewrote as they are; the restore named now writes the file as git holds it (audit.test.mjs runs it).
+// The peer's re-review of 5e8af0b (2026-11-13), C64-F5: that restore is a committed audit's; one staged and not yet
+// committed is restored from the index, and the remedy names both (audit.test.mjs runs the staged one).
 test('a render meeting an audit that holds other bytes is refused before anything is written: its words and remedy, exit 1, no stack', async () => {
   const { writeAudit } = await import('../lib/audit.mjs');
   const root = makePassingProject();
@@ -2057,8 +2059,9 @@ test('a render meeting an audit that holds other bytes is refused before anythin
   const before = tree();
   const reason = `refusing to overwrite ${sub}: an audit is immutable, and these bytes differ from the ones already there`;
   const fix = `research/audits/index.json records ${sub}, so it stays as it is: render without --force, which keeps it - and if it `
-    + `was changed since it was written, restore it as git holds it, line ends included: git rm --cached ${sub}, then `
-    + `git -c core.autocrlf=false -c core.eol=lf checkout HEAD -- ${sub} (git checkout -- ${sub} alone leaves line ends a `
+    + `was changed since it was written, restore it as git holds it, line ends included: committed, git rm --cached ${sub}, then `
+    + `git -c core.autocrlf=false -c core.eol=lf checkout HEAD -- ${sub}; staged and not yet committed, delete ${sub}, then `
+    + `git -c core.autocrlf=false -c core.eol=lf checkout -- ${sub} (git checkout -- ${sub} alone leaves line ends a `
     + 'checkout rewrote as they are) - then run again';
 
   let rendered;

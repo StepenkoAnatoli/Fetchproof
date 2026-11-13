@@ -289,8 +289,10 @@ function provenance(corpus) {
   const chain = corpus.chain ?? verifyLedger(corpus.root, { corpus });
 
   if (!chain.present) {
-    return [finding('fail', 'provenance', 'ledger-missing',
-      `${PATHS.ledger} is absent - evidence must be fetched, not typed, and the ledger is what proves it`)];
+    // A ledger that leads out of the project is not read (`readLedger`, ADR-0270), and is named so, not "absent".
+    return [finding('fail', 'provenance', 'ledger-missing', chain.outside
+      ? `${PATHS.ledger} ${chain.outside.what} - not read, so nothing proves the evidence was fetched; ${chain.outside.fix}`
+      : `${PATHS.ledger} is absent - evidence must be fetched, not typed, and the ledger is what proves it`)];
   }
   // Which repair applies to an unparsed line. `doctor --fix-arity` drops a torn LAST line - an
   // interrupted append - and nothing else; a broken line inside the chain is restored from git.
@@ -1535,8 +1537,11 @@ function corpusShape(corpus) {
     // hygiene names a malformed ID (as a fail, beside duplicate-id); echoing it here as a warn
     // would report one typo twice.
     if (problem.kind === 'malformed-id' || problem.kind === 'table-split') continue;   // hygiene's, as a fail
+    // A file of the corpus that leads out of the project through a link, or whose link names nothing or loops, is not read
+    // (`file-outside`, ADR-0270), and blocks as a capture outside does (ADR-0076): the corpus has to live in the project.
     const blocking = problem.kind === 'raw-dangling' || problem.kind === 'plan-unparsed' || problem.kind === 'kit-unparsed'
-      || problem.kind === 'capture-outside' || problem.kind === 'raw-outside' || problem.kind === 'capture-too-large' || problem.kind === 'capture-unreadable';
+      || problem.kind === 'capture-outside' || problem.kind === 'raw-outside' || problem.kind === 'capture-too-large' || problem.kind === 'capture-unreadable'
+      || problem.kind === 'file-outside';
     out.push(finding(blocking ? 'fail' : 'warn', 'corpus-shape', problem.kind,
       `${problem.artifact ?? ''}${problem.line ? `:${problem.line}` : ''} ${problem.detail ?? problem.file ?? ''}`.trim(),
       { line: problem.line, file: problem.file }));

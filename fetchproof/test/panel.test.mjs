@@ -467,7 +467,10 @@ test('while the panel\'s own cycle collects, the meter\'s lock is free, settings
     const meter = readAutoCollect(m.env);
     assertEqual(meter.settings.intervalMinutes, 7, 'the settlement put back a meter read before the settings were saved');
     assertEqual(meter.spent.pages, 1, 'the run was not settled at its one measured page');
-    assertEqual(meter.paused, '');
+    // A failed exit that reports is one of research.mjs's refusals, and pauses the queue in its words, whatever it
+    // measured (round 7 of the phase-2 review of the locks, 2026-11-13, F2); the in-flight pause is gone either way.
+    assert(meter.paused.startsWith('research.mjs refused after it paid for 1 page(s) during request '), JSON.stringify(meter.paused));
+    assert(meter.paused.endsWith('research.mjs said: offline failed exit'), meter.paused);
     assertEqual(fs.readdirSync(m.dir).filter((name) => name.startsWith('fetchproof.autocollect.lock')).join(), '', 'a meter lock or claim was left');
   } finally { await ctx.panel.close(); }
 });
@@ -513,6 +516,24 @@ test('the brief is read from the project and never written', async () => {
     assertEqual(res.status, 200);
     assert(res.json.text.includes('Reviewed by: agent'));
     assertEqual((await api(ctx, '/api/brief', {})).status, 404);
+  } finally { await ctx.panel.close(); }
+});
+
+// Round 7 of the phase-2 review of the locks (2026-11-13), F3's class: a clone's link at research/BRIEF.md to a file
+// outside the project had the panel serve the file it named. The panel shows only the project's own files (ADR-0270): a
+// brief that leads out of the project is refused, and nothing of what it names is sent.
+test('a brief that is a link out of the project is refused, and nothing of the file it names is sent', async () => {
+  const project = makeProject(undefined, { content: true });
+  const brief = path.join(project, 'research', 'BRIEF.md');
+  fs.rmSync(brief, { force: true });
+  const outside = path.join(tempDir(), 'notes.md');
+  writeText(outside, '# Notes\n\nfake-secret-beside-the-clone\n');
+  requireSymlink(outside, brief, 'a link at research/BRIEF.md to a file outside the project');
+  const ctx = await started({ project });
+  try {
+    const res = await api(ctx, '/api/brief');
+    assertEqual(res.status, 403, res.text);
+    assert(!res.text.includes('fake-secret-beside-the-clone'), res.text);
   } finally { await ctx.panel.close(); }
 });
 
