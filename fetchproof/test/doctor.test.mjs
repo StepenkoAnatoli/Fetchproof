@@ -1772,6 +1772,42 @@ test('doctor names the proxy variable Node reads for each kind of request', () =
   assert.ok(old.detail.startsWith('https_proxy is set, but'), `an old Node's warning named a variable Node would not read: ${old.detail}`);
 });
 
+// The fresh-eyes review of the transport fixes (2026-11-09), F3: with the browser route chosen and
+// an https:// proxy, the proxy finding passed - Node's fetch can use that proxy - and doctor said
+// READY, while the browser route's guard refused every render at its start (ADR-0198). The finding
+// now warns in the refusal's own words, read from the environment as the guard child reads it; with
+// NO_PROXY=* the guard reads no proxy, and another transport has no guard (ADR-0246).
+test('with the browser route chosen, doctor warns of a proxy its guard refuses, in the refusal\'s words', () => {
+  // The operator's own NO_PROXY is not this test's.
+  const proxyFindings = (env) => nodeFindings('24.21.0', { no_proxy: undefined, NO_PROXY: undefined, ...env }).filter((x) => x.name === 'proxy');
+  const [node, refused, ...more] = proxyFindings({ FETCHPROOF_TRANSPORT: 'browser', HTTPS_PROXY: 'https://user:s3cret@proxy.corp:8443' });
+  assert.equal(node.severity, 'pass', 'Node\'s fetch can use an https:// proxy, and the line that says so stands');
+  assert.ok(refused, 'doctor said nothing of the renders the browser route refuses');
+  assert.equal(refused.severity, 'warn');
+  assert.match(refused.detail, /^the browser transport \(FETCHPROOF_TRANSPORT\) refuses every render behind this proxy: the configured proxy https:\/\/proxy\.corp:8443 is not a plain-HTTP proxy/, refused.detail);
+  assert.match(refused.detail, /It was read from HTTPS_PROXY, the first of https_proxy, HTTPS_PROXY, http_proxy, HTTP_PROXY that is set/);
+  assert.match(refused.fix, /another transport/);
+  assert.ok(!`${refused.detail} ${refused.fix}`.includes('s3cret'), 'doctor printed the proxy\'s password');
+  assert.deepEqual(more, []);
+  // An http proxy the guard cannot speak to beside a plain-HTTP https one, chosen in the machine
+  // config: named by its variable, beside Node's own warning about it.
+  const { env: configured } = machine({ config: { role: 'collector', transport: 'browser' } });
+  const socks = machineHealth({ env: { ...configured, FETCHPROOF_TRANSPORT: undefined, no_proxy: undefined, NO_PROXY: undefined, HTTPS_PROXY: 'http://proxy.corp:3128', https_proxy: undefined, HTTP_PROXY: 'socks5://proxy.corp:1080', http_proxy: undefined },
+    probe: READY, nodeVersion: '24.21.0', execArgv: [] }).filter((x) => x.name === 'proxy');
+  assert.deepEqual(socks.map((x) => x.severity), ['warn', 'warn'], JSON.stringify(socks));
+  assert.match(socks[1].detail, /^the browser transport \(machine config\) refuses every render behind this proxy: the configured proxy socks5:\/\/proxy\.corp:1080 .* It was read from HTTP_PROXY/, socks[1].detail);
+  // Nothing to say where the guard would start the render, or where it does not run.
+  for (const env of [
+    { FETCHPROOF_TRANSPORT: 'browser', HTTPS_PROXY: 'https://proxy.corp:8443', NO_PROXY: '*' },
+    { FETCHPROOF_TRANSPORT: 'browser', HTTPS_PROXY: 'http://proxy.corp:3128' },
+    { FETCHPROOF_TRANSPORT: 'browser', HTTPS_PROXY: 'proxy.corp:3128' },
+    { FETCHPROOF_TRANSPORT: 'http-keyless', HTTPS_PROXY: 'https://proxy.corp:8443' },
+  ]) {
+    const said = proxyFindings(env);
+    assert.ok(said.length && said.every((x) => !x.detail.startsWith('the browser transport')), `${JSON.stringify(env)}: ${JSON.stringify(said)}`);
+  }
+});
+
 test('doctor reports the Node line: supported, odd and short-lived, or below the floor', () => {
   assert.equal(find(nodeFindings('24.21.0'), 'node').severity, 'pass');
   const odd = find(nodeFindings('25.9.0'), 'node');

@@ -120,3 +120,17 @@ entrypoint refuses below the stated floor. Until the owner answers, (a).
   moves the READMEs and doctor together.
 - Node 22 reaching end of life (2027-04-30, ADR-0046's trigger): the stated floor becomes 24, and
   `belowStatedFloor` and `STATED_NODE_FLOOR` with it.
+
+## Amendment, 2026-11-09 - `checkNode`'s advice names the floor doctor holds
+
+The fresh-eyes review of the transport fixes (2026-11-09), F4, found decision 1's words left in the other
+message. `checkNode` stayed at major 22, as decision 3 says, and its advice to a Node below it stayed
+"install Node 22+ from nodejs.org, then reopen the terminal", which artifact, collect-remote, disclosure,
+mcp-server and selftest's refusal print. Since decision 1 doctor fails 22.0 to 22.22.0, so a reader who
+followed that advice was failed by the next run of doctor: the alternative this ADR rejected for doctor's
+own finding, keeping "22 or newer" below 22, left in place in `checkNode`. The advice is now
+`INSTALL_STATED_FLOOR`, the words `nodeLine` gives a 22 below the stated floor: "install Node 22.22.1 or
+newer on the 22 line, or Node 24 (Active LTS) from nodejs.org, then reopen the terminal". Its reason,
+"this kit needs 22 or newer", still names the floor the command enforces. Decision 3 and the owner's open
+question stand: the words changed, not the floor. A support-policy test holds the advice to the floor
+doctor passes.

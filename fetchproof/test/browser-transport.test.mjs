@@ -229,6 +229,30 @@ test('a body the browser could not decode, or one cut off, is a failure naming t
   assert.equal(scrapeWith(asked, PAGE, netLog([[asked, 200, { netError: -3 }]], { constants: named })).ok, true);
 });
 
+// The fresh-eyes review of the transport fixes (2026-11-09), F2, on this route: any 2xx the net log
+// named was kept as the page, a 206 Partial Content too (found by reading; no Chromium was run). The
+// document's Content-Range is read from the same headers as its status, and graded as the keyless
+// route grades it: partial, the range named, unless it holds every byte of a known total (ADR-0246).
+test('a document the net log answers 206 Partial Content is graded partial, its range named, page or text', () => {
+  const asked = 'https://x.example/page';
+  const ranged = (type, range) => netLog([[asked, 206, { headers: [`content-type: ${type}`, ...(range ? [`Content-Range: ${range}`] : [])] }]]);
+  assert.equal(documentStatusFromNetLog(ranged('text/html', 'bytes 0-999/3000'), asked).contentRange, 'bytes 0-999/3000');
+  const page = scrapeWith(asked, PAGE, ranged('text/html', 'bytes 0-999/3000'));
+  assert.equal(page.ok, true, page.error);
+  assert.equal(page.statusCode, 206);
+  assert.equal(page.completeness, 'partial', 'a part of the page was graded full');
+  assert.match(page.omitted, /the server answered 206 Partial Content \(Content-Range: bytes 0-999\/3000\) - the body is part of the page, not known to be the whole/, page.omitted);
+  const text = scrapeWith(asked, RENDERED_TEXT('line 1 of a page about request limits'), ranged('text/plain', ''));
+  assert.equal(text.ok, true, text.error);
+  assert.equal(text.completeness, 'partial');
+  assert.match(text.omitted, /206 Partial Content with no Content-Range/, text.omitted);
+  const whole = scrapeWith(asked, PAGE, ranged('text/html', 'bytes 0-2999/3000'));
+  assert.equal(whole.completeness, 'full', `a 206 holding every byte of the page was graded partial: ${whole.omitted}`);
+  // A redirect's headers are not the page's: only the last job's range counts.
+  const hopped = documentStatusFromNetLog(netLog([[asked, 302, { headers: ['content-range: bytes 0-1/9'] }], ['https://x.example/final', 200]]), asked);
+  assert.equal(hopped.contentRange, '');
+});
+
 // #313: the browser route's 429 hands the server's Retry-After over as the keyless route's does.
 test('a 429 the browser rendered carries the server\'s Retry-After as retryAfterMs', () => {
   const asked = 'https://x.example/page';
@@ -765,4 +789,33 @@ test('a guard child the parent gave up on is said to be that, not a browser that
   assert.equal(page.ok, false);
   assert.match(page.error, /did not finish rendering https:\/\/x\.invalid\/a within 15s: the guard child did not finish within 40 s/, page.error);
   assert.doesNotMatch(page.error, /never made a request in 0 s/);
+});
+
+// The fresh-eyes review of the transport fixes (2026-11-09), F1: a guard child that died - Node's
+// own proxy switch made its forwarding throw - printed no report; the transport read the empty
+// output as `{}`, a render with no exit, and the page failed as "the browser exited null", naming
+// neither the process that failed nor why. The same words had hidden a guard child that died on a
+// reset CONNECT (three CI legs, 2026-10-02). A child that ends without a report is named, with how
+// it ended and the line of its stderr that says why (ADR-0246).
+test('a guard child that ends without a report is named, with how it ended and why, not as a browser that exited null', () => {
+  const why = "TypeError [ERR_INVALID_ARG_VALUE]: The property 'Host in options.headers' must match the request authority (127.0.0.1:53295). Received '127.0.0.1:9'";
+  const stderr = ['node:_http_client:219', '      throw new ERR_INVALID_ARG_VALUE(', '            ^', '', why,
+    '    at validateRequestAuthority (node:_http_client:219:13)', '    at Server.<anonymous> (file:///kit/lib/browser-guard.mjs:332:34) {',
+    "  code: 'ERR_INVALID_ARG_VALUE'", '}', '', 'Node.js v24.20.0', ''].join(String.fromCharCode(10));
+  const died = (answer) => () => ({ stdout: '', stderr: '', signal: null, ...answer });
+  const r = renderGuarded('/opt/chrome', [], { url: 'http://x.invalid/a', env: {}, spawn: died({ status: 1, stderr }), nodePath: '/opt/node' });
+  assert.ok(r.error, 'a child that printed no report was read as a render');
+  assert.match(r.error.message, /^the guard child .* exited 1 without a report, so the page was not rendered: /, r.error.message);
+  assert.ok(r.error.message.endsWith(`: ${why}`), r.error.message);
+  const page = browser.scrape('http://x.invalid/a', { render: () => r, browserPath: '/opt/chrome', env: {} });
+  assert.equal(page.ok, false);
+  assert.equal(page.error, r.error.message, 'the transport did not pass the child\'s end on in its own words');
+  // Killed, with nothing on stderr: how it ended is still said.
+  const killed = renderGuarded('/opt/chrome', [], { url: 'http://x.invalid/a', env: {}, spawn: died({ status: null, signal: 'SIGKILL' }), nodePath: '/opt/node' });
+  assert.match(killed.error.message, /^the guard child .* was killed by SIGKILL without a report, so the page was not rendered$/, killed.error.message);
+  // A line that names a proxy URL carries its host, never its credential.
+  const leaked = renderGuarded('/opt/chrome', [], { url: 'http://x.invalid/a', env: {}, nodePath: '/opt/node',
+    spawn: died({ status: 1, stderr: 'Error [ERR_PROXY_INVALID_CONFIG]: Invalid proxy URL: http://user:s3cret@proxy.corp:8080x' }) });
+  assert.match(leaked.error.message, /Invalid proxy URL: http:\/\/proxy\.corp:8080x$/, leaked.error.message);
+  for (const answer of [page.error, killed.error.message, leaked.error.message]) assert.doesNotMatch(answer, /exited null|could not start|s3cret/);
 });

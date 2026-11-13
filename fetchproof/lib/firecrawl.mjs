@@ -12,7 +12,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { CHILD_OUTPUT_LIMIT, outputOverflow } from './runtime.mjs';
+import { CHILD_OUTPUT_LIMIT, outputOverflow, noAnswerWithin } from './runtime.mjs';
 import { isRateLimited } from './fetch-failure.mjs';
 
 export const name = 'firecrawl-cli';
@@ -144,6 +144,8 @@ export function exec(argv, { env = process.env, platform = process.platform, spa
   // Past the limit the output is cut, and a cut JSON answer must not be parsed as one.
   const overflow = outputOverflow(result, 'the Firecrawl CLI');
   if (overflow) return { ok: false, status: result.status, stdout: '', stderr: overflow, invocation };
+  const stopped = stoppedRun(argv, result, timeout);
+  if (stopped) return { ok: false, status: null, stdout: '', stderr: stopped, invocation };
   return {
     ok: result.status === 0,
     status: result.status,
@@ -151,6 +153,30 @@ export function exec(argv, { env = process.env, platform = process.platform, spa
     stderr: stripAnsi(result.stderr ?? ''),
     invocation,
   };
+}
+
+/** The CLI's calls that spend credits: a stopped one may have been charged all the same. */
+const PAID_CALLS = new Set(['scrape', 'search', 'map']);
+
+/**
+ * A CLI run that ended without an exit status, in words, or '' (the fresh-eyes review of the
+ * transport fixes, 2026-11-09, F5): stopped at its deadline (spawnSync's ETIMEDOUT), never started
+ * (any other spawn error), or killed by a signal. `exec` had not read spawnSync's error, so all
+ * three came back from scrape, search and map as "firecrawl exited null", or as whatever the CLI had
+ * printed. The deadline is said as the fetch children say theirs (`noAnswerWithin`, FP-053); and
+ * as stopping the CLI does not recall a request it had sent, a paid call says it may have been
+ * charged, so that the run that fetches the page again is not taken for a free retry.
+ */
+function stoppedRun(argv, result, timeout) {
+  const charged = PAID_CALLS.has(argv[0])
+    ? ` Stopping the CLI does not recall a request it had sent: Firecrawl may still have run the ${argv[0]} and charged its credits, so a retry may pay for it twice.`
+    : '';
+  const lines = stripAnsi(String(result.stderr ?? '')).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const said = lines.length ? ` The CLI had printed: ${JSON.stringify(lines.at(-1).slice(0, 200))}` : '';
+  if (result.error?.code === 'ETIMEDOUT') return `the Firecrawl CLI gave ${noAnswerWithin(timeout)}.${charged}${said}`;
+  if (result.error) return `the Firecrawl CLI could not be run: ${result.error.message}`;
+  if ((result.status === null || result.status === undefined) && result.signal) return `the Firecrawl CLI was stopped by ${result.signal}.${charged}${said}`;
+  return '';
 }
 
 /**

@@ -11,7 +11,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { test, describe, assert, assertEqual, fs, path, KIT_ROOT, tempDir } from './harness.mjs';
-import { REQUIRED_PYTHON, nodeLine } from '../lib/runtime.mjs';
+import { REQUIRED_PYTHON, nodeLine, checkNode } from '../lib/runtime.mjs';
 
 describe('support-policy');
 
@@ -455,12 +455,29 @@ test('below the Node floor selftest refuses before any test runs, exit 2, naming
   });
   assert.equal(old.status, 2, `an old Node was not refused:\n${old.stdout.slice(-300)}\n${old.stderr.slice(-300)}`);
   assert.match(old.stderr, /selftest runs on Node 22 or newer: node 20\.11\.0; this kit needs 22 or newer/);
-  assert.match(old.stderr, /install Node 22\+/);
+  // The advice names the floor doctor holds a Node to, not "Node 22+" (the fresh-eyes review of
+  // the transport fixes, 2026-11-09, F4).
+  assert.match(old.stderr, /install Node 22\.22\.1 or newer on the 22 line, or Node 24 \(Active LTS\) from nodejs\.org, then reopen the terminal/);
   assert.doesNotMatch(old.stdout, /passed, /, 'tests ran under a refused Node');
   const floor = spawnSync(process.execPath, [selftest, 'canonical-float-policy'], {
     cwd: path.resolve(KIT_ROOT, '..'), encoding: 'utf8', timeout: 120_000, env: { ...base, FETCHPROOF_TEST_NODE_VERSION: '22.0.0' },
   });
   assert.equal(floor.status, 0, `the floor itself was refused:\n${floor.stderr.slice(-300)}`);
+});
+
+// The fresh-eyes review of the transport fixes (2026-11-09), F4: since doctor holds a Node to the
+// floor the READMEs state (ADR-0230), `checkNode`'s advice to a Node it refuses - "install Node
+// 22+", which the four commands that call `requireRuntime` and selftest print - named builds doctor
+// fails, 22.0 to 22.22.0. The advice is doctor's now; the floor `checkNode` enforces stays at major
+// 22, the owner's open question (ADR-0230, amended 2026-11-09).
+test('the advice given to a Node below 22 names only builds doctor passes, and the enforced floor stays', () => {
+  const advice = checkNode('20.11.0').fix;
+  assert.equal(advice, `${nodeLine('22.0.0').fix}, then reopen the terminal`, 'the two messages for one floor say different things');
+  assert.match(advice, /22\.22\.1 or newer on the 22 line, or Node 24/, advice);
+  assert.doesNotMatch(advice, /22\+/, advice);
+  for (const named of ['22.22.1', '24.0.0']) assert.equal(nodeLine(named).level, 'pass', `${named}, which the advice names, fails doctor`);
+  assert.equal(checkNode('22.0.0').ok, true, 'the floor checkNode enforces moved');
+  assert.equal(checkNode('21.7.3').ok, false);
 });
 
 // A result file that was asked for and could not be written: the cause is printed and the

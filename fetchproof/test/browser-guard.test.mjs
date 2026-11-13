@@ -412,6 +412,127 @@ test('through the child, an https:// HTTPS_PROXY is the render\'s error before a
   } finally { await new Promise((r) => upstream.close(r)); }
 });
 
+/**
+ * A stand-in browser that writes its plain requests on a raw socket, as Chromium writes them, so no
+ * proxy setting of Node's own touches it: one for the URL it was given, then one for each
+ * `--fp-also=<url>`. It prints each answer's status line and body, joined by " || ".
+ */
+function rawSocketBrowser() {
+  const file = path.join(tempDir('fp-raw-browser-'), 'browser.mjs');
+  fs.writeFileSync(file, `
+import net from 'node:net';
+const CRLF = String.fromCharCode(13, 10);
+const args = process.argv.slice(2);
+const proxy = Number(args.find((a) => a.startsWith('--proxy-server=')).split(':').pop());
+const urls = [args.at(-1), ...args.filter((a) => a.startsWith('--fp-also=')).map((a) => a.slice('--fp-also='.length))];
+const ask = (url) => new Promise((resolve) => {
+  const s = net.connect(proxy, '127.0.0.1', () => s.write('GET ' + url + ' HTTP/1.1' + CRLF + 'Host: ' + new URL(url).host + CRLF + 'Connection: close' + CRLF + CRLF));
+  let data = '';
+  s.on('data', (d) => { data += d; });
+  s.on('end', () => resolve(data.slice(0, data.indexOf(CRLF)) + ' | ' + data.slice(data.indexOf(CRLF + CRLF) + 4)));
+  s.on('error', (e) => resolve('ERR ' + (e.code || e.message)));
+});
+const answers = [];
+for (const url of urls) answers.push(await ask(url));
+process.stdout.write(answers.join(' || '));
+`);
+  return file;
+}
+
+// The fresh-eyes review of the transport fixes (2026-11-09), F1: under Node's own proxy switch -
+// NODE_USE_ENV_PROXY=1, the remedy doctor gives, or --use-env-proxy - Node builds its global http
+// agent from HTTP_PROXY and NO_PROXY, and the guard forwarded each plain request on that agent, so
+// Node chose the request's route a second time. A request the guard had addressed to the http
+// proxy - its Host the page's, its authority the proxy's - threw ERR_INVALID_ARG_VALUE inside the
+// request handler; the child died with no report, and the page failed as "the browser exited
+// null". A request NO_PROXY sends direct went to the proxy instead, as Node's NO_PROXY reads no
+// CIDR range. The guard now forwards on an agent of its own (ADR-0246). The stand-in browser
+// writes on a raw socket: one that used Node's http client would be routed by the switch itself.
+test('through the child, under Node\'s own proxy switch, each plain request still goes where the guard sends it', async () => {
+  const seen = [];
+  const plain = await recordingProxy('http-proxy', seen);
+  const pages = await site({ '/page': '<html><body>THE-PAGE</body></html>' });
+  const browserFile = rawSocketBrowser();
+  // Nothing listens there: only a proxy can answer for it.
+  const port = await new Promise((r) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
+  const render = (url, vars) => new Promise((resolve) => {
+    const env = { PATH: process.env.PATH ?? '', SystemRoot: process.env.SystemRoot ?? '', ...vars };
+    const child = spawn(process.execPath, [path.join(KIT_ROOT, 'lib', 'browser-guard.mjs')], { stdio: ['pipe', 'pipe', 'pipe'], env, windowsHide: true });
+    let out = '';
+    let err = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { err += d; });
+    child.on('close', (code) => resolve({ code, report: JSON.parse(out || '{}'), stderr: err }));
+    child.stdin.end(JSON.stringify({ binary: process.execPath, args: [browserFile, '--dump-dom', url], url, allowInternalRedirects: true, timeout: 20_000 }));
+  });
+  try {
+    const url = `http://127.0.0.1:${port}/page`;
+    const proxied = await render(url, { HTTP_PROXY: plain.url, NODE_USE_ENV_PROXY: '1' });
+    assert.equal(proxied.code, 0, `the guard child died under the switch: ${proxied.stderr.slice(-500)}`);
+    assert.equal(proxied.report.errorCode ?? null, null, JSON.stringify(proxied.report));
+    assert.match(String(proxied.report.stdout), /^HTTP\/1\.1 200 [\s\S]*VIA-http-proxy/, String(proxied.report.stdout));
+    assert.deepEqual(seen.map(([who, kind, target]) => [who, kind, target]), [['http-proxy', 'http', url]], 'the request did not reach the proxy, once');
+    seen.length = 0;
+    const direct = await render(`${pages.base}/page`, { HTTP_PROXY: plain.url, NO_PROXY: '127.0.0.0/8', NODE_USE_ENV_PROXY: '1' });
+    assert.equal(direct.code, 0, `the guard child died under the switch: ${direct.stderr.slice(-500)}`);
+    assert.match(String(direct.report.stdout), /^HTTP\/1\.1 200 [\s\S]*THE-PAGE/, `a host NO_PROXY names did not go direct: ${direct.report.stdout}`);
+    assert.deepEqual(seen, [], 'a request NO_PROXY sends direct reached the proxy');
+  } finally { await plain.close(); await pages.close(); }
+});
+
+// Found while fixing F1 of the same review: a throw on the guard's forwarding path ended the child,
+// and with it every request of the page, read as "the browser exited null". An answer Node will not
+// pass on - an origin's status below 100 - threw from `writeHead` (ERR_HTTP_INVALID_STATUS_CODE), so
+// one plain-http image or script could end a page's render; a forwarding call Node refuses as it is
+// made threw inside the request handler, as the switch's did. Each is now that request's 502, naming
+// the error, and the guard carries the page's other requests (ADR-0246). In a child of its own: a
+// guard that dies here would take this process with it.
+test('a throw on the guard\'s forwarding path is that request\'s 502, and the guard carries the page\'s other requests', () => {
+  const script = path.join(tempDir('fp-guard-throws-'), 'run.mjs');
+  fs.writeFileSync(script, `
+import http from 'node:http';
+import net from 'node:net';
+const { startGuard } = await import(${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib', 'browser-guard.mjs')).href)});
+const CRLF = String.fromCharCode(13, 10);
+// An origin whose answer carries a status below 100, written on a raw socket.
+const odd = net.createServer((s) => s.once('data', () => s.end('HTTP/1.1 099 Odd' + CRLF + 'Content-Length: 2' + CRLF + 'Connection: close' + CRLF + CRLF + 'hi')));
+const fine = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('THE-PAGE ' + req.url); });
+await new Promise((r) => odd.listen(0, '127.0.0.1', r));
+await new Promise((r) => fine.listen(0, '127.0.0.1', r));
+// A forwarding call Node refuses as it is made, standing in for one the guard has not met yet.
+const request = http.request;
+http.request = function (options, ...rest) {
+  if (options && options.path === '/refused') throw Object.assign(new TypeError('refused as it was made'), { code: 'ERR_STAND_IN' });
+  return request.call(this, options, ...rest);
+};
+const guard = await startGuard({ allowInternal: true });
+const ask = (url) => new Promise((resolve) => {
+  const s = net.connect(guard.port, '127.0.0.1', () => s.write('GET ' + url + ' HTTP/1.1' + CRLF + 'Host: ' + new URL(url).host + CRLF + 'Connection: close' + CRLF + CRLF));
+  let data = '';
+  s.on('data', (d) => { data += d; });
+  s.on('end', () => resolve(data.slice(0, data.indexOf(CRLF)) + ' | ' + data.slice(data.indexOf(CRLF + CRLF) + 4)));
+  s.on('error', (e) => resolve('ERR ' + e.code));
+});
+const answers = [];
+answers.push(await ask('http://127.0.0.1:' + odd.address().port + '/odd'));
+answers.push(await ask('http://127.0.0.1:' + fine.address().port + '/refused'));
+answers.push(await ask('http://127.0.0.1:' + fine.address().port + '/after'));
+const outcomes = guard.seen.map((e) => e.outcome);
+await guard.close();
+odd.close();
+fine.close();
+process.stdout.write(JSON.stringify({ answers, outcomes }));
+`);
+  const run = childProcess.spawnSync(process.execPath, [script], { encoding: 'utf8', timeout: 30_000, windowsHide: true });
+  assert.equal(run.status, 0, `the guard died with the request: ${String(run.stderr).slice(-600)}`);
+  const { answers, outcomes } = JSON.parse(run.stdout);
+  // Each body is as the guard sent it, chunked or not.
+  assert.match(answers[0], /^HTTP\/1\.1 502 [\s\S]*127\.0\.0\.1:\d+: ERR_HTTP_INVALID_STATUS_CODE/, answers[0]);
+  assert.match(answers[1], /^HTTP\/1\.1 502 [\s\S]*127\.0\.0\.1:\d+: ERR_STAND_IN/, answers[1]);
+  assert.match(answers[2], /^HTTP\/1\.1 200 [\s\S]*THE-PAGE \/after/, answers[2]);
+  assert.deepEqual(outcomes, ['error ERR_HTTP_INVALID_STATUS_CODE', 'error ERR_STAND_IN', '200']);
+});
+
 // #315 (2026-10-17, measured with Chrome 154 through the guard): an origin that declared
 // 100000 bytes and closed after 2000 left the guard's answer to the browser open - piped, the
 // cut-off answer never ended it - so the browser waited out its deadline and the transport

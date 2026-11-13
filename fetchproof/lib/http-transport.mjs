@@ -685,6 +685,26 @@ function compressedReason(job) {
     + 'and a compressed body cut short reads without an error - it is not known to be the whole page';
 }
 
+/** A byte range as RFC 9110 (14.4) writes it in Content-Range: first-last/total, the total `*` when unknown. */
+const BYTE_RANGE = /^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i;
+
+/**
+ * Why a body the server answered `206 Partial Content` is not known to be the page, or '' when the
+ * status is not 206, or its Content-Range holds every byte of a known total (the fresh-eyes review
+ * of the transport fixes, 2026-11-09, F2; ADR-0246). No route asks for a range, and a 206 had been
+ * kept as the page, graded full: `response.ok` is true for any 2xx. A range is named only as RFC
+ * 9110 writes one, so a server's own text is never echoed into the grade. Shared with the browser
+ * route, which reads the status and the header from Chromium's net log.
+ */
+export function partialContentReason(statusCode, contentRange) {
+  if (Number(statusCode) !== 206) return '';
+  const range = String(contentRange ?? '').trim();
+  const bytes = BYTE_RANGE.exec(range);
+  if (bytes && Number(bytes[1]) === 0 && bytes[3] !== '*' && Number(bytes[2]) + 1 === Number(bytes[3])) return '';
+  const named = bytes ? ` (Content-Range: ${range})` : range ? ' with a Content-Range that does not parse' : ' with no Content-Range';
+  return `the server answered 206 Partial Content${named} - the body is part of the page, not known to be the whole`;
+}
+
 // ---------------------------------------------------------------- the adapter
 
 export function command(argv) {
@@ -720,6 +740,8 @@ function verbatim(url, job, argv) {
   if (job.decodeFallback) reasons.push(job.decodeFallback);
   const compressed = compressedReason(job);
   if (compressed) reasons.push(compressed);
+  const part = partialContentReason(job.statusCode, job.contentRange);
+  if (part) reasons.push(part);
   return {
     ok: true,
     url: job.url ?? url,
@@ -861,6 +883,8 @@ export function scrape(url, opts = {}) {
   let grade = withDecodeFallback(gradeCompleteness(markdown, extraction), job);
   const compressed = compressedReason(job);
   if (compressed) grade = { completeness: 'partial', omitted: [grade.omitted, compressed].filter(Boolean).join('; ') };
+  const part = partialContentReason(job.statusCode, job.contentRange);
+  if (part) grade = { completeness: 'partial', omitted: [grade.omitted, part].filter(Boolean).join('; ') };
   return {
     ok: true,
     url: job.url ?? url,
@@ -1185,6 +1209,8 @@ async function child() {
       contentType: response.headers.get('content-type') ?? '',
       // Fetch has decoded what it knows how to; the header still says what the server sent.
       contentEncoding: response.headers.get('content-encoding') ?? '',
+      // Which part of the page a 206 holds (ADR-0246): `ok` is true for it, as for any 2xx.
+      contentRange: response.headers.get('content-range') ?? '',
       body,
       decodeFallback,
       error: response.ok ? '' : `HTTP ${response.status}${asks}`,

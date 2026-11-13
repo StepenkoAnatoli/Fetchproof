@@ -22,6 +22,7 @@ import { probeFirecrawl, selectTransport, TRANSPORT_NAMES, SEARCH_PROVIDER_NAMES
 import { loadConfig, configPath, CONFIG_KEY_HOLDS } from './machine.mjs';
 import { cliInstallSpec, cliCompatibility } from './firecrawl.mjs';
 import { nodeLine, nodeHonoursEnvProxy, proxyFor, unusableProxy, proxySpelling, envProxyChoice, internalRedirectsSetting, INTERNAL_REDIRECTS_VARIABLE } from './runtime.mjs';
+import { upstreamRefusal } from './browser-guard.mjs';
 import { verifyBundle, bundleSummary } from './bundle.mjs';
 import {
   posture, machineRole, collectionPolicy, readMachineConfig, retiredEnvNotes,
@@ -149,6 +150,18 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
       : f('warn', 'proxy',
         `${viaHttps.name} is set, but node ${nodeVersion} cannot send requests through it - keyless pages, search requests and remote collection go around the proxy, and fail with an error that names no proxy`,
         'upgrade to Node 22.21 or later on the 22 line, or to 24 or 26'));
+  }
+  // The browser route reads the same variables, and its guard speaks only plain HTTP to a proxy:
+  // an https:// or SOCKS one refuses every render at its start (ADR-0198). With that route chosen,
+  // the finding above passed such a proxy - Node's fetch can use it - and doctor said READY while
+  // every render failed (the fresh-eyes review of the transport fixes, 2026-11-09, F3). The
+  // refusal is the guard's own, read from this environment as the guard child reads it (ADR-0246).
+  const route = env.FETCHPROOF_TRANSPORT || loadConfig(env).transport || '';
+  const refusal = route === 'browser' ? upstreamRefusal(env) : '';
+  if (refusal) {
+    out.push(f('warn', 'proxy',
+      `the browser transport (${env.FETCHPROOF_TRANSPORT ? 'FETCHPROOF_TRANSPORT' : 'machine config'}) refuses every render behind this proxy: ${refusal}`,
+      `name the proxy's http:// address in that variable if it has one, or collect with another transport: FETCHPROOF_TRANSPORT, or "transport" in ${configPath(env)}`));
   }
 
   // "Not on PATH" only when git could not be started (#363): a git that ran and refused - a

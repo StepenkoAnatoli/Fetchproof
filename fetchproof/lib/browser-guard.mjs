@@ -262,6 +262,29 @@ function readUpstreams({ upstream, proxies }, noProxy) {
   return { https, http: same ? https : readUpstream(routes.http, 'http:', noProxy) };
 }
 
+/** The upstream for each kind of request in `env`, as the guard child reads them: Node's fetch's reading (ADR-0213). */
+function proxiesIn(env) {
+  return { https: proxyFor('https:', env), http: proxyFor('http:', env) };
+}
+
+/**
+ * The refusal a render would start with in `env`, in its own words, or '' when the guard would
+ * start one: every upstream the guard child would read, read as `startGuard` reads them, with
+ * NO_PROXY from the same environment (ADR-0198, decision 4). Doctor asks it for a machine whose
+ * transport is this route: its proxy finding passed an https:// proxy that this refuses before
+ * every render (the fresh-eyes review of the transport fixes, 2026-11-09, F3; ADR-0246).
+ */
+export function upstreamRefusal(env = process.env) {
+  const noProxy = parseNoProxy(noProxyOf(env));
+  if (noProxy === '*') return '';
+  try {
+    readUpstreams({ proxies: proxiesIn(env) }, noProxy);
+    return '';
+  } catch (err) {
+    return err.message;
+  }
+}
+
 /**
  * Start the guard on a loopback port. Returns `{ port, refused, close }`; `refused` grows with
  * every request turned away, as `{ host, why }`. A configured proxy is given either as `proxies`,
@@ -305,6 +328,15 @@ export async function startGuard({ allowInternal = false, exempt = [], upstream 
     return isBrowserService(host) ? "the browser's own service traffic" : null;
   };
   const refusal = (host, why) => { refused.push({ host, why }); return `${REFUSAL_MARKER}: ${host} - ${why}`; };
+  // The agent a plain request is forwarded on: the guard's own, with the options Node's global
+  // agent has - keep-alive, an idle socket dropped after 5 s - and without the environment's proxy.
+  // The guard has chosen each request's route itself (ADR-0213), and under NODE_USE_ENV_PROXY=1 or
+  // --use-env-proxy Node builds its global agent from HTTP_PROXY and NO_PROXY, which then chose
+  // again: a request addressed to the upstream threw (its Host the page's, its authority the
+  // proxy's) and took the child down, and one NO_PROXY sends direct went to the proxy, Node's
+  // NO_PROXY reading no CIDR range (the fresh-eyes review of the transport fixes, 2026-11-09, F1;
+  // ADR-0246). A CONNECT goes on `net.connect`, which no proxy setting touches.
+  const agent = new http.Agent({ keepAlive: true, timeout: 5000 });
   // Every request the guard carried, and whether it was answered: the one place all of a
   // page's loads pass through, so what is still unanswered when the render ends is what the
   // browser was waiting for (found 2026-10-01: three Windows CI runs in a row ran to the
@@ -327,25 +359,37 @@ export async function startGuard({ allowInternal = false, exempt = [], upstream 
     const headers = { ...req.headers };
     delete headers['proxy-connection'];
     const options = up
-      ? { host: up.host, port: up.port, path: req.url, method: req.method, headers: up.auth ? { ...headers, 'proxy-authorization': up.auth } : headers }
-      : { host: verdict.address, port: Number(target.port) || 80, path: `${target.pathname}${target.search}`, method: req.method, headers: { ...headers, host: target.host } };
-    const upstreamRequest = http.request(options, (answer) => {
-      done(entry, String(answer.statusCode));
-      res.writeHead(answer.statusCode, answer.headers);
-      answer.pipe(res);
-      // A body the origin cut off is cut off for the browser too (#315): piped, the answer that
-      // never completed left the browser's response open, and the browser rendered what had
-      // arrived as the page once its deadline ran out. Closed, the browser names the error.
-      answer.on('close', () => { if (!answer.complete) res.destroy(); });
-    });
-    outgoing.add(upstreamRequest);
-    upstreamRequest.on('error', (err) => {
+      ? { host: up.host, port: up.port, path: req.url, method: req.method, agent, headers: up.auth ? { ...headers, 'proxy-authorization': up.auth } : headers }
+      : { host: verdict.address, port: Number(target.port) || 80, path: `${target.pathname}${target.search}`, method: req.method, agent, headers: { ...headers, host: target.host } };
+    // A forwarding that failed is this request's 502, never the guard's end: an error from the
+    // upstream or the origin, a call Node refuses as it is made, an answer Node will not pass on
+    // (a status below 100). A throw had ended the child, and with it every request of the page,
+    // read as "the browser exited null" (found fixing F1 of the fresh-eyes review of the
+    // transport fixes, 2026-11-09; ADR-0246).
+    let failed = false;
+    const fail = (err) => {
+      if (failed) return;
+      failed = true;
       done(entry, `error ${err.code ?? err.message}`);
       // After the headers the error text would only be appended to the page's body.
       if (res.headersSent) { res.destroy(); return; }
       res.writeHead(502, { 'content-type': 'text/plain' });
       res.end(`${target.host}: ${err.code ?? err.message}`);
-    });
+    };
+    let upstreamRequest;
+    try {
+      upstreamRequest = http.request(options, (answer) => {
+        try { res.writeHead(answer.statusCode, answer.headers); } catch (err) { answer.destroy(); fail(err); return; }
+        done(entry, String(answer.statusCode));
+        answer.pipe(res);
+        // A body the origin cut off is cut off for the browser too (#315): piped, the answer that
+        // never completed left the browser's response open, and the browser rendered what had
+        // arrived as the page once its deadline ran out. Closed, the browser names the error.
+        answer.on('close', () => { if (!answer.complete) res.destroy(); });
+      });
+    } catch (err) { fail(err); return; }
+    outgoing.add(upstreamRequest);
+    upstreamRequest.on('error', fail);
     upstreamRequest.on('close', () => outgoing.delete(upstreamRequest));
     req.pipe(upstreamRequest);
   });
@@ -400,6 +444,7 @@ export async function startGuard({ allowInternal = false, exempt = [], upstream 
     tunnels.clear();
     for (const request of outgoing) request.destroy();
     outgoing.clear();
+    agent.destroy();
     for (const entry of seen) done(entry, 'unanswered');
     for (const socket of accepted) socket.destroy();
     accepted.clear();
@@ -608,7 +653,7 @@ async function child() {
     }
     // The upstream for each kind of request, read from the environment as Node's fetch reads it
     // (ADR-0213), and NO_PROXY from the same environment (#314). Nothing in the job names one.
-    const proxies = { https: proxyFor('https:', process.env), http: proxyFor('http:', process.env) };
+    const proxies = proxiesIn(process.env);
     // The launch allowance runs from this process's start - 0 on its monotonic clock - which the
     // parent's clock counts from too (ADR-0188).
     const result = await renderThroughGuard({ ...job, allowInternal, upstream: null, proxies, bypass: noProxyOf(process.env), since: 0 });

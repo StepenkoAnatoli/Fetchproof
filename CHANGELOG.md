@@ -5,6 +5,29 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: the browser route renders under Node's own proxy switch and names a guard child that ends,
+  a 206 Partial Content is graded partial, doctor names a proxy the browser route refuses, `checkNode`'s
+  advice names the floor doctor holds, and a stopped Firecrawl CLI names its deadline** (the fresh-eyes
+  review of the transport fixes, 2026-11-09, F1 to F5, and a finding of fixing F1; ADR-0246, with
+  ADR-0213 and ADR-0230 amended). With `NODE_USE_ENV_PROXY=1` - the remedy doctor gives - or
+  `--use-env-proxy`, Node builds its global http agent from `HTTP_PROXY` and `NO_PROXY`, and the guard
+  forwarded each plain request on it, so Node chose the route a second time: a request for the http
+  proxy threw inside the guard, the child died, and every http:// page failed as "the browser exited
+  null"; one `NO_PROXY` sends direct went to the proxy. The guard now forwards on an agent of its own.
+  A forwarding that fails - an origin's status below 100 had also ended the child, from `writeHead` - is
+  that request's 502, and the guard carries the page's other requests. A guard child that ends without a
+  report is named, with how it ended and the line of its stderr that says why. A server that answers a
+  request asking for no range with `206 Partial Content` and a part of the page had that part kept as
+  the page, graded full, on the keyless and browser routes; it is graded partial now, its
+  `Content-Range` named, unless the range holds every byte of a known total. With the browser transport
+  chosen and an https:// or SOCKS proxy, doctor's `proxy` finding passed while the guard refused every
+  render; it now warns in the refusal's own words. `checkNode`, which refuses a Node below 22 in
+  artifact, collect-remote, disclosure, mcp-server and selftest, advised "install Node 22+" - builds
+  doctor fails since ADR-0230; it now names 22.22.1 or newer on the 22 line, or 24, and still refuses
+  only below 22. A Firecrawl CLI stopped at its 120 s deadline read "firecrawl exited null"; it now
+  names the deadline, says a stopped scrape, search or map may still have been run and charged, so a
+  retry may pay twice, and names a CLI that could not be run or was killed.
+
 - **Fixed: a `.git`, a `HEAD` or a second brief spelled with any default-ignorable code point no longer validates
   PASS, a run read whose id is not the run asked is BAD_BODY, and a package of files below files draws FAIL, not
   millions of problems** (the phase-2 review of the remote route, round 2, 2026-11-13, R2-F1 to R2-F5 and its open

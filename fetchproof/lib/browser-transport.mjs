@@ -16,7 +16,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
-import { mainContent, htmlToMarkdown, titleOf, gradeCompleteness, isInternal, serverReason, bodyKind, decodeEntities, retryAfter } from './http-transport.mjs';
+import { mainContent, htmlToMarkdown, titleOf, gradeCompleteness, isInternal, serverReason, bodyKind, decodeEntities, retryAfter, partialContentReason } from './http-transport.mjs';
 import httpKeyless from './http-transport.mjs';
 import { REFUSAL_MARKER, makeRenderFolder } from './browser-guard.mjs';
 import { CHILD_OUTPUT_LIMIT, MAX_PAGE_BYTES, outputOverflow, internalRedirectsSetting } from './runtime.mjs';
@@ -142,6 +142,16 @@ export function renderGuarded(binary, args, { url, env = process.env, timeout = 
   const overflow = outputOverflow(result, 'the browser');
   if (overflow) return failed('ENOBUFS', overflow);
   if (result.error) return failed(result.error.code ?? 'SPAWN', result.error.message);
+  // A child that printed no report ended before it could: a throw nothing caught, or a kill. Read
+  // as `{}`, that was a render with no exit, and the page failed as "the browser exited null" -
+  // the wrong process, and no cause (a CONNECT reset with no listener, three CI legs, 2026-10-02;
+  // Node's own proxy switch, the fresh-eyes review of the transport fixes, 2026-11-09, F1). It is
+  // named, with how it ended and the line of its stderr that says why (ADR-0246).
+  if (!String(result.stdout ?? '').trim()) {
+    const how = result.signal ? `was killed by ${result.signal}` : `exited ${result.status}`;
+    const why = endedBecause(result.stderr);
+    return failed('GUARD_EXIT', `the guard child - the process that runs the browser through the guard proxy - ${how} without a report, so the page was not rendered${why ? `: ${why}` : ''}`);
+  }
   let report;
   try { report = JSON.parse(String(result.stdout ?? '').trim() || '{}'); } catch (err) {
     return failed('GUARD', `the guard child emitted unparseable output: ${err.message}${result.stderr ? ` (${String(result.stderr).trim().slice(0, 200)})` : ''}`);
@@ -158,6 +168,18 @@ export function renderGuarded(binary, args, { url, env = process.env, timeout = 
     netLog: typeof report.netLog === 'string' ? report.netLog : '',
     allowInternal: typeof report.allowInternal === 'boolean' ? report.allowInternal : undefined,
   };
+}
+
+/**
+ * The line of a dead Node process's stderr that says why it ended: Node's `TypeError [CODE]: ...`
+ * line, else its last line but the version banner and the braces of a printed error - '' when it
+ * printed nothing. One line, bounded, and a URL in it keeps its host, never its credential.
+ */
+function endedBecause(stderr) {
+  const lines = String(stderr ?? '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const named = lines.find((line) => /^\[?[\w$.]*(?:Error|Exception|Rejection)\b[^:]*:/.test(line))
+    ?? lines.filter((line) => !/^Node\.js v\d/.test(line) && !/^[{}]$/.test(line)).at(-1) ?? '';
+  return named.replace(/\/\/[^\s/@]*@/g, '//').slice(0, 300);
 }
 
 /** Chromium's own deadline for a render: ten seconds under the kill timeout, never below five. */
@@ -223,8 +245,9 @@ function canonicalUrl(url) {
  * `log` is the log's text or its parsed JSON. Text that does not parse - Chromium killed at
  * the timeout leaves the file without its closing `]}` - is no status, never a guess.
  *
- * Beside the status, what the same response says about its body (#315): `contentType` and
- * `retryAfter`, from the header lines after the status line ('' when absent), and `netError`
+ * Beside the status, what the same response says about its body (#315): `contentType`,
+ * `retryAfter` and `contentRange` (a 206's part, ADR-0246), from the header lines after the status
+ * line ('' when absent), and `netError`
  * - the name of the network error the document's read ended in after those headers (an event
  * on its source carrying `net_error`, named through `constants.netError`), '' when it ended
  * cleanly. ERR_ABORTED is not one: it is the browser stopping a load, which the deadline
@@ -253,8 +276,8 @@ export function documentStatusFromNetLog(log, requested) {
     const line = lines.slice(1).map(String).find((l) => l.slice(0, l.indexOf(':')).trim().toLowerCase() === wanted);
     return line ? line.slice(line.indexOf(':') + 1).trim() : '';
   };
-  const fresh = { statusCode: null, contentType: '', retryAfter: '', netError: '' };
-  const requests = new Map();   // source id -> { first, mainFrame, url, statusCode, contentType, retryAfter, netError }
+  const fresh = { statusCode: null, contentType: '', retryAfter: '', contentRange: '', netError: '' };
+  const requests = new Map();   // source id -> { first, mainFrame, url, statusCode, contentType, retryAfter, contentRange, netError }
   for (const event of events) {
     if (event?.source?.type !== URL_REQUEST) continue;
     const id = event.source.id;
@@ -265,7 +288,7 @@ export function documentStatusFromNetLog(log, requested) {
     } else if (event.type === HEADERS) {
       const lines = Array.isArray(event.params?.headers) ? event.params.headers : [];
       const status = /^HTTP\/[\d.]+\s+(\d{3})(?:\s|$)/.exec(String(lines[0] ?? ''))?.[1];
-      if (seen && status) Object.assign(seen, { statusCode: Number(status), contentType: header(lines, 'content-type'), retryAfter: header(lines, 'retry-after'), netError: '' });
+      if (seen && status) Object.assign(seen, { statusCode: Number(status), contentType: header(lines, 'content-type'), retryAfter: header(lines, 'retry-after'), contentRange: header(lines, 'content-range'), netError: '' });
     } else if (seen && seen.statusCode !== null && !seen.netError) {
       const code = event.params?.net_error;
       if (Number.isInteger(code) && code < 0 && code !== aborted) seen.netError = errorName(code);
@@ -274,7 +297,7 @@ export function documentStatusFromNetLog(log, requested) {
   const asked = [...requests.values()].filter((r) => canonicalUrl(r.first) === want);
   const doc = asked.find((r) => r.mainFrame) ?? asked[0];
   if (!doc || doc.statusCode === null) return null;
-  return { statusCode: doc.statusCode, finalUrl: doc.url, contentType: doc.contentType, retryAfter: doc.retryAfter, netError: doc.netError };
+  return { statusCode: doc.statusCode, finalUrl: doc.url, contentType: doc.contentType, retryAfter: doc.retryAfter, contentRange: doc.contentRange, netError: doc.netError };
 }
 
 /**
@@ -405,8 +428,9 @@ export function scrape(url, { render = renderGuarded, browserPath = null, env = 
   // The guard child refused the URL asked for before launching anything: a caller that said
   // `false` and a target inside this machine's network (ADR-0155), or a URL that is not http or
   // https (`ESCHEME`, ADR-0211 amended 2026-11-09). The refusal, not a launch failure, is what
-  // happened.
-  if (result.error?.code === 'EINTERNAL' || result.error?.code === 'ESCHEME') return { ok: false, url: target, transport: name, cmd, error: result.error.message };
+  // happened. And a guard child that ended without a report (`GUARD_EXIT`, ADR-0246) is named as
+  // that: the browser may well have started.
+  if (['EINTERNAL', 'ESCHEME', 'GUARD_EXIT'].includes(result.error?.code)) return { ok: false, url: target, transport: name, cmd, error: result.error.message };
   if (result.error && !timedOut) return { ok: false, url: target, transport: name, cmd, error: `the browser could not start: ${result.error.message}` };
   if (result.status !== 0 && !timedOut) {
     return { ok: false, url: target, transport: name, cmd, error: `the browser exited ${result.status}${said}` };
@@ -476,7 +500,7 @@ export function scrape(url, { render = renderGuarded, browserPath = null, env = 
       const waited = cutAtDeadline(result, timeout);
       const omitted = [
         !verbatim && `the browser rendered the ${type} response as a document; its text was read from that document, not kept verbatim`,
-        waited].filter(Boolean).join('; ');
+        waited, partialContentReason(observed.statusCode, observed.contentRange)].filter(Boolean).join('; ');
       return {
         ok: true,
         url: canonicalUrl(observed.finalUrl) !== canonicalUrl(target) ? observed.finalUrl : target,
@@ -501,7 +525,9 @@ export function scrape(url, { render = renderGuarded, browserPath = null, env = 
   // request not in it: the page may be an error page, and nothing says it is not. Partial,
   // and said; a status is never guessed from the page's text (ADR-0137).
   const unobserved = observed ? '' : "the origin's HTTP status was not observed: the browser's net log named no response for the page";
-  if (waited || unobserved) { graded.completeness = 'partial'; graded.omitted = [graded.omitted, waited, unobserved].filter(Boolean).join('; '); }
+  // A 206 is a part of the page, as on the keyless route (ADR-0246).
+  const part = observed ? partialContentReason(observed.statusCode, observed.contentRange) : '';
+  if (waited || unobserved || part) { graded.completeness = 'partial'; graded.omitted = [graded.omitted, waited, unobserved, part].filter(Boolean).join('; '); }
   return {
     ok: true,
     // Filed under the page it ended on, as the keyless transport files a redirect; the URL as

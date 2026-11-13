@@ -25,6 +25,13 @@ export const REQUIRED_NODE_MAJOR = 22;
  */
 const STATED_NODE_FLOOR = 'Node 22.22.1+ or 24+';
 /**
+ * What to install to meet that floor, in the words of every Node finding that names one: doctor's
+ * for a 22 below it, and `checkNode`'s for a Node a command refuses. `checkNode` had said "install
+ * Node 22+", which takes in the builds doctor fails since ADR-0230 (the fresh-eyes review of the
+ * transport fixes, 2026-11-09, F4).
+ */
+const INSTALL_STATED_FLOOR = 'install Node 22.22.1 or newer on the 22 line, or Node 24 (Active LTS) from nodejs.org';
+/**
  * The oldest Python the conformance runners are promised to work on, and the one CI pins
  * (ADR-0078). Measured 2026-09-28: all three runners agree with Node on 3.10 through 3.13;
  * 3.11 is the oldest of those still maintained. README and CI must name this same number.
@@ -38,7 +45,7 @@ export function checkNode(version = process.versions.node) {
   if (!Number.isFinite(major)) return { ok: false, detail: `could not read a Node version from ${JSON.stringify(version)}` };
   return major >= REQUIRED_NODE_MAJOR
     ? { ok: true, detail: `node ${version}` }
-    : { ok: false, detail: `node ${version}; this kit needs ${REQUIRED_NODE_MAJOR} or newer`, fix: 'install Node 22+ from nodejs.org, then reopen the terminal' };
+    : { ok: false, detail: `node ${version}; this kit needs ${REQUIRED_NODE_MAJOR} or newer`, fix: `${INSTALL_STATED_FLOOR}, then reopen the terminal` };
 }
 
 function nodeParts(version) {
@@ -492,7 +499,7 @@ export function nodeLine(version = process.versions.node) {
     return {
       level: 'fail',
       detail: `node ${version} decodes windows-1252 pages as Latin-1 (nodejs/node#60888): a page's euro signs, curly quotes and dashes would be captured as control characters, with no warning`,
-      fix: 'install Node 22.22.1 or newer on the 22 line, or Node 24 (Active LTS) from nodejs.org',
+      fix: INSTALL_STATED_FLOOR,
     };
   }
   // Below the floor the READMEs state, a 22 that keeps its euro signs fails as well: CI runs the
@@ -504,7 +511,7 @@ export function nodeLine(version = process.versions.node) {
     return {
       level: 'fail',
       detail: `node ${version} is below the floor this kit states, ${STATED_NODE_FLOOR}: CI tests the newest 22.x, not this build`,
-      fix: 'install Node 22.22.1 or newer on the 22 line, or Node 24 (Active LTS) from nodejs.org',
+      fix: INSTALL_STATED_FLOOR,
     };
   }
   if (major % 2 === 1 && major < 27) {

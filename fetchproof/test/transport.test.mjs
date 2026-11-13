@@ -1751,6 +1751,66 @@ test('a coding named on the answer makes the capture partial, identity or none d
   assert.deepEqual(jobs.map((job) => job.uncompressed), [true, undefined, undefined]);
 });
 
+// The fresh-eyes review of the transport fixes (2026-11-09), F2: a server that answers a request
+// asking for no range with 206 Partial Content and a Content-Range for part of the page - a cache
+// or CDN that breaks the rule, or a hostile server - had that part kept as the page, graded full:
+// the child takes `response.ok`, true for any 2xx, and nothing read the status or the range. It is
+// graded partial now, the range named, as a body not known to be whole is (ADR-0216); a 206 whose
+// range holds every byte of a known total is the page, and a Content-Range on a 200 means nothing
+// (RFC 9110, 14.4) (ADR-0246).
+test('a 206 Partial Content answer is graded partial, its range named, unless the range is the whole page', async () => {
+  const { port, proc } = await serverProcess('fetchproof-206-server-', `
+import http from 'node:http';
+const HTML = Buffer.from('<html><head><title>Ranged</title></head><body><main>'
+  + Array.from({ length: 600 }, (_, i) => '<p>Paragraph ' + i + ' documents a limit of ' + i + ' requests.</p>').join('') + '</main></body></html>');
+const TEXT = Buffer.from(Array.from({ length: 2000 }, (_, i) => 'line ' + i + ' of a page about request limits.').join(String.fromCharCode(10)));
+const third = (bytes) => bytes.subarray(0, Math.floor(bytes.length / 3));
+const send = (res, status, type, bytes, range) => {
+  const headers = { 'content-type': type, 'content-length': bytes.length };
+  if (range !== undefined) headers['content-range'] = range;
+  res.writeHead(status, headers);
+  res.end(bytes);
+};
+const server = http.createServer((req, res) => {
+  if (req.headers.range) { res.writeHead(400); res.end('a range was asked for'); return; }
+  const part = third(TEXT);
+  if (req.url === '/html') return send(res, 206, 'text/html', third(HTML), 'bytes 0-' + (third(HTML).length - 1) + '/' + HTML.length);
+  if (req.url === '/text') return send(res, 206, 'text/plain', part, 'bytes 0-' + (part.length - 1) + '/' + TEXT.length);
+  if (req.url === '/unknown-total') return send(res, 206, 'text/plain', part, 'bytes 0-' + (part.length - 1) + '/*');
+  if (req.url === '/no-range') return send(res, 206, 'text/plain', part);
+  if (req.url === '/garbled') return send(res, 206, 'text/plain', part, 'pages 1-3');
+  if (req.url === '/whole') return send(res, 206, 'text/plain', TEXT, 'bytes 0-' + (TEXT.length - 1) + '/' + TEXT.length);
+  if (req.url === '/ok') return send(res, 200, 'text/plain', TEXT, 'bytes 0-99/' + TEXT.length);
+  res.writeHead(404); res.end();
+});
+server.listen(0, '127.0.0.1', () => process.stdout.write('PORT ' + server.address().port + String.fromCharCode(10)));
+`);
+  const env = { PATH: process.env.PATH ?? '', SystemRoot: process.env.SystemRoot ?? '' };
+  const get = (route) => httpKeyless.scrape(`http://127.0.0.1:${port}${route}`, { env, timeout: 20_000 });
+  try {
+    for (const [route, named] of [
+      ['/html', /^the server answered 206 Partial Content \(Content-Range: bytes 0-\d+\/\d+\) - the body is part of the page, not known to be the whole$/],
+      ['/text', /\(Content-Range: bytes 0-\d+\/\d+\)/],
+      ['/unknown-total', /\(Content-Range: bytes 0-\d+\/\*\)/],
+      ['/no-range', /206 Partial Content with no Content-Range - /],
+      ['/garbled', /206 Partial Content with a Content-Range that does not parse - /]]) {
+      const page = get(route);
+      assert.equal(page.ok, true, `${route}: ${page.error}`);
+      assert.equal(page.statusCode, 206);
+      assert.equal(page.completeness, 'partial', `${route}: a part of the page was graded full`);
+      const reason = page.omitted.split('; ').find((r) => r.includes('206 Partial Content')) ?? '';
+      assert.match(reason, named, `${route}: ${page.omitted}`);
+    }
+    assert.ok(!get('/garbled').omitted.includes('pages 1-3'), 'a Content-Range that does not parse was echoed');
+    const whole = get('/whole');
+    assert.equal(whole.completeness, 'full', `a 206 holding every byte of the page was graded partial: ${whole.omitted}`);
+    const ok = get('/ok');
+    assert.equal(ok.completeness, 'full', `a Content-Range on a 200 made it partial: ${ok.omitted}`);
+  } finally {
+    proc.kill();
+  }
+});
+
 // Independent audit 2026-11-04, FP-053 (E-10): the child's own budget ran out as "The operation
 // was aborted due to timeout", fetch's words, with no budget in them - before an answer or while
 // a body trickled in - and the parent's "no answer within 60s" was reached only when the child
@@ -1798,4 +1858,38 @@ test('a Firecrawl payload with success: false is a failure naming the vendor\'s 
   // The vendor's own words reach the exhaustion matcher now, as they reach a person.
   const dry = firecrawl.scrape('https://x.invalid/p', { execFn: exec('{"success":false,"error":"Insufficient credits to perform this request."}') });
   assert.equal(firecrawl.creditsExhausted(dry.error), true);
+});
+
+// The fresh-eyes review of the transport fixes (2026-11-09), F5: `exec` never read spawnSync's
+// error, so a CLI stopped at its 120 s deadline came back from scrape, search and map as "firecrawl
+// exited null", or as whatever it had printed - on the one paid route, where the request it had
+// sent may have run, and been charged for, all the same. The fetch children name their budget
+// (FP-053); this route now names its own, says what stopping the CLI does not undo, and names a CLI
+// that could not be run or was killed. spawnSync's own answers stand in for a CLI here.
+test('a Firecrawl CLI stopped at its deadline is named with the deadline and what a retry may cost, never "exited null"', () => {
+  const bin = path.join(tempDir('fp-fc-bin-'), process.platform === 'win32' ? 'firecrawl.exe' : 'firecrawl');
+  fs.writeFileSync(bin, '');
+  fs.chmodSync(bin, 0o755);
+  const env = { PATH: path.dirname(bin) };
+  const via = (answer, timeout) => (argv, opts) => firecrawl.exec(argv, { ...opts, env, spawn: answer, ...(timeout ? { timeout } : {}) });
+  const stopped = () => ({ error: Object.assign(new Error('spawnSync firecrawl ETIMEDOUT'), { code: 'ETIMEDOUT' }), status: null, signal: 'SIGTERM', stdout: '', stderr: 'Scraping https://x.invalid/p' });
+  for (const [what, result] of [['scrape', firecrawl.scrape('https://x.invalid/p', { execFn: via(stopped) })],
+    ['search', firecrawl.search('request limits', { execFn: via(stopped) })], ['map', firecrawl.map('https://x.invalid/', { execFn: via(stopped) })]]) {
+    assert.equal(result.ok, false);
+    assert.equal(result.error, 'the Firecrawl CLI gave no answer within 120s - the request was abandoned; a retry may succeed. '
+      + `Stopping the CLI does not recall a request it had sent: Firecrawl may still have run the ${what} and charged its credits, so a retry may pay for it twice. `
+      + 'The CLI had printed: "Scraping https://x.invalid/p"', `${what}: ${result.error}`);
+  }
+  // Its caller's deadline, when it gives one; and a call that spends nothing says nothing of a charge.
+  const status = firecrawl.status({ execFn: via(() => ({ ...stopped(), stderr: '' }), 20_000) });
+  assert.equal(status.error, 'the Firecrawl CLI gave no answer within 20s - the request was abandoned; a retry may succeed.');
+  // A CLI that could not be started, or was killed, is named so.
+  const refused = firecrawl.scrape('https://x.invalid/p', { execFn: via(() => ({ error: Object.assign(new Error('spawnSync firecrawl EACCES'), { code: 'EACCES' }), status: null, signal: null, stdout: '', stderr: '' })) });
+  assert.equal(refused.error, 'the Firecrawl CLI could not be run: spawnSync firecrawl EACCES');
+  const killed = firecrawl.map('https://x.invalid/', { execFn: via(() => ({ status: null, signal: 'SIGKILL', stdout: '', stderr: '' })) });
+  assert.match(killed.error, /^the Firecrawl CLI was stopped by SIGKILL\. Stopping the CLI does not recall a request it had sent: Firecrawl may still have run the map/, killed.error);
+  // A CLI that exited with words of its own is still read by them, as the credit and rate-limit readers need.
+  const said = firecrawl.scrape('https://x.invalid/p', { execFn: via(() => ({ status: 1, signal: null, stdout: '', stderr: 'Error: Insufficient credits to perform this request.' })) });
+  assert.equal(said.error, 'Error: Insufficient credits to perform this request.');
+  for (const result of [refused, killed, said]) assert.doesNotMatch(result.error, /exited null/);
 });

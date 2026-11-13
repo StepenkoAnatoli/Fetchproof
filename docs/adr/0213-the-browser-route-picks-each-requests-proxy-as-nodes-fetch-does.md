@@ -154,3 +154,22 @@ for a lower-case name set to nothing beside a set upper-case one.
   WebSocket through the http proxy.
 - The guard speaks TLS to an `https:` proxy (ADR-0198's first trigger): an `https:` upstream for one
   kind of request then stops refusing the render.
+
+## Amendment, 2026-11-09 - the route the guard picks is the route it takes, and doctor names the one it refuses
+
+The fresh-eyes review of the transport fixes (2026-11-09) found two gaps in this decision as built, its
+F1 and F3; ADR-0246 records the fixes and what they set aside.
+
+1. **Node's own proxy switch chose a request's route a second time** (F1). Under `NODE_USE_ENV_PROXY=1`
+   or `--use-env-proxy`, Node builds its global http agent from `HTTP_PROXY` and `NO_PROXY`, and the guard
+   forwarded each plain request on that agent. A request decision 2 sends to the http upstream threw
+   inside the guard and took the child down with the page; one NO_PROXY sends direct went to the proxy,
+   or threw. The guard now forwards on an agent of its own, without the environment's proxy, so the
+   upstream decision 2 picks is the one the request reaches (ADR-0246, decisions 1 to 3).
+2. **Decision 5 named what the browser route reads, and not that the route refuses it** (F3). With the
+   browser transport chosen and an https:// or SOCKS proxy, the `proxy` finding passed while the guard
+   refused every render (decision 3). The finding now also warns, in the refusal's own words, asked of
+   the guard's own reading (`upstreamRefusal`); ADR-0198's consequence that doctor does not report this
+   no longer holds (ADR-0246, decision 5).
+
+No decision here is reversed: the reading of the variables, the per-kind upstreams and the refusals stand.
