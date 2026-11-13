@@ -346,7 +346,7 @@ test('a 200 whose body is not JSON is a dispatch error, not a SyntaxError', asyn
   // remote route, 2026-11-10, F2).
   const good = async () => ({ ok: true, status: 200, json: async () => ({ id: 7, status: 'completed', artifacts: [{ id: 7, name: 'fetchproof-corpus-v1-a' }] }) });
   assert.deepEqual(await listArtifacts({ repository: REPO, runId: 1, token: TOKEN, fetch: good }), [{ id: 7, name: 'fetchproof-corpus-v1-a' }]);
-  assert.equal((await getRun({ repository: REPO, runId: 1, token: TOKEN, fetch: good })).id, 7);
+  assert.equal((await getRun({ repository: REPO, runId: 7, token: TOKEN, fetch: good })).id, 7);
 });
 
 /**
@@ -381,7 +381,7 @@ test('a 200 whose body the connection drops is named as cut, not as a body that 
   // The watch retries it, as it retries any failed poll that may pass on its own.
   const run = await waitForRun({
     repository: REPO, runId: 1, token: TOKEN, intervalMs: 1, sleep: async () => {},
-    fetch: stubFetch([cutBody('{"status": "in_pro'), jsonResponse(200, { status: 'completed', conclusion: 'success' })]),
+    fetch: stubFetch([cutBody('{"status": "in_pro'), jsonResponse(200, { id: 1, status: 'completed', conclusion: 'success' })]),
   });
   assert.equal(run.conclusion, 'success');
 });
@@ -420,8 +420,8 @@ test('a 200 run read whose JSON is not a run is BAD_BODY, not a run whose status
   const retries = [];
   const run = await waitForRun({
     repository: REPO, runId: 7, token: TOKEN, intervalMs: 1, sleep: async () => {}, onRetry: (err, n) => retries.push(`${err.code} ${n}`),
-    fetch: stubFetch([jsonResponse(200, { status: 'queued' }), jsonResponse(200, {}), jsonResponse(200, { message: 'cached' }),
-      jsonResponse(200, { status: 'completed', conclusion: 'success' })]),
+    fetch: stubFetch([jsonResponse(200, { id: 7, status: 'queued' }), jsonResponse(200, {}), jsonResponse(200, { message: 'cached' }),
+      jsonResponse(200, { id: 7, status: 'completed', conclusion: 'success' })]),
   });
   assert.equal(run.conclusion, 'success');
   assert.deepEqual(retries, ['BAD_BODY 1', 'BAD_BODY 2']);
@@ -430,10 +430,56 @@ test('a 200 run read whose JSON is not a run is BAD_BODY, not a run whose status
   let clock = 0;
   const ended = await waitForRun({
     repository: REPO, runId: 7, token: TOKEN, intervalMs: 1_000, timeoutMs: 60_000, sleep: async (ms) => { clock += ms; }, now: () => clock,
-    fetch: stubFetch([jsonResponse(200, { status: 'queued' }), jsonResponse(200, {})]),
+    fetch: stubFetch([jsonResponse(200, { id: 7, status: 'queued' }), jsonResponse(200, {})]),
   }).then(() => null, (err) => err);
   assert.equal(ended?.code, 'BAD_BODY', ended ? `${ended.code}: ${ended.message}` : 'the watch returned');
   assert.equal(ended.message, 'could not read run 7: HTTP 200 returned JSON with no run status');
+  assert.equal(ended.remedy, `${remedy}; the run may be fine - pick it up again with --run-id 7 rather than dispatching another`);
+});
+
+// The phase-2 review of the remote route, round 2, 2026-11-13, R2-F2: a 200 run read whose JSON had a status that is
+// text but was not a run - a gateway's `{"status": "error"}`, a health check's `{"status": "ok"}`, JSend's
+// `{"status": "fail"}` - was still read as a run: the MCP server answered "The run is error. Nothing to fetch yet -
+// call again shortly." at every call, and the watch waited out its deadline on a run "still error", which it called
+// still going. GitHub's run carries its own id, the number its address ends with, so an answer whose id is missing
+// or is not the number asked is BAD_BODY, with getRun's remedy; the watch retries it, then gives the way back
+// (ADR-0243, amended 2026-11-13).
+test('a 200 run read whose status is text but whose id is not the run asked is BAD_BODY, not a run still going (the phase-2 review of the remote route, round 2, 2026-11-13, R2-F2)', async () => {
+  const remedy = "GitHub answers with the run and its status, so this answer is likely a proxy's or a cache's - retry, then check api.github.com";
+  for (const [body, problem] of [
+    [{ status: 'error', message: 'upstream timed out' }, 'JSON with no run id'],
+    [{ status: 'ok' }, 'JSON with no run id'],
+    [{ status: 'fail', data: null }, 'JSON with no run id'],
+    [{ status: '' }, 'JSON with no run id'],
+    [{ status: 'completed', conclusion: 'success' }, 'JSON with no run id'],
+    [{ id: null, status: 'queued' }, 'JSON with no run id'],
+    [{ id: '7', status: 'queued' }, 'a run id that is not a number'],
+    [{ id: 8, status: 'completed', conclusion: 'success' }, 'run 8, not run 7'],
+  ]) {
+    for (const [name, read] of [
+      ['getRun', (fetch) => getRun({ repository: REPO, runId: 7, token: TOKEN, fetch })],
+      ['getRunSummary', (fetch) => getRunSummary({ repository: REPO, runId: 7, token: TOKEN, fetch })],
+    ]) {
+      const what = `${name} ${JSON.stringify(body)}`;
+      const error = await read(stubFetch([jsonResponse(200, body)])).then((run) => ({ returned: run }), (err) => err);
+      assert.ok(error instanceof DispatchError, `${what}: ${'returned' in Object(error) ? `it returned ${JSON.stringify(error.returned)}` : `${error?.name}: ${error?.message}`}`);
+      assert.equal(error.code, 'BAD_BODY', `${what}: ${error.message}`);
+      assert.equal(error.status, 200, what);
+      assert.equal(error.message, `could not read run 7: HTTP 200 returned ${problem}`, what);
+      assert.equal(error.remedy, remedy, what);
+    }
+  }
+  // The run asked, by its own id, still reads, whatever else it holds.
+  const summary = await getRunSummary({ repository: REPO, runId: 7, token: TOKEN, fetch: stubFetch([jsonResponse(200, { id: 7, status: 'queued', extra: true })]) });
+  assert.deepEqual(summary, { status: 'queued', conclusion: null, htmlUrl: null, runId: 7 });
+  // The watch retries such an answer and ends in BAD_BODY with the way back, not in TIMEOUT on a run "still error".
+  let clock = 0;
+  const ended = await waitForRun({
+    repository: REPO, runId: 7, token: TOKEN, intervalMs: 1_000, timeoutMs: 60_000, sleep: async (ms) => { clock += ms; }, now: () => clock,
+    fetch: stubFetch([jsonResponse(200, { id: 7, status: 'queued' }), jsonResponse(200, { status: 'error', message: 'upstream timed out' })]),
+  }).then(() => null, (err) => err);
+  assert.equal(ended?.code, 'BAD_BODY', ended ? `${ended.code}: ${ended.message}` : 'the watch returned');
+  assert.equal(ended.message, 'could not read run 7: HTTP 200 returned JSON with no run id');
   assert.equal(ended.remedy, `${remedy}; the run may be fine - pick it up again with --run-id 7 rather than dispatching another`);
 });
 
@@ -465,9 +511,9 @@ test('inputs are stringified, and empty ones are dropped rather than sent blank'
 test('waiting reports "waiting" as a status rather than treating it as a stall', async () => {
   const seen = [];
   const doFetch = stubFetch([
-    jsonResponse(200, { status: 'waiting' }),
-    jsonResponse(200, { status: 'in_progress' }),
-    jsonResponse(200, { status: 'completed', conclusion: 'success' }),
+    jsonResponse(200, { id: 1, status: 'waiting' }),
+    jsonResponse(200, { id: 1, status: 'in_progress' }),
+    jsonResponse(200, { id: 1, status: 'completed', conclusion: 'success' }),
   ]);
   const run = await waitForRun({
     repository: REPO, runId: 1, token: TOKEN, fetch: doFetch,
@@ -480,7 +526,7 @@ test('waiting reports "waiting" as a status rather than treating it as a stall',
 
 test('a timeout says the run is still going, not that it failed', async () => {
   let clock = 0;
-  const doFetch = stubFetch([jsonResponse(200, { status: 'in_progress', html_url: 'h' })]);
+  const doFetch = stubFetch([jsonResponse(200, { id: 1, status: 'in_progress', html_url: 'h' })]);
   await assert.rejects(
     () => waitForRun({
       repository: REPO, runId: 1, token: TOKEN, fetch: doFetch,
@@ -505,10 +551,10 @@ test('a transient failure while polling is retried, and the watch goes on to the
     ['429', jsonResponse(429, {})], ['an HTML body on a 200', htmlPage]]) {
     const retries = [];
     const doFetch = stubFetch([
-      jsonResponse(200, { status: 'in_progress' }),
+      jsonResponse(200, { id: 1, status: 'in_progress' }),
       transient,
       transient,
-      jsonResponse(200, { status: 'completed', conclusion: 'success' }),
+      jsonResponse(200, { id: 1, status: 'completed', conclusion: 'success' }),
     ]);
     const run = await waitForRun({
       repository: REPO, runId: 1, token: TOKEN, fetch: doFetch,
@@ -521,9 +567,9 @@ test('a transient failure while polling is retried, and the watch goes on to the
 
 test('a poll that keeps failing gives up after five retries in a row, and a success resets the count', async () => {
   const fail = jsonResponse(503, {});
-  const ok = jsonResponse(200, { status: 'in_progress' });
+  const ok = jsonResponse(200, { id: 1, status: 'in_progress' });
   // Four failures, a success, four more: never five in a row, so the watch reaches the result.
-  const recovering = stubFetch([fail, fail, fail, fail, ok, fail, fail, fail, fail, jsonResponse(200, { status: 'completed', conclusion: 'success' })]);
+  const recovering = stubFetch([fail, fail, fail, fail, ok, fail, fail, fail, fail, jsonResponse(200, { id: 1, status: 'completed', conclusion: 'success' })]);
   const run = await waitForRun({ repository: REPO, runId: 1, token: TOKEN, fetch: recovering, intervalMs: 1, sleep: async () => {} });
   assert.equal(run.conclusion, 'success', 'the count of failures in a row was not reset by a success');
 
@@ -552,7 +598,7 @@ test("an error that ends the watch is followed by the way back to the run, unles
   // The run goes on when the watch ends, and the command that was run dispatches another, so
   // retrying it pays for a second run. A 403 ended the watch with "wait ... before retrying" and no
   // run number; a 401's new token and a proxy's HTML page sent the operator back the same way.
-  const queued = jsonResponse(200, { status: 'queued' });
+  const queued = jsonResponse(200, { id: 7, status: 'queued' });
   const cases = [
     ['a 403 whose body was lost', { ok: false, status: 403, headers: new Headers(), text: async () => { throw new TypeError('terminated'); } },
       'HTTP', 403, /^wait at least one minute before retrying; if it is refused again, the token may not read/],
@@ -643,7 +689,7 @@ test('a 404 at the first poll of a run its caller dispatched is retried, then na
     return ended.then((outcome) => ({ ...outcome, polls: fetch.calls.length, retries }));
   };
   // GitHub shows the run at the third poll: the watch goes on to the result.
-  const shown = await watch([missing, missing, jsonResponse(200, { status: 'in_progress' }), jsonResponse(200, { status: 'completed', conclusion: 'success' })], { dispatched: true });
+  const shown = await watch([missing, missing, jsonResponse(200, { id: 7, status: 'in_progress' }), jsonResponse(200, { id: 7, status: 'completed', conclusion: 'success' })], { dispatched: true });
   assert.equal(shown.error, undefined, shown.error?.message);
   assert.equal(shown.run.conclusion, 'success');
   assert.deepEqual(shown.retries, [1, 2], 'each 404 retried is reported, numbered');
@@ -662,7 +708,7 @@ test('a 404 at the first poll of a run its caller dispatched is retried, then na
   assert.equal(late.polls, 1);
   assert.match(late.error.remedy, /pick it up again with --run-id 7 rather than dispatching another$/, late.error.remedy);
   // A 404 after a poll read the run is about a number that is right, retried or not: it ends the watch.
-  const gone = await watch([jsonResponse(200, { status: 'queued' }), missing], { dispatched: true });
+  const gone = await watch([jsonResponse(200, { id: 7, status: 'queued' }), missing], { dispatched: true });
   assert.equal(gone.polls, 2);
   assert.match(gone.error?.remedy ?? '', /^run 7 was read at an earlier poll/, gone.error?.remedy);
   // A run picked up by a number someone typed: one poll, and the run's page says whether the number or the
@@ -707,7 +753,7 @@ async function within(ms, promise) {
 }
 
 test('a poll still unanswered at the deadline is cut off, and the watch ends in TIMEOUT naming the run (audit F06)', async () => {
-  const completed = { status: 'completed', conclusion: 'success' };
+  const completed = { id: 7, status: 'completed', conclusion: 'success' };
   const runUrl = 'https://github.com/example-org/example-project/actions/runs/7';
   // Each is held until released, whatever the signal does: a fetch or a body that ignores it is
   // cut off too. A refusal whose status came is an answer, though its body was cut off, and its
@@ -731,7 +777,7 @@ test('a poll still unanswered at the deadline is cut off, and the watch ends in 
   for (const [what, second, expected] of variants) {
     let release;
     const released = new Promise((resolve) => { release = resolve; });
-    const doFetch = stubFetch([jsonResponse(200, { status: 'queued', html_url: runUrl }), () => second(released)]);
+    const doFetch = stubFetch([jsonResponse(200, { id: 7, status: 'queued', html_url: runUrl }), () => second(released)]);
     // 500 ms, so the first poll and a 1 ms wait fit inside the deadline on a loaded machine: at
     // 50 ms, a stall of 60 ms in the first poll ended the watch before the second (review of #442).
     const outcome = await within(5000, waitForRun({ repository: REPO, runId: 7, token: TOKEN, fetch: doFetch, intervalMs: 1, timeoutMs: 500 }));
@@ -752,7 +798,7 @@ test('a poll still unanswered at the deadline is cut off, and the watch ends in 
 test('the wait before the next poll ends at the deadline, and no poll starts after it (audit F06)', async () => {
   let clock = 0;
   const slept = [];
-  const doFetch = stubFetch([jsonResponse(200, { status: 'in_progress' })]);
+  const doFetch = stubFetch([jsonResponse(200, { id: 1, status: 'in_progress' })]);
   await assert.rejects(
     () => waitForRun({
       repository: REPO, runId: 1, token: TOKEN, fetch: doFetch,
@@ -767,7 +813,7 @@ test('the wait before the next poll ends at the deadline, and no poll starts aft
 test('an answer that comes inside the deadline is taken, however late in it (audit F06)', async () => {
   const doFetch = stubFetch([async () => {
     await new Promise((resolve) => setTimeout(resolve, 150));
-    return jsonResponse(200, { status: 'completed', conclusion: 'success' });
+    return jsonResponse(200, { id: 1, status: 'completed', conclusion: 'success' });
   }]);
   const outcome = await within(2000, waitForRun({ repository: REPO, runId: 1, token: TOKEN, fetch: doFetch, intervalMs: 1, timeoutMs: 1000 }));
   assert.equal(outcome.value?.conclusion, 'success', `a poll answered at 150 ms of a 1 s watch was not taken: ${outcome.error?.message ?? outcome}`);
@@ -776,7 +822,7 @@ test('an answer that comes inside the deadline is taken, however late in it (aud
 test('a watch longer than a timer can hold is not cut off at its start (audit F06)', async () => {
   let release;
   const released = new Promise((resolve) => { release = resolve; });
-  const doFetch = stubFetch([() => released.then(() => jsonResponse(200, { status: 'completed', conclusion: 'success' }))]);
+  const doFetch = stubFetch([() => released.then(() => jsonResponse(200, { id: 1, status: 'completed', conclusion: 'success' }))]);
   // 2^31 ms is one more than a setTimeout holds; given it, a timer fires after 1 ms.
   const watching = waitForRun({ repository: REPO, runId: 1, token: TOKEN, fetch: doFetch, timeoutMs: 2 ** 31 });
   const early = await within(200, watching);
@@ -801,7 +847,7 @@ const hung = {
 // though its status had come, as a 403's does in the same place (ADR-0223). The frozen clock leaves the
 // cut-off to the watch's 1 ms timer.
 test("a 200 whose body is cut off at the watch's deadline is named as answered, not as no answer (re-review of #442)", async () => {
-  const doFetch = stubFetch([jsonResponse(200, { status: 'queued' }), hung.json]);
+  const doFetch = stubFetch([jsonResponse(200, { id: 7, status: 'queued' }), hung.json]);
   const error = await waitForRun({
     repository: REPO, runId: 7, token: TOKEN, fetch: doFetch, intervalMs: 1, sleep: async () => {}, timeoutMs: 1, now: () => 0,
   }).then(() => null, (err) => err);
@@ -817,14 +863,14 @@ test('a deadline under a second is named in milliseconds, and the part of a seco
   for (const [timeoutMs, said] of [[250, '250ms'], [1500, '1.5s'], [1_800_000, '1800s']]) {
     let clock = 0;
     const still = await waitForRun({
-      repository: REPO, runId: 7, token: TOKEN, fetch: stubFetch([jsonResponse(200, { status: 'in_progress' })]),
+      repository: REPO, runId: 7, token: TOKEN, fetch: stubFetch([jsonResponse(200, { id: 7, status: 'in_progress' })]),
       intervalMs: 10_000, timeoutMs, sleep: async (ms) => { clock += ms; }, now: () => clock,
     }).then(() => null, (err) => err);
     assert.equal(still?.message, `run 7 was still in_progress after ${said}`);
     // The clock passes the deadline before the first poll can start.
     let readings = 0;
     const unread = await waitForRun({
-      repository: REPO, runId: 7, token: TOKEN, fetch: stubFetch([jsonResponse(200, { status: 'in_progress' })]),
+      repository: REPO, runId: 7, token: TOKEN, fetch: stubFetch([jsonResponse(200, { id: 7, status: 'in_progress' })]),
       timeoutMs, now: () => (readings++ === 0 ? 0 : timeoutMs),
     }).then(() => null, (err) => err);
     assert.equal(unread?.message, `run 7 was not read within ${said}`);
@@ -877,7 +923,7 @@ test("a watch's intervalMs that is not a positive, finite number of milliseconds
   const slept = [];
   const day = 24 * 60 * 60_000;
   await waitForRun({
-    repository: REPO, runId: 7, token: TOKEN, fetch: stubFetch([jsonResponse(200, { status: 'in_progress' })]),
+    repository: REPO, runId: 7, token: TOKEN, fetch: stubFetch([jsonResponse(200, { id: 7, status: 'in_progress' })]),
     intervalMs: 30 * day, timeoutMs: 60 * day, sleep: async (ms) => { slept.push(ms); clock += ms; }, now: () => clock,
   }).then(() => null, (err) => err);
   assert.ok(slept.length >= 2 && slept.every((ms) => ms <= 2 ** 31 - 1), JSON.stringify(slept));
@@ -992,7 +1038,7 @@ test('a request outside the watch has a deadline when its caller names none: a m
   try {
     for (const [what, answers, request] of [
       ['dispatchCollection', [jsonResponse(200, { workflow_run_id: 7 })], (fetch) => dispatchCollection({ repository: REPO, token: TOKEN, fetch })],
-      ['getRunSummary', [jsonResponse(200, { status: 'queued' })], (fetch) => getRunSummary({ repository: REPO, runId: 7, token: TOKEN, fetch })],
+      ['getRunSummary', [jsonResponse(200, { id: 7, status: 'queued' })], (fetch) => getRunSummary({ repository: REPO, runId: 7, token: TOKEN, fetch })],
       ['listArtifacts', [listed], (fetch) => listArtifacts({ repository: REPO, runId: 7, token: TOKEN, fetch })],
       ['downloadArtifact', [zip], (fetch) => downloadArtifact({ repository: REPO, artifactId: 1, token: TOKEN, fetch })],
       ['fetchCorpus', [listed, zip], (fetch) => fetchCorpus({ repository: REPO, runId: 7, token: TOKEN, fetch, outDir: dir })],

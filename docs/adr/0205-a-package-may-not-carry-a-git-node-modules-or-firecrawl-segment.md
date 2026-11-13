@@ -108,3 +108,12 @@ phase-2 review of the remote route, 2026-11-10, F1). `forbiddenSegment` folds th
 splits its key at `/`, where it folded each segment alone - the same answer, since the fold never
 crosses a `/`, at a cost linear in the name (F3). Rejected: refusing the code points themselves, which
 a Persian name holds (ADR-0215's amendment says why). The rest of this record stands.
+
+## Amendment, 2026-11-13 - a segment spelled with any default-ignorable code point is the segment it spells
+
+`pathKey` drops every default-ignorable code point now, not only the sixteen HFS+ ignores (ADR-0215, amended
+2026-11-13): a Linux folder that folds case drops each when it compares names, so `.g`, a zero-width space, `it`
+is the `.git` git obeys there, and such a package validated PASS and authorized building (the phase-2 review of the
+remote route, round 2, 2026-11-13, R2-F1). It is refused by the validator and left out by the producer as `.git`
+is; a name merely holding one still travels. Rejected: refusing the code points themselves (ADR-0215's amendment
+says why). The rest of this record stands.

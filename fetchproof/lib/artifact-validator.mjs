@@ -147,10 +147,12 @@ export function ledgerNamesSpelledAnotherWay(ledgerText, names) {
 
 /**
  * The clause both refusals share: why a second spelling is not a name (ADR-0215). A spelling one
- * code point HFS+ ignores apart is one too (the phase-2 review of the remote route, 2026-11-10, F1).
+ * code point HFS+ ignores apart is one too (the phase-2 review of the remote route, 2026-11-10, F1),
+ * and so is one any default-ignorable code point apart, which a Linux folder that folds case ignores
+ * (round 2, 2026-11-13, R2-F1).
  */
 function twoMeanings(canonical) {
-  return `which a filesystem that folds case or Unicode form (Windows, macOS), or ignores a code point such as U+200C (HFS+), reads as ${canonical} and one that does not (Linux) reads as a path of its own, so the package would mean one thing on one machine and another on the next`;
+  return `which a filesystem that folds case or Unicode form (Windows, macOS), or ignores a default-ignorable code point such as U+200C (HFS+, a Linux folder that folds case), reads as ${canonical} and one that does not (Linux) reads as a path of its own, so the package would mean one thing on one machine and another on the next`;
 }
 
 function loadArtifactSchema(root = KIT_ROOT) {
@@ -170,6 +172,23 @@ function problem(code, message, { path: at = null, remedy = null } = {}) {
 
 /** Worst-first, so `errors[0]` is the thing to tell a human. */
 const SEVERITY = Object.freeze({ BLOCKED: 3, FAIL: 2, INCOMPLETE: 1, PASS: 0 });
+
+/**
+ * The problems of one code a validation lists; past them, one more problem of that code says how many
+ * more it found. A package within the reader's limits could draw millions of problems - a file below
+ * another file was one per pair, 2,373,250 at those limits, about 5 billion characters as JSON, past
+ * the longest string V8 makes - so `validate --json`, collect-remote and the MCP server crashed on it
+ * instead of answering FAIL (the phase-2 review of the remote route, round 2, 2026-11-13, its open
+ * question 2; ADR-0263). The verdict is the same: a problem not listed still counts.
+ */
+export const MAX_PROBLEMS_PER_CODE = 100;
+
+/** The problem that stands for those of `code` past the limit. */
+function unlistedProblems(code, count) {
+  const one = count === 1;
+  return problem(code, `${count} more ${code} problem${one ? '' : 's'} ${one ? 'was' : 'were'} found and ${one ? 'is' : 'are'} not listed: `
+    + `a validation lists the first ${MAX_PROBLEMS_PER_CODE} of each code`);
+}
 
 function worse(a, b) { return SEVERITY[a] >= SEVERITY[b] ? a : b; }
 
@@ -203,7 +222,16 @@ export function validateArtifact({
   let manifestSchemaValid = false;
   let workdir = null;
 
-  const reject = (verdict, ...args) => { status = worse(status, verdict); errors.push(problem(...args)); };
+  // Each problem decides the verdict; at most MAX_PROBLEMS_PER_CODE of one code are listed (ADR-0263).
+  const listed = new Map();     // code -> problems listed
+  const unlisted = new Map();   // code -> problems found past the limit
+  const reject = (verdict, code, ...args) => {
+    status = worse(status, verdict);
+    const count = listed.get(code) ?? 0;
+    if (count >= MAX_PROBLEMS_PER_CODE) { unlisted.set(code, (unlisted.get(code) ?? 0) + 1); return; }
+    listed.set(code, count + 1);
+    errors.push(problem(code, ...args));
+  };
 
   try {
     if (!file) {
@@ -390,7 +418,7 @@ export function validateArtifact({
       if (hit === undefined && forbiddenPrefixes.some((prefix) => key.startsWith(prefix))) hit = name;
       if (hit === undefined) continue;
       let named = name;
-      if (name !== hit && key === pathKey(hit)) named = `${name} is ${hit} ${name.endsWith('/') ? 'as a folder' : 'where case and Unicode form are folded and the code points HFS+ ignores dropped'}, and ${hit}`;
+      if (name !== hit && key === pathKey(hit)) named = `${name} is ${hit} ${name.endsWith('/') ? 'as a folder' : 'where case and Unicode form are folded and default-ignorable code points dropped'}, and ${hit}`;
       else if (name !== hit) named = `${name} makes a folder ${hit}, and ${hit}`;
       reject('FAIL', 'FILE-UNDECLARED', `${named} must never be packaged - it is machine-local state, not evidence`,
         { path: name, remedy: 'regenerate the artifact with a producer that excludes it' });
@@ -642,7 +670,8 @@ export function validateArtifact({
         : manifest.state === 'HUMAN_REVIEW_REQUIRED' ? 'REVIEW_REQUIRED' : manifest.state,
       // The reviewer's own declaration (format 1.1.0, ADR-0074); a 1.0.0 package has none.
       reviewedBy: manifestSchemaValid ? manifest.review?.by ?? 'undeclared' : 'undeclared',
-      errors,
+      // Each code past the limit is closed by one problem saying how many more were found (ADR-0263).
+      errors: [...errors, ...[...unlisted].map(([code, count]) => unlistedProblems(code, count))],
       warnings,
     };
   }

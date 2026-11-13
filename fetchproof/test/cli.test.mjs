@@ -1419,6 +1419,35 @@ test("collect-remote's exit 3 is said to cover a dispatch whose answer was lost,
     + 'read the remedy before running again, which dispatches, and pays for, another run |'), row);
 });
 
+// The phase-2 review of the remote route, round 2, 2026-11-13, R2-F3: since a run read that is not a run is BAD_BODY,
+// a watch answered so six times ends in exit 2, as one ended by six dropped connections, 5xx answers or a refusal
+// always has - while the table said 2 is "the run failed, or the package is incomplete", and the remedy said the run
+// may be fine. A script that takes the table at its word dispatches again: a second paid run. Exit 2 is kept - the
+// download's own failures after which the run may be fine are 2 as well, and exit 4's way on is a longer --timeout -
+// and its words say what it covers now, as exit 3's do (ADR-0243, amended 2026-11-13). Over a stubbed
+// api.github.com whose run read is a gateway's JSON at every poll.
+test("collect-remote's exit 2 is said to cover a watch or a download that ended on an answer it could not read, in its --help and in the README's table (the phase-2 review of the remote route, round 2, 2026-11-13, R2-F3)", () => {
+  const help = run('collect-remote.mjs', ['--help'], { root: project() }).out;
+  assert.ok(help.includes('A 2 after the watch or the download ended on an answer it could not read, or on a\n'
+    + 'refusal, leaves the run as it was, which may be fine: read the remedy - --run-id <n>\n'
+    + 'picks it up again without dispatching another.\n'), help);
+  const readme = fs.readFileSync(path.join(KIT_ROOT, '..', 'README.md'), 'utf8');
+  const row = readme.split('\n').find((line) => line.startsWith('| 2 | the run failed, or the package is incomplete'));
+  assert.ok(row, "README.md has no row for collect-remote's exit 2");
+  assert.ok(row.includes(' - or the watch or the download ended on an answer it could not read, or on a refusal, after which the run may be fine: '
+    + 'read the remedy; `--run-id <n>` picks it up again without dispatching another |'), row);
+  const root = project();
+  const ended = stubbedRemote(['--repository', 'o/r', '--topic', 't'], {
+    dispatch: { json: { workflow_run_id: 7, run_url: 'https://api.github.com/repos/o/r/actions/runs/7', html_url: 'https://github.com/o/r/actions/runs/7' } },
+    runs: [{ json: { status: 'error', message: 'upstream timed out' } }],
+  }, { root });
+  assert.equal(ended.status, 2, ended.all);
+  assert.equal(ended.out.split('\n').filter((line) => line.startsWith('poll failed (could not read run 7: HTTP 200 returned JSON with no run id) - retrying, ')).length, 5, ended.out);
+  const [first, fix] = ended.err.split('\n');
+  assert.equal(first, 'BAD_BODY: could not read run 7: HTTP 200 returned JSON with no run id', ended.err);
+  assert.ok((fix ?? '').endsWith('; the run may be fine - pick it up again with --run-id 7 rather than dispatching another'), ended.err);
+});
+
 // Independent audit 2026-11-04, FP-055 (F-8): the remote route offered probe, quick and normal - in
 // collect.yml, collect-remote and the MCP server alike - where research.mjs, the plan template and
 // max_pages up to 25 offer deep too, so a remote run collected at most normal's 10 pages whatever

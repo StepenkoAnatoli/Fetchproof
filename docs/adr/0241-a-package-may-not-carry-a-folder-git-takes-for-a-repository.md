@@ -157,3 +157,22 @@ names sorted after each such folder, tried first, cost a name one step for every
 nested ones and 4,500 names took 22 s, where the old code took 3; a test times the two shapes against
 each other. A package with no `HEAD` still costs one key per file entry. Rejected: the scan above. The
 rest of this record stands.
+
+## Amendment, 2026-11-13 - a HEAD spelled with any default-ignorable code point is a HEAD, and a folder is never keyed as the root
+
+Prompted by the phase-2 review of the remote route, round 2, 2026-11-13, R2-F1 and R2-F5.
+
+1. **Decision 1's names are compared by a `pathKey` that drops every default-ignorable code point** (ADR-0215,
+   amended 2026-11-13): a file `HE`, a word joiner, `AD` beside `objects` and `refs` is a repository to a Linux
+   folder that folds case, and is refused by the validator and left out by the producer, as `HEAD` is.
+2. **`gitDirectories` keys a folder holding a `HEAD` apart from the package's root**: `/` and the folder's key, the
+   root ''. A top-level folder whose name is nothing but code points the key drops - U+200C, since 2026-11-10 -
+   has the key '', the root's, so the walk took it for the root and never met the `objects` and `refs` it holds:
+   such a repository went unfound where the round before found it, though decision 1 says "wherever it sits"
+   (reproduced 2026-11-13 on e7f6c80; nobody is known to meet it - it needs a git command run inside that
+   invisibly named folder). The tree of folders is built from the key past its `/`, so a folder whose name folds
+   to nothing is a step of its own below the root, where each name's own key - split where the name splits - meets
+   it. Rejected: refusing a segment whose key is empty (`checkEntryName`), which the empty-segment rule does not
+   cover since the name is not empty, and which is ADR-0215's rejected refusal of the code points in another form.
+
+The rest of this record stands.

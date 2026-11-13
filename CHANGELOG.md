@@ -5,6 +5,31 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a `.git`, a `HEAD` or a second brief spelled with any default-ignorable code point no longer validates
+  PASS, a run read whose id is not the run asked is BAD_BODY, and a package of files below files draws FAIL, not
+  millions of problems** (the phase-2 review of the remote route, round 2, 2026-11-13, R2-F1 to R2-F5 and its open
+  questions 1 and 2; ADR-0215, ADR-0205, ADR-0241 and ADR-0243 amended, the last lifting the freeze for one refusal;
+  ADR-0263, new, lifting it for one limit). The key the validator and the producer compare package names by dropped
+  the sixteen code points HFS+ ignores and no other, so `.g`, U+200B, `it` - a `.git` to a Linux folder that folds
+  case, whose fold drops every default-ignorable code point (`fs/unicode`'s `ignore_init`, restored by the revert of
+  2024-12-11) - a `HEAD` spelled with a word joiner and a second brief spelled with a soft hyphen each validated PASS
+  and authorized building. The key drops every default-ignorable code point now (Unicode's
+  Default_Ignorable_Code_Point, 4,174 of them), and each is refused as its plain spelling is; a name that merely
+  holds one, as an emoji holds its variation selector, still travels. A repository in a top-level folder named only
+  with such code points was keyed as the package's root and not found; it is found, and refused as one inside
+  `project/` is. A 200 run read whose JSON had a text status and not the run's id - a gateway's `{"status":
+  "error"}` - was a run still going, at every call of `fetch_corpus` and until the watch's deadline; it is BAD_BODY
+  now, which the watch retries. A chain of files, each a folder of the next, drew one problem for each pair -
+  2,373,250 within the reader's limits, more JSON than a string can hold (reckoned from smaller runs) - and draws one
+  for each file now, naming the shallowest file above it; a validation lists at most 100 problems of one code, then
+  one saying how many more it found. collect-remote's `--help`, its header and the README say that exit 2 also
+  follows a watch or a download that ended on an answer it could not read, or on a refusal, after which the run may
+  be fine; collect.yml's summary says a package that validated and was not uploaded is that, with nothing to
+  download, where it spoke of the artifact; the words every finding about two spellings uses name a default-ignorable
+  code point - Mac OS Extended drops sixteen of them, a Linux folder that folds case every one - where they named one
+  Mac OS Extended ignores; and the rename they advise says git mv records the new name where the filesystem reads the
+  two as one file, where it said "a change of case alone".
+
 - **Fixed: a value a kit text of several lines quotes - a ledger entry's seq, a plan's topic, a capture's name, a lock
   holder's host - no longer prints a line of its own, and `doctor --fix-arity --json` prints the JSON alone on stdout**
   (the phase-2 review of the CLI output and escaping, 2026-11-10, F1 and the sweep of its class, and F3; ADR-0218 and

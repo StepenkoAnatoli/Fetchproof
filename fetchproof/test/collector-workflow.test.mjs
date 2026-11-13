@@ -340,6 +340,39 @@ test("the step summary names an artifact only once it was uploaded, and the step
   for (const text of [refused, cancelled, unwritten]) assert.doesNotMatch(text, /names the step that failed|The step that validates it/, text);
 });
 
+// The phase-2 review of the remote route, round 2, 2026-11-13, R2-F4: a package that validated and was not uploaded -
+// the upload step failed (the artifact store's error, a private repository at its storage quota), or the run was
+// cancelled between the package step and the upload - got the last words of one that was: "This artifact is a
+// COLLECTED CORPUS ... README-FIRST.md inside the package lists the three review steps", or "This package is an
+// APPROVED brief. README-FIRST.md inside it says what to read before building", with nothing to download. It is said
+// to be written and not uploaded now, with nothing to download, and what it validated as (ADR-0243, amended
+// 2026-11-13).
+test("the step summary says a package that validated and was not uploaded is that, with nothing to download (the phase-2 review of the remote route, round 2, 2026-11-13, R2-F4)", async () => {
+  const { basePackage, collectedProject, approvedProject, seal } = await import('./artifact-fixtures.mjs');
+  const { whatRemains } = await import('../lib/dispatch.mjs');
+  const sealed = (root) => { const { payload, manifest } = basePackage(root); return seal(payload, manifest); };
+  const [collected, approved] = [sealed(collectedProject()), sealed(approvedProject())];
+  const cases = [
+    ['the upload failed', collected, { JOB_STATUS: 'failure', UPLOADED: 'failure' },
+      'The step that uploads it failed, and its log says why. It validated as a COLLECTED CORPUS, not an approved brief.'],
+    ['the run was cancelled while it was validated', collected, { JOB_STATUS: 'cancelled', VALIDATED: 'cancelled', UPLOADED: 'skipped' },
+      'The run was cancelled before its upload step took it. It validated as a COLLECTED CORPUS, not an approved brief.'],
+    ['the run stopped before the upload', collected, { JOB_STATUS: 'failure', VALIDATED: 'failure', UPLOADED: 'skipped' },
+      'The run stopped before its upload step, and its log names the step that failed. It validated as a COLLECTED CORPUS, not an approved brief.'],
+    ['an approved brief whose upload failed', approved, { JOB_STATUS: 'failure', UPLOADED: 'failure' },
+      'The step that uploads it failed, and its log says why. It validated as an APPROVED brief.'],
+  ];
+  for (const [what, pkg, outcomes, why] of cases) {
+    const summary = summaryOf(pkg, outcomes);
+    assert.ok(summary.includes('| artifact | (a package was written and not uploaded) |'), `${what}: ${summary}`);
+    assert.ok(summary.endsWith(`\n**A package was written and not uploaded:** there is nothing to download from this run. ${why}\n`), `${what}: ${summary}`);
+    assert.doesNotMatch(summary, /This artifact|inside it|inside the package|fetchproof-corpus-v1-run-123/, `${what}: ${summary}`);
+  }
+  // Uploaded, the last words are as before.
+  assert.ok(summaryOf(collected).endsWith(`\n**This artifact is a COLLECTED CORPUS, not an approved brief.** It does not authorize building. ${whatRemains('REVIEW_IN_PROGRESS')} `
+    + '`manifest.json` carries the authorization state.\n'));
+});
+
 test('the caller reference is declared PUBLIC where a dispatcher will read it', () => {
   // Everything this workflow does to keep the topic out of the run and artifact names is
   // undone by a caller who puts the subject in the reference - `layoff-plan-q3` fits the

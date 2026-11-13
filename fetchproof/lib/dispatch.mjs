@@ -543,9 +543,18 @@ export async function getRun({ repository, runId, token, fetch: doFetch = global
   // out its deadline on a run "still undefined", which it called still going; a `null` was a raw
   // TypeError to the MCP server (the phase-2 review of the remote route, 2026-11-10, F2; ADR-0243,
   // amended). The watch retries it, as it retries a body that is not JSON.
+  //
+  // Nor is a run one whose id is not the number asked: GitHub's run carries its own id, the number its
+  // address ends with, and a gateway's JSON with a status of its own - `{"status": "error"}`, a health
+  // check's `{"status": "ok"}` - was a run still going, at every call of the MCP server and until the
+  // watch's deadline (the phase-2 review of the remote route, round 2, 2026-11-13, R2-F2; ADR-0243,
+  // amended 2026-11-13). Asked after the status, so an answer that lacks both is named as before.
   const problem = run === null || typeof run !== 'object' || Array.isArray(run) ? 'JSON that is not an object'
     : run.status === undefined || run.status === null ? 'JSON with no run status'
-      : typeof run.status !== 'string' ? 'a run status that is not text' : null;
+      : typeof run.status !== 'string' ? 'a run status that is not text'
+        : run.id === undefined || run.id === null ? 'JSON with no run id'
+          : typeof run.id !== 'number' ? 'a run id that is not a number'
+            : run.id !== Number(runId) ? `run ${run.id}, not run ${runId}` : null;
   if (problem) {
     throw new DispatchError('BAD_BODY', `could not read run ${runId}: HTTP ${response.status} returned ${problem}`, {
       status: response.status,

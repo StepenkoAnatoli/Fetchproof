@@ -305,3 +305,68 @@ Rejected:
 
 Not covered: the words of a completed run read whose `conclusion` is missing, which GitHub's schema
 allows; they are as before. The rest of this record stands.
+
+## Amendment, 2026-11-13 - a run read is the run asked by its id, exit 2 says what it covers, and a package not uploaded is said to be so
+
+Prompted by the phase-2 review of the remote route, round 2, 2026-11-13, R2-F2, R2-F3 and R2-F4. Each was
+reproduced on e7f6c80 with stub fetches - collect-remote over a fetch its preload replaces - and the summary script
+run as the shell hands it to node; no request went to GitHub.
+
+1. **A 200 run read whose `id` is not the number asked is BAD_BODY** (R2-F2). The amendment of 2026-11-10 read a run
+   whose status is text "as before, whatever else it holds", so a gateway's `{"status": "error"}`, a health check's
+   `{"status": "ok"}` or JSend's `{"status": "fail"}` was a run still going: `fetch_corpus` answered "The run is
+   error. Nothing to fetch yet - call again shortly." at every call, and the watch waited out its deadline on a run
+   "still error", then called it still going. GitHub's run carries its own `id`, the number its address ends with:
+   GitHub's REST documentation for "Get a workflow run" (API version 2026-03-10, read 2026-11-13) answers with run
+   30433642, whose `url` ends `/actions/runs/30433642` - the schema's list of required fields is drawn by the page's
+   script and could not be read. So `getRun` refuses an answer with no `id` ("JSON with no run id"), an `id` that is
+   not a number ("a run id that is not a number"), or another run's ("run 8, not run 7"), with the remedy a run with
+   no status has. It is asked after the status, so an answer that lacks both is named as before. `fetch_corpus`
+   returns it as an error; the watch retries it, then gives the way back to the run.
+2. **Exit 2 is said to cover a watch or a download that ended on an answer it could not read, or on a refusal**
+   (R2-F3). Since decision 1 of the amendment of 2026-11-10, such an answer six times in a row ends the watch in
+   BAD_BODY, and collect-remote exits 2 - as six dropped connections, six 5xx or 429 answers, and a 401, 403 or 404
+   after the run started always did - while its table said 2 is "the run failed, or the package is incomplete" and
+   the remedy said the run may be fine: a script that took the table at its word dispatched again, a second paid
+   run. Exit 2 is kept, and collect-remote's `--help` ("A 2 after the watch or the download ended on an answer it
+   could not read, or on a refusal, leaves the run as it was, which may be fine: read the remedy - --run-id <n> picks
+   it up again without dispatching another."), its header and the README's table say so, as item 3 of the
+   amendment of 2026-11-10 did for exit 3.
+3. **A package that validated and was not uploaded is said to be that** (R2-F4). The summary's last words came from
+   the validation alone, so a package whose upload failed - the artifact store's error, a private repository at its
+   storage quota - or whose run was cancelled or stopped before the upload got "This artifact is a COLLECTED CORPUS
+   ... README-FIRST.md inside the package lists the three review steps", or "This package is an APPROVED brief.
+   `README-FIRST.md` inside it says what to read before building", with nothing to download. It says "**A package was
+   written and not uploaded:** there is nothing to download from this run." now, then why - the run was cancelled
+   before its upload step took it, the step that uploads it failed and its log says why, or the run stopped before
+   its upload step - and what it validated as.
+
+**Freeze (ADR-0117).** Item 1 is a refusal, and the freeze is lifted for it as for decision 1 of the amendment of
+2026-11-10: a run read whose JSON is not the run asked is BAD_BODY, a code this request already throws. Lifted by the
+owner's instruction of 2026-11-06 to do every fix the audits and the reviews found (the brief
+`fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words") and the owner's decisions of 2026-11-08
+(`fetchproof-audit-rest-owner-decisions.md`, D4: keep the freeze, record the lift per item). Items 2 and 3 are words.
+No flag, exit, code or format is added: `--json` and `structuredContent` keep their shape.
+
+Rejected:
+
+- **A closed list of GitHub's run statuses**, the review's other answer. It breaks the day GitHub adds a status, and
+  a gateway answering one of the listed words would still be a run.
+- **Any number as the id**, not the one asked. A cache keyed wrongly answers with another run, which is no more this
+  run than a gateway's JSON is.
+- **Exit 4 for a watch that ended on answers it could not read** - the parent's exit for the shapes of the amendment
+  of 2026-11-10, reached by its deadline. Exit 4's way on is a longer `--timeout`, which an answering proxy does not
+  change; the download's own failures, after which the run may be fine too, are exit 2, so the watch's would be the
+  one ending of that kind on another code; and a refusal, which needs a person's fix, on a code whose way on is to
+  pick the run up again invites a loop. A code of its own is a format change under the freeze.
+- **Exit 3 for a refusal of the watch**, as "no permission". It moves one of the endings exit 2 covers, where the
+  words cover them all.
+- **The summary asking GitHub whether the artifact is there.** The upload step's own outcome says it, on the runner,
+  with no token.
+
+Not covered: `--json` tells the endings of a 2 apart by its `code` alone - BAD_BODY, NETWORK or HTTP for a watch's or a
+download's, none for a run that finished other than success.
+
+Trigger to revisit: a caller is seen dispatching again after an exit 2 that a watch's failure ended - give that ending
+a code of its own, the owner's change under the freeze; or GitHub's run answer is seen without its `id`, or with
+another run's - item 1 rests on it. The rest of this record stands.

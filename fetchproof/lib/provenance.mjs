@@ -932,7 +932,7 @@ export function verifyLedger(root, { corpus = null } = {}) {
       problems.push({ rule: 'raw-spelling', line: entry.line, file, onDisk: at.spelled, seq: entry.seq,
         detail: `${file}, the ${what} named by seq ${entry.seq}, is on disk only as ${at.spelled} - ${TWO_SPELLINGS}, so the ledger names it on `
           + `one machine and nothing on the next; rename ${at.spelled} to ${rawPath(file)}, the name the ledger records (with git mv, so that git `
-          + 'records a change of case alone): the ledger is evidence and is not rewritten' });
+          + 'records the new name where the filesystem reads the two as one file): the ledger is evidence and is not rewritten' });
       continue;
     }
     if (problem === 'missing') {

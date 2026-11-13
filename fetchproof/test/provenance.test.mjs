@@ -169,6 +169,27 @@ test('a capture on disk only in another letter case than its ledger entry is raw
   assert.deepEqual(runPreflight(respelled).failures.map((f) => `${f.check}/${f.rule}`), ['provenance/raw-spelling']);
 });
 
+// The phase-2 review of the remote route, round 2, 2026-11-13, R2-F1 and its open question 1: the key the kit names a
+// second spelling by drops every default-ignorable code point now (ADR-0215, amended 2026-11-13), so a capture on disk
+// one zero-width space from its ledger entry is raw-spelling, where it was raw-missing - both fail, so off a
+// filesystem that drops the code point no verdict moves. And the remedy said "with git mv, so that git records a
+// change of case alone", beside the point for such a pair: it names what git mv is for, whatever the two differ by.
+test('a capture on disk one default-ignorable code point from its ledger entry is raw-spelling, and the rename is not called a change of case (the phase-2 review of the remote route, round 2, 2026-11-13, R2-F1)', async () => {
+  const { misspellingFix } = await import('../lib/corpus.mjs');
+  const dir = makePassingProject();
+  const file = readCorpus(dir).captures.entries[0].file;
+  const spelled = file.replace(/\.md$/, `${String.fromCodePoint(0x200b)}.md`);
+  fs.renameSync(resolve(dir, file), resolve(dir, spelled));
+  assert.deepEqual(verifyLedger(dir).problems.map((p) => [p.rule, p.file, p.onDisk]), [['raw-spelling', file, spelled]]);
+  const failed = runPreflight(dir).failures.find((f) => f.check === 'provenance' && f.rule === 'raw-spelling');
+  assert.ok(failed?.detail.includes(`rename ${spelled} to ${file}, the name the ledger records (with git mv, so that git records the new name where the filesystem reads the two as one file)`), failed?.detail);
+  for (const text of [failed.detail, misspellingFix({ cited: file, file: spelled, named: file })]) {
+    assert.doesNotMatch(text, /change of case/, text);
+  }
+  assert.equal(misspellingFix({ cited: spelled, file: spelled, named: file }), `write the Raw cell as ${file}, and rename ${spelled} to ${file}, the name the ledger records `
+    + '(with git mv, so that git records the new name where the filesystem reads the two as one file)');
+});
+
 // Arena, 2026-09-28 (the F-02 follow-up): the two sanctioned ledger rewrites opened the
 // ledger with writeFileSync, which empties it first. A repair or a migration cut short by a
 // full disk left a truncated ledger - the one file that proves every capture was fetched.

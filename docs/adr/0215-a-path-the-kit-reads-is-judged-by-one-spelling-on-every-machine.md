@@ -219,3 +219,86 @@ Trigger to revisit: a filesystem in use is found to ignore another code point wh
 or git's list changes - add it to `HFS_IGNORED`; a Node release's Unicode data makes the fold cross a
 `/` beside some code point (the test names it) - fold each segment alone. The rest of this record
 stands.
+
+## Amendment, 2026-11-13 - the key drops every default-ignorable code point
+
+Prompted by the phase-2 review of the remote route, round 2, 2026-11-13, R2-F1.
+
+The amendment of 2026-11-10 dropped the sixteen code points HFS+ ignores and rejected "dropping every
+default-ignorable code point" because HFS+ keeps them, "as every other filesystem in use does". The second
+half was never checked, and it is untrue. A Linux filesystem that folds case - a folder with casefolding on -
+compares names through the tables of `fs/unicode`, which `mkutf8data.c` generates, and its `ignore_init` reads
+every code point `DerivedCoreProperties.txt` lists as `Default_Ignorable_Code_Point` and empties its NFDI and
+NFDICF decompositions: the fold drops it. A kernel change of 2024-10-09 stopped that (5c26d2f1d3f5, "unicode:
+Don't special case ignorable code points"), and Linus Torvalds reverted it on 2024-12-11 (231825b2e1ff), since
+"we have case-folding filesystems with on-disk hash values with that wrong behavior"; the log of `fs/unicode`
+holds no later change to it (all read on git.kernel.org, torvalds/linux.git, 2026-11-13; its newest commit was of
+2026-10-14). So `.g`, U+200B, `it`, extracted into such a folder, is the `.git` git obeys there, and a second
+brief spelled with a zero-width space is written over the reviewed one - while the validator gave both PASS with
+building authorized, for U+200B, U+2060, U+00AD and U+FE0F alike, and admitted 25 default-ignorable code points
+sampled from every range in each shape (reproduced 2026-11-13 on e7f6c80 with the review's probe). That
+amendment's trigger - a filesystem in use found to ignore another code point when it compares names - has fired.
+
+1. **`pathKey` drops every code point Unicode marks `Default_Ignorable_Code_Point`**, the sixteen among them, then
+   takes NFC and folds case twice, as before. The set is named by the property, `\p{Default_Ignorable_Code_Point}`,
+   as `printable` already names it (ADR-0200), so it is the Unicode data of the Node that runs the kit: 4,174 code
+   points in Unicode 18 (Unicode's own UnicodeSet utility, util.unicode.org, read 2026-11-13) - U+00AD, U+034F,
+   U+061C, U+115F to U+1160, U+17B4 to U+17B5, U+180B to U+180F, U+200B to U+200F, U+202A to U+202E, U+2060 to
+   U+206F, U+3164, U+FE00 to U+FE0F, U+FEFF, U+FFA0, U+FFF0 to U+FFF8, U+1BCA0 to U+1BCA3, U+1D173 to U+1D17A
+   and U+E0000 to U+E0FFF. A test pins those ranges, and that a format character outside them (U+0600, U+FFF9,
+   U+13430) keeps its place, so a Node whose data differs is named. Every comparison by the key follows - the
+   `.git` segment, a repository's `HEAD`, the case collision, a path the kit reads spelled another way, the
+   producer's walk, and the corpus's `spellingKey` (ADR-0248). `HFS_IGNORED` stays, naming what HFS+ itself
+   ignores.
+2. **A name that holds one is still not refused for it.** An emoji keeps its variation selector, a Persian name
+   its zero-width non-joiner, a German one its soft hyphens; only a name that, so folded, is another name is
+   refused, as before. The words of the refusals say "a default-ignorable code point" where they said "a code point
+   HFS+ ignores": the case collision's, the validator's for a path the kit reads and for a never-packaged path, and
+   the producer's.
+
+The fix does not rest on the kernel: dropping the code points refuses only a name that is, without them, another
+name of the same package, and nobody reading the two can tell them apart either.
+
+**Freeze (ADR-0117).** A bug fix, as the amendment of 2026-11-10 was: ADR-0197 promised one identity, wider than
+any one filesystem, and that amendment's trigger names this change. No check, code, flag or format is added.
+
+Rejected:
+
+- **Refusing a package path segment that holds a default-ignorable code point**, in the producer and the
+  validator alike - the other answer that needs no fact about any filesystem. It reverses the decision above that
+  a name holding one travels: every Persian name with a zero-width non-joiner, every emoji with its variation
+  selector, would be refused on every machine, where the fold refuses only a pair. That is the owner's call, and
+  the fold leaves nothing open that the refusal would close.
+- **Folding them only for the `.git`, `HEAD` and brief comparisons.** Two identities, which ADR-0197 refuses: two
+  payload files one zero-width space apart are one file in a folder that folds case, and the collision check
+  would not see it.
+- **Typing the 4,174 code points into the module.** The property is what `printable` names already; the test pins
+  the ranges, so the two cannot drift unseen.
+- **Waiting for a Linux machine to reproduce the fold.** The kernel's source says what its fold does, and the fix
+  is safe without it.
+
+Consequences:
+
+- A package holding a `.git`, a repository's `HEAD` or a second spelling of a path the kit reads, spelled with any
+  default-ignorable code point, is FAIL on every machine and authorizes nothing; the producer leaves such a folder
+  out and refuses such a brief before it writes. Two payload files one such code point apart - an emoji named with
+  and without its variation selector, side by side - are `ZIP-CASE-COLLISION`, and the producer refuses them,
+  where both travelled.
+- The corpus's `spellingKey` folds them too: a capture or a Raw cell one such code point from another is named
+  as another spelling of it (`raw-spelling`) where it was `raw-missing`. Both fail, so off a folder that folds
+  case no verdict moves but for a project holding such a pair, and `source-unnamed`, a warning, no longer fires
+  for a planted `.source.html` one such code point from a named one. None of the 1,913 files tracked in this
+  repository, none of its 524 evidence rows and none of the `raw` or `source` fields of its 476 ledger entries
+  holds a default-ignorable code point (scanned 2026-11-13).
+- The rename a `raw-spelling` finding asks for no longer says "so that git records a change of case alone", which
+  is beside the point for two names a Unicode form or such a code point apart (that review's open question 1):
+  "so that git records the new name where the filesystem reads the two as one file". The words every finding
+  about two spellings shares (`TWO_SPELLINGS`, and the handoff's remedy) named a code point Mac OS Extended
+  ignores (ADR-0248, amended 2026-11-10); they name a default-ignorable code point now - Mac OS Extended drops
+  sixteen of them, a Linux folder that folds case every one.
+- Every key is still a fixed point (the test reads every code point): no canonical composition or case mapping
+  makes a default-ignorable code point, and the fold still never crosses a `/`.
+
+Trigger to revisit: a real project's package is refused for two names one default-ignorable code point apart that
+it needs as two files - narrow the set to what the filesystems in use drop, with the case in hand; or the pinned
+ranges fail on a Node release - read Unicode's current list, and follow it. The rest of this record stands.

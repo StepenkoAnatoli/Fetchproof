@@ -756,7 +756,7 @@ test('a run read or a dispatch that never answers ends its tool call in TIMEOUT,
 test("fetch_corpus's text names no flag of collect-remote's, and a download to repeat is a call of fetch_corpus (a residual of #442)", async () => {
   const dropped = () => { throw new TypeError('fetch failed'); };
   const json = (body) => ({ ok: true, status: 200, headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) });
-  const done = json({ status: 'completed', conclusion: 'success', html_url: 'https://github.com/o/r/actions/runs/42' });
+  const done = json({ id: 42, status: 'completed', conclusion: 'success', html_url: 'https://github.com/o/r/actions/runs/42' });
   const listed = json({ artifacts: [{ id: 1, name: 'fetchproof-corpus-v1-ok', expired: false }] });
   const page = Buffer.from('<!doctype html><title>Sign in to continue</title>');
   const notZip = { ok: true, status: 200, headers: new Headers(), arrayBuffer: async () => page.buffer.slice(page.byteOffset, page.byteOffset + page.length) };
@@ -887,6 +887,28 @@ test('fetch_corpus refuses a run read whose JSON is not a run as BAD_BODY, not a
     assert.ok(said.startsWith(`BAD_BODY: could not read run 42: HTTP 200 returned ${problem}\n\nfix: GitHub answers with the run and its status, `
       + "so this answer is likely a proxy's or a cache's - retry, then check api.github.com"), said);
     assert.doesNotMatch(said, /undefined|Nothing to fetch yet|Cannot read/, said);
+  }
+});
+
+// The phase-2 review of the remote route, round 2, 2026-11-13, R2-F2, at this server: a 200 run read whose JSON had a
+// status that is text but was not a run - a gateway's `{"status": "error"}`, a health check's `{"status": "ok"}` - was
+// "The run is error. Nothing to fetch yet - call again shortly.", not an error, at every call: an agent polled for
+// ever. GitHub's run carries its own id, so an answer that is not run 42 by its id is BAD_BODY (ADR-0243, amended
+// 2026-11-13).
+test('fetch_corpus refuses a run read whose status is text but whose id is not the run asked, as BAD_BODY (the phase-2 review of the remote route, round 2, 2026-11-13, R2-F2)', async () => {
+  for (const [body, problem] of [
+    [{ status: 'error', message: 'upstream timed out' }, 'JSON with no run id'],
+    [{ status: 'ok' }, 'JSON with no run id'],
+    [{ status: 'completed', conclusion: 'success' }, 'JSON with no run id'],
+    [{ id: 41, status: 'in_progress' }, 'run 41, not run 42'],
+  ]) {
+    const answer = async () => ({ ok: true, status: 200, headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) });
+    const r = await handle(call('fetch_corpus', { repository: 'o/r', workflow_run_id: 42 }), deps({ summary: (a) => getRunSummary({ ...a, fetch: answer }) }));
+    const said = r.result.content[0].text;
+    assert.equal(r.result.isError, true, `${JSON.stringify(body)}: ${said}`);
+    assert.deepEqual(r.result.structuredContent, { code: 'BAD_BODY', status: 200 }, said);
+    assert.ok(said.startsWith(`BAD_BODY: could not read run 42: HTTP 200 returned ${problem}\n\nfix: GitHub answers with the run and its status, `), said);
+    assert.doesNotMatch(said, /Nothing to fetch yet|The run is |finished/, said);
   }
 });
 

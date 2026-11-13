@@ -184,7 +184,7 @@ export function collectProjectFiles(root) {
       const variant = spelledAnotherWay(`project/${childRel}`);
       if (variant) {
         const [spelled, canonical] = [variant.spelled, variant.path].map((p) => p.slice('project/'.length));
-        refused.push({ rel: childRel, detail: `"${spelled}" is ${canonical} spelled another way, read as ${canonical} where case or Unicode form folds (Windows, macOS) or a code point HFS+ ignores is dropped, and as a path of its own where neither is (Linux)` });
+        refused.push({ rel: childRel, detail: `"${spelled}" is ${canonical} spelled another way, read as ${canonical} where case or Unicode form folds (Windows, macOS) or a default-ignorable code point is dropped (HFS+, a Linux folder that folds case), and as a path of its own where neither is (Linux)` });
         continue;
       }
       if (!realInside(root, abs)) { outside.push(childRel); continue; }
@@ -220,7 +220,7 @@ export function collectProjectFiles(root) {
   for (const rel of out) {
     const first = folded.get(pathKey(rel));
     if (first === undefined) folded.set(pathKey(rel), rel);
-    else if (first !== rel) refused.push({ rel: `${first} and ${rel}`, detail: 'they differ only in case or Unicode form, or by a code point HFS+ ignores, and on a filesystem that folds them one silently overwrites the other' });
+    else if (first !== rel) refused.push({ rel: `${first} and ${rel}`, detail: 'they differ only in case or Unicode form, or by a default-ignorable code point (a Linux folder that folds case ignores each, HFS+ sixteen of them), and on a filesystem that folds them one silently overwrites the other' });
   }
   // A file that is, spelled another way, the folder another file sits in - `docs/a` beside
   // `docs/A/child.md` - is two paths here and a file-folder contradiction where the names

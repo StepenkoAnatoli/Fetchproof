@@ -192,8 +192,12 @@ test('a Raw cell naming its capture in another letter case is one finding, and t
   // Its words name each fold the key makes, with the filesystems that make it (found 2026-11-10 by the writer of the fix
   // for the phase-2 review of the remote route, F1: they named letter case and Unicode form alone, which the key's
   // dropping the code points Mac OS Extended ignores made too narrow).
-  assert.ok(report.remedy.includes('differ only in letter case, Unicode form or a code point'), report.remedy);
-  assert.ok(report.remedy.includes('(Windows and macOS fold case, macOS Unicode form, Mac OS Extended those code points)'), report.remedy);
+  // And every default-ignorable code point, which the key drops since and a Linux folder that folds case drops too
+  // (the phase-2 review of the remote route, round 2, 2026-11-13, R2-F1; ADR-0215, amended 2026-11-13).
+  const flat = report.remedy.split(String.fromCharCode(10)).join(' ');
+  assert.ok(flat.includes('differ only in letter case, Unicode form or a default-ignorable code point.'), report.remedy);
+  assert.ok(flat.includes('(Windows and macOS fold case, macOS Unicode form, Mac OS Extended sixteen such code points, a Linux folder '
+    + 'that folds case every one)'), report.remedy);
   assert.ok(!report.remedy.includes('git checkout HEAD -- research/raw/.fetches.jsonl'), report.remedy);
   assert.ok(!report.remedy.includes('Something did not travel'), report.remedy);
 

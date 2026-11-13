@@ -13,7 +13,10 @@
 // EXIT CODES
 //   0  collected, downloaded and valid   (this does NOT mean you may build)
 //   1  the artifact is invalid
-//   2  the run failed, or the artifact is incomplete/unsupported
+//   2  the run failed, or the artifact is incomplete/unsupported - or the watch or the download ended
+//      on an answer it could not read, or on a refusal, after which the run may be fine: read the
+//      remedy, which names the way back to the run, --run-id <n>, before dispatching another
+//      (ADR-0243)
 //   3  could not start, could not reach GitHub, or no token - or a dispatch whose answer was
 //      lost or cut off, whose run may have started or has: read the remedy before running
 //      again, which dispatches, and pays for, another run (ADR-0223, ADR-0243)
@@ -81,6 +84,9 @@ repository only. Nothing else.
 Exit: 0 valid, 1 invalid, 2 run failed/incomplete, 3 could not start, 4 still running.
 A 3 after a dispatch whose answer was lost or cut off may leave a run started: read
 the remedy before running this again, which dispatches, and pays for, another run.
+A 2 after the watch or the download ended on an answer it could not read, or on a
+refusal, leaves the run as it was, which may be fine: read the remedy - --run-id <n>
+picks it up again without dispatching another.
 A 0 does not authorize building - read buildAuthorized.
 `;
 

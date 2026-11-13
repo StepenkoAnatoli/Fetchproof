@@ -4394,8 +4394,9 @@ export function rawPath(text) {
 /**
  * The key under which some filesystem takes two recorded paths for one file: `pathKey` of the
  * `rawPath` (ADR-0197, ADR-0215). NTFS and APFS fold letter case, APFS Unicode form as well, Mac OS
- * Extended ignores some code points (the key drops them: ADR-0215, amended 2026-11-10), Linux none of
- * these - so two paths one key apart are one capture on the collector and none on a Linux builder.
+ * Extended ignores some code points, a Linux folder that folds case every default-ignorable one (the key
+ * drops them all: ADR-0215, amended 2026-11-10 and 2026-11-13), Linux otherwise none of these - so two
+ * paths one key apart are one capture on the collector and none on a Linux builder.
  * Nothing joins by it: it finds the near miss, so that a finding names both spellings, on every
  * machine, where it said a capture or a ledger entry was missing (ADR-0248).
  */
@@ -4511,12 +4512,15 @@ function recordedPaths(entries) {
 /** Why two paths one `spellingKey` apart are not one name, in the words every finding about them uses (ADR-0248). */
 // Each fold `pathKey` makes is named, with the filesystems that make it: it drops the code points HFS+ ignores too (ADR-0215,
 // amended 2026-11-10), and a pair one of them apart was worded as letter case or Unicode form, which it is not (found
-// fixing the phase-2 review of the remote route, F1, 2026-11-10).
-export const TWO_SPELLINGS = 'a filesystem that folds letter case (Windows, macOS), Unicode form (macOS) or a code point Mac OS Extended ignores, '
-  + 'such as a zero-width non-joiner, reads the two as one file, and one that does not (Linux) as two';
+// fixing the phase-2 review of the remote route, F1, 2026-11-10). It drops every default-ignorable code point since, and a
+// Linux folder that folds case drops each, so the words name them all (the phase-2 review of the remote route, round 2,
+// 2026-11-13, R2-F1; ADR-0215, amended 2026-11-13).
+export const TWO_SPELLINGS = 'a filesystem that folds letter case (Windows, macOS), Unicode form (macOS) or a default-ignorable code point, '
+  + 'such as a zero-width non-joiner (Mac OS Extended drops sixteen of them, a Linux folder that folds case every one), reads the two '
+  + 'as one file, and one that does not (Linux) as two';
 
 /**
- * The capture a Raw cell names in another spelling - letter case, Unicode form, a code point HFS+ ignores - when it names none
+ * The capture a Raw cell names in another spelling - letter case, Unicode form, a default-ignorable code point - when it names none
  * as written: the capture's own name, or null. The first in the capture folder's order where a
  * filesystem that keeps case apart holds two (ADR-0248).
  */
@@ -4550,12 +4554,15 @@ export function misspelledCitation(corpus, row) {
 
 /**
  * What to change so that the Raw cell and the file both spell the name the ledger records, in words:
- * the Raw cell rewritten, the file renamed, or both (ADR-0248).
+ * the Raw cell rewritten, the file renamed, or both (ADR-0248). With git mv, because a filesystem that
+ * reads the two names as one file shows git no change in a rename done otherwise; it said "so that git
+ * records a change of case alone", beside the point for two names a Unicode form or a default-ignorable
+ * code point apart (the phase-2 review of the remote route, round 2, 2026-11-13, its open question 1).
  */
 export function misspellingFix({ cited, file, named }) {
   return [
     cited !== named ? `write the Raw cell as ${named}` : '',
-    file !== named ? `rename ${file} to ${named}, the name the ledger records (with git mv, so that git records a change of case alone)` : '',
+    file !== named ? `rename ${file} to ${named}, the name the ledger records (with git mv, so that git records the new name where the filesystem reads the two as one file)` : '',
   ].filter(Boolean).join(', and ');
 }
 

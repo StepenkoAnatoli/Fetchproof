@@ -388,7 +388,10 @@ test('cacheDecision: a capture a row or an entry names in another spelling is on
 // now, with the filesystems that make it.
 test('the words for two spellings of one capture name each fold the key makes, with the filesystems that make it', () => {
   const { TWO_SPELLINGS } = corpusLib;
-  for (const fold of ['letter case (Windows, macOS)', 'Unicode form (macOS)', 'a code point Mac OS Extended ignores']) {
+  // The key drops every default-ignorable code point since, and a Linux folder that folds case drops each, so the words
+  // name them all (the phase-2 review of the remote route, round 2, 2026-11-13, R2-F1; ADR-0215, amended 2026-11-13).
+  for (const fold of ['letter case (Windows, macOS)', 'Unicode form (macOS)', 'a default-ignorable code point',
+    'Mac OS Extended drops sixteen of them', 'a Linux folder that folds case every one']) {
     assert.ok(TWO_SPELLINGS.includes(fold), `${fold}: ${TWO_SPELLINGS}`);
   }
   assert.ok(TWO_SPELLINGS.endsWith('reads the two as one file, and one that does not (Linux) as two'), TWO_SPELLINGS);

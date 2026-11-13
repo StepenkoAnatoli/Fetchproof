@@ -597,7 +597,7 @@ function gitEntryAbove(dir) {
 }
 
 /**
- * A capture named in two spellings that differ in letter case or Unicode form alone - by a Raw cell,
+ * A capture named in two spellings that differ in letter case, Unicode form or a default-ignorable code point alone - by a Raw cell,
  * or by its ledger entry and the file on disk (ADR-0248). Nothing failed to travel and no entry was
  * lost, so neither of those remedies applies, and each sent the operator to the wrong machine or to
  * restore a ledger that was whole. The file and every Raw cell take the name the ledger records. One
@@ -607,12 +607,13 @@ export function misspelledRemedy(misspelled = []) {
   const byFix = new Map();
   for (const m of misspelled) byFix.set(m.fix, [...(byFix.get(m.fix) ?? []), m.row ?? `seq ${m.seq}`]);
   return [
-    'A capture is named in two spellings that differ only in letter case, Unicode form or a code point',
-    'Mac OS Extended ignores. Nothing failed to travel and no ledger entry is lost: a filesystem that',
-    'folds them (Windows and macOS fold case, macOS Unicode form, Mac OS Extended those code points)',
-    'reads the two as one file, and one that does not (Linux) as two, so this corpus means one thing',
-    'on one machine and another on the next. The name the ledger records is the capture\'s - the',
-    'ledger is evidence and is not rewritten - so the file and every Raw cell take it:',
+    'A capture is named in two spellings that differ only in letter case, Unicode form or a',
+    'default-ignorable code point. Nothing failed to travel and no ledger entry is lost: a filesystem',
+    'that folds them (Windows and macOS fold case, macOS Unicode form, Mac OS Extended sixteen such',
+    'code points, a Linux folder that folds case every one) reads the two as one file, and one that',
+    'does not (Linux) as two, so this corpus means one thing on one machine and another on the next.',
+    'The name the ledger records is the capture\'s - the ledger is evidence and is not rewritten - so',
+    'the file and every Raw cell take it:',
     '',
     ...[...byFix].map(([fix, who]) => `    ${printableLine(`${who.join(', ')}: ${fix}`)}`),
     '',

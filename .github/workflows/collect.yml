@@ -706,7 +706,10 @@ jobs:
       # and not uploaded - the step that packages the corpus refuses its own read-back, and the
       # run stops there. A package's problems are said to be in the log of the step that printed
       # them, and a run cancelled before its package step is told so (the phase-2 review of the
-      # remote route, 2026-11-10, F7; ADR-0243, amended). The outcomes are GitHub's own
+      # remote route, 2026-11-10, F7; ADR-0243, amended). A package that validates and was not
+      # uploaded - the upload failed, or the run was cancelled or stopped before it - is said to be
+      # that, with nothing to download, and no longer "This artifact" with a file inside it to read
+      # (round 2, 2026-11-13, R2-F4). The outcomes are GitHub's own
       # (`steps.<id>.outcome`: success, failure, cancelled or skipped; `job.status`).
       - name: sanitized summary
         if: always()
@@ -757,6 +760,14 @@ jobs:
               if (result.status !== "PASS") {
                 const step = ["success", "failure"].includes(process.env.VALIDATED ?? "") ? "The step that validates it" : "The step that packages the corpus";
                 return `**The package did not validate (${result.status}).** ${step} names its problems${uploaded ? "" : ", and it was not uploaded"}: do not review or build from it.`;
+              }
+              if (!uploaded) {
+                const why = process.env.JOB_STATUS === "cancelled" ? "The run was cancelled before its upload step took it."
+                  : process.env.UPLOADED === "failure" ? "The step that uploads it failed, and its log says why."
+                    : "The run stopped before its upload step, and its log names the step that failed.";
+                const was = result.buildAuthorized ? "an APPROVED brief" : result.state === "COLLECTION_FAILED" ? "a package that holds no usable corpus"
+                  : "a COLLECTED CORPUS, not an approved brief";
+                return `**A package was written and not uploaded:** there is nothing to download from this run. ${why} It validated as ${was}.`;
               }
               if (result.buildAuthorized) return "**This package is an APPROVED brief.** `README-FIRST.md` inside it says what to read before building.";
               const what = result.state === "COLLECTION_FAILED" ? "**This package holds no usable corpus.**"

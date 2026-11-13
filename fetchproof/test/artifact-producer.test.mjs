@@ -630,10 +630,62 @@ test('a .git or a HEAD spelled with a code point HFS+ ignores never travels, and
   listedAlso(research, ['BRIEF.md', second], () => {
     assert.throws(
       () => build(approved),
-      (err) => err.code === 'UNPACKAGEABLE_NAME' && err.message.includes(`research/${second}`) && /a code point HFS\+ ignores/.test(err.message),
+      (err) => err.code === 'UNPACKAGEABLE_NAME' && err.message.includes(`research/${second}`) && /a default-ignorable code point is dropped/.test(err.message),
       'a second brief spelled with U+200C must be refused before anything is written',
     );
   });
+});
+
+// The phase-2 review of the remote route, round 2, 2026-11-13, R2-F1, the producer's side: the key dropped the
+// sixteen code points HFS+ ignores and no other, so `.g`, a zero-width space, `it` travelled, and so did a HEAD
+// spelled with a word joiner beside objects and refs - a repository to a Linux folder that folds case, whose fold
+// drops every default-ignorable code point (fs/unicode's `ignore_init`) - and a second brief spelled with a soft
+// hyphen was packaged. The key drops every default-ignorable code point now (ADR-0215, amended 2026-11-13): such a
+// folder is left out as a `.git` is, such a brief is refused before anything is written, and a name that merely
+// holds one - an emoji's variation selector - still travels.
+test('a .git or a HEAD spelled with any default-ignorable code point never travels, and a second brief so spelled is refused (the phase-2 review of the remote route, round 2, 2026-11-13, R2-F1)', () => {
+  const cp = (...points) => String.fromCodePoint(...points);
+  const root = collectedProject();
+  const left = {
+    [`docs/a/.g${cp(0x200b)}it/config`]: '[core]\n\tfsmonitor = ./fsmonitor.sh\n',
+    [`docs/b/.g${cp(0xfe0f)}it/HEAD`]: 'ref: refs/heads/main\n',
+    [`docs/c/${cp(0x2066)}.git${cp(0x2069)}/config`]: '[core]\n\tfsmonitor = ./fsmonitor.sh\n',
+    [`docs/vendored/HE${cp(0x2060)}AD`]: 'ref: refs/heads/main\n',
+    'docs/vendored/objects/info/packs': 'x\n',
+    'docs/vendored/refs/heads/main': `${'1'.repeat(40)}\n`,
+  };
+  const emoji = `docs/${cp(0x2764, 0xfe0f)} notes.md`;
+  for (const [rel, body] of [...Object.entries(left), [emoji, 'A note.\n']]) {
+    fs.mkdirSync(path.dirname(resolve(root, rel)), { recursive: true });
+    writeText(resolve(root, rel), body);
+  }
+  const names = collectProjectFiles(root);
+  const shown = (rel) => rel.replace(/[^\x20-\x7e]/g, (c) => `<U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}>`);
+  for (const rel of Object.keys(left)) assert.ok(!names.includes(rel), `${shown(rel)} must not be packaged`);
+  assert.ok(names.includes(emoji), 'a document whose name holds an emoji with its variation selector should travel');
+  const file = path.join(scratch, 'default-ignorable.zip');
+  fs.writeFileSync(file, build(root).bytes);
+  const result = validateArtifact({ file, tempRoot: scratch });
+  assert.equal(result.status, 'PASS', `the package fails its own read-back: ${result.errors.map((e) => `${e.code} ${e.message}`).join('; ')}`);
+
+  const approved = approvedProject();
+  const research = path.join(approved, 'research');
+  for (const point of [0x00ad, 0x200b, 0x034f]) {
+    const second = `BRI${cp(point)}EF.md`;
+    fs.writeFileSync(path.join(research, second), '# UNREVIEWED CONTENT\n', 'utf8');
+    try {
+      // Where the fold drops the code point the write replaced the brief; the listing shows both.
+      listedAlso(research, ['BRIEF.md', second], () => {
+        assert.throws(
+          () => build(approved),
+          (err) => err.code === 'UNPACKAGEABLE_NAME' && err.message.includes(`research/${second}`) && /a default-ignorable code point is dropped/.test(err.message),
+          `a second brief spelled with ${shown(second)} must be refused before anything is written`,
+        );
+      });
+    } finally {
+      fs.rmSync(path.join(research, second), { force: true });
+    }
+  }
 });
 
 // Independent audit 2026-11-04, F03, its producer follow-up: the never-packaged paths were

@@ -169,7 +169,8 @@ const SHORT_NAME = /^[^.~]{1,6}~[0-9]+(?:\.[^.]{1,3})?$/;
  * one of these and `it` for `.git`, and no other format, space or control character past U+007F
  * (checked 2026-11-10 on git 2.55.0.windows.5, `git hash-object -t tree` outside a repository).
  * macOS has not formatted its own disk as HFS+ since 10.13, and still mounts and formats such
- * volumes (an external drive).
+ * volumes (an external drive). Each is a default-ignorable code point, which the key drops (below):
+ * the list names what HFS+ itself ignores.
  */
 export const HFS_IGNORED = Object.freeze([
   0x200c, 0x200d, 0x200e, 0x200f,
@@ -177,8 +178,19 @@ export const HFS_IGNORED = Object.freeze([
   0x206a, 0x206b, 0x206c, 0x206d, 0x206e, 0x206f,
   0xfeff,
 ]);
-// Built from the numbers, so that no invisible character is typed into this file.
-const HFS_IGNORED_ANYWHERE = new RegExp(`[${HFS_IGNORED.map((cp) => String.fromCharCode(cp)).join('')}]`, 'g');
+
+/**
+ * Every code point Unicode marks Default_Ignorable_Code_Point - the sixteen above among them, and the
+ * zero-width space, the word joiner, the soft hyphen, the variation selectors, the bidirectional isolates,
+ * the Hangul fillers, the combining grapheme joiner, the tag characters: 4,174 code points in Unicode 18
+ * (Unicode's own UnicodeSet utility, read 2026-11-13). A Linux filesystem that folds case drops every one
+ * when it compares two names: fs/unicode's tables empty the decomposition of each code point
+ * DerivedCoreProperties lists under that property (`ignore_init` in `mkutf8data.c`), restored by Linus
+ * Torvalds' revert 231825b2e1ff of 2024-12-11 because case-folding filesystems hold on-disk hashes made
+ * that way (the phase-2 review of the remote route, round 2, 2026-11-13, R2-F1). Named by the property,
+ * as `printable` names it (`render.mjs`), so the set is the Unicode data of the Node that runs this.
+ */
+const DEFAULT_IGNORABLE_ANYWHERE = /\p{Default_Ignorable_Code_Point}/gu;
 
 /**
  * The one identity of an entry name: the key under which a filesystem may take two
@@ -194,17 +206,19 @@ const HFS_IGNORED_ANYWHERE = new RegExp(`[${HFS_IGNORED.map((cp) => String.fromC
  * Unicode case folding joins all three. A second round folds that ß as well, and changes no
  * other key: a scan of every code point finds U+1E9E the only one a single round leaves short.
  *
- * Before either, the code points HFS+ ignores are dropped (`HFS_IGNORED`; the phase-2 review of
- * the remote route, 2026-11-10, F1; ADR-0215, amended): HFS+ compares `.g` + U+200C + `it` as
- * `.git`, so a `.git`, a bare repository's `HEAD` or a second brief spelled with one was another
- * name to every check here and the same name to an extraction on HFS+, where git obeys the
- * repository. Dropped from the key only: a name travels as it is spelled, and a Persian name keeps
- * its U+200C. The fold never crosses a `/` - no code point composes or changes case with one,
- * checked over every code point - so a name's key is its segments' keys joined by `/`.
+ * Before either, every default-ignorable code point is dropped (`DEFAULT_IGNORABLE_ANYWHERE`; the
+ * phase-2 review of the remote route, 2026-11-10, F1, and round 2, 2026-11-13, R2-F1; ADR-0215,
+ * amended): HFS+ compares `.g` + U+200C + `it` as `.git`, and a Linux folder that folds case
+ * compares `.g` + U+200B + `it` so too, so a `.git`, a bare repository's `HEAD` or a second brief
+ * spelled with one was another name to every check here and the same name to an extraction there,
+ * where git obeys the repository. Dropped from the key only: a name travels as it is spelled, and a
+ * Persian name keeps its U+200C, an emoji its U+FE0F. The fold never crosses a `/` - no code point
+ * composes or changes case with one, checked over every code point - so a name's key is its
+ * segments' keys joined by `/`.
  */
 export function pathKey(name) {
   const round = (text) => text.toUpperCase().toLowerCase();
-  return round(round(String(name).replace(HFS_IGNORED_ANYWHERE, '').normalize('NFC')));
+  return round(round(String(name).replace(DEFAULT_IGNORABLE_ANYWHERE, '').normalize('NFC')));
 }
 
 /**
@@ -221,8 +235,8 @@ const FORBIDDEN_SEGMENT_BY_KEY = new Map(FORBIDDEN_SEGMENTS.map((segment) => [pa
 /**
  * The forbidden segment `name` carries - in its canonical spelling, so a message names
  * `.git` however the entry spelled it - or null. Compared by `pathKey`, the one identity
- * (ADR-0197): a case or Unicode-form variant of a forbidden segment, or one spelled with a code
- * point HFS+ ignores, folds onto it. The name is folded once, and its key split where the name
+ * (ADR-0197): a case or Unicode-form variant of a forbidden segment, or one spelled with a
+ * default-ignorable code point, folds onto it. The name is folded once, and its key split where the name
  * splits: one fold per segment cost a call per segment, 500 for a name the reader admits (the
  * phase-2 review of the remote route, 2026-11-10, F3).
  */
@@ -289,16 +303,20 @@ export function gitDirectoryNames(names, isFile) {
  * segment's folder up by its key, joined again for every such segment, was quadratic in a name's depth
  * (the phase-2 review of the remote route, 2026-11-10, F3). What each folder holds is noted in the
  * entries' own order, files first, so the name reported is the first spelled.
+ *
+ * A folder is keyed `/` and its key, the package's root '': a top-level folder whose name is nothing but
+ * code points the key drops has the key '' too, and keyed by it alone it was taken for the root, where the
+ * walk never met what it holds (the phase-2 review of the remote route, round 2, 2026-11-13, R2-F5).
  */
 export function gitDirectories(files, directories = []) {
-  const folders = new Map();   // the folder's key -> { folder, children: Map(name -> { path, file }) }
+  const folders = new Map();   // '' for the root, else `/` and the folder's key -> { folder, children: Map(name -> { path, file }) }
   for (const name of files) {
     const text = String(name);
     const slash = text.lastIndexOf('/');
     const last = text.slice(slash + 1);
     if (pathKey(last) !== GIT_DIRECTORY.head) continue;
     const folder = slash === -1 ? '' : text.slice(0, slash);
-    const key = pathKey(folder);
+    const key = slash === -1 ? '' : `/${pathKey(folder)}`;
     if (!folders.has(key)) folders.set(key, { folder, children: new Map() });
     folders.get(key).children.set(last, { path: text, file: true });
   }
@@ -311,7 +329,7 @@ export function gitDirectories(files, directories = []) {
   const tree = { below: new Map(), holder: null };
   for (const [key, holder] of folders) {
     let node = tree;
-    for (const segment of key === '' ? [] : key.split('/')) {
+    for (const segment of key === '' ? [] : key.slice(1).split('/')) {
       if (!node.below.has(segment)) node.below.set(segment, { below: new Map(), holder: null });
       node = node.below.get(segment);
     }
@@ -360,15 +378,21 @@ function firstAtOrAfter(sorted, value) {
 }
 
 /**
- * The files that are, by `pathKey`, a folder above another file: `[{ file, parent, prefix }]` - `file`
- * sits below the folder its first segments name, `prefix` as `file` spells it, which is the file
- * `parent` (the first file of that key) - in the order of `files`, and for each file from the
- * shallowest such folder down. `docs/a` beside `docs/A/child.md` is two paths on Linux and a
- * file-folder contradiction where names fold (audit F03), so the reader refuses it and the producer
- * refuses to write it, each asking this, so the two cannot drift. Each name is folded once and the keys
- * sorted, so the files below a folder sit together after it: folding every folder of every name again
- * was quadratic in a name's depth (the phase-2 review of the remote route, 2026-11-10, F3). Past that,
- * the cost is one step per pair found: a prefix is a slice at a slash found once per file.
+ * The files that are, by `pathKey`, below a folder that is another file: `[{ file, parent, prefix }]` -
+ * `file` sits below the folder its first segments name, `prefix` as `file` spells it, which is the file
+ * `parent` (the first file of that key) - one for each such file, in the order of `files`, naming the
+ * shallowest such folder. `docs/a` beside `docs/A/child.md` is two paths on Linux and a file-folder
+ * contradiction where names fold (audit F03), so the reader refuses it and the producer refuses to
+ * write it, each asking this, so the two cannot drift. Each name is folded once and the keys sorted, so
+ * the files below a folder sit together after it: folding every folder of every name again was
+ * quadratic in a name's depth (the phase-2 review of the remote route, 2026-11-10, F3).
+ *
+ * One for each file, not one for each pair: a chain of k files each a folder of the next, with m files
+ * below the deepest, is k*m + k(k-1)/2 pairs - 2,373,250 within the reader's limits, past what a report
+ * can hold - and every file of them is refused by its shallowest pair alone (the phase-2 review of the
+ * remote route, round 2, 2026-11-13, its open question 2; ADR-0263). Only a file with no file above it
+ * scans the keys below it, so each key is stepped over once: a key below two files is below the
+ * shallower one, which has scanned it already.
  */
 export function filesBelowFiles(files) {
   const keyOf = new Map();       // name -> key
@@ -379,23 +403,21 @@ export function filesBelowFiles(files) {
     if (!firstOf.has(key)) firstOf.set(key, name);
   }
   const keys = [...firstOf.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  const above = new Map();       // a key -> the keys of the files that are a folder above it, shallowest first
-  const depth = new Map();       // such a folder's key -> its segments
+  const shallowest = new Map();  // a key -> the key of the shallowest file that is a folder above it
   for (const key of keys) {
+    // A key sorts after every key that is a prefix of it, so a file above this one has marked it already.
+    if (shallowest.has(key)) continue;
     const lead = `${key}/`;
-    for (let at = firstAtOrAfter(keys, lead); at < keys.length && keys[at].startsWith(lead); at += 1) {
-      if (!above.has(keys[at])) above.set(keys[at], []);
-      above.get(keys[at]).push(key);
-      if (!depth.has(key)) depth.set(key, key.split('/').length);
-    }
+    for (let at = firstAtOrAfter(keys, lead); at < keys.length && keys[at].startsWith(lead); at += 1) shallowest.set(keys[at], key);
   }
   const out = [];
   for (const name of files) {
-    const parents = above.get(keyOf.get(name));
-    if (parents === undefined) continue;
-    const slashes = [];
-    for (let at = name.indexOf('/'); at !== -1; at = name.indexOf('/', at + 1)) slashes.push(at);
-    for (const key of parents) out.push({ file: name, parent: firstOf.get(key), prefix: name.slice(0, slashes[depth.get(key) - 1]) });
+    const key = shallowest.get(keyOf.get(name));
+    if (key === undefined) continue;
+    // The prefix ends at the slash after as many segments as the folder's key has.
+    let end = -1;
+    for (let segments = key.split('/').length; segments > 0; segments -= 1) end = name.indexOf('/', end + 1);
+    out.push({ file: name, parent: firstOf.get(key), prefix: name.slice(0, end) });
   }
   return out;
 }
@@ -548,16 +570,17 @@ export function inspectEntries(entries, { limits = ZIP_LIMITS } = {}) {
     // macOS and two on Linux, so the package means different things on different
     // machines - and the one that wins is whichever was extracted last. The same holds
     // for two Unicode forms of one name (an accent composed or decomposed), which macOS
-    // folds and Linux and Windows do not, and for a name spelled with a code point HFS+
-    // ignores (`BRI` + U+200C + `EF.md` beside `BRIEF.md`, the second extracted onto the
-    // reviewed one there), so the key is pathKey, not the spelling.
+    // folds and Linux and Windows do not, and for a name spelled with a default-ignorable
+    // code point (`BRI` + U+200C + `EF.md` beside `BRIEF.md`, the second extracted onto the
+    // reviewed one on HFS+; U+200B there, in a Linux folder that folds case), so the key is
+    // pathKey, not the spelling.
     const key = pathKey(entry.name);
     const first = folded.get(key);
     if (first === undefined) folded.set(key, entry.name);
     else if (first !== entry.name) {
       problems.push({
         code: 'ZIP-CASE-COLLISION',
-        detail: `"${entry.name}" and "${first}" differ only in case or Unicode form, or by a code point HFS+ ignores; on a filesystem that folds them one silently overwrites the other`,
+        detail: `"${entry.name}" and "${first}" differ only in case or Unicode form, or by a default-ignorable code point (a Linux folder that folds case ignores each, HFS+ sixteen of them); on a filesystem that folds them one silently overwrites the other`,
         path: entry.name,
       });
     }

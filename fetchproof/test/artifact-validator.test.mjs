@@ -1401,7 +1401,7 @@ test('a .git, a HEAD or a second brief spelled with a code point HFS+ ignores is
       { name: 'project/refs/heads/main', data: text(`${'1'.repeat(40)}\n`) },
     ), 'FILE-UNDECLARED', `project/HE${zwnj}AD`, /which git takes for a repository though nothing there is named \.git/],
     ['a second brief spelled with U+200C', added({ name: `project/research/BRI${zwnj}EF.md`, data: text('# UNREVIEWED CONTENT\n') }),
-      'ZIP-CASE-COLLISION', `project/research/BRI${zwnj}EF.md`, /or by a code point HFS\+ ignores/],
+      'ZIP-CASE-COLLISION', `project/research/BRI${zwnj}EF.md`, /or by a default-ignorable code point/],
     ['the only brief, spelled with U+200C', copyPayload(approved.payload).map((entry) => (entry.name === 'project/research/BRIEF.md'
       ? { ...entry, name: `project/research/BRI${zwnj}EF.md` } : entry)),
     'ZIP-PATH', `project/research/BRI${zwnj}EF.md`, /is project\/research\/BRIEF\.md spelled another way/],
@@ -1424,8 +1424,9 @@ test('a .git, a HEAD or a second brief spelled with a code point HFS+ ignores is
   assert.equal(travels.status, 'PASS', travels.errors.map((e) => `${e.code}: ${e.message}`).join('\n'));
   assert.equal(travels.buildAuthorized, true);
 
-  // The list is the one Apple's TN1150 gives and git applies (`next_hfs_char`), and only it: to HFS+ a zero-width
-  // space, a word joiner, a soft hyphen or a variation selector is a letter of the name.
+  // HFS_IGNORED is the list Apple's TN1150 gives and git applies (`next_hfs_char`), and only it. The key drops these
+  // and every other default-ignorable code point (round 2's R2-F1, below): to HFS+ a zero-width space, a word joiner,
+  // a soft hyphen or a variation selector is a letter of the name, and to a Linux folder that folds case it is not.
   const hex = (cp) => `U+${cp.toString(16).toUpperCase().padStart(4, '0')}`;
   const ignorable = [0x200c, 0x200d, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e,
     0x206a, 0x206b, 0x206c, 0x206d, 0x206e, 0x206f, 0xfeff];
@@ -1435,8 +1436,80 @@ test('a .git, a HEAD or a second brief spelled with a code point HFS+ ignores is
     assert.equal(forbiddenSegment(`project/docs/.g${ignored}it/config`), '.git', hex(cp));
     assert.equal(checkEntryName(`project/docs/.g${ignored}it/config`).ok, true, `${hex(cp)}: the name is not refused, its key is`);
   }
-  for (const cp of [0x200b, 0x2060, 0x00ad, 0xfe0f]) assert.notEqual(pathKey(`.g${String.fromCodePoint(cp)}it`), pathKey('.git'), hex(cp));
-  assert.deepEqual((artifactZip.HFS_IGNORED ?? []).map(hex), ignorable.map(hex), 'the code points pathKey drops');
+  for (const cp of [0x200b, 0x2060, 0x00ad, 0xfe0f]) assert.equal(pathKey(`.g${String.fromCodePoint(cp)}it`), pathKey('.git'), hex(cp));
+  assert.deepEqual((artifactZip.HFS_IGNORED ?? []).map(hex), ignorable.map(hex), 'the code points HFS+ ignores');
+});
+
+// The phase-2 review of the remote route, round 2, 2026-11-13, R2-F1: the key dropped the sixteen code points HFS+
+// ignores and no other default-ignorable one, so a `.git` spelled with a zero-width space, a word joiner, a soft
+// hyphen, a variation selector or a bidirectional isolate - and a second brief so spelled - validated PASS and
+// authorized building. A Linux folder that folds case drops every Default_Ignorable_Code_Point when it compares
+// names (fs/unicode's `ignore_init`, restored by the kernel's revert 231825b2e1ff of 2024-12-11), so extracted there
+// the folder is the `.git` git obeys and the second brief lands on the reviewed one. The key drops them all now
+// (ADR-0215, amended 2026-11-13); a name that merely holds one - an emoji's variation selector, a soft hyphen - still
+// travels. The code points are Unicode's (DerivedCoreProperties' Default_Ignorable_Code_Point, 4,174 of them, as
+// Unicode's UnicodeSet utility listed them on 2026-11-13), pinned here so that the Node running the suite is held to
+// them.
+test('a .git, a HEAD or a second brief spelled with any default-ignorable code point is refused and authorizes nothing (the phase-2 review of the remote route, round 2, 2026-11-13, R2-F1)', () => {
+  const cp = (...points) => String.fromCodePoint(...points);
+  const run = (label, payload) => {
+    const file = writeFixture(scratch, `ignorable-${label.replace(/\W+/g, '-')}`, seal(payload, clone(approved.manifest)));
+    return validateArtifact({ file, tempRoot: scratch });
+  };
+  const head = text('ref: refs/heads/main\n');
+  const config = text('[core]\n\tbare = false\n\tworktree = .\n\tfsmonitor = ./fsmonitor.sh\n');
+  const added = (...entries) => [...copyPayload(approved.payload), ...entries];
+  const hex = (point) => `U+${point.toString(16).toUpperCase().padStart(4, '0')}`;
+  for (const point of [0x200b, 0x2060, 0x00ad, 0xfe0f, 0x2066, 0x034f, 0x180e, 0x3164, 0xe0001]) {
+    const mark = cp(point);
+    const refused = [
+      [`a .git spelled with ${hex(point)}`, added({ name: `project/.g${mark}it/config`, data: config }),
+        'FILE-UNDECLARED', `project/.g${mark}it/config`, /carries a \.git segment and must never be packaged/],
+      [`a bare repository whose HEAD is spelled with ${hex(point)}`, added(
+        { name: `project/docs/HE${mark}AD`, data: head },
+        { name: 'project/docs/config', data: config },
+        { name: 'project/docs/objects/info/packs', data: text('') },
+        { name: 'project/docs/refs/heads/main', data: text(`${'1'.repeat(40)}\n`) },
+      ), 'FILE-UNDECLARED', `project/docs/HE${mark}AD`, /which git takes for a repository though nothing there is named \.git/],
+      [`a second brief spelled with ${hex(point)}`, added({ name: `project/research/BRI${mark}EF.md`, data: text('# UNREVIEWED CONTENT\n') }),
+        'ZIP-CASE-COLLISION', `project/research/BRI${mark}EF.md`, /or by a default-ignorable code point/],
+    ];
+    for (const [label, payload, code, at, expected] of refused) {
+      const result = run(label, payload);
+      const said = result.errors.map((e) => `${e.code} ${e.path}: ${e.message}`).join('\n');
+      assert.equal(result.status, 'FAIL', `${label}: expected FAIL, got ${result.status}\n${said}`);
+      assert.equal(result.buildAuthorized, false, `${label}: must not authorize a build`);
+      const refusal = result.errors.find((e) => e.code === code && e.path === at);
+      assert.ok(refusal, `${label}: expected ${code} at ${at}\n${said}`);
+      assert.match(refusal.message, expected, `${label}: refused for the wrong reason\n${said}`);
+    }
+  }
+
+  // A name that merely holds one still travels and authorizes: an emoji with its variation selector, a soft hyphen.
+  const travels = run('names that hold one', added(
+    { name: `project/docs/${cp(0x2764, 0xfe0f)} notes.md`, data: text('A note.\n') },
+    { name: `project/docs/Donau${cp(0xad)}dampf${cp(0xad)}schiff.md`, data: text('A long word.\n') },
+  ));
+  assert.equal(travels.status, 'PASS', travels.errors.map((e) => `${e.code}: ${e.message}`).join('\n'));
+  assert.equal(travels.buildAuthorized, true);
+
+  // Every code point Unicode lists, and only those: a format character outside the property keeps its place.
+  const ranges = [[0x00ad, 0x00ad], [0x034f, 0x034f], [0x061c, 0x061c], [0x115f, 0x1160], [0x17b4, 0x17b5], [0x180b, 0x180f],
+    [0x200b, 0x200f], [0x202a, 0x202e], [0x2060, 0x206f], [0x3164, 0x3164], [0xfe00, 0xfe0f], [0xfeff, 0xfeff], [0xffa0, 0xffa0],
+    [0xfff0, 0xfff8], [0x1bca0, 0x1bca3], [0x1d173, 0x1d17a], [0xe0000, 0xe0fff]];
+  const kept = [];
+  let listed = 0;
+  for (const [first, last] of ranges) {
+    for (let point = first; point <= last; point += 1) {
+      listed += 1;
+      if (pathKey(`a${cp(point)}b`) !== 'ab') kept.push(hex(point));
+    }
+  }
+  assert.equal(listed, 4174, 'the ranges Unicode lists hold 4,174 code points');
+  assert.deepEqual(kept, [], `the key keeps these default-ignorable code points: ${kept.slice(0, 20).join(', ')}`);
+  for (const point of [0x0600, 0x06dd, 0x110bd, 0xfff9, 0xfffb, 0x13430, 0x00a0, 0x2028]) {
+    assert.equal(pathKey(`a${cp(point)}b`), `a${cp(point)}b`.normalize('NFC').toLowerCase(), `${hex(point)} is no default-ignorable code point`);
+  }
 });
 
 // The linear checks below fold a name once and split its key where the name splits (the phase-2 review of the
@@ -1547,6 +1620,69 @@ test('a package is written out once, for the chain check and the portable re-der
     assert.equal(new Set(copies).size, copies.length, `${label}: a file was written out more than once: ${copies.join(', ')}`);
     assert.equal(copies.length, project, `${label}: ${copies.length} files written out for ${project} in the project`);
   }
+});
+
+// The phase-2 review of the remote route, round 2, 2026-11-13, R2-F5: gitDirectories keyed a folder holding a HEAD by
+// its key alone, and a top-level folder whose name is nothing but code points the key drops has the key '' - the
+// package root's - so the walk took it for the root and never met the objects and refs it holds: such a repository
+// went unfound, where the round before found it (ADR-0241 says "wherever it sits"). A folder is keyed apart from
+// the root now (ADR-0241, amended 2026-11-13); the same folder inside project/ was found before and still is.
+test('a repository in a top-level folder named only with code points the key drops is found, as one inside project/ is (the phase-2 review of the remote route, round 2, 2026-11-13, R2-F5)', () => {
+  for (const point of [0x200c, 0x200b, 0xfeff]) {
+    const invisible = String.fromCodePoint(point);
+    const repository = (top) => [`${top}HEAD`, `${top}objects/info/packs`, `${top}refs/heads/main`];
+    assert.deepEqual(gitDirectories(repository(`${invisible}/`)).map((r) => r.folder), [invisible], `a top-level folder U+${point.toString(16)}`);
+    assert.deepEqual(gitDirectories(repository(`project/${invisible}/`)).map((r) => r.folder), [`project/${invisible}`]);
+    // Beside the root's own repository, each is found, and named by its own HEAD.
+    const both = gitDirectories([...repository(''), ...repository(`${invisible}/`)]);
+    assert.deepEqual(both.map((r) => [r.folder, r.paths[0]]).sort(), [['', 'HEAD'], [invisible, `${invisible}/HEAD`]].sort());
+  }
+  // And the validator refuses a package carrying one, whatever it otherwise holds.
+  const invisible = String.fromCodePoint(0x200c);
+  const file = writeFixture(scratch, 'invisible-top-level-repository', seal([...copyPayload(approved.payload),
+    { name: `${invisible}/HEAD`, data: text('ref: refs/heads/main\n') },
+    { name: `${invisible}/config`, data: text('[core]\n\tfsmonitor = ./fsmonitor.sh\n') },
+    { name: `${invisible}/objects/info/packs`, data: text('') },
+    { name: `${invisible}/refs/heads/main`, data: text(`${'1'.repeat(40)}\n`) },
+  ], clone(approved.manifest)));
+  const result = validateArtifact({ file, tempRoot: scratch });
+  assert.equal(result.status, 'FAIL', result.errors.map((e) => `${e.code}: ${e.message}`).join('\n'));
+  assert.equal(result.buildAuthorized, false);
+  assert.ok(result.errors.some((e) => e.code === 'FILE-UNDECLARED' && e.path === `${invisible}/HEAD`
+    && /which git takes for a repository though nothing there is named \.git/.test(e.message)), JSON.stringify(result.errors));
+});
+
+// The phase-2 review of the remote route, round 2, 2026-11-13, its open question 2 (c55's): a file below another file
+// was one problem for each pair - a chain of k files each a folder of the next, with m files below the deepest, drew
+// k*m + k(k-1)/2 problems: 2,373,250 within the reader's limits, about 5 billion characters as JSON, past the longest
+// string V8 makes, so `validate --json`, collect-remote and the MCP server would crash on such a package instead of
+// answering FAIL. Each file below a file is one problem now, naming the shallowest file above it, and a validation
+// lists at most 100 problems of one code, then one more saying how many more it found (ADR-0263). Counted, not timed.
+test('a file below a file is one problem for each file, and a validation lists at most 100 problems of one code (the phase-2 review of the remote route, round 2, 2026-11-13, open question 2)', async () => {
+  // Spelled another way, a folder above is still a file above, and its spelling is named as the file spells it.
+  assert.deepEqual(artifactZip.filesBelowFiles(['docs/a', 'docs/A/B/c.md', 'docs/a/b', 'docs/x.md']), [
+    { file: 'docs/A/B/c.md', parent: 'docs/a', prefix: 'docs/A' },
+    { file: 'docs/a/b', parent: 'docs/a', prefix: 'docs/a' },
+  ]);
+  const chain = Array.from({ length: 50 }, (_, depth) => `project/docs/${Array(depth + 1).fill('a').join('/')}`);
+  const below = Array.from({ length: 450 }, (_, i) => `${chain.at(-1)}/x${i}`);
+  const entry = (name) => ({ name, flags: 0, method: 0, unixMode: null, isDirectory: false, uncompressedSize: 0, compressedSize: 0 });
+  const collisions = artifactZip.inspectEntries([...chain, ...below].map(entry)).problems.filter((p) => p.code === 'ZIP-PATH-COLLISION');
+  assert.equal(collisions.length, 49 + 450, `one problem for each file below a file, not one for each of the ${50 * 450 + (50 * 49) / 2} pairs`);
+  assert.ok(collisions.every((p) => p.detail.startsWith('file "project/docs/a" is also a directory prefix of ')), collisions[0]?.detail);
+  // The validator lists the first 100 and says how many more it found; the verdict is the same.
+  const validatorModule = await import('../lib/artifact-validator.mjs');
+  assert.equal(validatorModule.MAX_PROBLEMS_PER_CODE, 100);
+  const stopped = basePackage(makeProject(undefined, { content: true }));
+  const file = writeFixture(scratch, 'files-below-files', seal([...copyPayload(stopped.payload), ...[...chain, ...below].map((name) => ({ name, data: Buffer.alloc(0) }))],
+    clone(stopped.manifest), { recomputeFiles: false }));
+  const result = validateArtifact({ file, tempRoot: scratch });
+  assert.equal(result.status, 'FAIL');
+  const listed = result.errors.filter((e) => e.code === 'ZIP-PATH-COLLISION');
+  assert.equal(listed.length, 101, `${listed.length} ZIP-PATH-COLLISION problems listed`);
+  assert.equal(listed.at(-1).message, '399 more ZIP-PATH-COLLISION problems were found and are not listed: a validation lists the first 100 of each code');
+  assert.equal(listed.at(-1).path, null);
+  assert.equal(result.errors.at(-1), listed.at(-1), 'the count closes the list');
 });
 
 test('the fixture scratch directory is removed', () => {
