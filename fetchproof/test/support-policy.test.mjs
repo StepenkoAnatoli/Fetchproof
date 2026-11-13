@@ -438,8 +438,12 @@ test('FETCHPROOF_ALLOW_UNSUP lets a local run without Python pass, says so, and 
 test('the run has a scratch home and none of the operator\'s kit variables or vendor keys', () => {
   assert.match(String(process.env.HOME ?? ''), /fp-selftest-home-/, `HOME is ${process.env.HOME}, not the run's scratch home`);
   assert.equal(process.env.USERPROFILE, process.env.HOME);
+  // In no letter case either: Windows reads a name in any case, and `serpapi_api_key` is the SerpAPI key there (the
+  // phase-2 review of the tests and harness, round 2, 2026-11-13, finding 1; ADR-0123, amended 2026-11-13).
+  const present = Object.keys(process.env).map((name) => name.toUpperCase());
   for (const name of ['FETCHPROOF_CONFIG', 'FETCHPROOF_HOME', 'FETCHPROOF_TRANSPORT', 'FETCHPROOF_SEARCH_TRANSPORT', 'FETCHPROOF_INSTALL_STATE', 'FETCHPROOF_EDIT_GATE_SETTINGS', 'FIRECRAWL_API_KEY', 'SERPAPI_API_KEY', 'TAVILY_API_KEY']) {
     assert.equal(process.env[name], undefined, `${name} reached the suite`);
+    assert.ok(!present.includes(name), `${name}, spelled in another letter case, reached the suite`);
   }
 });
 

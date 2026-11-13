@@ -461,6 +461,26 @@ test('create refuses a path the kit reads, spelled another way, by name, and wri
   assert.equal(fs.existsSync(out), false, 'a package was written anyway');
 });
 
+// The phase-2 review of the tests and harness, round 2 (2026-11-13), finding 7: a write the environment refused was
+// answered with Node's words - "ENOENT: no such file or directory, rename <scratch> -> <target>" for a name over 255
+// characters on Windows - naming a scratch file writeBytes had already removed, and not the cause, which export-warc and
+// new-project state. It is named as they name it (writeFailure; ADR-0267), still exit 3. A name of 256 characters is over
+// Windows's 255 UTF-16 units and the 255 bytes most other filesystems allow, so this runs on every platform.
+test('create names a write the environment refuses by its cause, not by the scratch file it removed', () => {
+  const dir = tempDir('fp-cli-refused-');
+  const long = `${'y'.repeat(252)}.zip`;
+  const r = run(['create', '--root', approvedProject(), '--output', path.join(dir, long),
+    '--repository', 'example-org/example-project', '--ref', 'main',
+    '--commit', '0123456789abcdef0123456789abcdef01234567',
+    '--workflow', 'start-research.yml', '--run-id', '35548135379']);
+  assert.equal(r.code, 3, `${r.out}${r.err}`);
+  assert.match(r.err, /could not write .*: (ENAMETOOLONG|ENOENT) \([^)]*longer than/, r.err);
+  assert.ok(r.err.includes(long), r.err);
+  assert.ok(!r.err.includes('.tmp-'), `the refusal named the scratch file, which is gone:\n${r.err}`);
+  assert.doesNotMatch(r.err, /^\s+at /m, r.err);
+  assert.deepEqual(fs.readdirSync(dir), [], 'the refused write left a file');
+});
+
 test('create leaves the source artifact of a previous run untouched', () => {
   const { file } = packageTo('untouched', approvedProject());
   const before = sha256(fs.readFileSync(file));

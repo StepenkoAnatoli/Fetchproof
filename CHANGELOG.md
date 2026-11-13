@@ -5,6 +5,43 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: on Windows the suite's runner removes a vendor key or a kit variable whose name is spelled in another
+  letter case, and the test that asks for the live collect can spend nothing whatever its environment holds; a name
+  Windows refuses for a character is named, and an output named for a device, or ending in a dot or a space, is
+  refused before it is written; `artifact create` names a refused write by its cause; a full run fails when the README
+  states its count in another form; and the repository's git checks and three workflow scans no longer pass having
+  checked nothing** (the phase-2 review of the tests and harness, round 2, 2026-11-13, findings 1 to 8; ADR-0267;
+  ADR-0120, ADR-0123, ADR-0183 and ADR-0247 amended). On Windows a variable's name is read in any letter case, and
+  the runner's scrub compared each name with the vendor keys and the kit's prefix exactly, so a key spelled
+  `serpapi_api_key` reached every test, and the selftest-cli test that sets `FETCHPROOF_LIVE=1` for its child, which
+  deleted the keys by their exact names too, turned the live collect on: a false red at every full run, or with the
+  Firecrawl key spelled so as well and its CLI on PATH, a real collection, the commit hook's runs included. The scrub
+  judges each name in upper case now, on every platform, and that test gives its child none of its own keys or kit
+  variables in any case, a home of its own and a PATH holding nothing, plus a stand-in under the lower-case name.
+  Windows answers a name holding `<`, `>`, `"`, `|`, `?`, `*` or a control character with the ENOENT it gives a long
+  one, and `export-warc --out <folder>/a?b.warc.gz` - or a quoted folder ending in a backslash, which cmd and Windows
+  PowerShell 5.1 hand on ending in a double quote - still reached the top as a Node stack and exit 1, and new-project
+  into such a folder blamed a dangling link; `writeFailure` names it now, "a name in the path holds a character
+  Windows does not allow in a name", exit 2. Node writes every path through the long-path prefix, which turns
+  Windows's device names and its dropping of a last dot or space off, so `export-warc --out NUL` - the Windows way to
+  discard an output - wrote a real file named NUL and said "wrote", and that file, `report.` and `report ` were ones
+  cmd's del and PowerShell's Remove-Item could not remove; `writeBytes` refuses such a last name on Windows before it
+  writes - the device names with any extension, as the kit refuses them for a ZIP entry - and the writers that take
+  an operator's name, `export-warc --out`, `researcher-release fi-validate --report` and `artifact create --output`,
+  exit 2 or 3 naming it. `artifact create` answered a refused write with Node's words, naming the scratch file
+  `writeBytes` had already removed and not the cause; it names it through `writeFailure`, as the other writers do,
+  still exit 3. The runner read the README's count from a line that begins "<count> tests, offline" and checked
+  nothing when it found none, so a line made bold, reworded or deleted turned the check off; a full run fails now,
+  naming the line it reads. repo-hygiene's git checks compared git's top level with the checkout's folder by realpaths
+  that keep the spelling a run was started with on Windows, and read any git failure as "not a repository", so a run
+  from the folder typed in another case, or a checkout git refused under the run's scratch home, printed nine of them
+  ok having run no git check; they ask git whether the folder is its work tree's top, a checkout git cannot read is
+  UNSUP naming git's words, and only a folder with no `.git` beside `fetchproof/` skips; hook.test's check of the
+  hooks' modes in the index does the same. Three tests that scan the workflows read `.yml` files only, where GitHub
+  runs `.yaml` ones too; they read both, and a repo-hygiene test holds every scan to it. The kit README said every
+  child a test waits for is given half a watchdog period; it says which are. Nine tests. Preflight's verdicts do not
+  move.
+
 - **Fixed: a `.git`, a `HEAD` or a second brief spelled in compatibility forms no longer validates PASS, a FAIL report
   names every kind of problem a package holds, the rename the two-spellings findings advise works where the two names are
   one file, a name and its own upper case are one name, and a planted source sibling beside a named one is named again**
@@ -102,12 +139,13 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   where the two still read a config apart the hook is the stricter, pinned with both codes. ADR-0182 marks the sentence
   ADR-0214 replaced. Preflight's verdicts do not move.
 
-- **Fixed: on Windows `export-warc --out` with a name over 255 characters is refused by name, not a stack; a
-  child a test waits for is bounded by half the watchdog in whole milliseconds; "within the bound" is read on
+- **Fixed: on Windows `export-warc --out` with a name over 255 characters is refused by name, not a stack; the
+  three children bounded at half the watchdog get a whole number of milliseconds; "within the bound" is read on
   the fastest of three rounds after a warm-up; a test of a workflow fails when the workflow is not there; and
   a live collect asked for under the runner is reported as not run** (the fresh-eyes review of the test-runner
   fixes, 2026-11-09, findings 1, 2, 3, 5 and 6 - its finding 4 corrects the entry for those fixes, further
-  down this list; ADR-0247). Windows answers a name over 255 UTF-16 units with ENOENT, not ENAMETOOLONG, so
+  down this list; ADR-0247; the headline corrected 2026-11-13, see the end). Windows answers a name over 255
+  UTF-16 units with ENOENT, not ENAMETOOLONG, so
   `export-warc --out` with a name of 256 characters wrote its scratch file, failed the rename onto that name
   and reached the top as a Node stack and exit 1 - and warc.test.mjs, whose half for that name returned on
   Windows, printed ok. `writeFailure` now names an ENOENT on Windows whose path holds such a name, "a name in
@@ -129,6 +167,11 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   and removes the key (ADR-0123), so its OFF test passed and the run read "all tests passed". Asked for with
   no key, it is now UNSUP, `NO-LIVE-KEY`, naming the runner's scrub; how a live run may carry keys is the
   owner's to decide. Four tests.
+  Corrected 2026-11-13 (the phase-2 review of the tests and harness, round 2, finding 8): the headline said a
+  child a test waits for is bounded by half the watchdog, and the kit README said it too. Three call sites are -
+  the quote search's two, and the lock attempt three tests share - and so is the harness test's own probe; the
+  other children keep a fixed bound of their own, or none, and the watchdog's setting does not move them. The
+  README says which children now.
 
 - **Fixed: an `<svg>` and a void element in one HTML block, an `<svg>` end tag GitHub's gfm rendering does not close
   at, a line with no `|` straight under a table, a table a tag left open takes in, and a later table in a closed block

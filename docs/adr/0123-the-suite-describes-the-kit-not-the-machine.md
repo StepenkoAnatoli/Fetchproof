@@ -79,3 +79,37 @@ suite is meant to run on the host it is given.
 - The FR-5 tests describe the "no CLI" state explicitly; the "installed, not logged in"
   state is the kit's documented behaviour (ADR-0040, T1), not a test premise.
 - A test that needs the real home must say so by name; none does today.
+
+## Amendment, 2026-11-13 - a name is removed in any letter case
+
+The phase-2 review of the tests and harness, round 2 (2026-11-13), finding 1. A bug fix under ADR-0117, done under the
+owner's instruction of 2026-11-06 and decisions of 2026-11-08 (`fetchproof-audit-rest-brief-2026-11-06.md`,
+`fetchproof-audit-rest-owner-decisions.md`): no flag, check, code, exit or file format is added.
+
+The decision's names were compared exactly, and Windows reads an environment variable's name in any letter case: there
+`serpapi_api_key` is SERPAPI_API_KEY - `process.env.SERPAPI_API_KEY` reads it, and every child inherits it - so a
+vendor key or a kit variable spelled so stayed for every test. Since 064f61f a selftest-cli test sets `FETCHPROOF_LIVE=1`
+for a child run of the live-collect group, and it deleted the keys by their exact names too, so the live collect turned
+on there: a false red at every full run, or with the Firecrawl key spelled so as well and its CLI on PATH, a real
+collection - one SerpAPI search and Firecrawl credits - at every full run, the commit gate's included (ADR-0120). This
+decision's own pin in support-policy already failed on such a machine ("SERPAPI_API_KEY reached the suite"): the false
+red was older than the spend.
+
+1. **Each name is judged in upper case.** A name whose upper case is a vendor key, or begins `FETCHPROOF_` and is not
+   one that describes the run, is removed in whatever case it is spelled; one that describes the run is kept in
+   whatever case. On every platform: elsewhere such a name is a variable nothing reads, and removing it costs nothing.
+2. **Pinned as it runs** (`test/selftest-cli.test.mjs`): a scratch repository holding the runner, its harness, `lib/`
+   and one test file that lists the names it was given, run whole with stand-ins - not keys - under lower- and
+   mixed-case names: none of the removed names is left in any case, and the names that describe the run are. The
+   test that asks for the live collect gives its child none of these names in any case (ADR-0247, amended the same
+   day).
+
+Rejected:
+
+- **Fold on Windows only** (the review's smallest fix). Two rules where one does, and the pin would be red on the
+  Windows leg alone; a POSIX variable spelled so is one nothing reads either way.
+- **Delete each canonical name** (`delete process.env.SERPAPI_API_KEY` removes it in any case on Windows, the
+  verifier's way). It covers a list, and the operator's kit variables are a prefix: `fetchproof_config` is
+  FETCHPROOF_CONFIG there.
+- **Keep only a list of named variables.** The host's own - PATH, the proxies, TMPDIR - are what this decision keeps on
+  purpose, and a list would have to name every one a platform needs.

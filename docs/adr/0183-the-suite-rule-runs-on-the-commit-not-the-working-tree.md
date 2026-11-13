@@ -160,3 +160,37 @@ tracked path is 172 characters) - so the scratch sits directly under `tempBase()
 - The hook runs the deployed kit's gate (ADR-0120): until `~/.agents/fetchproof` carries this
   `lib/gate.mjs`, the deployed gate still runs the working tree, and kit changes are committed
   with the working tree equal to the index.
+
+## Amendment, 2026-11-13 - repo-hygiene asks git whether its folder is the top, and a checkout git cannot read is UNSUP
+
+The phase-2 review of the tests and harness, round 2 (2026-11-13), finding 3. Test mechanics: nothing the kit does or
+promises changes.
+
+Step 2 addresses the scratch by its long name so that repo-hygiene's tests know their repository. They decided it by
+comparing git's top level with the checkout's folder through `fs.realpathSync`, which on Windows keeps the spelling it
+is given - a drive letter typed in lower case after `cd /d`, a folder typed in another case in PowerShell - where git
+answers the disk's; and they read any git failure as "not a repository". So a run by hand from such a path, or in a
+checkout git refuses under the run's scratch home (one trusted only through the user's global `safe.directory`: an
+exFAT or network drive, another account's clone), printed nine of those tests ok having run no git check. This record's
+runs were not met: its scratch is long-named and owned by the committer.
+
+1. **No `.git` beside `fetchproof/` is the one answer that skips**: an archive tree, the ZIP download, a scaffolded copy.
+2. **Where there is one, git is asked whether that folder is the top of its work tree** (`rev-parse
+   --is-inside-work-tree --show-prefix`: the empty prefix there), so no spelling is compared; and a git that cannot
+   answer - a refusal, a timeout, a `.git` it reads as no repository or as a folder of another work tree - is UNSUP
+   `GIT-CANNOT-READ-CHECKOUT`, naming git's own line, never a pass (ADR-0108: it blocks a full run and CI, and a local
+   run may waive it).
+3. **hook.test's check that every hook is tracked executable reads the index by the same rule**: in a checkout git must
+   list the hooks, or the test is UNSUP; an empty list fails. It had skipped whenever git failed.
+4. Pinned in repo-hygiene with a scratch repository: known from its folder and from another spelling of it (the drive
+   letter in another case on Windows, a link elsewhere), a folder with no `.git` skips, and the repository under
+   `GIT_TEST_ASSUME_DIFFERENT_OWNER=1` with no config trusting it is UNSUP naming "dubious ownership". Step 2's long
+   name stays: the paths the tests print still meet it.
+
+Rejected:
+
+- **Compare `realpathSync.native` of both, without case on Windows** (the review's smallest fix, the edit gate's
+  rule). It needs two resolvers, Node's and git's, to spell one folder alike - an 8.3 name, a subst drive, a mapped
+  share - where the prefix is git's own answer about the folder git was run in.
+- **FAIL rather than UNSUP for a git that cannot read the checkout.** Ownership and a timeout describe the host, not the
+  kit (ADR-0123); UNSUP says what could not be checked and still blocks a full run and CI.

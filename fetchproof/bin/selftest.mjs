@@ -126,8 +126,15 @@ if (tempProblem) process.stderr.write(`\n${tempProblem}\n\n`);
 const RUN_VARIABLES = new Set(['FETCHPROOF_RESULT_FILE', 'FETCHPROOF_ALLOW_UNSUP', 'FETCHPROOF_BROWSER', 'FETCHPROOF_GATE_TIMEOUT', 'FETCHPROOF_COLLECTION_ENV']);
 const VENDOR_KEYS = new Set(['FIRECRAWL_API_KEY', 'SERPAPI_API_KEY', 'TAVILY_API_KEY']);
 const describesTheRun = (name) => RUN_VARIABLES.has(name) || name.startsWith('FETCHPROOF_TEST_') || name.startsWith('FETCHPROOF_LIVE');
+// A name is judged as Windows reads it - in any letter case - on every platform. There `serpapi_api_key` IS
+// SERPAPI_API_KEY, which `process.env.SERPAPI_API_KEY` reads, and the comparison by exact name kept it: the key reached
+// every test, and the one test that asks for the live collect turned it on, a false red or, with the Firecrawl key
+// spelled so too and its CLI on PATH, a real collection at every full run (the phase-2 review of the tests and
+// harness, round 2, 2026-11-13, finding 1). Elsewhere such a name is a variable nothing reads, and removing it costs
+// nothing, so the rule is one rule everywhere (ADR-0123, amended 2026-11-13).
 for (const name of Object.keys(process.env)) {
-  if ((name.startsWith('FETCHPROOF_') && !describesTheRun(name)) || VENDOR_KEYS.has(name)) delete process.env[name];
+  const asRead = name.toUpperCase();
+  if ((asRead.startsWith('FETCHPROOF_') && !describesTheRun(asRead)) || VENDOR_KEYS.has(asRead)) delete process.env[name];
 }
 if (!tempProblem) {
   // Through the harness's tempDir, so the run removes it with its other scratch when it ends.
@@ -261,21 +268,42 @@ if (blocking) {
 // So the check lives where the number is. Only on a FULL run: a filtered run
 // (`selftest.mjs gate hook`) legitimately produces a smaller count and must not rewrite
 // the claim or fail against it.
+//
+// The claim is a line that begins with the count and "tests, offline", and a README with no
+// such line fails too, naming the line: the check read only that form and did nothing when it
+// found none, so a line made bold, reworded or deleted turned it off and the run said "all tests
+// passed" over a count nothing checked any more (the phase-2 review of the tests and harness,
+// round 2, 2026-11-13, finding 5; ADR-0120, amended 2026-11-13). Every such line is checked.
 if (!positional.length) {
   const readme = path.join(KIT_ROOT, 'README.md');
+  let text = null;
+  let unreadable = null;
   try {
-    const text = fs.readFileSync(readme, 'utf8');
-    const claim = text.match(/^(\d[\d,]*) tests, offline/m);
-    const actual = passed + unsupported.length;
-    if (claim && Number(claim[1].replace(/,/g, '')) !== actual) {
-      process.stdout.write(
-        `\nfetchproof/README.md claims ${claim[1]} tests; this run has ${actual}.\n`
-        + `A stale count is the first claim a reader checks, and the cheapest one to lose trust over.\n`
-        + `Fix: change "${claim[1]} tests, offline" to "${actual} tests, offline" in fetchproof/README.md\n`);
-      writeResultFile(1);
-      await exitAfterFlush(1);
-    }
-  } catch { /* no README (a scaffolded or partial copy) - nothing to keep honest */ }
+    text = fs.readFileSync(readme, 'utf8');
+  } catch (err) {
+    // No README (a partial copy) - nothing to keep honest. One that is there and cannot be read is no pass.
+    if (err?.code !== 'ENOENT') unreadable = err?.code ?? err?.message;
+  }
+  const actual = passed + unsupported.length;
+  const claims = text === null ? [] : [...text.matchAll(/^(\d[\d,]*) tests, offline/gm)].map((match) => match[1]);
+  const stale = claims.find((claim) => Number(claim.replace(/,/g, '')) !== actual);
+  let problem = null;
+  if (unreadable) {
+    problem = `fetchproof/README.md could not be read (${unreadable}), so its test count was not checked; this run has ${actual}.\n`;
+  } else if (text !== null && !claims.length) {
+    problem = `fetchproof/README.md has no line that begins "<count> tests, offline", so its test count was not checked; this run has ${actual}.\n`
+      + `The count is read only in that form: a line reworded out of it would leave the count unchecked.\n`
+      + `Fix: begin the line that states the count with "${actual} tests, offline" in fetchproof/README.md\n`;
+  } else if (stale !== undefined) {
+    problem = `fetchproof/README.md claims ${stale} tests; this run has ${actual}.\n`
+      + `A stale count is the first claim a reader checks, and the cheapest one to lose trust over.\n`
+      + `Fix: change "${stale} tests, offline" to "${actual} tests, offline" in fetchproof/README.md\n`;
+  }
+  if (problem) {
+    process.stdout.write(`\n${problem}`);
+    writeResultFile(1);
+    await exitAfterFlush(1);
+  }
 }
 
 writeResultFile(0);

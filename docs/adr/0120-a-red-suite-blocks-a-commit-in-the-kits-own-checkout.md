@@ -102,3 +102,29 @@ this decision stands.
 Found while fixing the GATE_OFF reason's claim of a record (independent audit 2026-11-04, FP-083
 (H-2); ADR-0225), by reading the other claims of what is recorded; ADR-0081 and ADR-0093 carry the
 same correction.
+
+## Amendment, 2026-11-13 - a README with no count line fails the full run
+
+The phase-2 review of the tests and harness, round 2 (2026-11-13), finding 5. A bug fix under ADR-0117, done under the
+owner's instruction of 2026-11-06 and decisions of 2026-11-08: no flag, check, code, exit or file format is added - the
+check is the runner's own, and it now fails where it turned itself off.
+
+The README's test count is checked by the runner, after the tests (the decision's third item). It read the claim from a
+line that begins "<count> tests, offline" and checked only when it found one, so a line made bold, led by a sentence,
+without its comma, with a spaced number, or deleted turned the check off, and a green full run exited 0 - which this
+decision's gate reads as green - over a count nothing checked any more.
+
+1. On a full run with the README there, no line in that form fails as a stale count does: exit 1, the result file
+   written, the line it reads named with the run's count ("begin the line that states the count with ..."). Every line
+   in that form is checked, not the first alone. A README that is there and cannot be read fails too; one that is not
+   there, a partial copy, is still nothing to check.
+2. Pinned as it runs (`test/selftest-cli.test.mjs`): a scratch repository holding the runner, its harness, `lib/` and
+   one test, run whole with the line in its form (exit 0), made bold (exit 1, naming the line) and gone (exit 1).
+
+Rejected:
+
+- **A lenient pattern** (a bold count, a sentence before it, no comma, a spaced number). Each form it reads leaves
+  another the next rewording escapes, and the gate's message and AGENTS.md name one line.
+- **A test that pins the line's form, with the pattern exported to it** (the review's test). It catches the same
+  rewording in the same full run, through a second reader of the line, while the runner's check would still pass in
+  silence on a README the test does not read; failing closed in the one reader is the smaller change.

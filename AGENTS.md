@@ -404,7 +404,7 @@ what has gone stale).
   30 minutes on the operator's Windows PC - 1409 to 1825 s measured, ADR-0142; a group by file name, e.g. `selftest.mjs checks transport`), `node fetchproof/bin/preflight.mjs`
   (the research gate on the root corpus: PASS), `node fetchproof/bin/handoff.mjs` (exit 0),
   `node fetchproof/bin/doctor.mjs` (READY). The commit gate runs the suite for any commit
-  that stages `fetchproof/` and refuses a stale "N tests, offline" line in
+  that stages `fetchproof/` and refuses a stale or missing "N tests, offline" line in
   `fetchproof/README.md` and a missing `docs/ARCHITECTURE.md` beside a `lib/`, `bin/`,
   `hooks/` or `githooks/` change. CI runs the same suite on ubuntu, ubuntu-26.04 and windows,
   on Node 24 and 26, plus an archive-tree check: seven jobs, all required.

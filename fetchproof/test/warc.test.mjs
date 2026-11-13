@@ -131,6 +131,51 @@ test('a refused write is named in words, and one record is "1 record"', () => {
   assert.match(r.stdout, /wrote 1 record \(0 captures\)/);
 });
 
+// The phase-2 review of the tests and harness, round 2 (2026-11-13), finding 2: on Windows a name holding a character
+// Windows refuses answered the ENOENT a long one does, and `--out <folder>/a?b.warc.gz` - or a quoted folder ending in a
+// backslash, which cmd hands on ending in a double quote - reached the top as a Node stack and exit 1 (ADR-0267). It is
+// named there, and no scratch is left; elsewhere such a name is a name, and written.
+test('--out holding a character Windows refuses is named there, and written where it is a name', () => {
+  const bin = fileURLToPath(new URL('../bin/export-warc.mjs', import.meta.url));
+  const dir = makePassingProject();
+  const out = tempDir('fp-warc-refused-');
+  const names = ['a?b.warc.gz', 'exports"'];
+  for (const name of names) {
+    const r = spawnSync(process.execPath, [bin, '--out', path.join(out, name)], { cwd: dir, encoding: 'utf8' });
+    if (process.platform === 'win32') {
+      assert.equal(r.status, 2, `${JSON.stringify(name)}: ${r.stderr}`);
+      assert.match(r.stderr, /could not write .*: ENOENT \(a name in the path holds a character Windows does not allow in a name/, r.stderr);
+      assert.ok(r.stderr.includes(name), r.stderr);
+      assert.doesNotMatch(`${r.stdout}${r.stderr}`, /node:fs|^\s+at /m);
+    } else {
+      assert.equal(r.status, 0, `${JSON.stringify(name)}: ${r.stderr}`);
+    }
+  }
+  assert.deepEqual(fs.readdirSync(out).sort(), process.platform === 'win32' ? [] : [...names].sort(), 'what the folder holds');
+});
+
+// The phase-2 review of the tests and harness, round 2 (2026-11-13), finding 6: on Windows `--out NUL` - the way to
+// discard an output there - wrote a real file named NUL, which cmd's del could not remove, and said "wrote"; so did a
+// name ending in a dot or a space (ADR-0267). Refused there by name before anything is written; elsewhere each is a
+// name, and written.
+test('--out naming a Windows device, or ending in a dot or a space, is refused there before anything is written', () => {
+  const bin = fileURLToPath(new URL('../bin/export-warc.mjs', import.meta.url));
+  const dir = makePassingProject();
+  const out = tempDir('fp-warc-devices-');
+  const cases = [['NUL', 'WINDOWS_DEVICE_NAME'], ['CON.warc.gz', 'WINDOWS_DEVICE_NAME'], ['report.', 'WINDOWS_TRAILING_DOT'], ['report ', 'WINDOWS_TRAILING_DOT']];
+  for (const [name, code] of cases) {
+    const r = spawnSync(process.execPath, [bin, '--out', path.join(out, name)], { cwd: dir, encoding: 'utf8' });
+    if (process.platform === 'win32') {
+      assert.equal(r.status, 2, `${JSON.stringify(name)}: ${r.stdout}${r.stderr}`);
+      assert.ok(r.stderr.includes(`could not write ${path.join(out, name)}: ${code} (`), r.stderr);
+      assert.doesNotMatch(r.stdout, /wrote/, `${JSON.stringify(name)} was reported written`);
+    } else {
+      assert.equal(r.status, 0, `${JSON.stringify(name)}: ${r.stderr}`);
+    }
+  }
+  assert.deepEqual(fs.readdirSync(out).sort(), process.platform === 'win32' ? [] : cases.map(([name]) => name).sort(), 'what the folder holds');
+});
+
 // #330: --out over the ledger, over a cited capture or anywhere in research/raw/ wrote a WARC
 // there, said "wrote" and exited 0 - the corpus's provenance gone in place, and the first to
 // notice was the commit gate refusing the altered evidence.

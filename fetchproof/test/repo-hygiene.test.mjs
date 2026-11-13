@@ -17,7 +17,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { test, describe, assert, fs, path, KIT_ROOT, requireGit } from './harness.mjs';
+import { test, describe, assert, fs, path, KIT_ROOT, requireGit, requireCapability, Unsupported, tempDir, fixtureInitArgs } from './harness.mjs';
 import { missingKitLines } from '../lib/scaffold.mjs';
 
 describe('repo-hygiene');
@@ -46,20 +46,37 @@ function git(args) {
  * lines over an unchecked repository, which is exactly the false green ADR-0021 and
  * the `Unsupported` mechanism exist to prevent (reproduced 2026-10-02, break-test:
  * `PATH` without git, `node fetchproof/bin/selftest.mjs`).
+ *
+ * No `.git` beside fetchproof/ is the one answer that skips. Inside SOME work tree is not
+ * inside THIS repository's: a `git archive` tree or a ZIP unpacked under a folder that is
+ * itself a repository - a monorepo, a home directory under git - is in that outer work tree,
+ * where the kit's files are untracked, and its tests would describe it: "the fetch ledger is
+ * not tracked", "no git hook is tracked", three red tests about a repository the kit is not in
+ * (found 2026-10-02, break-test: the archive tree extracted into a scratch folder with a .git).
+ *
+ * Where there is one, git is asked whether this folder is the top of the work tree it is in -
+ * `--show-prefix` answers the empty line there - so no spelling is compared, and a git that
+ * cannot answer is UNSUP, naming its words. The realpaths compared before kept the spelling the
+ * run was started with on Windows - a drive letter typed in lower case after `cd /d`, a folder
+ * typed in another case in PowerShell - where git answers the disk's, and a checkout git trusts
+ * only through the user's global `safe.directory`, which the run's scratch home hides, made git
+ * refuse "dubious ownership": either way the checkout read as no repository, and the nine tests
+ * that ask this printed ok having run no git check (the phase-2 review of the tests and harness,
+ * round 2, 2026-11-13, finding 3; ADR-0183, amended 2026-11-13).
  */
-function inRepository() {
+function inRepository(repo = REPO, env = process.env) {
   requireGit("reading this repository's index");
-  if (git(['rev-parse', '--is-inside-work-tree'])?.trim() !== 'true') return false;
-  // Inside SOME work tree is not inside THIS repository's. A `git archive` tree or a ZIP
-  // unpacked under a folder that is itself a repository - a monorepo, a home directory under
-  // git - answers `true` here and every `git ls-files` below then describes that outer
-  // repository, where the kit's files are untracked: "the fetch ledger is not tracked", "no
-  // git hook is tracked", three red tests about a repository the kit is not in (found
-  // 2026-10-02, break-test: the archive tree extracted into a scratch folder with a .git).
-  const top = git(['rev-parse', '--show-toplevel'])?.trim();
-  if (!top) return false;
-  const same = (a, b) => { try { return fs.realpathSync(a) === fs.realpathSync(b); } catch { return false; } };
-  return same(top, REPO);
+  if (!fs.existsSync(path.join(repo, '.git'))) return false;
+  const asked = spawnSync('git', ['-c', 'core.longpaths=true', 'rev-parse', '--is-inside-work-tree', '--show-prefix'], {
+    cwd: repo, env, encoding: 'utf8', timeout: 30_000, windowsHide: true,
+  });
+  const answer = String(asked.stdout ?? '').split('\n').map((line) => line.trim());
+  if (!asked.error && asked.status === 0 && answer[0] === 'true' && answer[1] === '') return true;
+  const words = String(asked.stderr ?? '').split('\n').map((line) => line.trim()).filter(Boolean);
+  const said = asked.error ? `git did not answer (${asked.error.code ?? asked.error.message})`
+    : asked.status !== 0 ? `git: ${words.find((line) => line.startsWith('fatal:')) ?? words.find((line) => line.startsWith('error:')) ?? words[0] ?? `exit ${asked.status}`}`
+      : `git reads it as ${JSON.stringify(answer[1])} in another work tree`;
+  throw new Unsupported('GIT-CANNOT-READ-CHECKOUT', `there is a .git beside fetchproof/ in ${repo}, and git does not read it as this repository (${said}), so its index cannot be checked here`);
 }
 
 /** Each path, with the ignore rule that matched it and the file that declared it. */
@@ -71,6 +88,38 @@ function whyIgnored(paths) {
     return `${p}\n      ${why ? why.trim().split('\n').join('\n      ') : '(git could not say which rule matched)'}`;
   });
 }
+
+// The phase-2 review of the tests and harness, round 2 (2026-11-13), finding 3: the guard above compared git's top level
+// with this checkout's folder by their realpaths, and read any git failure as "no repository": a run started from the
+// folder spelled in another case on Windows, or a checkout git refused under the run's scratch home, printed ok on the
+// nine tests that ask it, having run no git check. A scratch repository asks it now, as the run would: known in any
+// spelling of its folder - the drive letter in another case on Windows, a link to it elsewhere - and UNSUP, naming
+// git's refusal, when git will not read it; a folder with no .git beside its fetchproof/ is the one answer that skips.
+test('a checkout is known by what git says of its folder in any spelling, and one git will not read is UNSUP, never skipped', () => {
+  requireGit('a scratch repository');
+  const repo = tempDir('fp-hygiene-repo-');
+  const made = spawnSync('git', fixtureInitArgs(), { cwd: repo, encoding: 'utf8', timeout: 30_000, windowsHide: true });
+  assert.equal(made.status, 0, made.stderr);
+  fs.mkdirSync(path.join(repo, 'fetchproof'));
+  assert.equal(inRepository(repo), true, 'a repository at its own top level was not known');
+  const spelled = process.platform === 'win32'
+    ? `${repo[0] === repo[0].toLowerCase() ? repo[0].toUpperCase() : repo[0].toLowerCase()}${repo.slice(1)}`
+    : path.join(tempDir('fp-hygiene-link-'), 'repo');
+  if (spelled !== repo && !fs.existsSync(spelled)) fs.symlinkSync(repo, spelled, 'dir');
+  assert.equal(inRepository(spelled), true, `the repository spelled ${spelled} was taken for none`);
+  const none = tempDir('fp-hygiene-none-');
+  fs.mkdirSync(path.join(none, 'fetchproof'));
+  assert.equal(inRepository(none), false, 'a folder with no .git was taken for a repository');
+  // Another account's checkout, as git's own switch for it simulates one, trusted by no config the run reads.
+  const home = tempDir('fp-hygiene-home-');
+  const untrusted = { ...process.env, GIT_TEST_ASSUME_DIFFERENT_OWNER: '1', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(home, 'no-config'),
+    HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home };
+  const refused = spawnSync('git', ['rev-parse', '--git-dir'], { cwd: repo, env: untrusted, encoding: 'utf8', timeout: 30_000, windowsHide: true });
+  requireCapability(refused.status !== 0, 'GIT-OWNER-NOT-SIMULATED',
+    'this git reads a checkout under GIT_TEST_ASSUME_DIFFERENT_OWNER=1 with no config trusting it, so a checkout git refuses cannot be made here');
+  assert.throws(() => inRepository(repo, untrusted), (err) => err instanceof Unsupported && err.code === 'GIT-CANNOT-READ-CHECKOUT'
+    && /dubious ownership/.test(err.reason), 'a checkout git refused was not reported as one it cannot read');
+});
 
 test('no ignored file is tracked', () => {
   if (!inRepository()) return;          // a scaffolded copy is not a git repository; nothing to check
@@ -437,4 +486,21 @@ test('no test returns early on a platform, or swallows a symlink the host refuse
     });
   }
   assert.deepEqual(found, [], `a test that cannot run its case here must say so - UNSUP (requireSymlink, requireCapability) or an assertion this platform can make:\n  ${found.join('\n  ')}`);
+});
+
+// The phase-2 review of the tests and harness, round 2 (2026-11-13), finding 4: three scans of the workflows folder
+// picked its `.yml` files only, where GitHub runs a `.yaml` workflow too, so one named so went unscanned and the tests
+// that say "no workflow prints a secret", "passes a flag its entrypoint does not accept" and "uses the falsy-ternary
+// footgun" printed ok; the folder's other scans read both. A test that picks files by that extension names both.
+test('every test that picks workflow files by their extension reads .yaml as well as .yml', () => {
+  const dir = path.join(KIT_ROOT, 'test');
+  const ymlOnly = ["endsWith('", ".yml')"].join('');
+  const found = [];
+  for (const name of fs.readdirSync(dir).filter((n) => n.endsWith('.mjs')).sort()) {
+    fs.readFileSync(path.join(dir, name), 'utf8').split('\n').forEach((line, i) => {
+      const code = line.replace(/(^|\s)\/\/.*$/, '');
+      if (code.includes(ymlOnly) && !code.includes('.yaml')) found.push(`${name}:${i + 1}: ${line.trim()}`);
+    });
+  }
+  assert.deepEqual(found, [], `these read a workflow named .yml and skip one named .yaml, which GitHub runs as well:\n  ${found.join('\n  ')}`);
 });

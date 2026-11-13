@@ -1486,8 +1486,10 @@ test('one unreadable folder does not end the secret scan: files after it are sti
 const WRITERS = ['writeText', 'writeBytes', 'writeJson', 'appendLine', 'appendFetch', 'writeArtifact', 'writeAudit',
   'renderBrief', 'renderTimeline', 'repairLedgerTail', 'installCommitGate', 'installEditGate', 'uninstall', 'saveConfig',
   'deploy', 'scaffoldProject', 'registerPrior', 'runResearch', 'decompose', 'fetchCorpus'];
+// artifact.mjs was listed here, its create catching every packaging error with its message; that message named a
+// refused write by the scratch file writeBytes had already removed, and it names one through writeFailure now (the
+// phase-2 review of the tests and harness, round 2, 2026-11-13, finding 7), so the rule holds for it as it stands.
 const OWN_HANDLER = {
-  'artifact.mjs': 'create catches every packaging error, writeArtifact included, and exits BLOCKED (3) with its message',
   'collect-remote.mjs': 'every step, the download included, is caught and reported by die() with a named exit code',
 };
 test('every command that writes names a refused write through writeFailure, or says why it need not', () => {

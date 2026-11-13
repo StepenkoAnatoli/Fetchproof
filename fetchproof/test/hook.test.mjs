@@ -1205,8 +1205,17 @@ test('every hook git knows has a file in githooks/, tracked executable, that han
   assert.match(passOn[0], /hand-on\.sh/);
   assert.match(readText(path.join(dir, 'pre-commit')), /hand-on\.sh/, 'pre-commit hands on through the same file');
   assert.match(readText(path.join(dir, 'hand-on.sh')), /--git-common-dir/, 'the repository\'s hooks must be found past core.hooksPath, not through it');
-  const tracked = spawnSync('git', ['ls-files', '-s', '--', 'githooks'], { cwd: KIT_ROOT, encoding: 'utf8' });
-  if (tracked.status === 0 && tracked.stdout.trim()) {
+  // The modes are the index's, and a checkout - a .git beside fetchproof/ - has one, which git must read: this half was
+  // skipped whenever git failed, so a checkout git refused under the run's scratch home ("dubious ownership") printed ok
+  // here having read no mode (the phase-2 review of the tests and harness, round 2, 2026-11-13, finding 3). An archive
+  // tree has no index to read.
+  if (fs.existsSync(path.join(KIT_ROOT, '..', '.git'))) {
+    requireGit("the hooks' modes in this checkout's index");
+    const tracked = spawnSync('git', ['ls-files', '-s', '--', 'githooks'], { cwd: KIT_ROOT, encoding: 'utf8', timeout: 30_000, windowsHide: true });
+    const said = tracked.error ? tracked.error.code ?? tracked.error.message : String(tracked.stderr ?? '').trim().split('\n')[0];
+    requireCapability(!tracked.error && tracked.status === 0, 'GIT-CANNOT-READ-CHECKOUT',
+      `git could not list githooks/ in this checkout's index (${said || `exit ${tracked.status}`}), so the hooks' modes were not checked`);
+    assert.ok(tracked.stdout.trim(), 'no file in githooks/ is tracked, so no mode was checked');
     for (const line of tracked.stdout.trim().split('\n')) assert.match(line, /^100755 /, `not executable in the index: ${line}`);
   }
 });

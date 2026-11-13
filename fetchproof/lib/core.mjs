@@ -552,7 +552,31 @@ export function removeRetrying(dir, { rm = fs.rmSync, sleep = sleepSync, platfor
   }
 }
 
-export function writeBytes(p, data, encoding = null) {
+// A name Windows reads as another is refused there before anything is written: a device's - CON, PRN, AUX, NUL,
+// COM0-9 or LPT0-9, or COM or LPT with a superscript 1 to 3, with any extension, the names the kit refuses for a ZIP
+// entry - or one that ends in a dot or a space, which Windows drops. Node opens every path through the long-path
+// prefix, which turns both rules off, so `export-warc --out NUL` - the Windows way to discard an output - wrote a real
+// file named NUL and said "wrote", and that file, `report.` and `report ` were ones cmd's del and PowerShell's
+// Remove-Item could not remove (the phase-2 review of the tests and harness, round 2, 2026-11-13, finding 6;
+// ADR-0267). The last name only: every name the kit derives is clear of both, so the writers this reaches are the
+// ones that write a name the operator gives - export-warc --out, researcher-release fi-validate --report and
+// artifact create --output.
+const SUPERSCRIPT_DIGITS = String.fromCharCode(0xb9, 0xb2, 0xb3);
+const WINDOWS_DEVICE_NAME = new RegExp(`^(?:con|prn|aux|nul|com[0-9${SUPERSCRIPT_DIGITS}]|lpt[0-9${SUPERSCRIPT_DIGITS}])(?: *[.].*)?$`, 'i');
+
+/** The code `writeFailure` names it by when Windows would read the last name of `p` as another; else null. */
+function nameWindowsReadsAsAnother(p, platform) {
+  if (platform !== 'win32') return null;
+  const name = path.win32.basename(String(p));
+  if (WINDOWS_DEVICE_NAME.test(name)) return 'WINDOWS_DEVICE_NAME';
+  if (name !== '.' && name !== '..' && /[. ]$/.test(name)) return 'WINDOWS_TRAILING_DOT';
+  return null;
+}
+
+/** `platform` is the tests' seam: Windows's refusal of a name it reads as another is checked on every platform. */
+export function writeBytes(p, data, encoding = null, { platform = process.platform } = {}) {
+  const readAsAnother = nameWindowsReadsAsAnother(p, platform);
+  if (readAsAnother) throw Object.assign(new Error(`${readAsAnother}: ${p}`), { code: readAsAnother, target: p });
   ensureDir(path.dirname(p));
   let target = p;
   let mode = null;
@@ -694,6 +718,9 @@ const WRITE_REFUSALS = Object.freeze({
   EEXIST: 'something already exists where a folder should be',
   EBUSY: 'the file is in use by another process',
   OUTSIDE_PROJECT: 'a link in the path leads out of the project, and the kit writes only inside it',
+  // The kit's, as OUTSIDE_PROJECT is: `writeBytes` refuses such a name on Windows before it writes (ADR-0267).
+  WINDOWS_DEVICE_NAME: 'Windows reserves the name for a device - CON, PRN, AUX, NUL, COM0-9 or LPT0-9, with any extension - so another program opens the device, not a file of that name',
+  WINDOWS_TRAILING_DOT: 'Windows drops a dot or a space at the end of a name, so another program opens the name without it, not this file',
 });
 
 // A recursive mkdir raises ENOENT only when a component of the path cannot be created, as
@@ -714,6 +741,21 @@ const WINDOWS_NAME_TOO_LONG = `a name in the path is longer than Windows allows 
 const holdsNameTooLongForWindows = (where) => path.win32.normalize(String(where)).split(path.win32.sep)
   .some((name) => name.length > WINDOWS_NAME_UNITS);
 
+// The same for a character Windows refuses in a name - < > " | ? * or a control character: it answers such a name with
+// the same ENOENT, from open, rename and a recursive mkdir, and no such name can exist there either. So `export-warc
+// --out <folder>/a?b.warc.gz` still reached the top as a Node stack and exit 1, `researcher-release fi-validate
+// --report a?b.json` lost its verdict line to one, and new-project into a folder `p?q` blamed a link; cmd and Windows
+// PowerShell 5.1 hand `--out "E:\my exports\"` on as a name ending in a double quote (the phase-2 review of the tests
+// and harness, round 2, 2026-11-13, finding 2; ADR-0267). The long-path and device prefixes are no name - their `?`
+// and `.` are the prefix's - and a colon is left out: past the drive it names a stream, and Windows answers it EINVAL.
+const WINDOWS_REFUSED_IN_A_NAME = '<>"|?*';
+const WINDOWS_NAME_CHARACTER = 'a name in the path holds a character Windows does not allow in a name - < > " | ? * or a control character';
+function holdsCharacterWindowsRefuses(where) {
+  const names = path.win32.normalize(String(where)).split(path.win32.sep);
+  if (names[0] === '' && names[1] === '' && (names[2] === '?' || names[2] === '.')) names.splice(0, 3);
+  return names.some((name) => [...name].some((c) => c.charCodeAt(0) < 32 || WINDOWS_REFUSED_IN_A_NAME.includes(c)));
+}
+
 /**
  * One line naming a write the environment refused - `could not write <file>: <CODE>
  * (<why>).` - or null when `err` is not such a refusal. Entrypoints that write catch with
@@ -730,6 +772,7 @@ export function writeFailure(err, cwd = process.cwd(), { platform = process.plat
   const enoent = err?.code === 'ENOENT';
   const why = WRITE_REFUSALS[err?.code]
     ?? (enoent && platform === 'win32' && where && holdsNameTooLongForWindows(where) ? WINDOWS_NAME_TOO_LONG : undefined)
+    ?? (enoent && platform === 'win32' && where && holdsCharacterWindowsRefuses(where) ? WINDOWS_NAME_CHARACTER : undefined)
     ?? (enoent && err.syscall === 'mkdir' ? MKDIR_ENOENT : undefined);
   if (!why) return null;
   const shown = where ? (isInside(cwd, path.resolve(cwd, where)) ? path.relative(cwd, path.resolve(cwd, where)) : where) : 'a file';

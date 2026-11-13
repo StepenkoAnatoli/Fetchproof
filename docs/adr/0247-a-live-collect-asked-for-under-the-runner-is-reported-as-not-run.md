@@ -88,3 +88,27 @@ is opt-in, and is currently OFF", nothing blocking.
 The owner decides that a live run may carry keys - through the runner, or by a route of its own -
 or ADR-0123 is superseded. The live branch then runs again, and this UNSUP becomes the case of an
 opt-in with no key, which is what it says.
+
+## Amendment, 2026-11-13 - the keys go in any letter case, and the pin's child can spend nothing
+
+The phase-2 review of the tests and harness, round 2 (2026-11-13), finding 1. A bug fix under ADR-0117, done under the
+owner's instruction of 2026-11-06 and decisions of 2026-11-08: no flag, check, code, exit or file format is added.
+
+"Under the runner the opt-in arrives and the key never does", and decision 5's "a runner whose scrub had broken still
+could not reach a vendor from this test", were untrue on Windows. The runner (ADR-0123) and decision 5's test removed the
+keys by their exact names, and Windows reads `serpapi_api_key` as SERPAPI_API_KEY: the key reached the child,
+`liveEnabled()` read it, the two live tests registered, and the first failed "the fetch provider is not authenticated" -
+or, with the Firecrawl key spelled so as well and its CLI on PATH, ran a real collection at every full run. Reproduced
+with a stand-in under the lower-case name and a PATH holding nothing: the old runner registered the live tests and
+failed that way, and no CLI was run.
+
+1. ADR-0123's runner removes a key or a kit variable in any letter case (amended the same day).
+2. Decision 5's child is given none of the parent's names whose upper case ends `_API_KEY` or begins `FETCHPROOF_`, a
+   home of its own, and a PATH holding nothing, so no vendor CLI can run from it whatever the parent holds or the
+   runner does; and a stand-in, not a key, under the lower-case name, which the runner must remove as Windows reads it.
+   The UNSUP line it asserts is unchanged.
+3. The header of `live-collect.test.mjs` and the kit README's Tests say the keys go in any letter case.
+
+Rejected: **a list of the variables the child keeps** (what a node child needs, and nothing else). Stronger only against
+a key name the kit does not read; and a list that leaves out a variable some platform's node needs fails the test on
+that CI leg, which no run here can show.

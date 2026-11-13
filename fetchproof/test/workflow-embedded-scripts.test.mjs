@@ -139,7 +139,9 @@ test('no workflow uses the GitHub Actions falsy-ternary footgun', () => {
   // the documentation as the defect.
   const dir = path.join(KIT_ROOT, '..', '.github', 'workflows');
   const offenders = [];
-  for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.yml'))) {
+  // A .yaml workflow too, which GitHub runs as it runs a .yml one: it was never read here (the phase-2 review of the
+  // tests and harness, round 2, 2026-11-13, finding 4).
+  for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.yml') || f.endsWith('.yaml'))) {
     const lines = fs.readFileSync(path.join(dir, file), 'utf8').split(/\r?\n/);
     lines.forEach((line, i) => {
       if (line.trim().startsWith('#')) return;

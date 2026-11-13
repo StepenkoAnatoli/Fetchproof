@@ -16,12 +16,12 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseFlags, canonicalJson, checkFlagValues, repeatedFlags, exitAfterFlush } from '../lib/core.mjs';
+import { parseFlags, canonicalJson, checkFlagValues, repeatedFlags, exitAfterFlush, writeFailure } from '../lib/core.mjs';
 import { requireRuntime } from '../lib/runtime.mjs';
 import { validateArtifact } from '../lib/artifact-validator.mjs';
 import { writeArtifact, packageName, checkClientRef, GITHUB_API_VERSION } from '../lib/artifact.mjs';
 import { evidenceAt } from '../lib/corpus.mjs';
-import { printable, printableLine, printableJson, renderProblems } from '../lib/render.mjs';
+import { printable, printableLine, printableJson, printsAsTyped, renderProblems } from '../lib/render.mjs';
 import { whatRemains } from '../lib/artifact-state.mjs';
 
 const HELP = `artifact - the portable Fetchproof package.
@@ -230,7 +230,13 @@ if (command === 'create') {
       apiVersion: String(flags['api-version'] ?? GITHUB_API_VERSION),
     });
   } catch (err) {
-    process.stderr.write(`could not package ${root}: ${printableLine(err.message)}\n`);
+    // A write the environment refused is named as the other writers name one (`writeFailure`): Node's words named the
+    // scratch file writeBytes had already removed, and not the cause - for a name over 255 characters on Windows, the
+    // length (the phase-2 review of the tests and harness, round 2, 2026-11-13, finding 7; ADR-0267). The operator's
+    // path in it prints as typed where it can (ADR-0218, amended 2026-11-13); any other error, by its message, escaped.
+    const refused = writeFailure(err);
+    const said = refused === null ? printableLine(err.message) : (printsAsTyped(refused) ? refused : printableLine(refused));
+    process.stderr.write(`could not package ${root}: ${said}\n`);
     await exitAfterFlush(EXIT.BLOCKED);
   }
 

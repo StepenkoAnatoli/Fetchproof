@@ -13,13 +13,16 @@
 // dead code and the mechanism itself is covered. On - FETCHPROOF_LIVE=1 and a SerpAPI key
 // this file can read - it runs the real thing.
 //
-// It cannot turn on under bin/selftest.mjs, and has not since 2026-10-02: the runner
-// removes the vendor keys and gives the run a scratch home (ADR-0123), so the command this
-// header gave, `FETCHPROOF_LIVE=1 SERPAPI_API_KEY=... node fetchproof/bin/selftest.mjs`,
-// reaches this file with no key, and its OFF test passed - "all tests passed" for an
-// operator who asked for a live run (the fresh-eyes review of the test-runner fixes,
-// 2026-11-09, finding 6). Asked for with no key, the one test registered is now UNSUP, by
-// name (ADR-0247). Which route a live run may take, carrying which keys, is the owner's call.
+// It cannot turn on under bin/selftest.mjs: the runner removes the vendor keys and gives the
+// run a scratch home (ADR-0123), so the command this header gave,
+// `FETCHPROOF_LIVE=1 SERPAPI_API_KEY=... node fetchproof/bin/selftest.mjs`, reaches this file
+// with no key, and its OFF test passed - "all tests passed" for an operator who asked for a
+// live run (the fresh-eyes review of the test-runner fixes, 2026-11-09, finding 6). Asked for
+// with no key, the one test registered is now UNSUP, by name (ADR-0247). The keys go in any
+// letter case since 2026-11-13: on Windows a key spelled `serpapi_api_key` is that key, the
+// runner compared names exactly, and it reached this file (the phase-2 review of the tests and
+// harness, round 2, finding 1). Which route a live run may take, carrying which keys, is the
+// owner's call.
 //
 // It scaffolds a temp project and runs there, so a live run never touches this
 // repository's own corpus.

@@ -18,7 +18,7 @@ import { rawZip } from './artifact-fixtures.mjs';
 import { resolveProgramPath } from '../lib/firecrawl.mjs';
 import { renderBrief } from '../lib/brief.mjs';
 import { scaffoldProject } from '../lib/scaffold.mjs';
-import { spellCommand, documentCommand, parseFlags, refuseUnknownFlags, checkFlagValues, writeFailure, writeText } from '../lib/core.mjs';
+import { spellCommand, documentCommand, parseFlags, refuseUnknownFlags, checkFlagValues, writeFailure, writeText, writeBytes } from '../lib/core.mjs';
 import { renderTable, printable } from '../lib/render.mjs';
 
 describe('cli');
@@ -835,8 +835,10 @@ test('no workflow passes a flag its entrypoint does not accept', () => {
   // `--max-scrapes` to research.mjs, which has no such flag. The page bound people believed
   // that set was really coming from plan.maxScrapes - real in collect.yml, and ABSENT in
   // live-collection.yml, where max_pages was validated and then ignored entirely.
+  // A .yaml workflow too, which GitHub runs as it runs a .yml one: it was never read here (the phase-2 review of the
+  // tests and harness, round 2, 2026-11-13, finding 4).
   const workflows = fs.readdirSync(path.join(KIT_ROOT, '..', '.github', 'workflows'))
-    .filter((f) => f.endsWith('.yml'));
+    .filter((f) => f.endsWith('.yml') || f.endsWith('.yaml'));
   const offenders = [];
   for (const file of workflows) {
     const text = fs.readFileSync(path.join(KIT_ROOT, '..', '.github', 'workflows', file), 'utf8');
@@ -2693,6 +2695,59 @@ test('on Windows an ENOENT for a path holding a name over 255 UTF-16 units is na
   assert.equal(failure('copyfile', { path: '/kit/src.mjs', dest: '/h/dst.mjs' }), null, 'a missing copy SOURCE was blamed on the destination');
   assert.equal(failure('rename', { target: long }, 'linux'), null, 'off Windows such a name is ENAMETOOLONG, and an ENOENT is something else');
   assert.match(String(failure('mkdir', { path: '/h/.agents/fetchproof' })), /a folder on the path cannot be created/, 'the mkdir rule still answers a short path');
+});
+
+// The phase-2 review of the tests and harness, round 2 (2026-11-13), finding 2: Windows answers a name holding a
+// character it refuses - < > " | ? * or a control character - with the ENOENT it gives a long one, from open, rename and
+// a recursive mkdir, so `export-warc --out <folder>/a?b.warc.gz` still reached the top as a Node stack and exit 1 there,
+// and new-project into a folder `p?q` blamed a link (ADR-0267). Asked as Windows on every platform: such a name is
+// named; the long-path and device prefixes, whose `?` and `.` are no name's, a stream's colon, and a path holding none
+// are not.
+test('on Windows an ENOENT for a path holding a name with a character Windows refuses is named, and no other ENOENT is', () => {
+  const failure = (syscall, fields, platform = 'win32') => writeFailure(Object.assign(new Error('ENOENT'), { code: 'ENOENT', syscall, ...fields }), '/elsewhere', { platform });
+  const refused = 'a name in the path holds a character Windows does not allow in a name - < > " | ? * or a control character';
+  for (const name of ['a?b.warc.gz', 'a*b.zip', 'a<b.json', 'a>b.json', 'a|b.json', 'exports"', `a${String.fromCharCode(1)}b.json`, `a${String.fromCharCode(31)}b.json`]) {
+    assert.equal(failure('open', { path: `/x/${name}` }), `could not write /x/${name}: ENOENT (${refused}).`, JSON.stringify(name));
+  }
+  assert.equal(failure('rename', { path: '/x/.a.tmp-1-ab', dest: '/x/a?b.zip', target: '/x/a?b.zip' }), `could not write /x/a?b.zip: ENOENT (${refused}).`,
+    'the rename onto the operator\'s name, as writeBytes reports it');
+  assert.equal(failure('mkdir', { path: '/x/p?q/research' }), `could not write /x/p?q/research: ENOENT (${refused}).`, 'a folder named with ? was blamed on a link');
+  assert.equal(failure('mkdir', { path: '/x/my exports"/out' }), `could not write /x/my exports"/out: ENOENT (${refused}).`,
+    'the quoted folder ending in a backslash, as cmd and PowerShell 5.1 hand it on');
+  assert.equal(failure('open', { path: '//?/E:/x/a?b.md' }), `could not write //?/E:/x/a?b.md: ENOENT (${refused}).`, 'a name past the long-path prefix is read');
+  assert.equal(failure('open', { path: '//?/E:/x/gone/a.md' }), null, 'the long-path prefix was read as a name holding ?');
+  assert.equal(failure('open', { path: '//./E:/x/gone/a.md' }), null, 'the device prefix was read as a name');
+  assert.equal(failure('open', { path: '/x/gone/a.md:zone' }), null, 'a stream\'s colon was read as a refused character');
+  assert.equal(failure('open', { path: '/x/gone/a.md' }), null, 'a missing folder was blamed on a character');
+  assert.equal(failure('open', { path: '/x/a?b.json' }, 'linux'), null, 'off Windows such a name is a name, and an ENOENT is something else');
+  assert.match(String(failure('mkdir', { path: '/h/.agents/fetchproof' })), /a folder on the path cannot be created/, 'the mkdir rule still answers a path that holds none');
+});
+
+// The phase-2 review of the tests and harness, round 2 (2026-11-13), finding 6: Node writes every path through the
+// long-path prefix, which turns off Windows's device names and its dropping of a last dot or space, so `export-warc
+// --out NUL` - the Windows way to discard an output - wrote a real file named NUL and said "wrote", and that file,
+// `report.` and `report ` were ones cmd and PowerShell could not remove. writeBytes refuses such a last name on Windows
+// before it writes anything, folder included, and writeFailure names it (ADR-0267). Asked as Windows on every platform.
+test('on Windows a write to a device name, or to a name ending in a dot or a space, is refused by name before anything is written', () => {
+  const dir = path.join(tempDir('fp-windows-names-'), 'out');
+  const device = 'Windows reserves the name for a device - CON, PRN, AUX, NUL, COM0-9 or LPT0-9, with any extension - so another program opens the device, not a file of that name';
+  const dropped = 'Windows drops a dot or a space at the end of a name, so another program opens the name without it, not this file';
+  const cases = [['NUL', device], ['nul', device], ['CON.warc.gz', device], ['aux .json', device], ['COM1', device], ['COM0', device],
+    ['lpt9.txt', device], [`com${String.fromCharCode(0xb9)}`, device], ['report.', dropped], ['report ', dropped], ['a.warc.gz.', dropped]];
+  for (const [name, why] of cases) {
+    const file = path.join(dir, name);
+    let refused = null;
+    try { writeBytes(file, 'body\n', 'utf8', { platform: 'win32' }); } catch (err) { refused = err; }
+    assert.ok(refused, `${JSON.stringify(name)} was written`);
+    assert.equal(writeFailure(refused, '/elsewhere'), `could not write ${file}: ${refused.code} (${why}).`, JSON.stringify(name));
+  }
+  assert.equal(fs.existsSync(dir), false, 'a refused write made its folder, or a file in it');
+  // Names only like them are names, asked as Windows too.
+  for (const name of ['NULL', 'console.md', 'nul-export.warc.gz', 'COM10', 'report.d', 'con-1.zip']) {
+    const file = path.join(dir, name);
+    writeBytes(file, 'body\n', 'utf8', { platform: 'win32' });
+    assert.equal(fs.readFileSync(file, 'utf8'), 'body\n', JSON.stringify(name));
+  }
 });
 
 test('doctor --fix-arity names a refused lock write, exit 2, and prints no stack', () => {

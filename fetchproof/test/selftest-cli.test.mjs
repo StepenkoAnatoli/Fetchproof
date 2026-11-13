@@ -68,21 +68,116 @@ test('the commands the selftest comment says refuse an old Node are the entrypoi
   assert.deepEqual(named, refusing, 'the selftest comment and the entrypoints that refuse an old Node disagree');
 });
 
+/**
+ * The parent's environment for a child runner, less every name that is a vendor key or a kit variable in any letter
+ * case - Windows reads `serpapi_api_key` as SERPAPI_API_KEY - and less the names the caller sets itself. A key or a
+ * result file of the parent's never reaches the child, whatever the runner's own scrub does.
+ */
+function withoutKeysOrKitVariables(env, set = []) {
+  const setHere = new Set(set.map((name) => name.toUpperCase()));
+  return Object.fromEntries(Object.entries(env).filter(([name]) => {
+    const asRead = name.toUpperCase();
+    return !asRead.startsWith('FETCHPROOF_') && !asRead.endsWith('_API_KEY') && !setHere.has(asRead);
+  }));
+}
+
 // The fresh-eyes review of the test-runner fixes (2026-11-09), finding 6: live-collect.test.mjs said
 // `FETCHPROOF_LIVE=1 SERPAPI_API_KEY=... node fetchproof/bin/selftest.mjs` runs the live collect, and
 // the runner keeps the opt-in and removes the key (ADR-0123), so the file's OFF test passed and the run
 // ended "all tests passed", exit 0, having run nothing live. Asked for, it is UNSUP now, by name
-// (ADR-0247). The child is given the opt-in and what the runner leaves the file - no key, and a home
-// of its own - so nothing here can reach a vendor whatever the runner does.
+// (ADR-0247). The phase-2 review of the tests and harness, round 2 (2026-11-13), finding 1: this test
+// deleted the keys by their exact names, and so did the runner, so on Windows a key spelled
+// `serpapi_api_key` - that key there - reached the child, and the live collect turned on in every full
+// run: a false red, or with the Firecrawl key spelled so too and its CLI on PATH, a real collection. The
+// child is given none of the parent's keys or kit variables, in any letter case, a home of its own and a
+// PATH that holds nothing, so no vendor CLI can run from it - nothing here can spend, whatever the
+// parent holds or the runner does - and a stand-in, not a key, under the lower-case name, which the
+// runner must remove as Windows reads it (ADR-0247, amended 2026-11-13).
 test('a live collect asked for under the runner is reported as not run, never as a pass', () => {
   const home = tempDir('fp-live-asked-home-');
-  const env = { ...process.env, FETCHPROOF_LIVE: '1', HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home };
-  for (const name of ['SERPAPI_API_KEY', 'FIRECRAWL_API_KEY', 'TAVILY_API_KEY', 'FETCHPROOF_ALLOW_UNSUP', 'FETCHPROOF_CONFIG', 'FETCHPROOF_HOME']) delete env[name];
+  const set = { FETCHPROOF_LIVE: '1', HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home, PATH: tempDir('fp-live-asked-path-') };
+  const env = { ...withoutKeysOrKitVariables(process.env, Object.keys(set)), ...set, serpapi_api_key: 'a stand-in, not a key' };
   const result = runGroups(['live-collect'], env);
   assert.equal(result.status, 1, output(result));
   assert.match(result.stdout, /^UNSUP live-collect > LIVE COLLECT was asked for, and cannot run without a SerpAPI key$/m, output(result));
   assert.match(result.stdout, /NO-LIVE-KEY/);
   assert.match(result.stdout, /removes SERPAPI_API_KEY and FIRECRAWL_API_KEY and gives the run a scratch home/);
   assert.match(result.stdout, /0 passed, 0 failed, 1 unsupported/);
-  assert.doesNotMatch(result.stdout, /all tests passed|NOT a full pass/);
+  assert.doesNotMatch(result.stdout, /LIVE COLLECT: a real run|all tests passed|NOT a full pass/, output(result));
+});
+
+// ---------------------------------------------------------------- a full run, in a repository of its own
+
+/**
+ * A repository holding the kit's runner, its harness and lib/, the anchors the runner looks for beside fetchproof/, the
+ * README given, and only the test files given. A full run of it takes seconds, so what the runner does on a full run -
+ * its scrub of the environment, its check of the README's count - is tested as it runs, not read off its text.
+ */
+function scratchSuite(tests, readme) {
+  const repo = tempDir('fp-scratch-suite-');
+  const kit = path.join(repo, 'fetchproof');
+  fs.cpSync(path.join(KIT_ROOT, 'lib'), path.join(kit, 'lib'), { recursive: true });
+  for (const [from, to] of [['bin', 'selftest.mjs'], ['test', 'harness.mjs']]) {
+    fs.mkdirSync(path.join(kit, from), { recursive: true });
+    fs.copyFileSync(path.join(KIT_ROOT, from, to), path.join(kit, from, to));
+  }
+  for (const [name, text] of Object.entries(tests)) fs.writeFileSync(path.join(kit, 'test', name), text);
+  if (readme !== null) fs.writeFileSync(path.join(kit, 'README.md'), readme);
+  fs.mkdirSync(path.join(repo, '.github', 'workflows'), { recursive: true });
+  fs.mkdirSync(path.join(repo, 'docs', 'adr'), { recursive: true });
+  fs.writeFileSync(path.join(repo, 'AGENTS.md'), '# Agents\n');
+  return repo;
+}
+
+/** The scratch repository's runner, run whole - no group named - with `env` as its environment. */
+function runWhole(repo, env) {
+  return spawnSync(process.execPath, [path.join(repo, 'fetchproof', 'bin', 'selftest.mjs')], {
+    cwd: tempDir('fp-scratch-suite-cwd-'), env, encoding: 'utf8', windowsHide: true, timeout: TEST_TIMEOUT,
+  });
+}
+
+const LF = String.fromCharCode(10);
+const ONE_TEST = ["import { test, describe } from './harness.mjs';", "describe('one');", "test('passes', () => {});", ''].join(LF);
+
+// The phase-2 review of the tests and harness, round 2 (2026-11-13), finding 1: the runner's scrub compared each name
+// with the vendor keys and the kit's prefix exactly, and Windows reads a name in any letter case, so `serpapi_api_key`
+// was the SerpAPI key there and stayed. The run is given such names, stand-ins and not keys, and lists what it was
+// left: none of them in any letter case, and the names that describe the run, in any case, kept (ADR-0123, amended
+// 2026-11-13). On every platform: the rule is one rule.
+test('the runner removes a vendor key or a kit variable spelled in any letter case, and keeps what describes the run', () => {
+  const listing = ["import { test, describe } from './harness.mjs';", "describe('env');",
+    "test('lists the names it was given', () => { console.log(JSON.stringify({ names: Object.keys(process.env) })); });", ''].join(LF);
+  const repo = scratchSuite({ 'env.test.mjs': listing }, '# Kit\n\n1 tests, offline, no key and no network.\n');
+  const given = {
+    serpapi_api_key: 'a stand-in, not a key', Firecrawl_Api_Key: 'a stand-in, not a key', tavily_api_key: 'a stand-in, not a key',
+    fetchproof_config: path.join(tempDir('fp-scrub-cfg-'), 'none.json'), Fetchproof_Home: tempDir('fp-scrub-home-'),
+    fetchproof_live: '1', fetchproof_test_standin: 'kept',
+  };
+  const result = runWhole(repo, { ...withoutKeysOrKitVariables(process.env), ...given });
+  assert.equal(result.status, 0, output(result));
+  const line = result.stdout.split(LF).find((text) => text.startsWith('{"names":'));
+  assert.ok(line, `the scratch run listed no names:${LF}${output(result)}`);
+  const left = JSON.parse(line).names.map((name) => name.toUpperCase());
+  for (const name of ['SERPAPI_API_KEY', 'FIRECRAWL_API_KEY', 'TAVILY_API_KEY', 'FETCHPROOF_CONFIG', 'FETCHPROOF_HOME']) {
+    assert.ok(!left.includes(name), `${name}, spelled in another letter case, reached the run`);
+  }
+  for (const name of ['FETCHPROOF_LIVE', 'FETCHPROOF_TEST_STANDIN']) assert.ok(left.includes(name), `${name}, which describes the run, was removed`);
+});
+
+// The phase-2 review of the tests and harness, round 2 (2026-11-13), finding 5: the count check read the README with
+// one pattern, "<count> tests, offline" at the start of a line, and checked only when it matched, so a line made bold,
+// reworded or deleted turned it off: the full run said "all tests passed", exit 0, and the commit gate read that as
+// green over a count nothing checked. A full run fails now, naming the line it reads (ADR-0120, amended 2026-11-13).
+test('a full run whose README states its count in another form, or not at all, fails and names the line it reads', () => {
+  const readme = (line) => `# Kit${LF}${LF}## Tests${LF}${LF}${line}${LF}`;
+  const kept = runWhole(scratchSuite({ 'one.test.mjs': ONE_TEST }, readme('1 tests, offline, no key and no network.')), withoutKeysOrKitVariables(process.env));
+  assert.equal(kept.status, 0, `the line in its form, and true, failed the run:${LF}${output(kept)}`);
+  assert.match(kept.stdout, /^all tests passed$/m);
+  for (const line of ['**1** tests, offline, no key and no network.', 'The suite has no count here.']) {
+    const result = runWhole(scratchSuite({ 'one.test.mjs': ONE_TEST }, readme(line)), withoutKeysOrKitVariables(process.env));
+    assert.equal(result.status, 1, `${JSON.stringify(line)}: ${output(result)}`);
+    assert.match(result.stdout, /fetchproof\/README\.md has no line that begins "<count> tests, offline", so its test count was not checked; this run has 1\./, output(result));
+    assert.match(result.stdout, /Fix: begin the line that states the count with "1 tests, offline" in fetchproof\/README\.md/);
+    assert.doesNotMatch(result.stdout, /all tests passed/);
+  }
 });

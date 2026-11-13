@@ -412,7 +412,9 @@ test('no workflow prints a secret\'s value, even to say whether it is set', () =
   // A presence check tests the variable; it never expands it where output goes.
   const dir = path.join(REPO, '.github', 'workflows');
   assert(fs.existsSync(dir), '.github/workflows is not there, so no workflow was read');
-  for (const name of fs.readdirSync(dir).filter((f) => f.endsWith('.yml'))) {
+  // A .yaml workflow too, which GitHub runs as it runs a .yml one: it was never read here (the phase-2 review of the
+  // tests and harness, round 2, 2026-11-13, finding 4).
+  for (const name of fs.readdirSync(dir).filter((f) => f.endsWith('.yml') || f.endsWith('.yaml'))) {
     const lines = fs.readFileSync(path.join(dir, name), 'utf8').split('\n');
     lines.forEach((line, i) => {
       const at = line.search(/\b(echo|printf)\b/);
