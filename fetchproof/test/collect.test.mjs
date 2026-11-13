@@ -2,7 +2,7 @@
 // the runScrape seam, so no key, no credits, no network.
 
 import { test, describe, assert, makeProject, makePassingProject, fs, path, KIT_ROOT, tempDir, requireSymlink } from './harness.mjs';
-import { PATHS, resolve, readText, writeText, writeJson, today } from '../lib/core.mjs';
+import { PATHS, resolve, readText, writeText, writeJson, today, writeFailure } from '../lib/core.mjs';
 import { readCorpus, parseTable, cacheDecision, CAPTURE_MAX_BYTES } from '../lib/corpus.mjs';
 import { HEADERS } from '../lib/core.mjs';
 import { collectOne, writeRaw, writeSource, captureName, bodyHashOf } from '../lib/collect.mjs';
@@ -2430,5 +2430,203 @@ test('a table refused after the fetch names the capture it leaves and the row to
     assert.equal(collectOne(dir, url, { runScrape, corpus: readCorpus(dir), transportName: 'stub' }).status, 'cached', rel);
     assert.equal(fetched, 1, rel);
     assert.deepEqual(readCorpus(dir).evidence.map((row) => row.id), ['E-01'], rel);
+  }
+});
+
+// Round 6 of the phase-2 review of the locks (2026-11-13), F1: between a page's fetch and its ledger entry, collectOne read
+// the ledger again to chain the entry, appended the entry once, and read the capture just written back once for its hash.
+// A moment's hold on either file - a sync client reading the ledger, a scanner opening the new capture - stopped the run
+// with the page paid for and no entry recording it, and the run again took the capture for a stray and paid for the page
+// again. The ledger's reading, the append and the hash's reading are each tried again as a held rename is, and for a page
+// paid for a sharing violation is waited out past that (ADR-0252, amended 2026-11-13). Each is held here for eight tries,
+// past the five a reader makes, and the waits go through the run's `sleep`: no clock is read. Off Windows nothing is
+// tried again, as a held rename is not, and the refusal says what it leaves (the test after).
+test('a page whose ledger or new capture another program holds between the fetch and the entry is recorded, and not paid for again', () => {
+  const url = 'https://example.invalid/docs/new';
+  for (const held of ["the ledger's reading", "the ledger's append", "the capture's reading for its hash"]) {
+    const dir = makePassingProject();
+    const ledger = resolve(dir, PATHS.ledger);
+    const capture = resolve(dir, `${PATHS.raw}/${captureName(url, { date: today(), title: 'New page' })}`);
+    let fetched = 0;
+    const runScrape = (asked) => {
+      fetched += 1;
+      return { ok: true, url: asked, title: 'New page', markdown: '# New page\n\nThe new page states a fact.\n', statusCode: 200, transport: 'stub', completeness: 'full' };
+    };
+    const waits = [];
+    const sleep = (ms) => { waits.push(ms); };
+    // Held from the fetch on, for eight tries.
+    let refused = 0;
+    const holding = (p, file) => fetched > 0 && refused < 8 && path.resolve(String(p)) === file;
+    const busy = (p) => Object.assign(new Error(`EBUSY: resource busy or locked, open '${p}'`), { code: 'EBUSY', syscall: 'open', path: String(p) });
+    const read = fs.readFileSync;
+    const append = fs.appendFileSync;
+    fs.readFileSync = function (p, ...rest) {
+      if ((held === "the ledger's reading" && holding(p, ledger)) || (held === "the capture's reading for its hash" && holding(p, capture))) {
+        refused += 1;
+        throw busy(p);
+      }
+      return read.call(this, p, ...rest);
+    };
+    fs.appendFileSync = function (p, ...rest) {
+      if (held === "the ledger's append" && holding(p, ledger)) {
+        refused += 1;
+        throw busy(p);
+      }
+      return append.call(this, p, ...rest);
+    };
+    let outcome = null;
+    let refusal = null;
+    try {
+      outcome = collectOne(dir, url, { runScrape, corpus: readCorpus(dir), transportName: 'stub', sleep });
+    } catch (err) { refusal = err; } finally { fs.readFileSync = read; fs.appendFileSync = append; }
+    assert.equal(fetched, 1, held);
+    if (process.platform !== 'win32') {
+      assert.equal(refusal?.spent, 1, `${held}: ${refusal?.message ?? 'the run went on'}`);
+      continue;
+    }
+    assert.equal(refusal, null, `${held}: ${refusal?.message}`);
+    assert.equal(outcome.status, 'collected', held);
+    assert.equal(refused, 8, `${held}: the premise: the file was not held`);
+    assert.deepEqual(waits, [20, 40, 80, 160, 320, 500, 500, 500], `${held}: the waits`);
+    // Recorded: the run again takes the capture from the cache, and nothing is paid for twice.
+    assert.equal(collectOne(dir, url, { runScrape, corpus: readCorpus(dir), transportName: 'stub' }).status, 'cached', held);
+    assert.equal(fetched, 1, `${held}: the page was paid for again`);
+    assert.deepEqual(verifyLedger(dir).problems, [], `${held}: the chain`);
+  }
+});
+
+// Round 6 of the phase-2 review of the locks (2026-11-13), F1, where the hold outlasts the wait: the run stops, and its
+// refusal said "Nothing was written to it; run again" of the ledger, "could not write research/raw/.fetches.jsonl", or
+// "could not write" the capture it had only read, of a page paid for. It says what it leaves now: the capture written,
+// no ledger entry recording the fetch, and a later run fetching the page again (ADR-0240) - which the run again does. The
+// wait is the one a collector gives another's lock, 120 seconds (provenance.mjs, LOCK_WAIT_MS), and no more; it goes
+// through the run's `sleep`.
+test('a hold that outlasts the wait between the fetch and the ledger entry says what it leaves, and the run again fetches the page', () => {
+  const url = 'https://example.invalid/docs/new';
+  for (const held of ["the ledger's reading", "the ledger's append", "the capture's reading for its hash"]) {
+    const dir = makePassingProject();
+    const ledger = resolve(dir, PATHS.ledger);
+    const name = `${PATHS.raw}/${captureName(url, { date: today(), title: 'New page' })}`;
+    const capture = resolve(dir, name);
+    let fetched = 0;
+    const runScrape = (asked) => {
+      fetched += 1;
+      return { ok: true, url: asked, title: 'New page', markdown: '# New page\n\nThe new page states a fact.\n', statusCode: 200, transport: 'stub', completeness: 'full' };
+    };
+    let waited = 0;
+    const sleep = (ms) => { waited += ms; };
+    const busy = (p) => Object.assign(new Error(`EBUSY: resource busy or locked, open '${p}'`), { code: 'EBUSY', syscall: 'open', path: String(p) });
+    const read = fs.readFileSync;
+    const append = fs.appendFileSync;
+    fs.readFileSync = function (p, ...rest) {
+      if (held === "the capture's reading for its hash" && fetched > 0 && path.resolve(String(p)) === capture) throw busy(p);
+      if (held === "the ledger's reading" && fetched > 0 && path.resolve(String(p)) === ledger) throw busy(p);
+      return read.call(this, p, ...rest);
+    };
+    fs.appendFileSync = function (p, ...rest) {
+      if (held === "the ledger's append" && fetched > 0 && path.resolve(String(p)) === ledger) throw busy(p);
+      return append.call(this, p, ...rest);
+    };
+    let refusal = null;
+    try {
+      collectOne(dir, url, { runScrape, corpus: readCorpus(dir), transportName: 'stub', sleep });
+    } catch (err) { refusal = err; } finally { fs.readFileSync = read; fs.appendFileSync = append; }
+    assert.ok(refusal, `${held}: the run went on`);
+    const words = writeFailure(refusal, dir) ?? refusal.message;
+    assert.ok(words.includes(`The page was fetched before this refusal and its capture ${name} written, but no ledger entry records the fetch: `
+      + 'a later run takes the capture for a stray and fetches the page again.'), `${held}: ${words}`);
+    if (held === "the ledger's append") assert.ok(words.startsWith(`could not write ${path.join(...PATHS.ledger.split('/'))}: EBUSY (`), words);
+    else if (held === "the ledger's reading") assert.ok(words.includes(`${PATHS.ledger.split('/').pop()} cannot be read (EBUSY) - another program may be holding it`), words);
+    else {
+      assert.ok(words.includes(`${name.split('/').pop()} cannot be read (EBUSY) for its hash - another program may be holding it`), words);
+      assert.ok(!words.includes('Nothing was written to it'), `a capture just written is said to have had nothing written to it: ${words}`);
+    }
+    assert.equal(refusal.spent, 1, `${held}: the page paid for is not marked`);
+    // Off Windows a held file is not waited for, as a held rename is not.
+    if (process.platform === 'win32') assert.ok(waited > 100_000 && waited <= 120_000, `${held}: waited ${waited} ms`);
+    // As the words say: the run again, nothing held, takes the capture for a stray and pays for the page again.
+    const again = collectOne(dir, url, { runScrape, corpus: readCorpus(dir), transportName: 'stub' });
+    assert.equal(again.status, 'collected', held);
+    assert.ok(again.reason.startsWith(`refreshed: no ledger entry records the last capture, ${name}`), again.reason);
+    assert.equal(fetched, 2, held);
+  }
+});
+
+// Round 6 of the phase-2 review of the locks (2026-11-13), F5: a table whose reading is shared and whose write is not - a
+// sync or backup client reading EVIDENCE.md - let the kit read it once the page was fetched, and refused the rename onto
+// it, EPERM, past the rename's retry. The refusal was the system's alone, "could not write research/EVIDENCE.md": it
+// named neither the capture it left nor the row to add, and the run again took the capture for a cache hit and wrote no
+// row. It says now what a table refused for its reading says (round 5, F6): the capture by name, and the rows to add.
+test('a table write the system refuses after the fetch names the capture it leaves and the row to add by hand', () => {
+  for (const rel of [PATHS.evidence, PATHS.sources]) {
+    const dir = makePassingProject();
+    const url = 'https://example.invalid/docs/new';
+    let fetched = 0;
+    const runScrape = (asked) => {
+      fetched += 1;
+      return { ok: true, url: asked, title: 'New page', markdown: '# New page\n\nThe new page states a fact.\n', statusCode: 200, transport: 'stub', completeness: 'full' };
+    };
+    const ledgerFile = resolve(dir, PATHS.ledger);
+    const table = resolve(dir, rel);
+    const read = fs.readFileSync;
+    const rename = fs.renameSync;
+    let refused = 0;
+    // Refused once the ledger holds the page's entry: after the fetch.
+    fs.renameSync = function (from, to, ...rest) {
+      if (path.resolve(String(to)) === table && read.call(fs, ledgerFile, 'utf8').includes(url)) {
+        refused += 1;
+        throw Object.assign(new Error(`EPERM: operation not permitted, rename '${from}' -> '${to}'`), { code: 'EPERM', syscall: 'rename', path: String(from), dest: String(to) });
+      }
+      return rename.call(this, from, to, ...rest);
+    };
+    let refusal = null;
+    try {
+      collectOne(dir, url, { runScrape, corpus: readCorpus(dir), transportName: 'stub' });
+    } catch (err) { refusal = err; } finally { fs.renameSync = rename; }
+    assert.ok(refused >= 1, `${rel}: the premise: no write was refused`);
+    assert.equal(fetched, 1, rel);
+    const capture = read.call(fs, ledgerFile, 'utf8').trim().split('\n').map((line) => JSON.parse(line)).filter((e) => e.url === url).at(-1)?.raw;
+    assert.ok(capture && fs.existsSync(resolve(dir, capture)), `${rel}: the premise: the capture was kept`);
+    const words = writeFailure(refusal, dir) ?? '';
+    assert.ok(words.startsWith(`could not write ${path.join(...rel.split('/'))}: EPERM (`), `${rel}: ${words || refusal?.message}`);
+    assert.ok(words.includes(`The page was fetched before this refusal: its capture ${capture} and its ledger entry are kept, and the next run takes `
+      + `the capture for a cache hit and writes no row for it - add its row to ${PATHS.evidence} by hand, with the page's URL, the capture's date `
+      + `and ${capture} in the Raw cell${rel === PATHS.sources ? `, and the page's row to ${PATHS.sources}` : ''}.`), `${rel}: ${words}`);
+    assert.equal(refusal.spent, 1, rel);
+    // As it says: the next run, nothing refused, takes the capture for a cache hit and writes no row for it.
+    assert.equal(collectOne(dir, url, { runScrape, corpus: readCorpus(dir), transportName: 'stub' }).status, 'cached', rel);
+    assert.equal(fetched, 1, rel);
+  }
+});
+
+// Round 6 of the phase-2 review of the locks (2026-11-13), F4: a refusal met on a page, after the run's checks before its
+// first fetch, carried nothing of what the run had paid for, so research.mjs reported nothing to auto-collect, which
+// failed the request as "collection accounting unavailable" and charged its whole reservation. The run marks such a
+// refusal with what it had measured when it came (`measured`): the pages paid for before it, and the page itself where it
+// was fetched first (ADR-0252, amended 2026-11-13). The real research child under the queue: auto-reservation.test.mjs.
+test('a refusal met on a page carries what the run had paid for when it came', () => {
+  const fresh = 'https://example.invalid/docs/new';
+  const other = 'https://example.invalid/docs/other';
+  const limits = 'https://example.invalid/docs/limits';   // the passing project's fresh capture
+  for (const [label, urls, hold, measured] of [
+    ['its fresh capture held, before the page is fetched', [fresh, limits], (dir) => refuseReadings(resolve(dir, readCorpus(dir).evidence[0].raw)), 1],
+    ['a table held once the page was fetched', [fresh, other], (dir) => {
+      const ledger = resolve(dir, PATHS.ledger);
+      const read = fs.readFileSync;
+      return refuseReadings(resolve(dir, PATHS.evidence), () => read.call(fs, ledger, 'utf8').includes(other));
+    }, 2],
+  ]) {
+    const dir = makePassingProject();
+    writeJson(resolve(dir, PATHS.plan), {
+      topic: 'Fixture topic', depth: 'quick', refreshDays: 30, limit: 8, perQuery: 1, maxScrapes: 10, prefer: [], queries: [], urls,
+    });
+    const reading = hold(dir);
+    let refusal = null;
+    try {
+      runResearch(dir, { adapter: stubAdapter(), sleep: () => {} });
+    } catch (err) { refusal = err; } finally { reading.stop(); }
+    assert.ok(reading.refused >= 1, `${label}: the premise: no reading was refused`);
+    assert.equal(refusal?.code, 'FILE_UNREADABLE', `${label}: ${refusal?.message ?? 'the run went on'}`);
+    assert.equal(refusal.measured, measured, label);
   }
 });

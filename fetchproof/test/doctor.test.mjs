@@ -2042,7 +2042,8 @@ test('an install state another program will not let the installer read is never 
 // reading another program refused was before the test above: a re-install recorded no hooks folder replaced, in the
 // state and in git, and the uninstall left the kit's gate in place. Install, uninstall and deploy refuse it now, dry
 // runs too, naming the file and what it records; nothing is written (ADR-0252, amended 2026-11-13). On the code
-// before, each went through.
+// before, each went through. Round 6 of the phase-2 review of the locks (2026-11-13), F2: the words say what moving the
+// state aside forgets and what it keeps, git's own record of the hooks folder (the test after this one).
 test('an install state that does not parse is never written back: install, uninstall and deploy refuse it, naming the file', async () => {
   requireGit('the recorded previous hooks folder');
   const { deploy } = await import('../lib/installer.mjs');
@@ -2088,8 +2089,45 @@ test('an install state that does not parse is never written back: install, unins
       const words = result.reason ?? result.refused;
       assert.match(words, problem, `${kind}, ${label}`);
       assert.match(words, /It is the installer's record - the hooks folder the commit gate replaced and hands on to, the projects bound, the skill hashes - /, `${kind}, ${label}`);
-      assert.match(words, /Nothing was written to it; repair it - or move it aside, which forgets what it records - then run again\./, `${kind}, ${label}`);
+      assert.ok(words.includes('Nothing was written to it; repair it - or move it aside, which forgets the projects bound and the skill hashes it records '
+        + 'and keeps the hooks folder git records itself (git config --global fetchproof.previousHooksPath) - then run again.'), `${kind}, ${label}: ${words}`);
     }
+  }
+});
+
+// Round 6 of the phase-2 review of the locks (2026-11-13), F2: the refusal above offered "move it aside, which forgets what
+// it records" as the remedy that works for a state cut to nothing - and moved aside, the next install took core.hooksPath,
+// the kit's own gate, for the folder it replaced, recorded none, and unset git's record of the operator's hooks folder; an
+// uninstall left the kit's gate in place. Where the state records no gate and core.hooksPath is the kit's own, the folder
+// replaced is the one git records, which the hooks hand on to: the install keeps it, and the uninstall restores it. The
+// words say what moving the state aside forgets, and what it keeps (ADR-0252, amended 2026-11-13). On the code before,
+// the words said it forgot everything, git's record was unset, and the uninstall left the gate.
+test("an install state moved aside as its refusal offers keeps git's record of the operator's hooks folder: the install hands on to it, and the uninstall restores it", () => {
+  requireGit('the recorded previous hooks folder');
+  for (const next of ['install', 'uninstall']) {
+    const { dir, env } = machine();
+    const gitPaths = { env: { ...process.env, GIT_CONFIG_GLOBAL: path.join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' } };
+    const get = (key) => spawnSync('git', ['config', '--global', '--get', key], { env: gitPaths.env, encoding: 'utf8' }).stdout.trim();
+    spawnSync('git', ['config', '--global', 'core.hooksPath', '/opt/myhooks'], { env: gitPaths.env });
+    assert.equal(installCommitGate({ kitHome: KIT_ROOT, env, gitPaths, cwd: dir }).ok, true);
+    const stateFile = env.FETCHPROOF_INSTALL_STATE;
+    fs.writeFileSync(stateFile, '');
+    const refused = installCommitGate({ kitHome: KIT_ROOT, env, gitPaths, cwd: dir });
+    assert.equal(refused.ok, false, `${next}: the premise: a state cut to nothing was not refused`);
+    // Moved aside, as the words offer.
+    fs.renameSync(stateFile, `${stateFile}.aside`);
+    if (next === 'install') {
+      assert.equal(installCommitGate({ kitHome: KIT_ROOT, env, gitPaths, cwd: dir }).ok, true);
+      assert.equal(get('fetchproof.previousHooksPath'), '/opt/myhooks', "the install unset git's record of the operator's hooks folder");
+      assert.equal(readJson(stateFile).previousHooksPath, '/opt/myhooks', 'the install recorded no hooks folder replaced');
+    }
+    // The uninstall of the kit whose gate it is (the command gives the install and the uninstall the same kit home).
+    const removed = removeCommitGate({ kitHome: KIT_ROOT, env, gitPaths });
+    assert.equal(removed.ok, true, `${next}: ${removed.reason}`);
+    assert.equal(get('core.hooksPath'), '/opt/myhooks', `${next}: the uninstall did not restore the operator's hooks folder`);
+    // And the refusal's words say what moving the state aside forgets, and what it keeps.
+    assert.ok((refused.reason ?? '').includes('move it aside, which forgets the projects bound and the skill hashes it records and keeps the hooks '
+      + 'folder git records itself (git config --global fetchproof.previousHooksPath) - then run again.'), `${next}: ${refused.reason}`);
   }
 });
 

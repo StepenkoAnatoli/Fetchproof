@@ -6,7 +6,8 @@
 // operator's unzip tool.
 
 import zlib from 'node:zlib';
-import { test, describe, assert, makePassingProject, corrupt, fs, path, tempDir, KIT_ROOT, requireSymlink } from './harness.mjs';
+import { spawnSync } from 'node:child_process';
+import { test, describe, assert, makePassingProject, corrupt, fs, path, tempDir, KIT_ROOT, requireSymlink, requireGit, fixtureInitArgs, fixtureCommitArgs } from './harness.mjs';
 import { PATHS, resolve, readText, readJson, writeText, makeSlug } from '../lib/core.mjs';
 import { writeAudit, listVersions, resolveVersion, nextVersion, zipAudit, fingerprintOf, readManifest, TOPIC_SLUG, SUBTOPIC_SLUG } from '../lib/audit.mjs';
 import { crc32, buildZip, entryName } from '../lib/archive.mjs';
@@ -1064,17 +1065,25 @@ test('a name that lands in research/audits itself is not said to go to a folder 
 // passing gate - were each judged against the disk before either was written, so both were written, the second over
 // the first, and the manifest and the bundle named the file twice, under exit 0. The render refuses before anything is
 // written, naming both rows (ADR-0250, amended 2026-11-13).
+// The peer's re-review of 364f88c (2026-11-13), C61-F4: the rule the remedy gave - "the ID's letters and digits, in lower
+// case, the first 28 characters of them" - is not the one the name follows: the cut counts a hyphen, and drops a hyphen it
+// ends on, so IDs the rule called distinct made one name (the last two cases). The remedy words the rule as `makeSlug`
+// applies it, and names the name both IDs make (ADR-0250, amended 2026-11-13). On the code before, the words were the rule's.
 test('two subtopic rows whose IDs make one audit name are refused before anything is written, naming both', () => {
   const LONG = 'ACCESSMODELANDAUTHENTICATION';
-  for (const [label, ids, force] of [['a row pasted twice', ['D-1', 'D-1'], true], ['two IDs that differ past the cut', [`${LONG}-1`, `${LONG}-2`], false]]) {
+  const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  for (const [label, ids, force] of [['a row pasted twice', ['D-1', 'D-1'], true], ['two IDs that differ past the cut', [`${LONG}-1`, `${LONG}-2`], false],
+    ['27 letters and a hyphen, which the cut counts and then drops', [`${LETTERS}A-1`, `${LETTERS}A-2`], false],
+    ['26 letters, a hyphen and two digits', [`${LETTERS}-12`, `${LETTERS}-13`], false]]) {
     const dir = makePassingProject();
     corrupt(dir, PATHS.map, (text) => text.replace('| D-1 |', `| ${ids[0]} |`).replace('| D-2 |', `| ${ids[1]} |`));
     const name = `${PATHS.audits}/${makeSlug(readCorpus(dir).map.topic)}-${makeSlug(ids[0], 'row', SUBTOPIC_SLUG)}-v0.1-2026-11-10.md`;
     const rendered = writeAudit(dir, { date: '2026-11-10', force, env: {} });
     assert.deepEqual([rendered.written, rendered.refused, rendered.reason, rendered.fix], [false, true,
       `the subtopic rows ${ids[0]} and ${ids[1]} of ${PATHS.map} make one audit name, ${name} - refusing to write it, as the second would write over the first`,
-      `give each subtopic row of ${PATHS.map} an ID that makes a name of its own - an audit's name keeps the ID's letters and digits, in lower case, `
-        + `the first ${SUBTOPIC_SLUG} characters of them - then run again`], label);
+      `give each subtopic row of ${PATHS.map} an ID that makes a name of its own - both make "${makeSlug(ids[0], 'row', SUBTOPIC_SLUG)}": an audit's name `
+        + 'takes the ID in lower case, each run of characters other than letters and digits as one hyphen, '
+        + `cut at ${SUBTOPIC_SLUG} characters, a hyphen at either end dropped - then run again`], label);
     const audits = resolve(dir, PATHS.audits);
     assert.deepEqual(fs.existsSync(audits) ? fs.readdirSync(audits) : [], [], `${label}: a file was written`);
   }
@@ -1113,4 +1122,221 @@ test('a manifest key that makes a name longer than a file name may be is refused
       + `is ${Buffer.byteLength(main, 'utf8')} bytes long, more than the 255 most filesystems allow in a file name - refusing to write it`], rendered.threw ?? '');
   assert.deepEqual(fs.readdirSync(resolve(project, PATHS.audits)), ['index.json'], 'a file was written before the refusal');
   assert.equal(readText(resolve(project, `${PATHS.audits}/index.json`)), manifest, 'the manifest was rewritten');
+});
+
+// The peer's re-review of 364f88c (2026-11-13), C61-F5: index.json was read through a link before the link was judged, and
+// a file there that was no JSON was refused as a corrupt manifest in JSON.parse's own words, which quote the text - its
+// first characters. A clone carrying a link at research/audits/index.json to a key file beside it printed part of the key,
+// and `audit` read it so before every command. The link is judged first now: a file outside the project by its real path
+// is read by no command of the family, the render refuses it as a link and the bundle as no file of the project; a
+// manifest of the project that does not parse is said to, and where, never what it holds (ADR-0250, amended 2026-11-13).
+// The secret is a fake, and not key-shaped.
+test('a link at index.json to a file outside the project is never read, and a manifest that does not parse is never quoted', () => {
+  const FAKE = 'not-a-key-fake-value';
+  const dir = makePassingProject();
+  const secret = path.join(tempDir('fp-beside-the-clone-'), 'secret.env');
+  writeText(secret, `FAKE_SECRET=${FAKE}\n`);
+  const manifest = resolve(dir, `${PATHS.audits}/index.json`);
+  fs.mkdirSync(path.dirname(manifest), { recursive: true });
+  requireSymlink(secret, manifest, 'a link at research/audits/index.json');
+  const named = fs.realpathSync(secret);
+  const real = fs.readFileSync;
+  let reads = 0;
+  fs.readFileSync = function (p, ...rest) {
+    let at = '';
+    try { at = fs.realpathSync(String(p)); } catch { /* not there */ }
+    if (at === named) reads += 1;
+    return real.call(this, p, ...rest);
+  };
+  let listed;
+  let rendered;
+  let zipped;
+  try {
+    listed = listVersions(dir);
+    rendered = writeAudit(dir, { date: '2026-11-13', env: {} });
+    zipped = zipAudit(dir);
+  } finally { fs.readFileSync = real; }
+  assert.equal(reads, 0, 'the file the link names was read');
+  assert.deepEqual(listed, { known: [], topics: [] });
+  assert.deepEqual([rendered.written, rendered.refused, rendered.reason, rendered.fix], [false, true,
+    `${PATHS.audits}/index.json is a link, and the manifest would be written where it points - refusing to write it`,
+    `remove the link ${PATHS.audits}/index.json, then run again`]);
+  assert.deepEqual([zipped.ok, zipped.exit, zipped.reason, zipped.fix], [false, 1,
+    `${PATHS.audits}/index.json is not a file of this project by its real path - refusing to read it`,
+    `make ${PATHS.audits}/index.json a file of the project, then run again`]);
+  assert.equal(readText(secret), `FAKE_SECRET=${FAKE}\n`, 'the file the link names was written');
+  // A manifest of the project that does not parse: said by line and column where JSON.parse gives them, and none of its text.
+  const tail = '. Refusing to render: treating a corrupt manifest as an empty one restarts the version count and overwrites an immutable audit.';
+  for (const [text, where] of [[`FAKE_SECRET=${FAKE}\n`, null], [`{"version": 1, "topics": {} ${FAKE}}\n`, ' (at line 1, column 29)']]) {
+    fs.rmSync(manifest);
+    writeText(manifest, text);
+    const corrupt = writeAudit(dir, { date: '2026-11-13', env: {} });
+    const head = `${manifest} does not parse as JSON`;
+    assert.ok(corrupt.reason?.startsWith(head) && corrupt.reason.endsWith(tail), corrupt.reason);
+    const middle = corrupt.reason.slice(head.length, corrupt.reason.length - tail.length);
+    if (where !== null) assert.equal(middle, where);
+    else assert.ok(middle === '' || /^ [(]at line [0-9]+, column [0-9]+[)]$/.test(middle), corrupt.reason);
+    for (const quoted of ['FAKE', 'not-a-key', 'SECRET']) assert.ok(!corrupt.reason.includes(quoted), corrupt.reason);
+  }
+});
+
+// The peer's re-review of 364f88c (2026-11-13), C61-F6: a topic record that was null made `listVersions` throw a TypeError,
+// and bin/audit.mjs asks it before every command of the family: a render, --list, --show and --zip each died with a stack.
+// A record that is not an object, or whose versions are not one, is a manifest that does not parse as one: the readers
+// read no audits from it, and the render refuses it naming the record's key (ADR-0250, amended 2026-11-13).
+test('a topic record that is not an object is refused by its key, and no command of the family throws on it', () => {
+  for (const [label, record, why] of [
+    ['null', null, 'its record of "old" is JSON null, not an object'],
+    ['an array', [], 'its record of "old" is a JSON array, not an object'],
+    ['versions a number', { topic: 'old', versions: 5 }, 'the versions of its record of "old" are a JSON number, not an object'],
+  ]) {
+    const dir = makePassingProject();
+    const manifest = resolve(dir, `${PATHS.audits}/index.json`);
+    fs.mkdirSync(path.dirname(manifest), { recursive: true });
+    const text = JSON.stringify({ version: 1, topics: { old: record } });
+    writeText(manifest, text);
+    assert.deepEqual(listVersions(dir), { known: [], topics: [] }, label);
+    assert.equal(resolveVersion(dir, 'old'), null, label);
+    assert.equal(zipAudit(dir).ok, false, label);
+    const rendered = writeAudit(dir, { date: '2026-11-13', env: {} });
+    assert.deepEqual([rendered.written, rendered.reason], [false,
+      `${manifest} does not parse (${why}). Refusing to render: treating a corrupt manifest as an empty one restarts the version count and overwrites an immutable audit.`], label);
+    assert.equal(readText(manifest), text, `${label}: the manifest was rewritten`);
+  }
+});
+
+// The peer's re-review of 364f88c (2026-11-13), C61-F1: to know every audit the manifest records, the render asked
+// `versionIn` for each version, and for a record of the 2026-09-14 shape - its subtopics under the topic, each with
+// versions of its own - `versionIn` rebuilt the subtopic list every time: versions times subtopics, inside the collector's
+// lock, for a manifest a clone carries (4,000 versions took 17 s). The files are gathered in one pass. Counted, not timed:
+// the walks of the record's subtopic list in one render, the same for 10 versions as for 400.
+test('a render walks an old-shape record\'s subtopics a fixed number of times, however many versions it holds', () => {
+  const walksFor = (versions) => {
+    const dir = makePassingProject();
+    const recorded = {};
+    const subtopics = {};
+    for (let n = 1; n <= versions; n += 1) {
+      recorded[`0.${n}`] = { date: '2026-09-14', fingerprint: `f${n}`, file: `old-v0.${n}-2026-09-14.md` };
+      subtopics[`D-${n}`] = { versions: { [`0.${n}`]: { file: `old-d-${n}-v0.${n}-2026-09-14.md` } } };
+    }
+    const manifest = resolve(dir, `${PATHS.audits}/index.json`);
+    fs.mkdirSync(path.dirname(manifest), { recursive: true });
+    writeText(manifest, JSON.stringify({ version: 1, topics: { old: { latest: `0.${versions}`, versions: recorded, subtopics } } }));
+    const parse = JSON.parse;
+    let walks = 0;
+    JSON.parse = function (text, ...rest) {
+      const value = parse.call(this, text, ...rest);
+      const record = value?.topics?.old;
+      if (record?.subtopics) record.subtopics = new Proxy(record.subtopics, { ownKeys(target) { walks += 1; return Reflect.ownKeys(target); } });
+      return value;
+    };
+    let rendered;
+    try { rendered = writeAudit(dir, { date: '2026-11-13', env: {} }); } finally { JSON.parse = parse; }
+    assert.equal(rendered.written, true, `${versions}: ${rendered.reason}`);
+    return walks;
+  };
+  const few = walksFor(10);
+  const many = walksFor(400);
+  assert.ok(few > 0 && few <= 5, `10 versions: the subtopics were walked ${few} times`);
+  assert.equal(many, few, `400 versions: the subtopics were walked ${many} times, 10 versions ${few}`);
+});
+
+// The peer's re-review of 364f88c (2026-11-13), C61-F2: an audit of another topic at this render's name - the map's topic
+// changed the same day to the old topic and a row's ID, "Fixture topic D-1", whose main audit takes the name of the old
+// topic's audit of D-1 - was told "render without --force, which keeps it": the render just refused, refused again. The
+// words name the audit there, its topic and version, and a step that ends the refusal (ADR-0250, amended 2026-11-13).
+test('another topic\'s audit at the render\'s name is named as that audit, and the remedy is a step that ends the refusal', () => {
+  const dir = makePassingProject();
+  const first = writeAudit(dir, { date: '2026-11-13', env: {} });
+  assert.equal(first.written, true, first.reason);
+  const taken = first.subtopics.find((file) => file.includes(`${first.slug}-d-1-v0.1-`));
+  assert.ok(taken, `the premise: no audit of D-1 among ${first.subtopics}`);
+  const before = readText(resolve(dir, taken));
+  corrupt(dir, PATHS.map, (text) => text.replace('## Topic\n\nFixture topic\n', '## Topic\n\nFixture topic D-1\n'));
+  for (const force of [false, true]) {
+    const refused = writeAudit(dir, { date: '2026-11-13', force, env: {} });
+    assert.deepEqual([refused.written, refused.code, refused.fix], [false, 'IMMUTABLE_AUDIT',
+      `${taken} is the audit of "${first.slug}" v0.1, which ${PATHS.audits}/index.json records, and this render's audit takes the same name: `
+        + `change the topic line of ${PATHS.map}, or render on another day, then run again`], JSON.stringify(refused));
+  }
+  // Followed: another day's render is written, and the audit of D-1 stands as it was.
+  const next = writeAudit(dir, { date: '2026-11-14', env: {} });
+  assert.equal(next.written, true, next.reason);
+  assert.equal(readText(resolve(dir, taken)), before);
+});
+
+// The peer's re-review of 364f88c (2026-11-13), C61-F3: the restore the remedy named for a recorded audit changed since it
+// was written - `git checkout -- <file>` - leaves a file whose line ends a checkout under core.autocrlf=true rewrote as it
+// is, since git finds it unchanged; the template's line-ending pins do not reach research/audits. The remedy names the
+// restore that writes the file as git holds it, line ends included. Run here as worded, in a repository whose checkout
+// rewrote the audit's line ends: the audit is the bytes the render wrote, and the render keeps it (ADR-0250, amended
+// 2026-11-13). On the code before, the remedy named `git checkout --` alone.
+test('the restore a recorded audit\'s remedy names undoes line ends a checkout rewrote, run as worded', () => {
+  requireGit('the restore of an audit whose line ends a checkout rewrote');
+  const dir = makePassingProject();
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: path.join(tempDir('fp-crlf-git-'), 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
+  const git = (...args) => spawnSync('git', args, { cwd: dir, env, encoding: 'utf8', windowsHide: true });
+  const first = writeAudit(dir, { date: '2026-11-13', env: {} });
+  assert.equal(first.written, true, first.reason);
+  const audit = resolve(dir, first.main);
+  const written = fs.readFileSync(audit);
+  for (const args of [fixtureInitArgs(), ['add', '-A'], ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', ...fixtureCommitArgs('audits')]]) {
+    const done = git(...args);
+    assert.equal(done.status, 0, `git ${args.join(' ')}: ${done.stderr}`);
+  }
+  // A checkout under core.autocrlf=true writes the audit with CRLF line ends, and git finds it unchanged.
+  git('config', 'core.autocrlf', 'true');
+  fs.rmSync(audit);
+  assert.equal(git('checkout', '--', first.main).status, 0);
+  assert.ok(!fs.readFileSync(audit).equals(written), 'the premise: the checkout did not rewrite the line ends');
+  const refused = writeAudit(dir, { date: '2026-11-13', force: true, env: {} });
+  const steps = [['rm', '--cached', first.main], ['-c', 'core.autocrlf=false', '-c', 'core.eol=lf', 'checkout', 'HEAD', '--', first.main]];
+  assert.equal(refused.fix, `${PATHS.audits}/index.json records ${first.main}, so it stays as it is: render without --force, which keeps it - and if it `
+    + `was changed since it was written, restore it as git holds it, line ends included: git ${steps[0].join(' ')}, then git ${steps[1].join(' ')} `
+    + `(git checkout -- ${first.main} alone leaves line ends a checkout rewrote as they are) - then run again`, JSON.stringify(refused));
+  // The step git names first, as the words say, leaves the line ends as they are.
+  assert.equal(git('checkout', '--', first.main).status, 0);
+  assert.ok(!fs.readFileSync(audit).equals(written), 'git checkout -- alone restored the line ends');
+  // The restore named, as worded: the bytes the render wrote, and a working tree git finds clean.
+  for (const step of steps) {
+    const done = git(...step);
+    assert.equal(done.status, 0, `git ${step.join(' ')}: ${done.stderr}`);
+  }
+  assert.ok(fs.readFileSync(audit).equals(written), 'the restore named did not restore the bytes the render wrote');
+  assert.equal(git('status', '--porcelain', '--', PATHS.audits).stdout, '', 'the restore left a change behind');
+  const kept = writeAudit(dir, { date: '2026-11-13', force: true, env: {} });
+  assert.equal(kept.written, true, kept.reason ?? kept.fix);
+});
+
+// Round 6 of the phase-2 review of the locks (2026-11-13), F3: the render read the corpus with readers that answered "no
+// table" for a reading another program refused - EVIDENCE.md held by a sync client - and `audit --force` wrote that
+// reading as a new immutable version, no evidence and a failing gate, recorded as the latest; without --force it was
+// refused as "the gate fails", which was not the cause. The corpus is read as a writer reads (`readCorpus`'s `strict`): a
+// file of it that is there and cannot be read refuses the render, FILE_UNREADABLE, nothing written (ADR-0252, amended
+// 2026-11-13). The other program lets go, and the render writes the audit of the corpus as it is.
+test('a render whose corpus another program will not let it read refuses, --force too, and writes nothing', () => {
+  for (const [rel, force] of [[PATHS.evidence, true], [PATHS.evidence, false], [PATHS.discovery, true], [PATHS.map, true], [PATHS.ledger, true]]) {
+    const label = `${rel}${force ? ' --force' : ''}`;
+    const dir = makePassingProject();
+    const audits = resolve(dir, PATHS.audits);
+    const file = resolve(dir, rel);
+    const real = fs.readFileSync;
+    let refused = 0;
+    fs.readFileSync = function (p, ...rest) {
+      if (path.resolve(String(p)) === file) {
+        refused += 1;
+        throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${p}'`), { code: 'EBUSY' });
+      }
+      return real.call(this, p, ...rest);
+    };
+    let rendered;
+    try { rendered = writeAudit(dir, { date: '2026-11-13', force, env: {} }); } catch (err) { rendered = { threw: err }; } finally { fs.readFileSync = real; }
+    assert.ok(refused >= 1, `${label}: the premise: no reading was refused`);
+    assert.equal(rendered.threw?.code, 'FILE_UNREADABLE', `${label}: ${JSON.stringify(rendered)}`);
+    assert.ok(rendered.threw.message.includes(`${path.basename(rel)} cannot be read (EBUSY)`), rendered.threw.message);
+    assert.deepEqual(fs.existsSync(audits) ? fs.readdirSync(audits) : [], [], `${label}: an audit was written`);
+    // The other program lets go: the audit of the corpus as it is.
+    const next = writeAudit(dir, { date: '2026-11-13', env: {} });
+    assert.deepEqual([next.written, next.version, next.verdict?.pass], [true, '0.1', true], `${label}: ${next.reason}`);
+  }
 });

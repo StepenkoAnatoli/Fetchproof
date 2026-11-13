@@ -5,6 +5,36 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a page held between its fetch and its ledger entry is recorded, not paid for twice; a page's refusal under
+  auto-collect is charged what the run measured; `audit --force` refuses a corpus it cannot read; an install state moved
+  aside keeps git's record of the hooks folder; and a link at index.json to a file outside the project is never read**
+  (round 6 of the phase-2 review of the locks, 2026-11-13, F1 to F5; the peer's re-review of 364f88c, 2026-11-13, C61-F1
+  to F6; ADR-0252 and ADR-0250, amended, each lifting the freeze for its refusals). Once a page was fetched,
+  `collectOne` read the ledger again, appended the entry once and read the new capture back once for its hash, and a
+  moment's hold on either file - a sync client reading the ledger, a scanner opening the capture - stopped the run with
+  the page paid for and unrecorded, and the run again paid for it again: the ledger's reading, the append and the hash's
+  reading are tried again, a hold on a page paid for waited out for up to two minutes, as long as a collector waits on a
+  lock; a hold past that says what it leaves. A table's write the system refused after the fetch - a reader that shares
+  reads and not writes - said "could not write research/EVIDENCE.md" alone: it names the capture and the row to add. A
+  refusal met on a page sent auto-collect no accounting, so the request failed as "collection accounting unavailable"
+  and its whole reservation was charged, though no page had been fetched: research.mjs reports what the run had paid for
+  when the refusal came, the request is charged that and failed in research.mjs's words, and the pause says "refused
+  before it paid for a page". `audit --force` read a table another program held as an empty one and wrote it into a new
+  immutable audit: the render reads its corpus as a writer reads, refusing a file it cannot read, exit 2, nothing
+  written. The install state's refusal offered "move it aside, which forgets what it records", and the next install
+  unset git's record of the operator's hooks folder: with no state, git's record is the folder the kit's gate replaced -
+  the install keeps it, the uninstall restores it - and the words say what moving the state aside forgets and keeps.
+  index.json was read through a link before the link was judged, and a file there that was no JSON was quoted in
+  JSON.parse's words - a clone's link to a key file printed part of the key: a link to a file outside the project is
+  read by no command of the family and refused by the render and by --zip, and a manifest that does not parse is said
+  to by line and column, never by its text. A topic record that was null crashed every audit command: it is refused by its
+  key. A crafted old-shape manifest made each render cost versions times subtopics inside the collector's lock: the
+  recorded audits are gathered in one pass. Another topic's audit at the render's name was told "render without
+  --force", the render just refused: it is named as that audit, with a step that ends the refusal. The restore the
+  remedy named, `git checkout --`, left line ends a checkout rewrote: the words name the restore that undoes them. The
+  duplicate-name rule's words miscounted the cut: they are worded as the cut applies it, naming the name both IDs make.
+  Fourteen tests added, offline; four changed.
+
 - **Fixed: where the posture decides, the commit gate prints its error escaped; its Fix and GATE_OFF lines and the edit
   hook name a folder as it is; a refused `--out` or `--output` names the path as typed; and the gates and the hook's
   posture reader do what ADR-0214 and ADR-0234 say in a work tree GIT_DIR names, for a payload that names no tool, for

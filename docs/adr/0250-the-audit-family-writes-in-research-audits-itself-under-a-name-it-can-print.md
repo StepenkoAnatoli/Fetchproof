@@ -287,3 +287,114 @@ Consequences:
 Trigger to revisit: an operator found keeping index.json outside the project on purpose, a manifest shared between
 projects - then "replace" for a manifest outside, with a decision of its own on whose topics it holds; or a field added
 to the manifest - then it joins the fields the render reads.
+
+## Amendment, 2026-11-13 - the manifest judged before it is read, a parse error said by where, records not objects refused, the recorded audits gathered in one pass, another topic's audit named, the restore that undoes a checkout's line ends, and the name rule as the cut applies it
+
+The peer's re-review of `364f88c` (2026-11-13, the amendment above as built) found six gaps, each measured on `364f88c`
+with its probes and a hostile clone's on Windows:
+
+- **C61-F5 (security, pre-existing).** `readManifestState` read index.json through a link before the link was judged,
+  and a file there that was no JSON was refused as a corrupt manifest in JSON.parse's own words - which quote the text,
+  its first characters or a window round the fault. A clone carrying a link at research/audits/index.json to a key file
+  or an .env beside it printed part of the secret on the operator's screen, and `audit` read it so before every command
+  of the family (`listVersions`).
+- **C61-F6 (a crash, pre-existing).** A topic record that was null made `listVersions` throw a TypeError, before every
+  command of the family: a render, `--list`, `--show` and `--zip` died with a stack.
+- **C61-F1 (cost).** To know every audit the manifest records (item 5 of the amendment above), the render asked
+  `versionIn` once per version, and for a record of the 2026-09-14 shape - its subtopics under the topic, each with
+  versions of its own - `versionIn` rebuilt the subtopic list each time: versions times subtopics, inside the
+  collector's lock, for a manifest a clone carries. 4,000 versions took 17 s, against 0.2 s before.
+- **C61-F2 (stuck).** An audit of another topic at this render's name - the map's topic changed the same day to the old
+  topic and a row's ID, whose main audit takes the name of the old topic's audit of that row - was told "render without
+  --force, which keeps it": the render just refused, which refused again, until the date changed.
+- **C61-F3 (words).** The restore item 5 named, `git checkout -- <file>`, leaves a file whose line ends a checkout under
+  core.autocrlf=true rewrote as it is - git finds it unchanged - and the template's line-ending pins do not reach
+  research/audits. The rejected alternative above, folding line endings, said the remedy names the restore.
+- **C61-F4 (words).** The duplicate-name remedy (item 2) said a name "keeps the ID's letters and digits, in lower case,
+  the first 28 characters of them"; `makeSlug` makes each run of other characters one hyphen, counts it in the 28 and
+  drops a hyphen the cut ends on, so `ABCDEFGHIJKLMNOPQRSTUVWXYZA-1` and `-2`, distinct by those words, make one name.
+
+Decided:
+
+1. **index.json is judged before a byte of it is read** (C61-F5). `readManifestState` reads it only where it is a file
+   of this project by its real path, or not there: a link at the name to a file outside the project, a dangling link, a
+   loop, or research/audits leading out through a link, is `outside`, and nothing it names is read. The readers that
+   list and show read `outside` as no audits; the render and the bundle refuse it in the words their writes give such a
+   name (`outsideRefusal`, after `auditTarget`): a link at index.json, which the render would write through,
+   "research/audits/index.json is a link, and the manifest would be written where it points - refusing to write it",
+   "remove the link research/audits/index.json, then run again"; research/audits leading out of the project,
+   "research/audits/ leads out of the project through a link - refusing to write the audit there" (or "the bundle"),
+   naming the link it leads out through, as before; and for the bundle anything else, a link at index.json too,
+   "research/audits/index.json is not a file of this project by its real path - refusing to read it", "make
+   research/audits/index.json a file of the project, then run again". A link to a file of the project is read as before,
+   and refused as the write judges it (item 1 of the amendment above).
+2. **A manifest that does not parse is said to, and where, never in JSON.parse's words** (C61-F5): "<file> does not
+   parse as JSON (at line 1, column 29)", the line and column where JSON.parse gives a position, and nothing where it
+   does not. A file that does not parse may be no manifest at all.
+3. **A topic record that is not an object, or whose versions are not one, is a corrupt manifest** (C61-F6): "<file>
+   does not parse (its record of "old" is JSON null, not an object)". The readers read no audits from it, and the render
+   refuses it by the record's key, as it refuses a `topics` that is not an object.
+4. **The audits the manifest records are gathered in one pass** (C61-F1, `recordedAudits`): each version's main audit
+   and subtopics, and for the 2026-09-14 shape each subtopic's files by version, read once - linear in the manifest.
+5. **An audit at the name that is another topic's or another version's is named as that audit** (C61-F2,
+   `recordedAudits` gives the record and the version that hold each name): "<file> is the audit of "fixture-topic" v0.1,
+   which research/audits/index.json records, and this render's audit takes the same name: change the topic line of
+   research/MAP.md, or render on another day, then run again". An audit of this render's own record and version keeps
+   item 5's remedy.
+6. **The restore named is the one that undoes a checkout's line ends** (C61-F3): "restore it as git holds it, line ends
+   included: git rm --cached <file>, then git -c core.autocrlf=false -c core.eol=lf checkout HEAD -- <file> (git
+   checkout -- <file> alone leaves line ends a checkout rewrote as they are)". Measured with git 2.55 on Windows: the
+   checkout alone leaves the CRLF bytes; the two steps write the bytes git holds and leave the working tree clean; for a
+   file git never held, both fail and change nothing.
+7. **The name rule is worded as `makeSlug` applies it, and the name both IDs make is named** (C61-F4): "both make
+   "abcdefghijklmnopqrstuvwxyza": an audit's name takes the ID in lower case, each run of characters other than letters
+   and digits as one hyphen, cut at 28 characters, a hyphen at either end dropped".
+
+**Freeze (ADR-0117).** No command, flag, configuration key, error code or file format is added: item 1 refuses at the
+render and the bundle as their writes refuse such a name, in words for the one case no write had, and reads less; item 3
+is the existing corrupt-manifest refusal for one more shape; items 2 and 5 to 7 change words, and item 4 a cost. The freeze is lifted for them by the owner's instruction of
+2026-11-06 to do every fix the audits found (the brief `fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's
+words") and the owner's decisions of 2026-11-08 (`fetchproof-audit-rest-owner-decisions.md`, D4: keep the freeze, record
+the lift per item).
+
+Rejected alternatives:
+
+- **Refusing every link at index.json before reading it, inside the project too.** A link to a file of the project that
+  does not parse as a manifest would be told "remove the link", and the next render would start the topics again - the
+  harm item 2 of the amendment of 2026-11-10 removed; read, it is refused as a corrupt manifest, to be repaired, and the
+  project's own files are the kit's to read.
+- **Quoting the fault's line, or a cut of JSON.parse's message.** Any of the text can be a secret's; the position finds
+  the fault without it.
+- **Skipping a record that is not an object, and rendering the rest.** The render writes the manifest back, and the
+  record would be dropped or written as found, unseen; refused by its key, the operator repairs it.
+- **Pinning research/audits in the template's .gitattributes** (the review's smallest fix). As worded,
+  `research/audits/* text eol=lf`, it takes the bundles - `.zip` files - for text, and git would rewrite their bytes; a
+  pin of `research/audits/*.md` reaches only the projects scaffolded after it, and the repository's own check holds each
+  project's .gitattributes to the template's, so every one of them would change with it. The words name a restore that
+  works with a pin or without one.
+- **"Render on another day" alone, for another topic's audit.** The map's topic line changed today is the cause the
+  operator can undo now.
+- **The bundle reading `outside` as no audits, as the readers that list and show do.** "no audits exist yet" named
+  nothing of research/audits leading out of the project, which the bundle's folder refusal names, link and all (the
+  amendment of 2026-11-10, C50-F3); an existing test caught it.
+
+Consequences:
+
+- `audit`, `--list`, `--show` and `--zip` read nothing a link at index.json names outside the project; the render
+  and `--zip` refuse it, exit 1, where a file that did not parse printed its first characters, and `--list` and
+  `--show` find no audits there, where they listed and showed what the link named.
+- A manifest damaged in a record's shape is refused by the render and listed as no audits, where every command of the
+  family crashed.
+- A render over a manifest of many old-shape versions costs what the manifest's size does.
+- Tests: five new and two changed, offline. In `audit.test.mjs`: a link at index.json to a file outside the project is
+  never read - by `listVersions`, the render or the bundle - and a manifest that does not parse is never quoted (the
+  secret a fake, not key-shaped); a topic record that is not an object is refused by its key, and no command of the
+  family throws; a render walks an old-shape record's subtopics a fixed number of times, counted, not timed; another
+  topic's audit at the name is named, and another day's render is written; the restore named, run as worded in a
+  repository whose checkout rewrote the audit's line ends, restores the bytes the render wrote. Changed: the
+  duplicate-name test expects the rule's new words and adds the two cases the old words miscounted; `cli.test.mjs`'s
+  test of an audit holding other bytes expects the new restore.
+
+Trigger to revisit: a manifest kept on purpose as a link to a file outside the project - then the trigger above, with
+the reading judged first; a record shape added to the manifest - then it joins what `recordedAudits` gathers in its one
+pass.

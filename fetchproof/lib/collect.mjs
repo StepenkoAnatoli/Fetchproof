@@ -11,7 +11,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   PATHS, HEADERS, resolve, today, nowIso, sha256, titleFromUrl, hostOf, urlDigest, writeText, readText, readTextOrAbsent, exists,
-  sleepSync, urlKey, ageInDays, realInside, foldLineEndings, projectFile, NAMED_RUN_REFUSALS,
+  sleepSync, urlKey, ageInDays, realInside, foldLineEndings, projectFile, NAMED_RUN_REFUSALS, readFileState, fileUnreadable,
+  writeFailure, shownPath,
 } from './core.mjs';
 import { retryWaitMs } from './firecrawl.mjs';
 import { standingFailure } from './fetch-failure.mjs';
@@ -19,7 +20,7 @@ import {
   captureEntry, cacheDecision, rememberCapture, appendRow, upsertRow, nextId, parseCapture, requestedUrl, rawPath,
   readCaptures, parseTable, readLedger, ledgerRank, CAPTURE_MAX_BYTES, assertTablesWritable, escapeUrl, alignToHeader,
 } from './corpus.mjs';
-import { appendFetch, withLock } from './provenance.mjs';
+import { appendFetch, withLock, LOCK_WAIT_MS } from './provenance.mjs';
 import { firstFinding } from './finding.mjs';
 
 /**
@@ -89,10 +90,15 @@ export function writeSource(root, captureFile, source, markdown) {
     } else {
       writeText(abs, text);
     }
+    // Hashed inside the try: a reading of the sibling another program refuses past the retry is a source not kept,
+    // where it stopped the run between the fetch and the ledger entry, the page paid for and unrecorded (round 6 of the
+    // phase-2 review of the locks, 2026-11-13, F1).
+    return { file, sha256: bodyHashOf(root, file) };
   } catch (err) {
-    return { omitted: `${file} could not be written (${err.code ?? err.message}) - not kept` };
+    return { omitted: err?.code === 'FILE_UNREADABLE' && err.unreadable
+      ? `${file} ${err.unreadable} - not kept`
+      : `${file} could not be written (${err.code ?? err.message}) - not kept` };
   }
-  return { file, sha256: bodyHashOf(root, file) };
 }
 
 /**
@@ -155,9 +161,23 @@ export function writeRaw(root, result, { date = today() } = {}) {
   });
 }
 
-/** The capture's body hash, taken over the exact bytes on disk. */
-export function bodyHashOf(root, file) {
-  return sha256(fs.readFileSync(resolve(root, file)));
+/**
+ * The capture's body hash, taken over the exact bytes on disk. A reading another program refuses is tried again as a held
+ * rename is, and `waitMs` waits out a sharing violation past that (`readFileState`); one still refused is
+ * FILE_UNREADABLE. `collectOne` hashes so the capture it has just written, between the fetch and the ledger entry: one
+ * reading refused there - a scanner opening a file just written - left the page paid for and unrecorded, and the next run
+ * paid for it again (round 6 of the phase-2 review of the locks, 2026-11-13, F1).
+ */
+export function bodyHashOf(root, file, { waitMs = 0, sleep = sleepSync } = {}) {
+  const abs = resolve(root, file);
+  const read = readFileState(abs, { retry: true, bytes: true, waitMs, sleep });
+  if (read.bytes !== undefined) return sha256(read.bytes);
+  // Gone since it was written: Node's own ENOENT, as before.
+  if (read.absent) return sha256(fs.readFileSync(abs));
+  // A reader's refusal, in words for a file the kit has just written: a reader's "Nothing was written to it" is not so.
+  const err = fileUnreadable(abs, read);
+  if (!read.notFile) err.message = `${shownPath(abs)} ${read.unreadable} for its hash - another program may be holding it, or this account may not be allowed to read it.`;
+  throw err;
 }
 
 /**
@@ -299,6 +319,9 @@ export function collectOne(root, url, {
     // ledger, every capture was a stray, its page paid for again, and the entry then appended
     // started the chain again at seq 1.
     const ledger = readLedger(root, { strict: true }).entries;
+    // Every entry this page appends records a fetch already paid for: the ledger's reading and the append wait out
+    // another program's hold (`appendFetch`'s `fetched`, through this run's `sleep`).
+    const chain = { fetched: true, sleep };
     const fresh = refreshCaptures(root, corpus, ledger);
     let decision = cacheDecision(fresh, url, { refreshDays, force, now, ledger, rows: corpus.evidence });
     // A capture on record for this page that neither reading of the captures could read - another program holding it
@@ -373,13 +396,18 @@ export function collectOne(root, url, {
       statusRefused = true;
     }
 
+    // From here the page is paid for. Until its ledger entry is appended, a refusal leaves the fetch unrecorded, and says so
+    // (`unrecorded`); a later run takes what it left for nothing and fetches the page again (ADR-0240).
+    let entry = null;
+    const recording = (step) => { try { return step(); } catch (err) { throw unrecorded(err, entry?.file ?? null); } };
+
     if (!result?.ok) {
-      appendFetch(root, {
+      recording(() => appendFetch(root, {
         op: 'fail', url, raw: '', bodySha256: '',
         transport: result?.transport || transportName,
         discoveredBy,
         cmd: result?.cmd ?? '', error: result?.error ?? 'unknown failure',
-      });
+      }, chain));
       return { status: 'failed', url, entry: null, reason: result?.error ?? 'unknown failure', spent: 1, waits, ...(statusRefused ? { statusRefused } : {}) };
     }
 
@@ -390,19 +418,22 @@ export function collectOne(root, url, {
     const bodyBytes = Buffer.byteLength(String(result.markdown ?? ''), 'utf8');
     if (bodyBytes > CAPTURE_MAX_BYTES) {
       const error = `the page's text is ${(bodyBytes / 1024 / 1024).toFixed(1)} MB, over the ${CAPTURE_MAX_BYTES / 1024 / 1024} MB a capture may hold - not kept`;
-      appendFetch(root, {
+      recording(() => appendFetch(root, {
         op: 'fail', url, raw: '', bodySha256: '',
         transport: result.transport || transportName,
         discoveredBy,
         cmd: result.cmd ?? '', error,
-      });
+      }, chain));
       return { status: 'failed', url, entry: null, reason: error, spent: 1, waits };
     }
 
-    const entry = writeRaw(root, result, { date });
-    const bodySha256 = bodyHashOf(root, entry.file);
+    entry = recording(() => writeRaw(root, result, { date }));
+    // The capture just written is read back for its hash as a writer reads, a held reading waited out as the append's is
+    // (`bodyHashOf`): one reading, refused for a moment, left the paid page unrecorded (round 6 of the phase-2 review of
+    // the locks, 2026-11-13, F1).
+    const bodySha256 = recording(() => bodyHashOf(root, entry.file, { waitMs: LOCK_WAIT_MS, sleep }));
     const source = writeSource(root, entry.file, result.source, result.markdown);
-    appendFetch(root, {
+    recording(() => appendFetch(root, {
       op: 'scrape',
       url: entry.url,
       type,
@@ -422,7 +453,7 @@ export function collectOne(root, url, {
       at: nowIso(now),
       cacheState: result.cacheState,
       cachedAt: result.cachedAt,
-    });
+    }, chain));
     rememberCapture(corpus.captures, entry, { latest: true });   // the fetch that just happened is current, reused file or new
 
     // Ids are allocated from the table ON DISK, under the lock - a caller's in-memory
@@ -469,15 +500,44 @@ export function collectOne(root, url, {
  * told what it leaves and what recovers it. Its words said "run again", and the next run takes the capture for a cache
  * hit and writes no row for it: the capture stood uncited, which preflight then warns of (round 5 of the phase-2 review
  * of the locks, 2026-11-13, F6; ADR-0252's Consequences named the window). `unwritten` names the tables the page's row
- * did not reach - the evidence table, which cites the capture, first. Any other error is passed on as it is.
+ * did not reach - the evidence table, which cites the capture, first. A write the system refused - the rename onto a
+ * table another program reads without sharing its writes, EPERM - is told the same, after `writeFailure`'s words: it
+ * said "could not write research/EVIDENCE.md" alone, and the run again wrote no row (round 6 of the phase-2 review of
+ * the locks, 2026-11-13, F5). Any other error is passed on as it is.
  */
 function afterFetch(err, capture, unwritten = [PATHS.evidence]) {
-  if (!NAMED_RUN_REFUSALS.has(err?.code)) return err;
   const others = unwritten.filter((rel) => rel !== PATHS.evidence);
-  err.message = `${err.message} The page was fetched before this refusal: its capture ${capture} and its ledger entry are kept, `
+  return leaving(err, `The page was fetched before this refusal: its capture ${capture} and its ledger entry are kept, `
     + `and the next run takes the capture for a cache hit and writes no row for it - add its row to ${PATHS.evidence} by hand, `
     + `with the page's URL, the capture's date and ${capture} in the Raw cell`
-    + `${others.length ? `, and the page's row to ${others.join(' and ')}` : ''}.`;
+    + `${others.length ? `, and the page's row to ${others.join(' and ')}` : ''}.`);
+}
+
+/**
+ * A refusal met once the page was fetched and before its ledger entry was appended - the capture's write or its reading
+ * for the hash, the ledger's reading or its append, each past its wait - told what it leaves: the capture written, if it
+ * was, and the fetch unrecorded, so a later run takes the capture for a stray and fetches the page again (ADR-0240). The
+ * ledger's append said "could not write research/raw/.fetches.jsonl", and its reading "Nothing was written to it; run
+ * again", of a page paid for (round 6 of the phase-2 review of the locks, 2026-11-13, F1).
+ */
+function unrecorded(err, capture) {
+  return leaving(err, capture
+    ? `The page was fetched before this refusal and its capture ${capture} written, but no ledger entry records the fetch: `
+      + 'a later run takes the capture for a stray and fetches the page again.'
+    : 'The page was fetched before this refusal, and no ledger entry records the fetch: a later run fetches the page again.');
+}
+
+/**
+ * `err` with what it leaves said: appended to the message of a refusal of the kit's own (`NAMED_RUN_REFUSALS`), or set as
+ * `leaves` on a write the system refused, which `writeFailure` says after its words. Any other error passes as it is.
+ * Each is marked `spent: 1`: thrown after the fetch, the page was paid for, and the run reports it (`runResearch`'s
+ * `measured`).
+ */
+function leaving(err, words) {
+  if (!err || typeof err !== 'object') return err;
+  if (NAMED_RUN_REFUSALS.has(err.code)) err.message = `${err.message} ${words}`;
+  else if (writeFailure(err)) err.leaves = words;
+  err.spent = 1;
   return err;
 }
 

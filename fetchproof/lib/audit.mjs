@@ -57,6 +57,14 @@ const emptyManifest = () => ({ version: 1, topics: {} });
  */
 export function readManifestState(root) {
   const file = manifestPath(root);
+  // Judged before a byte of it is read: index.json is read only where it is a file of this project by its real path. A
+  // link at the name to a file outside it, or research/audits leading out through a link, is `outside`, and nothing it
+  // names is read. Read through the link first, a clone's index.json linked to a key file was read, and the render's
+  // refusal of it as corrupt quoted JSON.parse's message - the file's first characters - before the link was judged;
+  // `audit` read it so before every render (the peer's re-review of 364f88c, 2026-11-13, C61-F5). The render refuses
+  // `outside` in the words the write gives a link (`renderableManifest`); the readers that list and show read it as no
+  // audits.
+  if (!projectsOwn(root, file)) return { state: 'outside', manifest: null, file };
   // And a manifest that is there and cannot be read is neither (`readFileState`, ADR-0252): `unreadable`, and a render
   // refuses it. Read as the empty text it was `{}`, readable and empty, and the render restarted the topic at v0.1
   // and wrote the manifest back holding that one version, the history it held gone (found sweeping ADR-0252's
@@ -73,13 +81,51 @@ export function readManifestState(root) {
     if (parsed.topics !== undefined && (!parsed.topics || typeof parsed.topics !== 'object' || Array.isArray(parsed.topics))) {
       throw new Error('its topics is not an object');
     }
+    // And so is a topic's record that is not an object, or whose versions are not one: no reader can list it or a render
+    // write into it, and a record that was null made `listVersions` throw before every command of the family (the peer's
+    // re-review of 364f88c, 2026-11-13, C61-F6). Named by its key, as `--list` prints the keys.
+    for (const [key, record] of Object.entries(parsed.topics ?? {})) {
+      if (!isObject(record)) throw new Error(`its record of "${key}" is ${jsonKind(record)}, not an object`);
+      if (record.versions !== undefined && !isObject(record.versions)) throw new Error(`the versions of its record of "${key}" are ${jsonKind(record.versions)}, not an object`);
+    }
     // The manifest is its known fields, and the render writes back nothing else: read as `{ ...emptyManifest(),
     // ...parsed }`, a file copied in from the machine config kept the search key, which every render then wrote back
     // into the project (the peer's re-review of 8657276, 2026-11-13, C54-F1).
     return { state: 'readable', manifest: { version: Number.isInteger(parsed.version) ? parsed.version : 1, topics: parsed.topics ?? {} }, file };
   } catch (err) {
-    return { state: 'corrupt', manifest: null, file, error: err.message };
+    // JSON.parse's own words are never repeated: they quote the text - its first characters, or a window round the
+    // fault - and a manifest that does not parse may be no manifest at all (C61-F5). Where it stops parsing is said by
+    // line and column, which quote nothing.
+    return { state: 'corrupt', manifest: null, file, error: err instanceof SyntaxError ? `as JSON${jsonFault(err, text)}` : `(${err.message})` };
   }
+}
+
+const isObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+/** What a parsed JSON value is, in words: 'a JSON array', 'JSON null', 'a JSON string', 'a JSON object'. */
+function jsonKind(value) {
+  if (Array.isArray(value)) return 'a JSON array';
+  return value === null ? 'JSON null' : `a JSON ${typeof value}`;
+}
+
+/**
+ * Where a text stops parsing as JSON, by line and column - " (at line 3, column 14)" - when JSON.parse's message gives
+ * the position, else ''. The message itself is not repeated: it quotes the text it could not parse.
+ */
+function jsonFault(err, text) {
+  const at = /\bat position (\d+)/.exec(String(err?.message ?? ''))?.[1];
+  if (at === undefined) return '';
+  const before = String(text).slice(0, Number(at));
+  return ` (at line ${before.split('\n').length}, column ${Number(at) - before.lastIndexOf('\n')})`;
+}
+
+/**
+ * Is `file` a file of this project by its real path - or not there at all, which the reading that follows answers? A
+ * link to a file outside the project, a dangling link, or a folder above it leading out through a link is not.
+ */
+function projectsOwn(root, file) {
+  try { fs.lstatSync(file); } catch { return true; }
+  return realInside(root, file);
 }
 
 export function readManifest(root) {
@@ -134,9 +180,6 @@ function versionIn(manifest, slug, version = null) {
   // stays readable (found 2026-09-28, break-test: this repository's OWN --show and --zip
   // refused every 0.1 audit, and the refusal interpolated held.main as the literal word
   // "undefined", blaming the wrong thing).
-  const fromAudits = (value) => (typeof value === 'string' && value
-    ? (value.startsWith(`${PATHS.audits}/`) ? value : `${PATHS.audits}/${value}`)
-    : null);
   const main = held.main ?? fromAudits(held.file);
   const subtopics = Array.isArray(held.subtopics)
     ? held.subtopics
@@ -144,6 +187,12 @@ function versionIn(manifest, slug, version = null) {
         .map((sub) => fromAudits(sub?.versions?.[want]?.file))
         .filter(Boolean);
   return { slug, topic: record.topic ?? slug, version: want, date: held.date, main, subtopics };
+}
+
+/** A 2026-09-14 record's `file`, a basename in research/audits, as the root-relative name the current writer stores. */
+function fromAudits(value) {
+  if (typeof value !== 'string' || !value) return null;
+  return value.startsWith(`${PATHS.audits}/`) ? value : `${PATHS.audits}/${value}`;
 }
 
 /** Reuse only the latest observation; returning to a historical state earns a new version. */
@@ -336,34 +385,65 @@ function linkOut(root, dir) {
  * edit or by line ends a checkout rewrote, or rendered otherwise by another kit - and it stays as it is; otherwise the
  * manifest that records it was lost, or the file is not the family's. One remedy for both, "if the manifest does not
  * record it", left a recorded audit with no step to take (the peer's re-review of 8657276, 2026-11-13, C54-F5).
+ *
+ * `recorded` is the record and version that hold the name (`recordedAudits`), and `own` this render's: an audit of
+ * another topic or version at the name - the map's topic changed the same day to the old slug and a row's - is that
+ * audit, not this one changed, and "render without --force" sent the operator back to the render just refused (the
+ * peer's re-review of 364f88c, 2026-11-13, C61-F2). And the restore is the one that undoes a checkout's line ends too:
+ * `git checkout -- <file>` leaves a file whose line ends a checkout under core.autocrlf=true rewrote as it is, since git
+ * finds it unchanged; taken out of the index and checked out of HEAD with the conversion off, it is written as git holds
+ * it (C61-F3, measured with git 2.55 on Windows).
  */
-function judgeAudit(root, rel, body, { recorded = false } = {}) {
+function judgeAudit(root, rel, body, { recorded = null, own = null } = {}) {
   const there = readTextOrAbsent(resolve(root, rel), null);
   if (there === null) return { write: true };
   if (there === body) return { write: false };
+  const other = recorded && own && (recorded.slug !== own.slug || recorded.version !== own.version);
   return {
     refusal: {
       code: 'IMMUTABLE_AUDIT',
       reason: `refusing to overwrite ${rel}: an audit is immutable, and these bytes differ from the ones already there`,
       // Moved out only where the manifest does not hold it: an audit the manifest records stays where it names it.
-      fix: recorded
-        ? `${PATHS.audits}/${MANIFEST} records ${rel}, so it stays as it is: render without --force, which keeps it - and if it `
-          + `was changed since it was written, restore it as it was written (git checkout -- ${rel}), then run again`
-        : `${PATHS.audits}/${MANIFEST} does not record ${rel}: restore the manifest that records it, or move that file out of `
-          + `${PATHS.audits}, then run again`,
+      fix: other
+        ? `${rel} is the audit of "${recorded.slug}" v${recorded.version}, which ${PATHS.audits}/${MANIFEST} records, and this render's `
+          + `audit takes the same name: change the topic line of ${PATHS.map}, or render on another day, then run again`
+        : recorded
+          ? `${PATHS.audits}/${MANIFEST} records ${rel}, so it stays as it is: render without --force, which keeps it - and if it `
+            + `was changed since it was written, restore it as git holds it, line ends included: git rm --cached ${rel}, then `
+            + `git -c core.autocrlf=false -c core.eol=lf checkout HEAD -- ${rel} (git checkout -- ${rel} alone leaves line ends a `
+            + 'checkout rewrote as they are) - then run again'
+          : `${PATHS.audits}/${MANIFEST} does not record ${rel}: restore the manifest that records it, or move that file out of `
+            + `${PATHS.audits}, then run again`,
     },
   };
 }
 
-/** Every audit file the manifest records, in any version of any topic, either shape (`versionIn`). */
+/**
+ * Every audit file the manifest records, in any version of any topic, either shape (`versionIn`), with the record and
+ * version that hold it: name -> `{ slug, version }`, the first that names it. Read in one pass: asked of `versionIn` once
+ * per version, a 2026-09-14 record's subtopic list was rebuilt for each of its versions - versions times subtopics, for a
+ * manifest a clone carries, inside the collector's lock (the peer's re-review of 364f88c, 2026-11-13, C61-F1).
+ */
 function recordedAudits(manifest) {
-  const names = new Set();
+  const names = new Map();
+  const add = (file, slug, version) => { if (typeof file === 'string' && file && !names.has(file)) names.set(file, { slug, version }); };
   for (const [slug, record] of Object.entries(manifest?.topics ?? {})) {
-    for (const version of Object.keys(record?.versions ?? {})) {
-      const held = versionIn(manifest, slug, version);
-      for (const file of [held?.main, ...(Array.isArray(held?.subtopics) ? held.subtopics : [])]) {
-        if (typeof file === 'string' && file) names.add(file);
+    if (!isObject(record)) continue;
+    // That shape held the subtopics under the topic, each with versions of its own: their files by version, read once.
+    const older = new Map();
+    for (const sub of Object.values(record.subtopics ?? {})) {
+      for (const [version, held] of Object.entries(isObject(sub?.versions) ? sub.versions : {})) {
+        const file = fromAudits(held?.file);
+        if (!file) continue;
+        const files = older.get(version);
+        if (files) files.push(file);
+        else older.set(version, [file]);
       }
+    }
+    for (const [version, held] of Object.entries(isObject(record.versions) ? record.versions : {})) {
+      if (!held) continue;
+      add(held.main ?? fromAudits(held.file), slug, version);
+      for (const file of Array.isArray(held.subtopics) ? held.subtopics : (older.get(version) ?? [])) add(file, slug, version);
     }
   }
   return names;
@@ -467,17 +547,42 @@ function subtopicAudit(corpus, row, { version, date, verdict }) {
 // ---------------------------------------------------------------- writing
 
 /**
+ * The refusal of an index.json that is not a file of this project by its real path (`readManifestState`'s `outside`),
+ * judged before a byte of it is read, in the words the write gives such a name (`auditTarget`): research/audits leading
+ * out of the project names the link it leads out through, refusing to write `what` there - the render's audit, which it
+ * writes first, or the bundle - as before; a link at index.json is refused as the manifest's write refuses it where the
+ * command writes the manifest (`writesManifest`, the render); anything else is said to be no file of the project. Read
+ * as no audits, the bundle said "no audits exist yet" of a folder leading out, where it named the link (the peer's
+ * re-review of 364f88c, 2026-11-13, C61-F5).
+ */
+function outsideRefusal(root, { what, writesManifest = false }) {
+  const target = auditTarget(root, MANIFEST);
+  if (target.problem === 'folder') return targetRefusal(root, target, { file: MANIFEST, made: '', what });
+  if (target.problem === 'link' && writesManifest) return targetRefusal(root, target, { file: MANIFEST, made: '', what: 'manifest' });
+  return {
+    reason: `${PATHS.audits}/${MANIFEST} is not a file of this project by its real path - refusing to read it`,
+    fix: `make ${PATHS.audits}/${MANIFEST} a file of the project, then run again`,
+  };
+}
+
+/**
  * The manifest a render continues and writes back: `{ manifest }`, or `{ refusal }` for a corrupt one. One that is
  * there and cannot be read is refused, FILE_UNREADABLE, with nothing written (ADR-0252).
  */
 function renderableManifest(root) {
   const held = readManifestState(root);
+  // A link at index.json to a file outside the project by its real path, or research/audits leading out of it, is judged
+  // before a byte of it is read (`readManifestState`), and refused in the words the write gives such a name
+  // (`auditTarget`): read through the link first, a file that was no JSON was refused as corrupt, its first characters
+  // quoted (the peer's re-review of 364f88c, 2026-11-13, C61-F5). A link to a file of the project is read as before, and
+  // refused as the write judges it.
+  if (held.state === 'outside') return { refusal: { written: false, refused: true, ...outsideRefusal(root, { what: 'audit', writesManifest: true }) } };
   if (held.state === 'unreadable') throw fileUnreadable(held.file, held.unreadable);
   if (held.state === 'corrupt') {
     return {
       refusal: {
         written: false,
-        reason: `${held.file} does not parse (${held.error}). Refusing to render: treating a corrupt manifest as an empty one restarts the version count and overwrites an immutable audit.`,
+        reason: `${held.file} does not parse ${held.error}. Refusing to render: treating a corrupt manifest as an empty one restarts the version count and overwrites an immutable audit.`,
         fix: `repair or move ${held.file}, then re-run`,
       },
     };
@@ -493,7 +598,13 @@ export function writeAudit(root, { date = today(), force = false, env = process.
   const held = renderableManifest(root);
   if (held.refusal) return held.refusal;
 
-  const corpus = readCorpus(root);
+  // The corpus is read as a writer reads (`readCorpus`'s `strict`): a table, the contract, the map, the brief, the plan or
+  // the ledger that is there and cannot be read refuses the render, FILE_UNREADABLE, nothing written. Read as an empty
+  // table, a reading another program refused - an EVIDENCE.md a sync client held - was judged and fingerprinted as it
+  // read, and under --force written as a new immutable version with no evidence and a failing gate, recorded as the
+  // latest; without --force refused as "the gate fails", which was not the cause (round 6 of the phase-2 review of the
+  // locks, 2026-11-13, F3).
+  const corpus = readCorpus(root, { strict: true });
   const verdict = runPreflight(root, { corpus, env });
   if (!verdict.pass && !force) {
     return { written: false, reason: `the gate fails (${verdict.counts.fail} blocking finding(s)) - an audit renders only when it passes`, verdict };
@@ -544,7 +655,10 @@ export function writeAudit(root, { date = today(), force = false, env = process.
     // Two subtopic rows whose IDs make one name - a row pasted twice, or IDs that differ only in case, punctuation or past
     // the cut - are refused before anything is read or written: the second audit was written over the first in the same
     // render, and the manifest and the bundle named it twice, under exit 0 (the peer's re-review of 8657276, 2026-11-13,
-    // C54-F2). The names are compared without regard to case, as two filesystems of three would compare them.
+    // C54-F2). The names are compared without regard to case, as two filesystems of three would compare them. The rule
+    // is worded as `makeSlug` applies it, and the part both IDs make is named: "the ID's letters and digits, the first 28
+    // of them" called two IDs distinct whose names were one - the cut counts a hyphen, and a hyphen it ends on is dropped
+    // (the peer's re-review of 364f88c, 2026-11-13, C61-F4).
     const seen = new Map();
     for (const [row, file] of rows) {
       const first = seen.get(file.toLowerCase());
@@ -553,8 +667,9 @@ export function writeAudit(root, { date = today(), force = false, env = process.
           written: false, refused: true, version,
           reason: `the subtopic rows ${first.id} and ${row.id} of ${PATHS.map} make one audit name, ${file} - refusing to write it, `
             + 'as the second would write over the first',
-          fix: `give each subtopic row of ${PATHS.map} an ID that makes a name of its own - an audit's name keeps the ID's letters `
-            + `and digits, in lower case, the first ${SUBTOPIC_SLUG} characters of them - then run again`,
+          fix: `give each subtopic row of ${PATHS.map} an ID that makes a name of its own - both make "${makeSlug(row.id, 'row', SUBTOPIC_SLUG)}": `
+            + 'an audit\'s name takes the ID in lower case, each run of characters other than letters and digits as one hyphen, '
+            + `cut at ${SUBTOPIC_SLUG} characters, a hyphen at either end dropped - then run again`,
         };
       }
       seen.set(file.toLowerCase(), row);
@@ -565,7 +680,7 @@ export function writeAudit(root, { date = today(), force = false, env = process.
     const audits = [[mainFile, mainAudit(corpus, { version, date, verdict })],
       ...rows.map(([row, file]) => [file, subtopicAudit(corpus, row, { version, date, verdict })])];
     const recorded = recordedAudits(manifest);
-    const judged = audits.map(([file, body]) => ({ file, body, ...judgeAudit(root, file, body, { recorded: recorded.has(file) }) }));
+    const judged = audits.map(([file, body]) => ({ file, body, ...judgeAudit(root, file, body, { recorded: recorded.get(file) ?? null, own: { slug, version } }) }));
     const kept = judged.find((audit) => audit.refusal);
     if (kept) return { written: false, refused: true, ...kept.refusal, version };
     for (const { file, body, write } of judged) if (write) writeText(resolve(root, file), body);
@@ -573,6 +688,8 @@ export function writeAudit(root, { date = today(), force = false, env = process.
 
     manifest.topics = manifest.topics ?? {};
     const record = manifest.topics[slug] ?? { topic, versions: {} };
+    // A record with no versions yet - a hand-made one - is given them, where the first version written into it threw.
+    if (!isObject(record.versions)) record.versions = {};
     record.topic = topic;
     record.versions[version] = { date, fingerprint, main: mainFile, subtopics };
     record.latest = version;
@@ -675,6 +792,10 @@ export function readAuditFile(root, file, { strict = false } = {}) {
  * by eye once the files are inside an archive.
  */
 export function zipAudit(root, { topic = '', date = today() } = {}) {
+  // An index.json that is not a file of this project by its real path is read by no command of the family
+  // (`readManifestState`), and the bundle refuses it as the render does (`outsideRefusal`): research/audits leading out
+  // of the project names its link, where "no audits exist yet" named nothing (C61-F5).
+  if (!projectsOwn(root, manifestPath(root))) return { ok: false, exit: 1, ...outsideRefusal(root, { what: 'bundle' }) };
   const { known, topics } = listVersions(root);
   if (!known.length) {
     return { ok: false, exit: 1, reason: 'no audits exist yet', fix: kitCommand('audit.mjs') };

@@ -5,6 +5,8 @@ import { test, describe, assert, assertEqual, tempDir, fs, path, os, KIT_ROOT, m
 import { readAutoCollect, saveAutoCollect, reserveCollection, settleCollection, autoCollectPath, recordSpend, setPaused, isTrustedResult } from '../lib/requests.mjs';
 import { createAutoCollect, execFile } from '../lib/auto-collect.mjs';
 import { appendFetch } from '../lib/provenance.mjs';
+import { collectOne } from '../lib/collect.mjs';
+import { readCorpus } from '../lib/corpus.mjs';
 import { today, writeJson } from '../lib/core.mjs';
 
 describe('auto-reservation');
@@ -813,6 +815,8 @@ test('a reservation refused by another panel\'s run leaves nothing behind: a new
 // check, each for good, and Resume after the repair had nothing left to collect. The queue now pauses
 // in research.mjs's words: the next request waits, and Resume collects it once the ledger is repaired.
 // The real child, offline: both transports are pinned to http-keyless, and it refuses before a request.
+// Round 6 of the phase-2 review of the locks (2026-11-13), F4: the pause says "before it paid for a page", which a refusal
+// met on a page after the run's searches is too (the test after this one).
 test('a research child that refuses before its first provider call is settled at 0 and pauses the queue in its words: the next request waits, and Resume collects it', async () => {
   const { env, projects } = fixture();
   const dir = projects[0];
@@ -840,7 +844,7 @@ test('a research child that refuses before its first provider call is settled at
   assert(/does not end with a newline/.test(row.detail), row.detail);
   assert(!/accounting unavailable/.test(row.detail), row.detail);
   assertEqual(status.spent.pages, 0, 'pages were charged for a run that never reached a provider');
-  assert(/^research\.mjs refused before its first provider call during request attempt in /.test(status.paused), `the queue did not pause: ${JSON.stringify(status.paused)}`);
+  assert(status.paused.startsWith('research.mjs refused before it paid for a page during request attempt in '), `the queue did not pause: ${JSON.stringify(status.paused)}`);
   assert(/does not end with a newline/.test(status.paused), `the pause is not in research.mjs's words: ${status.paused}`);
   assertEqual(next.id, 'next');
   assertEqual(next.status, 'waiting', JSON.stringify(next));
@@ -854,6 +858,59 @@ test('a research child that refuses before its first provider call is settled at
   assertEqual(status.requests.find((r) => r.id === 'next')?.status, 'collected', JSON.stringify(status.requests));
   assertEqual(status.requests.find((r) => r.id === 'attempt')?.status, 'failed', JSON.stringify(status.requests));
   assertEqual(status.paused, '');
+});
+
+// Round 6 of the phase-2 review of the locks (2026-11-13), F4: a research child stopped by a refusal on a page - a fresh
+// capture on record that another program held past the retry - exited 2 with no accounting, since research.mjs reported a
+// measured 0 only for its checks before the first fetch. The queue read the run as unmeasured: the request failed as
+// "collection accounting unavailable", its reservation charged and the queue paused, for a page never fetched. The child
+// reports what the run had paid for when the refusal came - nothing, here - so the request is settled at that and failed in
+// research.mjs's words, and the queue pauses in them, as for a refusal before the first fetch. The pause no longer says
+// "before its first provider call", which a refusal met after the run's searches is not (ADR-0252, amended 2026-11-13).
+// The real child, offline: the request's page is an address (no lookup), it is never fetched, and a preload refuses the
+// capture's readings and any connection but a pipe's.
+test('a research child stopped by a capture another program holds reports what it measured: the request fails in its words, and nothing is charged', async () => {
+  const { env, dir } = measuredFixture();
+  Object.assign(env, { FETCHPROOF_TRANSPORT: 'http-keyless', FETCHPROOF_SEARCH_TRANSPORT: 'http-keyless' });
+  const url = 'https://93.184.216.34/limits';
+  // The page's capture, fresh and on record: the run takes it from the cache, unless another program holds it.
+  const page = collectOne(dir, url, { corpus: readCorpus(dir), transportName: 'stub', type: 'P', usedFor: 'U-1',
+    runScrape: (asked) => ({ ok: true, url: asked, title: 'Limits', markdown: '# Limits\n\nThe API allows 60 requests a minute.\n', statusCode: 200, transport: 'stub' }) });
+  assertEqual(page.status, 'collected', JSON.stringify(page));
+  fs.writeFileSync(path.join(dir, 'research/requests/attempt.json'), JSON.stringify({ fact: 'The limit', blocks: 'the retry design', urls: [url], maxPages: 4 }));
+  const preload = path.join(tempDir('fp-held-capture-preload-'), 'held.cjs');
+  fs.writeFileSync(preload, [
+    "const fs = require('fs');",
+    "const net = require('net');",
+    "const path = require('path');",
+    `const held = ${JSON.stringify(path.resolve(dir, page.entry.file))};`,
+    'const read = fs.readFileSync;',
+    'fs.readFileSync = function (p, ...rest) {',
+    "  if (typeof p === 'string' && path.resolve(p) === held) throw Object.assign(new Error('EBUSY: resource busy or locked, open ' + p), { code: 'EBUSY' });",
+    '  return read.call(this, p, ...rest);',
+    '};',
+    "globalThis.fetch = async () => { throw new Error('offline test: no network'); };",
+    'const connect = net.Socket.prototype.connect;',
+    'net.Socket.prototype.connect = function (...args) {',
+    '  const first = Array.isArray(args[0]) ? args[0][0] : args[0];',
+    "  if ((first && typeof first === 'object' && first.path) || (typeof first === 'string' && Number.isNaN(Number(first)))) return connect.apply(this, args);",
+    "  throw new Error('offline test: no connection');",
+    '};',
+  ].join('\n'));
+  let children = 0;
+  const queue = offlineQueue(env, dir, (command, args, options) => {
+    children += 1;
+    return execFile(command, ['--require', preload, ...args], { ...options, timeout: 60_000 });
+  });
+  const status = await queue.cycle();
+  assertEqual(children, 1);
+  const row = status.requests[0];
+  assertEqual(row.status, 'failed', JSON.stringify(row));
+  assert(row.detail.includes(`${page.entry.file} cannot be read (EBUSY)`), row.detail);
+  assert(!row.detail.includes('accounting unavailable'), row.detail);
+  assertEqual(status.spent.pages, 0, 'pages were charged for a run that paid for none');
+  assert(status.paused.startsWith('research.mjs refused before it paid for a page during request attempt in '), `the queue did not pause: ${JSON.stringify(status.paused)}`);
+  assert(status.paused.includes('cannot be read (EBUSY)'), `the pause is not in research.mjs's words: ${status.paused}`);
 });
 
 // F6: the in-flight pause was the run's words alone - request id and pages - and a settlement clears

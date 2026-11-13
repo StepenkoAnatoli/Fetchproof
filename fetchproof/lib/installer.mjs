@@ -14,7 +14,7 @@ import {
 } from './core.mjs';
 import {
   KIT_HOME, EDIT_GATE_HOOK, RETIRED_EDIT_GATE_HOOKS, RETIRED_KIT_FILES, SKILL_NAME,
-  hooksPath, setHooksPath, setPreviousHooksPath, localHooksPathOverride, runtimePaths, skillLocations, skillRoots, readInstallState, writeInstallState,
+  hooksPath, setHooksPath, setPreviousHooksPath, previousHooksPath, localHooksPathOverride, runtimePaths, skillLocations, skillRoots, readInstallState, writeInstallState,
   loadConfig, ROLES, namesHook, repoTopLevel, runGit, gitFailure, INSTALL_STATE_PATH,
 } from './machine.mjs';
 import { KIT_ROOT, HOOK_MODE, hookExecutability } from './scaffold.mjs';
@@ -101,7 +101,12 @@ export function installCommitGate({ kitHome = KIT_HOME, env = process.env, dryRu
   const set = setHooksPath(dir, { scope: 'global', ...gitPaths });
   if (!set.ok) return { ok: false, reason: set.missing ? gitFailure(set) : `git config --global failed: ${set.message}` };
   const base = repoTopLevel({ ...gitPaths, cwd }) ?? cwd;
-  const replaced = [state.previousHooksPath, previous].find((p) => handsOnTo(p, { own: dir, base })) ?? null;
+  // With no record of the kit's gate in the state - moved aside, as the refusal of a state that does not parse offers,
+  // or deleted - and core.hooksPath already this gate, the folder it hands on to is the one git records, which the hooks
+  // read (`hand-on.sh`): an install that took core.hooksPath for the folder replaced recorded none, and unset git's record
+  // of the operator's own hooks (round 6 of the phase-2 review of the locks, 2026-11-13, F2; ADR-0252, amended).
+  const recordedInGit = !state.hooksPath && ownGate(previous, dir) ? previousHooksPath(gitPaths) : null;
+  const replaced = [state.previousHooksPath, previous, recordedInGit].find((p) => handsOnTo(p, { own: dir, base })) ?? null;
   setPreviousHooksPath(replaced, gitPaths);
   writeInstallState({ ...state, kitHome, hooksPath: dir, previousHooksPath: replaced }, env);
   return { ok: true, hooksPath: dir, previous, executable: hookExecutability(hook), displaced };
@@ -165,6 +170,11 @@ function handsOnTo(folder, { own, base }) {
   return handOnState({ previous: folder, base }).state !== 'kit';
 }
 
+/** Is git's `core.hooksPath` value this kit's own gate folder, `own`? */
+function ownGate(hooks, own) {
+  return typeof hooks === 'string' && hooks !== '' && path.resolve(hooks) === path.resolve(own);
+}
+
 /**
  * WHAT the kit's hooks hand on to (ADR-0112): `none` / `missing` / `kit` / `other`.
  *
@@ -193,12 +203,12 @@ export function handOnState({ previous: recorded, base = process.cwd() } = {}) {
   return { state: 'other', previous, hook: exists(hook) ? hook : null };
 }
 
-export function removeCommitGate({ env = process.env, gitPaths = {}, dryRun = false } = {}) {
+export function removeCommitGate({ kitHome = KIT_HOME, env = process.env, gitPaths = {}, dryRun = false } = {}) {
   // A state that is there and cannot be read, or does not parse, refuses the uninstall (ADR-0252, amended): read as
   // none, the gate the kit set was "not the kit's", left in place, and the state written back holding nothing else.
   const { state, refusal: unread } = installState(env);
   if (unread) return { ok: false, dryRun, reason: `${unread} The commit gate was not removed.` };
-  const previous = state.previousHooksPath ?? null;
+  let previous = state.previousHooksPath ?? null;
   // Restored only while core.hooksPath is still the kit's own folder. The kit may never
   // have set it (an install refused for want of a deployed hook), or the operator may have
   // changed it since - either way it is theirs, and "restoring" it deleted it
@@ -212,7 +222,16 @@ export function removeCommitGate({ env = process.env, gitPaths = {}, dryRun = fa
   const read = runGit(['config', '--global', '--includes', '--get', 'core.hooksPath'], gitPaths);
   if (!read.ok && read.status !== 1) return { ok: false, dryRun, reason: `${gitFailure(read)} - the commit gate was not removed, and the install state is unchanged` };
   const current = read.ok ? read.out : null;
-  if (!state.hooksPath || current !== state.hooksPath) {
+  // With no record of the kit's gate in the state - moved aside, or deleted - the gate is still known by its path: this
+  // kit's own githooks, and the folder to restore is the one git records, which the hooks hand on to. Read as "not the
+  // kit's", the gate was left in place, exit 0 (round 6 of the phase-2 review of the locks, 2026-11-13, F2).
+  const own = path.join(kitHome, 'githooks');
+  const ours = state.hooksPath ? current === state.hooksPath : ownGate(current, own);
+  if (ours && !state.hooksPath) {
+    const recorded = previousHooksPath(gitPaths);
+    previous = handsOnTo(recorded, { own, base: repoTopLevel(gitPaths) ?? process.cwd() }) ? recorded : null;
+  }
+  if (!ours) {
     // The preview answers before anything is written, on this branch as on the next: a dry
     // run that UNSET the installed gate was found on 2026-10-03 (outside audit) - `--dry-run`
     // was read after the uninstall had run.
@@ -1027,8 +1046,8 @@ export function deploy({ from = KIT_ROOT, kitHome = KIT_HOME, env = process.env,
   };
 }
 
-export function uninstall({ env = process.env, gitPaths = {}, dryRun = false } = {}) {
-  const commit = removeCommitGate({ env, gitPaths, dryRun });
+export function uninstall({ kitHome = KIT_HOME, env = process.env, gitPaths = {}, dryRun = false } = {}) {
+  const commit = removeCommitGate({ kitHome, env, gitPaths, dryRun });
   const edit = removeEditGate({ env, dryRun });
   return { commit, edit, dryRun };
 }

@@ -657,9 +657,14 @@ function installStateValue(file, text) {
     problem = `does not parse (${err.message})`;
   }
   if (!problem) return raw;
+  // Moved aside, the state's projects and skill hashes are forgotten; the hooks folder is not, since git records it too
+  // and the installer takes git's record where the state holds none over the kit's own gate. "Which forgets what it
+  // records" was so, and the next install unset git's record of the operator's hooks (round 6 of the phase-2 review of
+  // the locks, 2026-11-13, F2).
   const err = new Error(`${shownPath(file)} ${problem}. It is the installer's record - the hooks folder the commit gate replaced and `
     + 'hands on to, the projects bound, the skill hashes - and each install writes it back: read as no record, they would be lost. '
-    + 'Nothing was written to it; repair it - or move it aside, which forgets what it records - then run again.');
+    + 'Nothing was written to it; repair it - or move it aside, which forgets the projects bound and the skill hashes it records '
+    + `and keeps the hooks folder git records itself (git config --global ${PREVIOUS_HOOKS_KEY}) - then run again.`);
   err.code = 'INSTALL_STATE_UNPARSED';
   err.file = path.resolve(file);
   throw err;

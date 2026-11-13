@@ -728,6 +728,10 @@ export function createAutoCollect({
     // every queued request on it, each for good, and Resume after the repair found nothing left to
     // collect (round 2 of the phase-2 review of the locks, 2026-11-10, F1). It is still settled at 0,
     // and the queue now pauses in research.mjs's words: this request is failed, and the rest wait.
+    // research.mjs reports a measured 0 too for a refusal met on a page before any page was paid for -
+    // a capture, a table or the ledger another program holds - which may come after the run's searches,
+    // so the words say "before it paid for a page", true of both (round 6 of the phase-2 review of the
+    // locks, 2026-11-13, F4).
     const refusedUnspent = spent === 0 && !stoppedOn && !run.timedOut && !run.signal && run.code !== 0;
     const pauseReason = stoppedOn
       ? `credits ran out on ${stoppedOn} during request ${item.id}. Top up and press Resume, `
@@ -735,7 +739,7 @@ export function createAutoCollect({
       : run.timedOut || run.signal
         ? `research.mjs was interrupted during request ${item.id}; ${spent} page(s) measured this attempt. Inspect the run before pressing Resume.`
         : refusedUnspent
-          ? `research.mjs refused before its first provider call during request ${item.id} in ${dir}; nothing was charged, and the requests after it wait. `
+          ? `research.mjs refused before it paid for a page during request ${item.id} in ${dir}; nothing was charged, and the requests after it wait. `
             + `Fix the cause, then press Resume. research.mjs said: ${lastLine(run.output)}`
           : '';
     settle(item, reservation, spent, redact(pauseReason));

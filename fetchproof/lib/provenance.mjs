@@ -46,7 +46,8 @@ import { kitCommand } from './core.mjs';
 // it would expire precisely during the slow fetch it exists to protect.
 const STUB_STALE_MS = 30_000;
 const FOREIGN_STALE_MS = 15 * 60_000;
-const LOCK_WAIT_MS = 120_000;
+/** How long a collector waits on another's lock - and, once a page is paid for, on a file another program holds (`appendFetch`). */
+export const LOCK_WAIT_MS = 120_000;
 const held = new Map(); // the lock file, resolved -> { token, depth }
 
 /**
@@ -763,10 +764,11 @@ export function chainProblems(entries) {
  * (`readTextOrAbsent`, ADR-0252): read as no ledger at all, a reading another program refused for a
  * moment made the next entry seq 1 with the genesis `prev`, appended after the entries already there - a
  * chain broken by the kit itself - whenever the program let the append through (round 4 of the phase-2
- * review of the locks, 2026-11-10, F1's class).
+ * review of the locks, 2026-11-10, F1's class). `waitMs` waits out a sharing violation past the reading's retry
+ * (`readFileState`), for an entry recording a fetch already paid for (`appendFetch`).
  */
-export function assertAppendable(root) {
-  const text = readTextOrAbsent(resolve(root, PATHS.ledger), null);
+export function assertAppendable(root, { waitMs = 0, sleep: pause = sleep } = {}) {
+  const text = readTextOrAbsent(resolve(root, PATHS.ledger), null, { waitMs, sleep: pause });
   const ledger = ledgerOf(text);
   if (ledger.problems.length) {
     const err = new Error(
@@ -805,10 +807,19 @@ export function assertAppendable(root) {
   return ledger;
 }
 
-export function appendFetch(root, fields) {
+/**
+ * The ledger is read under the lock and the entry chained from that reading, the append tried again as a held rename is
+ * (`appendLine`'s `retry`). `fetched`, an entry recording a fetch already paid for (`collectOne`), waits out a sharing
+ * violation past the first tries - of the reading and of the append - for as long as a collector waits on another's lock
+ * (`LOCK_WAIT_MS`), through `sleep`: a program holding the ledger for a moment once the page was fetched - a sync client
+ * reading it - left the page paid for and unrecorded, and the next run paid for it again (round 6 of the phase-2 review of
+ * the locks, 2026-11-13, F1). Given up there, the page is fetched and paid for again by a later run (ADR-0240).
+ */
+export function appendFetch(root, fields, { fetched = false, sleep: pause = sleep } = {}) {
+  const waitMs = fetched ? LOCK_WAIT_MS : 0;
   return withLock(root, () => {
     // Validate the ledger BEFORE writing to it (the reasons are on assertAppendable).
-    const ledger = assertAppendable(root);
+    const ledger = assertAppendable(root, { waitMs, sleep: pause });
 
     const last = ledger.entries[ledger.entries.length - 1] ?? null;
     const entry = {
@@ -842,7 +853,7 @@ export function appendFetch(root, fields) {
     }
     if (fields.sourceOmitted) entry.sourceOmitted = String(fields.sourceOmitted);
     entry.entrySha256 = entryHash(entry);
-    appendLine(resolve(root, PATHS.ledger), JSON.stringify(entry));
+    appendLine(resolve(root, PATHS.ledger), JSON.stringify(entry), { retry: true, waitMs, sleep: pause });
     return entry;
   });
 }

@@ -1577,6 +1577,105 @@ test('the atomic rename retries a file Windows holds for a moment, and nothing e
   assert.equal(typeof writeBytes, 'function');
 });
 
+// Round 6 of the phase-2 review of the locks (2026-11-13), F1: the ledger's append was one fs.appendFileSync, and a program
+// reading the ledger without sharing its writes - a sync client - refused it once a page was paid for, leaving the page
+// unrecorded. `appendLine` tries an append so refused again as a held rename is, and waits out a sharing violation past that
+// for as long as its caller gives it - only while nothing of the line is on disk: a part of it there is a torn line, which
+// another append would weld a whole one onto (ADR-0252, amended 2026-11-13). A permission and a read-only file do not pass
+// by waiting, and off Windows the refusal stands at once, as a held rename's does.
+test('a held append is tried again as a held rename is, a sharing violation waited out for as long as it is given, never after a part of the line was written', async () => {
+  const core = await import('../lib/core.mjs');
+  const file = path.join(tempDir('fp-append-held-'), 'ledger.jsonl');
+  const held = (times, code = 'EBUSY') => {
+    let calls = 0;
+    const append = (p, text, encoding) => {
+      calls += 1;
+      if (calls <= times) throw Object.assign(new Error(`${code}: held`), { code });
+      fs.appendFileSync(p, text, encoding);
+    };
+    return { append, calls: () => calls };
+  };
+  const total = (waits) => waits.reduce((sum, ms) => sum + ms, 0);
+  // Held for the five tries a reader makes: appended.
+  let waits = [];
+  let hold = held(5);
+  core.appendLine(file, 'one', { retry: true, append: hold.append, sleep: (ms) => waits.push(ms), platform: 'win32' });
+  assert.deepEqual(waits, [20, 40, 80, 160, 320]);
+  // Held for eight: refused after the five when no wait is given...
+  hold = held(8);
+  assert.throws(() => core.appendLine(file, 'two', { retry: true, append: hold.append, sleep: () => {}, platform: 'win32' }), /EBUSY/);
+  assert.equal(hold.calls(), 6);
+  // ...and appended when one is, waited out half a second at a time.
+  waits = [];
+  hold = held(8);
+  core.appendLine(file, 'three', { retry: true, waitMs: 120_000, append: hold.append, sleep: (ms) => waits.push(ms), platform: 'win32' });
+  assert.deepEqual(waits, [20, 40, 80, 160, 320, 500, 500, 500]);
+  // A hold that outlasts the wait stands, the waits within it.
+  waits = [];
+  hold = held(Infinity);
+  assert.throws(() => core.appendLine(file, 'four', { retry: true, waitMs: 2000, append: hold.append, sleep: (ms) => waits.push(ms), platform: 'win32' }), /EBUSY/);
+  assert.ok(total(waits) > 1000 && total(waits) <= 2000, `waited ${total(waits)} ms of 2000`);
+  // A permission or a read-only file is not waited out: it stands after the five tries.
+  for (const code of ['EPERM', 'EACCES']) {
+    waits = [];
+    hold = held(Infinity, code);
+    assert.throws(() => core.appendLine(file, 'five', { retry: true, waitMs: 120_000, append: hold.append, sleep: (ms) => waits.push(ms), platform: 'win32' }), new RegExp(code));
+    assert.deepEqual(waits, [20, 40, 80, 160, 320], code);
+  }
+  // A part of the line on disk: not tried again, so no whole line is welded onto it.
+  let calls = 0;
+  const torn = (p, text, encoding) => {
+    calls += 1;
+    fs.appendFileSync(p, text.slice(0, 2), encoding);
+    throw Object.assign(new Error('EBUSY: held'), { code: 'EBUSY' });
+  };
+  assert.throws(() => core.appendLine(file, 'six', { retry: true, waitMs: 120_000, append: torn, sleep: () => {}, platform: 'win32' }), /EBUSY/);
+  assert.equal(calls, 1, 'an append that wrote a part of its line was tried again');
+  // Off Windows, or without `retry`, the refusal stands at once.
+  for (const options of [{ retry: true, waitMs: 120_000, platform: 'linux' }, { platform: 'win32' }]) {
+    hold = held(1);
+    assert.throws(() => core.appendLine(file, 'seven', { ...options, append: hold.append, sleep: () => {} }), /EBUSY/);
+    assert.equal(hold.calls(), 1, JSON.stringify(options));
+  }
+  assert.equal(fs.readFileSync(file, 'utf8'), 'one\nthree\nsi', 'what was appended');
+});
+
+// Round 6 of the phase-2 review of the locks (2026-11-13), F1: the capture just written was read back once for its hash, with
+// fs.readFileSync, and a scanner opening the new file stopped the run with the page paid for and unrecorded. `readFileState`
+// reads a file's bytes for a hash (`bytes`), and waits out a sharing violation past the first tries for as long as its
+// caller gives it (`waitMs`), as `appendLine` does; a permission is not waited out (ADR-0252, amended 2026-11-13).
+test('a held reading is waited out for as long as the caller gives, and a file is read as its bytes for a hash', async () => {
+  const { readFileState } = await import('../lib/core.mjs');
+  const file = path.join(tempDir('fp-read-held-'), 'capture.md');
+  fs.writeFileSync(file, Buffer.from([0x23, 0x20, 0x41, 0x0a, 0xe2, 0x80, 0x94, 0x0a]));
+  const real = fs.readFileSync;
+  let calls = 0;
+  const hold = (times, code = 'EBUSY') => {
+    calls = 0;
+    fs.readFileSync = function (p, ...rest) {
+      if (path.resolve(String(p)) === path.resolve(file)) {
+        calls += 1;
+        if (calls <= times) throw Object.assign(new Error(`${code}: held`), { code });
+      }
+      return real.call(this, p, ...rest);
+    };
+  };
+  try {
+    const waits = [];
+    hold(8);
+    const read = readFileState(file, { retry: true, bytes: true, waitMs: 120_000, sleep: (ms) => waits.push(ms), platform: 'win32' });
+    assert.ok(Buffer.isBuffer(read.bytes) && read.bytes.equals(real.call(fs, file)), JSON.stringify(read));
+    assert.deepEqual(waits, [20, 40, 80, 160, 320, 500, 500, 500]);
+    hold(8);
+    assert.equal(readFileState(file, { retry: true, sleep: () => {}, platform: 'win32' }).unreadable, 'cannot be read (EBUSY)', 'a reading given no wait waited');
+    assert.equal(calls, 6);
+    const denied = [];
+    hold(Infinity, 'EACCES');
+    assert.equal(readFileState(file, { retry: true, waitMs: 120_000, sleep: (ms) => denied.push(ms), platform: 'win32' }).code, 'EACCES');
+    assert.deepEqual(denied, [20, 40, 80, 160, 320], 'a permission was waited out');
+  } finally { fs.readFileSync = real; }
+});
+
 // Round 5 of the phase-2 review of the locks (2026-11-13), its gap "no test proves the retry": every test of ADR-0252's
 // readers refused every reading of its file, so with the retry taken out they all stayed green - and ADR-0252 rejects
 // refusing without retrying, since a hold of a moment would then stop a run. A look or a reading refused with EPERM,

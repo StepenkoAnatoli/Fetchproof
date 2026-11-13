@@ -710,24 +710,37 @@ ${compatibility.remedy}`);
       continue;
     }
     if (!decision.hit) attempts += 1;
-    const fetchWith = (fetcher) => collectOne(root, target.url, {
-      runScrape: (url) => fetcher.runScrape(url),
-      corpus,
-      type: target.type,
-      usedFor: target.usedFor,
-      refreshDays: freshness,
-      force,
-      date,
-      now,
-      transportName: fetcher.name,
-      // Empty for a plan URL - nobody's ranking chose it, a person wrote it down.
-      discoveredBy: target.rankedBy ?? '',
-      dryRun,
-      maxRateLimitRetries,
-      sleep,
-      rateLimited,
-      log,
-    });
+    // A refusal met on a page - a capture, a table or the ledger another program holds - stops the run, and carries what
+    // the run had paid for when it came (`measured`): the pages before it, and this one where it was fetched first
+    // (`collectOne` marks such an error `spent: 1`). research.mjs reports it to auto-collect before it exits, as it reports
+    // a measured 0 for a refusal before spending: without it, a capture held at its page's fetch failed the request as
+    // "collection accounting unavailable" and charged its whole reservation (round 6 of the phase-2 review of the locks,
+    // 2026-11-13, F4).
+    const fetchWith = (fetcher) => {
+      try {
+        return collectOne(root, target.url, {
+          runScrape: (url) => fetcher.runScrape(url),
+          corpus,
+          type: target.type,
+          usedFor: target.usedFor,
+          refreshDays: freshness,
+          force,
+          date,
+          now,
+          transportName: fetcher.name,
+          // Empty for a plan URL - nobody's ranking chose it, a person wrote it down.
+          discoveredBy: target.rankedBy ?? '',
+          dryRun,
+          maxRateLimitRetries,
+          sleep,
+          rateLimited,
+          log,
+        });
+      } catch (err) {
+        if (err && typeof err === 'object') err.measured = spent + (err.spent === 1 ? 1 : 0);
+        throw err;
+      }
+    };
     let outcome = fetchWith(live(adapter));
     // The refused request cost nothing (a 402 is not charged), so it is not a failed page:
     // the same page is fetched again through the fallback. A failure that is the PAGE's own

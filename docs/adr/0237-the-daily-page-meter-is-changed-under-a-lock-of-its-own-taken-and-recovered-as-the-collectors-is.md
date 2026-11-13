@@ -352,6 +352,9 @@ amendment above; F2 and F3 came with it.
    failed in research.mjs's words; and the queue pauses, in words that say so and end with
    research.mjs's last line:
    `research.mjs refused before its first provider call during request <id> in <project>; nothing was charged, and the requests after it wait. Fix the cause, then press Resume. research.mjs said: ...`
+   *(Amended by ADR-0252, 2026-11-13: the words begin "research.mjs refused before it paid for a page during request
+   <id>". research.mjs reports a measured 0 too for a refusal met on a page before any page was paid for, which may
+   come after the run's searches, where "before its first provider call" would not be true.)*
    A failed exit that measured a page pauses nothing, as before (ADR-0149 decision 4, ADR-0152
    decision 3).
 2. **A record written at a later check binds what the collector wrote** (F2). A trusted-result

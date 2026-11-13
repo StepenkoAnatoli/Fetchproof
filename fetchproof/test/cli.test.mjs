@@ -2014,6 +2014,8 @@ test('new-project --force on a project whose ledger holds entries exits 2 and ch
 // manifest or move that file out", which left an audit the manifest records - changed since it was written - with no
 // step to take. The remedy is the case's: a recorded audit stays as it is, and is restored as it was written; one the
 // manifest does not record is the manifest's to restore, or moved out (ADR-0250, amended 2026-11-13).
+// The peer's re-review of 364f88c (2026-11-13), C61-F3: the restore named, `git checkout -- <file>`, leaves line ends a
+// checkout rewrote as they are; the restore named now writes the file as git holds it (audit.test.mjs runs it).
 test('a render meeting an audit that holds other bytes is refused before anything is written: its words and remedy, exit 1, no stack', async () => {
   const { writeAudit } = await import('../lib/audit.mjs');
   const root = makePassingProject();
@@ -2032,7 +2034,9 @@ test('a render meeting an audit that holds other bytes is refused before anythin
   const before = tree();
   const reason = `refusing to overwrite ${sub}: an audit is immutable, and these bytes differ from the ones already there`;
   const fix = `research/audits/index.json records ${sub}, so it stays as it is: render without --force, which keeps it - and if it `
-    + `was changed since it was written, restore it as it was written (git checkout -- ${sub}), then run again`;
+    + `was changed since it was written, restore it as git holds it, line ends included: git rm --cached ${sub}, then `
+    + `git -c core.autocrlf=false -c core.eol=lf checkout HEAD -- ${sub} (git checkout -- ${sub} alone leaves line ends a `
+    + 'checkout rewrote as they are) - then run again';
 
   let rendered;
   try { rendered = writeAudit(root, { force: true, env }); } catch (err) { rendered = { threw: `${err.code} ${err.message}` }; }

@@ -252,10 +252,17 @@ try {
     log: (line) => process.stdout.write(`${printable(line)}\n`),
   });
 } catch (err) {
+  const why = writeFailure(err, root);
+  const named = NAMED_RUN_REFUSALS.has(err?.code);
   // A refusal runResearch made before anything was spent - the CLI, the search provider, the
   // ledger, the tables - is a measured 0 on the private channel (F5 below).
   if (err?.beforeSpending === true) await sendAccounting(0, '');
-  const why = writeFailure(err, root);
+  // One met on a page - a capture, a table or the ledger another program holds - carries what the
+  // run had paid for when it came (`measured`), and is reported so: sent nothing, auto-collect read
+  // the run as unmeasured, failed the request as "collection accounting unavailable" and charged its
+  // whole reservation, for a refusal made before the page was fetched (round 6 of the phase-2 review
+  // of the locks, 2026-11-13, F4). A crash is not measured: it is thrown on, as before.
+  else if ((why || named) && Number.isSafeInteger(err?.measured) && err.measured >= 0) await sendAccounting(err.measured, '');
   if (why) {
     process.stderr.write(`${why}\n`);
     process.exit(2);

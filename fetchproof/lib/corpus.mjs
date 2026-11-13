@@ -4238,16 +4238,22 @@ function jsonKind(value) {
  * `sketches: false` leaves the captures unsketched (`readCaptures`): a sketch serves the gate's
  * `corroboration` alone, and a reader that runs no check need not pay for one per capture -
  * handoff sketched every capture of the corpus for nothing (ADR-0220's Consequences).
+ * `strict` is for a writer that renders the corpus into a file of its own - the audit: the contract, the tables, the map,
+ * the brief, the plan, kit.json and the ledger are read through `readTextOrAbsent` (ADR-0252), and one that is there and
+ * cannot be read refuses, FILE_UNREADABLE, where a reading another program refused was an empty table, judged and
+ * written into an immutable audit (round 6 of the phase-2 review of the locks, 2026-11-13, F3). The captures are read as
+ * `readCaptures` reads them, strict or not.
  */
-export function readCorpus(root, { sketches = true } = {}) {
+export function readCorpus(root, { sketches = true, strict = false } = {}) {
   const at = (rel) => resolve(root, rel);
+  const read = strict ? (rel) => readTextOrAbsent(at(rel), null) : (rel) => readText(at(rel));
   const problems = [];
 
-  const discoveryText = readText(at(PATHS.discovery));
-  const evidenceText = readText(at(PATHS.evidence));
-  const sourcesText = readText(at(PATHS.sources));
-  const mapText = readText(at(PATHS.map));
-  const briefText = readText(at(PATHS.brief));
+  const discoveryText = read(PATHS.discovery);
+  const evidenceText = read(PATHS.evidence);
+  const sourcesText = read(PATHS.sources);
+  const mapText = read(PATHS.map);
+  const briefText = read(PATHS.brief);
 
   const unknownsTable = parseTable(discoveryText, HEADERS.unknowns);
   const evidenceTable = parseTable(evidenceText, HEADERS.evidence);
@@ -4261,7 +4267,7 @@ export function readCorpus(root, { sketches = true } = {}) {
     for (const p of table.problems) problems.push({ ...p, artifact });
   }
 
-  const planText = readText(at(PATHS.plan));
+  const planText = read(PATHS.plan);
   let plan = null;
   if (planText !== null) {
     try {
@@ -4284,7 +4290,7 @@ export function readCorpus(root, { sketches = true } = {}) {
   // The gate's configuration (the declared code paths). The gate reads an unparseable one as
   // absent and falls back to its defaults, so the operator's declared paths stopped being
   // guarded and nothing said so (found 2026-09-27).
-  const kitText = readText(at(PATHS.kit));
+  const kitText = read(PATHS.kit);
   if (kitText !== null) {
     try {
       parseJson(kitText);
@@ -4297,7 +4303,7 @@ export function readCorpus(root, { sketches = true } = {}) {
 
   // The ledger first: its order is what says which of two same-day captures of a URL is the
   // later one (`newer`), and a capture no fetch recorded ranks below every one a fetch did.
-  const ledger = readLedger(root);
+  const ledger = readLedger(root, { strict });
   const captures = readCaptures(root, { rank: ledgerRank(ledger.entries), sketches });
   for (const p of captures.problems) problems.push({ ...p, artifact: PATHS.raw });
   for (const p of ledger.problems) problems.push({ ...p, artifact: PATHS.ledger });

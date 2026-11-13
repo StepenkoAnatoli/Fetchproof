@@ -431,18 +431,38 @@ export function renameRetrying(from, to, { rename = fs.renameSync, sleep = sleep
  * not there or holds nothing (round 4 of the phase-2 review of the locks, 2026-11-10, F1 to F3).
  *
  * `retry` tries a look or a reading refused with EPERM, EBUSY or EACCES again on Windows, as a held rename
- * is (`renameRetrying`): waits of 20 ms doubling, about 0.6 s in all. `maxBytes` reads nothing of a file
- * larger than that: `{ oversized: true, size }`.
+ * is (`renameRetrying`): waits of 20 ms doubling, about 0.6 s in all; and `waitMs`, past those, waits out a
+ * sharing violation for that long (`heldWait`). `maxBytes` reads nothing of a file larger than that:
+ * `{ oversized: true, size }`. `bytes` reads the file's bytes, `{ bytes, size }`, for a hash over them.
  */
-export function readFileState(p, { retry = false, maxBytes = Infinity, sleep = sleepSync, platform = process.platform } = {}) {
+export function readFileState(p, { retry = false, maxBytes = Infinity, bytes = false, waitMs = 0, sleep = sleepSync, platform = process.platform } = {}) {
+  let waited = 0;
   for (let attempt = 0; ; attempt += 1) {
-    const state = readFileOnce(p, maxBytes);
-    if (!retry || platform !== 'win32' || !HELD.has(state.code) || attempt >= RENAME_RETRIES) return state;
-    sleep(20 * 2 ** attempt);
+    const state = readFileOnce(p, maxBytes, bytes);
+    const wait = retry ? heldWait(state.code, attempt, waited, { platform, waitMs }) : null;
+    if (wait === null) return state;
+    sleep(wait);
+    waited += wait;
   }
 }
 
-function readFileOnce(p, maxBytes) {
+/** How long one wait past the first retries is, while `waitMs` lasts (`heldWait`). */
+const HELD_STEP_MS = 500;
+
+/**
+ * The wait before a step another program's hold refused is tried again, or null when its refusal stands: on Windows
+ * only, and for EPERM, EBUSY or EACCES, waits of 20 ms doubling, `RENAME_RETRIES` of them - about 0.6 s, as a held
+ * rename's; and past them, for a caller that gives `waitMs`, a sharing violation (EBUSY: another program has the file
+ * open, a sync or backup client reading it) every half second until `waitMs` has been waited in all. A refused
+ * permission or a read-only file (EPERM, EACCES) does not pass by waiting, and stands after the first 0.6 s.
+ */
+function heldWait(code, attempt, waited, { platform = process.platform, waitMs = 0 } = {}) {
+  if (platform !== 'win32' || !HELD.has(code)) return null;
+  if (attempt < RENAME_RETRIES) return 20 * 2 ** attempt;
+  return code === 'EBUSY' && waited + HELD_STEP_MS <= waitMs ? HELD_STEP_MS : null;
+}
+
+function readFileOnce(p, maxBytes, bytes = false) {
   let stat;
   try {
     stat = fs.statSync(p);
@@ -452,7 +472,7 @@ function readFileOnce(p, maxBytes) {
   if (!stat.isFile()) return { unreadable: `is ${stat.isDirectory() ? 'a directory' : 'not a file'}`, notFile: true };
   if (stat.size > maxBytes) return { oversized: true, size: stat.size };
   try {
-    return { text: fs.readFileSync(p, 'utf8'), size: stat.size };
+    return bytes ? { bytes: fs.readFileSync(p), size: stat.size } : { text: fs.readFileSync(p, 'utf8'), size: stat.size };
   } catch (err) {
     return err?.code === 'ENOENT' ? { absent: true } : { unreadable: `cannot be read (${err?.code ?? err?.message})`, code: err?.code };
   }
@@ -464,10 +484,12 @@ function readFileOnce(p, maxBytes) {
  * there. A file that is there and cannot be read is tried again as a held rename is, and then refused,
  * `FILE_UNREADABLE`, naming it and why, before anything is written. Read with `readText`, such a reading was
  * the empty text: a writer wrote the whole table over with its header and the one row it added, and the
- * collector committed and pushed it (round 4 of the phase-2 review of the locks, 2026-11-10, F1).
+ * collector committed and pushed it (round 4 of the phase-2 review of the locks, 2026-11-10, F1). `waitMs`
+ * waits out a sharing violation past the retry (`readFileState`): the ledger read to chain an entry recording
+ * a fetch already paid for (round 6 of the phase-2 review of the locks, 2026-11-13, F1).
  */
-export function readTextOrAbsent(p, absent = null, { sleep = sleepSync, platform = process.platform } = {}) {
-  const state = readFileState(p, { retry: true, sleep, platform });
+export function readTextOrAbsent(p, absent = null, { waitMs = 0, sleep = sleepSync, platform = process.platform } = {}) {
+  const state = readFileState(p, { retry: true, waitMs, sleep, platform });
   if (state.text !== undefined) return state.text;
   if (state.absent) return absent;
   throw fileUnreadable(p, state);
@@ -698,7 +720,10 @@ const holdsNameTooLongForWindows = (where) => path.win32.normalize(String(where)
  * this and exit 2: an environment fact ("your folder is read-only") reached the top as a
  * Node stack trace, exit 1, which reads as a bug in the kit (found 2026-09-28). Anything
  * else is re-thrown by the caller, so a genuine bug keeps its stack. `platform` is the
- * tests' seam: Windows's rule for a name over its limit is checked on every platform.
+ * tests' seam: Windows's rule for a name over its limit is checked on every platform. A writer
+ * that knows what the refused write leaves - collectOne, once a page is fetched - sets
+ * `err.leaves`, and it is said after: the write refused there told nothing of the capture it left
+ * or the row to add (round 6 of the phase-2 review of the locks, 2026-11-13, F5).
  */
 export function writeFailure(err, cwd = process.cwd(), { platform = process.platform } = {}) {
   const where = err?.target ?? err?.dest ?? err?.path;
@@ -708,7 +733,7 @@ export function writeFailure(err, cwd = process.cwd(), { platform = process.plat
     ?? (enoent && err.syscall === 'mkdir' ? MKDIR_ENOENT : undefined);
   if (!why) return null;
   const shown = where ? (isInside(cwd, path.resolve(cwd, where)) ? path.relative(cwd, path.resolve(cwd, where)) : where) : 'a file';
-  return `could not write ${shown}: ${err.code} (${why}).`;
+  return `could not write ${shown}: ${err.code} (${why}).${typeof err.leaves === 'string' && err.leaves ? ` ${err.leaves}` : ''}`;
 }
 
 /**
@@ -749,11 +774,34 @@ export const NAMED_RUN_REFUSALS = Object.freeze(new Set([
   'FILE_UNREADABLE',
 ]));
 
-/** Append one line, creating the file and its directory when absent. */
-export function appendLine(p, line) {
+/**
+ * Append one line, creating the file and its directory when absent. `retry` tries an append refused with EPERM, EBUSY or
+ * EACCES again on Windows, as a held rename is, and `waitMs` waits out a sharing violation past that (`heldWait`) - each
+ * only while nothing of the line was written: a part of it on disk is a torn line, which another append would weld a
+ * whole one onto. The ledger's append had no retry, and a program reading the ledger without sharing its writes - a
+ * sync client - refused it once a page was paid for (round 6 of the phase-2 review of the locks, 2026-11-13, F1).
+ */
+export function appendLine(p, line, { retry = false, waitMs = 0, append = fs.appendFileSync, sleep = sleepSync, platform = process.platform } = {}) {
   ensureDir(path.dirname(p));
-  fs.appendFileSync(p, line.endsWith('\n') ? line : `${line}\n`, 'utf8');
-  return p;
+  const text = line.endsWith('\n') ? line : `${line}\n`;
+  let waited = 0;
+  for (let attempt = 0; ; attempt += 1) {
+    const before = retry ? sizeOf(p) : null;
+    try {
+      append(p, text, 'utf8');
+      return p;
+    } catch (err) {
+      const wait = retry && sizeOf(p) === before ? heldWait(err?.code, attempt, waited, { platform, waitMs }) : null;
+      if (wait === null) throw err;
+      sleep(wait);
+      waited += wait;
+    }
+  }
+}
+
+/** A file's size in bytes, or -1 when it cannot be looked at. */
+function sizeOf(p) {
+  try { return fs.statSync(p).size; } catch { return -1; }
 }
 
 /**

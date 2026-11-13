@@ -448,3 +448,154 @@ Consequences:
 Trigger to revisit: a capture seen held past the retry at its page's fetch - then a longer wait for captures; an empty
 install state found written by the kit - then an empty one read as none; and the readers this ADR's triggers name, as
 before.
+
+## Amendment, 2026-11-13 - between a fetch and its ledger entry the run waits and the page is recorded, a page's refusal is measured, the render reads its corpus as a writer, and an install state moved aside keeps git's record
+
+Round 6 of the phase-2 review of the locks (2026-11-13, fresh eyes on `364f88c`, the amendment above as built) found
+five gaps, each measured on `364f88c` with probes: stubs throwing EBUSY or EPERM, and on Windows a .NET handle opened
+with FileShare.Read, which shares reads and refuses writes, as a sync or backup client reading a file does.
+
+- **F1 (money). Between the fetch and the ledger entry.** Once a page was fetched, `collectOne` read the ledger again to
+  chain the entry (`assertAppendable`), appended the entry once (`appendLine`, one `fs.appendFileSync`), and read the
+  capture it had just written back once for its hash (`bodyHashOf`, one `fs.readFileSync`) - the source sibling too,
+  outside `writeSource`'s try. A moment's hold on either file stopped the run with the page paid for and no entry
+  recording it, and the run again took the capture for a stray (ADR-0240) and paid for the page again: a sync client
+  reading the ledger for 1.5 s refused the append 19 ms into its hold. The words said "Nothing was written to it; run
+  again", or "could not write" of a capture the kit had only read.
+- **F2 (data). An install state moved aside.** The amendment above refused a state cut to nothing and offered "move it
+  aside, which forgets what it records", the one remedy an empty file has. Moved aside, the next install took
+  core.hooksPath, the kit's own gate, for the folder it replaced, recorded none, and unset git's
+  `fetchproof.previousHooksPath`, the record the hooks hand on to; an uninstall in its place left the kit's gate. The
+  amendment's first rejected alternative said "both records stay as they are"; the next install unset one of them.
+- **F3 (data). The audit render's corpus.** `writeAudit` read the corpus with `readCorpus`, whose readers answer "no
+  table" for a reading another program refused: an EVIDENCE.md held for one reading was a corpus with no evidence, and
+  `audit --force` wrote it as a new immutable version with a failing gate, recorded as the latest; without `--force` the
+  render was refused as "the gate fails", which was not the cause.
+- **F4 (task). A page's refusal under auto-collect.** A refusal met on a page - a capture on record held past the retry
+  (item 4 of the amendment above), a table or the ledger another program holds - comes after `runResearch`'s checks
+  before the first fetch, the only refusals marked `beforeSpending`, so research.mjs exited 2 and reported nothing on
+  the private channel. auto-collect read the run as unmeasured: the request failed for the builder as "collection
+  accounting unavailable", its whole reservation charged and the queue paused, though no page had been fetched.
+- **F5 (words). A table's write refused after the fetch.** A table whose reading is shared and whose write is not let
+  the kit read it once the page was fetched, and refused the rename onto it, EPERM. `afterFetch` added its words to the
+  kit's own refusals alone, so the refusal said "could not write research/EVIDENCE.md" and named neither the capture it
+  left nor the row to add.
+
+Decided:
+
+1. **Between the fetch and the entry, the ledger's reading, the append and the capture's reading wait out another
+   program's hold, and the page is recorded** (F1). Each is tried again as a held rename is - the ledger's reading
+   through `readTextOrAbsent` (`assertAppendable`), the append through `appendLine`'s `retry`, the capture's reading
+   for its hash through `readFileState`, as bytes (`bodyHashOf`) - and for an entry recording a fetch already paid for
+   (`appendFetch`'s `fetched`), a sharing violation (EBUSY) past those tries is waited out, half a second at a time, for
+   as long as a collector waits on another's lock (`LOCK_WAIT_MS`, 120 s): the run waits under its lock, and the page
+   is recorded. A permission or a read-only file (EPERM, EACCES) does not pass by waiting, and stands after the first
+   0.6 s; an append that wrote a part of its line is not tried again, so no whole line is welded onto a torn one. The
+   entry is chained from the ledger as it stands at the append, as before. The source sibling's hash is read inside
+   `writeSource`'s try: refused, the source is not kept (`sourceOmitted`), and the page is still recorded.
+2. **A refusal still standing between the fetch and the entry says what it leaves** (F1): "The page was fetched before
+   this refusal and its capture <file> written, but no ledger entry records the fetch: a later run takes the capture
+   for a stray and fetches the page again" - ADR-0240's cost, said where it is paid. The hash's reading is said as a
+   reading: "<file> cannot be read (EBUSY) for its hash - another program may be holding it, or this account may not be
+   allowed to read it."
+3. **A write the system refused after the fetch is told what it leaves** (F5). `afterFetch` takes `writeFailure`'s codes
+   too, and its sentence follows `writeFailure`'s words (`err.leaves`): "could not write research/EVIDENCE.md: EPERM
+   (...). The page was fetched before this refusal: its capture <file> and its ledger entry are kept, ... add its row
+   to research/EVIDENCE.md by hand, ...".
+4. **A page's refusal carries what the run had paid for when it came, and research.mjs reports it** (F4). A refusal
+   thrown after a page's fetch is marked `spent: 1` (`collectOne`), and `runResearch`'s page loop marks each refusal it
+   meets with `measured`: the pages paid for before it, and that page where it was fetched first. research.mjs sends
+   `measured` on auto-collect's private channel before it exits 2, for a refusal of the kit's own or a write the system
+   refused, as it sends 0 for its refusals before spending; a crash is thrown on, unmeasured, as before. auto-collect
+   settles the request at what the run measured and fails it in research.mjs's words. A measured 0 with a failed exit
+   is read as the amendment of 2026-11-10 to ADR-0237 reads a refusal before the first provider call - nothing charged,
+   the queue paused in research.mjs's words - and the pause now says "research.mjs refused before it paid for a page",
+   true of both, where "before its first provider call" is not true of a refusal met after the run's searches. A
+   measured page or more pauses nothing, as before (ADR-0149, decision 4). Item 4 of this ADR's Decision covers the
+   page's refusals so, and its Consequences' "charged at its reservation, unmeasured" no longer holds: such a run is
+   charged what it measured.
+5. **The audit render reads its corpus as a writer reads** (F3). `readCorpus(root, { strict: true })` reads the
+   contract, the tables, the map, the brief, the plan, kit.json and the ledger through `readTextOrAbsent`, and
+   `writeAudit` reads so: one that is there and cannot be read refuses the render, `FILE_UNREADABLE`, `--force` too,
+   with nothing written, and `audit` names it, exit 2. `readCorpus` without `strict` is unchanged, and the captures are
+   read as `readCaptures` reads them.
+6. **An install state moved aside keeps git's record of the hooks folder** (F2). With no record of the kit's gate in the
+   state - moved aside, as the refusal offers, or deleted - and core.hooksPath already this kit's own gate, the folder
+   the gate replaced is the one git records, `fetchproof.previousHooksPath`, which the hooks hand on to, judged as the
+   install judges every hand-on (ADR-0141): `installCommitGate` keeps it, in git and in the state, and
+   `removeCommitGate` restores it, knowing the gate by its path (`kitHome`'s githooks, the folder the install sets). A
+   state that does not parse is still refused, as the amendment above decides. The refusal's words: "move it aside,
+   which forgets the projects bound and the skill hashes it records and keeps the hooks folder git records itself (git
+   config --global fetchproof.previousHooksPath)". The amendment's first rejected alternative stands for a state that
+   does not parse; its reason, "on paths no finding reached", no longer holds for a state that is not there, which F2
+   reached; and with this item its "both records stay as they are" is so.
+
+**Freeze (ADR-0117).** No command, flag, configuration key, error code, check or file format is added: item 5 is
+`FILE_UNREADABLE`'s refusal at one more writer, item 4 the existing accounting message sent on one more exit, items 1
+and 6 change what is read and what is kept, and items 2 and 3 and the pause change words. The freeze is lifted for them
+by the owner's instruction of 2026-11-06 to do every fix the audits found (the brief
+`fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words") and the owner's decisions of 2026-11-08
+(`fetchproof-audit-rest-owner-decisions.md`, D4: keep the freeze, record the lift per item).
+
+Rejected alternatives:
+
+- **The readers' 0.6 s alone, for the append and the hash's reading** (part of the review's smallest fix). The review's
+  sync client held the ledger for 1.5 s, and the page was paid for again. This ADR set "longer retries" aside for its
+  readers: a wait under the lock and in the panel's event loop, before a rename that gives up after 0.6 s anyway. These
+  two waits come after a fetch already paid for, in the research child - auto-collect runs research.mjs as a child, and
+  no panel process calls `collectOne` - and neither ends in a rename. This ADR's first trigger, a file held past the
+  retries, names the longer wait.
+- **An unbounded wait.** A holder that never lets go would hang the run, and every collector waiting on its lock;
+  bounded by that lock's own wait, a collector waiting on this one gives up when this one does.
+- **Waiting out EPERM and EACCES too.** A permission or a read-only file does not pass by waiting, and the run would
+  wait two minutes for a refusal it can name at once.
+- **Hashing the bytes the kit wrote instead of reading them back.** The entry would vouch for bytes no reading
+  confirmed: a capture a scanner removed meanwhile would be recorded as on disk - an entry naming a file not there, the
+  worse state ADR-0240 sets aside.
+- **Recording the fetch at the next run, or a marker of a fetch in flight.** ADR-0240 set both aside: a capture no entry
+  records is a stray, and its page is fetched again.
+- **Chaining the entry from the ledger read before the fetch** (part of the review's smallest fix, as `registerPrior`
+  chains from its lock's reading). The fetch takes seconds, and a ledger another writer changed meanwhile - a pull, an
+  editor, a tool that takes no lock - would be appended to as it stood before the fetch: the chain broken, or a whole
+  line welded onto a torn one, which `assertAppendable` refuses when it asks of the ledger as it stands. `registerPrior`
+  fetches nothing between its reading and its append.
+- **Marking a page's refusal `beforeSpending` when no page was fetched** (the review's smallest fix's other half).
+  `measured` says it, 0, and one mark for both keeps research.mjs's catch to one branch.
+- **Reading the captures strictly for the render too.** A capture the render cannot read is already the gate's blocking
+  finding (`capture-unreadable`), named in the verdict; `readCaptures`' readers are many, and the finding was the
+  tables'.
+- **Taking git's record whenever the state holds none.** Where core.hooksPath is not the kit's gate, the install
+  replaces that folder, and it is the folder the gate hands on to; git's record is taken only where the kit's own gate
+  stands in core.hooksPath and the state cannot say what it replaced.
+
+Consequences:
+
+- A file another program holds between a page's fetch and its entry - the ledger, the new capture - is waited out for up
+  to two minutes, the run holding its lock; a collector waiting on that lock waits as long. A hold past that, or a
+  permission, stops the run with the page paid for and unrecorded, named, and the run again pays for it - as before, now
+  said.
+- A request whose run met a page's refusal is charged what the run measured, not its reservation, and is failed in
+  research.mjs's words; one refused before any page was paid for pauses the queue in them, as a refusal before the first
+  fetch does. research.mjs still writes no usage row for the pages a run paid before a refusal - the row is written
+  after the loop - so `research.mjs --status` does not count them.
+- `audit` and `audit --force` refuse while a file of the corpus is held, named, exit 2, where the render wrote an empty
+  table into an immutable audit.
+- An install state moved aside forgets the projects bound and the skill hashes; the next install keeps the hooks folder
+  git records, and an uninstall restores it.
+- Tests: nine new and two changed, offline. In `collect.test.mjs`: a page whose ledger or new capture another program
+  holds between the fetch and the entry - the ledger's reading, its append, the capture's reading for its hash - is
+  recorded and not paid for again; a hold that outlasts the wait says what it leaves, and the run again fetches the
+  page; a table write the system refuses after the fetch names the capture and the row to add; a refusal met on a page
+  carries what the run had paid for. In `hardening.test.mjs`: a held append is tried again and waited out, never after a
+  part of its line was written; a held reading is waited out, and a file read as its bytes. In `audit.test.mjs`: a
+  render whose corpus another program will not let it read refuses, `--force` too, and writes nothing. In
+  `doctor.test.mjs`: an install state moved aside keeps git's record - the install hands on to it, the uninstall
+  restores it. In `auto-reservation.test.mjs`: a real research child stopped by a held capture reports what it measured,
+  and the request fails in its words with nothing charged. Changed: `doctor.test.mjs`'s test of a state that does not
+  parse expects the new words, and `auto-reservation.test.mjs`'s test of a refusal before the first provider call the
+  new pause. No test reads a clock: the waits go through a `sleep` the test passes.
+
+Trigger to revisit: a hold seen to outlast the two minutes between a fetch and its entry - then the fetch recorded from
+the capture at the next run, which ADR-0240 decides against today; a capture the render could not read seen in an
+immutable audit's verdict - then the render reads the captures strictly; the pages a refused run paid seen missing from
+`research.mjs --status` - then the usage row written before research.mjs exits.
