@@ -342,8 +342,9 @@ test('a 200 whose body is not JSON is a dispatch error, not a SyntaxError', asyn
       return true;
     });
   }
-  // And a body that IS json still reads.
-  const good = async () => ({ ok: true, status: 200, json: async () => ({ id: 7, artifacts: [{ id: 7, name: 'fetchproof-corpus-v1-a' }] }) });
+  // And a body that IS json still reads. A run read takes a run, which has a status (the phase-2 review of the
+  // remote route, 2026-11-10, F2).
+  const good = async () => ({ ok: true, status: 200, json: async () => ({ id: 7, status: 'completed', artifacts: [{ id: 7, name: 'fetchproof-corpus-v1-a' }] }) });
   assert.deepEqual(await listArtifacts({ repository: REPO, runId: 1, token: TOKEN, fetch: good }), [{ id: 7, name: 'fetchproof-corpus-v1-a' }]);
   assert.equal((await getRun({ repository: REPO, runId: 1, token: TOKEN, fetch: good })).id, 7);
 });
@@ -383,6 +384,57 @@ test('a 200 whose body the connection drops is named as cut, not as a body that 
     fetch: stubFetch([cutBody('{"status": "in_pro'), jsonResponse(200, { status: 'completed', conclusion: 'success' })]),
   });
   assert.equal(run.conclusion, 'success');
+});
+
+// The phase-2 review of the remote route, 2026-11-10, F2: a 200 whose JSON was not a run - `{}`, a cache's
+// `{"message": ...}` - was read as a run whose status is "undefined": the MCP server said to call again shortly,
+// for ever, and the watch waited out its deadline on a run "still undefined", which it called still going; a
+// `null` was a raw TypeError. GitHub's run always carries its status, so an answer without one is BAD_BODY, as an
+// artifact list with no list is (ADR-0232; ADR-0243, amended); the watch retries it as it retries a body that is
+// not JSON, and then gives the way back to the run.
+test('a 200 run read whose JSON is not a run is BAD_BODY, not a run whose status is undefined (the phase-2 review of the remote route, 2026-11-10, F2)', async () => {
+  const remedy = "GitHub answers with the run and its status, so this answer is likely a proxy's or a cache's - retry, then check api.github.com";
+  for (const [body, problem] of [
+    [{}, 'JSON with no run status'],
+    [{ message: 'cached' }, 'JSON with no run status'],
+    [{ id: 7, status: null }, 'JSON with no run status'],
+    [null, 'JSON that is not an object'],
+    [[], 'JSON that is not an object'],
+    ['completed', 'JSON that is not an object'],
+    [{ id: 7, status: 5 }, 'a run status that is not text'],
+  ]) {
+    for (const [name, read] of [
+      ['getRun', (fetch) => getRun({ repository: REPO, runId: 7, token: TOKEN, fetch })],
+      ['getRunSummary', (fetch) => getRunSummary({ repository: REPO, runId: 7, token: TOKEN, fetch })],
+    ]) {
+      const what = `${name} ${JSON.stringify(body)}`;
+      const error = await read(stubFetch([jsonResponse(200, body)])).then((run) => ({ returned: run }), (err) => err);
+      assert.ok(error instanceof DispatchError, `${what}: ${'returned' in Object(error) ? `it returned ${JSON.stringify(error.returned)}` : `${error?.name}: ${error?.message}`}`);
+      assert.equal(error.code, 'BAD_BODY', `${what}: ${error.message}`);
+      assert.equal(error.status, 200, what);
+      assert.equal(error.message, `could not read run 7: HTTP 200 returned ${problem}`, what);
+      assert.equal(error.remedy, remedy, what);
+    }
+  }
+  // The watch retries it, as it retries any failed poll that may pass on its own, and goes on to the result ...
+  const retries = [];
+  const run = await waitForRun({
+    repository: REPO, runId: 7, token: TOKEN, intervalMs: 1, sleep: async () => {}, onRetry: (err, n) => retries.push(`${err.code} ${n}`),
+    fetch: stubFetch([jsonResponse(200, { status: 'queued' }), jsonResponse(200, {}), jsonResponse(200, { message: 'cached' }),
+      jsonResponse(200, { status: 'completed', conclusion: 'success' })]),
+  });
+  assert.equal(run.conclusion, 'success');
+  assert.deepEqual(retries, ['BAD_BODY 1', 'BAD_BODY 2']);
+  // ... and when no poll reads a run, it ends in BAD_BODY with the way back to the run, not in TIMEOUT on a run
+  // "still undefined" once the deadline has passed.
+  let clock = 0;
+  const ended = await waitForRun({
+    repository: REPO, runId: 7, token: TOKEN, intervalMs: 1_000, timeoutMs: 60_000, sleep: async (ms) => { clock += ms; }, now: () => clock,
+    fetch: stubFetch([jsonResponse(200, { status: 'queued' }), jsonResponse(200, {})]),
+  }).then(() => null, (err) => err);
+  assert.equal(ended?.code, 'BAD_BODY', ended ? `${ended.code}: ${ended.message}` : 'the watch returned');
+  assert.equal(ended.message, 'could not read run 7: HTTP 200 returned JSON with no run status');
+  assert.equal(ended.remedy, `${remedy}; the run may be fine - pick it up again with --run-id 7 rather than dispatching another`);
 });
 
 test('a malformed repository is refused before any request is made', async () => {

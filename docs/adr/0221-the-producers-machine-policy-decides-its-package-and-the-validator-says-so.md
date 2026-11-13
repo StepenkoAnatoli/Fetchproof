@@ -138,3 +138,33 @@ collector's side.
 - An adopter needs third-party trust in a package (the owner's decision of 2026-11-08, D12 a: stay
   self-attested until then): the self-attested sentence is where a signature or an attestation
   would change what is said.
+
+## Amendment, 2026-11-10 - a package is written out once, and the consequence says which packages are re-derived
+
+Prompted by the phase-2 review of the remote route, 2026-11-10, F6. The validator wrote a package's
+project out for the chain check, and again into a second folder for the re-derivation behind it - for
+every valid package that claims evidence and records a gate other than PASS (decision 3), which every
+freshly collected corpus is, its unknowns open, and for every claimed approval (ADR-0160). And the
+consequence above, "every other package is validated as before", read as though only a strict
+machine's package paid for the re-derivation. Measured on 39ca53f, the collected fixture with an open
+unknown (PREFLIGHT_BLOCKED): 30 files written for its 15, 726 to 745 ms a validation, warm.
+
+The project is written out once, when the first check that reads it asks, and the chain check and the
+re-derivation read that copy; neither writes into it. The same package now writes 15 files and
+validates in 540 to 638 ms on the same loaded machine; the re-derivation alone, over the same project,
+takes 221 to 387 ms of that, and it still runs for every such package. So the consequence reads, from
+today: validating a valid package that claims evidence and records a gate other than PASS - every
+freshly collected corpus, not only a strict machine's package - re-derives it on the portable baseline,
+the gate run once more over the copy the chain check wrote out; a claimed approval is re-derived as
+before; a package that claims no evidence, a collection that stopped, is not written out at all.
+
+Rejected:
+
+- **Skipping the re-derivation when the blocking codes the package records include a check the policy
+  cannot move.** It would trust the manifest's own codes, which are package text, to decide whether the
+  package is read; and the note it would drop also names a gate that did not run and another kit
+  version's checks (decision 3).
+- **Correcting the words alone.** The second copy was cost with no use: nothing the chain check does
+  changes the files the re-derivation reads.
+
+The rest of this record stands.

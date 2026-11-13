@@ -98,3 +98,13 @@ tree and a vendor cache are simply not part of a research corpus.
 - A package is found to carry a bare repository with no `.git` segment, or another on-checkout
   execution path (a `.gitmodules`, a `.githooks/` a project wires up, an npm lifecycle script in a
   packaged `package.json`): open a row for that shape and decide it on its own evidence.
+
+## Amendment, 2026-11-10 - a segment spelled with a code point HFS+ ignores is the segment it spells
+
+Decision 1's comparison by `pathKey` drops the sixteen code points HFS+ ignores when it compares names
+now (ADR-0215, amended): `.g`, U+200C, `it` - `.git` on HFS+, and a `.git` git obeys there - validated
+PASS and travelled, and is refused by the validator and left out by the producer as `.git` is (the
+phase-2 review of the remote route, 2026-11-10, F1). `forbiddenSegment` folds the whole name once and
+splits its key at `/`, where it folded each segment alone - the same answer, since the fold never
+crosses a `/`, at a cost linear in the name (F3). Rejected: refusing the code points themselves, which
+a Persian name holds (ADR-0215's amendment says why). The rest of this record stands.

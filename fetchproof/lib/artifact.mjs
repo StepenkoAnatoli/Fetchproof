@@ -33,7 +33,7 @@ import {
   PATHS, resolve, relative, exists, isDirectory, isRegularFile, readText, sha256, canonicalJson, nowIso, listFiles, homeCommand, realInside, writeBytes, projectFile,
 } from './core.mjs';
 import { buildZip } from './archive.mjs';
-import { checkEntryName, pathKey, forbiddenSegment, gitDirectoryNames } from './artifact-zip.mjs';
+import { checkEntryName, pathKey, forbiddenSegment, gitDirectoryNames, filesBelowFiles } from './artifact-zip.mjs';
 import { readCorpus, unescapeMarkdown } from './corpus.mjs';
 import { recoveryClaimPrefix } from './provenance.mjs';
 import { deriveState, findingsReviewState } from './artifact-state.mjs';
@@ -184,7 +184,7 @@ export function collectProjectFiles(root) {
       const variant = spelledAnotherWay(`project/${childRel}`);
       if (variant) {
         const [spelled, canonical] = [variant.spelled, variant.path].map((p) => p.slice('project/'.length));
-        refused.push({ rel: childRel, detail: `"${spelled}" is ${canonical} spelled another way, read as ${canonical} where case or Unicode form folds (Windows, macOS) and as a path of its own where it does not (Linux)` });
+        refused.push({ rel: childRel, detail: `"${spelled}" is ${canonical} spelled another way, read as ${canonical} where case or Unicode form folds (Windows, macOS) or a code point HFS+ ignores is dropped, and as a path of its own where neither is (Linux)` });
         continue;
       }
       if (!realInside(root, abs)) { outside.push(childRel); continue; }
@@ -220,16 +220,14 @@ export function collectProjectFiles(root) {
   for (const rel of out) {
     const first = folded.get(pathKey(rel));
     if (first === undefined) folded.set(pathKey(rel), rel);
-    else if (first !== rel) refused.push({ rel: `${first} and ${rel}`, detail: 'they differ only in case or Unicode form, and on a filesystem that folds them one silently overwrites the other' });
+    else if (first !== rel) refused.push({ rel: `${first} and ${rel}`, detail: 'they differ only in case or Unicode form, or by a code point HFS+ ignores, and on a filesystem that folds them one silently overwrites the other' });
   }
   // A file that is, spelled another way, the folder another file sits in - `docs/a` beside
   // `docs/A/child.md` - is two paths here and a file-folder contradiction where the names
-  // fold. The reader refuses it (ZIP-PATH-COLLISION, audit F03); asked here for the same reason.
-  for (const rel of out) {
-    for (let slash = rel.indexOf('/'); slash !== -1; slash = rel.indexOf('/', slash + 1)) {
-      const file = folded.get(pathKey(rel.slice(0, slash)));
-      if (file !== undefined) refused.push({ rel: `${file} and ${rel}`, detail: `"${file}" is a file and, spelled another way, the folder that holds "${rel}"` });
-    }
+  // fold. The reader refuses it (ZIP-PATH-COLLISION, audit F03); asked here for the same reason,
+  // by the reader's own `filesBelowFiles`, which folds each name once.
+  for (const { file, parent } of filesBelowFiles(out)) {
+    refused.push({ rel: `${parent} and ${file}`, detail: `"${parent}" is a file and, spelled another way, the folder that holds "${file}"` });
   }
   if (refused.length) {
     const err = new Error(`${refused.map((r) => r.rel).join(', ')} cannot travel in a package faithfully: `
@@ -534,7 +532,7 @@ export function createArtifact({
     const rel = (zipPath) => zipPath.slice('project/'.length);
     const err = new Error(`${misnamed.map((m) => rel(m.packaged)).join(', ')} cannot travel in a package faithfully: `
       + `${misnamed.map((m) => `seq ${m.seq} of the ledger names ${rel(m.named)}, and the project holds it as ${rel(m.packaged)}`).join('; ')}, `
-      + 'which is that file where case or Unicode form folds (Windows, macOS) and a file the ledger never names where it does not (Linux). '
+      + 'which is that file where case or Unicode form folds (Windows, macOS) or a code point HFS+ ignores is dropped, and a file the ledger never names where neither is (Linux). '
       + 'Give the file back the name the ledger records - `git checkout` it, or rename it - then package again; the ledger is evidence and is not rewritten.');
     err.code = 'UNPACKAGEABLE_NAME';
     throw err;

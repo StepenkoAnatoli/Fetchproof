@@ -226,3 +226,82 @@ collected.
   without `workflow_run_id`, or its artifact list with an entry without a string name or a
   whole-number id: what GitHub sends has changed, and decisions 2 and 5 with it.
 - A caller of the library with an API other than GitHub's own: give it the page's address.
+
+## Amendment, 2026-11-10 - a run read that is not a run is BAD_BODY, and four more of the remote route's words follow what happened
+
+Prompted by the phase-2 review of the remote route, 2026-11-10, F2, F4, F5 and F7. Each was
+reproduced on 39ca53f with stub fetches and the summary script run as the shell hands it to node; no
+request went to GitHub.
+
+1. **A 200 run read whose JSON is not a run is BAD_BODY, with its status** (F2). `getRun` took any JSON
+   for a run: `{}` or a cache's `{"message": ...}` was a run whose status is "undefined" - the MCP
+   server answered "The run is undefined. Nothing to fetch yet - call again shortly." at every call,
+   and the watch waited out its deadline on a run "still undefined", then said it was still going - and
+   a `null` was a raw TypeError, "Cannot read properties of null", with no code. GitHub's run always
+   carries its status, so an answer that is not an object, holds no status, or holds one that is not
+   text is "could not read run N: HTTP 200 returned JSON with no run status" ("JSON that is not an
+   object", "a run status that is not text"), with "GitHub answers with the run and its status, so this
+   answer is likely a proxy's or a cache's - retry, then check api.github.com", as an artifact list with
+   no list is (ADR-0232 decision 6). The watch retries it as it retries a body that is not JSON, five
+   times in a row at most, then gives its way back to the run; `fetch_corpus` returns it as an error. A
+   run whose status is text is read as before, whatever else it holds.
+2. **`fetch_corpus`'s 404 says first that a run `collect` has just started may not be shown yet** (F5):
+   "if collect started run N a moment ago, GitHub may not show it yet - call fetch_corpus again in a
+   moment; if it still answers 404: " and then decision 6's words. A 404 for the number `collect` has
+   just returned got a typed number's words alone - a token that cannot see the run, or no such run -
+   though collect-remote's watch retries the same 404 for a run it dispatched (ADR-0232): an agent was
+   sent to change a token that was fine, or told the number was no run, with `collect`, a second paid
+   run, the call left to it. The server cannot tell that number from a typed one, so its words cover
+   both, the likelier first. Every other refusal keeps its words, and `getRun`'s own are unchanged.
+3. **Exit 3 is said to cover a dispatch whose answer was lost or cut off** (F4): collect-remote's
+   `--help` ("A 3 after a dispatch whose answer was lost or cut off may leave a run started: read the
+   remedy before running this again, which dispatches, and pays for, another run."), its header, and
+   the README's table of its exit codes, where 3 was "could not start" alone and a script that reads
+   the code took it for a run never started (decision 1; ADR-0223).
+4. **The summary names the artifact only once the upload step took it, and the step whose log holds a
+   package's problems** (F7). `artifact create` writes a package and refuses it at its own read-back -
+   a captured page holding a token-shaped example is enough - and the run stops there: the steps that
+   validate and upload it are skipped. The summary found the file, named the artifact, which was never
+   uploaded, and said "The step that validates it names its problems", a step that never ran; and a
+   run cancelled before its package step was told its log names the step that failed. The package,
+   validate and upload steps carry ids now, and the summary is given their outcomes and the job's
+   status (`steps.<id>.outcome`, `job.status`): the artifact row says "(a package was written and not
+   uploaded)" unless the upload succeeded; a package that did not validate is said to have its problems
+   in the log of the step that validates it when that step ran, and of the step that packages the
+   corpus otherwise, "and it was not uploaded" when it was not; a cancelled run, and a package step
+   that failed without writing a package, are each said so. This covers the item "whether a package
+   that validated was uploaded is not read by the summary", named as not covered above.
+5. **`artifact validate`'s PASS text says what remains by the package's state** (F7), in collect-remote's
+   and the MCP server's words (decision 8): "It holds no usable corpus." for a collection that stopped,
+   "A collected corpus is evidence, not an approved brief." for any other state, each followed by what
+   remains (`whatRemains`), where it said "A collected corpus is evidence, not an approved brief. Read
+   README-FIRST.md." of every package that does not authorize building.
+
+**Freeze (ADR-0117).** Item 1 is a new refusal, and the freeze is lifted for it, as for decision 5's: a
+200 run read whose JSON is not a run is BAD_BODY, a code this request already throws. Lifted by the
+owner's instruction of 2026-11-06 to do every fix the audits and the reviews found (the brief
+`fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words") and the owner's decisions of 2026-11-08
+(`fetchproof-audit-rest-owner-decisions.md`, D4: keep the freeze, record the lift per item). Items 2 to 5
+are words. No flag, exit, code or format is added: `--json` and `structuredContent` keep their shape.
+
+Rejected:
+
+- **A run with no status read as still queued**, and polled on. Such an answer never ends: the watch
+  would wait out its deadline and the MCP server's caller would call for ever, as before.
+- **TIMEOUT, or a code of its own, for a run read that is not a run.** No deadline passed, and BAD_BODY
+  is what an answer that is not the one asked for already is, an artifact list's included.
+- **Not retrying it in the watch.** A proxy's or a cache's answer may pass on its own, as a page does.
+- **`fetch_corpus` retrying a 404 itself, or `collect`'s number marked as its own.** The server cannot
+  tell a number `collect` returned from one typed, so a retry would hold a typed wrong number's call
+  for as long as it waits; marking the number is an input of its own, under the freeze.
+- **`getRun`'s 404 words changed instead.** They are collect-remote's too, whose watch already retries a
+  dispatched run's 404 and words a typed number's as they are.
+- **A new exit code for a lost answer.** ADR-0223 set exit 4 aside for it, and a new one is a format
+  change under the freeze; the words say what the code covers.
+- **The upload read from GitHub's API in the summary.** The step's own outcome is GitHub's, on the
+  runner, and the summary holds no token.
+- **"Read README-FIRST.md." kept after the state's sentence.** A stopped collection's README-FIRST says
+  there is nothing to review, and `whatRemains` names the file to read for each state.
+
+Not covered: the words of a completed run read whose `conclusion` is missing, which GitHub's schema
+allows; they are as before. The rest of this record stands.

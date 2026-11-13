@@ -866,8 +866,54 @@ test('collect and fetch_corpus name a lost dispatch answer, an entry that is not
   const missing = await handle(call('fetch_corpus', { repository: 'o/r', workflow_run_id: 42 }), deps({ summary: (a) => getRunSummary({ ...a, fetch: notFound }) }));
   const missingText = missing.result.content[0].text;
   assert.equal(missing.result.isError, true, missingText);
-  assert.ok(missingText.includes("\n\nfix: no run 42 on o/r that the token can see - open the run's page, https://github.com/o/r/actions/runs/42: "), missingText);
+  // A run collect has just started may not be shown yet: that comes first (the phase-2 review of the remote route,
+  // 2026-11-10, F5).
+  assert.ok(missingText.includes('\n\nfix: if collect started run 42 a moment ago, GitHub may not show it yet - call fetch_corpus again in a moment; '
+    + "if it still answers 404: no run 42 on o/r that the token can see - open the run's page, https://github.com/o/r/actions/runs/42: "), missingText);
   for (const text of [startedText, listedText, missingText]) assert.doesNotMatch(text, /--run-id|dispatch printed|not JSON|Cannot read/, text);
+});
+
+// The phase-2 review of the remote route, 2026-11-10, F2, at this server: a 200 run read whose JSON was not a run
+// - `{}`, a cache's `{"message": ...}` - was "The run is undefined. Nothing to fetch yet - call again shortly.", not
+// an error, at every call after it; a `null` was "Cannot read properties of null", with no code. It is BAD_BODY
+// now, with its status and getRun's remedy (ADR-0243, amended).
+test('fetch_corpus refuses a run read whose JSON is not a run as BAD_BODY, not as a run whose status is undefined (the phase-2 review of the remote route, 2026-11-10, F2)', async () => {
+  for (const [body, problem] of [[{}, 'JSON with no run status'], [{ message: 'cached' }, 'JSON with no run status'], [null, 'JSON that is not an object']]) {
+    const answer = async () => ({ ok: true, status: 200, headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) });
+    const r = await handle(call('fetch_corpus', { repository: 'o/r', workflow_run_id: 42 }), deps({ summary: (a) => getRunSummary({ ...a, fetch: answer }) }));
+    const said = r.result.content[0].text;
+    assert.equal(r.result.isError, true, `${JSON.stringify(body)}: ${said}`);
+    assert.deepEqual(r.result.structuredContent, { code: 'BAD_BODY', status: 200 }, said);
+    assert.ok(said.startsWith(`BAD_BODY: could not read run 42: HTTP 200 returned ${problem}\n\nfix: GitHub answers with the run and its status, `
+      + "so this answer is likely a proxy's or a cache's - retry, then check api.github.com"), said);
+    assert.doesNotMatch(said, /undefined|Nothing to fetch yet|Cannot read/, said);
+  }
+});
+
+// The phase-2 review of the remote route, 2026-11-10, F5: a 404 for the number `collect` had just returned said
+// what a typed number's 404 says - the token cannot see the run, or the number is no run - though GitHub may not
+// show a run it has just started, which collect-remote's watch retries for a run it dispatched (ADR-0232): an
+// agent was sent to fix a token that was fine, or told the number was no run, with `collect`, a second paid run,
+// the call left. This server cannot tell that number from a typed one, so its words cover both, the run just
+// started first (ADR-0243, amended); another refusal keeps its own words.
+test("fetch_corpus's 404 says a run collect has just started may not be shown yet, before a typed number's causes (the phase-2 review of the remote route, 2026-11-10, F5)", async () => {
+  const answer = (status, message) => async () => ({
+    ok: false, status, headers: new Headers(), json: async () => ({ message }), text: async () => JSON.stringify({ message }),
+  });
+  const read = (status, message) => handle(call('fetch_corpus', { repository: 'o/r', workflow_run_id: 42 }),
+    deps({ summary: (a) => getRunSummary({ ...a, fetch: answer(status, message) }) }));
+  const missing = await read(404, 'Not Found');
+  const said = missing.result.content[0].text;
+  assert.equal(missing.result.isError, true, said);
+  assert.deepEqual(missing.result.structuredContent, { code: 'HTTP', status: 404 }, said);
+  assert.ok(said.startsWith('HTTP: could not read run 42: HTTP 404\n\nfix: if collect started run 42 a moment ago, GitHub may not show it yet - '
+    + "call fetch_corpus again in a moment; if it still answers 404: no run 42 on o/r that the token can see - open the run's page, "
+    + 'https://github.com/o/r/actions/runs/42: if it shows a run, the token cannot see it'), said);
+  assert.doesNotMatch(said, /--run-id|dispatch printed/, said);
+  const refused = await read(401, 'Bad credentials');
+  const refusedText = refused.result.content[0].text;
+  assert.ok(refusedText.startsWith('HTTP: could not read run 42: HTTP 401\n\nfix: the token was refused - it is expired or mistyped; create a new one'), refusedText);
+  assert.doesNotMatch(refusedText, /a moment ago/, refusedText);
 });
 
 // ---------------------------------------------------------------- stdio framing

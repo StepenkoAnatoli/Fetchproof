@@ -88,17 +88,28 @@ const KIT_PATHS = Object.freeze(['project', 'project/research', ...Object.values
 const KIT_PATH_BY_KEY = new Map(KIT_PATHS.map((zipPath) => [pathKey(zipPath), zipPath]));
 
 /**
+ * The deepest path the kit reads, in segments (`project/research/raw/.fetches.jsonl`): no deeper
+ * prefix of a name can be one.
+ */
+const KIT_DEPTH = Math.max(...KIT_PATHS.map((zipPath) => zipPath.split('/').length));
+
+/**
  * The path the kit reads that `name`, or a folder above it, spells another way:
  * `{ spelled, path }` - the deepest such prefix of `name` as written and the path it stands
  * for - or null. Compared by `pathKey`, the one identity (ADR-0197). The producer asks it
  * before it writes and the validator before it reads, so the two cannot disagree (ADR-0215).
+ * Only the first `KIT_DEPTH` segments are read, and folded once: every prefix of the whole name
+ * joined and folded again made this quadratic in the name's depth, seconds for each thousand names
+ * the reader admits (the phase-2 review of the remote route, 2026-11-10, F3).
  */
 export function spelledAnotherWay(name) {
-  const segments = String(name).replace(/\/$/, '').split('/');
+  const text = String(name).endsWith('/') ? String(name).slice(0, -1) : String(name);
+  const segments = text.split('/', KIT_DEPTH);
+  const keys = pathKey(segments.join('/')).split('/');
   let found = null;
   for (let depth = 1; depth <= segments.length; depth += 1) {
+    const canonical = KIT_PATH_BY_KEY.get(keys.slice(0, depth).join('/'));
     const spelled = segments.slice(0, depth).join('/');
-    const canonical = KIT_PATH_BY_KEY.get(pathKey(spelled));
     if (canonical !== undefined && canonical !== spelled) found = { spelled, path: canonical };
   }
   return found;
@@ -134,9 +145,12 @@ export function ledgerNamesSpelledAnotherWay(ledgerText, names) {
   return out;
 }
 
-/** The clause both refusals share: why a second spelling is not a name (ADR-0215). */
+/**
+ * The clause both refusals share: why a second spelling is not a name (ADR-0215). A spelling one
+ * code point HFS+ ignores apart is one too (the phase-2 review of the remote route, 2026-11-10, F1).
+ */
 function twoMeanings(canonical) {
-  return `which a filesystem that folds case or Unicode form (Windows, macOS) reads as ${canonical} and one that does not (Linux) reads as a path of its own, so the package would mean one thing on one machine and another on the next`;
+  return `which a filesystem that folds case or Unicode form (Windows, macOS), or ignores a code point such as U+200C (HFS+), reads as ${canonical} and one that does not (Linux) reads as a path of its own, so the package would mean one thing on one machine and another on the next`;
 }
 
 function loadArtifactSchema(root = KIT_ROOT) {
@@ -376,7 +390,7 @@ export function validateArtifact({
       if (hit === undefined && forbiddenPrefixes.some((prefix) => key.startsWith(prefix))) hit = name;
       if (hit === undefined) continue;
       let named = name;
-      if (name !== hit && key === pathKey(hit)) named = `${name} is ${hit} ${name.endsWith('/') ? 'as a folder' : 'where case or Unicode form is folded'}, and ${hit}`;
+      if (name !== hit && key === pathKey(hit)) named = `${name} is ${hit} ${name.endsWith('/') ? 'as a folder' : 'where case and Unicode form are folded and the code points HFS+ ignores dropped'}, and ${hit}`;
       else if (name !== hit) named = `${name} makes a folder ${hit}, and ${hit}`;
       reject('FAIL', 'FILE-UNDECLARED', `${named} must never be packaged - it is machine-local state, not evidence`,
         { path: name, remedy: 'regenerate the artifact with a producer that excludes it' });
@@ -502,6 +516,21 @@ export function validateArtifact({
     // ---- authorization consistency -----------------------------------------------------
     checkAuthorization();
 
+    // The project, written out once, by the first check that reads it from disk - the chain check,
+    // the re-derivation of a claimed approval, the portable gate behind the note below - and read by
+    // each after it; none of them writes into the copy. Each wrote it out again, so an approved
+    // package and every unapproved one that claims evidence and records a gate other than PASS -
+    // every freshly collected corpus - were written out twice (the phase-2 review of the remote
+    // route, 2026-11-10, F6; ADR-0221, amended).
+    let written = null;
+    const writtenOut = () => {
+      if (written === null) {
+        workdir = fs.mkdtempSync(path.join(tempRoot, 'fp-artifact-'));
+        written = materializeProject(workdir, bodies);
+      }
+      return written;
+    };
+
     // ---- provenance -----------------------------------------------------------------
     const ledgerRoles = declaredFiles.filter((f) => f.role === 'PROVENANCE_LEDGER');
     if (ledgerRoles.length > 1) {
@@ -545,16 +574,12 @@ export function validateArtifact({
         // repository - a `.git`, or a folder git takes for one: written out, the copy is that
         // repository, and the chain check's own `git rev-parse` there (handoff's question) read its
         // config whole and opened a path an include in it named (reproduced 2026-11-09; ADR-0241).
-        workdir = fs.mkdtempSync(path.join(tempRoot, 'fp-artifact-'));
-        const projectRoot = materializeProject(workdir, bodies);
-        for (const finding of provenanceProblems(projectRoot)) reject('FAIL', finding.code, finding.message, finding);
+        for (const finding of provenanceProblems(writtenOut())) reject('FAIL', finding.code, finding.message, finding);
       }
     }
 
     if (manifest.buildAuthorized === true && status === 'PASS') {
-      if (!workdir) workdir = fs.mkdtempSync(path.join(tempRoot, 'fp-artifact-'));
-      const projectRoot = materializeProject(workdir, bodies);
-      const derived = derivePortableState(projectRoot, { formatMajor: major });
+      const derived = derivePortableState(writtenOut(), { formatMajor: major });
       if (!derived.buildAuthorized) {
         reject('FAIL', 'AUTHORIZATION-INCONSISTENT',
           `the package claims APPROVED_BRIEF, but its corpus derives ${derived.state}`,
@@ -573,9 +598,9 @@ export function validateArtifact({
       // policy had decided it (independent audit 2026-11-04, FP-085 (H-3)). That the producer's
       // machine policy decides its package is intended (the owner's decision of 2026-11-08, D11 a;
       // ADR-0221); this note says it happened. Only a gate the baseline passes is noted: the policy
-      // decides the gate, and the review conditions are the same on every machine.
-      if (!workdir) workdir = fs.mkdtempSync(path.join(tempRoot, 'fp-artifact-'));
-      const derived = derivePortableState(materializeProject(workdir, bodies), { formatMajor: major });
+      // decides the gate, and the review conditions are the same on every machine. The gate runs on
+      // the copy the chain check read, for every such package, the note or not (ADR-0221, amended).
+      const derived = derivePortableState(writtenOut(), { formatMajor: major });
       if (derived.gate.verdict === 'PASS') warnings.push(problem('BELOW-PORTABLE-BASELINE', belowBaseline(manifest, derived)));
     }
 

@@ -10,8 +10,9 @@ import { test, describe, assert, fs, path, cleanup, KIT_ROOT } from './harness.m
 import { sha256 } from '../lib/core.mjs';
 import { createArtifact } from '../lib/artifact.mjs';
 import { collectedProject, approvedProject, seal, basePackage, IDENTITY, withMachineConfig } from './artifact-fixtures.mjs';
-import { tempDir, requireCapability, makePassingProject } from './harness.mjs';
+import { tempDir, requireCapability, makePassingProject, makeProject } from './harness.mjs';
 import { openZip } from '../lib/artifact-zip.mjs';
+import { whatRemains } from '../lib/dispatch.mjs';
 
 describe('artifact-cli');
 
@@ -279,6 +280,28 @@ test('validate says a PASS manifest is self-attested, and prints the note when t
   assert.match(strict.out, /The manifest is self-attested/, strict.out);
   const quiet = run(['validate', '--file', file, '--quiet']);
   assert.equal(quiet.out.split('\n').filter((l) => l.trim()).length, 1, quiet.out);
+});
+
+// The phase-2 review of the remote route, 2026-11-10, F7: validate said "A collected corpus is evidence, not an
+// approved brief. Read README-FIRST.md." of every valid package that does not authorize building - one whose
+// collection stopped, which holds no usable corpus, too - where collect-remote and the MCP server have said what
+// remains by the package's state since ADR-0243. It says the state's own sentence now, in their words.
+test("validate's PASS text says what remains by the package's state, and calls no stopped collection a corpus (the phase-2 review of the remote route, 2026-11-10, F7)", () => {
+  const stopped = path.join(scratch, 'stopped.zip');
+  const { payload, manifest } = basePackage(makeProject(undefined, { content: true }));
+  fs.writeFileSync(stopped, seal(payload, manifest));
+  const none = run(['validate', '--file', stopped]);
+  assert.equal(none.code, 0, `${none.out}${none.err}`);
+  assert.match(none.out, /state=COLLECTION_FAILED/, none.out);
+  assert.ok(none.out.includes(`\nThis package is VALID and does NOT authorize building.\nIt holds no usable corpus. ${whatRemains('COLLECTION_FAILED')}\n`), none.out);
+  assert.doesNotMatch(none.out, /collected corpus is evidence/i, none.out);
+
+  const collected = run(['validate', '--file', packageTo('collected-remains', collectedProject()).file]);
+  assert.equal(collected.code, 0, `${collected.out}${collected.err}`);
+  const state = /state=([A-Z_]+)/.exec(collected.out)?.[1];
+  assert.ok(state && state !== 'COLLECTION_FAILED', collected.out);
+  assert.ok(collected.out.includes('\nThis package is VALID and does NOT authorize building.\n'
+    + `A collected corpus is evidence, not an approved brief. ${whatRemains(state)}\n`), collected.out);
 });
 
 test('large validation reports drain piped stdout in JSON and text modes', () => {

@@ -1403,6 +1403,22 @@ test('collect-remote names a dispatch whose answer was lost as started, with whe
   assert.ok(remedy.endsWith('; the run may be fine - pick it up again without dispatching another: --repository o/r --run-id 7'), listed.err);
 });
 
+// The phase-2 review of the remote route, 2026-11-10, F4: since the fix above, exit 3 is also a dispatch whose
+// answer was lost or cut off, whose run has started or may have (ADR-0243), but collect-remote's --help and the
+// README's table of its exit codes said "could not start" and nothing else - so a script or an agent that reads
+// the code took a 3 for a run never started and ran the command again: a second paid run. Both say so now.
+test("collect-remote's exit 3 is said to cover a dispatch whose answer was lost, in its --help and in the README's table (the phase-2 review of the remote route, 2026-11-10, F4)", () => {
+  const help = run('collect-remote.mjs', ['--help'], { root: project() }).out;
+  assert.ok(help.includes('Exit: 0 valid, 1 invalid, 2 run failed/incomplete, 3 could not start, 4 still running.\n'
+    + 'A 3 after a dispatch whose answer was lost or cut off may leave a run started: read\n'
+    + 'the remedy before running this again, which dispatches, and pays for, another run.\n'), help);
+  const readme = fs.readFileSync(path.join(KIT_ROOT, '..', 'README.md'), 'utf8');
+  const row = readme.split('\n').find((line) => line.startsWith('| 3 | could not start: no token'));
+  assert.ok(row, "README.md has no row for collect-remote's exit 3");
+  assert.ok(row.includes(' - or a dispatch whose answer was lost or cut off, whose run may have started: '
+    + 'read the remedy before running again, which dispatches, and pays for, another run |'), row);
+});
+
 // Independent audit 2026-11-04, FP-055 (F-8): the remote route offered probe, quick and normal - in
 // collect.yml, collect-remote and the MCP server alike - where research.mjs, the plan template and
 // max_pages up to 25 offer deep too, so a remote run collected at most normal's 10 pages whatever

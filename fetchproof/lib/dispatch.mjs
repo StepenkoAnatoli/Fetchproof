@@ -27,6 +27,9 @@ import { writeBytes, tempBase } from './core.mjs';
 import { fetchFailure } from './runtime.mjs';
 import { openZip, ZipError, ZIP_LIMITS } from './artifact-zip.mjs';
 import { validateArtifact, MANIFEST_PATH } from './artifact-validator.mjs';
+// The words for what remains after a PASS live with the package's states, so a command that never fetches
+// (bin/artifact.mjs) can say them without importing this module, whose functions default to the network.
+export { whatRemains } from './artifact-state.mjs';
 
 /** The version whose dispatch response carries the run id. Changing this is a decision. */
 export const API_VERSION = '2026-03-10';
@@ -532,7 +535,24 @@ export async function getRun({ repository, runId, token, fetch: doFetch = global
     const refusal = new DispatchError('HTTP', `could not read run ${runId}: HTTP ${response.status}`, { status: response.status, remedy });
     throw response.status === 403 ? await forbiddenError(response, { lead: `could not read run ${runId}`, refusal, signal }) : refusal;
   }
-  return readJsonBody(response, `could not read run ${runId}`, signal);
+  const run = await readJsonBody(response, `could not read run ${runId}`, signal);
+  // A 200 whose JSON is not a run - not an object, or with no status that is text - is BAD_BODY, with
+  // its status, as an artifact list with no list is (ADR-0232, decision 6). GitHub's run always
+  // carries its status, and an answer without one - a proxy's or a cache's - was read as a run whose
+  // status is "undefined": the MCP server said to call again shortly, for ever, and the watch waited
+  // out its deadline on a run "still undefined", which it called still going; a `null` was a raw
+  // TypeError to the MCP server (the phase-2 review of the remote route, 2026-11-10, F2; ADR-0243,
+  // amended). The watch retries it, as it retries a body that is not JSON.
+  const problem = run === null || typeof run !== 'object' || Array.isArray(run) ? 'JSON that is not an object'
+    : run.status === undefined || run.status === null ? 'JSON with no run status'
+      : typeof run.status !== 'string' ? 'a run status that is not text' : null;
+  if (problem) {
+    throw new DispatchError('BAD_BODY', `could not read run ${runId}: HTTP ${response.status} returned ${problem}`, {
+      status: response.status,
+      remedy: 'GitHub answers with the run and its status, so this answer is likely a proxy\'s or a cache\'s - retry, then check api.github.com',
+    });
+  }
+  return run;
 }
 
 /**
@@ -903,23 +923,6 @@ export function downloadRemedy(err, wayBack) {
   return ARTIFACT_OWN.has(err.code) || err.remedy.includes('--run-id') ? err.remedy : `${err.remedy}; ${wayBack}`;
 }
 
-/**
- * `whatRemains(state)` -> what is left to do with a package that validated PASS and does not
- * authorize building, by the state its manifest gives: the sentence collect-remote and the MCP
- * server print after it. Both said "Three review steps remain" whatever the state, so a package
- * whose map was classified, one whose review was done but for the gate, and one whose collection
- * stopped before it collected anything were each sent to three steps (independent audit 2026-11-04,
- * FP-074 (F-11); ADR-0232). A count is given where the state fixes it - REVIEW_REQUIRED is a package
- * none of whose review is done - and elsewhere the manifest's `nextActions` names what remains: the
- * validation result does not carry it.
- */
-export function whatRemains(state) {
-  if (state === 'COLLECTION_FAILED') {
-    return 'Collection stopped before anything was collected, so there is nothing to review: reports/problems.json inside the package says why.';
-  }
-  if (state === 'REVIEW_REQUIRED') return 'Three review steps remain, and README-FIRST.md inside the package lists them.';
-  return 'README-FIRST.md inside the package lists the three review steps, and its manifest\'s nextActions names what is still to do.';
-}
 
 /**
  * The most bytes a file name may hold, counted as UTF-8: ext4, the usual Linux filesystem, holds

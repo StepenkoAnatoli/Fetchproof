@@ -644,7 +644,7 @@ node "$HOME/.agents/fetchproof/bin/collect-remote.mjs" --repository OWNER/REPO -
 | 0 | collected and valid; still does not authorize building |
 | 1 | the package is invalid |
 | 2 | the run failed, or the package is incomplete |
-| 3 | could not start: no token, bad repository, or no permission |
+| 3 | could not start: no token, bad repository, or no permission - or a dispatch whose answer was lost or cut off, whose run may have started: read the remedy before running again, which dispatches, and pays for, another run |
 | 4 | still running when the wait ran out; `--run-id <n>` picks it up again |
 
 **Privacy.** The topic never appears in a run name or an artifact name. It does appear in

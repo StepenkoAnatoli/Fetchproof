@@ -5,6 +5,25 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a `.git`, a repository's `HEAD` or a second brief spelled with a code point HFS+ ignores no longer
+  validates PASS, a run read that is not a run is BAD_BODY, and the remote route's words follow what happened** (the
+  phase-2 review of the remote route, 2026-11-10, F1 to F7; ADR-0215, ADR-0205, ADR-0241, ADR-0221 and ADR-0243,
+  amended, the last lifting the freeze for one refusal). The key the validator and the producer compare package names
+  by kept the sixteen code points HFS+ ignores (U+200C to U+200F, U+202A to U+202E, U+206A to U+206F and U+FEFF), so
+  `.g`, U+200C, `it` - `.git` on a Mac OS Extended volume - a bare repository's `HE`, U+200C, `AD`, and a second
+  `research/BRI`, U+200C, `EF.md` beside the brief each validated PASS and authorized building, and the producer
+  packaged such a folder. The key drops them now, and each is refused as its plain spelling is; a Persian name that
+  holds a zero-width non-joiner still travels. The checks by that key were quadratic in a name's depth - 300 names
+  1,024 characters deep took 8.4 s to validate, while the MCP server answered nothing - and fold each name once now.
+  A 200 run read whose JSON was not a run (`{}`, a cache's message, `null`) was a run whose status is "undefined":
+  the MCP server said to call again shortly, at every call, and collect-remote's watch waited out its deadline on it;
+  it is BAD_BODY now, which the watch retries. A package the validator re-derives was written out twice, and is
+  written out once; ADR-0221 now says which packages are re-derived: every freshly collected corpus among them.
+  `fetch_corpus`'s 404 says first that a run `collect` has just started may not be shown yet; collect-remote's
+  `--help` and the README say that exit 3 also follows a dispatch whose answer was lost; collect.yml's summary names
+  the artifact only once the upload step took it, and the step whose log holds a package's problems; and
+  `artifact validate` no longer calls a collection that stopped a collected corpus.
+
 - **Fixed: the gates and their hooks now do what ADR-0214 and ADR-0234 say for a staged list git cannot give, an
   older lib/ beside the gate, a top level the edit gate cannot look at, a payload it cannot use and a folder where
   the config should be, and one research/GATE_OFF is one override** (the phase-2 review of the gates and hooks,

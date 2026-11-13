@@ -384,7 +384,23 @@ async function callTool(message, deps) {
     // `collect`'s dispatch does, in a TIMEOUT the catch reports: one that hung held the call, and every
     // call queued behind it, for as long as it hung (independent audit 2026-11-04, F06; ADR-0223).
     const outDir = args.out_dir === undefined ? undefined : usableOutDir(path.resolve(args.out_dir), { create: false });
-    const state = await deps.summary({ repository: args.repository, runId: args.workflow_run_id, token });
+    let state;
+    try {
+      state = await deps.summary({ repository: args.repository, runId: args.workflow_run_id, token });
+    } catch (error) {
+      // A 404 for the number `collect` has just returned may be GitHub not showing the run yet, which
+      // collect-remote's watch retries for a run it dispatched (ADR-0232). This server cannot tell that
+      // number from one typed, so the words cover both, the run just started first: the typed number's
+      // words alone sent an agent to fix a token that is fine, or told it the number is no run with
+      // `collect` the only call left (the phase-2 review of the remote route, 2026-11-10, F5; ADR-0243,
+      // amended).
+      if (!(error instanceof DispatchError) || error.code !== 'HTTP' || error.status !== 404) throw error;
+      throw new DispatchError(error.code, error.message, {
+        status: error.status,
+        remedy: `if collect started run ${args.workflow_run_id} a moment ago, GitHub may not show it yet - call fetch_corpus again in a moment`
+          + `${error.remedy ? `; if it still answers 404: ${error.remedy}` : ''}`,
+      });
+    }
     if (state.status !== 'completed') {
       return ok(message.id, {
         structuredContent: { status: state.status, workflowRunId: args.workflow_run_id, ready: false },

@@ -14,7 +14,9 @@
 //   0  collected, downloaded and valid   (this does NOT mean you may build)
 //   1  the artifact is invalid
 //   2  the run failed, or the artifact is incomplete/unsupported
-//   3  could not start, could not reach GitHub, or no token
+//   3  could not start, could not reach GitHub, or no token - or a dispatch whose answer was
+//      lost or cut off, whose run may have started or has: read the remedy before running
+//      again, which dispatches, and pays for, another run (ADR-0223, ADR-0243)
 //   4  dispatched and still running when the wait ran out - the run id is on stdout, and
 //      --run-id <n> picks it up again
 //
@@ -77,6 +79,8 @@ A fine-grained token needs exactly one permission: Actions -> Read and write, on
 repository only. Nothing else.
 
 Exit: 0 valid, 1 invalid, 2 run failed/incomplete, 3 could not start, 4 still running.
+A 3 after a dispatch whose answer was lost or cut off may leave a run started: read
+the remedy before running this again, which dispatches, and pays for, another run.
 A 0 does not authorize building - read buildAuthorized.
 `;
 

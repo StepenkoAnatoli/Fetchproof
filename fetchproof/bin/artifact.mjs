@@ -22,6 +22,7 @@ import { validateArtifact } from '../lib/artifact-validator.mjs';
 import { writeArtifact, packageName, checkClientRef, GITHUB_API_VERSION } from '../lib/artifact.mjs';
 import { evidenceAt } from '../lib/corpus.mjs';
 import { printable, printableLine, printableJson, renderProblems } from '../lib/render.mjs';
+import { whatRemains } from '../lib/artifact-state.mjs';
 
 const HELP = `artifact - the portable Fetchproof package.
 
@@ -142,8 +143,11 @@ function printResult(result, { json = false, quiet = false } = {}) {
     if (result.workflowRunId) process.stdout.write(`run      ${printable(result.workflowRunId)}\n`);
     if (result.errors.length) process.stdout.write(`\n${renderProblems(result.errors)}\n`);
     if (result.status === 'PASS' && !result.buildAuthorized) {
-      process.stdout.write('\nThis package is VALID and does NOT authorize building.\n'
-        + 'A collected corpus is evidence, not an approved brief. Read README-FIRST.md.\n');
+      // By the package's state, in collect-remote's and the MCP server's words (`whatRemains`; ADR-0243):
+      // a package whose collection stopped was called a collected corpus here, where they and its own
+      // README-FIRST say it holds no usable corpus (the phase-2 review of the remote route, 2026-11-10, F7).
+      const what = result.state === 'COLLECTION_FAILED' ? 'It holds no usable corpus.' : 'A collected corpus is evidence, not an approved brief.';
+      process.stdout.write(`\nThis package is VALID and does NOT authorize building.\n${what} ${whatRemains(result.state)}\n`);
     }
     // The one warning printed here (ADR-0221): the others say how an approval was re-derived and
     // stay in --json; this one says the package's verdict is its producer's, which a reader of

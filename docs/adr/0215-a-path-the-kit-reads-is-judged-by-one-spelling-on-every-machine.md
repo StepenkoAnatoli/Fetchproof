@@ -141,3 +141,81 @@ ADR-0197 gave every name one identity, `pathKey`, and three gaps were left in it
   path left out is judged by the validating machine again.
 - A Node release's Unicode data gives the fixed-point test a code point: fold until the key stops
   changing, rather than twice.
+
+## Amendment, 2026-11-10 - the key drops the code points HFS+ ignores, and the checks by it fold a name once
+
+Prompted by the phase-2 review of the remote route, 2026-11-10, F1 and F3.
+
+HFS+ (Mac OS Extended) ignores sixteen code points when it compares two names: U+200C to U+200F,
+U+202A to U+202E, U+206A to U+206F and U+FEFF (Apple's Technical Note TN1150, HFS Plus Volume Format;
+the list git's `is_hfs_dotgit` applies, which `core.protectHFS` turns on for a checkout). The key kept
+them, so `.g`, U+200C, `it` - `.git` to HFS+ - was no `.git` to the validator, a file `HE`, U+200C,
+`AD` beside `objects` and `refs` was no repository, and `research/BRI`, U+200C, `EF.md` beside the
+brief was no second brief: each approved package validated PASS and authorized building (reproduced
+2026-11-10 on 39ca53f), and the producer packaged such a folder. Extracted on HFS+, the folder is the
+`.git` git obeys, and the second brief is written over the reviewed one.
+
+The checks by the key were quadratic in a name's depth besides: `spelledAnotherWay` joined and folded
+every prefix of a name, the check for a file in another file's place folded every prefix of every
+name, and `gitDirectories` joined a folder's key again for each `objects`, `refs` or `commondir`
+segment below it. 300 entries as deep as the reader admits (1,024 characters, about 500 segments)
+took 8.4 s to validate on 39ca53f, and the MCP server, which validates as it answers, answered nothing
+meanwhile.
+
+1. **`pathKey` drops those sixteen code points** (`HFS_IGNORED`, built from their numbers), then takes
+   NFC and folds case twice, as before. Every comparison by it agrees: `forbiddenSegment`,
+   `gitDirectoryNames`, the case collision, a path the kit reads spelled another way, the producer's
+   walk, and the corpus's `spellingKey` (ADR-0248). A name that holds one is not refused for it: a
+   Persian file name keeps its zero-width non-joiner and travels. Only a name that is, so folded,
+   another name - `.git`, a `HEAD` beside `objects` and `refs`, a path the kit reads, another file -
+   is refused, as its plain spelling is. git 2.55.0.windows.5's own tree check (fsck's `hasDotgit`,
+   asked offline through `git hash-object -t tree`) takes `.g`, X, `it` for `.git` for exactly these
+   sixteen among the 91 format, space and control code points of the Basic Multilingual Plane above
+   U+007F (checked 2026-11-10).
+2. **The checks by the key fold each name once.** `spelledAnotherWay` folds a name's first four
+   segments - the deepest path the kit reads, `project/research/raw/.fetches.jsonl`, has four - and
+   compares their prefixes; a file in another file's place is found among the files' keys, sorted
+   (`filesBelowFiles`, which the producer and the reader share); `forbiddenSegment` splits the name's
+   key at `/`; in `gitDirectories` each name walks a tree of the keys of the folders holding a `HEAD`
+   along its own key, meeting every such folder above it (ADR-0241, amended). A key is split where its
+   name splits because the fold never crosses a `/`: tested for every assigned code point beside one
+   (about 160,000; an unassigned or private-use code point has no case mapping and no decomposition).
+   Pinned by counting, not by a clock: the validator folds each character of a name about 8 times at
+   60 segments and at 480, where it folded it about 54 and 346 times. The 300 deep entries validate in
+   0.5 to 0.9 s now, and 1,000 in 1.0 to 1.7 s, on the same loaded machine.
+
+Both are bug fixes: ADR-0197 promised one identity, wider than any one filesystem, and the reader's
+limits were set so that a package within them is read. No check, code, flag or format is added, and the
+freeze (ADR-0117) needs no lift.
+
+Rejected:
+
+- **Refusing the sixteen in a name** (`checkEntryName`). A zero-width non-joiner is a letter of Persian
+  spelling, and HFS+ keeps a name that holds one as one name: nothing is aliased unless another name
+  folds the same.
+- **Dropping every default-ignorable code point** - a zero-width space, a word joiner, a soft hyphen, a
+  variation selector. HFS+ keeps them, as every other filesystem in use does: two names one of them
+  apart are two files everywhere, and the key would refuse a pair no machine merges.
+- **NFD, as HFS+ stores names.** NFC and NFD agree on which names are canonically equivalent, so the
+  key decides the same; NFC is kept, and so is every key a package already has.
+- **An equal-work timing test.** At the reader's limits the old code's cost per segment is about a
+  third of its quadratic cost, so a bound loose enough for a loaded machine passed the old code (1.8 to
+  2.7 times, warm, on 39ca53f); a count of the characters folded tells the two apart exactly.
+
+Consequences:
+
+- A package holding a `.git`, a repository's `HEAD` or a second spelling of a path the kit reads,
+  spelled with one of the sixteen, is FAIL on every machine, as the plain spelling is; the producer
+  leaves such a folder out, and refuses such a brief before it writes.
+- The corpus's `spellingKey` folds them too, so a capture or a Raw cell one such code point apart from
+  another is named as another spelling of it (ADR-0248) where it was missing: a gate verdict can move
+  only for a project that holds such a pair. None of the 1,895 files tracked in this repository has one
+  of the sixteen in its name. The words of those findings (`TWO_SPELLINGS`) still name case and Unicode
+  form alone: not covered here.
+- Every key is still a fixed point: the sixteen are dropped once, before NFC, and neither NFC nor a
+  case mapping makes one (the fixed-point test reads every code point).
+
+Trigger to revisit: a filesystem in use is found to ignore another code point when it compares names,
+or git's list changes - add it to `HFS_IGNORED`; a Node release's Unicode data makes the fold cross a
+`/` beside some code point (the test names it) - fold each segment alone. The rest of this record
+stands.

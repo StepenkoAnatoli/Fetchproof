@@ -143,3 +143,17 @@ A file merely named `config` or `HEAD` is nothing to git: `HEAD` and `config` wi
   `refs` that git does not take for a repository: read `HEAD` as git does, with the case in hand.
 - The validator needs the chain check's findings on a package that carries a repository: write it
   out without the repository's entries.
+
+## Amendment, 2026-11-10 - a HEAD spelled with a code point HFS+ ignores is a HEAD, and each name walks the folders once
+
+Decision 1's names are compared by a `pathKey` that drops the sixteen code points HFS+ ignores now
+(ADR-0215, amended): a file `HE`, U+200C, `AD` beside `objects` and `refs` is a repository on HFS+, and
+a bare repository so spelled validated PASS and travelled (the phase-2 review of the remote route,
+2026-11-10, F1). It is refused by the validator and left out by the producer, as `HEAD` is.
+In `gitDirectories` each name, folded once, walks a tree of the keys of the folders holding a `HEAD`
+along its own key and meets every such folder above it, where it joined a folder's key again for each
+`objects`, `refs` or `commondir` segment below it - quadratic in a name's depth (F3). A scan of the
+names sorted after each such folder, tried first, cost a name one step for every `HEAD` above it: 500
+nested ones and 4,500 names took 22 s, where the old code took 3; a test times the two shapes against
+each other. A package with no `HEAD` still costs one key per file entry. Rejected: the scan above. The
+rest of this record stands.

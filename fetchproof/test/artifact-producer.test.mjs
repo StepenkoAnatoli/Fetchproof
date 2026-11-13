@@ -592,6 +592,50 @@ test('a folder git takes for a repository never travels', () => {
   assert.equal(result.status, 'PASS', `the package fails its own read-back: ${result.errors.map((e) => `${e.code} ${e.message}`).join('; ')}`);
 });
 
+// The phase-2 review of the remote route, 2026-11-10, F1, the producer's side: the walk left a `.git` and a
+// folder git takes for a repository out by the key the reader compares names by, and that key kept a code point
+// HFS+ ignores, so `.g`, U+200C, `it` travelled - a repository on HFS+ - and so did a HEAD so spelled beside
+// objects and refs; the package passed its own read-back. The key drops those code points now (ADR-0215, amended):
+// the walk leaves such a folder out as it leaves a `.git` out, a second brief so spelled is refused before anything
+// is written, and a Persian file name that holds U+200C still travels.
+test('a .git or a HEAD spelled with a code point HFS+ ignores never travels, and a second brief so spelled is refused (the phase-2 review of the remote route, 2026-11-10, F1)', () => {
+  const zwnj = String.fromCodePoint(0x200c);
+  const root = collectedProject();
+  const left = {
+    [`docs/a/.g${zwnj}it/config`]: '[core]\n\tfsmonitor = ./fsmonitor.sh\n',
+    [`docs/b/.g${String.fromCodePoint(0xfeff)}it/HEAD`]: 'ref: refs/heads/main\n',
+    [`docs/vendored/HE${zwnj}AD`]: 'ref: refs/heads/main\n',
+    'docs/vendored/objects/info/packs': 'x\n',
+    'docs/vendored/refs/heads/main': `${'1'.repeat(40)}\n`,
+  };
+  const persian = `docs/${String.fromCodePoint(0x645, 0x6cc, 0x200c, 0x62e, 0x648, 0x627, 0x647, 0x645)}.md`;
+  for (const [rel, body] of [...Object.entries(left), [persian, 'A note in Persian.\n']]) {
+    fs.mkdirSync(path.dirname(resolve(root, rel)), { recursive: true });
+    writeText(resolve(root, rel), body);
+  }
+  const names = collectProjectFiles(root);
+  const shown = (rel) => rel.replace(/[^\x20-\x7e]/g, (c) => `<U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}>`);
+  for (const rel of Object.keys(left)) assert.ok(!names.includes(rel), `${shown(rel)} must not be packaged`);
+  assert.ok(names.includes(persian), 'a document whose Persian name holds U+200C should travel');
+  const file = path.join(scratch, 'hfs-ignorable.zip');
+  fs.writeFileSync(file, build(root).bytes);
+  const result = validateArtifact({ file, tempRoot: scratch });
+  assert.equal(result.status, 'PASS', `the package fails its own read-back: ${result.errors.map((e) => `${e.code} ${e.message}`).join('; ')}`);
+
+  const approved = approvedProject();
+  const research = path.join(approved, 'research');
+  const second = `BRI${zwnj}EF.md`;
+  fs.writeFileSync(path.join(research, second), '# UNREVIEWED CONTENT\n', 'utf8');
+  // Where HFS+ drops the code point the write replaced the brief; the listing shows both.
+  listedAlso(research, ['BRIEF.md', second], () => {
+    assert.throws(
+      () => build(approved),
+      (err) => err.code === 'UNPACKAGEABLE_NAME' && err.message.includes(`research/${second}`) && /a code point HFS\+ ignores/.test(err.message),
+      'a second brief spelled with U+200C must be refused before anything is written',
+    );
+  });
+});
+
 // Independent audit 2026-11-04, F03, its producer follow-up: the never-packaged paths were
 // matched by exact spelling while the walk lists names as they are stored, so
 // `research/gate_off` - the gate override itself where case folds - was packaged, and the

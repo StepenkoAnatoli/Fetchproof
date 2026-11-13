@@ -7,13 +7,14 @@
 
 import { execFileSync } from 'node:child_process';
 import zlib from 'node:zlib';
-import { test, describe, assert, fs, path, os, cleanup, tempDir, requirePython } from './harness.mjs';
+import { test, describe, assert, fs, path, os, cleanup, tempDir, requirePython, makeProject, withinCost } from './harness.mjs';
 import { sha256, canonicalJson } from '../lib/core.mjs';
 import { validateArtifact, authorizationProblems, SUPPORTED_FORMAT_MAJOR } from '../lib/artifact-validator.mjs';
 import { legacyBriefInputsHash } from '../lib/artifact-state.mjs';
 import { renderBrief, briefSection, JUDGED_SECTIONS, TODO_MARK } from '../lib/brief.mjs';
 import { readCorpus } from '../lib/corpus.mjs';
-import { ZIP_LIMITS, openZip, checkEntryName, pathKey } from '../lib/artifact-zip.mjs';
+import { ZIP_LIMITS, openZip, checkEntryName, pathKey, forbiddenSegment, gitDirectories } from '../lib/artifact-zip.mjs';
+import * as artifactZip from '../lib/artifact-zip.mjs';
 import { crc32 } from '../lib/archive.mjs';
 import { entryHash } from '../lib/provenance.mjs';
 import {
@@ -1369,6 +1370,183 @@ test('the capital sharp s, the sharp s and "ss" are one name, and every key fold
     if (pathKey(key) !== key) loose.push(`U+${cp.toString(16).toUpperCase().padStart(4, '0')}`);
   }
   assert.deepEqual(loose, [], `these code points have a key that folds again: ${loose.join(', ')}`);
+});
+
+// The phase-2 review of the remote route, 2026-11-10, F1: pathKey folded case and Unicode form only, so a `.git`
+// spelled with a code point HFS+ ignores when it compares names - `.g`, U+200C, `it` - was no `.git` to the
+// validator, a HEAD so spelled no HEAD beside objects and refs, and a brief so spelled no second brief: each
+// approved package validated PASS and authorized building. Extracted on HFS+ (Mac OS Extended), the folder is the
+// `.git` git obeys - its config can name an fsmonitor the next `git status` runs - and the second brief, sorting
+// after the reviewed one, is written over it. The key drops those code points now (Apple's TN1150; git's
+// `next_hfs_char`), so each is refused as its plain spelling is (ADR-0215, ADR-0205 and ADR-0241, amended); a
+// name that merely holds one, a Persian file name, still travels.
+test('a .git, a HEAD or a second brief spelled with a code point HFS+ ignores is refused and authorizes nothing (the phase-2 review of the remote route, 2026-11-10, F1)', () => {
+  const run = (label, payload) => {
+    const file = writeFixture(scratch, `hfs-${label.replace(/\W+/g, '-')}`, seal(payload, clone(approved.manifest)));
+    return validateArtifact({ file, tempRoot: scratch });
+  };
+  const zwnj = String.fromCodePoint(0x200c);
+  const head = text('ref: refs/heads/main\n');
+  const config = text('[core]\n\tbare = false\n\tworktree = .\n\tfsmonitor = ./fsmonitor.sh\n');
+  const added = (...entries) => [...copyPayload(approved.payload), ...entries];
+  const refused = [
+    ['a .git spelled with U+200C', added({ name: `project/.g${zwnj}it/config`, data: config }, { name: `project/.g${zwnj}it/HEAD`, data: head }),
+      'FILE-UNDECLARED', `project/.g${zwnj}it/config`, /carries a \.git segment and must never be packaged/],
+    ['a .git spelled with U+FEFF, below project/', added({ name: `project/docs/.g${String.fromCodePoint(0xfeff)}it/config`, data: config }),
+      'FILE-UNDECLARED', `project/docs/.g${String.fromCodePoint(0xfeff)}it/config`, /carries a \.git segment and must never be packaged/],
+    ['a bare repository whose HEAD is spelled with U+200C', added(
+      { name: `project/HE${zwnj}AD`, data: head },
+      { name: 'project/config', data: config },
+      { name: 'project/objects/info/packs', data: text('') },
+      { name: 'project/refs/heads/main', data: text(`${'1'.repeat(40)}\n`) },
+    ), 'FILE-UNDECLARED', `project/HE${zwnj}AD`, /which git takes for a repository though nothing there is named \.git/],
+    ['a second brief spelled with U+200C', added({ name: `project/research/BRI${zwnj}EF.md`, data: text('# UNREVIEWED CONTENT\n') }),
+      'ZIP-CASE-COLLISION', `project/research/BRI${zwnj}EF.md`, /or by a code point HFS\+ ignores/],
+    ['the only brief, spelled with U+200C', copyPayload(approved.payload).map((entry) => (entry.name === 'project/research/BRIEF.md'
+      ? { ...entry, name: `project/research/BRI${zwnj}EF.md` } : entry)),
+    'ZIP-PATH', `project/research/BRI${zwnj}EF.md`, /is project\/research\/BRIEF\.md spelled another way/],
+    ['the gate override spelled with U+200D', added({ name: `project/research/GATE${String.fromCodePoint(0x200d)}_OFF`, data: text('') }),
+      'FILE-UNDECLARED', `project/research/GATE${String.fromCodePoint(0x200d)}_OFF`, /must never be packaged - it is machine-local state/],
+  ];
+  for (const [label, payload, code, at, expected] of refused) {
+    const result = run(label, payload);
+    const said = result.errors.map((e) => `${e.code} ${e.path}: ${e.message}`).join('\n');
+    assert.equal(result.status, 'FAIL', `${label}: expected FAIL, got ${result.status}\n${said}`);
+    assert.equal(result.buildAuthorized, false, `${label}: must not authorize a build`);
+    const refusal = result.errors.find((e) => e.code === code && e.path === at);
+    assert.ok(refusal, `${label}: expected ${code} at ${at}\n${said}`);
+    assert.match(refusal.message, expected, `${label}: refused for the wrong reason\n${said}`);
+  }
+
+  // A document whose Persian name holds U+200C, and nothing else spelled with it, still travels and authorizes.
+  const persian = `project/docs/${String.fromCodePoint(0x645, 0x6cc, 0x200c, 0x62e, 0x648, 0x627, 0x647, 0x645)}.md`;
+  const travels = run('a Persian document name', added({ name: persian, data: text('A note in Persian.\n') }));
+  assert.equal(travels.status, 'PASS', travels.errors.map((e) => `${e.code}: ${e.message}`).join('\n'));
+  assert.equal(travels.buildAuthorized, true);
+
+  // The list is the one Apple's TN1150 gives and git applies (`next_hfs_char`), and only it: to HFS+ a zero-width
+  // space, a word joiner, a soft hyphen or a variation selector is a letter of the name.
+  const hex = (cp) => `U+${cp.toString(16).toUpperCase().padStart(4, '0')}`;
+  const ignorable = [0x200c, 0x200d, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e,
+    0x206a, 0x206b, 0x206c, 0x206d, 0x206e, 0x206f, 0xfeff];
+  for (const cp of ignorable) {
+    const ignored = String.fromCodePoint(cp);
+    assert.equal(pathKey(`.g${ignored}it`), pathKey('.git'), hex(cp));
+    assert.equal(forbiddenSegment(`project/docs/.g${ignored}it/config`), '.git', hex(cp));
+    assert.equal(checkEntryName(`project/docs/.g${ignored}it/config`).ok, true, `${hex(cp)}: the name is not refused, its key is`);
+  }
+  for (const cp of [0x200b, 0x2060, 0x00ad, 0xfe0f]) assert.notEqual(pathKey(`.g${String.fromCodePoint(cp)}it`), pathKey('.git'), hex(cp));
+  assert.deepEqual((artifactZip.HFS_IGNORED ?? []).map(hex), ignorable.map(hex), 'the code points pathKey drops');
+});
+
+// The linear checks below fold a name once and split its key where the name splits (the phase-2 review of the
+// remote route, 2026-11-10, F3). That is sound only if the fold never crosses a `/`: if no code point composes
+// with one under NFC, and none changes case by what stands across one, as a capital sigma does by its neighbours.
+test("a name's key is its segments' keys joined by a slash, for every code point beside one (the phase-2 review of the remote route, 2026-11-10, F3)", () => {
+  const sigma = String.fromCodePoint(0x3a3);
+  const before = pathKey(`A${sigma}`);
+  const after = pathKey(sigma);
+  // An unassigned or private-use code point has no case mapping and no decomposition (Unicode's default
+  // properties), so the assigned ones are asked, a block of the code space at a time.
+  const assigned = /[^\p{Cn}\p{Co}\p{Cs}]/gu;
+  const crossing = [];
+  let asked = 0;
+  for (let start = 0; start <= 0x10ffff; start += 0x1000) {
+    const points = Array.from({ length: 0x1000 }, (_, i) => start + i).filter((cp) => cp < 0xd800 || cp > 0xdfff);
+    for (const [c] of String.fromCodePoint(...points).matchAll(assigned)) {
+      asked += 1;
+      const key = pathKey(c);
+      if (pathKey(`A${sigma}/${c}/${c}/${sigma}`) !== `${before}/${key}/${key}/${after}`) {
+        crossing.push(`U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`);
+      }
+    }
+  }
+  assert.ok(asked > 100000, `only ${asked} assigned code points were asked`);
+  assert.deepEqual(crossing, [], `the fold crosses a slash beside these code points: ${crossing.slice(0, 20).join(', ')}`);
+});
+
+// The phase-2 review of the remote route, 2026-11-10, F3: the validator's per-name checks were quadratic in a
+// name's depth - spelledAnotherWay joined and folded every prefix of a name, as the path-collision check folded
+// each, and gitDirectories joined a folder's key again for every objects, refs or commondir segment - so a
+// package of entries as deep as the reader admits (1,024 characters, about 500 segments) cost seconds for each
+// thousand of them, and the MCP server, which validates as it answers, answered nothing meanwhile. Counted, not
+// timed: each character of a name is folded a fixed number of times now, at any depth, where the old code folded
+// each about 54 times at 60 segments and about 350 times at 480. A clock (equalWork) told the two apart too
+// weakly here: at the reader's limits the old code's cost per segment is about a third of its quadratic cost.
+// A file named HEAD beside the refs folders sends gitDirectories through every name.
+test('the validator folds each name a fixed number of times, however deep it is (the phase-2 review of the remote route, 2026-11-10, F3)', () => {
+  const stopped = basePackage(makeProject(undefined, { content: true }));   // claims no evidence: nothing is written out
+  const foldsPerCharacter = (depth) => {
+    const deep = [];
+    for (let i = 0; i < 50; i += 1) {
+      deep.push({ name: `project/docs/${'a/'.repeat(depth)}f${i}`, data: Buffer.alloc(0) });
+      deep.push({ name: `project/docs/${'refs/'.repeat(Math.floor(depth / 3))}g${i}`, data: Buffer.alloc(0) });
+    }
+    deep.push({ name: 'project/docs/HEAD', data: text('Notes on the HEAD request.\n') });
+    const bytes = seal([...copyPayload(stopped.payload), ...deep], clone(stopped.manifest), { recomputeFiles: false });
+    const characters = openZip(bytes).names.join('').length;
+    const file = writeFixture(scratch, `deep-${depth}`, bytes);
+    const normalize = String.prototype.normalize;
+    let folded = 0;
+    String.prototype.normalize = function counted(...args) { folded += this.length; return normalize.apply(this, args); };
+    let result;
+    try { result = validateArtifact({ file, tempRoot: scratch }); } finally { String.prototype.normalize = normalize; }
+    assert.equal(result.status, 'FAIL', `depth ${depth}`);
+    assert.deepEqual([...new Set(result.errors.map((e) => e.code))], ['FILE-UNDECLARED'], JSON.stringify(result.errors.slice(0, 3)));
+    assert.ok(folded > 0, 'nothing was folded: pathKey no longer normalizes, and this count measures nothing');
+    return folded / characters;
+  };
+  const shallow = foldsPerCharacter(60);
+  const deep = foldsPerCharacter(480);
+  assert.ok(deep <= 16, `each character of names 480 segments deep was folded ${deep.toFixed(1)} times`);
+  assert.ok(deep <= shallow * 1.25, `folding grows with a name's depth: ${shallow.toFixed(1)} times a character at 60 segments, ${deep.toFixed(1)} at 480`);
+});
+
+// Found 2026-11-10 while fixing F3 of the phase-2 review of the remote route, above: a first version of the fix
+// found the names below each folder holding a HEAD by scanning every name sorted after the folder - a step per
+// name for each such folder above it, so a HEAD at every depth of one chain cost each name below it 500 steps,
+// and 4,500 names took 22 s where the old code took 3. Each name walks the folders' keys once now, meeting every
+// HEAD above it on the way. Timed against itself, so not by a clock's absolute reading: the same names below one
+// HEAD and below 500 nested ones, the deepest of them that one.
+test('a name below 500 nested folders holding a HEAD costs what it costs below one (found while fixing the phase-2 review of the remote route, 2026-11-10, F3)', () => {
+  const chain = 'a/'.repeat(500);
+  const below = Array.from({ length: 2000 }, (_, i) => `project/docs/${chain}refs/x${i}`);
+  const one = [`project/docs/${chain}HEAD`, ...below];
+  const nested = [...Array.from({ length: 500 }, (_, d) => `project/docs/${'a/'.repeat(d + 1)}HEAD`), ...below];
+  const { over, result } = withinCost(() => gitDirectories(nested), () => gitDirectories(one), {
+    say: (ratio, lightMs, heavyMs) => `the names below 500 nested HEADs took ${ratio}x as long as below one (${lightMs} ms -> ${heavyMs} ms)`,
+  });
+  assert.equal(over, null, over);
+  assert.deepEqual(result, [], 'no folder here holds objects beside refs');
+});
+
+// The phase-2 review of the remote route, 2026-11-10, F6: the validator wrote a package's project out for the
+// chain check, and again for the portable re-derivation behind it - every unapproved package that claims evidence
+// and records a gate other than PASS, which every freshly collected corpus is, and every approved package - though
+// ADR-0221 said every other package is validated as before. Written out once now, and each check after the chain
+// check reads that copy (ADR-0221, amended).
+test('a package is written out once, for the chain check and the portable re-derivation alike (the phase-2 review of the remote route, 2026-11-10, F6)', () => {
+  const root = collectedProject();
+  const discovery = path.join(root, 'research', 'DISCOVERY.md');
+  fs.writeFileSync(discovery, fs.readFileSync(discovery, 'utf8').replace('| CLOSED |', '| OPEN |'), 'utf8');
+  const blocked = basePackage(root);
+  assert.equal(blocked.manifest.gate.verdict, 'FAIL', 'precondition: the gate records FAIL, as a freshly collected corpus does');
+  for (const [label, base] of [['a collected corpus whose gate failed', blocked], ['an approved brief', approved]]) {
+    const file = writeFixture(scratch, `written-once-${label.replace(/\W+/g, '-')}`, seal(copyPayload(base.payload), clone(base.manifest)));
+    const written = [];
+    const real = fs.writeFileSync;
+    fs.writeFileSync = function spy(target, ...rest) {
+      written.push(String(target).split(path.sep).join('/'));
+      return real.call(this, target, ...rest);
+    };
+    let result;
+    try { result = validateArtifact({ file, tempRoot: scratch }); } finally { fs.writeFileSync = real; }
+    assert.equal(result.status, 'PASS', `${label}: ${result.errors.map((e) => `${e.code}: ${e.message}`).join('\n')}`);
+    const copies = written.filter((p) => /\/fp-artifact-[^/]+\/project\//.test(p));
+    const project = base.payload.filter((entry) => entry.name.startsWith('project/')).length;
+    assert.equal(new Set(copies).size, copies.length, `${label}: a file was written out more than once: ${copies.join(', ')}`);
+    assert.equal(copies.length, project, `${label}: ${copies.length} files written out for ${project} in the project`);
+  }
 });
 
 test('the fixture scratch directory is removed', () => {

@@ -202,3 +202,25 @@ export function findingsReviewState(root, corpus) {
   }
   return { reviewed: unrewritten.length === 0 && unresolved.length === 0, unrewritten, unresolved };
 }
+
+/**
+ * `whatRemains(state)` -> what is left to do with a package that validated PASS and does not
+ * authorize building, by the state its manifest gives: the sentence collect-remote and the MCP
+ * server print after it. Both said "Three review steps remain" whatever the state, so a package
+ * whose map was classified, one whose review was done but for the gate, and one whose collection
+ * stopped before it collected anything were each sent to three steps (independent audit 2026-11-04,
+ * FP-074 (F-11); ADR-0232). A count is given where the state fixes it - REVIEW_REQUIRED is a package
+ * none of whose review is done - and elsewhere the manifest's `nextActions` names what remains: the
+ * validation result does not carry it.
+ *
+ * It lives here, beside the states it reads, and not in dispatch.mjs (which re-exports it): bin/artifact.mjs,
+ * which never fetches, imports it without the module whose functions default to the network, so the proxy
+ * test's construction does not count `artifact` as a command that fetches.
+ */
+export function whatRemains(state) {
+  if (state === 'COLLECTION_FAILED') {
+    return 'Collection stopped before anything was collected, so there is nothing to review: reports/problems.json inside the package says why.';
+  }
+  if (state === 'REVIEW_REQUIRED') return 'Three review steps remain, and README-FIRST.md inside the package lists them.';
+  return 'README-FIRST.md inside the package lists the three review steps, and its manifest\'s nextActions names what is still to do.';
+}
