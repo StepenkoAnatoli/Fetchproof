@@ -1,6 +1,6 @@
 # ADR-0207 — A cell the kit writes carries no raw HTML: each `<` is escaped, but a URL's
 
-- **Date:** 2026-11-08 (amended twice the same day, three times on 2026-11-09, five times on 2026-11-10 and twice on 2026-11-13, below)
+- **Date:** 2026-11-08 (amended twice the same day, three times on 2026-11-09, five times on 2026-11-10 and three times on 2026-11-13, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/corpus.mjs` (`escapeRawHtml`; `escapedCells` behind `appendRow` and
   `upsertRow`), `fetchproof/lib/artifact-state.mjs` (`findingsReviewState`),
@@ -958,5 +958,22 @@ Trigger to revisit: as the amendments above.
   ending the ID cell, a row led by a vertical tab, a form feed or a no-break space, and a later header past a carriage
   return alone - were each refused by `appendRow` (`TABLE_HIDDEN`) and left as they were. Such a character in a
   table's line is the file's own, which no writer writes.
+
+Trigger to revisit: as the amendments above.
+
+## Amendment, 2026-11-13 - the re-review of 4b51608: the writers write its shapes escaped, and refuse a file whose table the reader refuses for one
+
+- **Context.** The re-review of the reader commits 2a94f04 and 4b51608 (ADR-0203 and ADR-0239, amended 2026-11-13: the
+  re-review of 4b51608) found an `<svg>` or a `<math>` nested in one an HTML block left open, a void element past an
+  `<svg>` its block opened with an end tag after it, and a line with no `|` that a carriage return alone parts straight
+  under a table, which the reader read otherwise than GitHub. The reader refuses each now.
+- **Decision: no change.** Decision 1 covers the raw HTML, and a line straight under a table is the file's own, which
+  no writer writes: `escapeCell` writes a carriage return as a space. Checked on 2026-11-13: `appendRow`, given six
+  cells holding the shapes - `<div><svg><svg></svg><img src="x.png">`, `</svg >`, `<math></math>`, `<svg x=a/></svg>`,
+  `<div><svg><img src="x.png"></div>` and a carriage return between two words - wrote each `<` with a backslash before
+  it and no carriage return, and the table read back judged with both rows; seven files whose table the reader now
+  refuses for one of these - an `<svg>` nested in one an HTML block left open (SV1, SV2, G1), a void element past an
+  `<svg>` and a `</div>` (W4, V10), a line a carriage return alone parts under the last row (P2, S2) - were each refused
+  by `appendRow` (`TABLE_HIDDEN`) and left as they were.
 
 Trigger to revisit: as the amendments above.

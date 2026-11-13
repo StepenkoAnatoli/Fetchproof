@@ -1,9 +1,10 @@
 # ADR-0239 — The reader is judged against GitHub's own rendering of a frozen corpus, and the hidden-table class closes on 2,000 new random pages with no false pass
 
-- **Date:** 2026-11-09 (amended three times on 2026-11-10 and three times on 2026-11-13, below)
+- **Date:** 2026-11-09 (amended three times on 2026-11-10 and three times on 2026-11-13, with a note under the last,
+  below)
 - **Status:** accepted; N = 2,000 (decision 6) is proposed, for the owner to confirm or change on the phase-1
   pull request; the loop of batches ended on 2026-11-13 by the owner's decision, the rule unmet (the last
-  amendment below)
+  amendment below), and closed with the findings of the re-review of 4b51608 fixed (the note under it)
 - **Area:** `fetchproof/test/github-renders.test.mjs` and its fixtures in `fetchproof/test/fixtures/github-renders/`
   (`pages.jsonl`, `provenance.json`). The reader it judges - `parseTable` and `tableHidden` in
   `fetchproof/lib/corpus.mjs` - is not changed here.
@@ -408,9 +409,11 @@ decisions 18 and 19 (`fetchproof-reader-gate-g3-decisions.md`). The freeze reads
   ADR's words cite the amendment by its title.
 - **The size.** The two files are 3.62 MB (3,610,504 bytes of pages and 11,671 of provenance), 0.03 MB more than
   before: under the trigger's 4 MB.
-- **The test's time.** Test 2 read the 6,687 pages in 18.0 s, 8.3 s and 8.3 s at low priority on the machine they were
-  written on, beside the suite's runs of other commits; in the same hour the code before read its 6,631 in 18.7 s. The
-  spread is the machine's load. The trigger's 20 s, on the suite's machines, stands.
+- **The test's time.** Test 2 read the 6,687 pages in 18.0 s, 8.3 s, 8.3 s and 6.7 s at low priority on the machine
+  they were written on, beside the suite's runs of other commits; in the same hour the code before read its 6,631 in
+  18.7 s. The spread is the machine's load. The trigger's 20 s, on the suite's machines, stands. (Corrected in place,
+  2026-11-13, by the note under the end of the gate loop: this gave three of the four runs its commit named; the
+  re-review of 4b51608, C60-F7.)
 - **The stopping rule** (decision 6) is not met by this batch: the reader was fixed on its pages. The next batch of
   2,000 new pages - new seeds, the generator with this batch's classes drawn (the lead's decision 20: a line with no `|`
   under the last row holding a word, a `<select>` or a `<template>`) - is the fresh one, and the rule is met only if it
@@ -609,3 +612,47 @@ Trigger to reopen:
   removed. Run the gate's test on it, and draw a new batch before it lands. A change of a refusal's words alone, or of
   what the writers write, is not one.
 - As above: GitHub changes its renderer; or the owner's answer on a closed `<details>`.
+
+### Note, 2026-11-13 - the re-review of 4b51608: the loop closed with its findings fixed, found by review and not by a batch
+
+The peer's re-review of the reader commits 2a94f04 and 4b51608 (2026-11-13; C60-F1 to F7), read after this amendment,
+found what the five batches had not drawn: 14 pages that nest an `<svg>` or a `<math>` in one an HTML block left open,
+nine of them regressions of 2a94f04; seven of a void element past an `<svg>` with an end tag after it; and two of a
+line a carriage return alone parts under the table - 23 false passes, 16 of them in both modes - and an
+over-refusal, a cost and words (ADR-0203, amended 2026-11-13: the re-review of 4b51608). Its breaker and its reviewer
+composed 75 pages by hand and rendered each in both modes that day (178 renders). The loop closed with these fixed, by
+the lead's decision 23 (`fetchproof-reader-gate-g3-decisions.md`), on the phase-1 pull request's list for the owner as
+the lead's reading of the owner's "Fix these, then stop": the owner ended the batches, their sweeps and their cost, and
+leaving a known regression of the branch's own commit would not be stopping. No sixth batch was drawn, and no page was
+rendered again.
+
+- **The trigger to reopen, read.** No real file meets any of the 23: none of the 1,785 real Markdown files the review
+  read, and none of the repository's 815, or of 369 in other projects, reads otherwise with the fix. The fix rewrites
+  how the reader counts the `<svg>` and `<math>` elements an HTML block leaves open, which touches what the gate
+  judges, but within the shapes the review's own pages mark, and only toward a refusal: on the frozen corpus no
+  verdict moves; of the fifth batch's 1,981 pages outside it, two more are refused, both of W4's shape, which the
+  review's pages carry, and both shown; of the review's 75 pages, 33 move from judged to refused - the 23 false passes,
+  and ten over-refusals, named - and none the other way. It is the case the amendment this note stands under calls no
+  new round: a shape a review composes joins with its verdicts and its fix. The owner may read it otherwise.
+- **The pages join.** 73 of the 75 join as seeds (34,860 bytes; 63 the same in both modes), each one the reader at
+  4b51608 or a parent of it judged while a mode hid it or refused while both modes showed it, or a control that marks
+  where a fix ends; every render of a page in a mode gave one verdict. C6 and X1m are left out: each holds its only
+  marker on a comment's first line or in a fence's info string, which GitHub does not show, while both modes show the
+  table read whole; joined, they would fail this rule's marker clause on a table the reader reads as GitHub shows it.
+  Every added page was scanned as the corpus was, for a path of the machine and for a secret: none.
+- **The lists.** No false pass: the known list stays empty; on the code before, 23, all of them the review's. 461
+  over-refusals, each named: the 445 named before, read as before, and 16 of the review's - eleven under the name
+  ADR-0203's amendment for the re-review gives a void element past an `<svg>` with an end tag after it, four under the
+  fourth batch's name for class 3, and one under the third batch's for a footnote definition GitHub drops. The fourth
+  batch's 12 names for class 3 now say that GitHub does not show such a table as a table, not that it hides it.
+- **The size.** The two files are 3.68 MB (3,666,373 bytes of pages and 15,898 of provenance), 35,776 bytes more than
+  before: under the trigger's 4 MB.
+- **The test's time.** Test 2 read the 6,798 pages in 7.9 s at low priority on the machine they were written on,
+  beside the suite's runs of other commits; in the same hour the code before read them in 6.5 s, failing. The
+  trigger's 20 s, on the suite's machines, stands. The fourth batch's amendment gave three of the four runs its commit
+  named: corrected in place (C60-F7).
+
+Rejected: a sixth batch to judge the fix (the reasons above stand, and the fix moves no page toward a judgment);
+leaving the regressions for after the pull request (a known false pass of the branch's own making, shipped); fixing
+only the two findings the review marked for before the push (C60-F1 and F6), when the rest hold too. Trigger: as
+above.

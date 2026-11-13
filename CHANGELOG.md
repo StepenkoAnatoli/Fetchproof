@@ -5,6 +5,32 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: an `<svg>` or a `<math>` nested in one an HTML block left open, a void element past an `<svg>` its block
+  opened with an end tag after it, and a line with no `|` that a carriage return alone parts straight under a table no
+  longer let the reader judge a page GitHub shows otherwise than it reads it; a later table in a closed block, a line
+  under a table the kit does not read as plain text, and one JavaScript's trim empties are named as GitHub shows them;
+  the frozen corpus takes the pages of the re-review of 4b51608** (the re-review of the reader commits 2a94f04 and
+  4b51608, C60-F1 to F7; ADR-0203, ADR-0207 and ADR-0239, amended). GitHub reads an `<svg>` or a `<math>` an HTML block
+  leaves open as a stack of open elements: one nested in it - in a later block, a paragraph or a heading - is closed by
+  its own end tag, and the outer one stays open, so GitHub showed nothing past the next `<hr>`, `<br>` or `<img>`, or
+  in its markdown rendering past the next thematic break. The reader kept one record of the element left open, read
+  the nested element's end tag as closing it, or a nested `<svg>` as taking the place of one only the gfm rendering
+  held open, and judged the table below: 14 pages, nine of them regressions of the fix for the reader gate's third
+  batch. It counts the elements open for each rendering and name now. A void element past an `<svg>` its block opened
+  was cleared by a later end tag of an element the block opened above the svg, matched by name alone, which on seven
+  pages closed nothing that held it: no end tag clears it now, and the shapes GitHub shows, among them
+  `<div><svg><img src="x.png"></div>`, are refused, named. A line with no `|` that a carriage return alone parts,
+  under the last row, ended the table unnamed while GitHub showed its parts and the rows below it as rows: it is named
+  now, with the blank line it lacks. The words: a later table in a closed block is one GitHub does not show as a table
+  (a fence shows it as code), and class 3's rule is said as the reader draws it, the block's first line not read and
+  its end marker alone on its last; a line under a table the kit does not read as plain text is named by its first
+  such character, where it was called Markdown or HTML; a line the kit's trim empties is named by its characters. The
+  reader is linear again on many tables in one closed block and on many elements in one HTML block. The writers write
+  each shape escaped already, and refuse such a file. The frozen GitHub corpus (ADR-0239) takes 73 of the review's 75
+  pages, rendered in both modes when it composed them, with no call to GitHub: 6,798 pages, 3.68 MB, scanned for paths
+  and secrets. It reads with no false pass, where the code before had 23, and 461 over-refusals, each named; the loop
+  of batches stays closed.
+
 - **Fixed: the commit gate prints a `cd` or a restore only where cmd.exe, PowerShell and sh all read it as written; a
   folder whose name holds hidden text is named escaped; a refused `--out` through a link names the link's target
   escaped; a lock refusal's command reaches the lock; `research --status` escapes the providers it reads; the misspelled
@@ -213,10 +239,14 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   straight under its last row that starts no block of its own, a line with no `|` too: the reader ended the table
   there and judged it while GitHub showed a row more. A line of plain text there is read as the row GitHub shows now,
   named with the blank line it lacks (a prose line under DISCOVERY's table is then a row with no ID of the table's, and
-  the checks say so); a line of Markdown or HTML ends the table, named. A `<select>` or a `<template>` in the table
-  GitHub writes into a tag an HTML block leaves open, whose cells are no cells, is read so. A later table in a closed
-  comment, fence, `<script>` or `<pre>` is a copy GitHub shows as text only where the block holds nothing else: one
-  that holds other text took in the table the file means on one page, and the page is refused now. The writers write
+  the checks say so); a line holding a character the kit does not read as plain text ends the table, named by that
+  character (corrected in place, 2026-11-13: this said a line of Markdown or HTML, which a colon or a letter past
+  ASCII, shown as typed, is not). A `<select>` or a `<template>` in the table GitHub writes into a tag an HTML block
+  leaves open, whose cells are no cells, is read so. A later table in a closed comment, fence, `<script>` or `<pre>` is
+  a copy GitHub does not show as a table only where the block holds nothing past its first line but the table, blank
+  lines and its end marker alone (corrected in place, 2026-11-13: this said a copy GitHub shows as text, which a comment
+  hides, only where the block holds nothing else): one that holds other text took in the table the file means on one
+  page, and the page is refused now. The writers write
   each shape escaped already, and add a row below a line GitHub reads as a row. A sentinel line GitHub writes into an
   HTML block's raw HTML, with no blank line above it, is text both modes show: the gate's verdicts count it as shown
   now. The frozen GitHub corpus (ADR-0239) takes the batch's 22 pages that add a verdict and 34 seeds, and records the
