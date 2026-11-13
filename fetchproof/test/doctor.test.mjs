@@ -1018,6 +1018,31 @@ test('doctor shows the edit hook\'s failure fields, and warns when they are not 
   }
 });
 
+// The phase-2 review of the gates and hooks (2026-11-10), F5: a fail-closed machine that registered the edit hook
+// before ADR-0245 and updates the kit keeps the registration it had - install.mjs deploys the kit and leaves the
+// runtime's settings alone; only install-hooks writes them - and doctor's warning gave a cause that had not
+// happened: "the posture changed after the install, or the registration was edited". The registration every kit
+// before ADR-0245 wrote, `{ type, command }`, is named as that, with the update that keeps it, beside the fix.
+test('doctor names a registration an older kit wrote, which an update keeps, as a cause on a fail-closed machine', () => {
+  const root = makeProject();
+  const command = `node "${path.join(KIT_HOME, 'hooks', 'edit-gate.mjs')}"`;
+  const gateEdit = (config, fields) => {
+    const m = machine({ config, settings: { hooks: { PreToolUse: [{ matcher: MATCHER, hooks: [{ type: 'command', command, ...fields }] }] } } });
+    const gitEnv = { ...m.env, GIT_CONFIG_GLOBAL: path.join(m.dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
+    return find(gateHealth(root, { env: gitEnv, gitPaths: { env: gitEnv, cwd: root }, record: false }), 'gate-edit');
+  };
+  const older = gateEdit({ failOpen: false }, {});
+  assert.equal(older.severity, 'warn', older.detail);
+  assert.ok(older.detail.includes('it was registered before the kit wrote onFailure for a fail-closed machine (ADR-0245)'), older.detail);
+  assert.ok(older.detail.includes('install.mjs'), `the update that keeps it is not named: ${older.detail}`);
+  assert.ok(older.detail.includes('the posture changed after the install'), `the other causes are gone: ${older.detail}`);
+  assert.ok(older.fix.includes('--edit-only'), older.fix);
+  // A field no kit wrote - "continue", set by hand - is not an older kit's registration.
+  const edited = gateEdit({ failOpen: false }, { onFailure: 'continue', timeout: GATE_REST_S });
+  assert.equal(edited.severity, 'warn', edited.detail);
+  assert.ok(!edited.detail.includes('registered before the kit wrote onFailure'), edited.detail);
+});
+
 test('gateHealth names an absent commit gate and the command that installs it', () => {
   const dir = makeProject();
   const { env } = machine({ settings: {} });

@@ -69,6 +69,14 @@ const failClosed = (why) => {
 let payload = {};
 try {
   payload = JSON.parse(fs.readFileSync(0, 'utf8') || '{}');
+  // JSON that parses to something other than an object is no payload either: the hook cannot tell
+  // which file the call edits, so it is answered as one that does not parse. It was read as {} and
+  // judged by the cwd - "not a gated project" in an ungated folder, under hard-block on a fail-closed
+  // machine too (the phase-2 review of the gates and hooks, 2026-11-10, F8).
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    const kind = payload === null ? 'JSON null' : Array.isArray(payload) ? 'a JSON array' : `a JSON ${typeof payload}`;
+    throw new TypeError(`it parses to ${kind}, not to an object`);
+  }
 } catch (err) {
   // A payload shape that changes upstream must not block the operator's work on a fail-open
   // machine. A fail-closed one does not allow it unjudged anywhere: with no payload the hook
@@ -86,8 +94,7 @@ try {
 
 // Valid JSON that is not an object (`null`, a number, an array) is no payload, and only a
 // string is a path: either had crashed the hook with a raw stack on every Edit (2026-09-29,
-// Arena break test), where an unparsable payload is allowed with a note.
-if (!payload || typeof payload !== 'object' || Array.isArray(payload)) payload = {};
+// Arena break test). The first is answered above, as a payload that does not parse is.
 const pathOf = (value) => (typeof value === 'string' && value ? value : '');
 const cwd = path.resolve(pathOf(payload.cwd) || pathOf(payload.project_dir) || process.cwd());
 
@@ -188,6 +195,13 @@ function projectRoot(dir) {
 // for a file inside a research/ that cannot be read, every folder between is unreadable because that
 // one is. The walk still goes on to a project above it, whose verdict stands; below a gated top
 // level, which judges alone (ADR-0182), it decides nothing.
+//
+// A bound whose own research/ could not be looked at judges nothing: the posture decides what the
+// file would be (ADR-0214, decision 4) - after the guards of the readable projects below it, which
+// hold whatever the verdict. They had been skipped, the posture asked as soon as the bound was met,
+// and a capture typed into packages/a/research/raw/ below such a top level was allowed with a note on
+// a fail-open machine (the phase-2 review of the gates and hooks, 2026-11-10, F3). Such a target
+// carries `guards` and the bound as `unsure`, and no `root`.
 function projectsOf(file) {
   const ancestors = [];
   for (let d = path.dirname(file); ; d = path.dirname(d)) {
@@ -199,23 +213,33 @@ function projectsOf(file) {
   if (!ancestors.some((d) => isGated(d) !== false)) return null;
   let existing = path.dirname(file);
   while (!fs.existsSync(existing) && path.dirname(existing) !== existing) existing = path.dirname(existing);
-  const bound = repositoryTop(existing) ?? (within(cwdRoot(), file) ? cwdRoot() : null);
+  const bound = repositoryTop(existing) ?? cwdBound(file);
+  if (bound === false) return { unsure: { dir: cwd, state: gatedState(cwd) } };
   if (!bound) return null;
-  const boundGated = gated(bound);
+  const top = gatedState(bound);
   const below = [];
   let unsure = null;
   for (const d of ancestors) {
     if (d === bound || !within(bound, d)) continue;
     const state = projectBelowTopState(d);
     if (state.project) below.push(d);
-    else if (state.project === null && !below.length && !boundGated) unsure = { dir: d, state };
+    else if (state.project === null && !below.length && top.gated === false) unsure = { dir: d, state };
   }
-  const guards = boundGated ? [...below, bound] : below;
+  if (top.gated === null) return { guards: below, unsure: { dir: bound, state: top } };
+  const guards = top.gated ? [...below, bound] : below;
   if (!guards.length) return unsure ? { unsure } : null;
-  return { root: boundGated ? bound : below[0], guards, unsure };
+  return { root: top.gated ? bound : below[0], guards, unsure };
 }
 let cwdProject;
 const cwdRoot = () => (cwdProject ??= projectRoot(cwd));
+// Outside a repository the cwd's project bounds the walk; a cwd whose own markers could not be looked
+// at is that bound, unknown, as a repository's top level can be. A file outside such a cwd stays the
+// posture's, as it was when the cwd's project was asked first: `false`, and the caller carries the cwd
+// as `unsure` - after the guards of the call's other targets, which the posture had come before.
+function cwdBound(file) {
+  if (gatedState(cwd).gated !== null) return within(cwdRoot(), file) ? cwdRoot() : null;
+  return within(cwd, file) ? cwd : false;
+}
 
 // The files this call edits, each with the project that judges it. Every target must be phase-1
 // work to pass unjudged; a call that names no file is judged by the cwd, as it always was.
@@ -229,18 +253,35 @@ const judged = targets.length
 // A folder a target may belong to and the gate could not look at: a deny or an ask from the
 // projects found still stands, and an allow is the posture's to give (ADR-0235).
 const unsure = placed.find((t) => t.unsure)?.unsure ?? null;
-const allow = (reason) => (unsure ? cannotTell(unsure.dir, unsure.state) : emit('allow', reason));
-
-if (!judged.length) allow('not a gated project');
+// A call of a tool the kit registers this hook for (`MATCHER` in lib/installer.mjs) that names no
+// file is judged by the cwd, and what that does not allow stands; what it allows is the posture's,
+// since the hook cannot tell which file the call edits, and research/raw/ and GATE_OFF are denied
+// whatever the verdict. It was allowed whenever the cwd allowed it, "not a gated project" in an
+// ungated folder, on a fail-closed machine too (the phase-2 review of the gates and hooks,
+// 2026-11-10, F8). Another tool's call names no file of its own, and is judged by the cwd as before.
+const FILE_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
+const unnamed = !targets.length && FILE_TOOLS.includes(payload.tool_name);
+function cannotName(reason) {
+  const why = `this ${payload.tool_name} call names no file (no tool_input.file_path or notebook_path), so the edit gate cannot tell which file it edits`;
+  if (failOpen()) {
+    process.stderr.write(`edit gate: ${why} - allowing\n`);
+    emit('allow', `${why}; judged by the cwd: ${reason}`);
+  }
+  process.stderr.write(`edit gate: ${why} - not allowing (failOpen: false)\n`);
+  return failClosed(why);
+}
+const allow = (reason) => (unsure ? cannotTell(unsure.dir, unsure.state) : unnamed ? cannotName(reason) : emit('allow', reason));
 
 // research/raw/ is written by the collector and nothing else: captures and the ledger are
 // fetched, never typed (AGENTS.md), and a ledger line forged with a correct hash and chain
 // link would pass preflight. So an edit there is denied whatever the verdict - only the
-// two deliberate off-switches, editGate.mode=off and research/GATE_OFF, let it through.
+// two deliberate off-switches, editGate.mode=off and research/GATE_OFF, let it through. Asked of
+// every target before anything allows, a target no project judges included: below a bound the
+// gate could not look at, the projects found still guard it (`projectsOf`).
 const gateOffIn = (root) => path.resolve(root, PATHS.gateOff);
 const offSwitched = (root) => loadConfig().editGate.mode === 'off' || fs.existsSync(gateOffIn(root));
-const guarded = (t, inside) => t.file && t.guards.some((g) => within(inside(g), t.file) && !offSwitched(g));
-if (judged.some((t) => guarded(t, (g) => path.resolve(g, PATHS.raw)))) {
+const guarded = (t, inside) => t.file && (t.guards ?? []).some((g) => within(inside(g), t.file) && !offSwitched(g));
+if (placed.some((t) => guarded(t, (g) => path.resolve(g, PATHS.raw)))) {
   emit('deny', `${PATHS.raw}/ holds fetched evidence: captures and the hash-chained ledger are written only by `
     + `research.mjs, never by hand. Collect the page with research.mjs (it records the fetch), and put `
     + `your reading of it in ${PATHS.evidence}.`);
@@ -249,10 +290,12 @@ if (judged.some((t) => guarded(t, (g) => path.resolve(g, PATHS.raw)))) {
 // had disabled both gates before any failing verdict was judged (2026-10-10 audit).
 // Descendants count too: creating GATE_OFF/note creates the directory that existsSync
 // accepts as the override. Keep the same deliberate off-switches as the raw guard.
-if (judged.some((t) => guarded(t, gateOffIn))) {
+if (placed.some((t) => guarded(t, gateOffIn))) {
   emit('deny', `${PATHS.gateOff} is an operator override that disables both gates, not phase-1 research. `
     + 'Ask the operator to choose an override; close the unknowns with fetched evidence to pass the gate.');
 }
+
+if (!judged.length) allow('not a gated project');
 const owed = judged.filter((t) => !t.file || !isPhaseOneEdit(t.root, t.file));
 if (!owed.length) {
   allow('phase-1 work: research/ and the project\'s own scaffolding are what phase 1 edits');

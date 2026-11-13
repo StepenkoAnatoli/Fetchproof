@@ -180,28 +180,43 @@ fail_open_in() {
   grep -q '"failOpen"[[:space:]]*:[[:space:]]*true' "$1"
 }
 
+# Whether $1 has the shape this reader takes for "parses to a JSON object": a regular file whose first
+# character but white space is `{` and whose last is `}`. A leading UTF-8 byte-order mark (Windows
+# Notepad writes one) is not part of the JSON, as parseJson in lib/core.mjs drops it; without this the
+# config read as unreadable.
+object_shaped() {
+  [ -f "$1" ] || return 1
+  _bom=$(printf '\357\273\277')
+  _first=$(tr -d '[:space:]' < "$1" | sed "1s/^$_bom//" | cut -c1)
+  _last=$(tr -d '[:space:]' < "$1" | sed 's/.*\(.\)$/\1/')
+  [ "$_first" = "{" ] && [ "$_last" = "}" ]
+}
+
+# A path where nothing is, is absent: the fail-open default answers. Anything else there that is not
+# a config this reader can read - a folder included, which it had read as absent while lib/machine.mjs
+# found a path that holds no config and failed closed - is unreadable, and a snapshot is held only in
+# the shape a config is read in: the module holds one that parses to an object, and a snapshot of any
+# other shape, `[1, 2]` or one cut short, had been grepped for "failOpen" here and read fail-open (the
+# phase-2 review of the gates and hooks, 2026-11-10, F7).
 posture_without_kit() {
   _file="$1"
-  [ -f "$_file" ] || return 0                       # absent: the fail-open default answers
+  [ -e "$_file" ] || return 0
 
-  # A leading UTF-8 byte-order mark (Windows Notepad writes one) is not part of the JSON,
-  # as parseJson in lib/core.mjs drops it; without this the config read as unreadable.
-  _bom=$(printf '\357\273\277')
-  _first=$(tr -d '[:space:]' < "$_file" | sed "1s/^$_bom//" | cut -c1)
-  _last=$(tr -d '[:space:]' < "$_file" | sed 's/.*\(.\)$/\1/')
-  if [ "$_first" = "{" ] && [ "$_last" = "}" ]; then
+  if object_shaped "$_file"; then
     fail_open_in "$_file" || return 1
     return 0
   fi
+  _unread="does not parse"
+  [ -f "$_file" ] || _unread="is not a file"
 
   # unreadable: hold the last config that parsed, and with nothing to hold, fail CLOSED.
   _snapshot="$_file.last-good"
-  if [ -f "$_snapshot" ]; then
+  if object_shaped "$_snapshot"; then
     fail_open_in "$_snapshot" || return 1
-    echo "research gate: $_file does not parse; using the last config that parsed" >&2
+    echo "research gate: $_file $_unread; using the last config that parsed" >&2
     return 0
   fi
-  echo "research gate: $_file does not parse and there is no last-good snapshot - failing CLOSED" >&2
+  echo "research gate: $_file $_unread and there is no last-good snapshot that parses - failing CLOSED" >&2
   return 2
 }
 

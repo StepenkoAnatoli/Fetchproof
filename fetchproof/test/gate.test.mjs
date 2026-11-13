@@ -11,6 +11,7 @@ import { evaluate, isGated, splitPathList, architectureMapBreach, loadGateConfig
 // The suite budget's helpers are read off the namespace, so a missing one fails its own test, not the file.
 import * as gateLib from '../lib/gate.mjs';
 import { GATE_MARKERS, TEMPLATE_DIR } from '../lib/scaffold.mjs';
+import { MATCHER } from '../lib/installer.mjs';
 
 describe('gate');
 
@@ -1216,6 +1217,71 @@ test('the edit gate honours failOpen: false on a payload it cannot read', () => 
   assert.equal(run(outside, { failOpen: true }).permissionDecision, 'allow');
 });
 
+// The phase-2 review of the gates and hooks (2026-11-10), F8: a payload that parses but is not an object - null,
+// an array, a string, a number - was turned into {} and judged by the cwd: in an ungated folder "not a gated
+// project", allowed on a fail-closed machine under hard-block too. The test above is the rule d76e696 set for a
+// payload that does not parse: with no payload the hook cannot tell which file the call edits, and research/raw/
+// and GATE_OFF are denied whatever the verdict. A payload that is not an object goes to the posture the same way.
+test('the edit gate sends a payload that parses but is not an object to the posture, as one that does not parse', () => {
+  const outside = tempDir();
+  const run = (input, settings) => {
+    const config = path.join(tempDir(), 'fp.json');
+    if (settings) writeJson(config, settings);
+    const r = spawnSync(process.execPath, [path.join(KIT_ROOT, 'hooks', 'edit-gate.mjs')], {
+      input, cwd: outside, encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: config },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout).hookSpecificOutput;
+  };
+  for (const input of ['null', '[]']) {
+    const asked = run(input, { failOpen: false });
+    assert.equal(asked.permissionDecision, 'ask', `${input}: ${asked.permissionDecisionReason}`);
+    assert.ok(asked.permissionDecisionReason.includes('could not read this call\'s payload'), `${input}: ${asked.permissionDecisionReason}`);
+    assert.ok(asked.permissionDecisionReason.includes('failOpen: false'), `${input}: ${asked.permissionDecisionReason}`);
+    assert.equal(run(input, { failOpen: false, editGate: { mode: 'hard-block' } }).permissionDecision, 'deny', input);
+    const open = run(input, null);
+    assert.equal(open.permissionDecision, 'allow', `${input}: a fail-open machine keeps its answer - ${open.permissionDecisionReason}`);
+    assert.ok(open.permissionDecisionReason.includes('could not read this payload'), `${input}: ${open.permissionDecisionReason}`);
+  }
+  for (const input of ['"x"', '5']) assert.equal(run(input, { failOpen: false }).permissionDecision, 'ask', input);
+});
+
+// The same finding's other half: a call of a tool the kit registers the hook for - Edit, Write, MultiEdit,
+// NotebookEdit - whose payload names neither file_path nor notebook_path was judged by the cwd alone, and an
+// ungated cwd allowed it on a fail-closed machine. It is still judged by the cwd (ADR-0182: a failing project there
+// asks, on a fail-open machine too), and what that allows is the posture's: the hook cannot tell which file it edits.
+test('a file tool\'s call that names no file is judged by the cwd, and what that allows is the posture\'s', () => {
+  const outside = tempDir();
+  const failing = makeProject();
+  const run = (cwd, tool, settings, toolInput = { path: path.join(cwd, 'research', 'raw', 'typed.md') }) => {
+    const config = path.join(tempDir(), 'fp.json');
+    if (settings) writeJson(config, settings);
+    const r = spawnSync(process.execPath, [path.join(KIT_ROOT, 'hooks', 'edit-gate.mjs')], {
+      input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: tool, cwd, tool_input: toolInput }),
+      encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: config },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout).hookSpecificOutput;
+  };
+  // Every tool the installer registers the hook for: the hook's list is held to the matcher.
+  for (const tool of MATCHER.split('|')) {
+    const asked = run(outside, tool, { failOpen: false });
+    assert.equal(asked.permissionDecision, 'ask', `${tool}: ${asked.permissionDecisionReason}`);
+    assert.ok(asked.permissionDecisionReason.includes('names no file'), `${tool}: ${asked.permissionDecisionReason}`);
+  }
+  assert.equal(run(outside, 'Write', { failOpen: false, editGate: { mode: 'hard-block' } }).permissionDecision, 'deny');
+  assert.equal(run(outside, 'Write', { failOpen: false, editGate: { mode: 'off' } }).permissionDecision, 'allow', 'mode off is off');
+  const open = run(outside, 'Write', null);
+  assert.equal(open.permissionDecision, 'allow', `a fail-open machine allows it, with a note: ${open.permissionDecisionReason}`);
+  assert.ok(open.permissionDecisionReason.includes('names no file'), open.permissionDecisionReason);
+  // What the cwd's project does not allow stands, on a fail-open machine too.
+  const asked = run(failing, 'Write', null, {});
+  assert.equal(asked.permissionDecision, 'ask', asked.permissionDecisionReason);
+  assert.ok(asked.permissionDecisionReason.includes('the build is not ready'), asked.permissionDecisionReason);
+  // A tool the kit does not register the hook for names no file of its own, and is judged by the cwd as before.
+  assert.equal(run(outside, 'Bash', { failOpen: false }, { command: 'ls' }).permissionDecision, 'allow');
+});
+
 // The same audit finding's second branch: an error inside the verdict was allowed whatever the
 // posture. No input is known to reach it, so the hook's text is checked: the catch asks the
 // posture before it allows, and a fail-closed machine answers in the configured mode.
@@ -1334,6 +1400,60 @@ test('the edit gate sends a file below the top level whose project it cannot loo
   assert.equal(passed.permissionDecision, 'allow', passed.permissionDecisionReason);
   assert.match(passed.permissionDecisionReason, /could not tell whether .+vendor.y is a gated project/, passed.permissionDecisionReason);
   assert.equal(hook(path.join(y, 'src', 'f.js'), unreadableY, { failOpen: false }).permissionDecision, 'ask');
+});
+
+// The phase-2 review of the gates and hooks (2026-11-10), F3: with the top level's research/ unreadable, the edit
+// gate asked the posture as soon as it met the top level, before the research/raw/ and GATE_OFF guards of a
+// readable kit project below it - which hold for every project above the file, whatever the verdict (ADR-0182) - so
+// a capture typed into packages/a/research/raw/ was allowed with a note on a fail-open machine, where the hook had
+// denied it under every posture. The guards hold again; a top level the gate cannot look at still leaves the
+// verdict to the posture (ADR-0214: the projects below it are not judged). Outside a repository the cwd's project
+// is that bound, and the same holds there; a file outside such a cwd stays the posture's, as it was.
+test('the edit gate keeps the research/raw/ and GATE_OFF guards of a project below a top level it cannot look at', () => {
+  requireGit('a project below the repository root');
+  const LF = String.fromCharCode(10);
+  const top = tempDir('fp-edit-unreadable-top-');
+  assert.equal(spawnSync('git', fixtureInitArgs(), { cwd: top }).status, 0);
+  const outside = tempDir('fp-edit-unreadable-cwd-');
+  for (const dir of [top, outside]) {
+    writeText(path.join(dir, 'research', 'DISCOVERY.md'), `# Discovery${LF}`);
+    const a = makeProject(path.join(dir, 'packages', 'a'));
+    const preload = unreadablePreload(path.join(dir, 'research'));
+    const hook = (file, settings) => {
+      const config = path.join(tempDir(), 'fp.json');
+      if (settings) writeJson(config, settings);
+      const r = spawnSync(process.execPath, ['--import', preload, path.join(KIT_ROOT, 'hooks', 'edit-gate.mjs')], {
+        input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Write', cwd: dir, tool_input: { file_path: file, content: 'x' } }),
+        encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: config },
+      });
+      assert.equal(r.status, 0, r.stderr);
+      return JSON.parse(r.stdout).hookSpecificOutput;
+    };
+    const where = dir === top ? 'below a repository top level' : 'below the cwd, outside a repository';
+    const postures = dir === top ? [null, { failOpen: false }, { failOpen: false, editGate: { mode: 'hard-block' } }] : [null];
+    for (const settings of postures) {
+      const typed = hook(path.join(a, 'research', 'raw', 'typed.md'), settings);
+      assert.equal(typed.permissionDecision, 'deny', `${where}, ${JSON.stringify(settings)}: ${typed.permissionDecisionReason}`);
+      assert.ok(typed.permissionDecisionReason.includes('holds fetched evidence'), `${where}: ${typed.permissionDecisionReason}`);
+      const off = hook(path.join(a, 'research', 'GATE_OFF'), settings);
+      assert.equal(off.permissionDecision, 'deny', `${where}, ${JSON.stringify(settings)}: ${off.permissionDecisionReason}`);
+      assert.ok(off.permissionDecisionReason.includes('is an operator override'), `${where}: ${off.permissionDecisionReason}`);
+    }
+    // What is not guarded is still the posture's: allowed with a note on a fail-open machine.
+    const code = hook(path.join(a, 'src', 'app.js'), null);
+    assert.equal(code.permissionDecision, 'allow', `${where}: ${code.permissionDecisionReason}`);
+    assert.ok(code.permissionDecisionReason.includes('could not tell whether'), `${where}: ${code.permissionDecisionReason}`);
+    if (dir === top) assert.equal(hook(path.join(a, 'src', 'app.js'), { failOpen: false }).permissionDecision, 'ask', where);
+    if (dir === outside) {
+      // A file in a gated folder outside that cwd, and outside every repository, is not made "not a gated project".
+      const elsewhere = tempDir('fp-edit-elsewhere-');
+      writeText(path.join(elsewhere, 'research', 'DISCOVERY.md'), `# Discovery${LF}`);
+      const away = hook(path.join(elsewhere, 'src', 'app.js'), null);
+      assert.equal(away.permissionDecision, 'allow', `a file outside the cwd: ${away.permissionDecisionReason}`);
+      assert.ok(away.permissionDecisionReason.includes('could not tell whether'), `a file outside the cwd: ${away.permissionDecisionReason}`);
+      assert.equal(hook(path.join(elsewhere, 'src', 'app.js'), { failOpen: false }).permissionDecision, 'ask', 'a file outside the cwd');
+    }
+  }
 });
 
 // The same finding at commit time: where git could not list the tracked contracts each folder is

@@ -379,6 +379,24 @@ test('nothing says --fail-closed inverts the fail-open posture, and install-hook
   assert.ok(help.includes('FETCHPROOF_CONFIG') && help.includes('at each commit'), `install-hooks --help does not say where and when the commit hook reads the posture:${LF}${help}`);
 });
 
+// The phase-2 review of the gates and hooks (2026-11-10), F4: `install-hooks --help` and CONTEXT.md's **fail open**
+// said the commit hook reads the file FETCHPROOF_CONFIG names, else ~/.agents/fetchproof.config.json - the hook as it
+// was before it read the file configPath names (ADR-0234). With FETCHPROOF_HOME set it reads fetchproof.config.json
+// beside the folder that names, as README.md says, so an operator who followed either text and made the machine
+// fail-closed in the profile's file left it fail-open. Both name the three files in the hook's order.
+test('install-hooks --help and CONTEXT.md name the config beside FETCHPROOF_HOME\'s folder, in the order the hook reads them', () => {
+  const LF = String.fromCharCode(10);
+  const help = readDoc('fetchproof/bin/install-hooks.mjs').split('--fail-closed  ')[1]?.split('process.exit(0)')[0] ?? '';
+  assert.ok(help.includes('at each commit'), 'the paragraph of install-hooks --help was not found - this test is vacuous');
+  const failOpen = readDoc('CONTEXT.md').split(LF).find((line) => line.startsWith('| **fail open** |')) ?? '';
+  assert.ok(failOpen.includes('FETCHPROOF_CONFIG'), 'the fail open term was not found - this test is vacuous');
+  for (const [where, text] of [['install-hooks --help', help.split(LF).join(' ')], ['CONTEXT.md, fail open', failOpen]]) {
+    const order = ['FETCHPROOF_CONFIG', 'FETCHPROOF_HOME', '~/.agents/fetchproof.config.json'].map((name) => text.indexOf(name));
+    assert.ok(order[0] >= 0 && order[0] < order[1] && order[1] < order[2],
+      `${where} does not name the config beside FETCHPROOF_HOME's folder between FETCHPROOF_CONFIG's and the profile's:${LF}${text}`);
+  }
+});
+
 // FETCHPROOF_ALLOW_UNSUP (2026-09-30, ADR-0108): a contributor with no Python can ask for
 // a green LOCAL run, told plainly that it was not a full pass; CI ignores the opt-in, so a
 // missing interpreter there still blocks. Exercised on a real run of one group that needs

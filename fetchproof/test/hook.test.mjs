@@ -457,9 +457,85 @@ test('a kit that cannot load is decided by the posture: allowed with a line when
   assert.match(closed.stderr, /BLOCKING \(fail-closed\)/);
 });
 
+// The phase-2 review of the gates and hooks (2026-11-10), F2: an install cut short between bin/ and lib/ - deploy
+// copies the kit file by file, bin/ before lib/ - leaves this bin/gate.mjs beside an older lib/gate.mjs that loads
+// and links but has no gatedState. The name read undefined, the first call to it threw outside every try, and
+// node's own exit 1 read as a block in every repository on the machine, on a fail-open one too: the state
+// ADR-0214 set out to end. The kit-cannot-load tests above use a module that throws or is cut short, so they
+// passed; this one keeps a lib/ that loads, as an older kit's does.
+test('an older lib/ that lacks a name bin/gate.mjs takes is a kit that cannot load: exit 2, for the posture', () => {
+  const dir = plainRepo();
+  const kept = Object.keys(gateLib).filter((name) => name !== 'gatedState' && name !== 'unreadableMarker');
+  const older = brokenKit({ 'gate.mjs': (real) => `export { ${kept.join(', ')} } from ${real};
+` });
+  const cli = spawnSync(process.execPath, [path.join(older, 'bin', 'gate.mjs'), '--gate', 'commit'], {
+    cwd: dir, encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: isolatedConfig() },
+  });
+  assert.equal(cli.status, 2, `exit ${cli.status}, which the hook reads as a block:\n${cli.stdout}${cli.stderr}`);
+  assert.ok(cli.stderr.startsWith('gate: internal error - the kit could not load ('), cli.stderr);
+  assert.ok(cli.stderr.includes('gatedState'), `it does not name what the older lib/ lacks: ${cli.stderr}`);
+  assert.ok(cli.stderr.includes('install.mjs'), `it does not name the remedy: ${cli.stderr}`);
+  assert.ok(!cli.stderr.includes('TypeError'), `node's own error reached the operator: ${cli.stderr}`);
+
+  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
+  const open = runHook(dir, { env: { FETCHPROOF_HOME: older, FETCHPROOF_CONFIG: path.join(tempDir(), 'absent.json') } });
+  assert.equal(open.status, 0, `an upgrade cut short blocked a repository that does not use the kit:\n${open.stdout}${open.stderr}`);
+  assert.ok(open.stderr.includes('the gate reported an internal error - allowing this commit (fail-open)'), open.stderr);
+  const closed = runHook(dir, { env: { FETCHPROOF_HOME: older, FETCHPROOF_CONFIG: isolatedConfig({ failOpen: false }) } });
+  assert.equal(closed.status, 1, `${closed.stdout}${closed.stderr}`);
+  assert.ok(closed.stderr.includes('BLOCKING (fail-closed)'), closed.stderr);
+});
+
+// The phase-2 review of the gates and hooks (2026-11-10), F1: at a top level with no gate marker - a monorepo whose
+// kit projects sit below it (#309) - a staged list git cannot give was answered "not gated", exit 0, and the hook
+// allowed the commit on every machine, a fail-closed one included, while the same commit with a readable list is
+// blocked by the failing project below. ADR-0214 decision 2 lists reading the staged list at an ungated top level
+// among the errors the posture decides: exit 2. An index git cannot read stands in for the failure; a list over
+// the 64 MiB a git read may return is the natural one. Outside a repository there is no list to read, and a folder
+// with no gate marker stays ungated.
+test('a staged list git cannot give at an ungated top level goes to the posture, not "not gated"', () => {
+  const top = tempDir('fp-hook-unlisted-');
+  git(top, fixtureInitArgs());
+  git(top, ['config', 'user.email', 'fixture@example.invalid']);
+  git(top, ['config', 'user.name', 'Fixture']);
+  scaffoldProject(path.join(top, 'packages', 'a'), { topic: 'Anything', kit: KIT_ROOT });
+  writeText(path.join(top, 'packages', 'a', 'src', 'app.js'), `export const app = 1;
+`);
+  git(top, ['add', '-A', '-f']);
+  const unread = path.join(tempDir('fp-hook-unlisted-index-'), 'index');
+  writeText(unread, `not an index
+`);
+  const gate = (cwd, env) => spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'gate.mjs'), '--gate', 'commit'], {
+    cwd, encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: isolatedConfig(), ...env },
+  });
+  const listed = gate(top, {});
+  assert.equal(listed.status, 1, `the failing project below the top level was not judged:\n${listed.stdout}${listed.stderr}`);
+  assert.ok(listed.stderr.includes('BLOCKED in packages/a'), listed.stderr);
+  assert.notEqual(spawnSync('git', ['diff', '--cached', '--name-only'], { cwd: top, env: { ...process.env, GIT_INDEX_FILE: unread } }).status, 0,
+    'the fixture did not break `git diff --cached`, so this test proves nothing');
+  const unlisted = gate(top, { GIT_INDEX_FILE: unread });
+  assert.equal(unlisted.status, 2, `exit ${unlisted.status}: a list git could not give was read as nothing to judge:\n${unlisted.stdout}${unlisted.stderr}`);
+  assert.ok(unlisted.stderr.includes('gate: internal error - git could not list the staged paths'), unlisted.stderr);
+  // Outside a repository: no list, nothing staged, nothing gated - as before.
+  const outside = tempDir('fp-hook-unlisted-outside-');
+  writeText(path.join(outside, 'notes.txt'), `not a repository
+`);
+  const plain = gate(outside, {});
+  assert.equal(plain.status, 0, `a folder outside any repository was not left ungated:\n${plain.stdout}${plain.stderr}`);
+
+  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
+  const closed = runHook(top, { env: { GIT_INDEX_FILE: unread, FETCHPROOF_CONFIG: isolatedConfig({ failOpen: false }) } });
+  assert.equal(closed.status, 1, `a fail-closed machine let through a commit no project was judged for:\n${closed.stdout}${closed.stderr}`);
+  assert.ok(closed.stderr.includes('BLOCKING (fail-closed)'), closed.stderr);
+  const open = runHook(top, { env: { GIT_INDEX_FILE: unread, FETCHPROOF_CONFIG: path.join(tempDir(), 'absent.json') } });
+  assert.equal(open.status, 0, `${open.stdout}${open.stderr}`);
+  assert.ok(open.stderr.includes('allowing this commit (fail-open)'), open.stderr);
+});
+
 // The one deliberate duplication in the kit: the hook's posture reader. The pin covers
 // EVERY state, not just the two the readers used to have, and each row sets BOTH files
-// so no row inherits state from the row above it.
+// so no row inherits state from the row above it. FOLDER: a folder where the config should be.
+const FOLDER = Symbol('a folder');
 const POSTURE_ROWS = [
   { name: 'absent', config: null, snapshot: null, exit: 0 },
   { name: 'readable, fail-open', config: '{"failOpen": true}', snapshot: '{"failOpen": true}', exit: 0 },
@@ -482,13 +558,22 @@ const POSTURE_ROWS = [
   { name: 'unreadable, a JSON array', config: '[1,2]', snapshot: null, exit: 2 },
   { name: 'unreadable, a JSON string', config: '"hello"', snapshot: null, exit: 2 },
   { name: 'unreadable array, snapshot fail-closed', config: '[1,2]', snapshot: '{"failOpen": false}', exit: 1 },
+  // The phase-2 review of the gates and hooks (2026-11-10), F7: the sh reader read a folder at the config's path as
+  // no config, fail-open, where the module finds a path that is there and holds no config it can read; and it
+  // grepped a snapshot for "failOpen" whatever the snapshot held, where the module holds one only when it parses to
+  // an object - so `[1, 2]`, or a snapshot cut short before its failOpen, read as fail-open here.
+  { name: 'a folder where the config should be', config: FOLDER, snapshot: null, exit: 2 },
+  { name: 'a folder where the config should be, snapshot fail-closed', config: FOLDER, snapshot: '{"failOpen": false}', exit: 1 },
+  { name: 'unreadable, snapshot a JSON array', config: '{"failOpen": fal', snapshot: '[1, 2]', exit: 2 },
+  { name: 'unreadable, snapshot that does not parse', config: '{"failOpen": fal', snapshot: '{"role": "builder"', exit: 2 },
 ];
 
 for (const row of POSTURE_ROWS) {
   test(`posture agreement (${row.name}): the sh reader and lib/machine.mjs give the same code`, () => {
     const dir = tempDir('fetchproof-posture-');
     const config = path.join(dir, 'fetchproof.config.json');
-    if (row.config !== null) writeText(config, row.config);
+    if (row.config === FOLDER) fs.mkdirSync(config);
+    else if (row.config !== null) writeText(config, row.config);
     if (row.snapshot !== null) writeText(`${config}.last-good`, row.snapshot);
 
     const fromModule = posture({ ...process.env, FETCHPROOF_CONFIG: config });
@@ -504,6 +589,20 @@ for (const row of POSTURE_ROWS) {
       `the hook's reader disagreed for "${row.name}": ${shell.stderr}`);
   });
 }
+
+// The same finding end to end, where the hook decides alone: no kit, and a folder where the config should be.
+// It said "the kit is not deployed ... - allowing this commit (fail-open)" where `gate.mjs --posture` says
+// fail-closed; and the reader's words for that config must not take the place of what the hook could not run.
+test('a folder where the config should be is decided as an unreadable config when the kit is missing', () => {
+  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
+  const dir = plainRepo();
+  const config = path.join(tempDir('fp-hook-config-folder-'), 'fetchproof.config.json');
+  fs.mkdirSync(config);
+  const result = runHook(dir, { env: { FETCHPROOF_HOME: path.join(tempDir(), 'nowhere'), FETCHPROOF_CONFIG: config } });
+  assert.equal(result.status, 1, `${result.stdout}${result.stderr}`);
+  assert.ok(result.stderr.includes('is not a file and there is no last-good snapshot that parses - failing CLOSED'), result.stderr);
+  assert.ok(result.stderr.includes('the kit is not deployed at') && result.stderr.includes('BLOCKING (fail-closed)'), result.stderr);
+});
 
 // #367: lib/machine.mjs resolves FETCHPROOF_CONFIG, which drops a trailing slash; the hook
 // tested `fp.json/` as typed, found no file and answered fail-open for a fail-closed machine.

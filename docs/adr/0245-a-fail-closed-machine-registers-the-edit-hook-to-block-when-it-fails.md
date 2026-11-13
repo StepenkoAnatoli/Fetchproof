@@ -1,6 +1,6 @@
 # ADR-0245 — On a fail-closed machine the edit hook is registered with `onFailure: "block"` and a 120 s timeout; doctor shows the registration and names one the posture does not match
 
-- **Date:** 2026-11-09
+- **Date:** 2026-11-09 (amended 2026-11-10, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/installer.mjs` (`installEditGate`, `failureFields`, `editGateRegistration`,
   `EDIT_GATE_TIMEOUT_S`, `ON_FAILURE_SINCE`), `fetchproof/lib/doctor.mjs` (the `gate-edit` finding),
@@ -177,3 +177,33 @@ another agent's test suite held the CPU at 49-99%:
 - The hooks reference changes the field - its name, values, default, the hook types or the version - when the
   page is collected again.
 - The owner changes D3 (option b).
+
+## Amendment, 2026-11-10 - an update keeps the registration it finds, and doctor and the docs say so
+
+The phase-2 review of the gates and hooks (2026-11-10, F5) found that the Consequences' "the
+registration follows the posture at install time" holds for `install-hooks.mjs`, which writes it, and
+not for `install.mjs`, which deploys an update of the kit and leaves the runtime's settings as they
+are. A fail-closed machine that registered the edit hook before this ADR keeps `{ type, command }`
+after it updates, so a hook that fails or stalls still lets the edit through there; the CHANGELOG
+said "There the hook is now registered", and doctor's warning gave it two causes that had not
+happened, "the posture changed after the install, or the registration was edited".
+
+Doctor's `gate-edit` warning now gives, for a registration with neither field - the shape every kit
+before this ADR wrote - that cause first: it was registered before the kit wrote `onFailure` for a
+fail-closed machine, and updating the kit with `install.mjs` leaves the registration as it was; the
+other two follow, and the fix is unchanged, `install-hooks.mjs --edit-only`. A field written by hand
+(`"continue"`) is not given that cause. The CHANGELOG entry and the README's `failOpen` row say to run
+`install-hooks.mjs --edit-only` once after updating the kit on a fail-closed machine.
+
+Rejected alternatives:
+
+- **`install.mjs` re-registers the edit hook.** The deploy would write the runtime's settings file,
+  which only `install-hooks` writes - where the operator chooses whether the edit gate is registered,
+  and how (`--git-only`, `--edit-only`, `--mode`) - and on a machine without the edit gate it would
+  register one.
+- **`install.mjs` checks the registration and prints the fix.** A new check in the deploy, under the
+  freeze, where doctor holds it already and a collector's next steps name `install-hooks.mjs` first.
+- **A doctor fail.** Decision 4's reason: the gate still runs and judges every edit.
+
+Tests: one, in the doctor group, red on 3211302 (the older registration on a fail-closed machine,
+and a hand-written `"continue"` not given the older kit's cause).

@@ -1,11 +1,13 @@
 # ADR-0234 — The commit hook reads its posture from the file `configPath` names, the one beside `FETCHPROOF_HOME`'s folder included
 
-- **Date:** 2026-11-09
+- **Date:** 2026-11-09 (amended 2026-11-10, below)
 - **Status:** accepted
 - **Area:** `fetchproof/githooks/pre-commit` (which file the posture reader reads: `agents_config`
   and the choice of `CONFIG`; its header); `README.md` ("When the commit gate cannot judge", the
   `failOpen` and `FETCHPROOF_CONFIG` rows, the paragraph under the variables); the githooks entry
-  and the machine seam of `docs/ARCHITECTURE.md`
+  and the machine seam of `docs/ARCHITECTURE.md`; by the amendment of 2026-11-10, the reader's
+  `posture_without_kit` and `object_shaped`, `fetchproof/bin/install-hooks.mjs`'s help and the
+  "fail open" term in `CONTEXT.md`
 - **Prompted by:** a finding of 2026-11-09, made while the README's "When the commit gate cannot
   judge" was written - that change stated the hook's reading as it was, in that section and in the
   `FETCHPROOF_CONFIG` row, and named it for a fix
@@ -156,3 +158,44 @@ remedy also moves where the hook looks for the kit, so it is left to a change of
 - An operator reports a `FETCHPROOF_HOME` in one of the spellings not mirrored.
 - The deployed hook carries the posture itself (FP-044's remedy): the file is then chosen at
   install, and this resolution goes.
+
+## Amendment, 2026-11-10 - the help and CONTEXT.md name the file, and the reader reads a folder and a snapshot as the module does
+
+The phase-2 review of the gates and hooks (2026-11-10, F4 and F7) found two texts that still named
+the old file, and two states in which "doctor's posture line is the hook's posture in the same
+environment" (Consequences) did not hold.
+
+1. **The words** (F4). `install-hooks --help` and CONTEXT.md's **fail open** said the hook reads the
+   file `FETCHPROOF_CONFIG` names, else `~/.agents/fetchproof.config.json`: they were written (8198a90)
+   from the hook as it was before this ADR's change (5c0e852). An operator with `FETCHPROOF_HOME` set
+   who followed either and made the machine fail-closed in the profile's file left it fail-open. Both
+   now name the three files in the hook's order - `FETCHPROOF_CONFIG`'s, else `fetchproof.config.json`
+   beside the folder `FETCHPROOF_HOME` names, else the profile's - as README.md already did, and a
+   support-policy test reads both.
+2. **A folder where the config should be** (F7, identical at 74b9885). The reader asked `[ -f ]` and
+   read a folder as no config, fail-open; lib/machine.mjs's `exists` finds a path there, reads no
+   config from it, and with no snapshot fails closed - `gate.mjs --posture` exit 2 where the hook
+   allowed. Presence is now `[ -e ]`, as `exists` asks it, and anything there that is not a regular
+   file of the config's shape is unreadable: the snapshot is asked, else the hook fails closed, saying
+   the path "is not a file".
+3. **A snapshot of any shape** (F7). The reader grepped `<config>.last-good` for `"failOpen"` whatever
+   it held, so `[1, 2]`, or a snapshot cut short before a failOpen key, read fail-open; the module
+   holds a snapshot only when it parses to an object. A snapshot is now held only in the shape the
+   config is read in (`object_shaped`: a regular file whose first character but white space and a
+   byte-order mark is `{` and whose last is `}`), else the hook fails closed, 2, as the module does.
+
+Rejected alternatives:
+
+- **Read a folder as absent in the module too.** A path that is there and holds no config is not a
+  machine that never configured anything; the module's three states (ADR-0020) fail it closed, and
+  the reader follows the module, not the other way.
+- **Parse the snapshot as JSON in sh.** sh cannot; the shape test is the one the reader already
+  makes of the config, and the module's answer for a config of that shape that does not parse - held
+  apart from the snapshot's - is unchanged.
+
+Not mirrored, as before for the config: a snapshot of the right shape that does not parse - two
+objects one after the other, say - is read by its words here and fails closed in the module.
+
+Tests: five, each red on 3211302 - four posture rows (a folder; a folder beside a fail-closed
+snapshot; a snapshot that is a JSON array; a snapshot that does not parse) and the hook end to end
+with no kit and a folder at the config's path - and one support-policy test for the words.

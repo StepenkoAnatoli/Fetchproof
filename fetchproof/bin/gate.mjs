@@ -31,6 +31,21 @@ try {
 } catch (err) {
   cannotStart(`the kit could not load (${said(err)}), so nothing was judged`);
 }
+// An install cut short can leave this file beside an older lib/ that loads and links but has no
+// export this file takes from it - deploy copies the kit file by file, bin/ before lib/. The name
+// read undefined, the first call to it threw outside every try, and node's own exit 1 read as a
+// block in every repository on the machine, on a fail-open one too (the phase-2 review of the gates
+// and hooks, 2026-11-10, F2). So each name is checked as the destructuring below takes it, and one
+// that is not there is a kit that cannot load, for the posture (ADR-0214).
+modules = modules.map((exports) => new Proxy(exports, {
+  get(target, name) {
+    if (typeof name === 'string' && !(name in target)) {
+      cannotStart(`the kit could not load (its lib/ has no export ${name}, which bin/gate.mjs takes from it - bin/ and lib/ `
+        + 'are from two versions, as an install cut short leaves them; run the kit\'s install.mjs again), so nothing was judged');
+    }
+    return Reflect.get(target, name);
+  },
+}));
 const [
   { parseFlags, flagList, refuseUnknownFlags, checkFlagValues, kitCommand, PATHS, resolve, isDirectory },
   { evaluate, readStagedPaths, splitPathList, stdinIsReadable, gatedState, unreadableMarker, stagedProjects, trackedContracts, shellWord, SUITE_RULE, headEvidenceRemoval },
@@ -144,10 +159,16 @@ function projectsToJudge() {
   let staged = suppliedStaged();
   if (staged === undefined) staged = readStagedPaths(cwd);
   if (staged === null) {
-    // Nothing here is gated, and without the list nothing below can be found: the hook stays
-    // what it was for an ungated repository, and says what it could not judge.
-    process.stderr.write('research gate: git could not list the staged paths, so no project below this top level was judged\n');
-    notGated();
+    // Outside a repository there is no staged list to read, and nothing below can be staged: the
+    // folder stays ungated, as materializeIndex reads no index where there is no .git. Inside one,
+    // "could not list" is not "nothing to judge": a project below that the commit touches, a failing
+    // one included, is never found. It exited 0 here, and the hook allowed the commit on a fail-closed
+    // machine too (the phase-2 review of the gates and hooks, 2026-11-10, F1). Reading the staged list
+    // at an ungated top level is an error before a gated project is found, which the posture decides
+    // (ADR-0214, decision 2): exit 2.
+    if (!fs.existsSync(resolve(cwd, '.git'))) notGated();
+    cannotStart('git could not list the staged paths, so no project below this top level was judged '
+      + '(git diff --cached --name-only --no-renames here says why)');
   }
   // No gate marker left on disk here is not "nothing to judge" when the commit takes the evidence
   // HEAD holds for this top level: `rm -rf research && git add -A` (ADR-0184). Asked only when a

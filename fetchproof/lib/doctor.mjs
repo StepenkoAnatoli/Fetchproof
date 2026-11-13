@@ -320,10 +320,17 @@ function editRegistrationFinding(settingsPath, { env, repair }) {
     : `this fail-closed machine${mode === 'off' ? ', whose editGate.mode is off,' : ''}`;
   const since = `onFailure needs Claude Code ${ON_FAILURE_SINCE} or later, by the hooks reference; what an older Claude Code does with it is unverified`;
   const changed = `${mode === 'off' && config.failOpen === false ? 'editGate.mode' : 'the posture'} changed after the install, or the registration was edited`;
+  // `{ type, command }` is what every kit before ADR-0245 wrote, and an update keeps it: install.mjs
+  // deploys the kit and leaves the runtime's settings alone, which only install-hooks writes. A
+  // fail-closed machine that updated was given causes that had not happened (the phase-2 review of
+  // the gates and hooks, 2026-11-10, F5).
+  const older = hook.onFailure === undefined && hook.timeout === undefined
+    ? 'it was registered before the kit wrote onFailure for a fail-closed machine (ADR-0245), and updating the kit with install.mjs leaves the registration as it was; or '
+    : '';
   if (want.onFailure) {
     if (hook.onFailure !== 'block') {
       return f('warn', 'gate-edit',
-        `${where}: a hook that fails or times out lets the edit through, which ${machine} does not allow - ${changed}`,
+        `${where}: a hook that fails or times out lets the edit through, which ${machine} does not allow - ${older}${changed}`,
         `${repair} (it registers the hook with onFailure "block" and a timeout of ${want.timeout} s; ${since})`);
     }
     if (hook.timeout !== want.timeout) {

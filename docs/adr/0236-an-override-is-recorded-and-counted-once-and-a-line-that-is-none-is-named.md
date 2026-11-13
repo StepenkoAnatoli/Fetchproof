@@ -1,6 +1,6 @@
 # ADR-0236 — An override is recorded and counted once, and a line of the override log that is no record is named; the claim that preflight logs a local hooksPath is corrected
 
-- **Date:** 2026-11-09
+- **Date:** 2026-11-09 (amended 2026-11-10, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/doctor.mjs` (`gateHealth`'s record of a repository-local
   `core.hooksPath`, `runDoctor`'s `overrides-malformed` line, the header),
@@ -160,3 +160,31 @@ sentence counts `--no-verify` among overrides "recorded, never silent"; nothing 
   the same value - which takes a record of the removal, a new kind of line.
 - A third writer of the log appears, or its line changes shape: decision 2's shape is the one
   `recordOverride` writes.
+
+## Amendment, 2026-11-10 - a GATE_OFF is counted once, whichever gates used it
+
+The phase-2 review of the gates and hooks (2026-11-10, F6) found decision 3 counting one override
+twice. It counted the distinct pairs of kind and detail, and the gates record each use of
+research/GATE_OFF with the detail `commit gate` or `edit gate`, so one GATE_OFF both gates had used
+read `2 overrides recorded in research/overrides.log: GATE_OFF edit gate (2 lines), GATE_OFF commit
+gate (1 line)` - where AGENTS.md and CONTEXT.md count three overrides in all, GATE_OFF one of them,
+and this ADR's title says once.
+
+Decision 3 now keys a GATE_OFF record by its kind alone, since its detail names the gate that used
+it, not the override, and names each gate's lines beside it: `1 override recorded in
+research/overrides.log: GATE_OFF edit gate (2 lines) and commit gate (1 line)`. A GATE_OFF one gate
+used reads as before (`GATE_OFF commit gate (40 lines)`, the example above), and every other kind
+keeps its pair: a `local-hooks-path` record's detail is the value, and each value is an override.
+
+Rejected alternatives:
+
+- **Word the number as what it counts** - kinds and details, not overrides (the review's other
+  remedy). The warning would still say two where the docs say one override, and preflight's reader
+  would have to know how the gates word their details to count overrides.
+- **One detail for both gates' records.** It changes the line `recordOverride` writes, and the lines
+  already in a log would still count twice; nothing rewrites the log (decision 5).
+
+Consequences: a GATE_OFF removed and created again later is one override in the count, as a
+hooksPath value set again is (the log records no removal, and the lines beside it say how many uses
+there were). Doctor's count by kind is unchanged. Tests: one added (red on 3211302), and the
+decision's own test reads two overrides for its six lines, where it read three.

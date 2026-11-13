@@ -5,6 +5,28 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: the gates and their hooks now do what ADR-0214 and ADR-0234 say for a staged list git cannot give, an
+  older lib/ beside the gate, a top level the edit gate cannot look at, a payload it cannot use and a folder where
+  the config should be, and one research/GATE_OFF is one override** (the phase-2 review of the gates and hooks,
+  2026-11-10, F1 to F8; ADR-0214, ADR-0234, ADR-0236 and ADR-0245 amended). At a top level with no gate
+  marker, a staged list git could not give was "not gated", exit 0, and the hook allowed the commit on a fail-closed
+  machine too, while a failing project below it would have blocked it; it exits 2 now, for the posture, as ADR-0214
+  decided - outside a repository a folder stays ungated. The commit gate beside an older `lib/` that lacks a name it
+  takes - an install cut short - threw before any try, and node's exit 1 blocked every commit in every repository,
+  on a fail-open machine too; that is now a kit that cannot load, exit 2, naming the name and the remedy. Below a top
+  level whose `research/` it cannot look at, the edit gate asked the posture before the `research/raw/` and
+  `GATE_OFF` guards of the readable projects there, so a capture typed into one was allowed with a note on a
+  fail-open machine; it is denied again under every posture. A payload that parses but is not an object, and a call
+  of an edit tool that names no file and that the cwd's project allows, now go to the posture as a payload that
+  does not parse does: allowed with a note on a fail-open machine, asked about, or denied under `hard-block`, on a
+  fail-closed one. The commit hook's own posture reader read a folder at the config's path as no config, fail-open,
+  and grepped a last-good snapshot of any shape; both now fail closed, as `lib/machine.mjs` does. Preflight's
+  `gate-integrity` counted one `GATE_OFF` both gates had used as two overrides; it is one, with each gate's lines
+  (`GATE_OFF edit gate (2 lines) and commit gate (1 line)`). `install-hooks --help` and CONTEXT.md's **fail open**
+  name the config beside `FETCHPROOF_HOME`'s folder, as the hook reads it, and doctor's `gate-edit` warning for an
+  edit hook registered with neither `onFailure` nor `timeout` names a registration from before ADR-0245, which an
+  update keeps.
+
 - **Fixed: a settings file, an install state, the machine config, a brief, a file new-project reads, an audit or the
   ledger another program will not let the kit read for a moment is no longer written over, deleted or decided from, and
   an audit name holding a character Windows refuses is refused before the write** (the readers ADR-0252's consequences
@@ -70,11 +92,13 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   that cannot start, exits other than 0 or 2, or times out lets the edit through - on a machine set to
   `failOpen: false` too. There the hook is now registered with `onFailure: "block"` and a 120 s timeout, the
   bound the commit hook gives the same verdict; the slowest call measured on the operator's loaded PC took
-  5.3 s. A fail-open machine, and one whose `editGate.mode` is `off`, keep the registration they had, and a
-  failing verdict still asks. The field needs Claude Code v2.1.295 or later; what an older one does with it is
-  unverified. `install-hooks --dry-run --fail-closed` previews the registration the real run writes, and
-  `doctor`'s `gate-edit` names the fields and warns when they are not what the posture asks - a posture
-  changed after the install - with `install-hooks.mjs --edit-only` as the fix.
+  5.3 s. `install-hooks` writes the registration and `install.mjs` does not: after updating the kit on a
+  fail-closed machine, run `install-hooks.mjs --edit-only` once. A fail-open machine, and one whose
+  `editGate.mode` is `off`, keep the registration they had, and a failing verdict still asks. The field needs
+  Claude Code v2.1.295 or later; what an older one does with it is unverified.
+  `install-hooks --dry-run --fail-closed` previews the registration the real run writes, and `doctor`'s
+  `gate-edit` names the fields and warns when they are not what the posture asks - a posture changed after the
+  install, or a registration from before this change - with `install-hooks.mjs --edit-only` as the fix.
 
 - **Fixed: a later table GitHub hides, a block never closed below the table read, an `<svg>` or a `<math>` an HTML
   block leaves open, and four tags in a cell no longer let the reader judge a table GitHub hides, or a page whose end

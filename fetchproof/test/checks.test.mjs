@@ -1421,7 +1421,8 @@ test('capture-completeness: the render review is read from the ROW, never the ca
 // and a line is not an override - doctor appended one for a standing local core.hooksPath on every run,
 // and the edit gate appends one for research/GATE_OFF on every edit it judges - so "N overrides
 // recorded" grew with routine runs. Each override is counted once, by its kind and detail, and named
-// with the lines that record it (ADR-0236). On the code before, it said 6.
+// with the lines that record it (ADR-0236); a GATE_OFF by its kind, with each gate's lines (the phase-2 review of
+// the gates and hooks, 2026-11-10, F6). On the code before, it said 6.
 test('gate-integrity counts each override once, by its kind and detail, and names the lines that record it', () => {
   const dir = makePassingProject();
   const TAB = String.fromCharCode(9);
@@ -1432,10 +1433,27 @@ test('gate-integrity counts each override once, by its kind and detail, and name
   ].join('\n')}\n`);
   const hit = runCheck('gate-integrity', snapshot(dir)).find((f) => f.rule === 'overrides-recorded');
   assert.equal(hit?.severity, 'warn', JSON.stringify(hit));
-  assert.match(hit.detail, /^3 overrides recorded in research\/overrides\.log: /, hit.detail);
-  for (const named of [/local-hooks-path \.husky \(3 lines\)/, /GATE_OFF edit gate \(2 lines\)/, /GATE_OFF commit gate \(1 line\)/]) {
+  assert.match(hit.detail, /^2 overrides recorded in research\/overrides\.log: /, hit.detail);
+  for (const named of [/local-hooks-path \.husky \(3 lines\)/, /GATE_OFF edit gate \(2 lines\) and commit gate \(1 line\)/]) {
     assert.match(hit.detail, named);
   }
+});
+
+// The phase-2 review of the gates and hooks (2026-11-10), F6: gate-integrity counted the distinct pairs of kind and
+// detail, and the gates record a use of research/GATE_OFF with the detail "commit gate" or "edit gate", so one
+// GATE_OFF both gates used read as two overrides - where AGENTS.md counts three overrides in all, GATE_OFF one of
+// them, and ADR-0236 decision 3 counts each once. A GATE_OFF is one override by its kind, with each gate's lines.
+test('gate-integrity counts one GATE_OFF both gates used as one override, with each gate\'s lines beside it', () => {
+  const dir = makePassingProject();
+  const TAB = String.fromCharCode(9);
+  const LF = String.fromCharCode(10);
+  const line = (minute, kind, detail) => `2026-09-17T00:0${minute}:00.000Z${TAB}${kind}${TAB}${detail}`;
+  writeText(resolve(dir, PATHS.overrides), `${[
+    line(0, 'GATE_OFF', 'edit gate'), line(1, 'GATE_OFF', 'commit gate'), line(2, 'GATE_OFF', 'edit gate'),
+  ].join(LF)}${LF}`);
+  const hit = runCheck('gate-integrity', snapshot(dir)).find((f) => f.rule === 'overrides-recorded');
+  assert.equal(hit?.severity, 'warn', JSON.stringify(hit));
+  assert.equal(hit.detail, '1 override recorded in research/overrides.log: GATE_OFF edit gate (2 lines) and commit gate (1 line)');
 });
 
 // Independent audit 2026-11-04, FP-050 (E-7): a line of research/overrides.log with no tab was counted as

@@ -447,12 +447,22 @@ function gateIntegrity(corpus, options = {}) {
   const recorded = new Map();
   for (const entry of corpus.overrides) {
     const key = `${entry.kind}\t${entry.detail}`;
-    recorded.set(key, { name: `${entry.kind}${entry.detail ? ` ${entry.detail}` : ''}`, lines: (recorded.get(key)?.lines ?? 0) + 1 });
+    recorded.set(key, { kind: entry.kind, detail: entry.detail, lines: (recorded.get(key)?.lines ?? 0) + 1 });
   }
-  if (recorded.size) {
+  // A GATE_OFF is one override by its kind alone: its detail names the gate that used it, "commit
+  // gate" or "edit gate", and one research/GATE_OFF both gates used read as two overrides (the phase-2
+  // review of the gates and hooks, 2026-11-10, F6). Each gate's lines are named beside it.
+  const overrides = [];
+  for (const use of recorded.values()) {
+    const same = use.kind === 'GATE_OFF' ? overrides.find((one) => one.kind === use.kind) : null;
+    if (same) same.uses.push(use);
+    else overrides.push({ kind: use.kind, uses: [use] });
+  }
+  const counted = (n) => `${n} line${n === 1 ? '' : 's'}`;
+  if (overrides.length) {
     out.push(finding('warn', 'gate-integrity', 'overrides-recorded',
-      `${recorded.size} override${recorded.size === 1 ? '' : 's'} recorded in ${PATHS.overrides}: `
-        + [...recorded.values()].map(({ name, lines }) => `${name} (${lines} line${lines === 1 ? '' : 's'})`).join(', ')));
+      `${overrides.length} override${overrides.length === 1 ? '' : 's'} recorded in ${PATHS.overrides}: `
+        + overrides.map(({ kind, uses }) => `${kind} ${uses.map(({ detail, lines }) => `${detail ? `${detail} ` : ''}(${counted(lines)})`).join(' and ')}`).join(', ')));
   }
   const malformed = corpus.overridesMalformed ?? [];
   if (malformed.length) {

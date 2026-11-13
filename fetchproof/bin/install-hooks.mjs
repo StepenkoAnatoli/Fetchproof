@@ -31,7 +31,8 @@ The role is machine state, not project state: the same clone keeps one shape on 
 boxes. A builder must not collect, and its collection CLIs refuse before any adapter.
 
 The commit hook reads the posture at each commit, from the file FETCHPROOF_CONFIG names,
-else ~/.agents/fetchproof.config.json; a file that is not there is fail-open, so a
+else fetchproof.config.json beside the folder FETCHPROOF_HOME names, else
+~/.agents/fetchproof.config.json; a file that is not there is fail-open, so a
 committer's environment can still let a commit through unjudged.
 `);
   process.exit(0);

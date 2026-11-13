@@ -1,6 +1,6 @@
 # ADR-0214 — An error while the commit gate judges a gated project blocks on every machine; a gate marker it cannot look at is not "not gated"
 
-- **Date:** 2026-11-08
+- **Date:** 2026-11-08 (amended 2026-11-09 and 2026-11-10, below)
 - **Status:** accepted
 - **Area:** `fetchproof/bin/gate.mjs` (how it loads the kit, what it judges, its exit codes),
   `fetchproof/lib/gate.mjs` (`isGated`, `gatedState`, `unreadableMarker`, `evaluate`,
@@ -188,3 +188,107 @@ finding for such a folder, and the seven commands refuse it, exit 2, through `is
 And the Context's "it is not staged here: this Windows host has no such folder mode" holds of
 mode bits only: an inheritable deny of list and read-attributes on research/ stages it on Windows,
 EPERM inside the folder (ADR-0235, Context).
+
+## Amendment, 2026-11-10 - decisions 2 and 4 as built: a staged list git cannot give, an older lib/, the guards below a top level the edit gate cannot look at, and a payload it cannot use
+
+The phase-2 review of the gates and hooks (2026-11-10, F1, F2, F3 and F8) found four places where
+the code did not do what decisions 2 and 4 say. Each is brought to the decision; no decision is
+reversed. The owner's decision D3 (a) puts every error met before a gated project is found with the
+machine's posture.
+
+1. **A staged list git cannot give at an ungated top level is the posture's** (F1). Decision 2 names
+   "reading the staged list at an ungated top level" among the errors the posture decides, and the
+   README's three statements of fail-open and CONTEXT.md's **fail open** say a fail-closed machine
+   blocks such a case. `projectsToJudge` answered a list `readStagedPaths` could not give "not
+   gated", exit 0, so the hook allowed the commit on every machine, a fail-closed one included,
+   while the same commit with a readable list is blocked by the failing project below the top level.
+   It exits 2 now, naming it ("git could not list the staged paths, so no project below this top
+   level was judged"): a fail-open machine allows the commit with that line and the hook's, as
+   before, and a fail-closed one blocks it. Outside a repository - no `.git` in the folder, as
+   `isGitRepo` and `materializeIndex` read it - there is no staged list to read, and the folder stays
+   ungated, exit 0. This takes the place of ADR-0182's "If git cannot list the staged paths at an
+   ungated top level, the commit is not judged, as before, and the gate says so": not judged, and
+   decided by the posture. ADR-0154's block for an unread list in a gated project is unchanged; there
+   a project has been found.
+2. **A lib/ that loads and lacks a name bin/gate.mjs takes is a kit that cannot load** (F2). Decision
+   2's second item held for a module that does not load or link. An older lib/gate.mjs beside this
+   bin/gate.mjs - an install cut short, since `deploy` copies the kit file by file, bin/ before lib/ -
+   loads and links, and the name it lacks (`gatedState`) read `undefined`: the first call to it threw
+   outside every try, and node's own exit 1 blocked every commit in every repository on the machine,
+   on a fail-open one too - the state this ADR's Context set out to end. Each module's namespace is
+   now wrapped as the destructuring takes its names, and a name it does not export ends the run with
+   exit 2: "the kit could not load (its lib/ has no export gatedState, which bin/gate.mjs takes from
+   it - bin/ and lib/ are from two versions, as an install cut short leaves them; run the kit's
+   install.mjs again)". The names checked are the names destructured, a module added to the loader
+   included.
+3. **Below a top level the edit gate cannot look at, the guards of the projects it can see still
+   hold** (F3). Decision 4 leaves such a top level to the posture, and the rejected alternative "judge
+   the projects below a top level whose markers cannot be looked at" stays rejected for the verdict.
+   But the edit gate asked the posture as soon as it met the top level, before the research/raw/ and
+   GATE_OFF guards, which ADR-0182 makes hold for every project above the file whatever the verdict:
+   a capture typed into packages/a/research/raw/ below such a top level was allowed with a note on a
+   fail-open machine, where 74b9885 denied it. `projectsOf` reads the bound with `gatedState`; when it
+   is unknown, the readable kit projects below it guard the file, the bound is carried as `unsure` -
+   ADR-0235's mechanism - and no project judges it. A write into their research/raw/, or of their
+   GATE_OFF, is denied under every posture; any other call is the posture's, as before. Outside a
+   repository the cwd's project is the bound, and a cwd whose markers cannot be looked at is that
+   bound, unknown, in the same way. A file outside such a cwd, in a gated folder outside every
+   repository, stays the posture's, as before: the cwd's project could not bound it, but calling it
+   no project's would be a loosening this amendment does not make.
+4. **A payload the edit gate cannot use is answered as one it cannot read** (F8). d76e696 (FP-006)
+   sent a payload that does not parse to the posture and set aside judging it by the cwd: with no
+   payload the hook cannot tell which file the call edits, and research/raw/ and GATE_OFF are denied
+   whatever the verdict. A payload that parses to something other than an object - `null`, an array,
+   a string, a number - was made `{}` and judged by the cwd, the answer d76e696 set aside; it takes
+   the same branch now ("it parses to JSON null, not to an object"). A call of a tool the kit
+   registers the hook for (`MATCHER`: Edit, Write, MultiEdit, NotebookEdit) that names neither
+   `file_path` nor `notebook_path` is still judged by the cwd (ADR-0182), and what the cwd's project
+   does not allow stands; what it allows is the posture's, with a reason saying the call names no
+   file. Another tool's call names no file of its own and is judged by the cwd as before.
+
+Rejected alternatives:
+
+- **For F1, correct the claims instead** - say a staged list git cannot give at an ungated top level
+  is allowed on every machine. Decision 2 names the case, D3 (a) gives the posture every error met
+  before a gated project is found, and a fail-closed operator chose to block what the gate cannot
+  judge.
+- **For F1, exit 2 outside a repository too.** A folder with no `.git` has no index to read, which is
+  not a failure to read one (`materializeIndex` judges such a project's working tree for that reason),
+  and the CLI run by hand there would report an internal error over a folder with nothing staged.
+- **For F2, list the names bin/gate.mjs needs and check them after the import** (the review's first
+  remedy). A list beside the destructuring is a second copy that goes stale when a name is added.
+- **For F2, move the flags, the posture and the first `gatedState` into the try that ends in
+  `cannotStart`** (its second remedy). A throw there for any other reason would be called a kit that
+  could not load, and the file's top-level declarations would move into a block. This ADR's rejection
+  of a process-wide `uncaughtException` handler stands, for the reason it gives.
+- **For F2, a version stamp the installer writes and bin/gate.mjs compares.** A new file format under
+  the freeze, and two commits of one version would compare equal.
+- **For F3, judge the projects below an unknown top level** - rejected above for the verdict, for the
+  reason given there.
+- **For F8, send a file tool's call that names no file to the posture before the cwd is judged** (the
+  review's remedy, as for an unread payload). On a fail-open machine it would allow a call that a
+  failing project at the cwd asks about today; judged by the cwd first, nothing the cwd does not allow
+  becomes an allow.
+- **For F8, every tool's call that names no file.** A tool that names no file of its own - a
+  registration widened to Bash by hand - would be asked about on every call on a fail-closed machine.
+
+Consequences:
+
+- A fail-closed machine blocks a commit at an ungated top level when git cannot list the staged
+  paths, until git can (an index git cannot read, or a list past the 64 MiB a git read may return) or
+  the commit is made with `--no-verify`; a default machine allows it with a line, as before.
+- An install cut short is decided by the posture in every repository, with a line that names the
+  missing name and the remedy, where node's stack blocked every commit on every machine.
+- A research/raw/ or GATE_OFF write below a top level the edit gate cannot look at is denied on every
+  machine, as it was at 74b9885; what else such a call does is the posture's, as decision 4 says.
+- On a fail-closed machine a payload that is not an object, and a file tool's call naming no file
+  that the cwd allows, are asked about (denied under hard-block, allowed under `off`); a default
+  machine allows both with a note. By the hooks reference Claude Code sends neither for these tools;
+  the case is an upstream change of the payload's shape.
+- Tests: five, each red on 3211302 for its own reason - in the hook group, the older lib/ and the
+  staged list git cannot give; in the gate group, the guards below an unknown top level, a payload
+  that is not an object, and a file tool's call that names no file.
+
+Trigger to revisit: Claude Code renames the path fields of a tool the hook is registered for (the
+hook's list of tools and fields follows); an older lib/ met in practice that has every name and other
+semantics (a version check, through its own ADR).
