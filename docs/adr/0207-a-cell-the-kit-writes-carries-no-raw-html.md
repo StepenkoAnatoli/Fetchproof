@@ -1,6 +1,6 @@
 # ADR-0207 — A cell the kit writes carries no raw HTML: each `<` is escaped, but a URL's
 
-- **Date:** 2026-11-08 (amended twice the same day, three times on 2026-11-09 and five times on 2026-11-10, below)
+- **Date:** 2026-11-08 (amended twice the same day, three times on 2026-11-09, five times on 2026-11-10 and once on 2026-11-13, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/corpus.mjs` (`escapeRawHtml`; `escapedCells` behind `appendRow` and
   `upsertRow`), `fetchproof/lib/artifact-state.mjs` (`findingsReviewState`),
@@ -921,5 +921,24 @@ Trigger to revisit: as the amendments above.
   above, `<!--`, `<div`, `---` and `[^n1]: <!--` - each written by `appendRow`, with a row after it: each was written
   escaped (each `<` with a backslash before it; `---` and `[^n1]:` as a cell's text), and the table read back judged
   with both rows. A footnote definition is no row the writers write.
+
+Trigger to revisit: as the amendments above.
+
+## Amendment, 2026-11-13 - batch 4 of the reader gate: the writers write its shapes escaped, and the row a writer adds below a line of plain text GitHub reads as a row
+
+- **Context.** The reader gate's fourth batch (ADR-0239 and ADR-0203, amended 2026-11-13: batch 4 of the reader gate)
+  found more raw HTML the reader read otherwise than GitHub - an `<svg>` and a void element in one HTML block, `</svg`
+  with a space, a tab or a form feed before its `>`, a `<select>` or a `<template>` in a table a tag left open takes in,
+  a later table in a closed block that holds other text - and a line with no `|` straight under a table, which GitHub
+  shows as a row. The reader now reads such a line of plain text as a row of the table, so `appendRow` writes its row
+  below that line, where it wrote it above before; a line of other text ends the table, and the writers refuse the
+  file, naming the line.
+- **Decision: no change.** Decision 1 covers the raw HTML. Checked on 2026-11-13 for ten shapes in a prose cell -
+  `<div><svg><img src="x.png">`, `<svg><br>`, `</svg >`, `</svg` and a form feed then `>`, `then x`, `<b>x</b>`,
+  `x <select>`, `x <template>`, `<!--` and `<SCRIPT` - each written by `appendRow`, with a row after it: each `<` was
+  written with a backslash before it, and the table read back judged with both rows. Below a line `then x` straight
+  under the table, the row `appendRow` adds stands below that line, and GitHub showed the table with the line and the
+  added row as its rows, in both modes (rendered on 2026-11-13); below `a *note*` it refused the file. A line straight
+  under a table is the file's own, which no writer writes.
 
 Trigger to revisit: as the amendments above.

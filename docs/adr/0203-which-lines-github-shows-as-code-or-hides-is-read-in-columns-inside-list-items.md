@@ -1,11 +1,11 @@
 # ADR-0203 — Which lines GitHub shows as code or hides is read in columns, inside list items
 
-- **Date:** 2026-11-06 (amended 2026-11-07 to 2026-11-10)
+- **Date:** 2026-11-06 (amended 2026-11-07 to 2026-11-13)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/corpus.mjs` (`hiddenLines`, `footnoteRefs`, `feedHtml`, `parseTable`,
   `notATable`, `tableHidden`; by the amendment of 2026-11-10, `doubtWords`; by the ones after it, `cellTag`, `readTable`'s later
   table and end of the file, `writeCheck` and `tableHiddenError`; by the line-count one, `onGitHub` and `GITHUB_LINE`; by
-  batch 3 of the reader gate, `endHtml` and `closesForeign`)
+  batch 3 of the reader gate, `endHtml` and `closesForeign`; by batch 4, `foreignEnd` and `readTable`'s rows)
 - **Prompted by:** the fresh-eyes review of PR #441 (2026-11-06), findings 3 and 4, the
   re-review of its fix (2026-11-06), findings 1-5, the re-review of 9b9afaa (2026-11-07),
   findings F-A to F-E and N1, the re-review of 88fe19a (2026-11-07), findings F2-F6, the
@@ -18,8 +18,8 @@
   ef0eb1c (2026-11-09), C36f-F2, of c8ff62d (2026-11-10), C37e-F1 to C37e-F3, and of b228080
   (2026-11-10), C37f-F1 to C37f-F4 and C37f-F6 to C37f-F8, the reader gate's first and second
   batches of random pages (2026-11-09 and 2026-11-10; ADR-0239), the reader residuals left
-  after #441's reviews (2026-11-10), the gate's third batch (2026-11-10), and the fresh-eyes review of 80f74ad
-  (2026-11-10), F1 to F6
+  after #441's reviews (2026-11-10), the gate's third batch (2026-11-10), the fresh-eyes review of 80f74ad
+  (2026-11-10), F1 to F6, and the gate's fourth batch (2026-11-10, with renders of 2026-11-13)
 - **Extends:** the F01 fix of the same branch (independent audit 2026-11-04, F01: a table in a
   code block or an HTML comment is not the table), which had no ADR
 - **Freeze (ADR-0117):** a bug fix. F01's rule is that a table GitHub shows as code or hides is
@@ -1520,3 +1520,97 @@ Trigger to revisit: as the amendments above; or a render where a footnote after 
 shown; or a render of a `<table>` with rows in a cell, or of the row a writer adds below a last cell's open `<table>`,
 that reads otherwise; or a project of the kit's own where a footnote definition nothing refers to stands below a
 table; or the gate's next batch.
+
+## Amendment, 2026-11-13 - batch 4 of the reader gate: an `<svg>` and a void element in one HTML block, an `<svg>` end tag GitHub's gfm rendering does not close at, a line with no `|` straight under a table, a table a tag left open takes in, and a later table in a closed block that holds other text
+
+The reader gate's fourth batch of 2,000 random pages (ADR-0239, amended 2026-11-13: batch 4 of the reader gate) held,
+against the reader at 2a94f04, seven false-pass pages (11 page-modes) in three classes, and 121 tables GitHub showed
+whole that the reader refuses, eleven of a shape no ADR named. The batch's own probes rendered 19 pages more, and the
+fix's 15 (2026-11-13), to settle each class and where it ends. Every shape below was rendered in both of `gh api
+markdown`'s modes on 2026-11-10 or 2026-11-13, but those named as read by the standard's rules. They are decision 8's
+refusals, or the reader reading a row GitHub shows (class 2), which the freeze reads as checks: read either way, the
+freeze is lifted for these items by the owner's instruction of 2026-11-06 to do every fix the audits found
+(`fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words") and the owner's decisions of 2026-11-08
+(`fetchproof-audit-rest-owner-decisions.md`, D4); the choices are the lead's decisions 17 to 19
+(`fetchproof-reader-gate-g3-decisions.md`), on the phase-1 pull request's list for the owner.
+
+- **An `<svg>` and a void element in one HTML block** (class 1: g3-b4-25 and 1249, both modes, and the batch's
+  variants). `<div><svg>` and an `<hr>`, a `<br>` or an `<img>` in the same block hid what GitHub wrote after the void
+  element, in both modes; the reader read a void element past an `<svg>` only in a later block (the amendment of
+  2026-11-10 above). Now a void element a block holds past its own `<svg>` or `<math>` start tag, before an end tag
+  closes it, puts what follows in doubt (`same`), with the remedy to close the element before it. An end tag of an
+  element the block opened above the svg, after the void element, ends that: `<div><svg><img src="x.png"></div>`
+  showed the table below it (the second batch's W4, judged as before); one of an element closed before the svg does
+  not (not rendered: read on the safe side).
+- **An end tag GitHub's gfm rendering does not close an `<svg>` at** (g3-b4-1864's page, gfm; 709 and 1866 alike).
+  `</svg >`, and `</svg` with a tab or a form feed before its `>`, closed an `<svg>` an HTML block left open in GitHub's
+  markdown rendering and not in its gfm rendering, which hid the table below a later `<hr>`; `</svg>`, `</SVG>` and a
+  form feed before `</svg>` closed it in both (eight pages rendered on 2026-11-13). Now an end tag both readings name
+  closes it in the gfm rendering only with its `>` straight after its name, and one with an attribute or a `/` there
+  is read as the spellings rendered (not rendered in raw HTML: those pages wrote it as a line GitHub escapes, which
+  closes nothing). Past such an end tag the gfm rendering alone holds it open (`gfm`): a later void element is named
+  with the end tag, whose remedy writes it `</svg>`, and a thematic break, past which only the markdown rendering
+  hides anything, hides nothing (g3-b4-820, judged as before).
+- **A line with no `|` straight under a table is a row** (class 2, the lead's decision 17: g3-b4-1122). GitHub
+  continues a table with any line that starts no block of its own, a line with no `|` too, its text in the first cell
+  (the GFM spec's own example of where a table ends); the reader ended the table there and judged it while GitHub
+  showed a row more, and the rows below it. Now such a line of plain text - letters, digits, spaces and the
+  punctuation no inline syntax takes, as the gate compares a cell - is a row of the table: named (`table-arity`, with
+  the blank line it lacks), its text the row's ID, which the checks read as any row's, and the rows below it are the
+  table's. A line holding anything else - Markdown, raw HTML, an entity - ends the table, named (`prose`): no check
+  could read its first cell as GitHub shows it. A pipe-bearing line of another number of cells that does not start
+  with `|` ends it as before.
+- **A table a tag left open takes in** (g3-b4-702 and 1643, gfm; the batch read them as class 2, but their line with
+  no `|` was not the cause: written as rows, they were judged as well). The table GitHub writes first after an HTML
+  block that leaves a tag open is in that tag: the browser reads its `<table>` start tag as part of the tag, so it
+  builds no table there, and that table's cells are no cells (`eaten`): a `<select>` in one is closed by no cell's
+  end, and a `<template>` takes in what GitHub writes after it, both named with the tag left open, whose remedy closes
+  it in its block. A table GitHub writes after something else past such a tag - a block, the end of a list item - is
+  built (`built`): what GitHub wrote first ended the tag, and its cells are cells, where a `</table>` and a
+  `<template>` are read as in any table (rendered: the two pages; the `eaten` shapes alone again on 2026-11-13).
+- **A later table in a closed block that holds other text** (class 3: g3-b4-480, both modes). The exemption of the
+  amendment above (F6) - a later table in a block that ends at its end tag or marker is a copy GitHub shows as text -
+  and of a closed comment and a closed fence before it held wherever the block closed: a `<SCRIPT` below the table
+  read, closed past the live table and the sentinel, hid both, and the reader judged the table read. Now such a block -
+  a comment, a fence, indented code, an HTML block of type 1 or 3 to 5 - exempts a table only where it holds nothing
+  but its start, the table, blank lines and its end (`holdsMore`, read once a block); one that holds other text took
+  in what the file wrote around the table, may hold the table the file means, and is named so, with a remedy for each
+  reading (rendered: a `<script>`, a `<pre>`, a comment and a fence closed past the sentinel hid it in both modes, and
+  closed before it showed it).
+- **Read more strictly than GitHub, and named here** (each page in ADR-0239's list under this amendment's name): a
+  later table in a closed comment, fence or HTML block that holds other text, which GitHub hides with that text while
+  it shows the table read (12 frozen pages: eight judged before, among them the one F6 made judged, and four refused
+  before for a construct a footnote leaves open or raw HTML at the end of the file, now named for this first); and an
+  `<svg>` start tag a quoted attribute value an earlier block left open takes in, in a block with a void element after
+  it (one of the batch). The batch's eleven shapes no ADR named are named by the amendment that reads each shape: an
+  `<svg>` closed by a heading's `</svg>` (three) or left at a `<p>` start tag before the void element (one), and one
+  the reader reads as an HTML block that GitHub reads in a footnote's paragraph (one), by the amendment of 2026-11-10
+  that reads an `<svg>` left open; a `<select>` in a row below the one whose cell ends its table (three), by batch 3's;
+  a `<select>` left open where its block ends (two), by decision 8; and a processing instruction a list item opens,
+  which GitHub ends at the item's end (one), by the amendment that reads a later table.
+- **Measured.** ADR-0239's corpus, now 6,687 pages: no false pass, where the reader at 2a94f04 has 24 (the batch's
+  seven and 17 of the 34 seeds); 430 over-refusals, each named - the 406 named before (four now under this
+  amendment's name), nine more of the frozen corpus (eight above, and one whose sentinel the gate reads as shown now:
+  ADR-0239, amended 2026-11-13) and 15 of the batch. The batch read whole: no false pass, 122 over-refusals, each of a
+  shape named. The repository's 812 Markdown files (`research/raw/` aside) read as before, for each of the kit's
+  headers. 16,000 tables in one closed comment are read in 0.6 s.
+
+Rejected alternatives:
+
+- **Wait for a later block, as before**, for a void element past an `<svg>` its own block opened: the batch's two
+  pages, and its variants.
+- **Close an `<svg>` at any end tag both readings name, as before**: the gfm rendering did not at `</svg >`, and hid
+  the table (the batch's three pages).
+- **Read an end tag with an attribute or a `/` as closing an `<svg>` in neither rendering** (the reading first
+  written): the renders of those spellings were of a line GitHub writes escaped, not of an end tag; in raw HTML they
+  are read as the spellings rendered.
+- **Read every line with no `|` under a table as a row**: a line of Markdown or HTML is shown otherwise than as typed,
+  so the ID the checks read would not be the one GitHub shows.
+- **End the table at such a line and name it, as before**: GitHub shows the row and the rows below it; a check that
+  reads fewer rows than GitHub shows is the false pass the batch found.
+- **Exempt a closed block wherever it closes** (F6 as it was): the batch's page. **Exempt it where it closes before the
+  sentinel**: the reader knows no sentinel; the block's own text is what it can read.
+
+Trigger to revisit: as the amendments above; or a render of an end tag with an attribute or a `/` in raw HTML that
+the gfm rendering closes an `<svg>` at; or a render where a line under a table that the reader reads as plain text is
+shown otherwise; or a project of the kit's own with a line of prose straight under a table; or the gate's next batch.

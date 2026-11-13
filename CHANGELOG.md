@@ -5,6 +5,29 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: an `<svg>` and a void element in one HTML block, an `<svg>` end tag GitHub's gfm rendering does not close
+  at, a line with no `|` straight under a table, a table a tag left open takes in, and a later table in a closed block
+  that holds other text no longer let the reader judge a page GitHub shows otherwise than it reads it; the gate counts
+  a sentinel GitHub shows as text as shown; the frozen corpus takes the pages of the reader gate's fourth batch that
+  add a verdict, and records the batch whole** (the reader gate's fourth batch of random pages; ADR-0203, ADR-0207 and
+  ADR-0239, amended). `<div><svg>` and an `<hr>`, a `<br>` or an `<img>` in the same block hid what GitHub wrote after
+  the void element, and the reader read a void element only in a later block: the table below is refused now, with
+  the remedy to close the svg before it. `</svg >` - or a tab or a form feed before the `>` - closed an `<svg>` in
+  GitHub's markdown rendering and not in its gfm rendering, which hid the table below a later `<hr>`: the reader
+  closes it there in the markdown rendering alone now, and names the end tag. GitHub continues a table with a line
+  straight under its last row that starts no block of its own, a line with no `|` too: the reader ended the table
+  there and judged it while GitHub showed a row more. A line of plain text there is read as the row GitHub shows now,
+  named with the blank line it lacks (a prose line under DISCOVERY's table is then a row with no ID of the table's, and
+  the checks say so); a line of Markdown or HTML ends the table, named. A `<select>` or a `<template>` in the table
+  GitHub writes into a tag an HTML block leaves open, whose cells are no cells, is read so. A later table in a closed
+  comment, fence, `<script>` or `<pre>` is a copy GitHub shows as text only where the block holds nothing else: one
+  that holds other text took in the table the file means on one page, and the page is refused now. The writers write
+  each shape escaped already, and add a row below a line GitHub reads as a row. A sentinel line GitHub writes into an
+  HTML block's raw HTML, with no blank line above it, is text both modes show: the gate's verdicts count it as shown
+  now. The frozen GitHub corpus (ADR-0239) takes the batch's 22 pages that add a verdict and 34 seeds, and records the
+  batch whole in provenance.json: 6,687 pages, 3.62 MB, scanned for paths and secrets. It reads with no false pass,
+  where the code before had 24, and 430 over-refusals, each named.
+
 - **Fixed: the browser route renders under Node's own proxy switch and names a guard child that ends,
   a 206 Partial Content is graded partial, doctor names a proxy the browser route refuses, `checkNode`'s
   advice names the floor doctor holds, and a stopped Firecrawl CLI names its deadline** (the fresh-eyes

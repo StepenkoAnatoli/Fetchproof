@@ -1,6 +1,6 @@
 # ADR-0239 — The reader is judged against GitHub's own rendering of a frozen corpus, and the hidden-table class closes on 2,000 new random pages with no false pass
 
-- **Date:** 2026-11-09 (amended three times on 2026-11-10, below)
+- **Date:** 2026-11-09 (amended three times on 2026-11-10 and once on 2026-11-13, below)
 - **Status:** accepted; N = 2,000 (decision 6) is proposed, for the owner to confirm or change on the phase-1
   pull request
 - **Area:** `fetchproof/test/github-renders.test.mjs` and its fixtures in `fetchproof/test/fixtures/github-renders/`
@@ -366,3 +366,66 @@ Rejected alternatives:
   shows inside a cell calls a right refusal an over-refusal, and could call a wrong judgment right.
 
 Trigger to revisit: as above; or a batch whose pages that add a verdict pass the 4 MB; or the next batch.
+
+## Amendment, 2026-11-13 - batch 4 of the reader gate: the pages that add a verdict join the corpus, the batch is recorded whole, and the sentinel GitHub shows as text is shown
+
+The fourth batch of decision 6 - 2,000 new random pages (labels g3-b4-1 to g3-b4-2002 but two whose page was frozen
+already), drawn by a fourth generator (the third's draws, with one family of the shapes the third batch and the
+fresh-eyes review of 80f74ad had found; fixed by its SHA-256 before the first draw), each rendered once in both modes
+on 2026-11-10 (4,000 calls) - did not meet the stopping rule against the reader at 2a94f04: it held seven false-pass
+pages (11 page-modes) in three classes and 121 over-refusals, eleven of a shape no ADR named. The fixes are the
+reader's (ADR-0203, amended 2026-11-13: batch 4 of the reader gate); this amendment is the gate's, on the lead's
+decisions 18 and 19 (`fetchproof-reader-gate-g3-decisions.md`). The freeze reads as in the header above.
+
+- **The sentinel GitHub shows as text is shown** (decision 19). A sentinel line that follows an HTML block of type 6
+  or 7 with no blank line between - `<div>`, `<details>`, `</div>`, `<hr>`, `<span x="">` above it - is a line of that
+  block: GitHub writes it into the block's raw HTML, not as a paragraph, and both modes show it as text, while they
+  show the table above whole (seven pages rendered on 2026-11-13, the batch's probe of the third
+  amendment's open question; the control with a blank line, and `<p align="center">` above it, showed a paragraph).
+  The verdicts read it as hidden, and the rule counted a table the reader rightly judged a false pass. Now `sentinel`
+  is also true where a text node holds exactly the sentinel, white space aside, each of whose elements up to the body
+  is one whose text the browser shows as running text - the list in provenance.json's `verdict`, so an element left
+  off it errs to "not shown": no comment, raw text, the content of a `<template>`, code, a table, a form control or an
+  svg. The content of a `<details>` counts, open or closed, as its tables and markers always have (an open question for
+  the owner: read closed, eight judged frozen pages would turn false passes). Read again from their renders, as the
+  third amendment's reading was: two frozen verdicts change (e5c66902..., whose gfm render, older, wrote the sentinel
+  bare past a `<select>` GitHub dropped, and e5d916d9..., which holds no table the reader finds), none of the batch, and
+  the seven pages of the probe; one, e5c66902..., is an over-refusal now, named by the shape its page holds.
+- **The batch joins by decision 14.** 22 of its pages join (14,131 bytes): the seven held, which the reader refuses
+  now, and 15 over-refusals under a name no other page carries - the 14 the batch's reading found and g3-b4-351, which
+  the reader refuses since its fix; its other 107 over-refusals are of shapes the corpus holds. The batch is recorded
+  whole in provenance.json (`batches`). Of the probes' pages, 34 join as seeds (14,440 bytes): the batch's 12 variants of
+  its classes and seven of the sentinel's probe, and 15 the fix rendered on 2026-11-13 (30 calls, `gh api rate_limit`
+  read first) - each one the reader judged while a mode hid it, or refused while both modes showed it, before or after
+  the fix, or one that marks where a fix or the amended reading ends. Every added page was scanned as the corpus was,
+  for a path of the machine and for a secret: none.
+- **The lists.** Against the reader with the fixes of 2026-11-13, no false pass: the known list stays empty. On the
+  code before them, 24: the batch's seven and 17 of the seeds. 430 over-refusals, each named: the 406 named before
+  (four renamed: the reader refuses them first for a later table in a closed comment that holds other text now), nine
+  more of the frozen corpus (eight such later tables, and e5c66902...) and the batch's 15. The batch's eleven unnamed
+  shapes are named by the amendments of ADR-0203 that read each shape, and the three names its reading drew from an
+  ADR's words cite the amendment by its title.
+- **The size.** The two files are 3.62 MB (3,610,504 bytes of pages and 11,671 of provenance), 0.03 MB more than
+  before: under the trigger's 4 MB.
+- **The test's time.** Test 2 read the 6,687 pages in 18.0 s, 8.3 s and 8.3 s at low priority on the machine they were
+  written on, beside the suite's runs of other commits; in the same hour the code before read its 6,631 in 18.7 s. The
+  spread is the machine's load. The trigger's 20 s, on the suite's machines, stands.
+- **The stopping rule** (decision 6) is not met by this batch: the reader was fixed on its pages. The next batch of
+  2,000 new pages - new seeds, the generator with this batch's classes drawn (the lead's decision 20: a line with no `|`
+  under the last row holding a word, a `<select>` or a `<template>`) - is the fresh one, and the rule is met only if it
+  holds no false pass.
+
+Rejected alternatives:
+
+- **Keep the sentinel a paragraph, and refuse the shape in the reader** (decision 19's other way): both modes show the
+  table and the sentinel's text; the reader would refuse a table GitHub shows whole for a test's artifact, as the
+  sentinel line is not the file's.
+- **Count any text node holding the sentinel as shown**: a `<select>`'s text, an svg's or a cell's is not running text
+  the browser shows after the table; an element the list leaves off errs to the safe side.
+- **Read a closed `<details>`'s content as hidden for the sentinel alone**: the gate would read the sentinel otherwise
+  than the tables and the markers on the same page; whether to read all three so is the owner's question.
+- **Join the probes' pages only where the reader's fix needs them**: the sentinel's probe and the controls mark where
+  the reading and each fix end, which the next change to either must keep.
+
+Trigger to revisit: as above; or a render where a text the list counts as running text is not shown; or the owner's
+answer on a closed `<details>`; or the next batch.
