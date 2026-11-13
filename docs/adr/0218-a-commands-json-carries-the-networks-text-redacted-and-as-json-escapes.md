@@ -1,6 +1,6 @@
 # ADR-0218 — A command's JSON carries the network's and a package's text redacted and as JSON's own escapes, its lines escape every field the network wrote, and the operator's own folder prints as typed
 
-- **Date:** 2026-11-08 (amended twice on 2026-11-09, three times on 2026-11-10 and once on 2026-11-13, below)
+- **Date:** 2026-11-08 (amended twice on 2026-11-09, three times on 2026-11-10 and twice on 2026-11-13, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/render.mjs` (`printable`'s `asGiven`; the new `printableJson` and
   `cleanStrings`), `fetchproof/bin/collect-remote.mjs` (`--json`, `die`, the run, status and retry
@@ -13,7 +13,10 @@
   unknown itself; by the third, `bin/audit.mjs` and `printableLines` in `render.mjs`; by the fifth,
   `renderFindings` in `render.mjs` and the printers of `bin/` and `hooks/` it names; by the sixth, the
   remedies of `lib/handoff.mjs`, the refusals of `lib/provenance.mjs`, `lib/prior.mjs`, `lib/decompose.mjs` and
-  `lib/research-run.mjs`, and `bin/doctor.mjs`, `bin/research.mjs` and `bin/decompose.mjs`
+  `lib/research-run.mjs`, and `bin/doctor.mjs`, `bin/research.mjs` and `bin/decompose.mjs`; by the seventh,
+  `cannotStart`, the Fix and GATE_OFF lines in `fetchproof/bin/gate.mjs`, the edit hook's "Judged by" and its JSON,
+  `printsAsTyped` in `render.mjs`, `evidenceAt` in `fetchproof/lib/corpus.mjs` and the refusals of
+  `fetchproof/bin/export-warc.mjs` and `fetchproof/bin/artifact.mjs`
 - **Prompted by:** two residuals of #442, named in ADR-0200's consequences and carried into the
   brief of 2026-11-06 (`fetchproof-audit-rest-brief-2026-11-06.md`, the known open items from
   `fetchproof-p1-fixes-progress.md`, "Residuals"): `collect-remote --json` and the MCP server's
@@ -594,3 +597,83 @@ Consequences:
 Trigger to revisit, added: a text of several lines found quoting a value outside the sites above - a new remedy, a new
 refusal - quote the value as one line where the text embeds it; a consumer found reading handoff's `--json` `remedy` for
 a name - point it at `misspelled`, `altered` and `lineEndings`, which carry the names as they are.
+
+## Amendment, 2026-11-13 - where the posture decides, the commit gate's error prints escaped, and a folder the operator types prints as it is
+
+The phase-2 review of the CLI output and escaping (2026-11-10), F2 and F4, and the fifth amendment's trigger, "a printer is
+found showing escaped a text the operator must type as given", which F4 fired. A bug fix under ADR-0117, done under the
+instruction and decisions this record cites: no flag, check, code, exit or file format is added, and every value a parser
+reads from a `--json` is unchanged.
+
+1. **Where the posture decides, the commit gate's error prints escaped** (F2). The fifth amendment escaped bin/gate.mjs's
+   internal error beside a block; the branch where the posture decides was left as it stood. `cannotStart` wrote its
+   reason raw, and `undecided()` hands it `cannotTell(group)` - a folder below the top level, spelled as git or the disk
+   spell it, and the error Node gave for its research/ - and the catch around `projectsToJudge` hands it the error met
+   while the gate looks for the projects a commit touches. A folder named with U+202E reached the terminal raw and
+   reordered the line beside the hook's "allowing this commit (fail-open)". `cannotStart` now prints through
+   `printableLine` once the kit's modules have loaded, so every caller after the destructuring is escaped: the top
+   level's could-not-tell, `undecided()`, the staged list git cannot give, that catch. Its first two callers - the
+   loader's catch and the trap for a name the lib/ does not export - run before render.mjs is known to have loaded (it may
+   be the module that did not), so their words, Node's and the kit's naming a module file, print raw, as before. The
+   printer is set once, beside the destructuring, so no later caller can be missed.
+2. **A folder the operator must type prints as it is, unless it cannot** (F4). The gate's Fix line, `cd <folder> &&
+   <fix>`, and its GATE_OFF lines - the file to create and "recorded in <folder>/research/overrides.log" - printed the
+   folder through `printableLine`, so a folder holding a format character the shell takes as it is, U+200B among them,
+   printed as its escape: the `cd` the operator copied reached no folder, and a GATE_OFF made at the printed path turned
+   nothing off. Each now prints the folder as it is (`printsAsTyped` in render.mjs: no character of Cc, Zl, Zp or
+   Bidi_Control, and no lone surrogate), the `cd` through `shellWord`. A folder holding one of those cannot be printed
+   so - a line feed ends the line, an ESC drives the terminal, U+202E reorders what the operator reads, and a lone
+   surrogate prints as U+FFFD - so it is named escaped, no command into it is printed, and a line says why ("The folder
+   is named escaped - its name holds a character that ends a line, drives a terminal or reorders what it shows - so no
+   command into it is printed."), as handoff names a capture it cannot list (`unsafeNote`). The BLOCKED, OFF and allow
+   lines name the folder through `printableLine`, as before: a diagnostic, which shows what the name holds.
+3. **The edit hook names the project that judged an edit the same way.** "Judged by the project at <folder>, which this
+   edit belongs to; run its fix there." prints the folder as it is, or escaped with "(named escaped: the folder's name
+   holds a character that ends a line, drives a terminal or reorders what it shows)". The hook's JSON is written through
+   `printableJson` (decision 1), so a format character of a folder kept as it is never stands raw in the JSON's text,
+   and the reason a parser reads holds the folder as it is on disk.
+4. **A refused `export-warc --out` or `artifact create --output` names the operator's path as typed** (decision 5).
+   `evidenceAt` (lib/corpus.mjs) builds the refusal from the path as typed, or its real spelling within the cwd, and the
+   evidence IDs EVIDENCE.md gives; both commands printed it whole through `printableLine`, so a path holding U+200B
+   printed as its escape. `evidenceAt` takes a `quote` for the IDs, the part a file wrote, and both commands pass
+   `printableLine` and print the refusal as it stands: the path as typed, an ID holding a control escaped. corpus.mjs
+   cannot load render.mjs, which loads corpus.mjs.
+
+Rejected alternatives:
+
+- **`printableLine` at each caller of `cannotStart` after the modules load.** A caller missed prints raw - ADR-0200's
+  reason for escaping where text is printed rather than where it is built.
+- **A second function for the two callers before the modules load.** A caller of `cannotStart` placed before the
+  destructuring would meet the printer's binding before it is made: node's own exit 1, a block on every machine, the
+  state ADR-0214 set out to end.
+- **The folder escaped in the Fix and GATE_OFF lines, as it was.** A command printed for the operator to run must reach
+  the folder.
+- **The folder always as it is.** A line feed or an ESC in its name would print raw: the fifth amendment's finding.
+- **The folder quoted for the shell with its escapes (ANSI-C quoting).** sh before POSIX.1-2024, cmd.exe and PowerShell
+  read it otherwise; a command that runs in one shell and not in another is worse than none, and handoff's `unsafeNote`
+  already names such a name instead.
+- **`printableLine` with `asGiven` for the refusals.** It has no such option, and the printer does not hold the path
+  `evidenceAt` makes from real paths.
+- **A refusal returned in parts**, the caller told which part is the operator's (rejected above for collect-remote): a
+  shape for two callers.
+- **render.mjs loaded by corpus.mjs, to escape the IDs there.** render.mjs loads corpus.mjs: a cycle.
+
+Consequences:
+
+- Where the posture decides, the commit gate's error is escaped, as it is beside a block; the lines that say the kit
+  could not load print as before.
+- The Fix line's `cd` and the GATE_OFF lines name a folder as it is on disk, and work as printed; for a folder whose name
+  ends a line, drives a terminal or reorders what it shows, no command into it is printed, and the line says why.
+- A refused `--out` or `--output` names the path as typed, as collect-remote's refusal names its `--out` folder.
+- Preflight's verdicts do not move: printing only. The gate's and the hook's JSON parse to the values they held.
+- Not covered, named so it is not taken as fixed: the kit's own path in a fix (`node <kit home>/bin/...`, from
+  `kitCommand`) prints through `printableLine`, so a kit home whose name holds a format character prints escaped in the
+  gate's Fix line and in the edit hook's "then:" line - the class item 2 fixes for the project's folder.
+
+Trigger to revisit, added: a kit is met installed in a folder whose name holds a format character - print the kit's path
+in a fix as it is too; a shell is found where a folder that `shellWord` quotes does not reach the folder.
+
+Tests: seven, each red on f9f98d2 - the render group's `printsAsTyped`, the gate group's posture branch below the top
+level, the staged-scope group's Fix and GATE_OFF lines, the hook group's error met before a project was found (with a
+kit whose render.mjs cannot load, a guard) and the edit hook's "Judged by", the warc group's refused `--out`, and the
+artifact CLI group's refused `--output`.

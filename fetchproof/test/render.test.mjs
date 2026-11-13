@@ -121,6 +121,29 @@ test("a line prints the operator's own folder as it was given, and only the rest
   assert.equal(printable('a\u{200c}b', { asGiven: ['a\u{200c}b', 'a\u{200c}'] }), 'a\u{200c}b', 'the longer of two at one place');
 });
 
+// The phase-2 review of the CLI output and escaping (2026-11-10), F4: the commit gate's Fix and GATE_OFF lines escaped a
+// project's folder, so a folder spelled with a zero-width space was named as one that is not there. A folder prints as it
+// is in a line the operator types or copies unless it holds a character that ends a line, drives a terminal or reorders
+// what it shows (ADR-0218, amended 2026-11-13). Read off the namespace, so on a kit without it this test fails alone.
+test('a folder prints as typed unless it holds a character that ends a line, drives a terminal or reorders what it shows', async () => {
+  const { printsAsTyped } = await import('../lib/render.mjs');
+  assert.equal(typeof printsAsTyped, 'function', 'render.mjs has no printsAsTyped');
+  const C = (n) => String.fromCodePoint(n);
+  // Hidden, and still the folder's own spelling: a zero-width space, the byte-order mark, the soft hyphen, the joiners,
+  // a variation selector, a tag character, a Hangul filler, and the text of an escape itself.
+  for (const n of [0x200b, 0xfeff, 0xad, 0x200c, 0x200d, 0xfe0f, 0xe0041, 0x3164, 0x2060]) {
+    assert.equal(printsAsTyped(`docs/a${C(n)}b`), true, `U+${n.toString(16)} was refused`);
+  }
+  assert.equal(printsAsTyped(`docs/a${C(92)}u202eb`), true, 'the six characters of an escape are text');
+  assert.equal(printsAsTyped(`packages/a b/caf${C(0xe9)}`), true, 'a letter outside ASCII is a letter');
+  // A control (C0, DEL, C1: a line feed, ESC, U+0085, the 8-bit CSI), a line or paragraph separator, a bidirectional
+  // control or mark, and a surrogate that pairs with nothing.
+  for (const n of [0x0a, 0x0d, 0x09, 0x1b, 0x07, 0x7f, 0x85, 0x9b, 0x2028, 0x2029, 0x202e, 0x202a, 0x2066, 0x2069, 0x200e, 0x200f, 0x061c]) {
+    assert.equal(printsAsTyped(`docs/a${C(n)}b`), false, `U+${n.toString(16)} printed as typed`);
+  }
+  assert.equal(printsAsTyped(`docs/a${String.fromCharCode(0xd800)}b`), false, 'a lone surrogate printed as typed');
+});
+
 // A residual of #442: `--json` and the MCP server's replies carried a package's and the network's
 // text as `JSON.stringify` writes it, which escapes C0 and nothing else of what `printable` escapes.
 test("a JSON text writes each character printable escapes as JSON's own escape, and parses to the value sent (a residual of #442)", () => {

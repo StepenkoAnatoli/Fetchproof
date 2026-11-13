@@ -5,6 +5,31 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: where the posture decides, the commit gate prints its error escaped; its Fix and GATE_OFF lines and the edit
+  hook name a folder as it is; a refused `--out` or `--output` names the path as typed; and the gates and the hook's
+  posture reader do what ADR-0214 and ADR-0234 say in a work tree GIT_DIR names, for a payload that names no tool, for
+  the research/ of a top level the edit gate cannot look at, after an install cut short and for a config that is not
+  JSON** (the phase-2 review of the CLI output and escaping, 2026-11-10, F2 and F4; the phase-2 review of the gates and
+  hooks, round 2, 2026-11-13, R1 to R6; ADR-0182, ADR-0214, ADR-0218 and ADR-0234 amended). Where the posture decides,
+  the commit gate wrote its error as it stood, and a folder below the top level named with U+202E reached the terminal
+  raw beside the hook's "allowing this commit"; it prints through `printableLine` once the kit's modules have loaded.
+  The Fix line's `cd <folder> && ...`, the GATE_OFF lines and the edit hook's "Judged by the project at" printed a
+  folder holding U+200B as its escape, so the `cd` reached no folder and a GATE_OFF made at the printed path turned
+  nothing off; they name it as it is on disk now, and a folder whose name holds a character that ends a line, drives a
+  terminal or reorders what it shows is named escaped, with no command into it. A refused `export-warc --out` or
+  `artifact create --output` names the path as typed and the evidence IDs escaped. In a work tree git keeps apart from
+  its repository (GIT_DIR set, no `.git`), a staged list git could not give was "not gated" on a fail-closed machine; it
+  goes to the posture, exit 2. A payload that names no tool and no file - an upstream rename of the payload's keys, an
+  empty stdin - was judged by the cwd alone, "allow - not a gated project" under hard-block on a fail-closed machine; it
+  is answered as an edit tool's call that names no file is. Below a top level whose `research/` it cannot look at, the
+  edit gate let a write of that top level's own `research/raw/` or `research/GATE_OFF` go to the posture; both are
+  denied under every posture. After an install cut short, the gate's line names the copy the kit was installed from,
+  since the deployed install.mjs and doctor.mjs may not load either. The commit hook's posture reader took a `{` first
+  and a `}` last for a config that parses, so a trailing comma, `{failOpen: false}`, a comment, `truee` or a form feed
+  read fail-open where `lib/machine.mjs` fails closed; it reads JSON's grammar now, in POSIX sed, and in the five shapes
+  where the two still read a config apart the hook is the stricter, pinned with both codes. ADR-0182 marks the sentence
+  ADR-0214 replaced. Preflight's verdicts do not move.
+
 - **Fixed: on Windows `export-warc --out` with a name over 255 characters is refused by name, not a stack; a
   child a test waits for is bounded by half the watchdog in whole milliseconds; "within the bound" is read on
   the fastest of three rounds after a warm-up; a test of a workflow fails when the workflow is not there; and

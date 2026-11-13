@@ -194,6 +194,30 @@ test('create refuses an --output on the working folder\'s ledger or corpus files
   assert.deepEqual(guarded.map((f) => sha256(fs.readFileSync(f))), before, 'the outer ledger and evidence table are byte-identical');
 });
 
+// The phase-2 review of the CLI output and escaping (2026-11-10), beside F4: the refusal printed through printableLine
+// whole, so an --output the operator typed with a zero-width space was named as a path that is not the one typed -
+// ADR-0218's decision 5 prints the operator's own folder as typed, as `wrote` does. The path prints as typed now, and the
+// ID of the evidence row that cites it, which EVIDENCE.md wrote, escaped (ADR-0218, amended 2026-11-13).
+test('create names a refused --output as typed, and the evidence row that cites it escaped', () => {
+  const C = (n) => String.fromCharCode(n);
+  const ZWSP = C(0x200b);
+  const root = collectedProject();
+  const identity = ['--client-ref', 'probe', '--repository', 'o/r', '--ref', 'main',
+    '--commit', '0123456789abcdef0123456789abcdef01234567', '--workflow', 'collect.yml', '--run-id', '1'];
+  const typed = `research/raw/stray${ZWSP}.zip`;
+  const inside = run(['create', '--root', '.', '--output', typed, ...identity], { cwd: root });
+  assert.equal(inside.code, 3, `expected a refusal, got exit ${inside.code}\n${inside.out}${inside.err}`);
+  assert.ok(inside.err.startsWith(`artifact create: refused - ${typed} is inside research/raw/; `), JSON.stringify(inside.err));
+  const evidence = path.join(root, 'research', 'EVIDENCE.md');
+  const capture = /\| (research\/raw\/[^ |]+) \|\s*$/m.exec(fs.readFileSync(evidence, 'utf8'))[1];
+  fs.writeFileSync(evidence, fs.readFileSync(evidence, 'utf8').replace('| E-01 |', `| E-01${C(0x202e)} |`));
+  const cited = run(['create', '--root', '.', '--output', capture, ...identity], { cwd: root });
+  assert.equal(cited.code, 3, `expected a refusal, got exit ${cited.code}\n${cited.out}${cited.err}`);
+  assert.ok(cited.err.startsWith(`artifact create: refused - ${capture} is the capture E-01${C(92)}u202e cites; `), JSON.stringify(cited.err));
+  assert.ok(!cited.err.includes(C(0x202e)), `the evidence row's U+202E reached the terminal raw: ${JSON.stringify(cited.err)}`);
+  assert.equal(fs.existsSync(path.join(root, ...typed.split('/'))), false, 'nothing was written at the refused path');
+});
+
 // Found 2026-10-11 (#286): a repeated --ref was joined with a comma into the manifest, and
 // the package it wrote validated PASS with `"ref": "a,b"`.
 test('create refuses a flag given twice by name, and writes nothing', () => {

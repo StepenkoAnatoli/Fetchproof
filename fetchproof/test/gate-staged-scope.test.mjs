@@ -170,6 +170,53 @@ test('a project below the repository root is judged by the commit gate run at th
   assert.equal(gateCli(top, ['--staged-stdin'], 'README.md\n').status, 0);
 });
 
+// The phase-2 review of the CLI output and escaping (2026-11-10), F4, a regression of ADR-0218's fifth amendment: the Fix
+// and GATE_OFF lines of a project below the top level printed its folder through printableLine, so a folder spelled with
+// a zero-width space - pasted with a title - was named `...pricing\u200b-review`: the printed `cd` and the override's
+// path named a folder that is not there, where the folder had printed as it is. They name it as it is again; a folder
+// holding a character that ends a line, drives a terminal or reorders what it shows is named escaped, and no `cd` into it
+// is printed (ADR-0218, amended 2026-11-13). Outside a repository, as the review's probe ran: the folders are asked of
+// the disk.
+test('the Fix and GATE_OFF lines name a project below the top level by its folder as it is, unless it cannot print so', () => {
+  const C = (n) => String.fromCharCode(n);
+  const B = C(92);
+  const top = tempDir('fp-fix-folder-');
+  const env = { GIT_CEILING_DIRECTORIES: path.dirname(top) };
+  const rel = `docs/decisions/2026-11-10-pricing${C(0x200b)}-review`;
+  const dir = path.join(top, ...rel.split('/'));
+  makeProject(dir);
+  const r = gateCli(top, staged(`${rel}/src/app.js`), undefined, env);
+  assert.equal(r.status, 1, `exit ${r.status}:\n${r.stdout}${r.stderr}`);
+  // The line that names the project still shows what its name holds.
+  assert.ok(r.stderr.includes(`research gate: BLOCKED in docs/decisions/2026-11-10-pricing${B}u200b-review - `), r.stderr);
+  const [, cd] = r.stderr.match(/^Fix: cd "([^"]+)" && node /m) ?? [];
+  assert.equal(cd, rel, `the Fix line does not change into the folder as it is:\n${r.stderr}`);
+  assert.ok(fs.statSync(path.join(top, ...cd.split('/'))).isDirectory(), 'the folder the printed cd names is not there');
+  assert.ok(r.stderr.includes(`  ${rel}/research/GATE_OFF turn the gate off for that project, deliberately - recorded in ${rel}/research/overrides.log`),
+    `the GATE_OFF line does not name the folder as it is:\n${r.stderr}`);
+  // The override at the path printed is that project's override.
+  writeText(path.join(top, ...`${rel}/research/GATE_OFF`.split('/')), 'deliberate fixture override\n');
+  const off = gateCli(top, staged(`${rel}/src/app.js`), undefined, env);
+  assert.equal(off.status, 0, `the GATE_OFF at the printed path did not turn the gate off:\n${off.stdout}${off.stderr}`);
+  assert.match(off.stdout, /research gate: OFF in /);
+  assert.ok(fs.existsSync(path.join(top, ...`${rel}/research/overrides.log`.split('/'))), 'the override is not recorded where the line said');
+
+  // A folder that cannot print as it is: named escaped, no cd into it, and the line says why. U+0085 and U+2028 end a line
+  // for some readers, U+202E reorders what the terminal shows; NTFS takes all three in a name.
+  for (const [mark, shown] of [[C(0x202e), `${B}u202e`], [C(0x2028), `${B}u2028`], [C(0x85), `${B}x85`]]) {
+    const odd = `packages/a${mark}b`;
+    makeProject(path.join(top, ...odd.split('/')));
+    const blocked = gateCli(top, staged(`${odd}/src/app.js`), undefined, env);
+    const said = JSON.stringify(blocked.stderr);
+    assert.equal(blocked.status, 1, `exit ${blocked.status}: ${said}`);
+    assert.ok(!blocked.stderr.includes(mark), `the folder's character reached the terminal raw: ${said}`);
+    assert.ok(blocked.stderr.includes(`\nFix: (from packages/a${shown}b) node `), said);
+    assert.doesNotMatch(blocked.stderr, /^Fix: cd /m, `a cd into a folder the line cannot name: ${said}`);
+    assert.ok(blocked.stderr.includes('The folder is named escaped - its name holds a character that ends a line, drives a terminal or reorders what it shows - so no command into it is printed.'), said);
+    assert.ok(blocked.stderr.includes(`  packages/a${shown}b/research/GATE_OFF turn the gate off for that project`), said);
+  }
+});
+
 test('a project below the repository root is judged from the INDEX, not the working tree', () => {
   const { top, project, run } = monorepo({ passing: true });
   assert.equal(gateCli(top, staged('packages/a/src/app.js', 'packages/a/docs/ARCHITECTURE.md')).status, 0, 'a passing project below the root was refused');

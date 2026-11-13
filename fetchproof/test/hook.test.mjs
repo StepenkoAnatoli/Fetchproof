@@ -445,6 +445,32 @@ test('a kit that cannot load, or a gate that fails before it finds a gated proje
   }
 });
 
+// The phase-2 review of the CLI output and escaping (2026-11-10), F2: the line the gate writes where the posture decides
+// printed its words as they stood - an error met while finding projects among them, whose message can name a staged
+// path - where beside a block the gate's words print escaped. After the kit has loaded they print through printableLine;
+// before, they are Node's and the kit's own, and render.mjs may be the module that did not load, so the kit that cannot
+// load is still named, not turned into node's own exit 1 by a printer that is not there (ADR-0214, amended 2026-11-13).
+test('the gate prints an error met before it found a project escaped, and still names a kit whose render.mjs cannot load', () => {
+  const C = (n) => String.fromCharCode(n);
+  const RLO = C(0x202e);
+  const dir = plainRepo();
+  const early = brokenKit({ 'gate.mjs': (real) => [`export * from ${real};`,
+    "export function stagedProjects(top, paths) { throw new RangeError(`no project could be told for ${paths[0]}`); }", ''].join(C(10)) });
+  const cli = spawnSync(process.execPath, [path.join(early, 'bin', 'gate.mjs'), '--gate', 'commit', '--staged', `pkg${RLO}cod.exe/src/a.js`], {
+    cwd: dir, encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: isolatedConfig() },
+  });
+  assert.equal(cli.status, 2, `exit ${cli.status}:\n${cli.stdout}${cli.stderr}`);
+  assert.ok(cli.stderr.startsWith(`gate: internal error - the gate failed before it found a project to judge (RangeError: no project could be told for pkg${C(92)}u202ecod.exe/src/a.js), so nothing was judged`),
+    JSON.stringify(cli.stderr));
+  assert.ok(!cli.stderr.includes(RLO), `the staged path's U+202E reached the terminal raw: ${JSON.stringify(cli.stderr)}`);
+  const noRender = brokenKit({ 'render.mjs': () => "throw new Error('render.mjs was cut short');\n" });
+  const cut = spawnSync(process.execPath, [path.join(noRender, 'bin', 'gate.mjs'), '--gate', 'commit'], {
+    cwd: dir, encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: isolatedConfig() },
+  });
+  assert.equal(cut.status, 2, `exit ${cut.status}, which the hook reads as a block:\n${cut.stdout}${cut.stderr}`);
+  assert.ok(cut.stderr.startsWith('gate: internal error - the kit could not load (render.mjs was cut short), so nothing was judged'), cut.stderr);
+});
+
 test('a kit that cannot load is decided by the posture: allowed with a line when fail-open, blocked when fail-closed', () => {
   requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
   const dir = plainRepo();
@@ -475,6 +501,10 @@ test('an older lib/ that lacks a name bin/gate.mjs takes is a kit that cannot lo
   assert.ok(cli.stderr.startsWith('gate: internal error - the kit could not load ('), cli.stderr);
   assert.ok(cli.stderr.includes('gatedState'), `it does not name what the older lib/ lacks: ${cli.stderr}`);
   assert.ok(cli.stderr.includes('install.mjs'), `it does not name the remedy: ${cli.stderr}`);
+  // The phase-2 review of the gates and hooks, round 2 (2026-11-13), R5: the deployed kit's own install.mjs and
+  // doctor.mjs may not load beside such a lib/ either, and deploy copies from the kit it runs from.
+  assert.ok(cli.stderr.includes('run install.mjs again from the copy of the kit you installed it from'),
+    `the remedy points at the deployed kit, which may not load: ${cli.stderr}`);
   assert.ok(!cli.stderr.includes('TypeError'), `node's own error reached the operator: ${cli.stderr}`);
 
   requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
@@ -532,10 +562,48 @@ test('a staged list git cannot give at an ungated top level goes to the posture,
   assert.ok(open.stderr.includes('allowing this commit (fail-open)'), open.stderr);
 });
 
+// The phase-2 review of the gates and hooks, round 2 (2026-11-13), R1: in a work tree git sets up with GIT_DIR - a bare
+// repository with a separate work tree, as dotfiles setups keep one - there is no .git at the top level, and the
+// test above's "outside a repository" took it for none: a staged list git could not give was "not gated", exit 0
+// with no word, and the hook allowed the commit on a fail-closed machine. git exports GIT_DIR to its hooks there,
+// and the gate had just read the list through it.
+test('a staged list git cannot give in the work tree of a bare repository goes to the posture too', () => {
+  requireGit('a bare repository with a work tree');
+  const LF = String.fromCharCode(10);
+  const store = path.join(tempDir('fp-hook-gitdir-'), 'store.git');
+  assert.equal(spawnSync('git', fixtureInitArgs('--bare', store), { encoding: 'utf8' }).status, 0);
+  const wt = tempDir('fp-hook-gitdir-wt-');
+  const env = { GIT_DIR: store, GIT_WORK_TREE: wt };
+  writeText(path.join(wt, 'README.md'), `top level, no research/ here${LF}`);
+  scaffoldProject(path.join(wt, 'packages', 'a'), { topic: 'Anything', kit: KIT_ROOT });
+  writeText(path.join(wt, 'packages', 'a', 'src', 'app.js'), `export const app = 1;${LF}`);
+  const added = spawnSync('git', ['add', '-A', '-f'], { cwd: wt, encoding: 'utf8', env: { ...process.env, ...env } });
+  assert.equal(added.status, 0, added.stderr);
+  assert.ok(!fs.existsSync(path.join(wt, '.git')), 'the work tree has a .git, so this test proves nothing');
+  const unread = path.join(tempDir('fp-hook-gitdir-index-'), 'index');
+  writeText(unread, `not an index${LF}`);
+  const gate = (extra) => spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'gate.mjs'), '--gate', 'commit'], {
+    cwd: wt, encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: isolatedConfig(), ...env, ...extra },
+  });
+  const listed = gate({});
+  assert.equal(listed.status, 1, `the failing project below the top level was not judged:${LF}${listed.stdout}${listed.stderr}`);
+  assert.ok(listed.stderr.includes('BLOCKED in packages/a'), listed.stderr);
+  const unlisted = gate({ GIT_INDEX_FILE: unread });
+  assert.equal(unlisted.status, 2, `exit ${unlisted.status}: a list git could not give was read as nothing to judge:${LF}${unlisted.stdout}${unlisted.stderr}`);
+  assert.ok(unlisted.stderr.includes('gate: internal error - git could not list the staged paths'), unlisted.stderr);
+
+  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
+  const closed = runHook(wt, { env: { ...env, GIT_INDEX_FILE: unread, FETCHPROOF_CONFIG: isolatedConfig({ failOpen: false }) } });
+  assert.equal(closed.status, 1, `a fail-closed machine let through a commit no project was judged for:${LF}${closed.stdout}${closed.stderr}`);
+  assert.ok(closed.stderr.includes('BLOCKING (fail-closed)'), closed.stderr);
+});
+
 // The one deliberate duplication in the kit: the hook's posture reader. The pin covers
-// EVERY state, not just the two the readers used to have, and each row sets BOTH files
-// so no row inherits state from the row above it. FOLDER: a folder where the config should be.
+// every state, not just the two the readers used to have, and each row sets BOTH files
+// so no row inherits state from the row above it; where the two still read a config apart,
+// NOT_MIRRORED below holds both codes. FOLDER: a folder where the config should be.
 const FOLDER = Symbol('a folder');
+const CH = (code) => String.fromCharCode(code);
 const POSTURE_ROWS = [
   { name: 'absent', config: null, snapshot: null, exit: 0 },
   { name: 'readable, fail-open', config: '{"failOpen": true}', snapshot: '{"failOpen": true}', exit: 0 },
@@ -566,6 +634,44 @@ const POSTURE_ROWS = [
   { name: 'a folder where the config should be, snapshot fail-closed', config: FOLDER, snapshot: '{"failOpen": false}', exit: 1 },
   { name: 'unreadable, snapshot a JSON array', config: '{"failOpen": fal', snapshot: '[1, 2]', exit: 2 },
   { name: 'unreadable, snapshot that does not parse', config: '{"failOpen": fal', snapshot: '{"role": "builder"', exit: 2 },
+  // The phase-2 review of the gates and hooks, round 2 (2026-11-13), R3: the sh reader took a `{` first and a `}` last
+  // for "parses" and read such a text by its words - a trailing comma, the key unquoted or in single quotes, a comment,
+  // `truee`, two objects, a form feed or a vertical tab beside the object (JSON's white space is space, TAB, LF and
+  // CR), a byte-order mark after a space - so most of them read fail-open where the module fails closed or holds the
+  // snapshot; and it took a line saying true for the whole file. The reviewer's shapes, one code in both readers now;
+  // then more of what a hand edit leaves; then configs that must stay readable.
+  { name: 'a trailing comma, failOpen false', config: '{"failOpen": false,}', snapshot: null, exit: 2 },
+  { name: 'a trailing comma, failOpen true', config: '{"failOpen": true,}', snapshot: null, exit: 2 },
+  { name: 'a trailing comma, failOpen true, snapshot fail-closed', config: '{"failOpen": true,}', snapshot: '{"failOpen": false}', exit: 1 },
+  { name: 'a trailing comma, no failOpen', config: `{${CH(10)}  "role": "builder",${CH(10)}}`, snapshot: null, exit: 2 },
+  { name: 'a trailing comma, no failOpen, snapshot fail-closed', config: `{${CH(10)}  "role": "builder",${CH(10)}}`, snapshot: '{"failOpen": false}', exit: 1 },
+  { name: 'failOpen unquoted', config: '{failOpen: false}', snapshot: null, exit: 2 },
+  { name: 'failOpen in single quotes', config: "{'failOpen': false}", snapshot: null, exit: 2 },
+  { name: 'a comment line', config: `{${CH(10)}  // fail closed${CH(10)}  "failOpen": false${CH(10)}}`, snapshot: null, exit: 2 },
+  { name: 'failOpen truee', config: '{"failOpen": truee}', snapshot: null, exit: 2 },
+  { name: 'failOpen true nested, false at the top', config: '{"editGate": {"failOpen": true}, "failOpen": false}', snapshot: null, exit: 1 },
+  { name: 'failOpen twice, true then false', config: '{"failOpen": true, "failOpen": false}', snapshot: null, exit: 1 },
+  { name: 'two objects', config: '{"failOpen": false}{"x": 1}', snapshot: null, exit: 2 },
+  { name: 'a form feed after the object', config: `{"failOpen": true}${CH(12)}`, snapshot: null, exit: 2 },
+  { name: 'a vertical tab before the object', config: `${CH(11)}{"failOpen": true}`, snapshot: null, exit: 2 },
+  { name: 'a space, then a byte-order mark, then the object', config: ` ${CH(0xfeff)}{"failOpen": true}`, snapshot: null, exit: 2 },
+  { name: 'an empty file', config: '', snapshot: null, exit: 2 },
+  { name: 'a folder, snapshot with a trailing comma', config: FOLDER, snapshot: '{"failOpen": true,}', exit: 2 },
+  { name: 'a folder, snapshot with a byte-order mark, fail-open', config: FOLDER, snapshot: `${CH(0xfeff)}{"failOpen": true}`, exit: 0 },
+  { name: 'unreadable, snapshot an empty object', config: '{"failOpen": fal', snapshot: '{}', exit: 0 },
+  { name: 'unreadable, snapshot failOpen true nested, false at the top', config: '{"failOpen": fal', snapshot: '{"editGate": {"failOpen": true}, "failOpen": false}', exit: 1 },
+  { name: 'readable fail-closed, snapshot fail-open: the config decides', config: '{"failOpen": false}', snapshot: '{"failOpen": true}', exit: 1 },
+  { name: 'a comma left out', config: `{${CH(10)}  "role": "builder"${CH(10)}  "failOpen": true${CH(10)}}`, snapshot: null, exit: 2 },
+  { name: 'a value JSON has no word for', config: '{"role": builder, "failOpen": true}', snapshot: null, exit: 2 },
+  { name: 'a comment line, failOpen true', config: `{${CH(10)}  // fail open${CH(10)}  "failOpen": true${CH(10)}}`, snapshot: null, exit: 2 },
+  { name: 'an object left open', config: '{"editGate": {"failOpen": true}', snapshot: null, exit: 2 },
+  { name: 'a TAB inside a string', config: `{"role": "build${CH(9)}er", "failOpen": true}`, snapshot: null, exit: 2 },
+  { name: 'an escape JSON does not have', config: `{"role": "a${CH(92)}x", "failOpen": true}`, snapshot: null, exit: 2 },
+  { name: 'a number with a leading zero', config: '{"tries": 01, "failOpen": true}', snapshot: null, exit: 2 },
+  { name: 'failOpen spelled with an escape, false', config: `{"fail${CH(92)}u004fpen": false}`, snapshot: null, exit: 1 },
+  { name: 'pretty-printed as the kit writes it, fail-open', config: `${JSON.stringify({ failOpen: true, role: 'builder', editGate: { mode: 'ask' }, transport: ['http-keyless'] }, null, 2)}${CH(10)}`, snapshot: null, exit: 0 },
+  { name: 'CRLF line ends and TAB indents, fail-closed', config: `{${CH(13)}${CH(10)}${CH(9)}"role": "builder",${CH(13)}${CH(10)}${CH(9)}"failOpen": false${CH(13)}${CH(10)}}${CH(13)}${CH(10)}`, snapshot: null, exit: 1 },
+  { name: 'strings holding JSON marks, a URL, escapes and the word failOpen', config: `{"note": "a, } [ ] // failOpen", "url": "https://example.invalid/a,b", "s": "${CH(92)}u00e9 ${CH(92)}${CH(92)} ${CH(92)}"", "n": -1.5e+10, "failOpen": true}`, snapshot: null, exit: 0 },
 ];
 
 for (const row of POSTURE_ROWS) {
@@ -587,6 +693,33 @@ for (const row of POSTURE_ROWS) {
     const shell = spawnSync(SH, [scriptFile, config], { encoding: 'utf8', timeout: 30_000 });
     assert.equal(shell.status, row.exit,
       `the hook's reader disagreed for "${row.name}": ${shell.stderr}`);
+  });
+}
+
+// Where the two readers still read a config apart (ADR-0234, amended 2026-11-13): the module reads the top-level
+// failOpen alone, the last of two, and the hook every failOpen key the file names, each on its own line. Each shape
+// here is fail-open to the module and fail-closed to the hook, the stricter reader; making them agree loosens the
+// hook, which is the owner's to decide. Both codes are pinned, so a change in either reader is seen.
+const NOT_MIRRORED = [
+  { name: 'failOpen false nested, none at the top', config: '{"editGate": {"failOpen": false}}', module: 0, sh: 1 },
+  { name: 'failOpen and its true on two lines', config: `{"failOpen":${CH(10)}  true}`, module: 0, sh: 1 },
+  { name: 'failOpen twice, false then true', config: '{"failOpen": false, "failOpen": true}', module: 0, sh: 1 },
+  { name: 'the word failOpen as a string', config: '{"note": "failOpen"}', module: 0, sh: 1 },
+  { name: 'failOpen spelled with an escape, true', config: `{"fail${CH(92)}u004fpen": true}`, module: 0, sh: 1 },
+];
+
+for (const row of NOT_MIRRORED) {
+  test(`posture not mirrored (${row.name}): the hook is the stricter reader, by both codes`, () => {
+    assert.ok(row.sh !== 0 || row.module === 0, 'a shape the hook allows and the module fails closed is no row for this table');
+    const dir = tempDir('fetchproof-posture-');
+    const config = path.join(dir, 'fetchproof.config.json');
+    writeText(config, row.config);
+    assert.equal(posture({ ...process.env, FETCHPROOF_CONFIG: config }).exitCode, row.module, `lib/machine.mjs for "${row.name}"`);
+    requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
+    const scriptFile = path.join(dir, 'posture.sh');
+    writeText(scriptFile, `${readText(HOOK).split('# --- can we run the gate')[0]}${CH(10)}posture_without_kit "$1"${CH(10)}exit $?${CH(10)}`);
+    const shell = spawnSync(SH, [scriptFile, config], { encoding: 'utf8', timeout: 30_000 });
+    assert.equal(shell.status, row.sh, `the hook's reader for "${row.name}": ${shell.stderr}`);
   });
 }
 
@@ -1260,6 +1393,38 @@ test('an ask from the edit gate hands the agent the reason the operator sees; an
     const out = editHook(top, { file_path: path.join(project, ...rel.split('/')), content: 'x' });
     assert.equal(out.permissionDecision, decision, `${rel}: ${out.permissionDecisionReason}`);
     assert.equal(out.additionalContext, undefined, `${rel} (${decision}) put this in the agent's context: ${out.additionalContext}`);
+  }
+});
+
+// The phase-2 review of the CLI output and escaping (2026-11-10), beside F4: "Judged by the project at <dir> ... run its
+// fix there" printed the folder through printableLine, so a project folder spelled with a zero-width space was named as
+// one that is not there - for the agent told to run the fix in it, and for the operator asked. It is named as it is, and
+// the hook's JSON carries it as JSON's own escape, so no raw hidden character stands in the text the runtime reads; a
+// folder holding a character that ends a line, drives a terminal or reorders what it shows is named escaped, saying so
+// (ADR-0218, amended 2026-11-13).
+test('the edit gate names the project that judged an edit by its folder as it is, unless it cannot print so', () => {
+  const C = (n) => String.fromCharCode(n);
+  for (const [mark, asIs] of [[C(0x200b), true], [C(0x202e), false]]) {
+    const top = tempDir('fp-hook-judged-');
+    const project = path.join(top, 'docs', 'decisions', `2026-11-10-pricing${mark}-review`);
+    scaffoldProject(project, { topic: 'a decision that needs research', kit: KIT_ROOT });
+    git(top, fixtureInitArgs());
+    const r = spawnSync(process.execPath, [path.join(KIT_ROOT, 'hooks', 'edit-gate.mjs')], {
+      input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Write', cwd: top, tool_input: { file_path: path.join(project, 'src', 'app.js'), content: 'x' } }),
+      encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: isolatedConfig() },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(!r.stdout.includes(mark), `the hook's JSON holds the folder's character raw: ${r.stdout}`);
+    const out = JSON.parse(r.stdout).hookSpecificOutput;
+    assert.equal(out.permissionDecision, 'ask', out.permissionDecisionReason);
+    const judged = out.permissionDecisionReason.split(C(10)).find((line) => line.startsWith('Judged by the project at '));
+    if (asIs) {
+      assert.equal(judged, `Judged by the project at ${project}, which this edit belongs to; run its fix there.`, out.permissionDecisionReason);
+    } else {
+      assert.ok(!judged.includes(mark), judged);
+      assert.ok(judged.startsWith(`Judged by the project at ${path.join(top, 'docs', 'decisions', `2026-11-10-pricing${C(92)}u202e-review`)} (named escaped: `), judged);
+    }
+    assert.ok(out.additionalContext.includes(judged), 'the agent is handed the line the operator is shown');
   }
 });
 

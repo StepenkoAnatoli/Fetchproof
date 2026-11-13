@@ -1,7 +1,7 @@
 # ADR-0182 - The gates judge a path by the project it belongs to in its repository
 
 - **Date:** 2026-10-17 (revised 2026-10-18, after review)
-- **Status:** accepted
+- **Status:** accepted; superseded in part by ADR-0214 (its amendment of 2026-11-10: a staged list git cannot give at an ungated top level is decided by the posture, exit 2)
 - **Area:** `bin/gate.mjs`, `lib/gate.mjs`, `hooks/edit-gate.mjs`, `lib/doctor.mjs`
 - **Supersedes:** ADR-0053's rejection of "take the root from the target file's location"
 - **Defect:** #309

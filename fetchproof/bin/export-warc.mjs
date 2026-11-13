@@ -42,9 +42,12 @@ if (flags.out === true || flags.out === '') {
 }
 
 const out = operatorPath(root, typeof flags.out === 'string' ? flags.out : 'research-corpus.warc.gz');
-// Over the ledger, a cited capture or anything in research/raw/ is refused before a byte is read (#330).
-const refusal = evidenceAt(root, out);
-if (refusal) { process.stderr.write(`export-warc: refused - ${printableLine(refusal)}\n`); process.exit(2); }
+// Over the ledger, a cited capture or anything in research/raw/ is refused before a byte is read (#330). The refusal
+// names the --out path as the operator typed it, as the line below that says where it wrote does (ADR-0218, decision 5),
+// and the evidence rows' IDs it quotes through printableLine (`quote`); escaped whole, a path typed with a zero-width
+// space was named as one that is not there (ADR-0218, amended 2026-11-13).
+const refusal = evidenceAt(root, out, { quote: printableLine });
+if (refusal) { process.stderr.write(`export-warc: refused - ${refusal}\n`); process.exit(2); }
 const { bytes, records, captures, skipped } = exportWarc(root);
 readWarc(bytes); // a self-check: an export this reader cannot split is never written
 try {

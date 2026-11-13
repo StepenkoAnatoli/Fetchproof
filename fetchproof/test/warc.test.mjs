@@ -192,6 +192,33 @@ test('--out over a corpus file, or into an enclosing project\'s research/raw/, i
   assert.ok(fs.existsSync(path.join(inner, ...PATHS.ledger.split('/'))));
 });
 
+// The phase-2 review of the CLI output and escaping (2026-11-10), beside F4: the refusal of an --out over the evidence
+// printed through printableLine whole, so a path the operator typed with a zero-width space was named
+// `research/raw/x\u200b.warc.gz`, which is not the path typed - ADR-0218's decision 5 prints the operator's own folder as
+// typed, as the line that says where the export was written does. The path prints as typed now, and the ID of the
+// evidence row that cites it, which EVIDENCE.md wrote, escaped (ADR-0218, amended 2026-11-13).
+test('a refused --out is named as typed, and the evidence row that cites it escaped', () => {
+  const C = (n) => String.fromCharCode(n);
+  const B = C(92);
+  const ZWSP = C(0x200b);
+  const bin = fileURLToPath(new URL('../bin/export-warc.mjs', import.meta.url));
+  const dir = makePassingProject();
+  const typed = `${PATHS.raw}/x${ZWSP}.warc.gz`;
+  const inside = spawnSync(process.execPath, [bin, '--out', typed], { cwd: dir, encoding: 'utf8' });
+  assert.equal(inside.status, 2, `${inside.stdout}${inside.stderr}`);
+  assert.ok(inside.stderr.startsWith(`export-warc: refused - ${typed} is inside research/raw/; `), JSON.stringify(inside.stderr));
+  // A capture an evidence row cites, outside research/raw/, under an ID holding U+202E.
+  const capture = readLedger(dir).entries.find((e) => e.op === 'scrape').raw;
+  const kept = `research/kept${ZWSP}.md`;
+  fs.writeFileSync(path.join(dir, ...kept.split('/')), 'kept');
+  corrupt(dir, PATHS.evidence, (text) => text.replace(capture, kept).replace('| E-01 |', `| E-01${C(0x202e)} |`));
+  const cited = spawnSync(process.execPath, [bin, '--out', kept], { cwd: dir, encoding: 'utf8' });
+  assert.equal(cited.status, 2, `${cited.stdout}${cited.stderr}`);
+  assert.ok(cited.stderr.startsWith(`export-warc: refused - ${kept} is the capture E-01${B}u202e cites; `), JSON.stringify(cited.stderr));
+  assert.ok(!cited.stderr.includes(C(0x202e)), `the evidence row's U+202E reached the terminal raw: ${JSON.stringify(cited.stderr)}`);
+  assert.equal(fs.readFileSync(path.join(dir, ...kept.split('/')), 'utf8'), 'kept');
+});
+
 test('the default export is ignored by git, in a scaffolded project and in this repository', () => {
   // Declared, not assumed: every assertion below is a `git check-ignore` exit status, and
   // on a host without git they were raw failures instead of the UNSUP this harness reports

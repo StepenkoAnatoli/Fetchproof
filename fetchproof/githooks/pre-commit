@@ -7,6 +7,8 @@
 #      the machine. The posture reader below - the file it reads, and the states it reads
 #      it in - is the ONE deliberate duplication of lib/machine.mjs, and tests pin it to
 #      that module: in every state, and to configPath's file for each variable that names it.
+#      Where the two still read a config apart, the hook is the stricter reader, and the
+#      tests hold both codes (ADR-0234, amended 2026-11-13).
 #
 #   2. THE STAGED PATH LIST IS DATA, NOT ARGUMENTS. It arrives on a pipe. The old loop
 #      appended two arguments per path to the positional parameters, re-copying the whole
@@ -167,29 +169,73 @@ GATE_TIMEOUT="${OPERATOR_TIMEOUT:-120}"
 
 # --- the self-contained posture reader -------------------------------------------
 #
-# Mirrors lib/machine.mjs's THREE states: absent / readable / unreadable. sh cannot
-# parse JSON, so "readable" is approximated structurally: a config that begins with `{`
-# and ends with `}`. That is exactly the shape the truncation defect breaks
-# (`{"failOpen": fal`), which is the state this reader exists to catch.
+# Mirrors lib/machine.mjs's THREE states: absent / readable / unreadable. Readable is what
+# JSON.parse reads as an object - `object_shaped` reads JSON's grammar, in sed - so a config cut
+# short (`{"failOpen": fal`), the state this reader exists to catch, is unreadable, and so is
+# every other text the module cannot parse. It had been the text's shape alone, a `{` first and
+# a `}` last, and a config of that shape JSON.parse refuses was read by its words: fail-open,
+# most of them, where the module fails closed (the phase-2 review of the gates and hooks, round
+# 2, 2026-11-13, R3). ADR-0234's amendment of 2026-11-13 names what is still not mirrored.
+#
 # A failOpen that is PRESENT and not the unquoted word true is fail-closed (ADR-0121), as
 # lib/machine.mjs resolves it: a quoted "false", a quoted "true", a number. The reader used to
 # look for the word false alone, so `"failOpen": "false"` read as fail-open here and in the
 # module both (found 2026-10-02, break-test). Absent stays fail-open: absence is not a typo.
+# EVERY failOpen key the file names must say true, then a comma, a closing brace or the end of
+# its line: the module reads the top-level key alone, the last of two where a file names it
+# twice, and a line saying true had been taken for the whole file, so a fail-closed config
+# holding a nested or an earlier `"failOpen": true` read fail-open here (round 2, R3). Where
+# that reads fail-closed a config the module reads fail-open - a nested key saying false and
+# none at the top level, a key and its true on two lines, false and then true, the word as a
+# string's value - the hook is the stricter reader, and the ADR names each. A key spelled with
+# an escape (`"fail\u004fpen"`) is one this grep cannot see, so a file that escapes a letter
+# reads fail-closed.
 fail_open_in() {
+  if grep -q '\\u00[4-7][0-9a-fA-F]' "$1"; then return 1; fi
   grep -q '"failOpen"' "$1" || return 0
-  grep -q '"failOpen"[[:space:]]*:[[:space:]]*true' "$1"
+  ! LC_ALL=C sed -e 's/"failOpen"[[:space:]]*:[[:space:]]*true[[:space:]]*\([,}]\)/\1/g' \
+    -e 's/"failOpen"[[:space:]]*:[[:space:]]*true[[:space:]]*$//' "$1" | grep -q '"failOpen"'
 }
 
-# Whether $1 has the shape this reader takes for "parses to a JSON object": a regular file whose first
-# character but white space is `{` and whose last is `}`. A leading UTF-8 byte-order mark (Windows
-# Notepad writes one) is not part of the JSON, as parseJson in lib/core.mjs drops it; without this the
-# config read as unreadable.
+# The text of $1 as JSON's tokens, a character each, as far as sed tells them apart line by line:
+# each string S, each number and each of true, false and null V, and { } [ ] : , as they are, with
+# white space dropped, and the one byte-order mark at the very start that parseJson in
+# lib/core.mjs drops (Windows Notepad writes one). A string holds no TAB or CR and no escape JSON
+# lacks; a number has no leading zero (that 0 is made an X); and an S, V or X the file holds is
+# made an X first. So what JSON.parse refuses is left as a text no value reduces to.
+json_tokens() {
+  _tab=$(printf '\011')
+  _cr=$(printf '\015')
+  LC_ALL=C sed -e "1s/^$(printf '\357\273\277')//" -e 'y/SV/XX/' \
+    -e 's/\\u[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]/\\n/g' \
+    -e 's|"[^"\\'"$_tab$_cr"']*\(\\["\\/bfnrt][^"\\'"$_tab$_cr"']*\)*"|S|g' \
+    -e 's/^/ /' -e 's/\([^0-9.eE+-]-\{0,1\}\)0\([0-9]\)/\1X\2/g' \
+    -e 's/-\{0,1\}[0-9][0-9]*\(\.[0-9][0-9]*\)\{0,1\}\([eE][-+]\{0,1\}[0-9][0-9]*\)\{0,1\}/V/g' \
+    -e 's/true/V/g' -e 's/false/V/g' -e 's/null/V/g' "$1" | LC_ALL=C tr -d ' \011\012\015'
+}
+
+# The tokens on stdin, each innermost {}, [], {S:x,...} and [x,...] taken for the value V it is,
+# x a value, until none is left: a text JSON.parse reads as one value is then one V.
+json_value() {
+  LC_ALL=C sed -e ':a' -e 's/{}/V/g' -e 's/\[]/V/g' -e 's/{S:[SV]\(,S:[SV]\)*}/V/g' \
+    -e 's/\[[SV]\(,[SV]\)*]/V/g' -e 'ta'
+}
+
+# Whether $1 parses to a JSON object, as JSON.parse reads it after parseJson drops a byte-order
+# mark: a regular file holding no control character but TAB, LF and CR, the only ones JSON takes
+# (tr's [:space:] class had taken a form feed or a vertical tab beside the object for white
+# space), whose tokens begin with { and are one value. A trailing comma, `{failOpen: false}`
+# typed as JavaScript, a comment, `truee`, two objects, a comma or a colon left out had each read
+# as a config here, most of them fail-open, where the module fails closed (round 2, R3).
 object_shaped() {
   [ -f "$1" ] || return 1
-  _bom=$(printf '\357\273\277')
-  _first=$(tr -d '[:space:]' < "$1" | sed "1s/^$_bom//" | cut -c1)
-  _last=$(tr -d '[:space:]' < "$1" | sed 's/.*\(.\)$/\1/')
-  [ "$_first" = "{" ] && [ "$_last" = "}" ]
+  [ "$(LC_ALL=C tr -d '\011\012\015\040-\377' < "$1" | wc -c | tr -d ' ')" = 0 ] || return 1
+  _tokens=$(json_tokens "$1")
+  case "$_tokens" in
+    '{'*) ;;
+    *) return 1 ;;
+  esac
+  [ "$(printf '%s\n' "$_tokens" | json_value)" = V ]
 }
 
 # A path where nothing is, is absent: the fail-open default answers. Anything else there that is not

@@ -4435,6 +4435,14 @@ export function readCorpus(root, { sketches = true } = {}) {
  * it holds research/, and the folder above every `research` folder on the target's real path.
  * By real location, as `writeBytes` follows a link, and case-folded where the filesystem
  * usually folds case.
+ *
+ * The refusal names the path - the operator's own, as typed, which ADR-0218's decision 5 prints
+ * as given - and the IDs of the evidence rows that cite it, which the project's EVIDENCE.md
+ * wrote. Each ID passes through `quote`, the printer's escaper (render.mjs, which this module
+ * cannot load: it loads this one), and the printer writes the rest as it stands. Both printers
+ * had escaped the whole refusal, so a path typed with a zero-width space was named as one that is
+ * not there (the phase-2 review of the CLI output and escaping, 2026-11-10, F4's neighbours;
+ * ADR-0218, amended 2026-11-13).
  */
 const CORPUS_FILES = Object.freeze({
   discovery: 'the Discovery Contract', map: 'the subtopic map', evidence: 'the evidence table',
@@ -4444,7 +4452,7 @@ const CORPUS_FILES = Object.freeze({
   architecture: 'the architecture map', gitattributes: 'the line-ending pins',
 });
 
-export function evidenceAt(root, target, { cwd = process.cwd() } = {}) {
+export function evidenceAt(root, target, { cwd = process.cwd(), quote = (text) => text } = {}) {
   const fold = process.platform === 'win32' || process.platform === 'darwin' ? (p) => p.toLowerCase() : (p) => p;
   const real = (p) => {
     let head = path.resolve(p);
@@ -4473,7 +4481,7 @@ export function evidenceAt(root, target, { cwd = process.cwd() } = {}) {
   const citing = (project) => parseTable(readText(path.join(project, ...PATHS.evidence.split('/')), ''), HEADERS.evidence).rows
     .filter((r) => { const raw = normalizeRawCell(r.Raw ?? ''); return raw && same(real(resolve(project, raw)), at); })
     .map((r) => r.ID);
-  const cited = (ids) => `the capture ${ids.join(', ')} ${ids.length === 1 ? 'cites' : 'cite'}`;
+  const cited = (ids) => `the capture ${ids.map(quote).join(', ')} ${ids.length === 1 ? 'cites' : 'cite'}`;
 
   for (const project of unique) {
     const rawDir = real(resolve(project, PATHS.raw));

@@ -1282,6 +1282,50 @@ test('a file tool\'s call that names no file is judged by the cwd, and what that
   assert.equal(run(outside, 'Bash', { failOpen: false }, { command: 'ls' }).permissionDecision, 'allow');
 });
 
+// The phase-2 review of the gates and hooks, round 2 (2026-11-13), R2: a payload that names no tool - tool_name absent,
+// null or under another key, as an upstream rename of the payload's keys or an empty stdin leaves it - was "another
+// tool's call" to the hook and judged by the cwd alone: "allow - not a gated project" in an ungated folder under
+// hard-block on a fail-closed machine, for a Write that the same call under Claude Code's keys is denied. It cannot
+// say that it edits no file, so it is answered as a call of a file tool that names no file is.
+test('a payload that names no tool and no file goes to the posture, as a file tool call that names no file does', () => {
+  const outside = tempDir();
+  const failing = makeProject();
+  const passing = makePassingProject();
+  const run = (cwd, input, settings) => {
+    const config = path.join(tempDir(), 'fp.json');
+    if (settings) writeJson(config, settings);
+    const r = spawnSync(process.execPath, [path.join(KIT_ROOT, 'hooks', 'edit-gate.mjs')], {
+      input, cwd, encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: config },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout).hookSpecificOutput;
+  };
+  const typed = path.join(outside, 'research', 'raw', 'typed.md');
+  const payloads = [
+    ['an empty object', '{}'],
+    ['an empty stdin', ''],
+    ['a tool_name of null', JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: null, cwd: outside, tool_input: {} })],
+    ['the keys renamed', JSON.stringify({ hookEventName: 'PreToolUse', toolName: 'Write', cwd: outside, toolInput: { file_path: typed } })],
+  ];
+  for (const [name, input] of payloads) {
+    const asked = run(outside, input, { failOpen: false });
+    assert.equal(asked.permissionDecision, 'ask', `${name}: ${asked.permissionDecisionReason}`);
+    assert.ok(asked.permissionDecisionReason.includes('names no tool and no file'), `${name}: ${asked.permissionDecisionReason}`);
+    assert.ok(asked.permissionDecisionReason.includes('failOpen: false'), `${name}: ${asked.permissionDecisionReason}`);
+    const denied = run(outside, input, { failOpen: false, editGate: { mode: 'hard-block' } });
+    assert.equal(denied.permissionDecision, 'deny', `${name}, hard-block: ${denied.permissionDecisionReason}`);
+    const open = run(outside, input, null);
+    assert.equal(open.permissionDecision, 'allow', `${name}: a fail-open machine allows it, with a note - ${open.permissionDecisionReason}`);
+    assert.ok(open.permissionDecisionReason.includes('names no tool and no file'), `${name}: ${open.permissionDecisionReason}`);
+  }
+  // A passing gated cwd does not let it through: research/raw/ and GATE_OFF are denied whatever the verdict.
+  assert.equal(run(passing, '{}', { failOpen: false }).permissionDecision, 'ask', 'a passing cwd allowed a call it cannot place');
+  // What the cwd's project does not allow stands, on a fail-open machine too.
+  const blocked = run(failing, '{}', null);
+  assert.equal(blocked.permissionDecision, 'ask', blocked.permissionDecisionReason);
+  assert.ok(blocked.permissionDecisionReason.includes('the build is not ready'), blocked.permissionDecisionReason);
+});
+
 // The same audit finding's second branch: an error inside the verdict was allowed whatever the
 // posture. No input is known to reach it, so the hook's text is checked: the catch asks the
 // posture before it allows, and a fail-closed machine answers in the configured mode.
@@ -1456,6 +1500,47 @@ test('the edit gate keeps the research/raw/ and GATE_OFF guards of a project bel
   }
 });
 
+// The phase-2 review of the gates and hooks, round 2 (2026-11-13), R4: the test above holds the guards of the projects
+// below the bound, and the bound's own research/raw/ and research/GATE_OFF still went to the posture - allowed with a
+// note on a fail-open machine. A file written there lands in a folder that is a gate marker, so the bound is a gated
+// project or becomes one, and its guards hold as a readable project's do. Any other file in it stays the posture's,
+// and editGate.mode=off still lets a guarded one through.
+test('the edit gate keeps the research/raw/ and GATE_OFF guards of a top level it cannot look at, in its own research/', () => {
+  requireGit('a repository top level');
+  const LF = String.fromCharCode(10);
+  const top = tempDir('fp-edit-unreadable-own-');
+  assert.equal(spawnSync('git', fixtureInitArgs(), { cwd: top }).status, 0);
+  const outside = tempDir('fp-edit-unreadable-own-cwd-');
+  for (const dir of [top, outside]) {
+    writeText(path.join(dir, 'research', 'DISCOVERY.md'), `# Discovery${LF}`);
+    const preload = unreadablePreload(path.join(dir, 'research'));
+    const hook = (file, settings) => {
+      const config = path.join(tempDir(), 'fp.json');
+      if (settings) writeJson(config, settings);
+      const r = spawnSync(process.execPath, ['--import', preload, path.join(KIT_ROOT, 'hooks', 'edit-gate.mjs')], {
+        input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Write', cwd: dir, tool_input: { file_path: file, content: 'x' } }),
+        encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: config },
+      });
+      assert.equal(r.status, 0, r.stderr);
+      return JSON.parse(r.stdout).hookSpecificOutput;
+    };
+    const where = dir === top ? 'a repository top level' : 'the cwd, outside a repository';
+    for (const settings of [null, { failOpen: false }, { failOpen: false, editGate: { mode: 'hard-block' } }]) {
+      const typed = hook(path.join(dir, 'research', 'raw', 'typed.md'), settings);
+      assert.equal(typed.permissionDecision, 'deny', `${where}, ${JSON.stringify(settings)}: ${typed.permissionDecisionReason}`);
+      assert.ok(typed.permissionDecisionReason.includes('holds fetched evidence'), `${where}: ${typed.permissionDecisionReason}`);
+      const off = hook(path.join(dir, 'research', 'GATE_OFF'), settings);
+      assert.equal(off.permissionDecision, 'deny', `${where}, ${JSON.stringify(settings)}: ${off.permissionDecisionReason}`);
+      assert.ok(off.permissionDecisionReason.includes('is an operator override'), `${where}: ${off.permissionDecisionReason}`);
+    }
+    const code = hook(path.join(dir, 'src', 'app.js'), null);
+    assert.equal(code.permissionDecision, 'allow', `${where}: ${code.permissionDecisionReason}`);
+    assert.ok(code.permissionDecisionReason.includes('could not tell whether'), `${where}: ${code.permissionDecisionReason}`);
+    const off = hook(path.join(dir, 'research', 'raw', 'typed.md'), { editGate: { mode: 'off' } });
+    assert.equal(off.permissionDecision, 'allow', `${where}: mode off is off - ${off.permissionDecisionReason}`);
+  }
+});
+
 // The same finding at commit time: where git could not list the tracked contracts each folder is
 // asked of the disk, and a research/ the gate could not look at was no project - "not gated", exit 0,
 // on a fail-closed machine too; and where git lists them, a tracked contract new-project did not
@@ -1496,6 +1581,45 @@ test('the commit CLI does not read a project below the top level that it cannot 
   assert.equal(both.status, 1, `exit ${both.status}:\n${both.stdout}${both.stderr}`);
   assert.match(both.stderr, /BLOCKED in packages\/a/);
   assert.match(both.stderr, /research gate: could not tell whether data is a gated project - research\/raw: EACCES.*, so it was not judged/, both.stderr);
+});
+
+// The phase-2 review of the CLI output and escaping (2026-11-10), F2: where the posture decides, the commit CLI wrote what
+// it could not tell - the folder git lists, and the marker's error, which names the path again - as it stood, while beside
+// a block the same words printed escaped. A folder named with U+202E showed in the terminal as another name ("pkgexe.doc"
+// for pkg<U+202E>cod.exe); on POSIX a control character in a folder's name reaches the terminal the same way. The top
+// level's own line was raw too. After the kit has loaded, every line of the posture branch prints through printableLine
+// (ADR-0214, amended 2026-11-13). Outside a repository, as the review's probe ran: the folders are asked of the disk.
+test('where the posture decides, the commit CLI prints the folder it could not tell about, and its error, escaped as beside a block', () => {
+  const C = (n) => String.fromCharCode(n);
+  const B = C(92);
+  const RLO = C(0x202e);
+  const gate = (cwd, preload, staged) => spawnSync(process.execPath, ['--import', preload, path.join(KIT_ROOT, 'bin', 'gate.mjs'),
+    '--gate', 'commit', ...staged.flatMap((p) => ['--staged', p])], {
+    cwd, encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: path.join(tempDir(), 'absent.json'), GIT_CEILING_DIRECTORIES: path.dirname(cwd) },
+  });
+  const top = tempDir('fp-posture-escaped-');
+  const folder = `pkg${RLO}cod.exe`;
+  fs.mkdirSync(path.join(top, folder, 'research'), { recursive: true });
+  const preload = unreadablePreload(path.join(top, folder, 'research'));
+  const posture = gate(top, preload, [`${folder}/src/a.js`]);
+  assert.equal(posture.status, 2, `exit ${posture.status}:\n${posture.stdout}${posture.stderr}`);
+  const told = `could not tell whether pkg${B}u202ecod.exe is a gated project - research/DISCOVERY.md: EACCES`;
+  assert.ok(posture.stderr.startsWith(`gate: internal error - ${told}`), posture.stderr);
+  assert.ok(!posture.stderr.includes(RLO), `the folder's U+202E reached the terminal raw: ${JSON.stringify(posture.stderr)}`);
+  // One text, two printers: beside a block it is the same line, escaped the same way.
+  makeProject(path.join(top, 'packages', 'a'));
+  const both = gate(top, preload, [`${folder}/src/a.js`, 'packages/a/src/app.js']);
+  assert.equal(both.status, 1, `exit ${both.status}:\n${both.stdout}${both.stderr}`);
+  const said = posture.stderr.slice('gate: internal error - '.length, posture.stderr.indexOf('; make its research/ readable'));
+  assert.ok(both.stderr.includes(`research gate: ${said}, so it was not judged`), `the two printers differ:\n${said}\n${both.stderr}`);
+  // The top level's own line: its folder, and the marker's error that names it, escaped.
+  const named = tempDir(`fp-posture-top${RLO}-`);
+  fs.mkdirSync(path.join(named, 'research'));
+  const atTop = gate(named, unreadablePreload(path.join(named, 'research')), ['src/app.js']);
+  assert.equal(atTop.status, 2, `exit ${atTop.status}:\n${atTop.stdout}${atTop.stderr}`);
+  assert.match(atTop.stderr, /^gate: internal error - could not tell whether .+ is a gated project - research\/DISCOVERY\.md: EACCES/, atTop.stderr);
+  assert.ok(atTop.stderr.includes(`fp-posture-top${B}u202e-`), atTop.stderr);
+  assert.ok(!atTop.stderr.includes(RLO), `the top level's U+202E reached the terminal raw: ${JSON.stringify(atTop.stderr)}`);
 });
 
 // A finding of documenting preflight's exit codes, FP-014 (C-4, B-8), independent audit 2026-11-04:

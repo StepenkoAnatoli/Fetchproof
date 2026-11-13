@@ -17,7 +17,7 @@ import { execFileSync } from 'node:child_process';
 import { evaluate, isGated, gatedState, unreadableMarker, projectBelowTopState, isPhaseOneEdit, stdinIsReadable } from '../lib/gate.mjs';
 import { loadConfig } from '../lib/machine.mjs';
 import { PATHS } from '../lib/core.mjs';
-import { printableLine } from '../lib/render.mjs';
+import { printableLine, printableJson, printsAsTyped } from '../lib/render.mjs';
 
 // An ask hands its reason to the agent too. By the kit's capture of the Claude Code hooks
 // reference (research/raw/2026-09-20-hooks-reference-claude-code-docs-claude-20106b0f.md, the
@@ -33,15 +33,18 @@ import { printableLine } from '../lib/render.mjs';
 const ASKED = 'The Fetchproof edit gate asked the operator to approve this call rather than allowing it, '
   + 'and showed the operator this reason:';
 
+// The JSON is written through printableJson (ADR-0218, decision 1): a reason names the folder judged as it is (below),
+// which may hold a character `printable` escapes, and the JSON's text carries it as JSON's own escape, the value the
+// runtime parses unchanged.
 function emit(decision, reason) {
-  process.stdout.write(`${JSON.stringify({
+  process.stdout.write(`${printableJson(JSON.stringify({
     hookSpecificOutput: {
       hookEventName: 'PreToolUse',
       permissionDecision: decision,
       permissionDecisionReason: reason,
       ...(decision === 'ask' ? { additionalContext: `${ASKED}\n\n${reason}` } : {}),
     },
-  })}\n`);
+  }))}\n`);
   process.exit(0);
 }
 
@@ -201,7 +204,10 @@ function projectRoot(dir) {
 // hold whatever the verdict. They had been skipped, the posture asked as soon as the bound was met,
 // and a capture typed into packages/a/research/raw/ below such a top level was allowed with a note on
 // a fail-open machine (the phase-2 review of the gates and hooks, 2026-11-10, F3). Such a target
-// carries `guards` and the bound as `unsure`, and no `root`.
+// carries `guards` and the bound as `unsure`, and no `root`. The bound is among the guards: a write
+// into its own research/raw/ or of its research/GATE_OFF lands in a folder that is a gate marker, so
+// the bound is a gated project or becomes one, and those two had gone on to the posture, allowed with
+// a note on a fail-open machine (the phase-2 review of the gates and hooks, round 2, 2026-11-13, R4).
 function projectsOf(file) {
   const ancestors = [];
   for (let d = path.dirname(file); ; d = path.dirname(d)) {
@@ -225,7 +231,7 @@ function projectsOf(file) {
     if (state.project) below.push(d);
     else if (state.project === null && !below.length && top.gated === false) unsure = { dir: d, state };
   }
-  if (top.gated === null) return { guards: below, unsure: { dir: bound, state: top } };
+  if (top.gated === null) return { guards: [...below, bound], unsure: { dir: bound, state: top } };
   const guards = top.gated ? [...below, bound] : below;
   if (!guards.length) return unsure ? { unsure } : null;
   return { root: top.gated ? bound : below[0], guards, unsure };
@@ -259,10 +265,19 @@ const unsure = placed.find((t) => t.unsure)?.unsure ?? null;
 // whatever the verdict. It was allowed whenever the cwd allowed it, "not a gated project" in an
 // ungated folder, on a fail-closed machine too (the phase-2 review of the gates and hooks,
 // 2026-11-10, F8). Another tool's call names no file of its own, and is judged by the cwd as before.
+// A payload that names no tool - `tool_name` absent, empty or not text, as an upstream rename of the
+// payload's keys or an empty stdin leaves it - is no other tool's call: it cannot say it edits no
+// file, so it is answered as a file tool's call naming no file is. It was "another tool's call", and
+// its cwd's allow was the answer, "not a gated project" under hard-block on a fail-closed machine for
+// a Write the same call names under Claude Code's keys is denied (the phase-2 review of the gates and
+// hooks, round 2, 2026-11-13, R2).
 const FILE_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
-const unnamed = !targets.length && FILE_TOOLS.includes(payload.tool_name);
+const namesTool = typeof payload.tool_name === 'string' && payload.tool_name !== '';
+const unnamed = !targets.length && (!namesTool || FILE_TOOLS.includes(payload.tool_name));
 function cannotName(reason) {
-  const why = `this ${payload.tool_name} call names no file (no tool_input.file_path or notebook_path), so the edit gate cannot tell which file it edits`;
+  const why = namesTool
+    ? `this ${payload.tool_name} call names no file (no tool_input.file_path or notebook_path), so the edit gate cannot tell which file it edits`
+    : 'this call names no tool and no file (no tool_name, no tool_input.file_path or notebook_path), so the edit gate cannot tell which file it edits';
   if (failOpen()) {
     process.stderr.write(`edit gate: ${why} - allowing\n`);
     emit('allow', `${why}; judged by the cwd: ${reason}`);
@@ -326,12 +341,18 @@ if (verdict.allow) allow(printableLine(verdict.reason));
 const mode = loadConfig().editGate.mode;
 if (mode === 'off') emit('allow', `the edit gate is off (editGate.mode=off); the verdict was: ${printableLine(verdict.reason)}`);
 
-// Named when it is not where the agent stands: the verdict, and its fix, are that project's. The reason, its fix, its
-// folder and its findings quote what the gate judged - a finding's detail the files it read - and the runtime shows them to
-// the operator and hands them to the agent as they are, so each prints as one line of `printableLine` (ADR-0218, amended).
+// Named when it is not where the agent stands: the verdict, and its fix, are that project's. The reason, its fix and its
+// findings quote what the gate judged - a finding's detail the files it read - and the runtime shows them to the operator
+// and hands them to the agent as they are, so each prints as one line of `printableLine` (ADR-0218, amended). The folder
+// is where the fix is run, so it is named as it is: escaped, a folder spelled with a zero-width space was named as one
+// that is not there (the phase-2 review of the CLI output and escaping, 2026-11-10, F4's neighbour). One holding a
+// character that ends a line, drives a terminal or reorders what it shows cannot be named so (`printsAsTyped`), and is
+// named escaped, saying so (ADR-0218, amended 2026-11-13).
+const judgedAt = (dir) => (printsAsTyped(dir) ? dir : `${printableLine(dir)} (named escaped: the folder's name holds a character `
+  + 'that ends a line, drives a terminal or reorders what it shows)');
 const lines = [
   'Research gate: the build is not ready.',
-  ...(path.resolve(judgedBy) !== cwd ? [`Judged by the project at ${printableLine(judgedBy)}, which this edit belongs to; run its fix there.`] : []),
+  ...(path.resolve(judgedBy) !== cwd ? [`Judged by the project at ${judgedAt(judgedBy)}, which this edit belongs to; run its fix there.`] : []),
   '',
   printableLine(verdict.reason),
   '',

@@ -1,13 +1,14 @@
 # ADR-0234 — The commit hook reads its posture from the file `configPath` names, the one beside `FETCHPROOF_HOME`'s folder included
 
-- **Date:** 2026-11-09 (amended 2026-11-10, below)
+- **Date:** 2026-11-09 (amended 2026-11-10 and 2026-11-13, below)
 - **Status:** accepted
 - **Area:** `fetchproof/githooks/pre-commit` (which file the posture reader reads: `agents_config`
   and the choice of `CONFIG`; its header); `README.md` ("When the commit gate cannot judge", the
   `failOpen` and `FETCHPROOF_CONFIG` rows, the paragraph under the variables); the githooks entry
   and the machine seam of `docs/ARCHITECTURE.md`; by the amendment of 2026-11-10, the reader's
   `posture_without_kit` and `object_shaped`, `fetchproof/bin/install-hooks.mjs`'s help and the
-  "fail open" term in `CONTEXT.md`
+  "fail open" term in `CONTEXT.md`; by the amendment of 2026-11-13, the reader's `fail_open_in`, `json_tokens`,
+  `json_value` and `object_shaped`, and the hook's header
 - **Prompted by:** a finding of 2026-11-09, made while the README's "When the commit gate cannot
   judge" was written - that change stated the hook's reading as it was, in that section and in the
   `FETCHPROOF_CONFIG` row, and named it for a fix
@@ -199,3 +200,68 @@ objects one after the other, say - is read by its words here and fails closed in
 Tests: five, each red on 3211302 - four posture rows (a folder; a folder beside a fail-closed
 snapshot; a snapshot that is a JSON array; a snapshot that does not parse) and the hook end to end
 with no kit and a folder at the config's path - and one support-policy test for the words.
+
+## Amendment, 2026-11-13 - the reader reads JSON's grammar, and where it still reads a config apart from the module, the hook is the stricter
+
+The phase-2 review of the gates and hooks, round 2 (2026-11-13), R3 (pre-existing; identical at 8657276): the hook's reader
+and lib/machine.mjs gave different codes for 19 of 23 config and snapshot shapes, 14 of them with the hook allowing where
+the module fails closed. The reader took a `{` first and a `}` last for "parses" (`object_shaped`) and read the rest by its
+words: `{failOpen: false}`, fail-closed typed as JavaScript, read fail-open, as did a trailing comma, `truee`, a form feed
+or a vertical tab beside the object and a byte-order mark after a space; and a nested or an earlier `"failOpen": true`
+read fail-open in a config the module reads fail-closed. The hook decides alone when node or the kit is missing, when the
+watchdog kills the gate, and at every exit 2, where the changes of 2026-11-10 send more cases. The hook's header ("tests
+pin it to that module: in every state"), the posture test's "The pin covers EVERY state" and this record's consequence
+"doctor's posture line is the hook's posture in the same environment" said more than held.
+
+1. **The reader reads JSON's grammar.** `object_shaped` holds when the file is a regular file holding no control
+   character but TAB, LF and CR, and its text, as JSON's tokens, is one object. `json_tokens` (sed, POSIX BRE alone)
+   makes each string literal an S - one holding no TAB or CR and no escape JSON lacks - each number, without a leading
+   zero, and each of true, false and null a V, keeps `{ } [ ] : ,`, drops white space and the one byte-order mark at the
+   start that parseJson drops, and leaves anything else as it is; `json_value` takes each innermost `{}`, `[]`,
+   `{S:x,...}` and `[x,...]` for one value until none is left. What JSON.parse refuses is unreadable here too: the
+   review's shapes, and a comma or a colon left out, a comment, an unquoted value, an object left open. Held to parseJson
+   over 111 shapes, none apart.
+2. **failOpen is read strictly** (`fail_open_in`). Every failOpen key the file names must say `true`, then a comma, a
+   closing brace or the end of its line, where one line saying true had been taken for the whole file; and a file that
+   escapes an ASCII letter (`\u0040` to `\u007f`) reads fail-closed, since a key spelled so is one the grep cannot
+   see.
+3. **Where the two still read a config apart, the hook is the stricter reader.** Five shapes are fail-open to the module
+   (exit 0) and fail-closed to the hook (exit 1), each pinned with both codes (`NOT_MIRRORED` in test/hook.test.mjs): a
+   nested failOpen false with none at the top level; failOpen and its true on two lines; failOpen false and then true
+   (JSON.parse keeps the last); the word "failOpen" as a string's value; the key spelled with an escape and saying true.
+   Making them agree reads the top-level key's last value in sh - a loosening of the hook, which is the owner's to
+   decide, and not made here.
+
+This reverses the 2026-11-10 amendment's rejected alternative "Parse the snapshot as JSON in sh": its reason, "sh cannot",
+is answered by a reduction in POSIX sed, and the shape test it kept read the review's fourteen shapes fail-open.
+
+Rejected alternatives:
+
+- **The review's smallest fix** - a trailing comma, a failOpen named other than as the double-quoted key, and an
+  unanchored true read as unreadable, the shape test kept for the rest. It closes the shapes probed and not the class: a
+  comma left out, the likeliest hand edit, a comment that says fail open and an unquoted value elsewhere still read
+  fail-open; and checks made on the raw text read a string holding `,}` or the word failOpen as a config that does not
+  parse.
+- **Leave the class unmirrored and name it** (the review's other remedy). The hook would allow what doctor and
+  `gate.mjs --posture` call fail-closed, in the cases the reader exists for.
+- **Ask node** (rejected above, again): the reader exists for the cases where node or the kit cannot answer.
+- **Read the top-level key exactly, so the five shapes agree.** A loosening of the hook: the owner's.
+- **A JSON reader in awk.** One more tool, with dialects of its own (BWK, gawk, mawk, busybox), in the one place the hook
+  decides alone; the reader's tools are sed, grep and tr already.
+
+Consequences:
+
+- doctor's posture line is the hook's posture in the same environment for every config and snapshot but the five shapes
+  of item 3, where the hook blocks and doctor reports fail-open.
+- The reader runs about fifteen processes when the hook decides alone, and none on a commit the gate decides.
+- Not mirrored, still: the three spellings of "Not mirrored" above, and the five shapes of item 3. The reader was run on
+  Git for Windows's sh and its GNU sed only; it uses POSIX BRE alone (no `\|`, `\+` or `-E`), and BSD's and
+  busybox's sed were not run.
+
+Trigger to revisit, added: a sed found reading the reader's expressions otherwise - a config the module reads that the
+hook calls unreadable; an operator meeting one of the five shapes; the owner deciding the loosening.
+
+Tests: 37, in the hook group. 32 posture rows - the review's 21 shapes the two readers now agree on, 8 more of the class,
+and 3 configs that must stay readable (pretty-printed as the kit writes one; CRLF line ends and TAB indents; strings
+holding JSON's marks, a URL and escapes) - of which 25 are red on f9f98d2; and the five `NOT_MIRRORED` rows, two of them
+red on f9f98d2, where the hook allowed (false then true; the key spelled with an escape).

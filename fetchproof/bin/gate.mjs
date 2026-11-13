@@ -13,9 +13,18 @@ import fs from 'node:fs';
 /** An error in the words a person reads: its message, after its name when that says more than "Error". */
 const said = (err) => (err instanceof Error ? `${err.name && err.name !== 'Error' ? `${err.name}: ` : ''}${err.message}` : String(err));
 
+// How `cannotStart` prints its words. Until the kit's own modules have loaded, as they stand: render.mjs, whose printers
+// escape, is among what may not have loaded, and the words are Node's and the kit's own - the module that would not
+// load, the name an older lib/ lacks. Once they have (below the loader), through printableLine: every later caller
+// quotes what the gate did not write - the folder git lists, the cwd, a marker's error, which names the path again, the
+// message of an error met while finding projects - and printed raw where the posture decides, a folder's U+202E showed
+// in the terminal as another name, where beside a block the same words printed escaped (the phase-2 review of the CLI
+// output and escaping, 2026-11-10, F2; ADR-0214, amended 2026-11-13).
+let shown = (text) => text;
+
 /** Exit 2: the gate could not judge, and no gated project had been found - the hook's posture decides. */
 function cannotStart(why) {
-  process.stderr.write(`gate: internal error - ${why}\n`);
+  process.stderr.write(`gate: internal error - ${shown(why)}\n`);
   process.exit(2);
 }
 
@@ -36,12 +45,16 @@ try {
 // read undefined, the first call to it threw outside every try, and node's own exit 1 read as a
 // block in every repository on the machine, on a fail-open one too (the phase-2 review of the gates
 // and hooks, 2026-11-10, F2). So each name is checked as the destructuring below takes it, and one
-// that is not there is a kit that cannot load, for the posture (ADR-0214).
+// that is not there is a kit that cannot load, for the posture (ADR-0214). The remedy names the copy
+// the kit was installed from: the deployed kit's own install.mjs and doctor.mjs import names this lib/
+// lacks too, so neither ran there (the phase-2 review of the gates and hooks, round 2, 2026-11-13, R5).
 modules = modules.map((exports) => new Proxy(exports, {
   get(target, name) {
     if (typeof name === 'string' && !(name in target)) {
       cannotStart(`the kit could not load (its lib/ has no export ${name}, which bin/gate.mjs takes from it - bin/ and lib/ `
-        + 'are from two versions, as an install cut short leaves them; run the kit\'s install.mjs again), so nothing was judged');
+        + 'are from two versions, as an install cut short leaves them; run install.mjs again from the copy of the kit you '
+        + 'installed it from, as the deployed kit\'s own install.mjs and doctor.mjs may not load beside this lib/ either), '
+        + 'so nothing was judged');
     }
     return Reflect.get(target, name);
   },
@@ -51,8 +64,9 @@ const [
   { evaluate, readStagedPaths, splitPathList, stdinIsReadable, gatedState, unreadableMarker, stagedProjects, trackedContracts, shellWord, SUITE_RULE, headEvidenceRemoval },
   { posture },
   { recordDiagnostic },
-  { printableLine, printableJson },
+  { printableLine, printableJson, printsAsTyped },
 ] = modules;
+shown = printableLine;
 
 const { flags } = parseFlags(process.argv.slice(2));
 refuseUnknownFlags(flags, ['gate', 'help', 'json', 'posture', 'quiet', 'staged', 'staged-stdin'], { repeatable: ['staged'] });
@@ -165,8 +179,12 @@ function projectsToJudge() {
     // one included, is never found. It exited 0 here, and the hook allowed the commit on a fail-closed
     // machine too (the phase-2 review of the gates and hooks, 2026-11-10, F1). Reading the staged list
     // at an ungated top level is an error before a gated project is found, which the posture decides
-    // (ADR-0214, decision 2): exit 2.
-    if (!fs.existsSync(resolve(cwd, '.git'))) notGated();
+    // (ADR-0214, decision 2): exit 2. A repository is a `.git` here, or GIT_DIR, which git exports to
+    // its hooks where it keeps the repository apart from the work tree (a bare repository with a work
+    // tree, as dotfiles setups keep one): there the gate had just asked git for the list through it, and
+    // the folder, with no `.git`, was "not gated", exit 0 with no word, on a fail-closed machine too (the
+    // phase-2 review of the gates and hooks, round 2, 2026-11-13, R1).
+    if (!fs.existsSync(resolve(cwd, '.git')) && !process.env.GIT_DIR) notGated();
     cannotStart('git could not list the staged paths, so no project below this top level was judged '
       + '(git diff --cached --name-only --no-renames here says why)');
   }
@@ -243,8 +261,19 @@ for (const one of judged) {
 const blocked = verdicts.filter((v) => !v.verdict.allow);
 // A verdict's words, its fix and its findings quote what it judged - a finding's detail the files it read, a reason the
 // ledger's seq values and the names of captures being deleted, a project the folder git lists - so each prints
-// as one line of `printableLine`, as preflight's table does (ADR-0218, amended).
+// as one line of `printableLine`, as preflight's table does (ADR-0218, amended). The line that names the project shows
+// its folder so too, a zero-width space in it included; the Fix and GATE_OFF lines, which the operator types or copies,
+// name it as it is where it can print so (`typed`, below).
 const where = (v) => (v.project ? ` in ${printableLine(v.project)}` : '');
+// A project's folder as the Fix and GATE_OFF lines name it, the text the operator types or copies: as it is. Escaped, a
+// folder spelled with a zero-width space was named as one that is not there, and the printed `cd` did not run (the
+// phase-2 review of the CLI output and escaping, 2026-11-10, F4, a regression of ADR-0218's fifth amendment). One holding
+// a character that ends a line, drives a terminal or reorders what it shows cannot print so (`printsAsTyped`): it is
+// named escaped, and its Fix line says so and prints no command into it, as handoff names a capture it cannot quote
+// (ADR-0218, amended 2026-11-13).
+const typed = (folder) => (printsAsTyped(folder) ? folder : printableLine(folder));
+const NAMED_ESCAPED = 'The folder is named escaped - its name holds a character that ends a line, drives a terminal or reorders '
+  + 'what it shows - so no command into it is printed.';
 // What the gate could not tell is the posture's only when nothing judged blocks; beside a block it is named.
 if (!blocked.length) undecided();
 for (const group of unsure) process.stderr.write(`research gate: ${printableLine(cannotTell(group))}, so it was not judged\n`);
@@ -278,17 +307,23 @@ research gate: BLOCKED${where(v)} - ${printableLine(verdict.reason)}
   for (const finding of verdict.findings.slice(0, 10)) {
     process.stderr.write(`  ${finding.severity}  ${finding.check}/${finding.rule}  ${printableLine(finding.detail ?? '')}\n`);
   }
-  // A project below the cwd is where its fix runs, and its GATE_OFF is its own (#309).
-  const command = /^(node|git) /.test(verdict.fix);
-  const fix = !v.project ? verdict.fix
-    : command ? `cd ${shellWord(v.project)} && ${verdict.fix}` : `(from ${shellWord(v.project)}) ${verdict.fix}`;
+  // A project below the cwd is where its fix runs, and its GATE_OFF is its own (#309). The fix quotes what the gate judged
+  // - a restore names the captures - and prints as one line of printableLine; the folder as `typed` names it.
+  const { fix } = verdict;
+  const line = printableLine(fix);
+  const run = !v.project ? line
+    : !printsAsTyped(v.project) ? `(from ${typed(v.project)}) ${line}\n${NAMED_ESCAPED}`
+      : /^(node|git) /.test(fix) ? `cd ${shellWord(v.project)} && ${line}` : `(from ${shellWord(v.project)}) ${line}`;
   process.stderr.write(`
-Fix: ${printableLine(fix)}
+Fix: ${run}
 `);
 }
 // A rule block happens only when the gate PASSES, so the phase-1 line would be false there.
 const { breach } = blocked[0].verdict;
-const gateOff = blocked[0].project ? `${printableLine(blocked[0].project)}/${PATHS.gateOff}` : PATHS.gateOff;
+// The override is a file the operator makes in the project's folder, and the log is beside it: both are named in the
+// folder as `typed` names it, as its Fix line does.
+const folder = blocked[0].project ? `${typed(blocked[0].project)}/` : '';
+const gateOff = `${folder}${PATHS.gateOff}`;
 // A gate that judged nothing - the index unread, the gate stopped by an error - knows nothing of
 // phase 1 either, and blocks because a gated project it cannot judge is never let through (ADR-0214).
 const why = breach?.rule === SUITE_RULE
@@ -301,6 +336,6 @@ const why = breach?.rule === SUITE_RULE
 process.stderr.write(`
 ${why}
   git commit --no-verify        the native escape hatch - git skips this hook, so nothing records it; say so in your reply
-  ${gateOff.padEnd(29)} turn the gate off for ${blocked[0].project ? 'that project' : 'this repository'}, deliberately - recorded in ${blocked[0].project ? `${printableLine(blocked[0].project)}/` : ''}research/overrides.log
+  ${gateOff.padEnd(29)} turn the gate off for ${blocked[0].project ? 'that project' : 'this repository'}, deliberately - recorded in ${folder}research/overrides.log
 `);
 process.exit(1);

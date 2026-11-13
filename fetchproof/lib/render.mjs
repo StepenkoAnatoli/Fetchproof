@@ -182,6 +182,23 @@ export function printableLine(text) {
   return String(text).split(JOINER).map((part, k) => (k % 2 ? part : printable(part))).join('');
 }
 
+// What a folder cannot carry into a line a person types or copies as it is: a control (`Cc`: a line feed, ESC, U+0085),
+// a line or paragraph separator, which end a line for some readers, a bidirectional control, which reorders what the
+// terminal shows around it, and a surrogate that pairs with nothing, which a UTF-8 writer prints as U+FFFD.
+const UNTYPED = /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}\p{Cs}]/u;
+
+/**
+ * Whether a folder a printed command or path names - the text the operator types or copies as given - prints as it is:
+ * it holds no character that ends a line, drives a terminal or reorders what it shows (`UNTYPED`). A zero-width space, a
+ * byte-order mark or a variation selector prints so; escaped, the command named a folder that is not there, and did not
+ * run (the phase-2 review of the CLI output and escaping, 2026-11-10, F4, a regression of ADR-0218's fifth amendment).
+ * A folder this answers false for is named escaped, and no command into it is printed, as handoff names a capture it
+ * cannot quote (`unsafeNote`; ADR-0218, amended 2026-11-13).
+ */
+export function printsAsTyped(text) {
+  return !UNTYPED.test(String(text));
+}
+
 // The spellings the kit writes a character it escapes in, lower-case hex as each writes it: `printable`'s `\x` and
 // two digits to U+00FF, `\u` and four to U+FFFF, `\u{N}` past it; and JSON's `\u` and four, which JSON.stringify
 // writes for a control it does not write as `\b`, `\t`, `\n`, `\f` or `\r`, and `printableJson` for the rest,

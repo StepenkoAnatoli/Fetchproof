@@ -1,12 +1,14 @@
 # ADR-0214 — An error while the commit gate judges a gated project blocks on every machine; a gate marker it cannot look at is not "not gated"
 
-- **Date:** 2026-11-08 (amended 2026-11-09 and 2026-11-10, below)
+- **Date:** 2026-11-08 (amended 2026-11-09, 2026-11-10 and 2026-11-13, below)
 - **Status:** accepted
 - **Area:** `fetchproof/bin/gate.mjs` (how it loads the kit, what it judges, its exit codes),
   `fetchproof/lib/gate.mjs` (`isGated`, `gatedState`, `unreadableMarker`, `evaluate`,
   `materializeIndex`), `fetchproof/lib/core.mjs` (`presence`), `fetchproof/hooks/edit-gate.mjs`, a
   comment in `fetchproof/githooks/pre-commit`; `README.md`'s three statements of what fail-open
-  covers, and the "fail open" term in `CONTEXT.md`
+  covers, and the "fail open" term in `CONTEXT.md`; by the amendment of 2026-11-13, the printer of `cannotStart`,
+  the test for a repository in `projectsToJudge` and the line for an older lib/ in `bin/gate.mjs`, and `unnamed`
+  and `projectsOf` in the edit hook
 - **Prompted by:** the independent audit of 2026-11-04 - FP-001 (A-1), the part #441 left (a throw
   from `materialize`, and two bare `fs.rmSync` calls, could still leave `evaluate`); FP-033 (A-9)
   and its open question 6 (section 14: is an unreadable marker reachable on the supported
@@ -292,3 +294,70 @@ Consequences:
 Trigger to revisit: Claude Code renames the path fields of a tool the hook is registered for (the
 hook's list of tools and fields follows); an older lib/ met in practice that has every name and other
 semantics (a version check, through its own ADR).
+
+## Amendment, 2026-11-13 - the posture branch's words, a work tree GIT_DIR names, a payload that names no tool, the bound's own guards, and the remedy for an install cut short
+
+The phase-2 review of the CLI output and escaping (2026-11-10), F2, and the phase-2 review of the gates and hooks, round 2
+(2026-11-13), R1, R2, R4 and R5; its R3 is ADR-0234's, amended the same day, and its R6 ADR-0182's Status. Each brings the
+code to decisions 2 and 4 and to the amendment of 2026-11-10; no decision is reversed.
+
+1. **The posture branch's words are escaped once the kit has loaded** (the CLI output review, F2; ADR-0218, amended
+   2026-11-13, item 1). Decision 2's errors reach the operator beside the hook's line, and `cannotStart` printed them as
+   they stood - a folder below the top level and Node's error for its research/ among them. It prints through
+   `printableLine` once the kit's modules have loaded, and raw before: the loader's catch and the trap for a name the
+   lib/ does not export run when render.mjs may be what did not load.
+2. **A work tree git keeps apart from its repository is a repository** (R1). The 2026-11-10 amendment's item 1 left a
+   folder with no `.git` ungated. git exports GIT_DIR to its hooks where the repository is kept apart from the work tree
+   - a bare repository with a work tree, as dotfiles setups and `git --git-dir=... --work-tree=...` keep one - and there
+   the gate had read the staged list through it: a list git could not give was "not gated", exit 0 with no word, and a
+   fail-closed machine allowed the commit. A folder with GIT_DIR set is a repository too: exit 2, naming the list, for
+   the posture. Where git can give the list, it is read through GIT_DIR, as before.
+3. **A payload that names no tool is answered as a file tool's call that names no file** (R2). Item 4 left "another
+   tool's call" to the cwd, and a payload whose `tool_name` is absent, empty, null or under another key - an upstream
+   rename of the payload's keys, an empty stdin - was one: "allow - not a gated project" under hard-block on a
+   fail-closed machine, for a Write that the same call under Claude Code's keys is denied. Such a payload cannot say that
+   it edits no file, so it takes item 4's branch: judged by the cwd, what that does not allow stands, and what it allows
+   is the posture's, the reason saying the call names no tool and no file. A call that names another tool - a
+   registration widened to Bash by hand still sends "Bash" - is judged by the cwd as before.
+4. **The bound's own research/raw/ and research/GATE_OFF are guarded too** (R4). Item 3 kept the guards of the readable
+   projects below a bound the edit gate cannot look at, and not the bound's own: a write of `<top>/research/raw/typed.md`
+   or of `<top>/research/GATE_OFF` was the posture's, allowed with a note on a fail-open machine, and such a GATE_OFF
+   turns both gates off once research/ is readable again. The path places the file in the bound's research/raw/ or
+   research/, itself a gate marker, so the bound is a gated project or becomes one: it is among the guards now, and both
+   writes are denied under every posture, outside a repository too, where the cwd is the bound. Any other file there is
+   the posture's, and `editGate.mode=off` still lets a guarded one through (ADR-0182: the refusals hold for every
+   project above the file).
+5. **The remedy for an install cut short names the copy the kit was installed from** (R5). Item 2's line said "run the
+   kit's install.mjs again", and in that state the deployed kit's own install.mjs and doctor.mjs may not load beside the
+   older lib/ either - both exited 1 with a SyntaxError in the review's probe - while `deploy` copies from the kit it runs
+   from. The line now says "run install.mjs again from the copy of the kit you installed it from, as the deployed kit's
+   own install.mjs and doctor.mjs may not load beside this lib/ either". The hook's doctor line belongs to every exit 2
+   and stays.
+
+Rejected alternatives:
+
+- **For R1, ask git whether the folder is in a work tree** (`git rev-parse`, the review's other remedy). A second call
+  of git where git has just failed to give the list, to learn what git told the hook in GIT_DIR.
+- **For R2, judge such a payload by the cwd and narrow the claim instead.** It cannot say that it edits no file, and
+  research/raw/ and GATE_OFF are denied whatever the verdict: d76e696's reason.
+- **For R4, deny every write below a bound the gate cannot look at.** Decision 4 leaves the verdict there to the
+  posture; the guard needs no verdict only where the path itself makes the folder a gated project.
+- **For R5, name the path of the copy the kit was installed from.** bin/gate.mjs reads the install state through lib/,
+  which is the part out of step in this case.
+
+Consequences:
+
+- In a work tree GIT_DIR names, a staged list git cannot give is decided by the posture: a fail-closed machine blocks
+  the commit, and a fail-open one allows it with the gate's line and the hook's.
+- A payload that names no tool and no file is asked about on a fail-closed machine, denied under hard-block and allowed
+  with a note on a fail-open one; what the cwd's project does not allow stands.
+- research/raw/ and research/GATE_OFF of a top level, or of a cwd, the edit gate cannot look at are denied under every
+  posture.
+- Not covered, named so it is not taken as fixed: in a work tree GIT_DIR names, the other readers of the index ask for
+  a `.git` (`isGitRepo`), so `materializeIndex` judges the working tree and the contract is read from disk, as before.
+- Preflight's verdicts do not move.
+- Tests: four, each red on f9f98d2 - in the hook group, the GIT_DIR work tree, and the older lib/'s remedy (one assertion
+  added to its test); in the gate group, the payload that names no tool and no file, and the bound's own guards.
+
+Trigger to revisit, added: git found running a hook in a work tree kept apart from its repository without GIT_DIR in the
+hook's environment; Claude Code sending the tool's name under another key (the hook reads it there).

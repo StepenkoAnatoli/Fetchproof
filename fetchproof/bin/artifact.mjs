@@ -207,9 +207,12 @@ if (command === 'create') {
   const root = path.resolve(String(flags.root ?? '.'));
   const output = String(flags.output ?? packageName({ clientRef: refCheck.value, workflowRunId: runId }));
   // Over the ledger it is about to package, a cited capture or anything in research/raw/ is
-  // refused before the package is built (#330): the collect workflow spells --output out.
-  const refusal = evidenceAt(root, path.resolve(output));
-  if (refusal) { process.stderr.write(`artifact create: refused - ${printableLine(refusal)}\n`); await exitAfterFlush(EXIT.BLOCKED); }
+  // refused before the package is built (#330): the collect workflow spells --output out. The
+  // refusal names the --output path as the operator typed it, as `wrote` does (ADR-0218, decision
+  // 5), and the evidence rows' IDs it quotes through printableLine (`quote`; ADR-0218, amended
+  // 2026-11-13).
+  const refusal = evidenceAt(root, path.resolve(output), { quote: printableLine });
+  if (refusal) { process.stderr.write(`artifact create: refused - ${refusal}\n`); await exitAfterFlush(EXIT.BLOCKED); }
 
   let written;
   try {
