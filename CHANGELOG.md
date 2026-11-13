@@ -5,6 +5,26 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a vertical tab GitHub keeps at a row's edge, a character before a row's first `|` that GitHub reads as a
+  cell of its own, and a later table whose header GitHub reads past a carriage return alone no longer let the reader
+  judge a page GitHub shows otherwise than it reads it; the gate reads its sentinel as a line of a text and in a table's
+  cell; the frozen corpus takes the pages of the reader gate's fifth batch that add a verdict, and the loop of batches
+  ends there** (the reader gate's fifth batch of random pages, and the owner's decision of 2026-11-13; ADR-0203,
+  ADR-0207 and ADR-0239, amended). The kit reads a row with JavaScript's `trim`, which drops a vertical tab, a form feed
+  and a no-break space; GitHub does not: its gfm rendering shows a vertical tab at a cell's edge as a replacement
+  character, and any of the three before a row's first `|` is a cell of its own, which shows the row one column right.
+  The reader judged such a row as trimmed; it refuses it now, naming the character, with the remedy to remove it.
+  GitHub ends a line at a carriage return alone and the kit does not, so a later table's header GitHub read on a line
+  of its own inside a line of the file - `<div x="">`, a carriage return and the header, in a block below the table
+  read that hides it - was missed, and the reader judged the archived table read; it is read now, and the page refused.
+  The writers write none of these characters at a row's edge, and refuse such a file. The gate read the test's own
+  sentinel line as hidden where GitHub showed it as a line of a text or in a table's cell; it reads it as shown now,
+  unless the text holds a line led by `|`, which may be a table a block took in. The frozen GitHub corpus (ADR-0239)
+  takes the batch's 19 pages that add a verdict and 19 seeds, and records the batch whole: 6,725 pages, 3.65 MB,
+  scanned for paths and secrets. It reads with no false pass, where the code before had 10, and 445 over-refusals,
+  each named. By the owner's decision no batch follows the fifth: the frozen corpus stays the regression net, and a
+  false pass found in a real document, or a change to the reader that touches what the gate judges, reopens the loop.
+
 - **Fixed: a page held between its fetch and its ledger entry is recorded, not paid for twice; a page's refusal under
   auto-collect is charged what the run measured; `audit --force` refuses a corpus it cannot read; an install state moved
   aside keeps git's record of the hooks folder; and a link at index.json to a file outside the project is never read**

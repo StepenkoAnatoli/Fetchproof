@@ -5,7 +5,8 @@
 - **Area:** `fetchproof/lib/corpus.mjs` (`hiddenLines`, `footnoteRefs`, `feedHtml`, `parseTable`,
   `notATable`, `tableHidden`; by the amendment of 2026-11-10, `doubtWords`; by the ones after it, `cellTag`, `readTable`'s later
   table and end of the file, `writeCheck` and `tableHiddenError`; by the line-count one, `onGitHub` and `GITHUB_LINE`; by
-  batch 3 of the reader gate, `endHtml` and `closesForeign`; by batch 4, `foreignEnd` and `readTable`'s rows)
+  batch 3 of the reader gate, `endHtml` and `closesForeign`; by batch 4, `foreignEnd` and `readTable`'s rows; by batch 5,
+  `keptSpace` and `crHeaderAt`)
 - **Prompted by:** the fresh-eyes review of PR #441 (2026-11-06), findings 3 and 4, the
   re-review of its fix (2026-11-06), findings 1-5, the re-review of 9b9afaa (2026-11-07),
   findings F-A to F-E and N1, the re-review of 88fe19a (2026-11-07), findings F2-F6, the
@@ -19,7 +20,7 @@
   (2026-11-10), C37f-F1 to C37f-F4 and C37f-F6 to C37f-F8, the reader gate's first and second
   batches of random pages (2026-11-09 and 2026-11-10; ADR-0239), the reader residuals left
   after #441's reviews (2026-11-10), the gate's third batch (2026-11-10), the fresh-eyes review of 80f74ad
-  (2026-11-10), F1 to F6, and the gate's fourth batch (2026-11-10, with renders of 2026-11-13)
+  (2026-11-10), F1 to F6, the gate's fourth batch (2026-11-10, with renders of 2026-11-13), and its fifth (2026-11-13)
 - **Extends:** the F01 fix of the same branch (independent audit 2026-11-04, F01: a table in a
   code block or an HTML comment is not the table), which had no ADR
 - **Freeze (ADR-0117):** a bug fix. F01's rule is that a table GitHub shows as code or hides is
@@ -1614,3 +1615,77 @@ Rejected alternatives:
 Trigger to revisit: as the amendments above; or a render of an end tag with an attribute or a `/` in raw HTML that
 the gfm rendering closes an `<svg>` at; or a render where a line under a table that the reader reads as plain text is
 shown otherwise; or a project of the kit's own with a line of prose straight under a table; or the gate's next batch.
+
+## Amendment, 2026-11-13 - batch 5 of the reader gate: a character at a row's edge that GitHub keeps and the kit's trim drops, and a later table whose header GitHub reads past a carriage return alone
+
+The reader gate's fifth batch of 2,000 random pages (ADR-0239, amended 2026-11-13: batch 5 of the reader gate) held,
+against the reader at 4b51608, six false-pass pages (11 page-modes) in four shapes. Three pages, of two shapes, are the
+reader's, below; the other three are the gate's reading of its own sentinel line, which ADR-0239's amendment settles.
+The fix's probes rendered 13 pages more in both modes on 2026-11-13 to settle where each fix ends. Both refusals are
+decision 8's, which the freeze reads as checks: read either way, the freeze is lifted for these items by the owner's
+instruction of 2026-11-06 to do every fix the audits found (`fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's
+words") and the owner's decisions of 2026-11-08 (`fetchproof-audit-rest-owner-decisions.md`, D4); the choice is the
+lead's decision 21 (`fetchproof-reader-gate-g3-decisions.md`), on the phase-1 pull request's list for the owner.
+
+- **A character at a row's edge that GitHub keeps and the kit's trim drops** (g3-b5-14, gfm). The kit reads a row and
+  its cells with JavaScript's `trim`, which drops a vertical tab, a form feed and the Unicode spaces - a no-break space
+  among them - as it drops spaces and tabs. GitHub skips only spaces and tabs before a row, and spaces, tabs, vertical
+  tabs and form feeds after a cell's `|` (cmark-gfm's table scanner), and trims spaces and tabs alone off a cell's text;
+  its gfm rendering writes a vertical tab it keeps as a replacement character (U+FFFD) and keeps a form feed, and its
+  markdown rendering drops both. So a vertical tab leading a line with no `|` under the last row showed as a
+  replacement character before `then x` in the gfm rendering, where the reader judged the row `then x` (the batch's
+  page); one ending such a line, or the ID cell's text, showed the same way after it; and a vertical tab, a form feed
+  or a no-break space before a row's first `|` was a first cell of its own, which showed the row's cells one column
+  right of where the kit read them, in both modes (each rendered on 2026-11-13). Now such a row is refused
+  (`keptSpace`): a `table-split`, as a row whose ID GitHub shows otherwise is (ADR-0244), naming the character, with the
+  remedy to remove it. A vertical tab or a form feed after a cell's `|`, which GitHub skips (rendered: before the ID and
+  before the status), reads as before; so do a form feed and a no-break space at the edge of a cell's text, which the
+  browser shows as white space and the gate trims as the kit does (not rendered here). The Unicode spaces past the
+  no-break space are read by the rule that holds for it, not rendered.
+- **A later table whose header GitHub reads past a carriage return alone** (g3-b5-1244 and 1926, both modes). GitHub
+  ends a line at a carriage return alone; the kit ends one at a line feed, and says GitHub's line beside its own where
+  the two differ (the amendment of 2026-11-10: a line is the file's). The search for a later table (the amendments of
+  2026-11-10 and 2026-11-13: a later table GitHub hides, and one in a closed block that holds other text) read a header
+  only at the start of the kit's line, so `<div x="">`, a carriage return and the live table's header - in the block
+  GitHub opens at a `<SCRIPT` straight under the archived table read and closes past the live table and the sentinel -
+  was no later table: the reader judged the archived table while GitHub showed the live one as text, in both modes. Now
+  a header with the read table's columns that GitHub reads past a carriage return alone in a line of the file, over a
+  delimiter row, is a later table too (`crHeaderAt`), named by that line, at the file's line and at GitHub's. Rendered
+  on 2026-11-13: the block closed past the sentinel, and never closed, both refused now; the same page with a line feed
+  for the carriage return, refused as before.
+- **Read more strictly than GitHub, and named here** (each page in ADR-0239's list under the name given): a later table
+  whose header GitHub reads past a carriage return alone, in a block never closed that hides it with the rest of the
+  file, whose sentinel the gate waives in both modes as GitHub shows an `ID`-led table between (one frozen page, refused
+  before for the block and now first for this table, so renamed). The batch's 13 shapes no name carried are named by the
+  amendment that reads each shape: an `<svg>` or a `<math>` start tag and a void element in one HTML block, which closes
+  the element with its own end tag after the void element (two), and an `<svg>` end tag with a vertical tab before its
+  `>`, which the markdown rendering drops and so closes the svg (one), by the amendment of 2026-11-13 for batch 4; an
+  `<svg>` or a `<math>` a `<p>` start tag before the thematic break ends (one), by the amendment of 2026-11-10 that reads
+  one left open; a type-1 block the body never closes below the table read (a `<SCRIPT`, a `<textarea>`), with the
+  sentinel or a marker after it shown as text (two), by the amendment of 2026-11-10 that reads the end of the file; a later table a `<template>` start tag in a cell
+  of a table between takes in, while GitHub shows the sentinel after it (one), by the amendment of 2026-11-10 that reads
+  a later table, and decision 8; and six under names the list carried - an `<svg>` a `<p>` start tag before the void
+  element ends (three), a type-1 block never closed with the marker after it shown (two), and a `<select>` left open
+  where its block ends (one).
+- **Measured.** ADR-0239's corpus, now 6,725 pages: no false pass, where the reader at 4b51608 has ten (three of the
+  batch's six and seven of the 19 seeds; the batch's other three are the gate's reading's); 445 over-refusals, each
+  named - the 430 named before (one renamed, above), two more of the frozen corpus whose sentinel the gate reads as
+  shown now (ADR-0239, amended 2026-11-13: batch 5 of the reader gate), and the batch's 13. The batch read whole: no
+  false pass, 130 over-refusals, each of a shape named. The repository's 814 Markdown files (`research/raw/` aside)
+  read as before, for each of the kit's headers.
+
+Rejected alternatives:
+
+- **Read such a row as GitHub shows it** - a replacement character in the cell, the row one column right: GitHub's two
+  modes show a vertical tab otherwise, so no one reading matches both, and the checks would read an ID or a Status in a
+  column the row's writer did not mean.
+- **Refuse every row that holds such a character**: GitHub skips a vertical tab or a form feed after a cell's `|`
+  (rendered), so those rows show as the kit reads them, and a refusal there would be stricter than GitHub for nothing.
+- **End a line at a carriage return alone throughout the reader**: every line the kit names is the file's, as git and
+  `grep -n` count it (the amendment of 2026-11-10 rejected GitHub's count everywhere); the reader reads GitHub's lines
+  inside the file's where they change what GitHub shows, as here.
+- **Read such a header only where the kit's line opens an HTML block**: a header GitHub reads on a line of its own is a
+  header whatever text the carriage return follows.
+
+Trigger to revisit: as the amendments above; or a render where a Unicode space other than the no-break space before a
+row's first `|` is not a cell of its own; or a project of the kit's own with a carriage return alone in a table's file.

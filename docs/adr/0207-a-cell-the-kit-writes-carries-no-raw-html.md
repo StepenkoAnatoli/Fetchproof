@@ -1,6 +1,6 @@
 # ADR-0207 — A cell the kit writes carries no raw HTML: each `<` is escaped, but a URL's
 
-- **Date:** 2026-11-08 (amended twice the same day, three times on 2026-11-09, five times on 2026-11-10 and once on 2026-11-13, below)
+- **Date:** 2026-11-08 (amended twice the same day, three times on 2026-11-09, five times on 2026-11-10 and twice on 2026-11-13, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/corpus.mjs` (`escapeRawHtml`; `escapedCells` behind `appendRow` and
   `upsertRow`), `fetchproof/lib/artifact-state.mjs` (`findingsReviewState`),
@@ -940,5 +940,23 @@ Trigger to revisit: as the amendments above.
   under the table, the row `appendRow` adds stands below that line, and GitHub showed the table with the line and the
   added row as its rows, in both modes (rendered on 2026-11-13); below `a *note*` it refused the file. A line straight
   under a table is the file's own, which no writer writes.
+
+Trigger to revisit: as the amendments above.
+
+## Amendment, 2026-11-13 - batch 5 of the reader gate: the writers write no character at a row's edge that GitHub keeps, and refuse a file whose table the reader refuses for one
+
+- **Context.** The reader gate's fifth batch (ADR-0239 and ADR-0203, amended 2026-11-13: batch 5 of the reader gate)
+  found a vertical tab GitHub keeps at a row's edge, a vertical tab, a form feed or a no-break space before a row's
+  first `|`, which GitHub reads as a cell of its own, and a later table whose header GitHub reads past a carriage return
+  alone. The reader refuses each now.
+- **Decision: no change.** The writers write none of these: `escapeCell` writes a carriage return as a space and trims
+  each cell with JavaScript's `trim`, which drops a vertical tab, a form feed and the Unicode spaces at its edges, and
+  every row they write starts with `|`, at the indentation of the row it follows or replaces, of spaces and tabs only.
+  Checked on 2026-11-13: `appendRow` and `upsertRow`, given cells that start and end with a vertical tab, a form feed
+  or a no-break space, wrote rows with none at a cell's edge, and the table read back judged with both rows; six files
+  whose table the reader refuses for one of these - a vertical tab leading a line with no `|` under the last row or
+  ending the ID cell, a row led by a vertical tab, a form feed or a no-break space, and a later header past a carriage
+  return alone - were each refused by `appendRow` (`TABLE_HIDDEN`) and left as they were. Such a character in a
+  table's line is the file's own, which no writer writes.
 
 Trigger to revisit: as the amendments above.

@@ -3121,6 +3121,26 @@ function headerAt(lines, i, header) {
   return namesHeader(cells, header) ? cells : null;
 }
 
+/**
+ * A header with `header`'s columns that GitHub reads past a carriage return alone in line `i`, which ends a line on GitHub
+ * and not in the kit: `{ cells, text, k }`, `text` the line GitHub reads and `k` its place among the lines GitHub reads in
+ * line `i`, over a delimiter row - the next of them, or line `i + 1` past the last - else null. `headerAt` reads the kit's
+ * line from its start, so `<div x="">`, two carriage returns and the live table's header, in a `<SCRIPT` block below the
+ * table read that holds the sentinel as well, was no later table to the reader, which judged the table read while GitHub
+ * showed the live one as text (the reader gate's batch 5, g3-b5-1244 and 1926).
+ */
+function crHeaderAt(lines, i, header) {
+  if (!lines[i].includes(CARRIAGE_RETURN)) return null;
+  const parts = lines[i].split(CARRIAGE_RETURN);
+  for (let k = 0; k < parts.length; k += 1) {
+    const next = k + 1 < parts.length ? parts[k + 1] : lines[i + 1] ?? '';
+    if (!parts[k].trim().startsWith('|') || !isSeparator(next)) continue;
+    const cells = splitRow(parts[k]);
+    if (namesHeader(cells, header)) return { cells, text: parts[k], k };
+  }
+  return null;
+}
+
 // Whether a header's cells name `header`'s table: its first column, or exactly its columns.
 function namesHeader(cells, header) {
   const names = cells.map((name) => name.trim().toLowerCase());
@@ -3216,6 +3236,51 @@ export function parseTable(text, header) {
 // `*`, `_`, `` ` ``, `[`, `~`, `:` or `$` - as the gate compares a cell as text (ADR-0239). A line with no `|` straight
 // under a table is a row only so (the reader gate's batch 4).
 const PLAIN_TEXT = /^[A-Za-z0-9 .,;'"?()+=/#@%-]*$/;
+
+// The characters JavaScript's trim drops that GitHub neither skips before a row (it skips spaces and tabs there) nor trims
+// off a cell's text (spaces and tabs alone): a vertical tab, a form feed, and the Unicode spaces, a no-break space first.
+const JS_SPACE = new Set([11, 12, 0xa0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009,
+  0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff]);
+const SPACE_OR_TAB = (code) => code === 32 || code === 9;
+const spaceNamed = (code) => (code === 11 ? 'a vertical tab' : code === 12 ? 'a form feed' : code === 0xa0 ? 'a no-break space'
+  : `the space U+${code.toString(16).toUpperCase().padStart(4, '0')}`);
+
+/**
+ * A character the kit's trim drops at a row's edge where GitHub keeps it, `{ code, where }`, or null (the reader gate's
+ * batch 5, and pages rendered in both modes on 2026-11-13). GitHub skips spaces and tabs before a row, and spaces, tabs,
+ * vertical tabs and form feeds after a cell's `|`; it trims spaces and tabs alone off a cell's text. So before a row's
+ * first `|`, a vertical tab, a form feed or a no-break space (`JS_SPACE`) is a cell of its own on GitHub, which shows the
+ * row's cells one column right of where the kit reads them (`where` 'lead'); and a vertical tab that starts a line with no
+ * `|` or ends a cell's text, GitHub's gfm rendering shows as a replacement character (U+FFFD) and its markdown rendering
+ * drops (`where` 'text'), where the kit reads the text without it. A `|` a backslash escapes divides no cells, as
+ * `rowCells` reads it.
+ */
+function keptSpace(line) {
+  let a = 0;
+  while (a < line.length && SPACE_OR_TAB(line.charCodeAt(a))) a += 1;
+  const lead = line.charCodeAt(a);
+  if (JS_SPACE.has(lead)) {
+    let b = a;
+    while (b < line.length && (SPACE_OR_TAB(line.charCodeAt(b)) || JS_SPACE.has(line.charCodeAt(b)))) b += 1;
+    if (line[b] === '|') return { code: lead, where: 'lead' };
+    if (lead === 11) return { code: 11, where: 'text' };
+  }
+  // Each cell's text, from a `|` no backslash escapes past what GitHub skips there - or from the row's start - to the next
+  // such `|` or the line's end, its spaces and tabs at the end dropped.
+  let from = a;
+  let afterPipe = false;
+  for (let j = a; j <= line.length; j += 1) {
+    if (j < line.length && !(line[j] === '|' && line[j - 1] !== BACKSLASH)) continue;
+    let s = from;
+    while (afterPipe && s < j && (SPACE_OR_TAB(line.charCodeAt(s)) || line.charCodeAt(s) === 11 || line.charCodeAt(s) === 12)) s += 1;
+    let e = j;
+    while (e > s && SPACE_OR_TAB(line.charCodeAt(e - 1))) e -= 1;
+    if (e > s && line.charCodeAt(e - 1) === 11) return { code: 11, where: 'text' };
+    from = j + 1;
+    afterPipe = true;
+  }
+  return null;
+}
 
 // `parseTable`, with the lines it read and what `hiddenLines` said of them, for the writers.
 function readTable(text, header) {
@@ -3422,8 +3487,9 @@ function readTable(text, header) {
       if (!by) return read.heads[i] === true && Boolean(read.doubtOf(i));
       return by.kind === 'tag' || (by.kind === 'comment' && Boolean(read.doubtOf(i)));
     };
+    // A header GitHub reads past a carriage return alone in a line of such a block is one too (`crHeaderAt`).
     for (let i = 0; !second && i < lines.length; i += 1) {
-      if (i === start || !headerAt(lines, i, header) || earlier(place(i), place(start)) <= 0 || !hides(i)) continue;
+      if (i === start || !(headerAt(lines, i, header) || crHeaderAt(lines, i, header)) || earlier(place(i), place(start)) <= 0 || !hides(i)) continue;
       if (later < 0 || earlier(place(i), place(later)) < 0) later = i;
     }
     if (later >= 0) {
@@ -3439,10 +3505,15 @@ function readTable(text, header) {
             'leave nothing but the table in the block if it is a copy kept for the record, or take the table out of the block if it is the one the file means']
               : [`it stands inside ${blockNamed(by)}, which GitHub writes out as it stands and not as a table`,
                 'end the HTML block with a blank line above the table'];
+      // One GitHub reads past a carriage return alone is named by that line, at the line GitHub counts it at too.
+      const cr = headerAt(lines, later, header) ? null : crHeaderAt(lines, later, header);
+      let gline = 1 + (cr ? cr.k : 0);
+      for (let j = 0; cr && j < later; j += 1) gline += read.segs[j];
+      const head = cr ? `\`${cr.text.trim().slice(0, 40)}\`${GITHUB_LINE(gline)}` : `\`${lines[later].trim().slice(0, 40)}\``;
       out.problems.push({
         kind: 'table-split',
         line: later + 1,
-        detail: `\`${lines[later].trim().slice(0, 40)}\` heads a table after the table at line ${start + 1} that the checks read, and `
+        detail: `${head} heads a table after the table at line ${start + 1} that the checks read, and `
           + `${maybe ? 'cannot be judged' : 'GitHub hides it'}: ${reason}, so no check can tell which of the two the file means - ${remedy}`,
         text: lines[later].trim(),
       });
@@ -3596,7 +3667,24 @@ function readTable(text, header) {
     // A row whose fold reads its ID or Status otherwise than GitHub shows it is refused, not warned:
     // the gate would judge it by a cell GitHub does not show there (the reader gate's batch 1; ADR-0244).
     const unshown = raw.length > out.header.length ? unshownCell(out.header, raw, cells) : null;
-    if (unshown) {
+    // A character at the row's edge that the kit drops and GitHub keeps (`keptSpace`): a VT-led line with no | under the
+    // last row was judged as the row `then x`, which GitHub's gfm rendering showed as a replacement character and `then x`
+    // (the reader gate's batch 5, g3-b5-14). The row is refused, as one whose ID GitHub shows otherwise is (ADR-0244).
+    const kept = keptSpace(line);
+    if (kept) {
+      const named = spaceNamed(kept.code);
+      out.problems.push({
+        kind: 'table-split',
+        line: i + 1,
+        detail: `row ${codeSpan((raw[0] || t).slice(0, 40))} ${kept.where === 'lead'
+          ? `starts with ${named} before its first |, which GitHub reads as a cell of its own, so it shows the row's cells one `
+            + 'column right of where the kit reads them'
+          : `holds ${named} at the edge of a cell's text, which GitHub's gfm rendering shows as a replacement character (U+FFFD) `
+            + 'and its markdown rendering drops, so GitHub does not show the cell as the text the kit reads'} - remove the `
+          + `${named.replace(/^(?:an?|the) /, '')}`,
+        text: t,
+      });
+    } else if (unshown) {
       const said = (cell) => (cell ? codeSpan(cell.slice(0, 40)) : 'empty');
       out.problems.push({
         kind: 'table-split',

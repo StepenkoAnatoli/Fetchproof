@@ -4192,6 +4192,77 @@ test('a later table in a closed comment, fence or HTML block that holds other te
   }
 });
 
+// The reader gate's batch 5 (ADR-0239 and ADR-0203, amended 2026-11-13): a line with no | led by a vertical tab, straight
+// under the last row, was judged as the row `then x`, which GitHub's gfm rendering showed as a replacement character and
+// `then x` (g3-b5-14). The kit's trim drops a vertical tab, a form feed and a no-break space; GitHub skips only spaces and
+// tabs before a row and trims only those off a cell's text. Rendered in both modes on 2026-11-13: a vertical tab that ends
+// a line with no | or a cell's text showed as a replacement character in gfm; one of the three before a row's first |
+// was a cell of its own, the row's cells one column right of the kit's. Each is refused. A vertical tab right after a |
+// (GitHub skips it there; rendered) and a form feed or a no-break space leading a line with no | (which the browser shows
+// as white space before the text the kit reads; not rendered) are judged.
+test("a character at a row's edge that the kit's trim drops and GitHub keeps there is refused", () => {
+  const BT = '`';
+  const LF = String.fromCharCode(10);
+  const VT = String.fromCharCode(11);
+  const FF = String.fromCharCode(12);
+  const NBSP = String.fromCharCode(160);
+  const T = liveTable('OPEN');
+  const lead = (named) => ` starts with ${named} before its first |, which GitHub reads as a cell of its own, so it shows the row's cells one column right of where the kit reads them - remove the ${named.slice(named.indexOf(' ') + 1)}`;
+  const edge = " holds a vertical tab at the edge of a cell's text, which GitHub's gfm rendering shows as a replacement character (U+FFFD) and its markdown rendering drops, so GitHub does not show the cell as the text the kit reads - remove the vertical tab";
+  // [id, the line under the last row, the row as named, the words after it]
+  for (const [id, line, row, words] of [
+    ['a vertical tab leading a line with no |', `${VT}then x`, 'then x', edge],
+    ['a vertical tab ending a line with no |', `then x${VT}`, 'then x', edge],
+    ["a vertical tab ending a cell's text", `| U-2${VT} | q | w | OPEN |  |`, 'U-2', edge],
+    ['a vertical tab before the first |', `${VT}| U-2 | q | w | OPEN |  |`, 'U-2', lead('a vertical tab')],
+    ['a form feed before the first |', `${FF}| U-2 | q | w | OPEN |  |`, 'U-2', lead('a form feed')],
+    ['a no-break space before the first |', `${NBSP}| U-2 | q | w | OPEN |  |`, 'U-2', lead('a no-break space')],
+  ]) {
+    const text = page([T, line].join(LF));
+    const table = parseTable(text, HEADERS.unknowns);
+    assert.deepEqual([table.found, splits(table).map((p) => p.line), tableHidden(text, HEADERS.unknowns)?.kind], [true, [8], 'split'], id);
+    assert.equal(splits(table)[0].detail, `row ${BT}${row}${BT}${words}`, id);
+  }
+  for (const [id, line, rows] of [
+    ['a vertical tab after a |', `| ${VT}U-2 | q | w | ${VT}OPEN |  |`, [['U-1', 'OPEN'], ['U-2', 'OPEN']]],
+    ['a form feed leading a line with no |', `${FF}then x`, [['U-1', 'OPEN'], ['then x', '']]],
+    ['a no-break space leading a line with no |', `${NBSP}then x`, [['U-1', 'OPEN'], ['then x', '']]],
+  ]) {
+    const text = page([T, line].join(LF));
+    assert.deepEqual([statuses(text), splits(parseTable(text, HEADERS.unknowns)), tableHidden(text, HEADERS.unknowns)], [rows, [], null], id);
+  }
+});
+
+// The reader gate's batch 5 (ADR-0203, amended 2026-11-13): GitHub ends a line at a carriage return alone, and the kit
+// does not, so `<div x="">`, two carriage returns and the live table's header, in a `<SCRIPT` block straight under an
+// archived table and closed past the live table and the sentinel, was no later table to the reader: it judged the archived
+// table while GitHub showed the live one as text (g3-b5-1244 and 1926, and pages rendered in both modes on 2026-11-13, a
+// block closed and one never closed). A header GitHub reads past a carriage return alone in a line of such a block is a
+// later table now, named at the line GitHub counts it at too; on a line of its own it is named as before.
+test('a later table whose header GitHub reads past a carriage return alone, in a block that hides it, puts the page in doubt', () => {
+  const BT = '`';
+  const LF = String.fromCharCode(10);
+  const CR = String.fromCharCode(13);
+  const [HEAD, DELIM] = U_TABLE.split(LF);
+  const ARCH = [U_TABLE, uRow('U-0', 'CLOSED')];
+  const head = `${BT}| ID | Unknown | Why it blocks the build${BT}`;
+  const said = ' heads a table after the table at line 5 that the checks read, and GitHub hides it: ';
+  const holds = 'it stands inside an HTML block that starts at line 8, which holds the text at line 13 as well, and GitHub shows nothing the block holds as Markdown, so the block may hold the table the file means and the text written with it, so no check can tell which of the two the file means - leave nothing but the table in the block if it is a copy kept for the record, or take the table out of the block if it is the one the file means';
+  const open = 'an HTML block that starts at line 8 is never closed, and the rest of the file is in it on GitHub, so no check can tell which of the two the file means - close it where it should end';
+  const onGitHub = ' (line 10 as GitHub counts lines, a carriage return alone ending one)';
+  for (const [id, body, words] of [
+    ['closed past other text', [...ARCH, '<SCRIPT', `<div x="">${CR}${HEAD}`, DELIM, uRow('U-1', 'OPEN'), '', 'More text.', '', '</script>', '', 'After.'], holds],
+    ['never closed', [...ARCH, '<SCRIPT', `<div x="">${CR}${HEAD}`, DELIM, uRow('U-1', 'OPEN'), '', 'More text.'], open],
+  ]) {
+    const text = page(body.join(LF));
+    assert.deepEqual([tableHidden(text, HEADERS.unknowns)?.kind, tableHidden(text, HEADERS.unknowns)?.line], ['later', 9], id);
+    assert.equal(splits(parseTable(text, HEADERS.unknowns))[0].detail, `${head}${onGitHub}${said}${words}`, id);
+  }
+  const lf = page([...ARCH, '<SCRIPT', '<div x="">', HEAD, DELIM, uRow('U-1', 'OPEN'), '', 'More text.', '</script>'].join(LF));
+  assert.deepEqual([tableHidden(lf, HEADERS.unknowns)?.kind, tableHidden(lf, HEADERS.unknowns)?.line], ['later', 10]);
+  assert.ok(splits(parseTable(lf, HEADERS.unknowns))[0].detail.startsWith(`${head}${said}`), splits(parseTable(lf, HEADERS.unknowns))[0].detail);
+});
+
 // The re-review of 04f91ef, C37c-F2: a carriage return alone ends a line on GitHub, so a text can stand on
 // the line of an HTML block or a fence, after it or before it. The inline scan took what hides a text from
 // its line's `at`, which named that block, so the text was read neither as the tag or the comment the

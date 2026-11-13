@@ -1,8 +1,9 @@
 # ADR-0239 — The reader is judged against GitHub's own rendering of a frozen corpus, and the hidden-table class closes on 2,000 new random pages with no false pass
 
-- **Date:** 2026-11-09 (amended three times on 2026-11-10 and once on 2026-11-13, below)
+- **Date:** 2026-11-09 (amended three times on 2026-11-10 and three times on 2026-11-13, below)
 - **Status:** accepted; N = 2,000 (decision 6) is proposed, for the owner to confirm or change on the phase-1
-  pull request
+  pull request; the loop of batches ended on 2026-11-13 by the owner's decision, the rule unmet (the last
+  amendment below)
 - **Area:** `fetchproof/test/github-renders.test.mjs` and its fixtures in `fetchproof/test/fixtures/github-renders/`
   (`pages.jsonl`, `provenance.json`). The reader it judges - `parseTable` and `tableHidden` in
   `fetchproof/lib/corpus.mjs` - is not changed here.
@@ -429,3 +430,182 @@ Rejected alternatives:
 
 Trigger to revisit: as above; or a render where a text the list counts as running text is not shown; or the owner's
 answer on a closed `<details>`; or the next batch.
+
+## Amendment, 2026-11-13 - batch 5 of the reader gate: the pages that add a verdict join the corpus, and the sentinel is read as a line of a text and in a table's cell
+
+The fifth batch of decision 6 - 2,000 new random pages (labels g3-b5-1 to g3-b5-2000), drawn by a fifth generator (the
+fourth's draws, with one family of the fourth batch's shapes added to each page: an `<svg>` and a void element in one
+block, a line with no `|` under the last row, a type-1 block closed past the sentinel, the sentinel in an HTML block, an
+`<svg>` end tag with a space before its `>`; fixed by its SHA-256 before the first draw), each rendered once in both
+modes on 2026-11-13 (4,000 calls) - did not meet the stopping rule against the reader at 4b51608: it held six
+false-pass pages (11 page-modes) in four shapes, and 117 over-refusals, 13 under no name the list carried. Read as
+GitHub reads them, two of the shapes - three pages - are the reader's, fixed there (ADR-0203, amended 2026-11-13: batch
+5 of the reader gate), and two are this rule's reading of where the test's own sentinel shows, which this amendment
+settles; the batch's probes minimised two of the reader's three pages to a shape of the reading's. This amendment is the
+gate's, on the lead's decision 21 (`fetchproof-reader-gate-g3-decisions.md`); the loop of batches ends with this batch
+(the next amendment). The freeze reads as in the header above.
+
+- **Each shape, read as GitHub reads it, and where a real document meets it.**
+  - *A vertical tab leading a line with no `|` under the last row* (g3-b5-14, gfm). GitHub's gfm rendering wrote the tab
+    as a replacement character (U+FFFD) at the start of the row's first cell, and its markdown rendering dropped it; the
+    reader trimmed it, as JavaScript trims, and judged the row `then x`. The reader's: it refuses such a row now, and a
+    row led by a vertical tab, a form feed or a no-break space, which GitHub reads as a first cell of its own. A real
+    document meets it where text pasted from another program carries such a character into a table's line: rare, and
+    refused with the remedy to remove the character.
+  - *A line with no `|` and the sentinel straight under the table* (g3-b5-48 and 1651, both modes). The pages hold a
+    `<div>` above a line of words and the sentinel, with no blank line, so GitHub writes both lines into the block's raw
+    HTML as one text, which the browser shows; the batch's probes minimised them to the two lines straight under the
+    table, which GitHub shows as two rows of it, the sentinel in a cell. Both ways GitHub shows the table the reader
+    judged, with the rows it read; the rule read the sentinel as hidden, as it was neither a paragraph nor a text
+    holding it alone. The reading's: the sentinel line is the test's own, which no real document holds.
+  - *Raw table tags above the table* (g3-b5-535, both modes). `</td><table><tr><td>`, in a cell of a table above or
+    inline in a paragraph (the minimised page), opens a cell the browser puts the table GitHub writes next into, and
+    the sentinel's `<div>` below it; the browser shows both. The reading's: it did not count a table's elements among
+    those whose text the browser shows. A real document may hold such stray tags; the reader judges the table GitHub
+    shows in the cell, with its rows.
+  - *A line straight under the sentinel* (g3-b5-1244 and 1926, both modes). The batch's probes minimised the pages to
+    the sentinel's paragraph running on into the next line - the reading's again - but the pages are a false pass of
+    the reader: an archived table read, an HTML block GitHub opens at a `<SCRIPT` straight under it and closes past the
+    live table and the sentinel (the fourth batch's class 3), and the live table's header written after `<div x="">`
+    and a carriage return alone. GitHub ends a line at a carriage return alone and the kit does not, so the header GitHub
+    reads on a line of its own stood inside the kit's line `<div x="">...`, which the search for a later table never
+    read. The reader's: it reads such a header now. A real document meets it where a file's line endings are mixed (a
+    tool that writes a carriage return alone); the shape around it is synthetic.
+- **The sentinel is read as a line of a text, and in a table's cell.** `sentinel` is now also true where a text node
+  holds the sentinel as one of its lines, white space aside, none of the text's lines starting with a `|`, and where
+  the text stands in an element of a table - `table`, `caption`, `thead`, `tbody`, `tfoot`, `tr`, `td`, `th` and the
+  `markdown-accessiblity-table` (so spelled) GitHub wraps a table in - as the list in provenance.json's `verdict` now
+  says. Three pages rendered on 2026-11-13 settle the clause on lines: a line of words, or `a | b`, above the sentinel
+  in a `<div>`, which both modes showed as text, reads as shown; a table's lines above it, which both modes showed as
+  text too, read as not shown, on purpose: a text holding a line led by `|` may hold the table the file means, which a
+  block took in with the sentinel - the second amendment's sentinel clause and the fourth batch's class 3 rest on
+  reading that sentinel as hidden. Read again from their renders, as the fourth amendment's reading was: 40 frozen
+  verdicts change (28 pages), each from not shown to shown, and 174 of the batch's page-modes (114 pages); the pages
+  that join carry the verdicts so read. Two frozen pages the reader refuses rightly become over-refusals under it
+  (1da66258... and ae6cd289...), each named by the shape its page holds.
+- **The batch joins by decision 14.** 19 of its pages join (12,249 bytes): the six held - three the reader refuses
+  now, three it judges as before, their sentinel read as shown - and the 13 over-refusals under no name the list
+  carried; its other 117 over-refusals are of shapes the list names. The batch is recorded whole in provenance.json
+  (`batches`), its reader line naming the reader at 4b51608, which judged it. Of the probes' pages, 19 join as seeds
+  (8,716 bytes): the six the batch's probes minimised its false passes to, and 13 rendered on 2026-11-13 by the fix's
+  probes (26 calls, `gh api rate_limit` read first) - seven of a vertical tab, a form feed or a no-break space at a
+  row's edge, three of a header past a carriage return alone, three of the sentinel's reading - each one the reader
+  judged while a mode hid it, before the fix or before the reading was amended, or one that marks where a fix or the
+  amended reading ends. Every added page was scanned as the corpus was, for a path of the machine and for a secret:
+  none.
+- **The lists.** Against the reader with the fixes of 2026-11-13, no false pass: the known list stays empty. On the
+  code before them, ten: three of the batch's (g3-b5-14, 1244 and 1926) and seven of the seeds; the batch's other three
+  pass under the amended reading. 445 over-refusals, each named: the 430 named before (one renamed: 40dfa59d..., which
+  the reader refuses now first for a later table whose header GitHub reads past a carriage return alone), the two
+  frozen pages above, and the batch's 13 - six of a shape a name on the list carries, and seven under five names that
+  cite the amendment of ADR-0203 reading each shape (ADR-0203, amended 2026-11-13: batch 5 of the reader gate, lists
+  them).
+- **The size.** The two files are 3.65 MB (3,631,513 bytes of pages and 14,982 of provenance), 0.02 MB more than
+  before: under the trigger's 4 MB.
+- **The test's time.** Test 2 read the 6,725 pages in 6.2 s and 9.2 s at low priority on the machine they were
+  written on, beside the suite's runs of other commits, and in 154.0 s once while those runs held both its cores (a
+  process at the lowest priority waits there); in the same hour the code before read them in 16.0 s. The trigger's
+  20 s, on the suite's machines, stands.
+- **The stopping rule** (decision 6) is not met by this batch: the reader was fixed on its pages, and the reading of
+  the sentinel amended. No sixth batch is drawn (the next amendment).
+
+Rejected alternatives:
+
+- **The sentinel as any line of a text, with no guard**: the batch's 1244 and 1926 would pass with the reader at
+  4b51608 - the block GitHub opens at `<SCRIPT` writes the live table's lines and the sentinel as one text in a
+  `<div>`, which both modes show - though the table the file means shows as text, not as a table; and three frozen
+  pages the reader refuses rightly for a later table in an HTML block (61bba45e..., 81520a67..., c018d7f4...), whose
+  text holds the sentinel too, would read as over-refusals, so a reader that judged them would pass as well.
+- **The last line of a text alone**: one of those three (61bba45e...) still reads so.
+- **Any line of a text that holds no `|` at all**: `a | b` above the sentinel in a `<div>` showed it (rendered), and
+  the rule would call a table the reader judges rightly a false pass.
+- **Any line of a text where no line led by `|` stands over a delimiter row**: two of the batch's pages (g3-b5-880 and
+  1568) hold the live table's lines and the sentinel in an HTML block's text, which a `<table>` element in the block
+  splits, so the text that holds the sentinel holds rows and no header; the reading called the reader's right refusal
+  an over-refusal, and would call a judgment of the table read right.
+- **Keep the reading as the fourth amendment left it, and refuse these shapes in the reader** (decision 19's other way
+  again): both modes show the table read and the sentinel's text; the reader would refuse a table GitHub shows whole,
+  for the test's own line.
+- **Fix the shape the batch's probes minimised 1244 and 1926 to**: it fails the rule another way than the pages do (the
+  minimiser kept only the rule's reason); the pages' own mechanism is the reader's false pass.
+
+Trigger to revisit: as above; or a render where the browser does not show a sentinel the reading reads as shown, as a
+line of a text or in a table's cell; or a page where a mode shows the table the reader judges with its sentinel in a
+text that holds a line led by `|`.
+
+## Amendment, 2026-11-13 - the end of the gate loop: no batch after the fifth, the frozen corpus stays the regression net, and what reopens the loop
+
+The owner decided on 2026-11-13 to stop the loop of batches after the fifth ("Fix these, then stop": the lead's
+decision 21, `fetchproof-reader-gate-g3-decisions.md`): its shapes are fixed and its pages joined (the amendment
+above), and no sixth batch is drawn. Decision 6's stopping rule - a fresh batch of 2,000 pages with no false pass - was
+not met by any batch, and the class "GitHub hides a table the reader judges" is not declared closed by it. This
+amendment records why the loop ends anyway, what is left, and what reopens it. The freeze reads as in the header above.
+
+- **The trend.** False passes per batch, each against the reader of its day: 52, 5, 24, 7 and 6 (17 of the third's 24
+  a gap left open on purpose). Each batch from the second on found shapes no batch or review before had drawn, and the
+  reader was fixed on each.
+- **The cost of a round.** About 4,000 `gh api markdown` calls - each page once in each mode, four fifths of the
+  owner's REST core limit of 5,000 calls an hour, shared with the owner's own use - and about a million agent tokens: the batch
+  drawn, rendered, judged and minimised, and the reader's fix with its probes, its review and the port.
+- **What the last round found.** The fifth batch's shapes were synthetic - a vertical tab GitHub keeps at a row's edge,
+  a header past a carriage return alone inside a line, raw table tags in a cell, lines glued around the sentinel - and
+  half of its false passes, three of six pages and two of four shapes, were this rule's reading of the test's own
+  sentinel line, not the reader; the fourth batch's question of the rule, the sentinel in an HTML block, was the
+  sentinel's too. A round now yields a few pages of shapes a project's own file is unlikely to hold, at the same cost.
+- **What is left: the residual risk.** The reader may still judge a table GitHub shows otherwise, in a shape no
+  generator drew and no review composed. The batches drew raw HTML of every kind GitHub filters or passes, footnotes,
+  list items, block quotes, fences, comments, control characters and line endings, and lines around the table; what
+  they found since the third batch were combinations of these. A file is most exposed where its Markdown holds raw
+  HTML at or below the table read (a block or a tag left open, an `<svg>`, a `<select>`, a `<template>`, table tags),
+  a control character or a Unicode space in a table's lines, line endings of more than one kind, or the table in a
+  list item, a block quote or a footnote. What to do with it:
+  - A table the reader refuses - `TABLE_HIDDEN`, a `table-split`, a table in doubt - is the safe side: the words name
+    the shape and a remedy, and an over-refusal costs the file a rewrite, not a wrong verdict (445 are named).
+  - A table GitHub shows otherwise than the checks read it - a row the checks count that GitHub does not show, or
+    shows in another table, or a cell one column off - is a false pass found in a real document: render the file in
+    both modes as provenance.json's `renderAgain` says, keep the page (a path of the machine written with the neutral
+    prefix), and reopen the loop (below).
+  - Every change to the reader runs against the frozen corpus in the offline suite (`github-renders.test.mjs`): a
+    regression of any shape the five batches and the reviews found fails there, in both modes.
+  - A shape a review composes later joins as before (decision 6's last sentence): its page, rendered in both modes,
+    joins with its verdicts and its fix. That is not a new round.
+- **The frozen corpus stays the regression net.** Its three tests run with the suite; the known false passes stay an
+  empty list that only shrinks; every over-refusal stays named. The third to the fifth batches stay outside the
+  repository, each recorded whole in provenance.json's `batches` with its generator's SHA-256, so any of them can be
+  judged again against a later reader.
+- **The questions the fourth batch's fix left open, where they bear on this rule.**
+  - *A closed `<details>`*: its content stays read as shown, for its tables, its markers and the sentinel alike.
+    GitHub writes it into the page, and the browser shows it at one click on its summary - unlike a comment, raw text or
+    a `<template>`'s content, which no click shows - and a table in it has, opened, the rows the checks read. Read as
+    hidden, 13 frozen pages and nine of the fifth batch that the reader judges, each holding an `ID`-led table or the
+    sentinel inside a closed `<details>` in a mode, would read otherwise, and the reader would have to refuse tables
+    GitHub shows at a click. It stays on the phase-1 pull request's list for the owner, who may choose otherwise.
+  - *Open*: an `ID` cell holding markup is compared as the reader reads it with the text GitHub shows (decision 3), so
+    an `ID` whose markup GitHub shows as other text could mislead the rule either way; and a marker inside a
+    `<select>` is read as shown, though the browser shows no text there (the sentinel's list leaves form controls off).
+  - The other three are the reader's, and stand with ADR-0203's triggers: an end tag with an attribute or a `/` in raw
+    HTML, not rendered; a processing instruction a list item opens, which the search for a later table reads; and the
+    over-refusals the narrowed exemption of a closed block costs, which are by design.
+
+Rejected alternatives:
+
+- **A sixth batch, and on until one has no false pass** (decision 6 as written): each round costs about 4,000 calls and
+  a million tokens; the last three found 24, 7 and 6, of rarer shapes each time, and half of the last were the test's
+  own; nothing in the trend says which round would meet the rule.
+- **Stop without fixing the fifth batch's shapes**: two were real false passes of the reader, a vertical tab GitHub
+  keeps and a header past a carriage return alone, cheap to refuse; the other two were the rule's own reading, which
+  the next change to the reader would have met as false failures.
+- **Draw new pages in the suite**: a page's verdicts need GitHub's renders, which the offline suite cannot make (the
+  network test this ADR rejected).
+- **Declare the class closed**: no batch met the rule. The rule in this ADR's title stays the rule if the loop reopens.
+
+Trigger to reopen:
+
+- **A false pass found in a real document**: a project's file - not a page made to probe the reader - whose table the
+  reader judges while a mode of GitHub shows it otherwise. Fix the reader on it with its page, then draw a new batch
+  with that shape's family added; the stopping rule (decision 6) applies again.
+- **A change to the reader that touches what the gate judges**: one that changes which tables the reader judges or
+  which rows it reads beyond the shape a fix's own pages mark - a new parser, a block reading rewritten, a refusal
+  removed. Run the gate's test on it, and draw a new batch before it lands. A change of a refusal's words alone, or of
+  what the writers write, is not one.
+- As above: GitHub changes its renderer; or the owner's answer on a closed `<details>`.
