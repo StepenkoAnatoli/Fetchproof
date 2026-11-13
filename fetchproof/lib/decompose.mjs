@@ -9,11 +9,12 @@
 
 import path from 'node:path';
 import {
-  PATHS, HEADERS, resolve, exists, readText, readTextOrAbsent, writeText, today, hostOf, uniq, listFiles, keepBackup,
+  PATHS, HEADERS, resolve, exists, readText, readTextOrAbsent, readFileState, fileUnreadable, parseJson, writeText, today, hostOf,
+  uniq, listFiles, keepBackup,
 } from './core.mjs';
 import {
   readCorpus, cacheDecision, tableRow, appendJsonLine, parseCapture, parseTable, sectionOf, assertTablesWritable,
-  escapeRawHtml, escapeUrl, escapeLine, codeSpan,
+  escapeRawHtml, escapeUrl, escapeLine, codeSpan, duplicateKey,
 } from './corpus.mjs';
 import { seedRows, UNIVERSAL_DIMENSIONS } from './dimensions.mjs';
 import { collectOne, assertHeadersWritable, DEFAULT_SOURCE_TYPE } from './collect.mjs';
@@ -136,17 +137,26 @@ function scrubError(text) {
  * another topic is another project, and the brief takes its title from the map. Spacing
  * and case are not a difference. A project still called "Untitled topic" has none, so
  * any `--topic` is accepted there.
+ *
+ * plan.json is read once, as the map is (`readFileState`, tried again as a held rename is, ADR-0252): one that is there
+ * and cannot be read is `{ error, unreadable: true }` in `FILE_UNREADABLE`'s words, with or without `--topic`. Read
+ * with the corpus's reader, such a reading was no plan: "this project has no topic yet", which an auto-collect topic
+ * request recorded as failed for good, under the help's last line, and another project's `--topic` was accepted and
+ * collected for (round 5 of the phase-2 review of the locks, 2026-11-13, F2).
  */
 export function resolveTopic(root, asked) {
-  const corpus = readCorpus(root);
+  const planFile = resolve(root, PATHS.plan);
+  const read = readFileState(planFile, { retry: true });
+  if (read.text === undefined && !read.absent) return { error: fileUnreadable(planFile, read).message, unreadable: true };
   // A duplicate object key keeps only the LAST value in JSON.parse, and the topic is what
   // every search below is built from - so the run would spend on the second value while the
   // operator reads the first. The gate names it, but the gate runs after the credits are
   // gone (found 2026-09-30, break-test: the same hole in research.mjs).
-  const duplicate = (corpus.problems ?? []).find((problem) => problem.kind === 'plan-unparsed'
-    && /duplicate object key/.test(String(problem.detail ?? '')));
-  if (duplicate) return { error: `${duplicate.artifact} ${duplicate.detail} - fix it, then run this again.` };
-  const plan = corpus.plan;
+  const duplicate = read.text === undefined ? '' : duplicateKey(read.text);
+  if (duplicate) return { error: `${PATHS.plan} ${duplicate} - fix it, then run this again.` };
+  let plan = null;
+  // A plan that does not parse holds no topic, as the corpus's reader read it; the gate names it (plan-unparsed).
+  try { plan = read.text === undefined ? null : parseJson(read.text); } catch { /* no topic */ }
   const own = typeof plan?.topic === 'string' && plan.topic.trim() && plan.topic.trim() !== UNTITLED_TOPIC
     ? plan.topic.trim() : '';
   const given = typeof asked === 'string' ? asked.trim() : '';

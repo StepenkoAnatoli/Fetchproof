@@ -37,8 +37,10 @@ const resolved = flags.help || flags.recipes ? null : resolveTopic(root, flags.t
 // text whose line feeds are the kit's through `printableLines`, each log line through `printable` (ADR-0218, amended;
 // its "not covered" named these progress lines).
 if (resolved?.error) process.stderr.write(`${printableLines(resolved.error)}\n\n`);
-// A mismatch is not a usage question: the help would only bury the one line that matters.
-if (resolved?.error && flags.topic) process.exit(2);
+// A mismatch is not a usage question: the help would only bury the one line that matters. Nor is a plan.json that cannot
+// be read, and auto-collect records a topic request's failure by the last line printed: it was the help's (round 5 of
+// the phase-2 review of the locks, 2026-11-13, F2).
+if (resolved?.error && (flags.topic || resolved.unreadable)) process.exit(2);
 
 if (flags.help || resolved?.error) {
   process.stdout.write(`decompose - phase 0: draft research/MAP.md, seeded with the universal checklist.

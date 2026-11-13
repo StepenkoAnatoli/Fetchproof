@@ -1972,6 +1972,62 @@ test('an install state another program will not let the installer read is never 
   assert.equal(get('core.hooksPath'), '/opt/myhooks', 'the uninstall did not restore the operator\'s hooks folder');
 });
 
+// Round 5 of the phase-2 review of the locks (2026-11-13), F1: an install state that is there and does not parse - a
+// hand edit, a sync's merge, a file a fault cut short or to nothing - was read as no state and written back, as the
+// reading another program refused was before the test above: a re-install recorded no hooks folder replaced, in the
+// state and in git, and the uninstall left the kit's gate in place. Install, uninstall and deploy refuse it now, dry
+// runs too, naming the file and what it records; nothing is written (ADR-0252, amended 2026-11-13). On the code
+// before, each went through.
+test('an install state that does not parse is never written back: install, uninstall and deploy refuse it, naming the file', async () => {
+  requireGit('the recorded previous hooks folder');
+  const { deploy } = await import('../lib/installer.mjs');
+  for (const [kind, text, problem] of [
+    ['cut short', '{"previousHooksPath": "/opt/myhooks", "kitHo', /install\.json does not parse \(/],
+    ['empty', '', /install\.json does not parse \(/],
+    ['an array', '[]', /install\.json is a JSON array, not an object\./],
+  ]) {
+    const { dir, env } = machine();
+    const gitPaths = { env: { ...process.env, GIT_CONFIG_GLOBAL: path.join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' } };
+    const get = (key) => spawnSync('git', ['config', '--global', '--get', key], { env: gitPaths.env, encoding: 'utf8' }).stdout.trim();
+    spawnSync('git', ['config', '--global', 'core.hooksPath', '/opt/myhooks'], { env: gitPaths.env });
+    assert.equal(installCommitGate({ kitHome: KIT_ROOT, env, gitPaths, cwd: dir }).ok, true);
+    const stateFile = env.FETCHPROOF_INSTALL_STATE;
+    assert.equal(readJson(stateFile).previousHooksPath, '/opt/myhooks', `${kind}: the premise: the hooks folder the install replaced is recorded`);
+    fs.writeFileSync(stateFile, text);
+    const hooks = get('core.hooksPath');
+    const runs = [
+      ['install', () => installCommitGate({ kitHome: KIT_ROOT, env, gitPaths, cwd: dir })],
+      ['install --dry-run', () => installCommitGate({ kitHome: KIT_ROOT, env, gitPaths, cwd: dir, dryRun: true })],
+      ['uninstall', () => removeCommitGate({ env, gitPaths })],
+      ['uninstall --dry-run', () => removeCommitGate({ env, gitPaths, dryRun: true })],
+    ];
+    let deployed = () => [];
+    let kept = [];
+    if (kind === 'cut short') {
+      const source = tempDir('fetchproof-src-');
+      writeText(path.join(source, 'lib', 'core.mjs'), 'export const a = 1;\n');
+      const target = tempDir('fetchproof-dst-');
+      writeText(path.join(target, 'lib', 'core.mjs'), 'export const a = 0;\n');
+      asEarlierKit(target);
+      deployed = () => fs.readdirSync(target, { recursive: true }).sort().map((rel) => [rel, fs.statSync(path.join(target, rel)).isFile() ? fs.readFileSync(path.join(target, rel), 'utf8') : '']);
+      kept = deployed();
+      runs.push(['deploy', () => deploy({ from: source, kitHome: target, env })], ['deploy --dry-run', () => deploy({ from: source, kitHome: target, env, dryRun: true })]);
+    }
+    for (const [label, run] of runs) {
+      const result = run();
+      assert.equal(fs.readFileSync(stateFile, 'utf8'), text, `${kind}, ${label}: the install state was written back`);
+      assert.equal(get('fetchproof.previousHooksPath'), '/opt/myhooks', `${kind}, ${label}: git's record of the hooks folder the install replaced was changed`);
+      assert.equal(get('core.hooksPath'), hooks, `${kind}, ${label}: core.hooksPath was changed`);
+      assert.deepEqual(deployed(), kept, `${kind}, ${label}: the deployed kit was changed`);
+      assert.equal(result.ok, false, `${kind}, ${label}: ${JSON.stringify(result)}`);
+      const words = result.reason ?? result.refused;
+      assert.match(words, problem, `${kind}, ${label}`);
+      assert.match(words, /It is the installer's record - the hooks folder the commit gate replaced and hands on to, the projects bound, the skill hashes - /, `${kind}, ${label}`);
+      assert.match(words, /Nothing was written to it; repair it - or move it aside, which forgets what it records - then run again\./, `${kind}, ${label}`);
+    }
+  }
+});
+
 // Found 2026-10-04 on the operator's machine: doctor's remedy for a hand-on to another copy of
 // the kit's gate (ADR-0134) is `git config --global --unset fetchproof.previousHooksPath`, and
 // it lasted one session. The installer kept the folder in the install state as well, and the

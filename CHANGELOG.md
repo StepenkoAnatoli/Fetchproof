@@ -5,6 +5,32 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: an install state that does not parse is no longer written back, a held capture is no longer paid for again,
+  install-hooks saves the mode before it writes anything, and a link at index.json is replaced only with this project's
+  manifest, whose fields alone a render writes back** (round 5 of the phase-2 review of the locks, 2026-11-13, F1 to F9;
+  the peer's re-review of 8657276, 2026-11-13, C54-F1 to F5; ADR-0252 and ADR-0250, amended, each lifting the freeze for
+  its refusals). The installer read an install state that was empty, cut short or not an object as none and wrote it
+  back, so a re-install forgot the hooks folder it had replaced and the operator's own hooks stopped running: install,
+  uninstall and deploy now refuse it, naming the file and what it records, nothing written. decompose's topic guard read
+  plan.json without the retry, and a reading another program refused was "no topic yet" - with the help after it, whose
+  last line auto-collect recorded as the request's failure - or let another project's `--topic` through: it now refuses
+  the reading in its words, exit 2. `install-hooks --mode` saved the mode after it had written the settings file, so a
+  config it could not read refused the run halfway under "Nothing was written to it": the role, the posture and the mode
+  are now saved in one save before anything else, and the dry run refuses what the save would. A fresh capture of a page
+  that another program held at both of the run's readings was "not collected", and the page was paid for again: it is
+  read again as a writer reads, and one still held refuses the run before the fetch. A table refused after the fetch said
+  "run again", which writes no row for the capture: the refusal now names the capture and the row to add by hand. `prior`
+  called a prior registered before every page "the gate will fail it" when its read-back of the ledger was refused: it
+  judges from the ledger its lock read. A directory in a file's place is told to move it out of the way, not to put a
+  file back; a render reads an old record's audit as a writer reads, where a refused reading started a second chain. The
+  remedy "replace the link research/audits/index.json with the file it names" was offered for any file: followed over a
+  link to the machine config, it put the search key into the project's index.json, which the render kept - it is now
+  offered only for a manifest of this project, named, the link removed otherwise, and a render writes back the
+  manifest's `version` and `topics` alone. Two subtopic rows making one audit name, which wrote the second audit over the
+  first under exit 0, and a name longer than 255 bytes, which crashed on Windows, are refused before anything is
+  written; a drive letter in lower case is named by where it lands; and an audit the manifest records is told to stay as
+  it is, where the one remedy given assumed the manifest did not record it. Twelve tests added, offline; five changed.
+
 - **Fixed: a footnote GitHub shows past the table read that leaves a comment or a tag open, a footnote definition
   GitHub drops, and seven more shapes no longer let the reader judge a page GitHub shows otherwise than it reads it;
   two refusals of pages GitHub shows whole are judged again; the frozen corpus takes the pages of the reader gate's
@@ -86,11 +112,13 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   audit it could not read "these bytes differ"; `prior` told the operator to restore the ledger with `git checkout`, or
   chained a late prior; `doctor --fix-arity` said "ledger-missing" of a ledger on disk. Now each reads once, before its
   first write, and refuses a file that is there and cannot be read, `FILE_UNREADABLE`, naming it, with nothing written;
-  `brief`, `new-project`, `audit`, `doctor --fix-arity` and `install-hooks` print it and exit 2, and the panel's key
-  save answers 409. On Windows a manifest key, version or date holding a colon - not a one-letter drive - or one of
-  `*?"<>|` made `audit --zip` and a render die with Node's stack and leave an empty file beside the audits: such a name
-  is refused on every platform, naming the character; a link at index.json is to be replaced with the file it names, not
-  removed, so the next render keeps the topic's versions; and the words say where a name lands, and which link a folder
+  `brief`, `new-project`, `audit` and `doctor --fix-arity` print it and exit 2, `install-hooks` too for the machine
+  config - and exit 1 for a gate the installer refused on an install state or a settings file, as for its other refusals
+  (corrected 2026-11-13) - and the panel's key save answers 409. On Windows a manifest key, version or date holding a
+  colon - not a one-letter drive - or one of `*?"<>|` made `audit --zip` and a render die with Node's stack and leave an
+  empty file beside the audits: such a name is refused on every platform, naming the character; a link at index.json
+  naming a manifest of this project is to be replaced with that file, not removed, so the next render keeps the topic's
+  versions (narrowed 2026-11-13, above); and the words say where a name lands, and which link a folder
   leads out through. A render meeting an audit that holds other bytes, which threw once it had written the main audit
   and printed a stack under exit 1, is refused before anything is written, in its words with a remedy, exit 1, as a
   refused name is. Fourteen tests added, offline; one changed.

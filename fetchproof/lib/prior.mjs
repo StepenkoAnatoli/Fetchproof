@@ -226,6 +226,12 @@ function refused(refusal) {
  * collection refusals only accumulate, and taking the lock first made `prior` on a collected
  * corpus wait out a running collection (up to two minutes, then LOCK_HELD) to be told what
  * the ledger already said (review, 2026-10-18).
+ *
+ * Returns `{ entry, entries, onDisk }`: the entry chained, the ledger's entries as they stand after it - the ones read
+ * under the lock, and it - and what `collectedOnDisk` found there, so a caller judges where the prior stands from what
+ * was decided on (`readPrior(root, { entries, onDisk })`). `prior` read the ledger back for its success line, with a
+ * reader that answered no ledger for a reading another program refused, and said "the gate will fail it", exit 1, of
+ * a prior on record before every page (round 5 of the phase-2 review of the locks, 2026-11-13, F7).
  */
 export function registerPrior(root, text, { at = null } = {}) {
   // Both readings of the ledger are strict: one that is there and cannot be read is refused, FILE_UNREADABLE, with
@@ -237,19 +243,23 @@ export function registerPrior(root, text, { at = null } = {}) {
   const early = textRefusal(text) ?? collectionRefusal(root, readLedger(root, { strict: true }).entries);
   if (early) throw refused(early);
   return withLock(root, () => {
-    const refusal = priorRefusal(root, text, { entries: readLedger(root, { strict: true }).entries });
+    const entries = readLedger(root, { strict: true }).entries;
+    // The disk is asked only where the ledger records no scrape, as `collectionRefusal` and `readPrior` ask it.
+    const onDisk = entries.some((e) => e?.op === 'scrape') ? null : collectedOnDisk(root);
+    const refusal = priorRefusal(root, text, { entries, onDisk });
     if (refusal) throw refused(refusal);
     const body = `${String(text).trim()}\n`;
     const abs = resolve(root, PRIOR_PATH);
     writeText(abs, body);
     try {
-      return appendFetch(root, {
+      const entry = appendFetch(root, {
         op: PRIOR_OP,
         raw: PRIOR_PATH,
         bodySha256: sha256(Buffer.from(body, 'utf8')),
         completeness: 'unspecified',
         ...(at ? { at } : {}),
       });
+      return { entry, entries: [...entries, entry], onDisk };
     } catch (err) {
       // The file without the entry is the state `priorRefusal` reports as un-registered, and
       // leaving it behind would block a retry on a corpus that never got a prior at all. The

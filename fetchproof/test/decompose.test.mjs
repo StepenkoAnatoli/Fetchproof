@@ -2,7 +2,8 @@
 // over statuses BLANK, and `subtopic-coverage` is what judges them afterwards.
 
 import { spawnSync } from 'node:child_process';
-import { test, describe, assert, makeProject, makePassingProject, fs, path, KIT_ROOT } from './harness.mjs';
+import { pathToFileURL } from 'node:url';
+import { test, describe, assert, makeProject, makePassingProject, fs, path, KIT_ROOT, tempDir } from './harness.mjs';
 import { PATHS, HEADERS, resolve, readText, listFiles, writeText } from '../lib/core.mjs';
 import { decompose, parseRecipe, loadRecipe, docsHosts, scrapeOrder, ownerOf, topicQueries, RECIPE_DIR, searchSummary, outlineOf, resolveTopic } from '../lib/decompose.mjs';
 import { UNIVERSAL_DIMENSIONS, seedRows, coverageOfUniversals } from '../lib/dimensions.mjs';
@@ -765,6 +766,66 @@ test('a duplicate topic key in plan.json is refused before decompose searches an
   const ok = resolveTopic(dir, '');
   assert.equal(ok.error, undefined, JSON.stringify(ok));
   assert.equal(ok.topic, 'one subject');
+});
+
+// Round 5 of the phase-2 review of the locks (2026-11-13), F2: the topic guard read plan.json with the corpus's reader,
+// which answered "no plan" for a reading another program refused for a moment. Without --topic the run said "this
+// project has no topic yet" and printed the help, whose last line auto-collect recorded as the topic request's failure;
+// with a --topic naming another project, the guard accepted it, and the run would collect for it. plan.json is read as
+// the map is - tried again as a held rename is - and one that stays held refuses the run in FILE_UNREADABLE's words,
+// exit 2, with or without --topic (ADR-0252, amended 2026-11-13).
+test('a plan.json another program will not let decompose read refuses its topic guard, with or without --topic', () => {
+  const dir = makeProject();
+  const file = resolve(dir, PATHS.plan);
+  fs.writeFileSync(file, '{ "topic": "alpha subject", "depth": "quick" }');
+  assert.equal(resolveTopic(dir, 'beta subject').topic, undefined, 'the premise: another project\'s topic is refused');
+  const real = fs.readFileSync;
+  let refused = 0;
+  fs.readFileSync = function (p, ...rest) {
+    if (path.resolve(String(p)) === file) {
+      refused += 1;
+      throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${p}'`), { code: 'EBUSY' });
+    }
+    return real.call(this, p, ...rest);
+  };
+  let given;
+  let none;
+  try {
+    given = resolveTopic(dir, 'beta subject');
+    none = resolveTopic(dir, '');
+  } finally { fs.readFileSync = real; }
+  assert.ok(refused >= 2, 'the premise: no reading of plan.json was refused');
+  for (const [label, resolved] of [['--topic', given], ['no --topic', none]]) {
+    assert.equal(resolved.topic, undefined, `${label}: ${JSON.stringify(resolved)}`);
+    assert.equal(resolved.unreadable, true, `${label}: ${JSON.stringify(resolved)}`);
+    assert.match(String(resolved.error), /plan\.json cannot be read \(EBUSY\) - another program may be holding it/, label);
+  }
+
+  // The command, as auto-collect runs it for a topic request: the refusal is the first line and the last, exit 2.
+  const preload = path.join(tempDir('fp-decompose-refused-plan-'), 'refuse.mjs');
+  fs.writeFileSync(preload, [
+    "import fs from 'node:fs';",
+    "import path from 'node:path';",
+    'const held = path.resolve(process.env.FP_REFUSED_READ);',
+    'const real = fs.readFileSync;',
+    'fs.readFileSync = function (p, ...rest) {',
+    "  if (typeof p === 'string' && path.resolve(p) === held) throw Object.assign(new Error('EBUSY: resource busy or locked, open'), { code: 'EBUSY' });",
+    '  return real.call(this, p, ...rest);',
+    '};',
+    '',
+  ].join('\n'));
+  const map = readText(resolve(dir, PATHS.map));
+  for (const args of [['--max-scrapes', '0', '--dry-run'], ['--topic', 'beta subject', '--max-scrapes', '0', '--dry-run']]) {
+    const result = spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, path.join(KIT_ROOT, 'bin/decompose.mjs'), ...args],
+      { cwd: dir, encoding: 'utf8', timeout: 20000, windowsHide: true, env: { ...process.env, FP_REFUSED_READ: file } });
+    const said = `${args.join(' ')}: exit ${result.status}\n${result.stdout}${result.stderr}`;
+    assert.equal(result.status, 2, said);
+    const lines = `${result.stderr}${result.stdout}`.trim().split(/\r?\n/).filter(Boolean);
+    assert.match(lines[0], /plan\.json cannot be read \(EBUSY\) - another program may be holding it/, said);
+    assert.equal(lines.at(-1), lines[0], `${said}\nthe last line printed is not the refusal`);
+    assert.doesNotMatch(result.stderr, /\n\s+at /, said);
+    assert.equal(readText(resolve(dir, PATHS.map)), map, `${said}\nthe map was written`);
+  }
 });
 
 // Found 2026-10-01 (break-test, PR #178): with --transport browser, a failed search degraded

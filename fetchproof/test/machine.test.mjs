@@ -22,6 +22,31 @@ test('install state refuses JSON that is not an object', () => {
   }
 });
 
+// Round 5 of the phase-2 review of the locks (2026-11-13), F1: the installer's reading (`strict`) answered "no state"
+// for a state that does not parse, and the installer wrote it back without what it recorded. It refuses one now,
+// INSTALL_STATE_UNPARSED, naming the file - an empty one too - and reads no file as none (ADR-0252, amended
+// 2026-11-13). Doctor's reading, above, is unchanged.
+test('the installer\'s reading of the install state refuses one that does not parse to an object, and reads none as none', () => {
+  const file = path.join(tempDir('fp-state-strict-'), 'install.json');
+  const env = { FETCHPROOF_INSTALL_STATE: file };
+  assert.equal(readInstallState(env, { strict: true }), null, 'no file');
+  for (const [text, problem] of [
+    ['', /does not parse \(/], ['{"previousHooksPath":"/opt/myhooks","kitHo', /does not parse \(/],
+    ['null', /is JSON null, not an object\./], ['[]', /is a JSON array, not an object\./], ['42', /is a JSON number, not an object\./],
+  ]) {
+    writeText(file, text);
+    let refusal = null;
+    try { readInstallState(env, { strict: true }); } catch (err) { refusal = err; }
+    assert.equal(refusal?.code, 'INSTALL_STATE_UNPARSED', `${JSON.stringify(text)}: ${refusal?.message ?? 'read as no state'}`);
+    assert.equal(refusal.file, path.resolve(file));
+    assert.match(refusal.message, problem, text);
+    assert.match(refusal.message, /install\.json .*It is the installer's record/, text);
+    assert.equal(readText(file), text, 'the state was written');
+  }
+  writeText(file, '{"kitHome":"/k"}');
+  assert.equal(readInstallState(env, { strict: true }).kitHome, '/k');
+});
+
 test('install state keeps typed paths, arrays and skill hashes without changing the file', () => {
   const file = path.join(tempDir('fp-state-fields-'), 'install.json');
   const env = { FETCHPROOF_INSTALL_STATE: file };
@@ -528,6 +553,62 @@ test('a config another program will not let a save read is not saved from the sn
   assert.doesNotMatch(run.stderr, /\n\s+at /);
   assert.equal(readText(file), handEdited);
   assert.equal(fs.existsSync(isolated.FETCHPROOF_INSTALL_STATE), false);
+});
+
+// Round 5 of the phase-2 review of the locks (2026-11-13), F3: install-hooks saved --mode after it had written the
+// settings file, so a config another program would not let the save read refused the run halfway - the commit gate
+// installed, the settings file rewritten for the new mode, the config keeping the old one - under "Nothing was written
+// to it". The role, the posture and the mode are saved in one save before anything else is written, and the dry run
+// asks what that save would (`saveConfig`'s `dryRun`): refused, nothing is written, by the preview either (ADR-0252,
+// amended 2026-11-13). On the code before, the run installed the gate and wrote the settings file, and the preview
+// said it would.
+test('install-hooks --mode over a config another program will not let it read writes nothing, and its dry run refuses as the run does', () => {
+  const original = '{"role":"collector","failOpen":false,"editGate":{"mode":"ask"}}';
+  const { env, file } = envWith(original);
+  // The save's dry run decides as the save does, and writes nothing.
+  assert.equal(saveConfig({ editGate: { mode: 'off' } }, env, { dryRun: true }).editGate.mode, 'off');
+  assert.equal(readText(file), original, 'the dry run of the save wrote the config');
+  assert.equal(fs.existsSync(`${file}.last-good`), false, 'the dry run of the save wrote the snapshot');
+
+  const dir = path.dirname(file);
+  const settings = path.join(dir, 'settings.json');
+  writeText(settings, '{\n  "model": "operator-model"\n}\n');
+  const preload = path.join(tempDir('fp-mode-refused-'), 'refuse.mjs');
+  fs.writeFileSync(preload, [
+    "import fs from 'node:fs';",
+    "import path from 'node:path';",
+    'const held = path.resolve(process.env.FP_REFUSED_READ);',
+    'const real = fs.readFileSync;',
+    'fs.readFileSync = function (p, ...rest) {',
+    "  if (typeof p === 'string' && path.resolve(p) === held) throw Object.assign(new Error('EBUSY: resource busy or locked, open'), { code: 'EBUSY' });",
+    '  return real.call(this, p, ...rest);',
+    '};',
+    '',
+  ].join('\n'));
+  const isolated = {
+    ...env, FETCHPROOF_HOME: KIT_ROOT, FETCHPROOF_EDIT_GATE_SETTINGS: settings,
+    FETCHPROOF_INSTALL_STATE: path.join(dir, 'install.json'), GIT_CONFIG_GLOBAL: path.join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1',
+  };
+  const shown = () => fs.readdirSync(dir).sort().map((name) => [name, fs.statSync(path.join(dir, name)).isFile() ? fs.readFileSync(path.join(dir, name), 'utf8') : '']);
+  const before = shown();
+  for (const args of [['--mode', 'off'], ['--dry-run', '--mode', 'off']]) {
+    const run = spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, path.join(KIT_ROOT, 'bin', 'install-hooks.mjs'), ...args], {
+      cwd: dir, env: { ...isolated, FP_REFUSED_READ: file }, encoding: 'utf8', timeout: 60_000, windowsHide: true,
+    });
+    const said = `${args.join(' ')}: exit ${run.status}\n${run.stdout}${run.stderr}`;
+    assert.equal(run.status, 2, said);
+    assert.match(run.stderr, /fetchproof\.config\.json cannot be read \(EBUSY\) - another program may be holding it/, said);
+    assert.doesNotMatch(run.stderr, /\n\s+at /, said);
+    assert.doesNotMatch(run.stdout, /commit gate|edit gate|would set|would register/, said);
+    assert.deepEqual(shown(), before, `${said}\na file was written`);
+  }
+  // The other program lets go: the mode is saved, and the settings file registered for it.
+  const run = spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'install-hooks.mjs'), '--mode', 'off'], {
+    cwd: dir, env: isolated, encoding: 'utf8', timeout: 60_000, windowsHide: true,
+  });
+  assert.equal(run.status, 0, `${run.stdout}${run.stderr}`);
+  assert.equal(JSON.parse(readText(file)).editGate.mode, 'off');
+  assert.match(readText(settings), /edit-gate\.mjs/);
 });
 
 // Found 2026-10-11: the browser transport and its error messages tell the operator to set

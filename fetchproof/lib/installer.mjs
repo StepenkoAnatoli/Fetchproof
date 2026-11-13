@@ -15,7 +15,7 @@ import {
 import {
   KIT_HOME, EDIT_GATE_HOOK, RETIRED_EDIT_GATE_HOOKS, RETIRED_KIT_FILES, SKILL_NAME,
   hooksPath, setHooksPath, setPreviousHooksPath, localHooksPathOverride, runtimePaths, skillLocations, skillRoots, readInstallState, writeInstallState,
-  saveConfig, loadConfig, ROLES, namesHook, repoTopLevel, runGit, gitFailure, INSTALL_STATE_PATH,
+  loadConfig, ROLES, namesHook, repoTopLevel, runGit, gitFailure, INSTALL_STATE_PATH,
 } from './machine.mjs';
 import { KIT_ROOT, HOOK_MODE, hookExecutability } from './scaffold.mjs';
 import { GATE_REST_S } from './gate.mjs';
@@ -85,9 +85,10 @@ export function installCommitGate({ kitHome = KIT_HOME, env = process.env, dryRu
   // run too, for the reason above.
   const refusal = globalConfigRefusal(gitPaths);
   if (refusal) return { ok: false, dryRun, reason: `${refusal} - the commit gate cannot install` };
-  // The install state is read before anything is written, and one that is there and cannot be read refuses the
-  // install (ADR-0252): read as no state, the hooks folder the install replaced was recorded as none, in the state
-  // and in git, and the operator's own hooks no longer ran. Refused for the dry run too, as the real run refuses.
+  // The install state is read before anything is written, and one that is there and cannot be read - or does not
+  // parse - refuses the install (ADR-0252, amended): read as no state, the hooks folder the install replaced was
+  // recorded as none, in the state and in git, and the operator's own hooks no longer ran. Refused for the dry run
+  // too, as the real run refuses.
   const { state, refusal: unread } = installState(env);
   if (unread) return { ok: false, dryRun, reason: `${unread} The commit gate was not installed.` };
   // `ok: true` on the preview as well, so the result has one shape whichever way it went and
@@ -132,15 +133,16 @@ function globalConfigRefusal(gitPaths = {}) {
 
 /**
  * The install state the installer writes back, read once, before anything is written: `{ state }` (`{}` for
- * none), or `{ refusal }`, the words of `FILE_UNREADABLE`, for a state that is there and cannot be read
- * (`readInstallState`'s `strict`, ADR-0252). A writer that read such a state as none wrote it back without the
+ * none), or `{ refusal }`, the words of `FILE_UNREADABLE`, for a state that is there and cannot be read, and of
+ * `INSTALL_STATE_UNPARSED`, for one that is there and does not parse to an object (`readInstallState`'s `strict`,
+ * ADR-0252 and its amendment of 2026-11-13). A writer that read such a state as none wrote it back without the
  * hooks folder the install replaced, the projects bound and the skill hashes it records.
  */
 function installState(env) {
   try {
     return { state: readInstallState(env, { strict: true }) ?? {}, refusal: '' };
   } catch (err) {
-    if (err?.code !== 'FILE_UNREADABLE') throw err;
+    if (err?.code !== 'FILE_UNREADABLE' && err?.code !== 'INSTALL_STATE_UNPARSED') throw err;
     return { state: null, refusal: err.message };
   }
 }
@@ -192,8 +194,8 @@ export function handOnState({ previous: recorded, base = process.cwd() } = {}) {
 }
 
 export function removeCommitGate({ env = process.env, gitPaths = {}, dryRun = false } = {}) {
-  // A state that is there and cannot be read refuses the uninstall (ADR-0252): read as none, the gate the kit set
-  // was "not the kit's", left in place, and the state written back holding nothing else.
+  // A state that is there and cannot be read, or does not parse, refuses the uninstall (ADR-0252, amended): read as
+  // none, the gate the kit set was "not the kit's", left in place, and the state written back holding nothing else.
   const { state, refusal: unread } = installState(env);
   if (unread) return { ok: false, dryRun, reason: `${unread} The commit gate was not removed.` };
   const previous = state.previousHooksPath ?? null;
@@ -321,6 +323,12 @@ export function retiredRepairNote(removed) {
  * `failOpen` and `mode` are the posture this install leaves the machine in, when the caller knows it
  * better than the config does: `install-hooks --dry-run --fail-closed` saves nothing, and its
  * preview must still show the registration the real run writes. Unset, the config decides.
+ *
+ * It writes the runtime's settings file and its backup, and nothing else: the mode is saved by its caller, before
+ * anything is written (`install-hooks`, with the role and the posture). Saved here after the settings file, a config
+ * another program would not let the save read refused the run halfway - the commit gate installed, the settings file
+ * rewritten with the new mode's registration, the config keeping the old mode, and "Nothing was written to it" said
+ * (round 5 of the phase-2 review of the locks, 2026-11-13, F3; ADR-0252, amended).
  */
 export function installEditGate({ kitHome = KIT_HOME, env = process.env, dryRun = false, mode = '', failOpen = undefined } = {}) {
   const file = runtimePaths(env).settingsPath;
@@ -375,7 +383,6 @@ export function installEditGate({ kitHome = KIT_HOME, env = process.env, dryRun 
   }
   ensureDir(path.dirname(file));
   writeText(file, `${JSON.stringify(next, null, 2)}\n`);
-  if (mode) saveConfig({ editGate: { ...loadConfig(env).editGate, mode } }, env);
 
   return {
     ok: true,
@@ -894,10 +901,10 @@ export function deploy({ from = KIT_ROOT, kitHome = KIT_HOME, env = process.env,
     };
   }
   // The install state, read once, before anything is written, and written back from this reading at the end. One
-  // that is there and cannot be read refuses the deploy (ADR-0252): it was read five times, each a reading another
-  // program could refuse for a moment, and read as none it lost the kit's own deployment for the folder check, the
-  // projects bound earlier and the skill hashes, and was written back without them and without the hooks folder the
-  // install replaced.
+  // that is there and cannot be read, or does not parse, refuses the deploy (ADR-0252, amended): it was read five
+  // times, each a reading another program could refuse for a moment, and read as none it lost the kit's own
+  // deployment for the folder check, the projects bound earlier and the skill hashes, and was written back without
+  // them and without the hooks folder the install replaced.
   const { state, refusal: unread } = installState(env);
   if (unread) return { ok: false, dryRun, from, to: kitHome, refused: `${unread} No deployment files were changed.` };
   const refused = mirrorRefusal(kitHome, env, state);

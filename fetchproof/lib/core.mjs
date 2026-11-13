@@ -473,17 +473,26 @@ export function readTextOrAbsent(p, absent = null, { sleep = sleepSync, platform
   throw fileUnreadable(p, state);
 }
 
+/** A file as the working folder shows it: relative where the working folder holds it, else absolute. */
+export function shownPath(p, cwd = process.cwd()) {
+  const abs = path.resolve(String(p));
+  return isInside(cwd, abs) ? path.relative(cwd, abs).split(path.sep).join('/') : abs;
+}
+
 /**
  * The refusal of a file that is there and cannot be read (`readFileState`'s `unreadable`):
  * `FILE_UNREADABLE`, with the file's absolute path in `file` and why in `unreadable`, its message naming the
- * file as the working folder shows it.
+ * file as the working folder shows it. Something other than a file in its place is moved out of the way: it said
+ * "put the file back" where there never was a file - a folder named research/BRIEF.md in a project with no brief yet,
+ * MAP.md before the first decompose - and a file it replaced, if it replaced one, is put back (round 5 of the phase-2
+ * review of the locks, 2026-11-13, F8).
  */
 export function fileUnreadable(p, state) {
   const abs = path.resolve(String(p));
-  const cwd = process.cwd();
-  const shown = isInside(cwd, abs) ? path.relative(cwd, abs).split(path.sep).join('/') : abs;
+  const shown = shownPath(abs);
   const err = new Error(state.notFile
-    ? `${shown} ${state.unreadable}, where the kit reads and writes a file. Nothing was written to it; put the file back, then run again.`
+    ? `${shown} ${state.unreadable}, where the kit reads and writes a file. Nothing was written to it; move it out of the way - `
+      + 'putting back the file it replaced, if it replaced one - then run again.'
     : `${shown} ${state.unreadable} - another program may be holding it, or this account may not be allowed to read it. `
       + 'Nothing was written to it; run again once it can be read.');
   err.code = 'FILE_UNREADABLE';

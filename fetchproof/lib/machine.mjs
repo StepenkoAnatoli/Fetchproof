@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { exists, readText, readTextOrAbsent, writeText, ensureDir, readJson, nowIso, parseJson, homeDir } from './core.mjs';
+import { exists, readText, readTextOrAbsent, writeText, ensureDir, readJson, nowIso, parseJson, homeDir, shownPath } from './core.mjs';
 
 import { kitCommand } from './core.mjs';
 // ---------------------------------------------------------------- anchors (ADR-0012)
@@ -352,8 +352,11 @@ export function loadConfig(env = process.env, { refreshLastGood = true } = {}) {
  * losing what the operator had written since a reader last refreshed it, and with the snapshot refused too or not
  * there, `--role` - the remedy CONFIG-UNREADABLE names, "does not parse", of a file that parses - wrote the role alone
  * over every other setting (found sweeping ADR-0252's class again, 2026-11-10).
+ *
+ * `dryRun` reads and decides as the save does - refusing what it would refuse - and writes nothing: install-hooks'
+ * preview answers what its save would (round 5 of the phase-2 review of the locks, 2026-11-13, F3).
  */
-export function saveConfig(patch, env = process.env) {
+export function saveConfig(patch, env = process.env, { dryRun = false } = {}) {
   const file = configPath(env);
   const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
   const rawFrom = (text) => {
@@ -391,6 +394,7 @@ export function saveConfig(patch, env = process.env) {
     next.editGate = { ...(object(current.editGate) ? current.editGate : {}), ...(patch.editGate ?? {}) };
   }
   for (const retired of Object.keys(RETIRED_CONFIG_KEYS)) delete next[retired];
+  if (dryRun) return next;
   ensureDir(path.dirname(file));
   writeText(file, `${JSON.stringify(next, null, 2)}\n`);
   writeText(lastGoodPath(file), `${JSON.stringify(next, null, 2)}\n`);
@@ -604,12 +608,15 @@ export function localHooksPathOverride(cwd = process.cwd(), opts = {}) {
  * refused, `FILE_UNREADABLE` (`readTextOrAbsent`, ADR-0252). Read as no state, a reading another program
  * refused for a moment - deploy writes the state, and install-hooks runs next - was written back without the
  * hooks folder the install replaced, git's record of it unset with it, so the operator's own hooks no longer
- * ran and the uninstall left core.hooksPath unset (found sweeping ADR-0252's class again, 2026-11-10). Doctor's
- * readers report, and read as before.
+ * ran and the uninstall left core.hooksPath unset (found sweeping ADR-0252's class again, 2026-11-10). And one that
+ * is there and does not parse to an object is refused too, `INSTALL_STATE_UNPARSED`, for the same loss: a hand edit
+ * or a sync's merge left it so, and it was read as none and written back (round 5 of the phase-2 review of the locks,
+ * 2026-11-13, F1). An empty file too: the kit never writes one, and a file a fault cut to nothing held a record that
+ * git's config may still hold. Doctor's readers report, and read as before.
  */
 export function readInstallState(env = process.env, { strict = false } = {}) {
   const file = env.FETCHPROOF_INSTALL_STATE || INSTALL_STATE_PATH;
-  const raw = strict ? parsedOrNull(readTextOrAbsent(file, null)) : readJson(file, null);
+  const raw = strict ? installStateValue(file, readTextOrAbsent(file, null)) : readJson(file, null);
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const state = { ...raw };
   const isPath = (value) => typeof value === 'string' && value.trim().length > 0;
@@ -634,10 +641,28 @@ export function readInstallState(env = process.env, { strict = false } = {}) {
   return state;
 }
 
-/** `readJson`'s parse for a text already read: the value, or null for none or one that does not parse. */
-function parsedOrNull(text) {
+/**
+ * The installer's reading of the state's text: the object it holds, or null for no file; a text that does not parse to
+ * an object - an empty one included - is refused, `INSTALL_STATE_UNPARSED`, naming the file and what it records,
+ * nothing written to it (`readInstallState`'s `strict`).
+ */
+function installStateValue(file, text) {
   if (text === null) return null;
-  try { return parseJson(text); } catch { return null; }
+  let raw;
+  let problem = '';
+  try {
+    raw = parseJson(text);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) problem = `is ${jsonKind(raw)}, not an object`;
+  } catch (err) {
+    problem = `does not parse (${err.message})`;
+  }
+  if (!problem) return raw;
+  const err = new Error(`${shownPath(file)} ${problem}. It is the installer's record - the hooks folder the commit gate replaced and `
+    + 'hands on to, the projects bound, the skill hashes - and each install writes it back: read as no record, they would be lost. '
+    + 'Nothing was written to it; repair it - or move it aside, which forgets what it records - then run again.');
+  err.code = 'INSTALL_STATE_UNPARSED';
+  err.file = path.resolve(file);
+  throw err;
 }
 
 export function writeInstallState(state, env = process.env) {

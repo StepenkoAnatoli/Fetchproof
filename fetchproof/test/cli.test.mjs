@@ -1981,6 +1981,10 @@ test('new-project --force on a project whose ledger holds entries exits 2 and ch
 // the first is written and returns this one as it returns a refused name - its words and a remedy on stderr, exit 1,
 // nothing written (ADR-0250, amended). On the code before, the library threw, the main audit was written again beside
 // the refusal, and the command printed a stack.
+// The peer's re-review of 8657276 (2026-11-13), C54-F5: the remedy was "if index.json does not record it, restore the
+// manifest or move that file out", which left an audit the manifest records - changed since it was written - with no
+// step to take. The remedy is the case's: a recorded audit stays as it is, and is restored as it was written; one the
+// manifest does not record is the manifest's to restore, or moved out (ADR-0250, amended 2026-11-13).
 test('a render meeting an audit that holds other bytes is refused before anything is written: its words and remedy, exit 1, no stack', async () => {
   const { writeAudit } = await import('../lib/audit.mjs');
   const root = makePassingProject();
@@ -1998,7 +2002,8 @@ test('a render meeting an audit that holds other bytes is refused before anythin
   const tree = () => fs.readdirSync(audits).sort().map((name) => [name, fs.readFileSync(path.join(audits, name), 'utf8')]);
   const before = tree();
   const reason = `refusing to overwrite ${sub}: an audit is immutable, and these bytes differ from the ones already there`;
-  const fix = `if research/audits/index.json does not record ${sub}, restore the manifest or move that file out of research/audits, then run again`;
+  const fix = `research/audits/index.json records ${sub}, so it stays as it is: render without --force, which keeps it - and if it `
+    + `was changed since it was written, restore it as it was written (git checkout -- ${sub}), then run again`;
 
   let rendered;
   try { rendered = writeAudit(root, { force: true, env }); } catch (err) { rendered = { threw: `${err.code} ${err.message}` }; }
@@ -2012,6 +2017,12 @@ test('a render meeting an audit that holds other bytes is refused before anythin
   assert.equal(r.err, `${reason}\n${fix}\n`);
   assert.equal(r.out, '');
   assert.deepEqual(tree(), before, 'the command wrote before its refusal');
+
+  // The manifest that records it set aside: the file is no audit of record, and the remedy is the manifest, or moving it.
+  fs.renameSync(path.join(audits, 'index.json'), path.join(root, 'index.json.aside'));
+  const lost = writeAudit(root, { force: true, env });
+  assert.deepEqual([lost.written, lost.code, lost.fix], [false, 'IMMUTABLE_AUDIT', `research/audits/index.json does not record ${sub}: restore the manifest `
+    + 'that records it, or move that file out of research/audits, then run again'], JSON.stringify(lost));
 });
 
 // Found 2026-09-28: --zip refused a manifest naming a file outside research/audits/, and
@@ -2482,6 +2493,10 @@ test('timeline and brief --force name a refused write, exit 2, and print no stac
   assert.equal(b.status, 2, 'brief.mjs exited ' + b.status + ':' + String.fromCharCode(10) + b.all.slice(0, 500));
   assert.match(b.err, /research.BRIEF.md is a directory, where the kit reads and writes a file. Nothing was written to it/,
     'brief.mjs did not name the brief it could not read:' + String.fromCharCode(10) + b.err.slice(0, 500));
+  // A folder where no file ever was - this project never had a brief - is not told to "put the file back" (round 5 of
+  // the phase-2 review of the locks, 2026-11-13, F8).
+  assert.ok(b.err.includes('Nothing was written to it; move it out of the way - putting back the file it replaced, if it replaced one - then run again.'),
+    'brief.mjs did not say how to recover:' + String.fromCharCode(10) + b.err.slice(0, 500));
   assert.doesNotMatch(b.all, /^ +at .+:[0-9]+:[0-9]+[)]?$/m, 'brief.mjs printed a stack trace');
   assert.doesNotMatch(b.all, /node:fs:/, 'brief.mjs printed Node internals');
   assert.ok(fs.statSync(brief).isDirectory(), 'brief.mjs wrote over the directory');

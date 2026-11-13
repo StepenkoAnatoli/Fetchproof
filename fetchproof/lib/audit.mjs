@@ -68,7 +68,15 @@ export function readManifestState(root) {
   try {
     const parsed = JSON.parse(text || '{}');
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object');
-    return { state: 'readable', manifest: { ...emptyManifest(), ...parsed }, file };
+    // Its `topics` is the manifest: one that is there and holds no topics object is no manifest the render can continue,
+    // and was a crash at the first record written into it.
+    if (parsed.topics !== undefined && (!parsed.topics || typeof parsed.topics !== 'object' || Array.isArray(parsed.topics))) {
+      throw new Error('its topics is not an object');
+    }
+    // The manifest is its known fields, and the render writes back nothing else: read as `{ ...emptyManifest(),
+    // ...parsed }`, a file copied in from the machine config kept the search key, which every render then wrote back
+    // into the project (the peer's re-review of 8657276, 2026-11-13, C54-F1).
+    return { state: 'readable', manifest: { version: Number.isInteger(parsed.version) ? parsed.version : 1, topics: parsed.topics ?? {} }, file };
   } catch (err) {
     return { state: 'corrupt', manifest: null, file, error: err.message };
   }
@@ -204,8 +212,18 @@ export function fingerprintOf(corpus, verdict = null) {
  * (2026-11-10), C50-F1: a `:` anywhere but in a one-letter drive, or `*?"<>|`, passed every rule, and on Windows the
  * write died with Node's EINVAL or ENOENT and its stack - a key `ab:c` leaving an empty `.ab` beside the audits, the
  * stream NTFS reads `.ab:c...` as. No name the kit makes holds one, and a manifest travels between platforms.
+ *   'long'    - it is longer than `NAME_MAX_BYTES` in UTF-8, `bytes` saying how long - refused on every platform, as
+ *               a character Windows refuses is: a key of about 236 characters made a name NTFS refuses, and the write
+ *               died with Node's ENOENT and its stack; on Linux the reading before it was refused as a held file
+ *               (the peer's re-review of 8657276, 2026-11-13, C54-F4). `makeSlug` caps a slug at 60.
  */
 const WINDOWS_REFUSES = `<>:"|?*${String.fromCharCode(92)}`;
+
+/**
+ * The longest file name the family writes, in UTF-8 bytes: what ext4 and APFS allow in a name, and no more than NTFS's
+ * 255 UTF-16 units, which a name of that many bytes never passes.
+ */
+export const NAME_MAX_BYTES = 255;
 
 function auditTarget(root, file) {
   const name = String(file);
@@ -215,6 +233,8 @@ function auditTarget(root, file) {
   if (printable(name) !== name) return { abs, problem: 'hidden' };
   const character = [...name].find((c) => WINDOWS_REFUSES.includes(c));
   if (character) return { abs, problem: 'windows', character };
+  const bytes = Buffer.byteLength(name, 'utf8');
+  if (bytes > NAME_MAX_BYTES) return { abs, problem: 'long', bytes };
   let link = false;
   try { link = fs.lstatSync(abs).isSymbolicLink(); } catch { /* nothing there yet */ }
   if (link) return { abs, problem: 'link' };
@@ -228,28 +248,35 @@ function auditTarget(root, file) {
  * The refusal of a name `auditTarget` judged: `{ reason, fix }`. `made` says what made the name - the manifest's key,
  * and its version and date for the bundle - with each value as the manifest holds it, and `what` is the file.
  */
-function targetRefusal(root, { problem, abs, character }, { file, made, what }) {
+function targetRefusal(root, { problem, abs, character, bytes }, { file, made, what }) {
   const at = `${PATHS.audits}/${file}`;
   const dir = path.resolve(resolve(root, PATHS.audits));
-  if (problem === 'outside' || problem === 'hidden' || problem === 'windows') {
+  if (problem === 'outside' || problem === 'hidden' || problem === 'windows' || problem === 'long') {
     // The words say where the name lands. A name that resolves to another file of research/audits itself - a key
     // `E:x` on drive E:, a date `x/../y` - was said to put the file "in a folder below" (the re-review of d747660,
-    // 2026-11-10, C50-F3).
+    // 2026-11-10, C50-F3). Where it lands is asked as `isInside` asks it, by `path.relative`, which compares a drive
+    // letter as Windows does: compared by spelling, a key `e:x` on drive E: was still said to go to a folder below
+    // (the peer's re-review of 8657276, 2026-11-13, C54-F3).
+    const rel = path.relative(dir, abs);
     const why = problem === 'hidden' ? 'holds a character no line can print as it is'
       : problem === 'windows' ? `holds ${WINDOWS_NAMES[character]} (${character}), a character Windows does not allow in a file name`
-        : path.dirname(abs) === dir ? `resolves to another file of ${PATHS.audits}/ (${path.basename(abs)})`
-          : isInside(dir, abs) ? `puts it in a folder below ${PATHS.audits}/` : `resolves outside ${PATHS.audits}/`;
+        : problem === 'long' ? `is ${bytes} bytes long, more than the ${NAME_MAX_BYTES} most filesystems allow in a file name`
+          : isInside(dir, abs) && !rel.includes(path.sep) ? `resolves to another file of ${PATHS.audits}/ (${path.basename(abs)})`
+            : isInside(dir, abs) ? `puts it in a folder below ${PATHS.audits}/` : `resolves outside ${PATHS.audits}/`;
     return { reason: `the ${what}'s name ${at}, made of ${made}, ${why} - refusing to write it`, fix: `repair ${PATHS.audits}/${MANIFEST}` };
   }
   if (problem === 'link') {
     // The manifest's link names the file that holds every topic's versions: removed as the fix said, the next render
     // found no manifest and started the topic at v0.1 again, a second v0.1, and --list lost the versions before it
-    // (C50-F2). A link at a bundle's or an audit's name, or a manifest's link that names no file, is removed. Asked
-    // with `stat`, which follows the link: `access` on Windows answers for the link itself, a dangling one included.
-    const history = file === MANIFEST && isRegularFile(abs);
+    // (C50-F2). But replaced with any file it named, a link to the machine config put the search key into the project's
+    // index.json, which the render then kept, and a link to another project's manifest brought its topics in (the
+    // peer's re-review of 8657276, 2026-11-13, C54-F1). So it is replaced only with a manifest of this project
+    // (`linkedManifest`), named in the words; a link at a bundle's or an audit's name, or one at index.json naming
+    // anything else, is removed.
+    const named = file === MANIFEST ? linkedManifest(root, abs) : '';
     return {
       reason: `${at} is a link, and the ${what} would be written where it points - refusing to write it`,
-      fix: history ? `replace the link ${at} with the file it names, then run again` : `remove the link ${at}, then run again`,
+      fix: named ? `replace the link ${at} with the file it names, ${named}, then run again` : `remove the link ${at}, then run again`,
     };
   }
   // The folder the words name is the link the path leads out through: with research/ linked out of the project and
@@ -257,6 +284,25 @@ function targetRefusal(root, { problem, abs, character }, { file, made, what }) 
   const link = linkOut(root, dir);
   const named = link ? relative(path.resolve(root), link) : PATHS.audits;
   return { reason: `${named}/ leads out of the project through a link - refusing to write the ${what} there`, fix: `make ${named} a folder of the project, then run again` };
+}
+
+/**
+ * The file a link at index.json names, as the project names it, when it is a manifest of this project - a regular file
+ * inside the project by its real path, whose JSON is an object holding a `topics` object of its own - or ''. Anything
+ * else the link names is no history of this project's to keep: the machine config, another project's manifest (the
+ * peer's re-review of 8657276, 2026-11-13, C54-F1). Its reading is tried again as a held rename is, and one that is
+ * there and cannot be read is refused, FILE_UNREADABLE (ADR-0252): read as no manifest, the words would remove the link
+ * and lose the versions it holds.
+ */
+function linkedManifest(root, abs) {
+  if (!isRegularFile(abs) || !realInside(root, abs)) return '';
+  const text = readTextOrAbsent(abs, null);
+  if (text === null) return '';
+  let parsed;
+  try { parsed = JSON.parse(text); } catch { return ''; }
+  const object = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+  if (!object(parsed) || !Object.hasOwn(parsed, 'topics') || !object(parsed.topics)) return '';
+  try { return relative(fs.realpathSync(root), fs.realpathSync(abs)); } catch { return ''; }
 }
 
 /** How `targetRefusal` names a character Windows does not allow in a file name. */
@@ -285,8 +331,13 @@ function linkOut(root, dir) {
  * after the main audit had been written (found checking the render's readings, 2026-11-10). An audit that is there
  * and cannot be read is refused, FILE_UNREADABLE (`readTextOrAbsent`, ADR-0252), where a reading another program
  * refused was refused as "these bytes differ" (named not covered by ADR-0252, the sweep of its class, 2026-11-10).
+ *
+ * The remedy is the one for the case: `recorded`, the manifest records the audit - changed since it was written, by an
+ * edit or by line ends a checkout rewrote, or rendered otherwise by another kit - and it stays as it is; otherwise the
+ * manifest that records it was lost, or the file is not the family's. One remedy for both, "if the manifest does not
+ * record it", left a recorded audit with no step to take (the peer's re-review of 8657276, 2026-11-13, C54-F5).
  */
-function judgeAudit(root, rel, body) {
+function judgeAudit(root, rel, body, { recorded = false } = {}) {
   const there = readTextOrAbsent(resolve(root, rel), null);
   if (there === null) return { write: true };
   if (there === body) return { write: false };
@@ -295,9 +346,27 @@ function judgeAudit(root, rel, body) {
       code: 'IMMUTABLE_AUDIT',
       reason: `refusing to overwrite ${rel}: an audit is immutable, and these bytes differ from the ones already there`,
       // Moved out only where the manifest does not hold it: an audit the manifest records stays where it names it.
-      fix: `if ${PATHS.audits}/${MANIFEST} does not record ${rel}, restore the manifest or move that file out of ${PATHS.audits}, then run again`,
+      fix: recorded
+        ? `${PATHS.audits}/${MANIFEST} records ${rel}, so it stays as it is: render without --force, which keeps it - and if it `
+          + `was changed since it was written, restore it as it was written (git checkout -- ${rel}), then run again`
+        : `${PATHS.audits}/${MANIFEST} does not record ${rel}: restore the manifest that records it, or move that file out of `
+          + `${PATHS.audits}, then run again`,
     },
   };
+}
+
+/** Every audit file the manifest records, in any version of any topic, either shape (`versionIn`). */
+function recordedAudits(manifest) {
+  const names = new Set();
+  for (const [slug, record] of Object.entries(manifest?.topics ?? {})) {
+    for (const version of Object.keys(record?.versions ?? {})) {
+      const held = versionIn(manifest, slug, version);
+      for (const file of [held?.main, ...(Array.isArray(held?.subtopics) ? held.subtopics : [])]) {
+        if (typeof file === 'string' && file) names.add(file);
+      }
+    }
+  }
+  return names;
 }
 
 // ---------------------------------------------------------------- rendering
@@ -472,12 +541,31 @@ export function writeAudit(root, { date = today(), force = false, env = process.
       const made = `the manifest's key "${slug}" this topic's audits are held under`;
       return { written: false, refused: true, ...targetRefusal(root, target, { file: named, made, what }), version };
     }
+    // Two subtopic rows whose IDs make one name - a row pasted twice, or IDs that differ only in case, punctuation or past
+    // the cut - are refused before anything is read or written: the second audit was written over the first in the same
+    // render, and the manifest and the bundle named it twice, under exit 0 (the peer's re-review of 8657276, 2026-11-13,
+    // C54-F2). The names are compared without regard to case, as two filesystems of three would compare them.
+    const seen = new Map();
+    for (const [row, file] of rows) {
+      const first = seen.get(file.toLowerCase());
+      if (first) {
+        return {
+          written: false, refused: true, version,
+          reason: `the subtopic rows ${first.id} and ${row.id} of ${PATHS.map} make one audit name, ${file} - refusing to write it, `
+            + 'as the second would write over the first',
+          fix: `give each subtopic row of ${PATHS.map} an ID that makes a name of its own - an audit's name keeps the ID's letters `
+            + `and digits, in lower case, the first ${SUBTOPIC_SLUG} characters of them - then run again`,
+        };
+      }
+      seen.set(file.toLowerCase(), row);
+    }
     // And every audit already at its name is judged before the first is written, as the names are: one that cannot be
     // read is refused, FILE_UNREADABLE (ADR-0252), and one holding other bytes is refused as a name is, its words and
     // a remedy (`judgeAudit`, ADR-0250, amended) - where the main audit had been written first.
     const audits = [[mainFile, mainAudit(corpus, { version, date, verdict })],
       ...rows.map(([row, file]) => [file, subtopicAudit(corpus, row, { version, date, verdict })])];
-    const judged = audits.map(([file, body]) => ({ file, body, ...judgeAudit(root, file, body) }));
+    const recorded = recordedAudits(manifest);
+    const judged = audits.map(([file, body]) => ({ file, body, ...judgeAudit(root, file, body, { recorded: recorded.has(file) }) }));
     const kept = judged.find((audit) => audit.refusal);
     if (kept) return { written: false, refused: true, ...kept.refusal, version };
     for (const { file, body, write } of judged) if (write) writeText(resolve(root, file), body);
@@ -528,10 +616,16 @@ function legacySlug(topic) {
     .replace(/^-+|-+$/g, '').slice(0, 46).replace(/-+$/g, '');
 }
 
-/** The `topic:` an old record's latest main audit states in its front matter, or null. */
+/**
+ * The `topic:` an old record's latest main audit states in its front matter, or null. The audit is read as a writer
+ * reads (`readAuditFile`'s `strict`): one that is there and cannot be read is refused, FILE_UNREADABLE, nothing
+ * written. Read as no audit, the record was "another topic", the render started a new chain under `made`, and from then
+ * on that chain was the one continued - the old record never again - and `audit` said the topic had changed (round 5
+ * of the phase-2 review of the locks, 2026-11-13, F5; left as a report by ADR-0252's amendment of 2026-11-10).
+ */
 function auditedTopic(root, manifest, key) {
   const held = versionIn(manifest, key);
-  const text = held?.main ? readAuditFile(root, held.main).text : null;
+  const text = held?.main ? readAuditFile(root, held.main, { strict: true }).text : null;
   const raw = text?.match(/^topic:[ \t]*(.+)$/m)?.[1]?.trim();
   if (!raw) return null;
   try { return raw.startsWith('"') ? JSON.parse(raw) : raw; } catch { return null; }
@@ -544,9 +638,11 @@ function auditedTopic(root, manifest, key) {
  * `{ text }`, or `{ text: null, outside, reason }`. `zipAudit` and `audit --show` both read
  * through this - --show read the path as given, and printed a file --zip refused
  * (2026-09-28). A manifest can arrive from another machine with the corpus, so containment
- * is checked on the SOURCE PATH, before the read.
+ * is checked on the SOURCE PATH, before the read. `strict` is for a render deciding what to write from the text: a
+ * file that is there and cannot be read is refused, FILE_UNREADABLE (`readTextOrAbsent`, ADR-0252); `--zip` and
+ * `--show` read as before.
  */
-export function readAuditFile(root, file) {
+export function readAuditFile(root, file, { strict = false } = {}) {
   const auditsDir = resolve(root, PATHS.audits);
   // The BOUNDARY must be resolved the same way the file is, or the comparison is between
   // two different namings of the same place.
@@ -568,7 +664,7 @@ export function readAuditFile(root, file) {
   if (!isInside(auditsDir, abs) || (exists(abs) && !isInside(auditsReal, real))) {
     return { text: null, outside: true, reason: `the manifest names ${file}, which resolves outside ${PATHS.audits}/` };
   }
-  const text = readText(abs);
+  const text = strict ? readTextOrAbsent(abs, null) : readText(abs);
   return text === null ? { text: null, outside: false, reason: `the manifest names ${file}, which is not on disk` } : { text };
 }
 

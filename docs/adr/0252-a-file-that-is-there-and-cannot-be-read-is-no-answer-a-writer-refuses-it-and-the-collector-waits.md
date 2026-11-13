@@ -320,3 +320,131 @@ doctor names; `readAuditFile` in `continuedSlug`, whose refused reading of an ol
 nothing lost, and the command says "started a NEW topic"; and `collectedOnDisk`'s reading of EVIDENCE.md in prior.mjs,
 which counts only rows with no capture beside a ledger with no scrape. A loss seen through one of them moves it to
 `readTextOrAbsent`.
+
+## Amendment, 2026-11-13 - an install state that does not parse, the topic guard's plan, a capture on record held, the mode saved first, the words after a fetch, and install-hooks' exits
+
+Round 5 of the phase-2 review of the locks (2026-11-13) ran this ADR's class again against `8657276`, the amendment
+above, and found four readers the sweeps had not reached, one ordering the amendment introduced, and words it wrote.
+Each was measured on `8657276` with probes - a stubbed `fs.readFileSync` throwing EBUSY, as the tests refuse a reading,
+and on Windows a .NET handle opened without sharing:
+
+- **F1 (data). An install state that does not parse.** The installer's reading (`readInstallState`'s `strict`) refused
+  a state it could not read, but one that is there and does not parse - a hand edit, a sync's merge, a file a fault cut
+  short or to nothing - was read as none and written back: a re-install recorded no hooks folder replaced, in the state
+  and in git, so the operator's own hooks no longer ran, and the uninstall left the kit's gate in place.
+- **F2. The topic guard's plan.** decompose's `resolveTopic` read plan.json through `readCorpus`, without the retry, and
+  a refused reading was "this project has no topic yet": without `--topic` the help was printed after it, and
+  auto-collect recorded the help's last line as the topic request's failure, for good; with a `--topic` naming another
+  project, the guard accepted it.
+- **F3 (security). The mode saved last.** `install-hooks --mode` saved the mode in `installEditGate`, after the settings
+  file was written: a config another program would not let the save read refused the run halfway - the commit gate
+  installed, the settings file rewritten for the new mode, the config keeping the old one - under "Nothing was written
+  to it".
+- **F4 (money). A capture on record held.** A fresh capture of the page, held by another program when the run read the
+  captures and again when it read them under its lock, was no capture to the cache decision: "not collected", and the
+  page was paid for again, under a second capture and a second row.
+- **F5. An old record's audit** (`readAuditFile` in `continuedSlug`, left as a report by the trigger above): ADR-0250,
+  amended the same day.
+- **F6 (words). A refusal after the fetch.** A table refused once the page was fetched - the window the Consequences
+  above name - said "run again"; the next run takes the capture for a cache hit and writes no row for it.
+- **F7 (words). The prior's read-back.** `prior` judged the registration it had just made from the ledger read back
+  after it, not strictly: a reading refused there was no ledger, and a prior on record before every page was "the gate
+  will fail it", exit 1.
+- **F8 (words). A directory in a file's place** was told to "put the file back" where no file had ever been - a folder
+  named research/BRIEF.md in a project with no brief yet.
+- **F9 (docs). install-hooks' exit.** Item 2 of the amendment above, and the CHANGELOG, said install-hooks names a file
+  it cannot read and exits 2; for the install state and the settings file it exits 1.
+
+Decided, as item 1 of the amendment above decides for the readers it names:
+
+1. **An install state that does not parse to an object is refused as one that cannot be read** - an empty file too, and
+   JSON that is not an object - by the installer's reading: install, uninstall and deploy, dry runs too, before
+   anything is written, in words naming the file and what it records: "install.json does not parse (...). It is
+   the installer's record - the hooks folder the commit gate replaced and hands on to, the projects bound, the skill
+   hashes - and each install writes it back: read as no record, they would be lost. Nothing was written to it; repair
+   it - or move it aside, which forgets what it records - then run again." The code, `INSTALL_STATE_UNPARSED`, is the
+   library's: the installer answers it as a value, `{ ok: false, reason }`, as it answers `FILE_UNREADABLE`. Doctor's
+   reading reports, as before.
+2. **`resolveTopic` reads plan.json once, through `readFileState` with the retry**, and a reading refused past it
+   answers `FILE_UNREADABLE`'s words with `unreadable`; `decompose` prints them alone and exits 2, with or without
+   `--topic`, so the refusal is the last line printed. A duplicate key is refused from that reading, in its words as
+   before; a plan.json that does not parse still holds no topic, and the gate names it.
+3. **`install-hooks` saves the role, the posture and the mode in one save, before anything else is written**, and
+   `installEditGate` writes the settings file and its backup alone. The dry run asks the save's question and writes
+   nothing (`saveConfig`'s `dryRun`), so it refuses what the run would refuse. The mode is saved where the edit gate is
+   installed, as before.
+4. **A capture on record that the index lacks is read again, as a writer reads** (`heldCaptures`, collect.mjs): when the
+   cache decision finds no capture for the page, each capture the ledger's scrapes or the evidence rows name for it, in
+   any spelling of its URL or the URL it was asked for, that `readCaptures` would read and did not, is read through
+   `readTextOrAbsent`. One still held, or one this account may not read, refuses the run before the fetch,
+   `FILE_UNREADABLE`, nothing paid or written; one read is indexed and the decision asked again; one gone is left as
+   the index left it. The common case, every capture on record indexed, reads nothing.
+5. **A named refusal met after the fetch says what it leaves** (`afterFetch`): "The page was fetched before this refusal:
+   its capture <file> and its ledger entry are kept, and the next run takes the capture for a cache hit and writes no
+   row for it - add its row to research/EVIDENCE.md by hand, with the page's URL, the capture's date and <file> in the
+   Raw cell", and the page's row to research/SOURCES.md where that was not written either.
+6. **`registerPrior` returns what it read under its lock** - the ledger's entries with the entry it chained, and the
+   captures and rows on disk it counted - and `prior` judges the registration from them, reading nothing again.
+7. **A directory in a file's place**: "Nothing was written to it; move it out of the way - putting back the file it
+   replaced, if it replaced one - then run again."
+8. **install-hooks exits 2 for a machine config it cannot read or save, and 1 for a gate the installer refused** - an
+   install state or a settings file it cannot read among the reasons - as for the installer's other refusals. The code
+   stays, the words are corrected: the installer's refusals are values its commands print as a gate not installed,
+   exit 1, and a second exit for two of their reasons would split one vocabulary. Item 2 of the amendment above is to
+   be read so; the CHANGELOG's entry is corrected.
+
+**Freeze (ADR-0117).** Item 1 is a new refusal, with a new code the commands never print; items 2 and 4 are
+`FILE_UNREADABLE`'s refusal at two more readers. The freeze is lifted for them by the owner's instruction of 2026-11-06
+to do every fix the audits found (the brief `fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words") and the
+owner's decisions of 2026-11-08 (`fetchproof-audit-rest-owner-decisions.md`, D4: keep the freeze, record the lift per
+item). Items 3 and 6 change an order and a return value, items 5, 7 and 8 words. No command, flag, configuration key or
+file format is added.
+
+Rejected alternatives:
+
+- **Keeping git's `fetchproof.previousHooksPath` as the record when the state does not parse** (the review's "at the
+  least"). It changes which record wins, on paths no finding reached; refused, both records stay as they are, and the
+  operator repairs the one that is damaged.
+- **Reading an empty install state as none**, as an empty config is read. The kit never writes an empty state, and a
+  re-install over one unset git's record of the hooks folder it had replaced.
+- **Saving the mode after the settings file, from a strict reading of the config in `installEditGate`** (the review's
+  fix). A second reading of a file the run may just have saved, and still a write after the settings file: refused
+  there, the settings file stays written for a mode the config does not hold.
+- **Reading every capture strictly when the index lacks one.** Every capture of the corpus would be read again for one
+  page, and the run refused for a capture of another page; the capture the decision needs is the page's.
+- **Writing the row at the next run's cache hit** (the trigger above). A cache hit that writes a row is a change beyond
+  the finding - a row for a fetch the run did not make, and a second writer of rows; the words name the row to add.
+- **Reading the ledger again, strictly, after the registration.** That reading can be refused too, and the lock's
+  reading is the one the entry was chained from.
+- **install-hooks exiting 2 for the install state and the settings file**, as the words said. The installer answers
+  every refusal as a value; a code for two of them would make `install-hooks` tell apart what `install` and doctor do
+  not.
+
+Consequences:
+
+- An install state left empty, cut short or not an object stops install-hooks, its `--uninstall` and `deploy`, named,
+  until it is repaired or moved aside; moved aside, the next install records what it finds, as on a fresh machine.
+- The role, the posture and the mode are saved before the gates are installed: a gate refused after the save, exit 1,
+  leaves them saved, as the role and the posture were before; running install-hooks again once the reason is fixed
+  writes the gate for them.
+- A capture on record that the index lacks is read once more for its page; a capture held past the retry stops the
+  run, named, where it was fetched again.
+- A run refused after the fetch still leaves the capture without its row - the window is the fetch's length, as the
+  Consequences above say - and now names the row to add.
+- Tests: eight new and two changed, offline. In `doctor.test.mjs`: an install state cut short, empty or an array is
+  never written back - install, uninstall and deploy refuse it, their dry runs too, naming the file. In
+  `machine.test.mjs`: the installer's reading refuses a state that does not parse to an object and reads none as none;
+  `install-hooks --mode` over a config another program will not let it read writes nothing, its dry run refusing too.
+  In `decompose.test.mjs`: a plan.json another program will not let decompose read refuses its topic guard, with or
+  without `--topic`, the command's refusal its first line and its last. In `collect.test.mjs`: a fresh capture of the
+  page another program holds pays for nothing and writes nothing; a table refused after the fetch names the capture it
+  leaves and the row to add, and the next run is the cache hit the words say. In `prior.test.mjs`: a registration whose
+  ledger another program holds once it is appended is reported as made before any page was collected. In
+  `hardening.test.mjs`: a reading or a look refused with EPERM, EBUSY or EACCES is tried again on Windows - read on the
+  third try, refused after the sixth - and refused at once elsewhere or for another code, which the review found no test
+  proved. Changed: `prior.test.mjs`'s first test reads `registerPrior`'s new return; `cli.test.mjs`'s test of `brief
+  --force` over a directory at research/BRIEF.md asserts the new remedy. No test asserts a time.
+
+Trigger to revisit: a capture seen held past the retry at its page's fetch - then a longer wait for captures; an empty
+install state found written by the kit - then an empty one read as none; and the readers this ADR's triggers name, as
+before.

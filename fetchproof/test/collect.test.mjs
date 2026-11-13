@@ -2348,3 +2348,87 @@ test('a research run whose evidence table, sources table or ledger another progr
     assert.deepEqual(verifyLedger(dir).problems, [], `${rel}: the chain`);
   }
 });
+
+// A stub of fs.readFileSync that refuses the readings of `file` - another program holding it - while `when()` holds.
+function refuseReadings(file, when = () => true) {
+  const real = fs.readFileSync;
+  const state = { refused: 0, stop: () => { fs.readFileSync = real; } };
+  fs.readFileSync = function (p, ...rest) {
+    if (path.resolve(String(p)) === file && when()) {
+      state.refused += 1;
+      throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${p}'`), { code: 'EBUSY' });
+    }
+    return real.call(this, p, ...rest);
+  };
+  return state;
+}
+
+// Round 5 of the phase-2 review of the locks (2026-11-13), F4: a fresh capture on record for the page, that another
+// program held when the run read the captures and again when it read them under its lock, was no capture to the
+// cache decision - "not collected" - and the page was paid for again, under a second capture and a second row. It is
+// read again as a writer reads (ADR-0252, amended 2026-11-13): one still held refuses the run before the fetch,
+// FILE_UNREADABLE, and nothing is paid or written.
+test('a research run whose fresh capture of the page another program holds pays for nothing and writes nothing', () => {
+  const dir = makePassingProject();
+  const url = 'https://example.invalid/docs/limits';
+  const capture = readCorpus(dir).evidence[0].raw;
+  const watched = [PATHS.evidence, PATHS.sources, PATHS.ledger, PATHS.discovery].map((name) => [name, fs.readFileSync(resolve(dir, name), 'utf8')]);
+  const captures = fs.readdirSync(resolve(dir, PATHS.raw)).sort();
+  let fetched = 0;
+  const runScrape = (asked) => {
+    fetched += 1;
+    return { ok: true, url: asked, title: 'Limits', markdown: '# Limits\n\nThe free plan allows 20 requests per minute.\n', statusCode: 200, transport: 'stub', completeness: 'full' };
+  };
+  // The premise: nothing held, the capture is a cache hit.
+  assert.equal(collectOne(dir, url, { runScrape, corpus: readCorpus(dir), transportName: 'stub' }).status, 'cached');
+  const reading = refuseReadings(resolve(dir, capture));
+  let refusal = null;
+  try {
+    collectOne(dir, url, { runScrape, corpus: readCorpus(dir), transportName: 'stub' });
+  } catch (err) { refusal = err; } finally { reading.stop(); }
+  assert.ok(reading.refused >= 2, 'the premise: the capture\'s readings were not refused');
+  assert.equal(fetched, 0, 'the page was paid for again over a capture another program held');
+  assert.equal(refusal?.code, 'FILE_UNREADABLE', refusal?.message ?? 'the run went on');
+  assert.ok(refusal.message.includes(`${capture.split('/').pop()} cannot be read (EBUSY)`), refusal.message);
+  for (const [name, text] of watched) assert.equal(fs.readFileSync(resolve(dir, name), 'utf8'), text, `${name} was written`);
+  assert.deepEqual(fs.readdirSync(resolve(dir, PATHS.raw)).sort(), captures, 'a capture was written');
+  // The other program lets go: the capture is the cache hit it was, and nothing is paid.
+  assert.equal(collectOne(dir, url, { runScrape, corpus: readCorpus(dir), transportName: 'stub' }).status, 'cached');
+  assert.equal(fetched, 0);
+});
+
+// Round 5 of the phase-2 review of the locks (2026-11-13), F6: a table refused once the page was fetched - its capture
+// written, its ledger entry appended - said "run again"; the next run takes the capture for a cache hit and writes no
+// row for it, so the capture stood uncited. The refusal now says what it leaves and what recovers it: the capture by
+// name, and the rows to add by hand. What it says of the next run is checked here too.
+test('a table refused after the fetch names the capture it leaves and the row to add by hand', () => {
+  for (const rel of [PATHS.evidence, PATHS.sources]) {
+    const dir = makePassingProject();
+    const url = 'https://example.invalid/docs/new';
+    let fetched = 0;
+    const runScrape = (asked) => {
+      fetched += 1;
+      return { ok: true, url: asked, title: 'New page', markdown: '# New page\n\nThe new page states a fact.\n', statusCode: 200, transport: 'stub', completeness: 'full' };
+    };
+    const ledgerFile = resolve(dir, PATHS.ledger);
+    const real = fs.readFileSync;
+    // Refused only once the ledger holds the page's entry: after the fetch.
+    const reading = refuseReadings(resolve(dir, rel), () => real.call(fs, ledgerFile, 'utf8').includes(url));
+    let refusal = null;
+    try {
+      collectOne(dir, url, { runScrape, corpus: readCorpus(dir), transportName: 'stub' });
+    } catch (err) { refusal = err; } finally { reading.stop(); }
+    assert.ok(reading.refused >= 1, `${rel}: the premise: no reading was refused`);
+    assert.equal(fetched, 1, rel);
+    assert.equal(refusal?.code, 'FILE_UNREADABLE', `${rel}: ${refusal?.message ?? 'the run went on'}`);
+    const capture = real.call(fs, ledgerFile, 'utf8').trim().split('\n').map((line) => JSON.parse(line)).filter((e) => e.url === url).at(-1)?.raw;
+    assert.ok(capture && fs.existsSync(resolve(dir, capture)), `${rel}: the premise: the capture was kept`);
+    assert.ok(refusal.message.includes(`The page was fetched before this refusal: its capture ${capture} and its ledger entry are kept`), `${rel}: ${refusal.message}`);
+    assert.ok(refusal.message.includes(`add its row to ${PATHS.evidence} by hand, with the page's URL, the capture's date and ${capture} in the Raw cell, `
+      + `and the page's row to ${PATHS.sources}.`), `${rel}: ${refusal.message}`);
+    // As it says: the next run, nothing refused, takes the capture for a cache hit and writes no row for it.
+    assert.equal(collectOne(dir, url, { runScrape, corpus: readCorpus(dir), transportName: 'stub' }).status, 'cached', rel);
+    assert.equal(fetched, 1, rel);
+    assert.deepEqual(readCorpus(dir).evidence.map((row) => row.id), ['E-01'], rel);
+  }
+});

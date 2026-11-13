@@ -1543,3 +1543,61 @@ test('the atomic rename retries a file Windows holds for a moment, and nothing e
   assert.match(body, /renameRetrying\(scratch, target\)/, 'writeBytes does not rename through the retry');
   assert.equal(typeof writeBytes, 'function');
 });
+
+// Round 5 of the phase-2 review of the locks (2026-11-13), its gap "no test proves the retry": every test of ADR-0252's
+// readers refused every reading of its file, so with the retry taken out they all stayed green - and ADR-0252 rejects
+// refusing without retrying, since a hold of a moment would then stop a run. A look or a reading refused with EPERM,
+// EBUSY or EACCES is tried again on Windows, as the rename above is, and refused FILE_UNREADABLE once the tries run out;
+// anywhere else, or with any other code, it is refused at once.
+test('a reading another program refuses for a moment is tried again on Windows, and refused at once elsewhere', async () => {
+  const { readTextOrAbsent, RENAME_RETRIES } = await import('../lib/core.mjs');
+  const file = path.join(tempDir('fp-read-retry-'), 'EVIDENCE.md');
+  writeText(file, '| ID |\n');
+  const real = { readFileSync: fs.readFileSync, statSync: fs.statSync };
+  const holding = (call, code, times) => {
+    const state = { refused: 0 };
+    fs[call] = function (p, ...rest) {
+      if (path.resolve(String(p)) === file && state.refused < times) {
+        state.refused += 1;
+        throw Object.assign(new Error(`${code}: resource busy or locked, ${call === 'statSync' ? 'stat' : 'open'} '${p}'`), { code });
+      }
+      return real[call].call(this, p, ...rest);
+    };
+    return state;
+  };
+  const read = (platform, slept) => {
+    try { return { text: readTextOrAbsent(file, null, { platform, sleep: (ms) => slept.push(ms) }) }; } catch (err) { return { err }; }
+  };
+  try {
+    for (const call of ['readFileSync', 'statSync']) {
+      for (const code of ['EPERM', 'EBUSY', 'EACCES']) {
+        // Held for two tries: the third reads it, after two short waits.
+        const slept = [];
+        const twice = holding(call, code, 2);
+        assert.deepEqual(read('win32', slept), { text: '| ID |\n' }, `${call} ${code}: a file held twice was not read on the third try`);
+        assert.equal(twice.refused, 2, `${call} ${code}`);
+        assert.deepEqual(slept, [20, 40], `${call} ${code}: the waits`);
+        // Held past every try: refused, naming the file and why.
+        const forGood = [];
+        const stuck = holding(call, code, Infinity);
+        const refused = read('win32', forGood);
+        assert.equal(refused.err?.code, 'FILE_UNREADABLE', `${call} ${code}: ${refused.err?.message ?? 'read'}`);
+        assert.ok(refused.err.message.includes(`EVIDENCE.md ${call === 'statSync' ? 'cannot be looked at' : 'cannot be read'} (${code})`), refused.err.message);
+        assert.equal(stuck.refused, RENAME_RETRIES + 1, `${call} ${code}: a file held for good was tried ${stuck.refused} times`);
+        assert.ok(forGood.every((ms) => ms > 0 && ms <= 1000), `the waits are short: ${forGood}`);
+        fs[call] = real[call];
+      }
+    }
+    // Anywhere else those codes are a refusal, and any other code is one on Windows too: refused at once, no wait.
+    for (const [platform, code] of [['linux', 'EBUSY'], ['darwin', 'EPERM'], ['win32', 'EIO']]) {
+      const slept = [];
+      const once = holding('readFileSync', code, 1);
+      assert.equal(read(platform, slept).err?.code, 'FILE_UNREADABLE', `${platform} ${code}`);
+      assert.deepEqual([once.refused, slept], [1, []], `${platform} ${code} was tried again: it is a refusal, not a moment's hold`);
+      fs.readFileSync = real.readFileSync;
+    }
+  } finally {
+    fs.readFileSync = real.readFileSync;
+    fs.statSync = real.statSync;
+  }
+});

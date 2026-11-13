@@ -184,3 +184,106 @@ Consequences:
 
 Trigger to revisit: a manifest the kit wrote refused for a character; or a platform the kit supports found to refuse a
 character in a name that this rule lets through.
+
+## Amendment, 2026-11-13 - the manifest's link replaced only with this project's manifest, two audits of one name, a drive letter in lower case, a name too long, a recorded audit's remedy, and an old record's audit read as a writer reads
+
+The peer's re-review of `8657276` (2026-11-13) found five gaps in the amendment above, each measured on `8657276` with
+its probes on Windows:
+
+- **C54-F1 (security).** "replace the link research/audits/index.json with the file it names" was offered for any file
+  the link named, wherever it was and whatever it held. Over a link to the machine config, followed as worded, the
+  config was copied into the project, and the next render read it as `{ ...emptyManifest(), ...parsed }` and wrote it
+  back with the search key in it - into the project's index.json, which the collector's next step adds to git. Over a
+  link to another project's manifest, it brought that project's topics in.
+- **C54-F2 (data).** Two subtopic rows whose IDs make one audit name - a row pasted twice, under `--force` since the gate
+  fails the duplicate ID, or two IDs that differ only past the name's 28-character cut, under a passing gate - were each
+  judged against the disk before either was written: both were written, the second over the first, and the manifest
+  and the bundle named the file twice, exit 0.
+- **C54-F3 (words).** A key `e:x` on drive E:, the drive letter in lower case, was still said to put the file "in a
+  folder below research/audits/": where a name lands was compared by its spelling, and Windows reads a drive letter in
+  either case.
+- **C54-F4 (a crash).** A key of about 236 characters made a name longer than a file name may be: on Windows the write
+  died with Node's ENOENT and its stack, and on Linux the reading of the audit at that name was refused as a held file.
+- **C54-F5 (words).** An audit holding other bytes was given one remedy, "if research/audits/index.json does not record
+  <file>, restore the manifest or move that file out", which left an audit the manifest records - changed since it was
+  written, by an edit or by line ends a checkout rewrote, or rendered otherwise by another kit - with no step to take.
+
+And one of round 5 of the phase-2 review of the locks (2026-11-13), F5, which ADR-0252's amendment of 2026-11-10 had left
+as a report: `continuedSlug` asked an old record's main audit which topic it holds with `readAuditFile`, whose refused
+reading was no audit. The record was then another topic's: the render started a second chain beside it, that chain was
+the one continued from then on and the old record never again, and `audit` said the topic had changed.
+
+Decided:
+
+1. **A link at index.json is replaced only with a manifest of this project, which the words name** (`linkedManifest`): a
+   regular file inside the project by its real path, whose JSON is an object holding a `topics` object of its own -
+   "replace the link research/audits/index.json with the file it names, history/index.json, then run again". A link to
+   anything else - a file outside the project, the machine config, a file holding no topics - is removed: "remove the
+   link research/audits/index.json, then run again". And the render keeps the manifest's own fields alone:
+   `readManifestState` reads `version` and `topics` and nothing else, so a file copied in all the same is written back
+   without the rest; a `topics` that is not an object is a corrupt manifest, refused as one.
+2. **Two subtopic rows whose IDs make one audit name are refused before anything is written**: "the subtopic rows D-1
+   and D-1 of research/MAP.md make one audit name, <name> - refusing to write it, as the second would write over the
+   first", then "give each subtopic row of research/MAP.md an ID that makes a name of its own - an audit's name keeps the
+   ID's letters and digits, in lower case, the first 28 characters of them - then run again". The names are compared
+   without regard to case, as most filesystems compare them.
+3. **Where a name lands is asked by `path.relative`**, as `isInside` asks it, which compares a drive letter as Windows
+   does: `e:x` on drive E: "resolves to another file of research/audits/ (x-v0.1-...)".
+4. **A name longer than 255 bytes in UTF-8 is refused on every platform before anything is written** (`auditTarget`'s
+   `long`, `NAME_MAX_BYTES`): "is 270 bytes long, more than the 255 most filesystems allow in a file name - refusing to
+   write it", then the manifest's repair. 255 bytes is ext4's and APFS's limit for a name, and a name of no more bytes
+   is no more than NTFS's 255 UTF-16 units.
+5. **The remedy for an audit holding other bytes is the case's** (`judgeAudit`'s `recorded`). One the manifest records:
+   "research/audits/index.json records <file>, so it stays as it is: render without --force, which keeps it - and if it
+   was changed since it was written, restore it as it was written (git checkout -- <file>), then run again". One it does
+   not: "research/audits/index.json does not record <file>: restore the manifest that records it, or move that file out
+   of research/audits, then run again".
+6. **`continuedSlug` reads an old record's main audit as a writer reads** (`readAuditFile`'s `strict`,
+   `readTextOrAbsent`): one that is there and cannot be read refuses the render, `FILE_UNREADABLE`, nothing written,
+   and `audit` names it, exit 2 (ADR-0252, amended the same day). `--show` and `--zip` read as before.
+
+**Freeze (ADR-0117).** Items 2 and 4 are new refusals, and item 6 is `FILE_UNREADABLE`'s refusal at one more reader:
+the freeze is lifted for them by the owner's instruction of 2026-11-06 to do every fix the audits found (the brief
+`fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words") and the owner's decisions of 2026-11-08
+(`fetchproof-audit-rest-owner-decisions.md`, D4: keep the freeze, record the lift per item). Items 1, 3 and 5 change
+words and what a render writes back. No flag, configuration key, error code or file format is added, and the exits are
+as above.
+
+Rejected alternatives:
+
+- **Offering "replace" for any file that reads as a manifest, wherever it is** (the re-review's smallest fix, which
+  keeps a shared manifest outside the project). Another project's manifest reads as one - the re-review's second case -
+  and replaced with it, this project takes in topics whose audits are not its own. A file the project holds is one its
+  own history can be.
+- **Offering it for any file inside the project, whatever it holds.** A copy of the machine config kept in the project
+  is no manifest; the known fields alone keep its key out of index.json, but the remedy would name a file that holds no
+  history.
+- **Keeping the fields the render does not know**, for a later kit's. No kit writes another: the manifest is `version`
+  and `topics`, and a field the render does not write is one it cannot vouch for.
+- **Writing the second of two audits of one name under a suffix.** The name would not be the one the row's ID makes,
+  and a later render could give it to another row; refused, the operator gives the row an ID of its own.
+- **Folding line endings before an audit's bytes are compared.** Immutable would then mean "the same text", and an
+  audit whose line ends a checkout rewrote would pass unseen; the remedy names the restore instead.
+- **A limit of 255 characters, or of NTFS's UTF-16 units.** ext4 counts bytes: 255 CJK characters are 765 bytes.
+
+Consequences:
+
+- A manifest kept outside the project and linked at index.json is no longer offered "replace": the remedy removes the
+  link, and the render after it starts the topic again unless the operator copies the file in by hand. Taken: the
+  remedy names only a file the project holds.
+- A manifest field other than `version` and `topics` is dropped by the next render.
+- A map whose rows make one audit name renders nothing until an ID is changed, under `--force` too; a name the kit makes
+  is never longer than 255 bytes (`makeSlug` caps a slug at 60, a subtopic's at 28).
+- Tests: four new and three changed, offline. In `audit.test.mjs`: an old record whose main audit another program will
+  not let the render read is not forked, and the record is continued once it can be read; a link at index.json to a
+  file that is no manifest of this project - the machine config outside it, a copy inside it - is removed, and a file
+  copied in all the same is written back without the key (a fake); two subtopic rows of one audit name are refused
+  before anything is written, a pasted row and two IDs past the cut; a key making a name longer than 255 bytes is
+  refused by name before the write, by `--zip` and a render. Changed: the test of a link at index.json keeps the
+  project's own manifest, named in the remedy, and removes the link to the same manifest outside the project; the test
+  of where a name lands adds the drive letter in lower case; and `cli.test.mjs`'s test of an audit holding other bytes
+  expects the recorded audit's remedy, and the other one with the manifest set aside.
+
+Trigger to revisit: an operator found keeping index.json outside the project on purpose, a manifest shared between
+projects - then "replace" for a manifest outside, with a decision of its own on whose topics it holds; or a field added
+to the manifest - then it joins the fields the render reads.

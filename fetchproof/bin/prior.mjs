@@ -90,10 +90,14 @@ ${printableLines(prior.text.trim())}
 }
 
 try {
-  const entry = registerPrior(root, source);
   // The position is READ from the ledger, never asserted (#352): the success line said "before
-  // any page was collected" as a constant, over an entry the ledger placed after a scrape.
-  const prior = readPrior(root, { entries: readLedger(root).entries });
+  // any page was collected" as a constant, over an entry the ledger placed after a scrape. It is
+  // judged from the ledger the registration read under its lock, with the entry it chained: read
+  // back after it, a reading another program refused was no ledger, and a prior on record before
+  // every page was "the gate will fail it", exit 1 (round 5 of the phase-2 review of the locks,
+  // 2026-11-13, F7).
+  const { entry, entries, onDisk } = registerPrior(root, source);
+  const prior = readPrior(root, { entries, onDisk });
   if (!prior.precedes) {
     process.stderr.write(`registered at seq ${entry.seq}, ${standing(prior)} - the gate will fail it.\n`);
     process.exit(1);

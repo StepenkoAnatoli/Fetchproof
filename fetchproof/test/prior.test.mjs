@@ -28,7 +28,9 @@ const entriesOf = (dir) => readLedger(dir).entries;
 
 test('a registered prior lands at seq 1 and chains the file it names', () => {
   const dir = makeProject();
-  const entry = registerPrior(dir, GOOD);
+  // The entry, with the ledger as it stands after it (round 5 of the phase-2 review of the locks, 2026-11-13, F7).
+  const { entry, entries } = registerPrior(dir, GOOD);
+  assert.deepEqual(entries, [entry]);
 
   assert.equal(entry.seq, 1);
   assert.equal(entry.op, PRIOR_OP);
@@ -271,6 +273,42 @@ test('a registration a collected corpus refuses is refused at once, not after th
   assert.ok(answeredWhileHeld, 'the refusal waited for the collector to release the lock');
   assert.equal(cli.status, 2, cli.stdout + cli.stderr);
   assert.match(cli.stderr, /1 page\(s\) have already been collected/);
+});
+
+// Round 5 of the phase-2 review of the locks (2026-11-13), F7: the CLI judged the registration it had just made from the
+// ledger read back after it, and a reading another program refused for a moment - the ledger just appended is what such
+// a program opens - was no ledger: a prior on record before every page was "the gate will fail it", exit 1. It is judged
+// from the ledger the registration read under its lock, with the entry it chained (ADR-0252, amended 2026-11-13). On
+// the code before, the registration was reported as a failure.
+test('a registration whose ledger another program holds once it is appended is reported as made before any page was collected', () => {
+  const dir = makeProject();
+  const ledger = resolve(dir, PATHS.ledger);
+  const shim = path.join(tempDir('fp-prior-held-'), 'hold-after-append.cjs');
+  const mark = path.join(path.dirname(shim), 'appended');
+  fs.writeFileSync(shim, [
+    "const fs = require('fs');",
+    "const path = require('path');",
+    'const held = path.resolve(process.env.FP_HELD_LEDGER);',
+    'let appended = false;',
+    'const append = fs.appendFileSync;',
+    'fs.appendFileSync = function (file, ...rest) {',
+    '  const out = append.call(this, file, ...rest);',
+    "  if (typeof file === 'string' && path.resolve(file) === held && !appended) { appended = true; fs.writeFileSync(process.env.FP_HELD_MARK, '1'); }",
+    '  return out;',
+    '};',
+    'const read = fs.readFileSync;',
+    'fs.readFileSync = function (file, ...rest) {',
+    "  if (appended && typeof file === 'string' && path.resolve(file) === held) throw Object.assign(new Error('EBUSY: resource busy or locked, open'), { code: 'EBUSY' });",
+    '  return read.call(this, file, ...rest);',
+    '};',
+    '',
+  ].join('\n'));
+  const cli = priorCli(dir, [GOOD], { preload: [shim], env: { FP_HELD_LEDGER: ledger, FP_HELD_MARK: mark } });
+  assert.ok(fs.existsSync(mark), `the premise: the ledger was not appended through the watched call\n${cli.stdout}${cli.stderr}`);
+  assert.equal(cli.status, 0, cli.stdout + cli.stderr);
+  assert.match(cli.stdout, /^registered at seq 1, before any page was collected\./, cli.stdout);
+  assert.doesNotMatch(cli.stderr, /the gate will fail it/, cli.stderr);
+  assert.equal(priorOf(entriesOf(dir))?.seq, 1);
 });
 
 // Found 2026-10 (#353): with the ledger lost - the case AGENTS.md describes - or emptied, the

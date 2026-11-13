@@ -11,12 +11,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   PATHS, HEADERS, resolve, today, nowIso, sha256, titleFromUrl, hostOf, urlDigest, writeText, readText, readTextOrAbsent, exists,
-  sleepSync, urlKey, ageInDays, realInside, foldLineEndings,
+  sleepSync, urlKey, ageInDays, realInside, foldLineEndings, projectFile, NAMED_RUN_REFUSALS,
 } from './core.mjs';
 import { retryWaitMs } from './firecrawl.mjs';
 import { standingFailure } from './fetch-failure.mjs';
 import {
-  captureEntry, cacheDecision, rememberCapture, appendRow, upsertRow, nextId,
+  captureEntry, cacheDecision, rememberCapture, appendRow, upsertRow, nextId, parseCapture, requestedUrl, rawPath,
   readCaptures, parseTable, readLedger, ledgerRank, CAPTURE_MAX_BYTES, assertTablesWritable, escapeUrl, alignToHeader,
 } from './corpus.mjs';
 import { appendFetch, withLock } from './provenance.mjs';
@@ -300,7 +300,14 @@ export function collectOne(root, url, {
     // started the chain again at seq 1.
     const ledger = readLedger(root, { strict: true }).entries;
     const fresh = refreshCaptures(root, corpus, ledger);
-    const decision = cacheDecision(fresh, url, { refreshDays, force, now, ledger, rows: corpus.evidence });
+    let decision = cacheDecision(fresh, url, { refreshDays, force, now, ledger, rows: corpus.evidence });
+    // A capture on record for this page that neither reading of the captures could read - another program holding it
+    // at the run's start and again here - was no capture: "not collected", and the page was paid for again, under a
+    // second capture and a second row (round 5 of the phase-2 review of the locks, 2026-11-13, F4). It is read again
+    // as a writer reads (`readTextOrAbsent`, ADR-0252), and one still held refuses the run before the fetch.
+    if (!decision.hit && !force && heldCaptures(root, fresh, url, { ledger, rows: corpus.evidence })) {
+      decision = cacheDecision(fresh, url, { refreshDays, force, now, ledger, rows: corpus.evidence });
+    }
     if (decision.hit) {
       return { status: 'cached', url, entry: decision.entry, reason: `fresh capture from ${decision.entry.retrieved}`, spent: 0 };
     }
@@ -423,10 +430,13 @@ export function collectOne(root, url, {
     // what every citation to it means. Read once, and the row is written from that reading: a
     // reading refused for a moment held no rows, so the id came from the run's memory alone
     // and the row went in beside the one that stands for an unchanged page, or the file was
-    // written over with it (`readTextOrAbsent`, ADR-0252).
-    const evidenceText = readTextOrAbsent(resolve(root, PATHS.evidence), '');
+    // written over with it (`readTextOrAbsent`, ADR-0252). A refusal from here on comes after the fetch, and says what
+    // it leaves (`afterFetch`).
+    const kept = (write, unwritten) => { try { return write(); } catch (err) { throw afterFetch(err, entry.file, unwritten); } };
+    const evidenceText = kept(() => readTextOrAbsent(resolve(root, PATHS.evidence), ''), [PATHS.evidence, PATHS.sources]);
     const onDisk = parseTable(evidenceText, HEADERS.evidence);
-    upsertRow(root, PATHS.sources, HEADERS.sources, [entry.url, type, result.title || titleFromUrl(entry.url), date, usedFor]);
+    kept(() => upsertRow(root, PATHS.sources, HEADERS.sources, [entry.url, type, result.title || titleFromUrl(entry.url), date, usedFor]),
+      [PATHS.evidence, PATHS.sources]);
 
     // A forced re-fetch that came back byte-identical reused the capture (writeRaw never
     // overwrites), so a row on disk may already cite this very file for this URL. Then the
@@ -445,11 +455,79 @@ export function collectOne(root, url, {
 
     const id = nextId('E', [...onDisk.rows.map((r) => ({ id: r.ID })), ...corpus.evidence]);
     const finding = firstFinding(result.markdown, result.title || url);
-    appendRow(root, PATHS.evidence, HEADERS.evidence, [id, date, type, entry.url, finding, entry.file], { text: evidenceText });
+    kept(() => appendRow(root, PATHS.evidence, HEADERS.evidence, [id, date, type, entry.url, finding, entry.file], { text: evidenceText }),
+      [PATHS.evidence]);
     corpus.evidence.push({ id, retrieved: date, type, url: entry.url, finding, raw: entry.file, line: 0 });
 
     return { status: 'collected', url: entry.url, entry, row: { id, finding }, reason: whyFetched(decision), spent: 1, waits };
   });
+}
+
+/**
+ * A refusal of the kit's own - a table that cannot be read (`FILE_UNREADABLE`), hidden from its readers, or headed
+ * otherwise than the writer writes - met once the page was fetched, its capture written and its ledger entry appended,
+ * told what it leaves and what recovers it. Its words said "run again", and the next run takes the capture for a cache
+ * hit and writes no row for it: the capture stood uncited, which preflight then warns of (round 5 of the phase-2 review
+ * of the locks, 2026-11-13, F6; ADR-0252's Consequences named the window). `unwritten` names the tables the page's row
+ * did not reach - the evidence table, which cites the capture, first. Any other error is passed on as it is.
+ */
+function afterFetch(err, capture, unwritten = [PATHS.evidence]) {
+  if (!NAMED_RUN_REFUSALS.has(err?.code)) return err;
+  const others = unwritten.filter((rel) => rel !== PATHS.evidence);
+  err.message = `${err.message} The page was fetched before this refusal: its capture ${capture} and its ledger entry are kept, `
+    + `and the next run takes the capture for a cache hit and writes no row for it - add its row to ${PATHS.evidence} by hand, `
+    + `with the page's URL, the capture's date and ${capture} in the Raw cell`
+    + `${others.length ? `, and the page's row to ${others.join(' and ')}` : ''}.`;
+  return err;
+}
+
+/**
+ * The captures on record for the page at `url` that the capture index does not hold, read again as a writer reads:
+ * each named by a `scrape` entry of the ledger, or cited by an evidence row, for the page in any spelling of its URL
+ * (`urlKey`) or for the URL it was asked for, that `readCaptures` would read - a file of research/raw itself, inside
+ * the project, within the size a capture may be - and did not. Its reading is tried again as a held rename is
+ * (`readTextOrAbsent`, ADR-0252), and the capture is indexed; one that is still held, or that this account may not
+ * read, is refused, `FILE_UNREADABLE`, before the page is fetched. One that is gone is left as the index left it. True
+ * when a capture was indexed, so the cache decision is asked again. The common case, every capture on record indexed,
+ * reads nothing.
+ */
+function heldCaptures(root, captures, url, { ledger = [], rows = [] } = {}) {
+  const key = urlKey(url);
+  const forPage = (u) => Boolean(u) && urlKey(u) === key;
+  const missing = (raw) => {
+    const file = rawPath(raw);
+    return file && !captures.byFile.has(file) ? file : '';
+  };
+  const files = new Set();
+  for (const e of ledger) {
+    const file = e?.op === 'scrape' && e.raw ? missing(e.raw) : '';
+    if (file && (forPage(e.url) || forPage(requestedUrl(e.cmd)))) files.add(file);
+  }
+  for (const row of rows) {
+    const file = row?.raw ? missing(row.raw) : '';
+    if (file && forPage(row.url)) files.add(file);
+  }
+  let indexed = false;
+  for (const file of files) {
+    // The captures `readCaptures` reads, and only those: a file of research/raw itself, not a dotfile or a source
+    // sibling, inside the project by its real path, a regular file, within the size a capture may be.
+    const name = file.slice(PATHS.raw.length + 1);
+    if (!file.startsWith(`${PATHS.raw}/`) || !name || name.includes('/') || name.startsWith('.') || name.endsWith('.source.html')) continue;
+    const named = projectFile(root, file);
+    if (named.problem || projectFile(resolve(root, PATHS.raw), name).problem) continue;
+    let size = 0;
+    try { size = fs.statSync(named.abs).size; } catch { /* the reading below names it */ }
+    if (size > CAPTURE_MAX_BYTES) continue;
+    const text = readTextOrAbsent(named.abs, null);
+    if (text === null) continue;
+    const { front, body } = parseCapture(text);
+    rememberCapture(captures, captureEntry({
+      file, url: front.url, retrieved: front.retrieved, command: front.command, statusCode: front.statusCode,
+      transport: front.transport, completeness: front.completeness, omitted: front.omitted, bytes: Buffer.byteLength(body, 'utf8'),
+    }), { rank: ledgerRank(ledger) });
+    indexed = true;
+  }
+  return indexed;
 }
 
 /**

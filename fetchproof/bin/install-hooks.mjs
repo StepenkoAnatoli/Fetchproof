@@ -44,19 +44,35 @@ try {
   // removed the installed commit gate (outside audit). A preview writes nothing, on any path.
   const dryRun = Boolean(flags['dry-run']);
   const would = dryRun ? 'would ' : '';
+  const wantCommit = !flags['edit-only'];
+  const wantEdit = !flags['git-only'];
 
-  if (flags.role !== undefined) {
-    const role = String(flags.role);
-    if (!ROLES.includes(role)) {
-      process.stderr.write(`unknown role "${role}". Known roles: ${ROLES.join(', ')}\n`);
-      process.exit(2);
-    }
-    if (!dryRun) saveConfig({ role });
+  // What this run saves to the machine config - the role, the posture and the edit gate's mode - is saved in ONE save,
+  // before anything else is written, so a config another program will not let the save read refuses the run with
+  // nothing written, as its words say. Saved one by one, and the mode only after the settings file, a refused save
+  // left the commit gate installed and the settings file rewritten for a mode the config did not hold, or the role
+  // saved, under "Nothing was written to it" (round 5 of the phase-2 review of the locks, 2026-11-13, F3; ADR-0252,
+  // amended). The mode is saved where the edit gate is installed, as before. A dry run reads the config as the save
+  // would, so it refuses what the save would refuse, and writes nothing.
+  const role = flags.role === undefined ? undefined : String(flags.role);
+  if (role !== undefined && !ROLES.includes(role)) {
+    process.stderr.write(`unknown role "${role}". Known roles: ${ROLES.join(', ')}\n`);
+    process.exit(2);
+  }
+  // --fail-open wins when both are given, as it did when it was saved after --fail-closed.
+  const failOpen = flags['fail-open'] ? true : (flags['fail-closed'] ? false : undefined);
+  const mode = !flags.uninstall && wantEdit && typeof flags.mode === 'string' ? flags.mode : '';
+  const patch = {
+    ...(role === undefined ? {} : { role }),
+    ...(failOpen === undefined ? {} : { failOpen }),
+    ...(mode ? { editGate: { mode } } : {}),
+  };
+  if (Object.keys(patch).length) saveConfig(patch, process.env, { dryRun });
+  if (role !== undefined) {
     process.stdout.write(`${would}${dryRun ? 'set ' : ''}role: ${role}${role === 'builder' ? ' - this machine will refuse to collect' : ' - this machine may collect'}\n`);
   }
-
-  if (flags['fail-closed']) { if (!dryRun) saveConfig({ failOpen: false }); process.stdout.write(`${would}${dryRun ? 'set ' : ''}posture: fail-closed\n`); }
-  if (flags['fail-open']) { if (!dryRun) saveConfig({ failOpen: true }); process.stdout.write(`${would}${dryRun ? 'set ' : ''}posture: fail-open\n`); }
+  if (flags['fail-closed']) process.stdout.write(`${would}${dryRun ? 'set ' : ''}posture: fail-closed\n`);
+  if (flags['fail-open']) process.stdout.write(`${would}${dryRun ? 'set ' : ''}posture: fail-open\n`);
 
   if (flags.uninstall) {
     const result = uninstall({ dryRun });
@@ -74,8 +90,6 @@ try {
     process.exit(result.commit.ok && result.edit.ok ? 0 : 1);
   }
 
-  const wantCommit = !flags['edit-only'];
-  const wantEdit = !flags['git-only'];
   let failed = false;
 
   // `!ok` is tested before `dryRun`: a dry run that cannot do what it was asked reports the
@@ -99,9 +113,8 @@ try {
     const before = settingsState();
     // The posture this run leaves, which a dry run does not save: its preview names the registration
     // the real run writes - on a fail-closed machine, with onFailure "block" and a timeout (ADR-0245).
-    // --fail-open is saved after --fail-closed above, so it wins when both are given.
-    const failOpen = flags['fail-open'] ? true : (flags['fail-closed'] ? false : undefined);
-    const result = installEditGate({ dryRun, mode: typeof flags.mode === 'string' ? flags.mode : '', failOpen });
+    // The real run saved it above, before anything was written; the installer writes the settings file alone.
+    const result = installEditGate({ dryRun, mode, failOpen });
     const blocks = result.registration?.onFailure === 'block'
       ? ` - onFailure "block", timeout ${result.registration.timeout} s: a hook that fails or runs past it blocks the edit (Claude Code ${ON_FAILURE_SINCE} or later)`
       : '';
@@ -129,7 +142,9 @@ evidencePolicy  ${config.evidencePolicy}
   process.exit(failed ? 1 : 0);
 } catch (err) {
   // A config another program will not let the save read is the kit's own refusal (ADR-0252): its message and exit 2,
-  // nothing written, as research.mjs names it - `writeFailure` names only a write the system refused.
+  // nothing written - the save comes before anything else - as research.mjs names it; `writeFailure` names only a write
+  // the system refused. A gate the installer could not install - an install state or a settings file it cannot read
+  // among the reasons - is a value printed above, exit 1, as for its other refusals (ADR-0252, amended 2026-11-13).
   const why = err.code === 'CONFIG-UNREADABLE' || NAMED_RUN_REFUSALS.has(err?.code) ? err.message : writeFailure(err);
   if (!why) throw err;
   process.stderr.write(`${why}\n`);
