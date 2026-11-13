@@ -1,6 +1,6 @@
 # ADR-0239 — The reader is judged against GitHub's own rendering of a frozen corpus, and the hidden-table class closes on 2,000 new random pages with no false pass
 
-- **Date:** 2026-11-09 (amended twice on 2026-11-10, below)
+- **Date:** 2026-11-09 (amended three times on 2026-11-10, below)
 - **Status:** accepted; N = 2,000 (decision 6) is proposed, for the owner to confirm or change on the phase-1
   pull request
 - **Area:** `fetchproof/test/github-renders.test.mjs` and its fixtures in `fetchproof/test/fixtures/github-renders/`
@@ -298,3 +298,71 @@ Rejected alternatives:
 
 Trigger to revisit: as above; or a page where the table GitHub shows between the table read and the sentinel is not the
 sentinel's (a reviewer's shape, rendered); or the next batch, which crosses the 4 MB.
+
+## Amendment, 2026-11-10 - batch 3 of the reader gate: the pages that add a verdict join the corpus, the batch is recorded whole, and the reading of the verdicts leaves an inner table's rows to that table
+
+The third batch of decision 6 - 2,000 new random pages (labels g3-b3-1 to g3-b3-2003 but three whose page was frozen
+already), drawn by a third generator (the second's draws, with the shapes the reviews and the second batch had found
+since; fixed by its SHA-256 before the first draw), each rendered once in both modes on 2026-11-10 (4,000 calls, six
+made again) - did not meet the stopping rule against the reader at 80f74ad (the lead's note
+`fetchproof-reader-gate-g3-decisions.md`): it held 24 false-pass pages (45 page-modes) in five classes and 130
+over-refusals, nine of a shape no ADR named. The fresh-eyes review of 80f74ad (2026-11-10) rendered 22 pages in each
+mode (29 renders: its second reviewer's seven pages are the first's, byte for byte, with the same verdicts). The fixes
+are the reader's (ADR-0203, amended 2026-11-10: batch 3 of the reader gate); this amendment is the gate's. The freeze
+reads as in the header above.
+
+- **How a batch is kept from this one on** (the lead's decision 14). A batch joins the corpus by the pages that add a
+  verdict it lacks: each page the reader judged while a mode hid its table, the sentinel or a marker, once the reader
+  is fixed on it, and each page the reader refuses while both modes show it, under a name no page of the corpus
+  carries yet. The batch itself is kept outside the repository and recorded whole in provenance.json (`batches`): its
+  file's SHA-256 and size, its labels, its generator's SHA-256 and size, the renders, what the reader made of it, and
+  which of its pages joined. Of this batch 39 pages join (23,753 bytes): the 24 held, which the reader refuses now, and
+  15 over-refusals under a name no other page carries; its other 136 over-refusals are of shapes the corpus holds. Of
+  the review's 22 pages 19 join (8,812 bytes): those the reader judged while a mode hid them or refused while both modes
+  showed them, before its fix or after it, and three that mark where a fix ends (C22, F10N, F21). One, whose Markdown
+  the review's script had written again after its render, was rendered again on 2026-11-10 (two calls, `gh api
+  rate_limit` read first), and each verdict was the one the first render gave. Every added page was scanned as the
+  corpus was, for a path of the machine and for a secret: none.
+- **The verdicts leave an inner table's rows to that table, and a `<template>`'s content unshown** (the lead's decision
+  15). The reading of a mode's HTML counted every row under a table as the table's own, those of a table inside one of
+  its cells too, and read a table, a row or the sentinel paragraph inside a `<template>`'s content as shown, which the
+  browser does not show. Two of the five `<table>`-in-a-cell pages the batch named over-refusals were this reading's:
+  GitHub showed the outer table with the inner table's row inside a cell, and the reader refuses them rightly. Now a row
+  is its own table's and a `<template>`'s content no mode's, as `verdict` in provenance.json says. Read again from
+  their renders (each found by its SHA-256 among the probes' renders, and read again only where the old reading gave
+  the stored verdict): six frozen verdicts change (6f6abca5..., 935a1a96..., 99d07825..., b30ba5a4..., d00549ea...,
+  d7ee72ac...), 14 of the batch, none of the review's; the pages that join carry the verdicts so read. Under it the
+  reader refuses four tables GitHub shows whole for a `<table>` with rows in a cell (one frozen page and three of the
+  batch), and the other three of the five stay refused for a `<table>` the last row's last cell leaves open; both are
+  named (ADR-0203, amended 2026-11-10: batch 3 of the reader gate).
+- **The lists.** Against the reader with the fixes of 2026-11-10, no false pass: the known list stays empty. On the code
+  before them, 33: the batch's 24 and nine of the review's (C10, C10LA, C13, E1, E3, F20, F22, T1, T2). 406
+  over-refusals, each named: 359 of the 360 named before (the other, a later table in a closed `<pre>`, is judged now);
+  29 of the frozen corpus that the reader refuses since the fixes, each by design - 13 where a footnote GitHub shows
+  past the table read leaves a comment or a tag open, six where its raw HTML is in doubt there, and nine where a
+  footnote definition GitHub drops stands past the table read, each on a page that holds no marker there, and one
+  `<table>` with rows in a cell, which the corrected reading shows; and 15 of the batch and three of the review's, each
+  under a name no other page carried. The batch's nine unnamed shapes are named, and the twelve names its reading
+  proposed cite ADR-0203's amendments by their titles.
+- **The size.** The two files are 3.59 MB (3,582,009 bytes of pages and 8,379 of provenance), 0.04 MB more than
+  before: under the trigger's 4 MB, which a batch now crosses only by the verdicts it adds.
+- **The test's time.** Test 2 read the 6,631 pages in 8.8, 13.0 and 21.7 s at low priority on the machine they were
+  written on, beside the suite's runs of other commits; in the same hour the code before read its 6,573 in 17.6 s. The
+  spread is the machine's load, not the 58 pages. The trigger's 20 s, on the suite's machines, stands.
+- **The stopping rule** (decision 6) is not met by this batch: the reader was fixed on its pages. The next batch of
+  2,000 new pages - new seeds, the generator with this batch's classes drawn (the lead's decision 16) - is the fresh
+  one, and the rule is met only if it holds no false pass.
+
+Rejected alternatives:
+
+- **Join the whole batch, or every page of a shape a class names** (the batch reader's two other ways, 4.71 MB and
+  4.27 MB): each crosses the trigger's 4 MB for pages that add no verdict the corpus lacks (decision 14). The size,
+  and whether to raise the trigger instead, are on the phase-1 pull request's list for the owner.
+- **Keep a batch's pages that join, and not the batch**: what the reader made of the rest, and which generator drew
+  it, could not be checked again; its SHA-256 lets the file kept outside be checked against the record.
+- **Fix the reader for the five `<table>`-in-a-cell pages**: two were the verdict reading's error, which the gate must
+  not carry into the reader (decision 15).
+- **Keep the reading of the verdicts and name the two pages**: a reading that counts as the table's own the rows GitHub
+  shows inside a cell calls a right refusal an over-refusal, and could call a wrong judgment right.
+
+Trigger to revisit: as above; or a batch whose pages that add a verdict pass the 4 MB; or the next batch.

@@ -1,6 +1,6 @@
 # ADR-0207 — A cell the kit writes carries no raw HTML: each `<` is escaped, but a URL's
 
-- **Date:** 2026-11-08 (amended twice the same day, three times on 2026-11-09 and four times on 2026-11-10, below)
+- **Date:** 2026-11-08 (amended twice the same day, three times on 2026-11-09 and five times on 2026-11-10, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/corpus.mjs` (`escapeRawHtml`; `escapedCells` behind `appendRow` and
   `upsertRow`), `fetchproof/lib/artifact-state.mjs` (`findingsReviewState`),
@@ -904,5 +904,22 @@ text the fallback can reach - name the shortcodes, mentions and addresses it hol
   written escaped and both tables read back judged. A row `appendRow` writes below a row whose last cell holds such a
   tag, written by someone else, was rendered: both modes showed it in the table where the reader judges it, and not
   where the reader refuses (the re-review's P2 and N3).
+
+Trigger to revisit: as the amendments above.
+
+## Amendment, 2026-11-10 - batch 3 of the reader gate: the writers write its shapes escaped, and the row a writer adds below a last cell's `<th>` and `<table>`
+
+- **Context.** The reader gate's third batch and the fresh-eyes review of 80f74ad (ADR-0239 and ADR-0203, amended
+  2026-11-10: batch 3 of the reader gate) found more raw HTML the reader read otherwise than GitHub: `</tr></table>` or
+  `</tbody></table>` and a `<select>` in a cell, `<th></th><table></table>` in a row's last cell, alone or past a
+  `</td>`, a `<template>` past a `</table>`, `<svg x=a/>`, `</svg` and a vertical tab, and a comment, a tag or
+  `<?x > <!-- ?>` in a footnote definition. The review's F1 made the amendment above untrue for one shape: of a row `appendRow` writes below a row
+  whose last cell holds such a tag, it says both modes showed it in the table where the reader judges it - and the
+  reader at 80f74ad judged C10LA, `<th></th><table></table>` in the last cell with a written row below, which neither
+  mode showed in the table. The reader refuses it now, and the statement holds again for every shape rendered.
+- **Decision: no change.** Decision 1 covers each. Checked on 2026-11-10 for twelve shapes in a prose cell - the eight
+  above, `<!--`, `<div`, `---` and `[^n1]: <!--` - each written by `appendRow`, with a row after it: each was written
+  escaped (each `<` with a backslash before it; `---` and `[^n1]:` as a cell's text), and the table read back judged
+  with both rows. A footnote definition is no row the writers write.
 
 Trigger to revisit: as the amendments above.

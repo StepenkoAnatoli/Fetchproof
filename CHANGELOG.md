@@ -5,6 +5,32 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a footnote GitHub shows past the table read that leaves a comment or a tag open, a footnote definition
+  GitHub drops, and seven more shapes no longer let the reader judge a page GitHub shows otherwise than it reads it;
+  two refusals of pages GitHub shows whole are judged again; the frozen corpus takes the pages of the reader gate's
+  third batch that add a verdict, and records the batch whole** (the reader gate's third batch of random pages; the
+  fresh-eyes review of 80f74ad, F1 to F6; ADR-0203, ADR-0207, ADR-0239 and ADR-0248, amended). GitHub writes the
+  footnote definitions below the body in the order of their first reference, and one that leaves a comment or a tag
+  open - `<!--` as its text or in a paragraph it continues, or past a `<?x >` - hides every footnote GitHub writes
+  after it; the reader judged the table above, wherever the definitions stood in the file. It reads them in GitHub's
+  order now, and the writers refuse (`TABLE_HIDDEN`, `end`), with the remedy to close it inside its definition. A
+  footnote definition GitHub drops below the table - nothing refers to it, its only reference stands in raw HTML, or
+  it repeats a label - is named too, with the remedy to refer to it or remove it. In a cell, `</tr></table>` or
+  `</tbody></table>` then a `<select>` hid the tables after it, which the reader judged: the `</table>` ends the table
+  now, and the remedy escapes it. `<th></th><table></table>` in a row's last cell (a regression of 80f74ad), a
+  `<template>` past a `</table>` that ended its table, `<svg x=a/>`, `</svg` and a vertical tab, an `<svg>` after a
+  list item that opens `<?x`, and a fence or a `<pre>` a list item or a block quote leaves open at the end of the file
+  hid the table or the end of the file where the reader judged them; each is read as GitHub shows it now. A line
+  shaped like a delimiter row below the delimiter row is read as the row GitHub shows. An `<svg>` a later paragraph's
+  `</svg>` closes, and a later table in a closed `<pre>` or `<script>` - refused since 80f74ad, the second with a
+  remedy that changed nothing - are judged again. The writers write each shape escaped already. The words for two
+  spellings of one capture name each fold the key makes, letter case, Unicode form and a code point Mac OS Extended
+  ignores, with the filesystems that make it. The frozen GitHub corpus (ADR-0239) takes only the pages that add a
+  verdict - the batch's 24 that the reader got wrong, 15 of new shapes, and 19 of the review's - and records the batch
+  whole in provenance.json, kept outside the repository: 6,631 pages, 3.59 MB, scanned for paths and secrets. Its
+  verdicts count an inner table's rows as that table's, and a `<template>`'s content as unshown (six re-read). It reads
+  with no false pass, where the code before had 33, and 406 over-refusals, each named.
+
 - **Fixed: a `.git`, a repository's `HEAD` or a second brief spelled with a code point HFS+ ignores no longer
   validates PASS, a run read that is not a run is BAD_BODY, and the remote route's words follow what happened** (the
   phase-2 review of the remote route, 2026-11-10, F1 to F7; ADR-0215, ADR-0205, ADR-0241, ADR-0221 and ADR-0243,

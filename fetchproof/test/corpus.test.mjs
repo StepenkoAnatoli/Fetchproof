@@ -381,6 +381,19 @@ test('cacheDecision: a capture a row or an entry names in another spelling is on
     'a name that is another capture as written names that one');
 });
 
+// Found 2026-11-10 by the writer of the fix for the phase-2 review of the remote route, F1: the key two spellings are
+// compared by drops the code points Mac OS Extended ignores, besides folding letter case and Unicode form (ADR-0215,
+// amended 2026-11-10), and the words every finding about two spellings uses named only those two - Unicode form as
+// folded on Windows, which keeps it - so a pair one such code point apart was worded as neither. They name each fold
+// now, with the filesystems that make it.
+test('the words for two spellings of one capture name each fold the key makes, with the filesystems that make it', () => {
+  const { TWO_SPELLINGS } = corpusLib;
+  for (const fold of ['letter case (Windows, macOS)', 'Unicode form (macOS)', 'a code point Mac OS Extended ignores']) {
+    assert.ok(TWO_SPELLINGS.includes(fold), `${fold}: ${TWO_SPELLINGS}`);
+  }
+  assert.ok(TWO_SPELLINGS.endsWith('reads the two as one file, and one that does not (Linux) as two'), TWO_SPELLINGS);
+});
+
 test('traceOf joins a row to its fetch and its capture', () => {
   const dir = makePassingProject();
   const corpus = readCorpus(dir);
@@ -2373,13 +2386,12 @@ test('a second table GitHub shows with the columns of the one read is named, and
   for (const [rel, text] of files) assert.equal(readText(resolve(dir, rel)), text, `${rel} was written`);
 
   // No wider than the harm: an empty second table holds no row no check reads, a table of other columns
-  // led by ID is another table, a copy GitHub hides is hidden, and a header straight below the rows is
+  // led by ID is another table, a copy a comment hides is hidden, and a header straight below the rows is
   // one more row of the first table on GitHub. The row goes to the table the checks read.
   for (const [shape, body] of [
     ['an empty second table', `${live}\n\n## Example\n\n${U_TABLE}`],
     ['a table of other columns', `${live}\n\n## Decisions\n\n| ID | Decision | Status |\n|---|---|---|\n| D-1 | x | OPEN |`],
     ['a copy in a comment', `${live}\n\n<!-- the first contract\n${later}\n-->`],
-    ['a footnote nothing refers to', `${live}\n\n[^old]: Superseded.\n\n${padBy(4, later)}`],
     ['a header straight below the rows', `${live}\n${later}`],
   ]) {
     const text = page(body);
@@ -2391,6 +2403,11 @@ test('a second table GitHub shows with the columns of the one read is named, and
     const after = statuses(readText(resolve(project, PATHS.discovery)));
     assert.deepEqual([after[0], after[after.length - 1]], [['U-1', 'CLOSED'], ['U-9', 'OPEN']], shape);
   }
+  // A copy in a footnote definition nothing refers to, which GitHub drops, is no second table either, but the end of
+  // the file past the table read is not all shown, and is named since the reader gate's batch 3 (ADR-0203, amended
+  // 2026-11-10; the test of a footnote definition GitHub drops).
+  const dropped = page(`${live}\n\n[^old]: Superseded.\n\n${padBy(4, later)}`);
+  assert.deepEqual([tableHidden(dropped, HEADERS.unknowns)?.kind, tableHidden(dropped, HEADERS.unknowns)?.line], ['end', 9]);
 });
 
 // F01's second-table residual with ADR-0203, decision 8: a second table a tag left open hides, which GitHub may show - the
@@ -2434,15 +2451,18 @@ test('a link destination with a parenthesis left open ends where GitHub ends it'
     ['P9', 'Text [^fx](https://e.com/a(b\n"t") end.', [], fx],
   ]);
   const notes = (...first) => [...first, '', '[^a]: Live.', '', padBy(4, liveTable('OPEN')), '', '[^b]: Archive.', '', padBy(4, ARCHIVED)];
-  for (const [id, body, read] of [
-    ['M1', notes('See the old note[^b](https://e.com/a(b ) and the contract[^a].'), 9],
-    ['M2', notes('See the old note[^b][old] and the contract[^a].', '', '[old]: https://e.com/a(b'), 11],
+  // `[^b]` is link text, so its definition, which GitHub drops, stands past the table read: named since the reader
+  // gate's batch 3 (ADR-0203, amended 2026-11-10; the test of a footnote definition GitHub drops).
+  for (const [id, body, read, dropped] of [
+    ['M1', notes('See the old note[^b](https://e.com/a(b ) and the contract[^a].'), 9, 13],
+    ['M2', notes('See the old note[^b][old] and the contract[^a].', '', '[old]: https://e.com/a(b'), 11, 15],
   ]) {
     const text = page(body.join('\n'));
     const table = parseTable(text, HEADERS.unknowns);
     assert.deepEqual([table.found, table.line, statuses(text)], [true, read, [['U-1', 'OPEN']]], id);
-    assert.deepEqual(splits(table), [], id);
-    assert.equal(tableHidden(text, HEADERS.unknowns), null, id);
+    assert.deepEqual(splits(table).map((p) => p.line), dropped ? [dropped] : [], id);
+    const hidden = tableHidden(text, HEADERS.unknowns);
+    assert.deepEqual(hidden && [hidden.kind, hidden.line], dropped && ['end', dropped], id);
   }
 });
 
@@ -3732,6 +3752,302 @@ test('the end of the file past the table read, which a block never closed takes 
   }
 });
 
+// The reader gate's batch 3 (2026-11-10; ADR-0203, amended 2026-11-10), the gap decision 11 had left open: GitHub
+// writes the footnote definitions below the body, in the order of their first reference, and one that leaves a comment
+// open - `<!--` as its text, in a paragraph it continues, or past a `<?x >` the browser ends at its first `>` - or a
+// tag, hides everything GitHub writes after it: the rest of its own definition and every footnote after it, wherever
+// the definitions stand in the file (seventeen of the batch's pages, each the smallest shape its page shrank to,
+// rendered in both modes on 2026-11-10; and the tag, one page's shrinking). The reader judged the table above them and
+// owed the markers there. Now the footnotes past the table read are refused where one leaves such a construct open,
+// read in the order GitHub shows them. One with nothing GitHub shows after it - the last in that order - hides
+// nothing, and a closed comment nothing: judged.
+test('a footnote GitHub shows past the table read that leaves a comment or a tag open hides the footnotes after it, in the order GitHub shows them', () => {
+  const BT = '`';
+  const T = liveTable('OPEN');
+  const SHOWS = 'GitHub shows the footnotes below the body, in the order of their first reference, and in the footnote definition at line';
+  // [id, lines, the table's line, the line named, the definition's line, what it leaves open]
+  for (const [id, body, table, at, foot, what] of [
+    ['as its text', ['See [^n1] and [^fa].', '', T, '', 'More text.', '', '[^n1]: <!--', '', '[^fa]: Shown note.'], 7, 13, 13, 'an HTML comment'],
+    ['its own continuation', ['See [^fa] and [^n1].', '', T, '', 'More text.', '', '[^fa]: <!--', '    Kept below.'], 7, 13, 13, 'an HTML comment'],
+    ['in a paragraph it continues', ['See [^n2] and [^fb].', '', T, '', '[^n2]: b', '    <!--', '', '[^fb]: Shown note.'], 7, 12, 11, 'an HTML comment'],
+    ['defined above the table', ['See [^z9] and [^fb].', '', '[^z9]:', '    <!--', '', T, '', 'More text.', '', '[^fb]: Shown note.'], 10, 8, 7, 'an HTML comment'],
+    ['first in the order GitHub shows, last in the file', ['See [^a] and [^b].', '', T, '', '[^b]: Shown note.', '', '[^a]: <!--'], 7, 13, 13, 'an HTML comment'],
+    ['a tag', ['See [^fa] and [^fb].', '', T, '', 'More text.', '', '[^fa]: <div', '    Kept below.'], 7, 13, 13, 'an HTML tag'],
+  ]) {
+    const text = page(body.join('\n'));
+    const read = parseTable(text, HEADERS.unknowns);
+    const why = `${SHOWS} ${foot} ${what} that starts at line ${at} is left open, which hides what GitHub shows after it there`;
+    assert.deepEqual([read.found, read.line, splits(read).map((p) => p.line)], [true, table, [at]], id);
+    assert.equal(splits(read)[0].detail, `the footnotes past the table at line ${table} that the checks read are not shown as Markdown on GitHub: ${why} - close it inside its footnote definition`, id);
+    assert.deepEqual([tableHidden(text, HEADERS.unknowns)?.kind, tableHidden(text, HEADERS.unknowns)?.line], ['end', at], id);
+    assert.equal(refusal(text), `refusing to write to research/DISCOVERY.md: the footnotes past the table at line ${table} that the checks read are not shown as Markdown on GitHub: ${why}, so no check can tell what they mean. Close it inside its footnote definition, then run again.`, id);
+  }
+  // Past a processing instruction the browser ends at its first `>`: GitHub may show them, or not.
+  const pi = page(['See [^fb] and [^n1].', '', T, '', 'More text.', '', '[^fb]: Text <?x > <!-- ?> Note', '', '[^n1]: Shown note.'].join('\n'));
+  const why = `${SHOWS} 13 the raw HTML at line 13 leaves an HTML comment open in the browser, which hides what GitHub writes after it up to the next ${BT}-->${BT}`;
+  const remedy = `write the raw HTML that starts at line 13 in a code span, or escape each ${BT}<${BT} in it`;
+  assert.deepEqual(splits(parseTable(pi, HEADERS.unknowns)).map((p) => [p.line, p.detail]), [[13, `the footnotes past the table at line 7 that the checks read cannot be judged: ${why}, so no check can tell whether GitHub shows them - ${remedy}`]]);
+  assert.equal(refusal(pi), `refusing to write to research/DISCOVERY.md: the footnotes past the table at line 7 that the checks read cannot be judged: ${why}, so no check can tell whether GitHub shows them. W${remedy.slice(1)}, then run again.`);
+  for (const [id, body] of [
+    ['nothing after it', ['See [^a].', '', T, '', '[^a]: <!--']],
+    ['last in the order GitHub shows', ['See [^b] and [^a].', '', T, '', '[^a]: <!--', '', '[^b]: Shown note.']],
+    ['closed', ['See [^a] and [^b].', '', T, '', '[^a]: <!-- note -->', '', '[^b]: Shown note.']],
+  ]) {
+    const text = page(body.join('\n'));
+    assert.deepEqual([statuses(text), splits(parseTable(text, HEADERS.unknowns)), tableHidden(text, HEADERS.unknowns)], [[['U-1', 'OPEN']], [], null], id);
+  }
+});
+
+// The reader gate's batch 3 (2026-11-10; ADR-0203, amended 2026-11-10): GitHub writes no footnote definition that no
+// reference it reads names - a reference inside a comment or an HTML block, which GitHub writes as it stands, is none -
+// and none that repeats a label, and the reader judged the table above such a definition, owing the marker in it (two of
+// the batch's pages, a reference in a comment and one in a `<div>` block, rendered in both modes on 2026-11-10: the
+// definition was not shown). Now a footnote definition GitHub drops past the table read is named there, with the remedy
+// to refer to it or to remove it. One above the table, and one a reference GitHub reads names, leave the table judged.
+test('a footnote definition GitHub drops past the table read puts the end of the file in doubt', () => {
+  const T = liveTable('OPEN');
+  const DROPS = (at) => `a footnote definition that starts at line ${at} and that nothing refers to, which GitHub drops`;
+  const REFER = 'refer to it from the text, or remove it';
+  // [id, lines, the table's line, the line named, why, remedy]
+  for (const [id, body, table, at, why, remedy] of [
+    ['its reference in a comment', ['<!--', 'See [^n2].', '-->', '', T, '', 'More text.', '', '[^n2]: Note text.'], 9, 15, DROPS(15), REFER],
+    ['its reference in an HTML block', ['<div>', 'See [^n2].', '</div>', '', T, '', '[^n2]: Note text.'], 9, 13, DROPS(13), REFER],
+    ['no reference', [T, '', '[^n2]: Note text.'], 5, 9, DROPS(9), REFER],
+    ['a label repeated', ['See [^a].', '', T, '', '[^a]: One.', '', '[^a]: Two.'], 7, 13,
+      'a footnote definition that starts at line 13 and repeats the label of the one at line 11, which GitHub drops', 'give it a label of its own, or remove it'],
+  ]) {
+    const text = page(body.join('\n'));
+    const read = parseTable(text, HEADERS.unknowns);
+    assert.deepEqual([read.found, read.line, splits(read).map((p) => p.line)], [true, table, [at]], id);
+    assert.equal(splits(read)[0].detail, `the end of the file past the table at line ${table} that the checks read is not all shown on GitHub: ${why} - ${remedy}`, id);
+    assert.deepEqual([tableHidden(text, HEADERS.unknowns)?.kind, tableHidden(text, HEADERS.unknowns)?.line], ['end', at], id);
+    assert.equal(refusal(text), `refusing to write to research/DISCOVERY.md: the end of the file, past the table at line ${table} that the checks read, is not all shown on GitHub: ${why}, so no check can tell what the file means there. ${remedy[0].toUpperCase()}${remedy.slice(1)}, then run again.`, id);
+  }
+  for (const [id, body] of [
+    ['above the table', ['[^n2]: Note text.', '', T]],
+    ['referred to', ['See [^n2].', '', T, '', '[^n2]: Note text.']],
+  ]) {
+    const text = page(body.join('\n'));
+    assert.deepEqual([statuses(text), splits(parseTable(text, HEADERS.unknowns)), tableHidden(text, HEADERS.unknowns)], [[['U-1', 'OPEN']], [], null], id);
+  }
+});
+
+// The reader gate's batch 3 (2026-11-10; ADR-0203, amended 2026-11-10), the residual of the re-review of b228080's
+// C37f-F4: a `</table>` in a cell past a `</tr>` or a `</tbody>` ends the table there all the same, and a `<select>`
+// after it takes in what GitHub writes after it, the unknowns table too (three of the batch's pages, rendered on
+// 2026-11-10: both modes hid the table and the sentinel, or gfm alone). The reader read `</tr></table>` as the `</tr>`
+// alone, which leaves the table open, and judged the table below. Now the `</table>` ends the table past such a tag, in
+// either case and with white space between, and is the tag named, with its remedy: escaping the `</tr>` would leave the
+// table ended there. The remedy followed, the table below is judged (by the standard's rules, past the `</tr>` the
+// next cell ends the select; not rendered).
+test('a `</table>` in a cell past a `</tr>` or a `</tbody>` ends its table, and a `<select>` after it puts the tables after it in doubt', () => {
+  const BT = '`';
+  const why = `a ${BT}<select>${BT} at line 7 stands in a cell past the ${BT}</table>${BT} at line 7, which ends its table there, so no cell's end closes it, and the browser drops the tables GitHub writes after it until the select is closed`;
+  const AB = '| A | B |\n|---|---|';
+  for (const [id, head, cells, tag] of [
+    ['</tr></table>', AB, '| x </tr></table> <select> | y |', '</table'],
+    ['</tbody></table>', AB, '| x </tbody></table> | <select> |', '</table'],
+    ['</tr></tbody></table>', AB, '| x </tr></tbody></table> <select> | y |', '</table'],
+    ['</TR> </TABLE>', AB, '| x </TR> </TABLE> | <select> |', '</TABLE'],
+    ['g3-b3-1782', 'A | |\n--- | ---', '| </tr></table> <select>', '</table'],
+  ]) {
+    const text = page([head, cells, '', liveTable('OPEN')].join('\n'));
+    const table = parseTable(text, HEADERS.unknowns);
+    assert.deepEqual([table.found, table.line, splits(table).map((p) => p.line)], [true, 9, [9]], id);
+    assert.ok(splits(table)[0].detail.endsWith(` cannot be judged: ${why}, so no check can tell whether GitHub shows it - write ${BT}${tag}${BT} at line 7 as ${BT}&lt;${tag.slice(1)}${BT}`), `${id}: ${splits(table)[0].detail}`);
+    assert.deepEqual(tableHidden(text, HEADERS.unknowns)?.kind, 'doubt', id);
+  }
+  const followed = page([AB, '| x </tr>&lt;/table> <select> | y |', '', liveTable('OPEN')].join('\n'));
+  assert.deepEqual([statuses(followed), splits(parseTable(followed, HEADERS.unknowns)), tableHidden(followed, HEADERS.unknowns)], [[['U-1', 'OPEN']], [], null]);
+});
+
+// The reader gate's batch 3 (2026-11-10; ADR-0203, amended 2026-11-10), in mode markdown: the second batch's shape - an
+// `<svg>` an HTML block leaves open, then a thematic break, after which GitHub's markdown rendering writes nothing - was
+// still judged where the line above the `<svg>` is a list item that opens a processing instruction, `- <?x` (g3-b3-874,
+// rendered in both modes on 2026-11-10: markdown showed the list and the break and nothing after them, gfm the table).
+// The reader read the HTML after the `<?x` a second way, as the markdown rendering reads it, and kept the `<svg>` it
+// found there only in that reading. Now the block keeps it, and the table is in doubt (and with `<svg>`, by the same
+// reading; not rendered).
+test('an `<svg>` an HTML block leaves open after a list item that opens a processing instruction puts what follows the next thematic break in doubt', () => {
+  const BT = '`';
+  const why = `an HTML block leaves an ${BT}<svg>${BT} element open at line 6, and GitHub's markdown rendering writes nothing it shows after the thematic break at line 8`;
+  for (const [id, body, line] of [
+    ['g3-b3-874', ['- <?x', '<SVG x="1">', '', '* * *', liveTable('OPEN')], 9],
+    ['<svg>', ['- <?x', '<svg>', '', '* * *', '', liveTable('OPEN')], 10],
+  ]) {
+    const text = page(body.join('\n'));
+    const table = parseTable(text, HEADERS.unknowns);
+    assert.deepEqual([table.found, table.line, splits(table).map((p) => p.line)], [true, line, [line]], id);
+    assert.ok(splits(table)[0].detail.endsWith(` cannot be judged: ${why}, so no check can tell whether GitHub shows it - close the ${BT}<svg>${BT} element with ${BT}</svg>${BT} inside its block`), `${id}: ${splits(table)[0].detail}`);
+    assert.deepEqual(tableHidden(text, HEADERS.unknowns)?.kind, 'doubt', id);
+  }
+});
+
+// The reader gate's batch 3 (2026-11-10; ADR-0203, amended 2026-11-10): a line below the delimiter row shaped like a
+// delimiter row - `| --- | --- |` - is a row of the table on GitHub, which shows its cells (g3-b3-1421, rendered in both
+// modes on 2026-11-10: three rows below the header, a repeated header, a row of dashes and U-01). The reader skipped it,
+// and read a row fewer than GitHub shows. Now it reads it as GitHub does, after a repeated header and alone (the second
+// by cmark-gfm's rules; not rendered).
+test("a line shaped like a delimiter row below the table's delimiter row is a row of the table, as GitHub shows it", () => {
+  const repeated = page([U_TABLE, tableRow(HEADERS.unknowns), '| --- | --- | --- | --- | --- |', uRow('U-1', 'OPEN')].join('\n'));
+  assert.deepEqual([statuses(repeated), parseTable(repeated, HEADERS.unknowns).problems, tableHidden(repeated, HEADERS.unknowns)], [[['ID', 'Status'], ['---', '---'], ['U-1', 'OPEN']], [], null]);
+  const alone = page([U_TABLE, '|---|---|---|---|---|', uRow('U-1', 'OPEN')].join('\n'));
+  assert.deepEqual([statuses(alone), tableHidden(alone, HEADERS.unknowns)], [[['---', '---'], ['U-1', 'OPEN']], null]);
+});
+
+// The fresh-eyes review of 80f74ad (2026-11-10), F1 (medium, a false pass in both modes; a regression against its
+// parent): a `<th>` the last-cell rule lets add a cell ends at its own `</th>`, which the reader did not take as the
+// cell's end, so a `<table>` after it was read as nested in the cell while the browser is back in the row, where it
+// ends the table (C10, C10LA, C13; GitHub cut the table there in both modes, rendered on 2026-11-10; C19 by the same
+// rules). Now the cell a `<td>` or a `<th>` adds there ends at its own end tag, and the `<table>` after it puts the table
+// in doubt. Shown whole, and judged: a `<table>` inside the cell such a tag adds (C22, C23, rendered; C24 past a
+// `</td>` no cell takes, by the standard's rules, which the reader refused).
+test("a `<td>` or a `<th>` a row's last cell adds ends at its own end tag, and a `<table>` after it ends the table", () => {
+  const BT = '`';
+  const last = (cell, below = [uRow('U-2', 'OPEN')]) => [U_TABLE, `| U-1 | q | w | OPEN | x ${cell} |`, ...below].join('\n');
+  const words = `the raw HTML at line 7 holds a ${BT}<table>${BT} in a cell, which GitHub writes as it stands, and the browser reads it as part of the table: it ends the table there, past the end of its cell or its row before it, and the rows after it are not in it, so no check can tell whether GitHub shows it - write ${BT}<table${BT} at line 7 as ${BT}&lt;table${BT}`;
+  for (const [id, body] of [
+    ['C10', last('<th></th><table></table>')],
+    ['C10LA', last('<th></th><table></table>', [uRow('U-9', 'OPEN')])],
+    ['the last row', last('<th></th><table></table>', [])],
+    ['C13', last('</td><th></th><table></table>')],
+    ['C19', last('<th>y</th><table></table>')],
+  ]) {
+    const text = page(body);
+    const table = parseTable(text, HEADERS.unknowns);
+    assert.deepEqual([table.found, table.line, splits(table).map((p) => p.line)], [true, 5, [5]], id);
+    assert.ok(splits(table)[0].detail.endsWith(` cannot be judged: ${words}`), `${id}: ${splits(table)[0].detail}`);
+    assert.deepEqual([tableHidden(text, HEADERS.unknowns)?.kind, tableHidden(text, HEADERS.unknowns)?.line], ['doubt', 5], id);
+  }
+  for (const [id, body] of [
+    ['C22', last('<th><table></table></th>')],
+    ['C23', last('<td><table></table></td>')],
+    ['C24', last('<th></td><table></table></th>')],
+  ]) {
+    const text = page(body);
+    assert.deepEqual([statuses(text), splits(parseTable(text, HEADERS.unknowns)), tableHidden(text, HEADERS.unknowns)], [[['U-1', 'OPEN'], ['U-2', 'OPEN']], [], null], id);
+  }
+});
+
+// The fresh-eyes review of 80f74ad (2026-11-10), F2 (medium, a false pass in gfm; not a regression): past a `</table>`
+// that ended its table, a `<template>` in a later cell of that table takes the "in head" rules, and the browser builds
+// what GitHub writes after it - a cell or a row of that table, and the tables after it - into that element (T1, T2:
+// gfm showed neither the unknowns table nor the sentinel, rendered in both modes on 2026-11-10). The reader read such a
+// cell as no cell's, which turned the template rule off. Now a `<template>` there puts the tables after it in doubt, and
+// so it does with nothing after it in its table (T0, which GitHub shows: named as an over-refusal).
+test('a `<template>` in a cell past a `</table>` that ended its table puts the tables after it in doubt', () => {
+  const BT = '`';
+  const why = `the raw HTML at line 7 holds a ${BT}<template>${BT} start tag in a cell, which GitHub writes as it stands and the cell does not close, and the browser takes the cells, rows and tables GitHub writes after it into that element`;
+  const fix = `write the raw HTML that starts at line 7 in a code span, or escape each ${BT}<${BT} in it`;
+  for (const [id, body, line] of [
+    ['T1', ['| A | B | C |', '|---|---|---|', '| x </table> | <template> | z |', '', liveTable('OPEN')], 9],
+    ['T2', ['| A | B |', '|---|---|', '| x </table> | <template> |', '| y | z |', '', liveTable('OPEN')], 10],
+    ['T0', ['| A | B |', '|---|---|', '| x </table> | <template> |', '', liveTable('OPEN')], 9],
+  ]) {
+    const text = page(body.join('\n'));
+    const table = parseTable(text, HEADERS.unknowns);
+    assert.deepEqual([table.found, table.line, splits(table).map((p) => p.line)], [true, line, [line]], id);
+    assert.ok(splits(table)[0].detail.endsWith(` cannot be judged: ${why}, so no check can tell whether GitHub shows it - ${fix}`), `${id}: ${splits(table)[0].detail}`);
+    assert.deepEqual(tableHidden(text, HEADERS.unknowns)?.kind, 'doubt', id);
+  }
+});
+
+// The fresh-eyes review of 80f74ad (2026-11-10), F3 (medium, a false pass; not a regression): in `<svg x=a/>` the `/` is
+// the unquoted value's, so the `<svg>` stays open, and GitHub writes nothing it shows after the `<hr>` below it (F20,
+// both modes); and an end tag ends it only where both readings name it: in `</svg` and a vertical tab, which cmark reads
+// as a space in a tag, libxml2 reads `svg` and the browser `svg` with the tab, and gfm showed nothing after the `<hr>`
+// (F22). The reader read the first as closing itself, and took either reading's name as the end. Each rendered in both
+// modes on 2026-11-10; F21, `<svg x="a"/>`, closes itself, and is judged.
+test('an `<svg x=a/>` stays open, and an end tag ends an `<svg>` only where both readings name it', () => {
+  const BT = '`';
+  const VT = String.fromCharCode(11);
+  const T = liveTable('OPEN');
+  for (const [id, body, line, hr] of [
+    ['F20', ['<div><svg x=a/>', '', '<hr>', '', T], 9, 7],
+    ['F22', ['<div><svg>', '', `</svg${VT}>`, '', '<hr>', '', T], 11, 9],
+  ]) {
+    const text = page(body.join('\n'));
+    const table = parseTable(text, HEADERS.unknowns);
+    assert.deepEqual([table.found, table.line, splits(table).map((p) => p.line)], [true, line, [line]], id);
+    assert.ok(splits(table)[0].detail.endsWith(` cannot be judged: an HTML block leaves an ${BT}<svg>${BT} element open at line 5, and GitHub writes nothing it shows after the ${BT}<hr>${BT} in the HTML block at line ${hr}, so no check can tell whether GitHub shows it - close the ${BT}<svg>${BT} element with ${BT}</svg>${BT} inside its block`), `${id}: ${splits(table)[0].detail}`);
+    assert.deepEqual(tableHidden(text, HEADERS.unknowns)?.kind, 'doubt', id);
+  }
+  const F21 = page(['<div><svg x="a"/>', '', '<hr>', '', T].join('\n'));
+  assert.deepEqual([statuses(F21), splits(parseTable(F21, HEADERS.unknowns)), tableHidden(F21, HEADERS.unknowns)], [[['U-1', 'OPEN']], [], null]);
+});
+
+// The fresh-eyes review of 80f74ad (2026-11-10), F4 (low-medium, the gate's false pass in both modes; not a regression):
+// the end of the file was read from the blocks at the top level only, so a fence or a `<pre>` a list item leaves open to
+// the end of the file, which shows the sentinel paragraph as code or text, was judged (E1, E3, rendered in both modes on
+// 2026-11-10). Now a fence, or an HTML block of type 1 or 3 to 5, that a list item or a block quote leaves open at the
+// end of the file puts the end in doubt as one at the top level does; in a block quote too (E2, which GitHub shows as
+// code with the sentinel line: named as an over-refusal, the gate reading no line led by `>` as the sentinel). A fence
+// the list item closes is judged.
+test('a fence or a `<pre>` a list item or a block quote leaves open at the end of the file puts the end of the file in doubt', () => {
+  const T = liveTable('OPEN');
+  const never = (what, at) => `${what} that starts at line ${at} is never closed, and the rest of the file is in it on GitHub`;
+  for (const [id, body, at, what] of [
+    ['E1', [T, '', '- note', `  ${FENCE}`, '  code', '', '  More text.'], 10, 'a fenced code block'],
+    ['E3', [T, '', '- <pre>', '  x', '', '  More text.'], 9, 'an HTML block'],
+    ['E2', [T, '', `> ${FENCE}`, '> code', '>', '> More text.'], 9, 'a fenced code block'],
+  ]) {
+    const text = page(body.join('\n'));
+    const read = parseTable(text, HEADERS.unknowns);
+    assert.deepEqual([read.found, read.line, splits(read).map((p) => p.line)], [true, 5, [at]], id);
+    assert.equal(splits(read)[0].detail, `the end of the file past the table at line 5 that the checks read is not shown as Markdown on GitHub: ${never(what, at)} - close it where it should end`, id);
+    assert.deepEqual([tableHidden(text, HEADERS.unknowns)?.kind, tableHidden(text, HEADERS.unknowns)?.line], ['end', at], id);
+    assert.equal(refusal(text), `refusing to write to research/DISCOVERY.md: the end of the file, past the table at line 5 that the checks read, is not shown as Markdown on GitHub: ${never(what, at)}, so no check can tell what the file means from line ${at} on. Close it where it should end, then run again.`, id);
+  }
+  const closed = page([T, '', '- note', `  ${FENCE}`, '  code', `  ${FENCE}`, '', '  More text.'].join('\n'));
+  assert.deepEqual([statuses(closed), splits(parseTable(closed, HEADERS.unknowns)), tableHidden(closed, HEADERS.unknowns)], [[['U-1', 'OPEN']], [], null]);
+});
+
+// The fresh-eyes review of 80f74ad (2026-11-10), F5 (low-medium, an over-refusal; a regression against its parent): an
+// `<svg>` an HTML block opens, with a blank line in the drawing, is closed by the `</svg>` the paragraph after the blank
+// line holds, which the reader did not read, so a thematic break or an image block after it put the tables after it in
+// doubt (F10, F10B: both modes showed the table with its rows, rendered on 2026-11-10). Now a paragraph's `</svg>`
+// closes the `<svg>` an HTML block left open; with none, the `<svg>` stays open (F10N, rendered: markdown showed nothing
+// after the break).
+test('an `<svg>` an HTML block leaves open is closed by the `</svg>` of a paragraph after it', () => {
+  const BT = '`';
+  const DRAWING = ['<svg width="10" height="10">', '<rect width="5" height="5"/>', '', '<text x="1" y="5">t</text>'];
+  const T = [U_TABLE, uRow('U-1', 'OPEN'), uRow('U-2', 'OPEN')].join('\n');
+  for (const [id, body] of [
+    ['F10', [...DRAWING, '</svg>', '', '---', '', T]],
+    ['F10B', [...DRAWING, '</svg>', '', '<p align="center"><img src="x.png"></p>', '', T]],
+  ]) {
+    const text = page(body.join('\n'));
+    assert.deepEqual([statuses(text), splits(parseTable(text, HEADERS.unknowns)), tableHidden(text, HEADERS.unknowns)], [[['U-1', 'OPEN'], ['U-2', 'OPEN']], [], null], id);
+  }
+  const open = page([...DRAWING, '', '---', '', T].join('\n'));
+  const table = parseTable(open, HEADERS.unknowns);
+  assert.deepEqual([table.found, table.line, splits(table).map((p) => p.line)], [true, 12, [12]], 'F10N');
+  assert.ok(splits(table)[0].detail.endsWith(` cannot be judged: an HTML block leaves an ${BT}<svg>${BT} element open at line 5, and GitHub's markdown rendering writes nothing it shows after the thematic break at line 10, so no check can tell whether GitHub shows it - close the ${BT}<svg>${BT} element with ${BT}</svg>${BT} inside its block`), splits(table)[0].detail);
+});
+
+// The fresh-eyes review of 80f74ad (2026-11-10), F6 (low, an over-refusal; a regression against its parent, with a
+// remedy that, followed, left the page refused): a table led by `ID` below the one read, in a `<pre>` or a `<script>`
+// its end tag closes, is a copy or an example GitHub shows as text, as one in a closed fence is (L2, L2R: both modes
+// showed the table read and the sentinel, rendered on 2026-11-10; L4, L4R by the same rules), and a blank line, the
+// remedy the reader gave, does not end such a block. Now it is judged. One in a `<details>` - an HTML block a blank line
+// ends - is still named, with that remedy (L1, which GitHub shows: named as an over-refusal).
+test('a later table in a `<pre>` or a `<script>` its end tag closes is shown as text, as in a closed fence', () => {
+  const T = liveTable('OPEN');
+  const COPY = [U_TABLE, '| U-00 | OLD | w | CLOSED |  |'];
+  for (const [id, body] of [
+    ['L2', [T, '', '<pre>', ...COPY, '</pre>', '', 'More text.']],
+    ['L2R', [T, '', '<pre>', '', ...COPY, '</pre>', '', 'More text.']],
+    ['L4', [T, '', '<script>', ...COPY, '</script>', '', 'More text.']],
+    ['L4R', [T, '', '<script>', '', ...COPY, '</script>', '', 'More text.']],
+  ]) {
+    const text = page(body.join('\n'));
+    assert.deepEqual([statuses(text), splits(parseTable(text, HEADERS.unknowns)), tableHidden(text, HEADERS.unknowns)], [[['U-1', 'OPEN']], [], null], id);
+  }
+  const L1 = page([T, '', '<details>', '<summary>Archive</summary>', ...COPY, '</details>', '', 'More text.'].join('\n'));
+  assert.deepEqual([tableHidden(L1, HEADERS.unknowns)?.kind, tableHidden(L1, HEADERS.unknowns)?.line], ['later', 11]);
+  assert.ok(splits(parseTable(L1, HEADERS.unknowns))[0].detail.endsWith(' - end the HTML block with a blank line above the table'), 'L1');
+});
+
 // The re-review of 04f91ef, C37c-F2: a carriage return alone ends a line on GitHub, so a text can stand on
 // the line of an HTML block or a fence, after it or before it. The inline scan took what hides a text from
 // its line's `at`, which named that block, so the text was read neither as the tag or the comment the
@@ -3864,10 +4180,11 @@ test('the reader takes linear time on many texts whose raw HTML leaves something
   const cases = [
     // A comment left open in each of 40,000 paragraphs, above the table: the table is in doubt.
     ['40,000 paragraphs', (k) => `${Array.from({ length: k }, () => 'x <?><!--?>').join('\n\n')}\n\n${T}`, 2 * n, 4 * n + 5, [4 * n + 5]],
-    // One in each of 40,000 footnote definitions, below it: the table is judged. Not 20,000, where the
-    // 2 s bound stood: the marking before the fix is linear up to about 10,000 here, so at 20,000 it
-    // read under 4x against itself and passed, where at 40,000 it reads about 15x.
-    ['40,000 footnote definitions', (k) => `${T}\n\n${Array.from({ length: k }, (_, i) => `p [^f${i}]`).join('\n\n')}\n\n${Array.from({ length: k }, (_, i) => `[^f${i}]: x <?><!--?>`).join('\n\n')}`, 2 * n, 5, []],
+    // One in each of 40,000 footnote definitions, below it: the table is read, and the footnotes past it are in doubt
+    // from the first, whose comment GitHub shows them after (the reader gate's batch 3; ADR-0203, amended 2026-11-10).
+    // Not 20,000, where the 2 s bound stood: the marking before the fix is linear up to about 10,000 here, so at
+    // 20,000 it read under 4x against itself and passed, where at 40,000 it reads about 15x.
+    ['40,000 footnote definitions', (k) => `${T}\n\n${Array.from({ length: k }, (_, i) => `p [^f${i}]`).join('\n\n')}\n\n${Array.from({ length: k }, (_, i) => `[^f${i}]: x <?><!--?>`).join('\n\n')}`, 2 * n, 5, [4 * n + 9]],
   ];
   for (const [name, body, size, line, doubt] of cases) {
     const { superlinear, result: table } = equalWork(body, (text) => parseTable(page(text), HEADERS.unknowns), { size });
@@ -3890,8 +4207,9 @@ test('the reader takes linear time on one line of many blocks a carriage return 
     // read, and the end of the file the last one leaves open refused (the lead's decision 10; ADR-0203, amended
     // 2026-11-10).
     ['6,000 list items', (k) => Array.from({ length: k }, () => '- <?x ?> <!x').join(CR), 6_000, [9]],
-    // A footnote definition whose HTML block leaves the two readings apart, 4,000 times on that line: judged.
-    ['4,000 footnote definitions', (k) => Array.from({ length: k }, (_, i) => `[^f${i}]: <?= <br x="?>" <!--`).join(CR), 4_000, []],
+    // A footnote definition whose HTML block leaves the two readings apart, 4,000 times on that line: nothing refers to
+    // them, and the first GitHub drops is named (the reader gate's batch 3; ADR-0203, amended 2026-11-10).
+    ['4,000 footnote definitions', (k) => Array.from({ length: k }, (_, i) => `[^f${i}]: <?= <br x="?>" <!--`).join(CR), 4_000, [9]],
   ];
   for (const [name, below, size, split] of cases) {
     const { superlinear, result: table } = equalWork(below, (text) => parseTable(page(`${T}\n\n${text}`), HEADERS.unknowns), { size });

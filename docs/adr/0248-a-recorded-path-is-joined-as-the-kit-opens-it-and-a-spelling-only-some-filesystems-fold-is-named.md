@@ -1,6 +1,6 @@
 # ADR-0248 — A recorded path is joined as the kit opens it, and a spelling only some filesystems fold is named on every machine
 
-- **Date:** 2026-11-10
+- **Date:** 2026-11-10 (amended the same day, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/corpus.mjs` (the new `rawPath`, `spellingKey`, `misspelledCapture`,
   `misspelledCitation`, `misspellingFix`, `spelledOnDisk` and `TWO_SPELLINGS`; `normalizeRawCell`,
@@ -179,3 +179,16 @@ today (a scan on 7c69524).
 - A real corpus holds two captures one key apart: the near-miss lookup takes the first in the folder's
   order.
 - A new reader joins a recorded path - a Raw cell, a capture's name, a ledger name - without `rawPath`.
+
+## Amendment, 2026-11-10 - the words for two spellings name each fold the key makes
+
+`pathKey` drops the code points Mac OS Extended ignores before it folds case and Unicode form (ADR-0215, amended
+2026-11-10), so `spellingKey` finds two spellings one such code point apart: `a`, a zero-width non-joiner and `b.md`
+beside `ab.md`. The words every finding about two spellings uses (`TWO_SPELLINGS`: the citation check's and
+provenance's `raw-spelling`) named letter case and Unicode form alone, and said Windows folds Unicode form, which NTFS
+does not; the handoff's remedy (`misspelledRemedy`) named the same two. Found by the writer of that fix (the phase-2
+review of the remote route, F1). Now both name each fold with the filesystems that make it - letter case (Windows,
+macOS), Unicode form (macOS), and a code point Mac OS Extended ignores, such as a zero-width non-joiner - and so does
+`spellingKey`'s comment. Words only: decision 2 stands, no fold is joined, and no finding or verdict moves.
+
+Trigger to revisit: as above; or `pathKey` folds another kind of difference.

@@ -189,6 +189,11 @@ test('a Raw cell naming its capture in another letter case is one finding, and t
   assert.equal(report.didNotTravel, false);
   assert.deepEqual(report.misspelled.map((m) => [m.row, m.cited, m.file]), [['E-01', cited, file]]);
   assert.ok(report.remedy.includes(`E-01: write the Raw cell as ${file}`), report.remedy);
+  // Its words name each fold the key makes, with the filesystems that make it (found 2026-11-10 by the writer of the fix
+  // for the phase-2 review of the remote route, F1: they named letter case and Unicode form alone, which the key's
+  // dropping the code points Mac OS Extended ignores made too narrow).
+  assert.ok(report.remedy.includes('differ only in letter case, Unicode form or a code point'), report.remedy);
+  assert.ok(report.remedy.includes('(Windows and macOS fold case, macOS Unicode form, Mac OS Extended those code points)'), report.remedy);
   assert.ok(!report.remedy.includes('git checkout HEAD -- research/raw/.fetches.jsonl'), report.remedy);
   assert.ok(!report.remedy.includes('Something did not travel'), report.remedy);
 

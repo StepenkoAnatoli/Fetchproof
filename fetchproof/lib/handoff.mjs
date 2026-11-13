@@ -599,8 +599,9 @@ export function misspelledRemedy(misspelled = []) {
   const byFix = new Map();
   for (const m of misspelled) byFix.set(m.fix, [...(byFix.get(m.fix) ?? []), m.row ?? `seq ${m.seq}`]);
   return [
-    'A capture is named in two spellings that differ only in letter case or Unicode form. Nothing',
-    'failed to travel and no ledger entry is lost: a filesystem that folds case (Windows, macOS)',
+    'A capture is named in two spellings that differ only in letter case, Unicode form or a code point',
+    'Mac OS Extended ignores. Nothing failed to travel and no ledger entry is lost: a filesystem that',
+    'folds them (Windows and macOS fold case, macOS Unicode form, Mac OS Extended those code points)',
     'reads the two as one file, and one that does not (Linux) as two, so this corpus means one thing',
     'on one machine and another on the next. The name the ledger records is the capture\'s - the',
     'ledger is evidence and is not rewritten - so the file and every Raw cell take it:',
