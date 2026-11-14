@@ -29,11 +29,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sha256, tempBase, looksBinary, HEADERS, PATHS } from './core.mjs';
-import { openZip, pathKey, forbiddenSegment, gitDirectories, ZipError, ZIP_LIMITS } from './artifact-zip.mjs';
+import { openZip, pathKey, forbiddenSegment, gitDirectories, windowsReadings, ZipError, ZIP_LIMITS } from './artifact-zip.mjs';
 import { recoveryClaimPrefix } from './provenance.mjs';
 import { parseJsonNoDuplicates } from './release/json.mjs';
 import { validateJsonSchema } from './release/schema.mjs';
-import { readCorpus, parseTable, rawPath } from './corpus.mjs';
+import { readCorpus, parseTable, rawPath, ledgerOf } from './corpus.mjs';
 import { verifyHandoff } from './handoff.mjs';
 import { SECRET_PATTERNS } from './doctor.mjs';
 import { derivePortableState } from './artifact-state.mjs';
@@ -116,6 +116,20 @@ export function spelledAnotherWay(name) {
 }
 
 /**
+ * The path the kit reads that `written` - a name as Windows writes an entry the reader refused (`windowsReadings`) -
+ * spells another way, as `spelledAnotherWay` answers, or else is, in its own spelling too: `{ spelled, path }` or null.
+ * `project/research/BRIEF.md.` is written as the brief itself there, and is a path of its own elsewhere (ADR-0271).
+ * `project/` and `project/research/` hold every such path, so being them is no finding.
+ */
+function kitPathWritten(written) {
+  const text = String(written).replace(/\/$/, '');
+  const variant = spelledAnotherWay(text);
+  if (variant !== null) return variant;
+  const canonical = KIT_PATH_BY_KEY.get(pathKey(text));
+  return canonical !== undefined && canonical.split('/').length > 2 ? { spelled: text, path: canonical } : null;
+}
+
+/**
  * The files a ledger names that `names` - a package's ZIP paths - hold only under another
  * spelling: `[{ seq, named, packaged }]`. A capture and its source are read by the name the
  * ledger gives (`verifyLedger`), so `research/raw/a.md` packaged as `research/raw/A.md` is
@@ -123,16 +137,19 @@ export function spelledAnotherWay(name) {
  * `verifyLedger` reads are asked; a line that does not parse is the chain check's to name. A name
  * is read as the gate reads it (`rawPath`, ADR-0248): `research\raw\a.md` is the packaged
  * `research/raw/a.md`, and `research\raw\A.md` is that file in another spelling.
+ *
+ * The lines are read as the chain check reads them (`ledgerOf`), an editor's byte-order mark before the first left out:
+ * read as JSON as they stood, that line did not parse and its entry was skipped here while the chain check read it, so a
+ * capture it named, packaged in another spelling, was not refused by name and the copy was written out (the phase-2
+ * review of the remote route, round 4, 2026-11-13, R4-F9; ADR-0215, amended). A recorded name past the fold's bounds is
+ * keyed as it is written (`pathKey`), so it matches only its own spelling, and costs a step a character (R4-F3).
  */
 export function ledgerNamesSpelledAnotherWay(ledgerText, names) {
   const exact = new Set(names);
   const byKey = new Map();
   for (const name of names) if (!byKey.has(pathKey(name))) byKey.set(pathKey(name), name);
   const out = [];
-  for (const line of String(ledgerText ?? '').split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    let entry;
-    try { entry = JSON.parse(line); } catch { continue; }
+  for (const entry of ledgerOf(ledgerText === null || ledgerText === undefined ? '' : String(ledgerText)).entries) {
     if (!entry || typeof entry !== 'object' || entry.op === 'fail' || !entry.raw) continue;
     for (const file of [entry.raw, entry.source]) {
       if (typeof file !== 'string' || file === '') continue;
@@ -252,6 +269,108 @@ export function validateArtifact({
     errors.push(problem(code, message, about));
   };
 
+  // ---- names: every name an extractor writes, judged from the names alone ----------
+  // The checks that read a package's names and nothing else: a never-packaged path, a credential file by name, a `.git`,
+  // `node_modules` or `.firecrawl` segment, a folder git takes for a repository, and a path the kit reads spelled
+  // another way. They inflate nothing, so they run however the container or the manifest is faulty: one entry ending in
+  // a space, or a manifest whose digest does not match, ended the validation before them, and the FAIL report named no
+  // `.git`, repository or credential the package held, where ADR-0263's amendment said it named every kind (the phase-2
+  // review of the remote route, round 4, 2026-11-13, R4-F6; ADR-0263, amended again). Each name is judged as it is
+  // written and, where Windows writes another (`windowsReadings`: a name the reader refuses for a trailing dot or space or
+  // a character Windows does not allow), as that one too, so a hundred names of one rule hide none Windows writes as
+  // `.git`, `GATE_OFF` or a brief (R4-F7; ADR-0271). Run once, where the validation stops or after the inventory.
+  let zip = null;
+  let carriesRepository = false;
+  let spelledOtherwise = false;
+  let namesJudged = false;
+  const judgeNames = () => {
+    if (namesJudged || !zip) return;
+    namesJudged = true;
+    const asWritten = (name) => [name, ...windowsReadings(name)];
+    const subject = (name, as) => (as === name ? name : `${name}, which Windows writes as ${as},`);
+    const files = zip.names.flatMap((name) => asWritten(name).map((as) => ({ name, as, folder: false })));
+    const folders = zip.directories.flatMap((name) => asWritten(name).map((as) => ({ name, as, folder: true })));
+
+    // By pathKey, and as a folder as well as a file (independent audit 2026-11-04, F03): an
+    // extractor on Windows or macOS writes `research/gate_off` onto GATE_OFF, a folder of that
+    // name answers the gate's `exists()` as a file does, and a file below it makes the folder.
+    const forbidden = new Map(FORBIDDEN_PAYLOAD.map((name) => [pathKey(name), name]));
+    const forbiddenPrefixes = FORBIDDEN_PREFIX.map(pathKey);
+    for (const { name, as, folder } of [...files, ...folders]) {
+      const key = pathKey(as.replace(/\/$/, ''));
+      let hit = forbidden.get(key);
+      for (const [forbiddenKey, forbiddenName] of forbidden) {
+        if (hit === undefined && key.startsWith(`${forbiddenKey}/`)) hit = forbiddenName;
+      }
+      // A recovery claim, as a file or a folder, under any spelling: named as it is spelled.
+      const claim = hit === undefined && forbiddenPrefixes.some((prefix) => key.startsWith(prefix));
+      if (claim) hit = as;
+      if (hit === undefined) continue;
+      let named = subject(name, as);
+      if (as !== hit && key === pathKey(hit)) named = `${named} is ${hit} ${folder ? 'as a folder' : 'where case, Unicode form and compatibility forms are folded and default-ignorable code points dropped'}, and ${hit}`;
+      else if (as !== hit) named = `${named} makes a folder ${hit}, and ${hit}`;
+      reject('FAIL', 'FILE-UNDECLARED', `${named} must never be packaged - it is machine-local state, not evidence`,
+        { kind: claim ? 'a recovery claim, never packaged' : `${hit}, never packaged`, path: name, remedy: 'regenerate the artifact with a producer that excludes it' });
+    }
+    for (const { name, as } of files) {
+      if (name === MANIFEST_PATH || name === MANIFEST_DIGEST_PATH || !FORBIDDEN_NAME.test(as)) continue;
+      reject('FAIL', 'SECRET-DETECTED', `${subject(name, as)} is a credential file by name and must never be packaged`,
+        { kind: 'a credential file by name', path: name, remedy: 'rotate anything this package may have exposed, then regenerate the artifact' });
+    }
+
+    // A repository, a dependency tree or a vendor cache - a `.git`, `node_modules` or
+    // `.firecrawl` segment at any depth (a candidate finding of #441, while fixing F03). The
+    // producer never packages one, but a hostile package can carry `project/.git/config`,
+    // which the extracted `project/` would hand to the next git command run there. Checked
+    // as a file, a folder entry and a folder prefix, by `pathKey` as the never-packaged
+    // paths above are (ADR-0205).
+    for (const { name, as } of [...files, ...folders]) {
+      const hit = forbiddenSegment(as);
+      if (hit === null) continue;
+      if (hit === '.git') carriesRepository = true;
+      reject('FAIL', 'FILE-UNDECLARED',
+        `${subject(name, as)} carries a ${hit} segment and must never be packaged - a package is a research corpus, not a repository, dependency tree or vendor cache`,
+        { kind: `a ${hit} segment`, path: name, remedy: 'regenerate the artifact with a producer that excludes it' });
+    }
+
+    // A repository with no `.git` in it - a folder holding HEAD beside objects and refs, or beside
+    // commondir - wherever it sits, the package's own root included: git run in the extracted
+    // `project/` walks up to the folder the package was extracted into. ADR-0205 named the shape and
+    // left it; such a package validated PASS and authorized building, and `git status` in its
+    // extracted `project/` ran the fsmonitor its config named (reproduced 2026-11-09, git 2.55, whose
+    // safe.bareRepository is `all`). Judged from the names alone, by `pathKey`, so a file merely named
+    // config or HEAD still travels (ADR-0241) - and from the names Windows writes, so a name it writes
+    // as HEAD counts as HEAD.
+    const listedAs = new Map([...files, ...folders].map(({ name, as }) => [as.replace(/\/$/, ''), name]));
+    for (const { folder, names, paths } of gitDirectories(files.map((f) => f.as), folders.map((f) => f.as))) {
+      carriesRepository = true;
+      const list = `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+      const respelled = paths.filter((p) => listedAs.has(p) && listedAs.get(p).replace(/\/$/, '') !== p).map((p) => listedAs.get(p));
+      reject('FAIL', 'FILE-UNDECLARED',
+        `${folder === '' ? 'the package\'s root' : `${folder}/`} holds ${list}, which git takes for a repository though nothing there is named .git${respelled.length ? ` (as Windows writes ${respelled.join(', ')})` : ''}: a git command run in it, or in a folder below, obeys that repository's config, which can name a hook or an fsmonitor to run. It must never be packaged - a package is a research corpus, not a repository`,
+        { kind: 'a folder git takes for a repository', path: listedAs.get(paths[0]) ?? paths[0], remedy: 'regenerate the artifact with a producer that excludes it' });
+    }
+
+    // A path the kit reads by name, spelled another way (independent audit 2026-11-04, F03;
+    // ADR-0215): `project/Research/brief.md` with no `project/research/BRIEF.md` was the brief
+    // to a validator on Windows or macOS, which approved the package, and no brief at all on
+    // Linux. Refused, not read as the path it stands for (ADR-0032): an extraction on a
+    // filesystem that does not fold case has no such path either. Judged from the names alone,
+    // so the verdict is the same on every machine. A name Windows writes as such a path - its own
+    // spelling included, `BRIEF.md.` written as `BRIEF.md` - is that path there and another elsewhere.
+    for (const { name, as } of [...files, ...folders]) {
+      const variant = as === name ? spelledAnotherWay(name) : kitPathWritten(as);
+      if (variant === null) continue;
+      spelledOtherwise = true;
+      const whole = as === name ? variant.spelled === name.replace(/\/$/, '') : variant.spelled === as;
+      const subjectText = as !== name ? `${name}, which Windows writes as ${as},` : whole ? name : `${name} sits in ${variant.spelled}, and ${variant.spelled}`;
+      reject('FAIL', 'ZIP-PATH', `${subjectText} is ${variant.path} spelled another way, ${twoMeanings(variant.path)}`,
+        { kind: `${variant.path} spelled another way`, path: name, remedy: `spell it exactly ${variant.path}, then package the project again` });
+    }
+  };
+  // Where the validation stops early once the container is open, the names are judged first (R4-F6, above).
+  const judged = () => { judgeNames(); return report(); };
+
   try {
     if (!file) {
       reject('BLOCKED', 'ZIP-READ', 'no artifact file was given', { remedy: 'pass --file <package.zip>' });
@@ -268,7 +387,6 @@ export function validateArtifact({
     }
 
     // ---- container -------------------------------------------------------------
-    let zip;
     try {
       zip = openZip(bytes, { limits });
     } catch (err) {
@@ -282,19 +400,19 @@ export function validateArtifact({
       for (const p of zip.problems) {
         reject('FAIL', p.code, p.detail, { kind: p.kind ?? null, path: p.path ?? null, remedy: 'this package is not safe to extract; regenerate it from the original corpus' });
       }
-      return report();
+      return judged();
     }
 
     // ---- manifest and its digest ------------------------------------------------
     if (!zip.has(MANIFEST_PATH)) {
       reject('FAIL', 'MANIFEST-MISSING', `${MANIFEST_PATH} is not in the package`,
         { path: MANIFEST_PATH, remedy: 'this is not a Fetchproof artifact; regenerate it with `artifact.mjs create`' });
-      return report();
+      return judged();
     }
     if (!zip.has(MANIFEST_DIGEST_PATH)) {
       reject('FAIL', 'MANIFEST-HASH-MISSING', `${MANIFEST_DIGEST_PATH} is not in the package`,
         { path: MANIFEST_DIGEST_PATH, remedy: 'without the digest the manifest cannot be shown to be the one that was written' });
-      return report();
+      return judged();
     }
 
     // A body that does not read - its CRC-32 or its length wrong - is a broken package, as it
@@ -307,14 +425,14 @@ export function validateArtifact({
     } catch (err) {
       if (!(err instanceof ZipError)) throw err;
       reject('FAIL', err.code, err.message, { path: err.entry, remedy: 'download the artifact again, or regenerate it from the original corpus' });
-      return report();
+      return judged();
     }
     const declared = (digestText.match(/^([0-9a-f]{64})\s{1,2}manifest\.json\s*$/m) ?? [])[1] ?? null;
     const actual = sha256(manifestBytes);
     if (!declared) {
       reject('FAIL', 'MANIFEST-HASH-MISSING', `${MANIFEST_DIGEST_PATH} does not hold a "<sha256>  manifest.json" line`,
         { path: MANIFEST_DIGEST_PATH, remedy: 'regenerate the artifact' });
-      return report();
+      return judged();
     }
     if (declared !== actual) {
       // Said before the manifest is parsed, deliberately. A manifest whose digest does
@@ -322,7 +440,7 @@ export function validateArtifact({
       // attacker would have edited.
       reject('FAIL', 'MANIFEST-HASH-MISMATCH', `${MANIFEST_PATH} does not match the digest in ${MANIFEST_DIGEST_PATH}`,
         { path: MANIFEST_PATH, remedy: 'the manifest was modified after it was written; download the artifact again or regenerate it' });
-      return report();
+      return judged();
     }
 
     try {
@@ -332,7 +450,7 @@ export function validateArtifact({
       reject('FAIL', duplicate ? 'MANIFEST-DUPLICATE-KEY' : 'MANIFEST-JSON',
         `${MANIFEST_PATH} ${duplicate ? 'contains a duplicate key' : 'is not valid JSON'}: ${err.message}`,
         { path: MANIFEST_PATH, remedy: 'regenerate the artifact' });
-      return report();
+      return judged();
     }
 
     // ---- format version, before schema ------------------------------------------
@@ -345,18 +463,18 @@ export function validateArtifact({
     if (manifest?.format !== 'fetchproof-artifact') {
       reject('FAIL', 'MANIFEST-SCHEMA', `${MANIFEST_PATH} does not declare format "fetchproof-artifact"`,
         { kind: 'a manifest of another format', path: MANIFEST_PATH, remedy: 'this is not a Fetchproof artifact' });
-      return report();
+      return judged();
     }
     if (!Number.isInteger(major) || major < OLDEST_FORMAT_MAJOR) {
       reject('FAIL', 'MANIFEST-SCHEMA', `${MANIFEST_PATH} has a missing, malformed or below-oldest formatVersion`,
         { kind: 'a formatVersion this validator cannot read', path: MANIFEST_PATH, remedy: 'regenerate the artifact' });
-      return report();
+      return judged();
     }
     if (major > SUPPORTED_FORMAT_MAJOR) {
       reject('INCOMPLETE', 'FORMAT-UNSUPPORTED',
         `this package declares format version ${version || '(none)'}; this validator reads majors ${OLDEST_FORMAT_MAJOR} to ${SUPPORTED_FORMAT_MAJOR}`,
         { path: MANIFEST_PATH, remedy: `upgrade Fetchproof to a version that reads format ${major || '?'}.x` });
-      return report();
+      return judged();
     }
 
     // ---- schema ------------------------------------------------------------------
@@ -374,7 +492,7 @@ export function validateArtifact({
       // returning. The one rule the whole format exists to carry should never reach a
       // reader disguised as a schema detail, whichever check happened to notice first.
       checkAuthorization();
-      return report();
+      return judged();
     }
     manifestSchemaValid = true;
 
@@ -422,79 +540,7 @@ export function validateArtifact({
         { path: name, remedy: 'the package is incomplete; regenerate it from the original corpus' });
     }
 
-    // By pathKey, and as a folder as well as a file (independent audit 2026-11-04, F03): an
-    // extractor on Windows or macOS writes `research/gate_off` onto GATE_OFF, a folder of that
-    // name answers the gate's `exists()` as a file does, and a file below it makes the folder.
-    const forbidden = new Map(FORBIDDEN_PAYLOAD.map((name) => [pathKey(name), name]));
-    const forbiddenPrefixes = FORBIDDEN_PREFIX.map(pathKey);
-    for (const name of [...zip.names, ...zip.directories]) {
-      const key = pathKey(name.replace(/\/$/, ''));
-      let hit = forbidden.get(key);
-      for (const [forbiddenKey, forbiddenName] of forbidden) {
-        if (hit === undefined && key.startsWith(`${forbiddenKey}/`)) hit = forbiddenName;
-      }
-      // A recovery claim, as a file or a folder, under any spelling: named as it is spelled.
-      const claim = hit === undefined && forbiddenPrefixes.some((prefix) => key.startsWith(prefix));
-      if (claim) hit = name;
-      if (hit === undefined) continue;
-      let named = name;
-      if (name !== hit && key === pathKey(hit)) named = `${name} is ${hit} ${name.endsWith('/') ? 'as a folder' : 'where case, Unicode form and compatibility forms are folded and default-ignorable code points dropped'}, and ${hit}`;
-      else if (name !== hit) named = `${name} makes a folder ${hit}, and ${hit}`;
-      reject('FAIL', 'FILE-UNDECLARED', `${named} must never be packaged - it is machine-local state, not evidence`,
-        { kind: claim ? 'a recovery claim, never packaged' : `${hit}, never packaged`, path: name, remedy: 'regenerate the artifact with a producer that excludes it' });
-    }
-    for (const name of payload) {
-      if (!FORBIDDEN_NAME.test(name)) continue;
-      reject('FAIL', 'SECRET-DETECTED', `${name} is a credential file by name and must never be packaged`,
-        { kind: 'a credential file by name', path: name, remedy: 'rotate anything this package may have exposed, then regenerate the artifact' });
-    }
-
-    // A repository, a dependency tree or a vendor cache - a `.git`, `node_modules` or
-    // `.firecrawl` segment at any depth (a candidate finding of #441, while fixing F03). The
-    // producer never packages one, but a hostile package can carry `project/.git/config`,
-    // which the extracted `project/` would hand to the next git command run there. Checked
-    // as a file, a folder entry and a folder prefix, by `pathKey` as the never-packaged
-    // paths above are (ADR-0205).
-    let carriesRepository = false;
-    for (const name of [...zip.names, ...zip.directories]) {
-      const hit = forbiddenSegment(name);
-      if (hit === null) continue;
-      if (hit === '.git') carriesRepository = true;
-      reject('FAIL', 'FILE-UNDECLARED',
-        `${name} carries a ${hit} segment and must never be packaged - a package is a research corpus, not a repository, dependency tree or vendor cache`,
-        { kind: `a ${hit} segment`, path: name, remedy: 'regenerate the artifact with a producer that excludes it' });
-    }
-
-    // A repository with no `.git` in it - a folder holding HEAD beside objects and refs, or beside
-    // commondir - wherever it sits, the package's own root included: git run in the extracted
-    // `project/` walks up to the folder the package was extracted into. ADR-0205 named the shape and
-    // left it; such a package validated PASS and authorized building, and `git status` in its
-    // extracted `project/` ran the fsmonitor its config named (reproduced 2026-11-09, git 2.55, whose
-    // safe.bareRepository is `all`). Judged from the names alone, by `pathKey`, so a file merely named
-    // config or HEAD still travels (ADR-0241).
-    for (const { folder, names, paths } of gitDirectories(zip.names, zip.directories)) {
-      carriesRepository = true;
-      const list = `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
-      reject('FAIL', 'FILE-UNDECLARED',
-        `${folder === '' ? 'the package\'s root' : `${folder}/`} holds ${list}, which git takes for a repository though nothing there is named .git: a git command run in it, or in a folder below, obeys that repository's config, which can name a hook or an fsmonitor to run. It must never be packaged - a package is a research corpus, not a repository`,
-        { kind: 'a folder git takes for a repository', path: paths[0], remedy: 'regenerate the artifact with a producer that excludes it' });
-    }
-
-    // A path the kit reads by name, spelled another way (independent audit 2026-11-04, F03;
-    // ADR-0215): `project/Research/brief.md` with no `project/research/BRIEF.md` was the brief
-    // to a validator on Windows or macOS, which approved the package, and no brief at all on
-    // Linux. Refused, not read as the path it stands for (ADR-0032): an extraction on a
-    // filesystem that does not fold case has no such path either. Judged from the names alone,
-    // so the verdict is the same on every machine.
-    let spelledOtherwise = false;
-    for (const name of [...zip.names, ...zip.directories]) {
-      const variant = spelledAnotherWay(name);
-      if (variant === null) continue;
-      spelledOtherwise = true;
-      const subject = variant.spelled === name.replace(/\/$/, '') ? name : `${name} sits in ${variant.spelled}, and ${variant.spelled}`;
-      reject('FAIL', 'ZIP-PATH', `${subject} is ${variant.path} spelled another way, ${twoMeanings(variant.path)}`,
-        { kind: `${variant.path} spelled another way`, path: name, remedy: `spell it exactly ${variant.path}, then package the project again` });
-    }
+    judgeNames();
 
     // ---- bytes ---------------------------------------------------------------------
     const bodies = new Map();
@@ -816,8 +862,11 @@ function provenanceProblems(projectRoot) {
             : 'LEDGER-INVALID';
     out.push({
       code,
-      // The rule, for the limit (ADR-0263, amended): handoff's finding, and what a chain finding found.
-      kind: `handoff's ${finding.name}${finding.kind ? `/${finding.kind}` : ''}`,
+      // The rule, for the limit (ADR-0263, amended): handoff's finding, and what a chain finding found - its rule, which
+      // handoff keeps beside the finding, then the rule's kind. Every rule of the chain check was one kind, so 101 entries
+      // naming a missing capture hid one naming a path outside the project (the phase-2 review of the remote route, round
+      // 4, 2026-11-13, R4-F8; ADR-0263, amended again). The rules are the chain check's constants, never package text.
+      kind: `handoff's ${finding.name}${finding.rule ? `/${finding.rule}` : ''}${finding.kind ? `/${finding.kind}` : ''}`,
       message: finding.detail,
       path: 'project/research/',
       remedy: code === 'CAPTURE-HASH-MISMATCH'

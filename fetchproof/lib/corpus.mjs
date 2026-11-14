@@ -18,6 +18,8 @@ import { sketch } from './similarity.mjs';
 import { parseJsonNoDuplicates } from './release/json.mjs';
 import { today } from './core.mjs';
 import { pathKey } from './artifact-zip.mjs';
+// A cycle (render.mjs reads corpus.mjs), safe: neither module uses the other's bindings while it loads.
+import { printable, printsInCommand } from './render.mjs';
 
 // ---------------------------------------------------------------- table machinery
 
@@ -5040,14 +5042,58 @@ export function misspelledCitation(corpus, row) {
  * git records the new name where the filesystem reads the two as one file", the command that fails there
  * (the phase-2 review of the remote route, round 3, 2026-11-13, R3-F3), and before that "so that git
  * records a change of case alone" (round 2, its open question 1).
+ *
+ * Round 4 of that review (2026-11-13, R4-F2, R4-F11 and R4-F12; ADR-0215, amended):
+ * - The two commands are printed only where every shell the kit names reads each name in plain double quotes as
+ *   written (`printsInCommand`) and the name prints as itself (`printable`). They printed the names bare, so a capture
+ *   named `A$(cmd).md` ran `cmd` in bash and in PowerShell when the line was pasted, and one holding a zero-width space
+ *   printed escaped and named no file. Otherwise the names are given in words and no command is printed; `git mv` reads
+ *   no names from a file.
+ * - What is renamed is the first segment the two spellings part at: a capture folder spelled `Research/` is renamed once,
+ *   where renaming each capture into it left the folder's spelling, and the finding, as they were.
+ * - The direct git mv refuses where git takes the two names for two and the filesystem for one - a letter outside ASCII,
+ *   a Unicode form, a compatibility form, a default-ignorable code point; for two ASCII letter cases git, with
+ *   core.ignorecase, renames directly too (round 3's run). And where git records the ledger's name already - the file was
+ *   renamed outside git - git mv has no file of the on-disk name to move, and the rename on disk alone is the fix.
+ * - Outside a repository (`repository: false`) no git command is named: the rename is done on disk. Only handoff's
+ *   remedy asks git whether there is one (`repository: true` or false); a finding's words, which run no git
+ *   (`repository: null`, the default), name the rename on disk for a project outside one as well.
  */
-export function misspellingFix({ cited, file, named }) {
+export function misspellingFix({ cited, file, named }, { repository = null } = {}) {
   return [
     cited !== named ? `write the Raw cell as ${named}` : '',
-    file !== named ? `rename ${file} to ${named}, the name the ledger records, with git mv in two steps through a name of its own - `
-      + `git mv ${file} ${file}.renaming, then git mv ${file}.renaming ${named} - since where the filesystem reads the two as one file `
-      + 'a direct git mv refuses ("destination exists") and a rename outside git leaves git the old name' : '',
+    file !== named ? renameWords(file, named, repository) : '',
   ].filter(Boolean).join(', and ');
+}
+
+/** The rename of `misspellingFix`: the first segment `file` and `named` part at, in two steps, with or without git. */
+function renameWords(file, named, repository) {
+  const [have, want] = [String(file).split('/'), String(named).split('/')];
+  let at = 0;
+  while (at < have.length - 1 && at < want.length - 1 && have[at] === want[at]) at += 1;
+  const folder = at < have.length - 1 && at < want.length - 1;
+  const [from, to] = [have.slice(0, at + 1).join('/'), want.slice(0, at + 1).join('/')];
+  const what = folder ? `the folder ${from}` : from;
+  const head = `rename ${what} to ${to}, the ${folder ? 'spelling' : 'name'} the ledger records,`;
+  if (repository === false) {
+    return `${head} on disk, in two steps through a name of its own - ${from} to ${from}.renaming, then to ${to} - `
+      + 'since where the filesystem reads the two as one file a direct rename may find the new name taken, by the file '
+      + 'itself (this project is in no repository, so no git command is named)';
+  }
+  const why = 'a direct git mv refuses where git takes the two names for two and the filesystem for one (a letter outside ASCII, '
+    + 'a Unicode form, a compatibility form, a default-ignorable code point)';
+  const already = `if git records ${to} already (git ls-files lists it) - renamed outside git - rename it on disk alone`
+    + `${repository === null ? ', and outside a repository rename it on disk in the same two steps' : ''}`;
+  // Printed as a command only where each name is read as written by every shell the kit names (`printsInCommand`) and
+  // prints as itself: every printer of these words escapes as `printable` does, so a name holding a zero-width space, which
+  // a shell reads as written, was named escaped in the command, and the command named no file (R4-F2).
+  if ([from, `${from}.renaming`, to].every((name) => printsInCommand(name) && printable(name) === name)) {
+    return `${head} with git mv in two steps through a name of its own - git mv "${from}" "${from}.renaming", then `
+      + `git mv "${from}.renaming" "${to}" - since ${why}; ${already}`;
+  }
+  return `${head} with git mv in two steps through a name of its own - ${from} to a name of its own, then that name to ${to} - `
+    + `typing each name for your shell: no command is printed for a name a shell would read in part, or one that prints `
+    + `escaped; ${why}; ${already}`;
 }
 
 /**

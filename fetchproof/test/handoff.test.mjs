@@ -7,7 +7,7 @@ import { evaluate } from '../lib/gate.mjs';
 import { TEMPLATE_DIR } from '../lib/scaffold.mjs';
 import { PATHS, HEADERS, resolve, writeText, today } from '../lib/core.mjs';
 import { verifyHandoff, handoffRemedy, HANDOFF_REMEDY, lineEndingRemedy, alteredRemedy, misspelledRemedy, safePathspec, insideRepository, repositoryState, NAMES_FILE, PIN_LINES } from '../lib/handoff.mjs';
-import { readCorpus } from '../lib/corpus.mjs';
+import { readCorpus, TWO_SPELLINGS } from '../lib/corpus.mjs';
 import { runDoctor } from '../lib/doctor.mjs';
 import { appendFetch } from '../lib/provenance.mjs';
 import { writeRaw, collectOne } from '../lib/collect.mjs';
@@ -194,10 +194,11 @@ test('a Raw cell naming its capture in another letter case is one finding, and t
   // dropping the code points Mac OS Extended ignores made too narrow).
   // And every default-ignorable code point, which the key drops since and a Linux folder that folds case drops too
   // (the phase-2 review of the remote route, round 2, 2026-11-13, R2-F1; ADR-0215, amended 2026-11-13).
+  // And compatibility forms, which a ZFS dataset that normalizes by NFKC folds and Windows and macOS keep apart: the
+  // paragraph takes the words every finding about two spellings shares (round 4, 2026-11-13, R4-F11; ADR-0215, amended).
   const flat = report.remedy.split(String.fromCharCode(10)).join(' ');
-  assert.ok(flat.includes('differ only in letter case, Unicode form or a default-ignorable code point.'), report.remedy);
-  assert.ok(flat.includes('(Windows and macOS fold case, macOS Unicode form, Mac OS Extended sixteen such code points, a Linux folder '
-    + 'that folds case every one)'), report.remedy);
+  assert.ok(flat.includes('differ only in letter case, Unicode form, a compatibility form or a default-ignorable code point.'), report.remedy);
+  assert.ok(flat.includes(TWO_SPELLINGS), report.remedy);
   assert.ok(!report.remedy.includes('git checkout HEAD -- research/raw/.fetches.jsonl'), report.remedy);
   assert.ok(!report.remedy.includes('Something did not travel'), report.remedy);
 
@@ -674,6 +675,27 @@ test('the misspelled remedy shows two spellings one joiner apart as two, and say
   const cased = misspelledRemedy([{ seq: 4, fix: 'rename research/raw/A.md to research/raw/a.md, the name the ledger records' }]);
   assert.ok(cased.includes(`${LF}    seq 4: rename research/raw/A.md to research/raw/a.md, the name the ledger records${LF}`), cased);
   assert.ok(!cased.includes('handoff --json lists both names'), `a note for names that print as they are:${LF}${cased}`);
+});
+
+// The phase-2 review of the remote route, round 4, 2026-11-13, R4-F11 and R4-F12: the misspelled remedy said the two
+// spellings differ in letter case, Unicode form or a default-ignorable code point and that Windows and macOS fold them,
+// printed for a pair one fullwidth letter apart, which both keep as two files; and it printed `git mv` in a project in no
+// repository, where the remedies beside it print no git command. It takes the words every finding about two spellings
+// shares (`TWO_SPELLINGS`) and the rename `misspellingFix` gives for git's own answer, which `handoffRemedy` asks.
+test('the misspelled remedy names a compatibility form with the filesystem that folds it, and no git command outside a repository (the phase-2 review of the remote route, round 4, 2026-11-13, R4-F11 and R4-F12)', () => {
+  const LF = String.fromCharCode(10);
+  const fullwidth = `research/raw/${String.fromCodePoint(0xff12)}026-11-13-limits.md`;
+  const entry = { seq: 1, file: fullwidth, named: 'research/raw/2026-11-13-limits.md', fix: 'the words verifyHandoff gave' };
+  const flat = (text) => text.split(LF).join(' ');
+  const inside = misspelledRemedy([entry], { repository: true });
+  assert.ok(flat(inside).includes('differ only in letter case, Unicode form, a compatibility form or a default-ignorable code point.'), inside);
+  assert.ok(flat(inside).includes(`${TWO_SPELLINGS}, so this corpus means one thing on one machine and another on the next.`), inside);
+  assert.ok(!flat(inside).includes('Windows and macOS fold case'), inside);
+  assert.ok(inside.includes(`git mv "${fullwidth}" "${fullwidth}.renaming"`), inside);
+  const outside = misspelledRemedy([entry], { repository: false });
+  assert.doesNotMatch(outside, /git mv|git ls-files/, outside);
+  assert.ok(flat(outside).includes(`rename ${fullwidth} to research/raw/2026-11-13-limits.md, the name the ledger records, on disk, in two steps`), outside);
+  assert.ok(flat(outside).includes('this project is in no repository, so no git command is named'), outside);
 });
 
 test('a report holding both causes prints both remedies', () => {

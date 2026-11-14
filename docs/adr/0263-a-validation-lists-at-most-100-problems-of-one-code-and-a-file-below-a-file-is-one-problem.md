@@ -147,3 +147,51 @@ Consequences:
 
 Trigger to revisit: one kind is found to stand for two dangers - split it; another check is found to draw more than one
 problem for each entry - bound it at its source.
+
+## Amendment, 2026-11-14 - the name checks run however the container or the manifest is faulty, and a chain finding's rule is its kind
+
+Prompted by the phase-2 review of the remote route, round 4, 2026-11-13: R4-F6, R4-F8, and R4-F7, which fired this
+record's trigger ("one kind is found to stand for two dangers").
+
+The amendment above said a FAIL report "names every kind of problem a package holds". Three ways it did not:
+
+1. **A structural fault or a broken manifest ended the validation first** (R4-F6). One entry ending in a space, two names
+   one key apart, a manifest whose digest does not match, a missing manifest or digest, a manifest that is no JSON or of
+   another format: each returned the report before the checks that read names alone, so a package holding
+   `project/.git/config`, a repository, `GATE_OFF` or a credential file by name was FAIL for the fault and named none of
+   them. Those checks - the never-packaged paths, the credential files by name, the `.git`, `node_modules` and `.firecrawl`
+   segments, a folder git takes for a repository, a path the kit reads spelled another way - inflate nothing and read no
+   manifest, so they run wherever the validation stops once the container is open, and once, after the inventory, as
+   before, for a package that gets that far. The checks that read a body or the manifest still run only where the
+   container and the manifest read: a FAIL report names every kind of problem the names alone show, and the rest where
+   the package lets them be read.
+2. **Every rule of the chain check was one kind** (R4-F8): 101 ledger entries naming captures the package does not hold
+   hid one naming a path outside the project. Handoff keeps each chain finding's rule beside it (`rule`: `raw-missing`,
+   `raw-outside`, the chain check's own constants), and the kind is the handoff finding, its rule and its kind:
+   "handoff's handoff-chain-broken/raw-missing".
+3. **A name the reader refuses was one kind with every name refused by its rule** (R4-F7): ADR-0271 judges each such name
+   as Windows writes it too, under the kind of what that finds.
+
+**Freeze (ADR-0117).** Bug fixes to the limit this record lifted the freeze for. One field is added: `rule`, on handoff's
+chain findings, which `handoff --json` prints; the freeze is lifted for it by the owner's instruction of 2026-11-06 (the
+brief `fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words") and the owner's decisions of 2026-11-08
+(`fetchproof-audit-rest-owner-decisions.md`, D4). No code or flag is added.
+
+Rejected:
+
+- **Running the name checks as soon as the container opens, for every package.** The report's problems would come in
+  another order for every package that reaches the inventory, for nothing: there the checks ran already.
+- **The chain finding's words, or its detail's first word, as its kind.** The amendment above rejected a kind from words;
+  the rule is the chain check's own constant.
+- **A kind for each chain finding.** No bound.
+
+Consequences:
+
+- A package with a structural fault or a broken manifest lists the `.git`, repository, never-packaged path or credential
+  file its names show, where it listed the fault alone; its verdict was FAIL and stays FAIL. A package that reached the
+  inventory lists what it listed.
+- A report can list up to 100 problems of each chain rule where it listed 100 of all of them together.
+- `handoff --json` gives each chain finding a `rule` beside its `kind`.
+
+Trigger to revisit: as above; and a check that reads names alone is found to need the manifest - it runs where the
+manifest reads, and this amendment says so.

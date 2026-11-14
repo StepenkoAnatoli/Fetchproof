@@ -1891,6 +1891,325 @@ test('a validation lists the first 100 problems of each kind, so a hundred of on
   assert.equal(validatorModule.MAX_PROBLEMS_PER_KIND, 100);
 });
 
+// The phase-2 review of the remote route, round 4, 2026-11-13, R4-F1: a ZIP entry names its file twice - in its header,
+// and in an Info-ZIP Unicode Path extra field (0x7075: a version, the CRC-32 of the header's name, a UTF-8 name) - and the
+// extractors write the field's: libarchive's tar (Windows' own tar.exe) from the local header, Info-ZIP's unzip, Python's
+// zipfile and 7-Zip from the directory record. The validator read the header's name only, so an entry listed as a note
+// whose field named project/.git/config, a bare repository, GATE_OFF or a second brief validated PASS with building
+// authorized, and was written as that. Refused now in either header, whatever its version and CRC say; a field that
+// repeats the header's own name changes nothing and travels (ADR-0271).
+test('an entry whose Unicode Path extra field names another file is refused in either header, and one that repeats its own name travels (the phase-2 review of the remote route, round 4, 2026-11-13, R4-F1)', () => {
+  const NL = String.fromCharCode(10);
+  const unicodePath = (header, named, { size = null } = {}) => {
+    const name = Buffer.from(named, 'utf8');
+    const field = Buffer.alloc(9 + name.length);
+    field.writeUInt16LE(0x7075, 0);
+    field.writeUInt16LE(size ?? 5 + name.length, 2);
+    field.writeUInt8(1, 4);
+    field.writeUInt32LE(crc32(Buffer.from(header, 'utf8')), 5);
+    name.copy(field, 9);
+    return size === null ? field : field.subarray(0, 4 + size);
+  };
+  const withEntry = (entry) => seal([...copyPayload(approved.payload), entry], clone(approved.manifest));
+  const note = (name, named, where = 'both', options = {}) => ({
+    name,
+    data: text(`[core]${NL}  fsmonitor = ./fsmonitor.sh${NL}`),
+    ...(where !== 'central' ? { localExtra: unicodePath(name, named, options) } : {}),
+    ...(where !== 'local' ? { centralExtra: unicodePath(name, named, options) } : {}),
+  });
+  const refused = {
+    'a .git config, in both headers': note('project/docs/a-note.md', 'project/.git/config'),
+    'a second brief, in the directory record alone': note('project/zz-note.md', 'project/research/BRIEF.md', 'central'),
+    'GATE_OFF, in the local header alone': note('project/docs/c-note.md', 'project/research/GATE_OFF', 'local'),
+    'a field too short for its version and CRC': note('project/docs/d-note.md', '', 'central', { size: 3 }),
+  };
+  for (const [label, entry] of Object.entries(refused)) {
+    const result = validateArtifact({ file: writeFixture(scratch, `upath-${label.replace(/[^A-Za-z0-9]+/g, '-')}`, withEntry(entry)), tempRoot: scratch });
+    assert.equal(result.status, 'FAIL', `${label}: ${JSON.stringify(result.errors.slice(0, 3))}`);
+    assert.equal(result.buildAuthorized, false, label);
+    assert.ok(result.errors.some((e) => e.code === 'ZIP-PATH' && e.path === entry.name && e.message.includes('Unicode Path extra field (0x7075)')),
+      `${label}: ${JSON.stringify(result.errors.slice(0, 3))}`);
+  }
+  const repeated = validateArtifact({ file: writeFixture(scratch, 'upath-repeats-its-name', withEntry(note('project/docs/a-note.md', 'project/docs/a-note.md'))), tempRoot: scratch });
+  assert.equal(repeated.status, 'PASS', JSON.stringify(repeated.errors.slice(0, 3)));
+  assert.equal(repeated.buildAuthorized, true);
+});
+
+// Found 2026-11-13 while fixing R4-F1 above, by reading the extractors' sources for every other field they read a name
+// from (ADR-0271): with bit 11 clear an extractor picks the name's encoding itself - Python's zipfile code page 437,
+// 7-Zip and .NET the system's code page, and Info-ZIP's unzip, for an entry made by FAT (as the kit's writer and this
+// file's write it), its own OEM table, which writes byte 0xD5 as "i" and 0xDC as "_". The validator read the same bytes as
+// UTF-8, an invalid byte as U+FFFD, so GATE, 0xDC, OFF and a commondir spelled with 0xD5 validated PASS with building
+// authorized, and Git for Windows' unzip wrote GATE_OFF and commondir (and, flagged UTF-8 and not, a .git). A name past
+// ASCII is refused unless it is flagged UTF-8 and is UTF-8; one that is travels.
+test('a name past ASCII travels only flagged as UTF-8 and UTF-8, the one name every extractor reads (found while fixing the phase-2 review of the remote route, round 4, 2026-11-13, R4-F1)', () => {
+  const NL = String.fromCharCode(10);
+  const bytes = (...parts) => Buffer.concat(parts.map((part) => (typeof part === 'number' ? Buffer.from([part]) : Buffer.from(part, 'utf8'))));
+  const entry = (raw, data, utf8Flag = false) => ({ name: raw.toString('utf8'), nameBytes: raw, utf8Flag, data: text(data) });
+  const cases = {
+    'GATE_OFF to unzip, no flag': [entry(bytes('project/research/GATE', 0xdc, 'OFF'), `off${NL}`)],
+    'a commondir to unzip beside a HEAD, no flag': [
+      entry(bytes('project/HEAD'), `ref: refs/heads/main${NL}`),
+      entry(bytes('project/commond', 0xd5, 'r'), `docs/common${NL}`),
+      entry(bytes('project/docs/common/objects/info/packs'), NL),
+      entry(bytes('project/docs/common/refs/heads/main'), `${'1'.repeat(40)}${NL}`),
+    ],
+    'a .git file to unzip, flagged and not UTF-8': [entry(bytes('project/.g', 0xd5, 't'), `gitdir: docs/repo${NL}`, true)],
+  };
+  for (const [label, entries] of Object.entries(cases)) {
+    const sealed = seal([...copyPayload(approved.payload), ...entries], clone(approved.manifest));
+    const result = validateArtifact({ file: writeFixture(scratch, `encoding-${label.replace(/[^A-Za-z0-9]+/g, '-')}`, sealed), tempRoot: scratch });
+    assert.equal(result.status, 'FAIL', `${label}: ${JSON.stringify(result.errors.slice(0, 3))}`);
+    assert.equal(result.buildAuthorized, false, label);
+    assert.ok(result.errors.some((e) => e.code === 'ZIP-PATH' && /no UTF-8 flag [(]bit 11[)]|is flagged as UTF-8 [(]bit 11[)] and its name is not UTF-8/.test(e.message)),
+      `${label}: ${JSON.stringify(result.errors.slice(0, 3))}`);
+  }
+  const accented = seal([...copyPayload(approved.payload), { name: `project/docs/${String.fromCodePoint(0xe9)}t${String.fromCodePoint(0xe9)}.md`, data: text(`A note.${NL}`) }], clone(approved.manifest));
+  const travels = validateArtifact({ file: writeFixture(scratch, 'encoding-flagged-utf8', accented), tempRoot: scratch });
+  assert.equal(travels.status, 'PASS', JSON.stringify(travels.errors.slice(0, 3)));
+  assert.equal(travels.buildAuthorized, true);
+});
+
+// R4-F1's test asked of the review: the names the validator passes are the names a real extractor reads. Python's zipfile
+// reads both roads above - the Unicode Path field and code page 437 for an unflagged name - so each package it lists
+// otherwise than the reader must be one the validator refuses, and each it lists alike may pass.
+test('every package the validator passes is one whose names Python\'s zipfile lists as the reader does (the phase-2 review of the remote route, round 4, 2026-11-13, R4-F1)', () => {
+  const NL = String.fromCharCode(10);
+  const field = (header, named) => {
+    const name = Buffer.from(named, 'utf8');
+    const out = Buffer.alloc(9 + name.length);
+    out.writeUInt16LE(0x7075, 0);
+    out.writeUInt16LE(5 + name.length, 2);
+    out.writeUInt8(1, 4);
+    out.writeUInt32LE(crc32(Buffer.from(header, 'utf8')), 5);
+    name.copy(out, 9);
+    return out;
+  };
+  const raw = Buffer.concat([Buffer.from('project/research/GATE', 'utf8'), Buffer.from([0xdc]), Buffer.from('OFF', 'utf8')]);
+  const cases = {
+    approved: [],
+    'a field repeating its name': [{ name: 'project/docs/a-note.md', data: text(`a${NL}`), centralExtra: field('project/docs/a-note.md', 'project/docs/a-note.md') }],
+    'a flagged UTF-8 name': [{ name: `project/docs/${String.fromCodePoint(0xe9)}.md`, data: text(`a${NL}`) }],
+    'a field naming .git': [{ name: 'project/docs/a-note.md', data: text(`a${NL}`), centralExtra: field('project/docs/a-note.md', 'project/.git/config') }],
+    'an unflagged name past ASCII': [{ name: raw.toString('utf8'), nameBytes: raw, utf8Flag: false, data: text(`a${NL}`) }],
+  };
+  const built = Object.entries(cases).map(([label, extra]) => {
+    const bytes = seal([...copyPayload(approved.payload), ...extra], clone(approved.manifest));
+    return { label, bytes, file: writeFixture(scratch, `agree-${label.replace(/[^A-Za-z0-9]+/g, '-')}`, bytes) };
+  });
+  const script = [
+    'import json, sys, zipfile',
+    'print(json.dumps([zipfile.ZipFile(f).namelist() for f in sys.argv[1:]]))',
+  ].join(NL);
+  const listed = JSON.parse(execFileSync(requirePython('the names an independent extractor writes'), ['-I', '-c', script, ...built.map((b) => b.file)], { encoding: 'utf8' }));
+  const alike = [];
+  built.forEach(({ label, bytes, file }, at) => {
+    const same = JSON.stringify(listed[at]) === JSON.stringify(openZip(bytes).names);
+    if (same) alike.push(label);
+    const result = validateArtifact({ file, tempRoot: scratch });
+    if (!same) assert.equal(result.status, 'FAIL', `${label}: Python lists other names than the reader, and the validator passed it`);
+    else assert.equal(result.status, 'PASS', `${label}: ${JSON.stringify(result.errors.slice(0, 2))}`);
+  });
+  // The controls: Python reads the field and the code page, so the two hostile packages are listed otherwise.
+  assert.deepEqual(alike, ['approved', 'a field repeating its name', 'a flagged UTF-8 name'], 'the independent extractor moved, so the controls no longer say what they did');
+});
+
+// The phase-2 review of the remote route, round 4, 2026-11-13, R4-F3 and R4-F4: NFKC orders a run of combining marks by
+// insertion, a step for each pair out of order, so a ledger line naming A and 64,000 marks in descending class held the
+// validator 46 s (a longer one, hours), and 4,900 entry names of 1,000 marks 351 s; a name holding one slash maker was
+// folded a segment at a time, 500 calls to normalize where one did; and 1,000 U+FDFA, 18 code points each in NFKC, made
+// an 18,000-unit key. Counted, not timed: no run of more than 30 marks reaches normalize - the bound Unicode's
+// normalization is built for (UAX #15) - nor the 64,000-mark name at all; a deep name holding a slash maker is folded in
+// a few calls; a name past the bounds keys as written; and the reader refuses an entry name past the bounds the key folds
+// within (ADR-0215, amended).
+test('the fold is never handed a run of more than 30 marks, folds a deep name in a few calls and keys a name past its bounds as written (the phase-2 review of the remote route, round 4, 2026-11-13, R4-F3 and R4-F4)', () => {
+  const NL = String.fromCharCode(10);
+  const cp = (...points) => String.fromCodePoint(...points);
+  const longestRun = (value) => Math.max(0, ...[...String(value).matchAll(/[\p{M}]+/gu)].map((m) => [...m[0]].length));
+  const counted = (fn) => {
+    const normalize = String.prototype.normalize;
+    const seen = { calls: 0, longest: 0, run: 0 };
+    String.prototype.normalize = function counting(...args) {
+      seen.calls += 1;
+      seen.longest = Math.max(seen.longest, this.length);
+      seen.run = Math.max(seen.run, longestRun(this));
+      // Stopped here, so the old fold fails in a moment rather than after most of a minute.
+      if (seen.run > 30) throw new Error(`normalize was handed a run of ${seen.run} combining marks`);
+      return normalize.apply(this, args);
+    };
+    try { fn(); } finally { String.prototype.normalize = normalize; }
+    return seen;
+  };
+  // A ledger line naming A and 64,000 marks in descending class, as the review's: never folded.
+  const payload = copyPayload(collected.payload);
+  const ledger = payload.find((e) => e.name === 'project/research/raw/.fetches.jsonl');
+  const first = JSON.parse(ledger.data.toString('utf8').split(NL)[0]);
+  const marks = [0x345, 0x35d, 0x35c, 0x315, 0x301, 0x316, 0x31b, 0x321].map((point) => cp(point)).join('').repeat(8000);
+  ledger.data = Buffer.concat([ledger.data, text(`${JSON.stringify({ ...first, seq: 2, raw: `research/raw/A${marks}.md` })}${NL}`)]);
+  const file = writeFixture(scratch, 'marks-ledger', seal(payload, clone(collected.manifest)));
+  let result;
+  const ledgerFold = counted(() => { result = validateArtifact({ file, tempRoot: scratch }); });
+  assert.ok(ledgerFold.run <= 30, `normalize was handed a run of ${ledgerFold.run} marks`);
+  assert.ok(ledgerFold.longest < marks.length, `a text of ${ledgerFold.longest} units was normalized`);
+  assert.equal(result.status, 'FAIL', 'the line breaks the chain');
+
+  // A name as deep as the reader admits, holding one slash maker: a few calls, not one a segment.
+  const deep = `project/docs/${'a/'.repeat(480)}${cp(0x2100)}1`;
+  assert.ok(deep.length <= ZIP_LIMITS.maxNameLength);
+  const deepFold = counted(() => pathKey(deep));
+  assert.ok(deepFold.calls <= 4, `a deep name holding U+2100 cost ${deepFold.calls} calls to normalize`);
+  assert.equal(pathKey(deep), `project/docs/${'a/'.repeat(480)}a${cp(0xff0f)}c1`);
+
+  // A name the reader admits keys within three times the name limit; the review's 1,000 U+FDFA, past the bound, as written.
+  assert.ok(pathKey(`project/${cp(0xfdfa).repeat(56)}`).length <= 3 * ZIP_LIMITS.maxNameLength);
+  assert.equal(pathKey(cp(0xfdfa).repeat(1000)), cp(0xfdfa).repeat(1000));
+  assert.equal(pathKey(`docs/${cp(0xfdfa).repeat(1000)}`), `docs/${cp(0xfdfa).repeat(1000)}`);
+
+  // The reader admits only names the key folds whole: no run of more than 30 marks, no NFKC past the limit.
+  assert.equal(checkEntryName(`project/A${cp(0x301).repeat(30)}.md`).ok, true);
+  assert.equal(checkEntryName(`project/A${cp(0x301).repeat(31)}.md`).kind, 'a name holding a long run of combining marks');
+  assert.equal(checkEntryName(`project/${cp(0xfdfa).repeat(56)}`).ok, true);
+  assert.equal(checkEntryName(`project/${cp(0xfdfa).repeat(57)}`).kind, 'a name over the length limit once folded');
+
+  // The facts the bounds rest on, read again on this Node: the code points whose NFKC holds a slash, and the two outside
+  // the marks that decompose to marks alone (to one of class 8), and so join the runs on either side - within the
+  // 1,024 units a fold is handed at most, and never across a slash.
+  const slashing = [];
+  const joining = [];
+  for (let point = 0x80; point <= 0x10ffff; point += 1) {
+    if (point >= 0xd800 && point <= 0xdfff) continue;
+    const c = cp(point);
+    if (c.normalize('NFKC').includes('/')) slashing.push(point);
+    if (!/^\p{M}$/u.test(c) && /^\p{M}+$/u.test(c.normalize('NFKD'))) joining.push(point);
+  }
+  assert.deepEqual(slashing, [...artifactZip.SLASH_MAKERS].sort((a, b) => a - b), 'the code points NFKC makes a slash of moved');
+  assert.deepEqual(joining, [0xff9e, 0xff9f], 'another code point outside the marks decomposes to marks alone');
+});
+
+// The phase-2 review of the remote route, round 4, 2026-11-13, R4-F5: U+0345 has the combining class 240 and folds to iota,
+// a letter of class 0. NFKC moves it behind a mark of lower class before the case is folded, so a name holding it before
+// such a mark is one name with its canonical reordering - as macOS reads them - and another than its iota spelling, which
+// a Linux folder that folds case and a ZFS dataset that ignores case read as one (they fold the case first). No key can
+// join both pairs without joining the third, and Unicode's own caseless match parts them as the key does: the exception
+// is named (ADR-0215, amended), and pinned here. It held before this change too: a pin, not a red test.
+test('a name holding U+0345 before a mark of lower class is one name with its canonical order, and the one exception to a name and its upper case being one (the phase-2 review of the remote route, round 4, 2026-11-13, R4-F5)', () => {
+  const cp = (...points) => String.fromCodePoint(...points);
+  const name = `a${cp(0x345, 0x305)}.md`;
+  assert.equal(pathKey(name), pathKey(`a${cp(0x305, 0x345)}.md`), 'the canonical pair, which macOS joins');
+  assert.notEqual(pathKey(name), pathKey(`a${cp(0x3b9, 0x305)}.md`), 'the iota spelling, which the key keeps apart');
+  assert.notEqual(pathKey(name), pathKey(name.toUpperCase()), 'its own upper case, the exception');
+  // A cased letter and a mark, a mark and a cased letter, or U+0345 after the mark: one key with the upper case. U+0345
+  // before a mark of lower class - every mark here: two.
+  const marks = [0x300, 0x301, 0x305, 0x308, 0x316, 0x31b, 0x327, 0x334, 0x35c, 0x35d];
+  const apart = [];
+  const joined = [];
+  for (const letter of ['a', 'i', 's', cp(0x3b9), cp(0x3c3), cp(0x438), cp(0xdf), cp(0x131)]) {
+    for (const mark of marks.map((point) => cp(point))) {
+      for (const pair of [`${letter}${mark}`, `${mark}${letter}`, `${letter}${mark}${cp(0x345)}`]) {
+        if (pathKey(pair) !== pathKey(pair.toUpperCase())) apart.push(pair);
+      }
+      const exception = `${letter}${cp(0x345)}${mark}`;
+      if (pathKey(exception) === pathKey(exception.toUpperCase())) joined.push(exception);
+    }
+  }
+  assert.deepEqual(apart, [], 'a name and its upper case have two keys where U+0345 is not the cause');
+  assert.deepEqual(joined, [], 'U+0345 before a mark of lower class no longer parts a name from its upper case: the exception ADR-0215 names moved');
+});
+
+// The phase-2 review of the remote route, round 4, 2026-11-13, R4-F6: one structural fault - one entry ending in a space,
+// two names one key apart - or a manifest whose digest does not match ended the validation before the checks that read
+// names alone, so the FAIL report named no .git, repository, GATE_OFF or credential file the package held, where ADR-0263's
+// amendment said it named every kind. Those checks inflate nothing, so they run however the container or the manifest is
+// faulty (ADR-0263, amended again).
+test('a structural fault or a broken manifest does not hide a .git, a repository or GATE_OFF from the report (the phase-2 review of the remote route, round 4, 2026-11-13, R4-F6)', () => {
+  const NL = String.fromCharCode(10);
+  const config = text(`[core]${NL}  fsmonitor = ./fsmonitor.sh${NL}`);
+  const dangers = [
+    ['a .git', [{ name: 'project/.git/config', data: config }], /carries a [.]git segment/],
+    ['a bare repository', [
+      { name: 'project/docs/repo/HEAD', data: text(`ref: refs/heads/main${NL}`) },
+      { name: 'project/docs/repo/config', data: config },
+      { name: 'project/docs/repo/objects/info/packs', data: text('') },
+      { name: 'project/docs/repo/refs/heads/main', data: text(`${'1'.repeat(40)}${NL}`) },
+    ], /which git takes for a repository/],
+    ['GATE_OFF', [{ name: 'project/research/GATE_OFF', data: text('') }], /GATE_OFF must never be packaged/],
+  ];
+  const faults = [
+    ['a name ending in a space', (payload) => [...payload, { name: 'project/docs/note ', data: text('x') }], {}],
+    ['a manifest whose digest does not match', (payload) => payload, { breakDigest: true }],
+  ];
+  for (const [danger, entries, says] of dangers) {
+    for (const [fault, add, options] of faults) {
+      const sealed = seal(add([...copyPayload(approved.payload), ...entries]), clone(approved.manifest), options);
+      const result = validateArtifact({ file: writeFixture(scratch, `early-${danger}-${fault}`.replace(/[^A-Za-z0-9]+/g, '-'), sealed), tempRoot: scratch });
+      assert.equal(result.status, 'FAIL', `${danger}, ${fault}`);
+      assert.ok(result.errors.some((e) => says.test(e.message)), `${danger}, ${fault}: ${JSON.stringify(result.errors.map((e) => e.message.slice(0, 90)))}`);
+    }
+  }
+});
+
+// The phase-2 review of the remote route, round 4, 2026-11-13, R4-F7: each name rule is one kind, so 150 names ending in a
+// space hid project/.git./config, which Windows writes as project/.git/config, and 150 names holding "?" hid GATE?OFF,
+// which Python's zipfile writes as GATE_OFF. Each name is judged as Windows writes it too, and what it lands on is a kind
+// of its own (ADR-0271).
+test('a hundred names of one rule hide no name Windows writes as .git or GATE_OFF (the phase-2 review of the remote route, round 4, 2026-11-13, R4-F7)', () => {
+  const NL = String.fromCharCode(10);
+  const padded = (i) => String(i).padStart(3, '0');
+  const repository = ['HEAD', 'config', 'objects/info/packs', 'refs/heads/main'].map((rel) => ({ name: `project/.git./${rel}`, data: `x${NL}` }));
+  const cases = [
+    ['.git. behind 150 names ending in a space', Array.from({ length: 150 }, (_, i) => ({ name: `project/docs/note ${padded(i)} `, data: 'x' })), repository,
+      /project[/][.]git[.][/]config, which Windows writes as project[/][.]git[/]config, carries a [.]git segment/],
+    ['GATE?OFF behind 150 names holding "?"', Array.from({ length: 150 }, (_, i) => ({ name: `project/docs/q${padded(i)}?.md`, data: 'x' })),
+      [{ name: 'project/research/GATE?OFF', data: 'x' }], /GATE[?]OFF, which Windows writes as project[/]research[/]GATE_OFF, must never be packaged/],
+  ];
+  for (const [label, decoys, danger, says] of cases) {
+    const result = validateArtifact({ file: writeFixture(scratch, `readings-${label.replace(/[^A-Za-z0-9]+/g, '-')}`, rawZip([...decoys, ...danger])), tempRoot: scratch });
+    assert.equal(result.status, 'FAIL', label);
+    assert.ok(result.errors.some((e) => says.test(e.message)), `${label}: ${result.errors.at(-1)?.message}`);
+  }
+});
+
+// The phase-2 review of the remote route, round 4, 2026-11-13, R4-F8: every rule of the chain check was one kind under the
+// limit, so 101 ledger entries naming captures the package does not hold hid one naming a path outside the project. The
+// kind carries the chain rule now (ADR-0263, amended again).
+test('a hundred chain problems of one rule hide none of another rule (the phase-2 review of the remote route, round 4, 2026-11-13, R4-F8)', () => {
+  const NL = String.fromCharCode(10);
+  const payload = copyPayload(collected.payload);
+  const ledger = payload.find((e) => e.name === 'project/research/raw/.fetches.jsonl');
+  const entries = ledger.data.toString('utf8').split(NL).filter(Boolean).map((line) => JSON.parse(line));
+  const first = entries.find((e) => e.raw);
+  for (let i = 0; i < 101; i += 1) entries.push({ ...first, raw: `research/raw/missing-${String(i).padStart(3, '0')}.md`, url: `https://example.invalid/${i}` });
+  entries.push({ ...first, raw: '../../outside.md', url: 'https://example.invalid/outside' });
+  let prev = '0'.repeat(64);
+  ledger.data = text(`${entries.map((entry, i) => {
+    const e = { ...entry, seq: i + 1, prev };
+    delete e.entrySha256;
+    e.entrySha256 = entryHash(e);
+    prev = e.entrySha256;
+    return JSON.stringify(e);
+  }).join(NL)}${NL}`);
+  const result = validateArtifact({ file: writeFixture(scratch, 'chain-kinds', seal(payload, clone(collected.manifest))), tempRoot: scratch });
+  assert.equal(result.status, 'FAIL');
+  assert.ok(result.errors.some((e) => /outside the project/.test(e.message)), `the entry outside the project is not listed: ${result.errors.at(-1)?.message}`);
+  assert.ok(result.errors.some((e) => e.path === null && /[(]handoff's handoff-chain-broken[/]raw-missing[)]/.test(e.message)), result.errors.at(-1)?.message);
+});
+
+// The phase-2 review of the remote route, round 4, 2026-11-13, R4-F9: the name refusal parsed each ledger line as JSON as
+// it stood, so a first line behind an editor's byte-order mark did not parse and its entry was skipped, while the chain
+// check, which reads past the mark, read it: a capture packaged in another spelling was not refused by name, the copy was
+// written out, and the chain's words reached the report. The refusal reads the lines as the chain check does now.
+test('a ledger whose first line follows a byte-order mark is read by the name refusal as by the chain check (the phase-2 review of the remote route, round 4, 2026-11-13, R4-F9)', () => {
+  const payload = copyPayload(collected.payload);
+  const ledger = payload.find((e) => e.name === 'project/research/raw/.fetches.jsonl');
+  ledger.data = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), ledger.data]);
+  const capture = payload.find((e) => e.name.startsWith('project/research/raw/') && e.name.endsWith('.md'));
+  capture.name = capture.name.replace('limits', 'Limits');
+  const result = validateArtifact({ file: writeFixture(scratch, 'bom-ledger', seal(payload, clone(collected.manifest))), tempRoot: scratch });
+  assert.equal(result.status, 'FAIL');
+  assert.ok(result.errors.some((e) => e.code === 'ZIP-PATH' && e.message.includes(`the package holds it only as ${capture.name}`)), JSON.stringify(result.errors.map((e) => e.code)));
+  assert.ok(!result.errors.some((e) => e.code === 'LEDGER-INVALID'), 'the chain check ran over a copy that is never written after the refusal');
+});
+
 test('the fixture scratch directory is removed', () => {
   cleanup(scratch);
   assert.ok(!fs.existsSync(scratch));

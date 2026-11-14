@@ -33,8 +33,8 @@ import {
   PATHS, resolve, relative, exists, isDirectory, isRegularFile, readText, sha256, canonicalJson, nowIso, listFiles, homeCommand, realInside, writeBytes, projectFile,
 } from './core.mjs';
 import { buildZip } from './archive.mjs';
-import { checkEntryName, pathKey, forbiddenSegment, gitDirectoryNames, filesBelowFiles } from './artifact-zip.mjs';
-import { readCorpus, unescapeMarkdown } from './corpus.mjs';
+import { checkEntryName, pathKey, forbiddenSegment, gitDirectoryNames, gitDirectories, filesBelowFiles } from './artifact-zip.mjs';
+import { readCorpus, unescapeMarkdown, misspellingFix, TWO_SPELLINGS } from './corpus.mjs';
 import { recoveryClaimPrefix } from './provenance.mjs';
 import { deriveState, findingsReviewState } from './artifact-state.mjs';
 export { deriveState, findingsReviewState };
@@ -210,6 +210,16 @@ export function collectProjectFiles(root) {
     if (!isDirectory(abs)) continue;
     if (!realInside(root, abs)) { outside.push(top); continue; }
     walk(abs, top);
+  }
+  // A repository split across two folders one key apart - HEAD in `docs/` and a fullwidth x, `objects` and `refs` in
+  // `docs/x` - is no repository in either listing the walk asks, and one to the reader, which groups folders by key
+  // (`gitDirectories`): it was packaged and refused by its own read-back, "regenerate the artifact with a producer that
+  // excludes it" (the phase-2 review of the remote route, round 4, 2026-11-13, R4-F10). So the reader's own grouping is
+  // asked of what the walk collected, and every file below a folder it names, in any spelling, is left out, as a
+  // repository found in one listing is (ADR-0241).
+  for (const { folder } of gitDirectories(out)) {
+    const key = `${pathKey(folder)}/`;
+    for (let at = out.length - 1; at >= 0; at -= 1) if (pathKey(out[at]).startsWith(key)) out.splice(at, 1);
   }
   // Two files differing only in case are one file on Windows and macOS, two Unicode
   // forms of one name are one file on macOS, and two compatibility forms - a fullwidth letter
@@ -526,15 +536,18 @@ export function createArtifact({
   }
   // A capture the ledger names under one spelling and the project holds under another reads
   // where case folds and is missing where it does not; the reader refuses that package
-  // (ADR-0215), so it is refused here, before a byte is written.
+  // (ADR-0215), so it is refused here, before a byte is written. In the words every finding about two spellings shares
+  // (`TWO_SPELLINGS`), and with the rename `misspellingFix` gives: they named case, Unicode form and HFS+ alone, for a pair
+  // one compatibility form or a zero-width space apart, and told to `git checkout` the file or rename it, where a rename
+  // outside git leaves git the old name (the phase-2 review of the remote route, round 4, 2026-11-13, R4-F11).
   const misnamed = ledgerNamesSpelledAnotherWay(
     entries.find((e) => e.name === `project/${PATHS.ledger}`)?.data.toString('utf8'), entries.map((e) => e.name));
   if (misnamed.length) {
     const rel = (zipPath) => zipPath.slice('project/'.length);
     const err = new Error(`${misnamed.map((m) => rel(m.packaged)).join(', ')} cannot travel in a package faithfully: `
-      + `${misnamed.map((m) => `seq ${m.seq} of the ledger names ${rel(m.named)}, and the project holds it as ${rel(m.packaged)}`).join('; ')}, `
-      + 'which is that file where case or Unicode form folds (Windows, macOS) or a code point HFS+ ignores is dropped, and a file the ledger never names where neither is (Linux). '
-      + 'Give the file back the name the ledger records - `git checkout` it, or rename it - then package again; the ledger is evidence and is not rewritten.');
+      + `${misnamed.map((m) => `seq ${m.seq} of the ledger names ${rel(m.named)}, and the project holds it as ${rel(m.packaged)}`).join('; ')}: `
+      + `${TWO_SPELLINGS}, so the package would hold the file the ledger names on the one and a file it never names on the other. `
+      + `Give the file back the name the ledger records - ${misnamed.map((m) => misspellingFix({ cited: rel(m.named), file: rel(m.packaged), named: rel(m.named) })).join('; ')} - then package again; the ledger is evidence and is not rewritten.`);
     err.code = 'UNPACKAGEABLE_NAME';
     throw err;
   }

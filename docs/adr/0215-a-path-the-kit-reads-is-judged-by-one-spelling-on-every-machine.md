@@ -420,3 +420,106 @@ Trigger to revisit: an extractor in use is found to write names through a best-f
 conversion folds; a real package is refused for two names one compatibility form apart that it needs as two files -
 narrow the fold, with the case in hand; the fixed-point or case-pair test names a code point on a Node release - fold
 until stable. The rest of this record stands.
+
+## Amendment, 2026-11-14 - the fold is bounded by what it is given, U+0345 is named, and the words and the rename follow the key
+
+Prompted by the phase-2 review of the remote route, round 4, 2026-11-13: R4-F3 and R4-F4 (the fold's cost), R4-F5 (U+0345),
+R4-F9 (a ledger behind a byte-order mark), R4-F10 (a repository split across two folders), R4-F11 (three texts about two
+spellings) and R4-F2 and R4-F12 (the rename for two spellings).
+
+1. **The fold is bounded by what it is given** (R4-F3, R4-F4). NFKC puts a run of combining marks in canonical order by
+   insertion, about n*n/2 steps for a run in descending class order: a ledger line naming `A` and 64,000 such marks held
+   the validator 46 s on 9f8fd60 and 61 s on its parent, twice as long a line four times as long, and 4,900 entry names
+   of `A` and 1,000 marks 351 s (the review's runs); a ledger name has no length limit, and the validator, preflight and
+   handoff fold every one. And round 3's segment-at-a-time fold made a deep name holding one slash maker cost one call to
+   `normalize` for each of 500 segments, where the parent made one. Now `pathKey` folds a segment only within the bounds
+   an entry name keeps: at most 1,024 units, no run of more than 30 combining marks, and an NFKC no longer than 1,024 units;
+   a segment past them is keyed as written, its default-ignorable code points dropped, and matches only its own spelling.
+   Thirty is Unicode's: text in the Stream-Safe Text Format holds no run of more than 30 non-starters once decomposed
+   (UAX #15, section 13, UAX15-D3, read 2026-11-14), the bound normalizers are built for; every code point of a class other
+   than 0 is a mark, and one adds at most three non-starters to a run once decomposed (U+1F82), so a run of 30 marks is
+   at most about 90 to reorder; U+FF9E and U+FF9F, outside the marks, decompose to a mark alone and join the runs on either
+   side, which the length bounds instead, since no run crosses a `/` (read 2026-11-13 with Python 3.14.7's unicodedata,
+   Unicode 16.0, and Node 24.20.0, Unicode 17.0; the test reads the two again). The reader refuses an entry name past the
+   bounds - "a name holding a long run of combining marks", "a name over the length limit once folded" (U+FDFA alone is 18
+   code points in NFKC) - so a package's names keep the keys they had. A name within the bounds and holding no slash maker
+   is folded in one call, any other in runs - the short segments between two others in one call - so the calls grow with
+   the slash makers and the long segments, not with the segments. Counted in the test, never timed: no run of more than
+   30 marks and no text as long as the 64,000-mark name reaches `normalize` (the two functions the review timed take 7.7 ms and
+   4.2 ms over that line, where they took 20.1 s and 21.7 s), a deep
+   name holding U+2100 is folded in at most four calls, and the review's 1,000 U+FDFA keys as written where it made a key
+   of 18,000 units.
+2. **U+0345 is named, not folded apart** (R4-F5). U+0345 has the combining class 240 and folds to iota, a letter of class 0.
+   NFKC moves it behind a mark of a lower class before the case is folded, so `a`, U+0345, U+0305 has one key with its
+   canonical reordering - one file to macOS - and another than its iota spelling and its own upper case, which a Linux
+   folder that folds case and a ZFS dataset that ignores case join, since they fold the case first. A key that joined both
+   pairs would join the canonical reordering with the iota spelling, which neither filesystem joins and Unicode's
+   canonical caseless match keeps apart. The round-3 amendment's "a name and its own upper case have one key" holds but
+   for this one case, which the test pins on both sides.
+3. **The name refusal reads the ledger as the chain check does** (R4-F9). It parsed each line as JSON as it stood, so a
+   first line behind an editor's byte-order mark was skipped while the chain check read it: a capture packaged in another
+   spelling was not refused by name, the copy was written out, and the chain's words, with R4-F2's commands, reached
+   collect-remote and `fetch_corpus`. It reads the lines through `ledgerOf` now.
+4. **The producer leaves out a repository split across two folders one key apart** (R4-F10). The walk asked each listing
+   whether it holds a repository, so `HEAD` in `docs/` and a fullwidth x, with `objects` and `refs` in `docs/x`, was no
+   repository in either and one to the reader, which groups folders by key, and the package failed its own read-back.
+   The walk asks the reader's `gitDirectories` of what it collected and leaves every file below a folder it names out, in
+   any spelling.
+5. **The words follow the key** (R4-F11). The producer's refusal of a capture the ledger names in another spelling, and
+   handoff's paragraph for two spellings, named case, Unicode form and the code points HFS+ ignores, and Windows and macOS
+   for a pair one compatibility form apart, which both keep as two files; the producer told the operator to `git
+   checkout` the file or rename it. Both take `TWO_SPELLINGS` now, and the producer the rename `misspellingFix` gives.
+6. **The rename for two spellings is printed as commands only where they work** (R4-F2, R4-F12). The two `git mv` steps
+   printed each name bare, so a capture named `A$(echo INJECTED)-...` on disk and `a$(echo INJECTED)-...` in its ledger
+   printed a line that ran `echo INJECTED` in bash and in PowerShell when pasted, and a name a zero-width space apart
+   printed escaped and named no file. The commands are printed, each name in double quotes, only where every shell the
+   kit names reads each name as written and it prints as itself (`printsInCommand`, the printers' rule, and `printable`);
+   otherwise the two files are named in words, with no command. Where the two spellings part at a folder (`Research/`),
+   the folder is renamed once - renaming each capture into it left the folder, and the finding, as they were. The words
+   say that a direct git mv refuses where git takes the two names for two and the filesystem for one (a letter outside
+   ASCII, a Unicode form, a compatibility form, a default-ignorable code point) - for two ASCII cases git renames directly
+   - and that a file git already records under the ledger's name (`git ls-files` lists it) is renamed on disk alone.
+   Handoff's remedy, which asks git whether the project is in a repository, names no git command outside one, as the
+   remedies beside it print none there; a finding's words, which run no git, say what to do outside one too.
+
+**Freeze (ADR-0117).** The two refusals of decision 1 are new refusals, the freeze lifted for them by the owner's
+instruction of 2026-11-06 (the brief `fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words") and the owner's
+decisions of 2026-11-08 (`fetchproof-audit-rest-owner-decisions.md`, D4); each is a `ZIP-PATH`. The rest are bug fixes
+under the freeze: no code, flag or format is added.
+
+Rejected:
+
+- **Refusing a recorded name past the bounds**, or a ledger line holding one. The ledger is evidence and is not
+  rewritten; a name keyed as written matches its own spelling and no other, which is the review's "matching nothing" for
+  every spelling but the one written, and the chain check still names a capture it cannot find.
+- **Folding a long run of marks in pieces.** Canonical order is the order of the whole run; a piece's order is not the
+  run's, so two spellings of one name would get two keys.
+- **A limit on a key's length past which it matches nothing**, the review's other fix: the bound on what is folded keeps
+  every key within three times the limit for a name the reader admits, and a name past it keys as written.
+- **For U+0345: folding the case before NFKC**, as the two filesystems do. It parts `a`, U+0345, U+0305 from its canonical
+  reordering, which macOS writes as one file and the case collision exists to see. **A key that joins all three
+  spellings**: it refuses two names no filesystem writes as one.
+- **Printing the commands with escaped or single-quoted names.** No one quoting is read as written by cmd.exe, PowerShell
+  and sh alike, and an escape is not the name (ADR-0218, amended); `git mv` reads no names from a file.
+- **Asking git, in every finding, whether the project is in a repository.** The chain check and the citation check run no
+  git, and a finding is read on machines where the answer differs; handoff's remedy already asks.
+
+Consequences:
+
+- A ledger line naming a capture with a long run of marks costs milliseconds to every reader, where it held validation,
+  collect-remote and the MCP server for minutes; an entry name with such a run is FAIL.
+- What a legitimate package may lose: an entry name holding a run of more than 30 combining marks - no word needs one; the
+  Stream-Safe format calls such text degenerate - or one whose NFKC is longer than 1,024 units, which needs more than 56
+  units of characters NFKC expands. None of the 1,917 files tracked in this repository is so named, and none holds a
+  character past ASCII (read 2026-11-14).
+- A recorded name past the bounds and a file one fold from it on disk are `raw-missing`, where they were `raw-spelling`:
+  FAIL to FAIL.
+- The rename's words are longer; a name a shell would read in part, or that prints escaped - a Persian name holding a
+  zero-width non-joiner among them - gets its two steps in words, not as commands.
+- Not covered: the finding's words outside a repository still name git beside the rename on disk; handoff's remedy is
+  the one that knows.
+
+Trigger to revisit: a real name needs a run of more than 30 marks or an NFKC past the limit - widen the bound with the case
+in hand; a filesystem the kit meets folds U+0345 another way that matters - revisit decision 2; a shell the kit names
+reads a character `printsInCommand` admits - the printers' rule moves, and these commands with it. The rest of this record
+stands.

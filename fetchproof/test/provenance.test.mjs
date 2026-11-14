@@ -196,20 +196,68 @@ test('a capture on disk one default-ignorable code point from its ledger entry i
 // stand-in, a hard link: the direct git mv exited 128, two steps through a name of its own recorded the rename, and a
 // rename outside git left git the old name beside the new. The remedy names the two steps, in every finding about two
 // spellings (`misspellingFix`, which the chain's raw-spelling now words its rename by). The suite runs on no such
-// filesystem, so the words are pinned.
+// filesystem, so the words are pinned. Round 4 of that review (2026-11-13, R4-F2, R4-F11 and R4-F12) changed them: each
+// name is quoted, a command is printed only for names every shell reads as written and that print as themselves - a name
+// a zero-width space apart prints escaped, so its two steps are given in words - the reason names the pairs git refuses
+// to move directly, and a file git already records under the ledger's name is renamed on disk alone.
 test('the rename for two spellings of one capture is done with git mv in two steps through a name of its own (the phase-2 review of the remote route, round 3, 2026-11-13, R3-F3)', async () => {
   const { misspellingFix } = await import('../lib/corpus.mjs');
+  const cp = (...points) => String.fromCodePoint(...points);
+  const why = 'a direct git mv refuses where git takes the two names for two and the filesystem for one (a letter outside ASCII, '
+    + 'a Unicode form, a compatibility form, a default-ignorable code point)';
+  const already = (name) => `if git records ${name} already (git ls-files lists it) - renamed outside git - rename it on disk alone, `
+    + 'and outside a repository rename it on disk in the same two steps';
+  // An accented capital, the pair round 3 saw git refuse to move directly: the two commands, each name quoted.
+  const accented = `research/raw/${cp(0xc9)}t${cp(0xe9)}.md`;
+  const lower = `research/raw/${cp(0xe9)}t${cp(0xe9)}.md`;
+  assert.equal(misspellingFix({ cited: lower, file: accented, named: lower }),
+    `rename ${accented} to ${lower}, the name the ledger records, with git mv in two steps through a name of its own - `
+    + `git mv "${accented}" "${accented}.renaming", then git mv "${accented}.renaming" "${lower}" - since ${why}; ${already(lower)}`);
+  // A zero-width space apart, on disk: the name prints escaped, so the two steps are words.
   const dir = makePassingProject();
   const file = readCorpus(dir).captures.entries[0].file;
-  const spelled = `${file.slice(0, -'.md'.length)}${String.fromCodePoint(0x200b)}.md`;
+  const spelled = `${file.slice(0, -'.md'.length)}${cp(0x200b)}.md`;
   fs.renameSync(resolve(dir, file), resolve(dir, spelled));
   const steps = `rename ${spelled} to ${file}, the name the ledger records, with git mv in two steps through a name of its own - `
-    + `git mv ${spelled} ${spelled}.renaming, then git mv ${spelled}.renaming ${file} - since where the filesystem reads the two as one file `
-    + 'a direct git mv refuses ("destination exists") and a rename outside git leaves git the old name';
+    + `${spelled} to a name of its own, then that name to ${file} - typing each name for your shell: no command is printed for `
+    + `a name a shell would read in part, or one that prints escaped; ${why}; ${already(file)}`;
   assert.equal(misspellingFix({ cited: file, file: spelled, named: file }), steps);
   assert.equal(misspellingFix({ cited: spelled, file: spelled, named: file }), `write the Raw cell as ${file}, and ${steps}`);
   const failed = runPreflight(dir).failures.find((f) => f.check === 'provenance' && f.rule === 'raw-spelling');
   assert.ok(failed?.detail.includes(`; ${steps}: the ledger is evidence and is not rewritten`), failed?.detail);
+});
+
+// The phase-2 review of the remote route, round 4, 2026-11-13, R4-F2: the two steps were printed as `git mv` commands
+// with the names bare and unfiltered, so a corpus whose capture is `A$(echo INJECTED)-...` on disk and
+// `a$(echo INJECTED)-...` in its ledger and Raw cell printed a line that ran `echo INJECTED` in bash and in PowerShell
+// when it was pasted - in preflight's finding and in handoff's, which the edit gate and collect-remote pass on. A command
+// is printed only for names every shell the kit names reads as written in double quotes (`printsInCommand`, the printers'
+// rule), and these are named in words (ADR-0215, amended).
+test('the rename for two spellings prints no command for a name a shell would read in part (the phase-2 review of the remote route, round 4, 2026-11-13, R4-F2)', () => {
+  const NL = String.fromCharCode(10);
+  const dir = makePassingProject();
+  const file = readCorpus(dir).captures.entries[0].file;
+  const base = path.posix.basename(file, '.md');
+  const named = `${PATHS.raw}/a$(echo INJECTED)-${base}.md`;
+  const spelled = `${PATHS.raw}/A$(echo INJECTED)-${base}.md`;
+  fs.renameSync(resolve(dir, file), resolve(dir, spelled));
+  rechained(dir, (entry) => (entry.raw ? { raw: named } : {}));
+  corrupt(dir, PATHS.evidence, (text) => text.split(file).join(named));
+  assert.deepEqual(verifyLedger(dir).problems.map((p) => [p.rule, p.file, p.onDisk]), [['raw-spelling', named, spelled]]);
+  const failed = runPreflight(dir).failures.find((f) => f.check === 'provenance' && f.rule === 'raw-spelling');
+  const handoff = verifyHandoff(dir);
+  const texts = {
+    preflight: failed?.detail ?? '',
+    'handoff findings': handoff.findings.map((f) => f.detail ?? '').join(NL),
+    'handoff remedy': handoff.remedy ?? '',
+  };
+  // A command is "git mv" and a name: no name holding $( follows it, quoted or not.
+  const command = /git mv\s+["']?[^\s"']*[$][(]/;
+  for (const [label, words] of Object.entries(texts)) {
+    assert.ok(words.includes(`rename ${spelled} to ${named}, the name the ledger records`), `${label}: ${words}`);
+    assert.doesNotMatch(words, command, `${label} printed a command naming $(:${NL}${words}`);
+  }
+  assert.ok(texts.preflight.includes('typing each name for your shell: no command is printed'), texts.preflight);
 });
 
 // Arena, 2026-09-28 (the F-02 follow-up): the two sanctioned ledger rewrites opened the

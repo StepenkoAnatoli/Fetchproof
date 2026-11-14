@@ -43,6 +43,12 @@ import { tempDir, makePassingProject } from './harness.mjs';
  *                  fields, the real ones in a ZIP64 extra field (0x0001) - with 32-bit sizes
  *                  in the directory, as Python's zipfile writes with `force_zip64` (a
  *                  `descriptor` beside it stays in its 32-bit form; the reader reads none)
+ *   `nameBytes`    store these bytes as the name, in place of `name` as UTF-8
+ *   `utf8Flag`     set or clear bit 11, the UTF-8 name flag, in both headers; by default it is
+ *                  set for a name past ASCII, as the kit's writer, .NET and Info-ZIP's zip set it -
+ *                  a reader judges an unflagged name past ASCII by another rule (ADR-0271)
+ *   `localExtra`, `centralExtra`  extra-field records appended to the local header's and the
+ *                  directory record's extra field, as they are
  */
 export function rawZip(entries) {
   const locals = [];
@@ -50,24 +56,28 @@ export function rawZip(entries) {
   let offset = 0;
 
   for (const entry of entries) {
-    const name = Buffer.from(entry.name, 'utf8');
+    const name = entry.nameBytes ?? Buffer.from(entry.name, 'utf8');
     const data = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(String(entry.data ?? ''), 'utf8');
     const deflate = entry.deflate === true;
     const stored = entry.deflated ?? (deflate ? zlib.deflateRawSync(data, { level: 9 }) : data);
     const method = deflate || entry.deflated ? 8 : 0;
     const uncompressed = entry.declareSize ?? data.length;
     const crc = crc32(data);
-    const flags = entry.descriptor === true ? 0x8 : 0;
+    const utf8 = entry.utf8Flag ?? /\P{ASCII}/u.test(String(entry.name ?? ''));
+    const descriptor = entry.descriptor === true;
+    const flags = (descriptor ? 0x8 : 0) | (utf8 ? 0x800 : 0);
     const zip64 = entry.zip64Local === true;
-    const extra = Buffer.alloc(zip64 ? 20 : 0);
+    const zip64Extra = Buffer.alloc(zip64 ? 20 : 0);
     if (zip64) {
-      extra.writeUInt16LE(0x0001, 0);
-      extra.writeUInt16LE(16, 2);
-      extra.writeBigUInt64LE(BigInt(uncompressed), 4);
-      extra.writeBigUInt64LE(BigInt(stored.length), 12);
+      zip64Extra.writeUInt16LE(0x0001, 0);
+      zip64Extra.writeUInt16LE(16, 2);
+      zip64Extra.writeBigUInt64LE(BigInt(uncompressed), 4);
+      zip64Extra.writeBigUInt64LE(BigInt(stored.length), 12);
     }
-    const trailer = Buffer.alloc(flags ? 16 : 0);
-    if (flags) {
+    const extra = Buffer.concat([zip64Extra, entry.localExtra ?? Buffer.alloc(0)]);
+    const centralExtra = entry.centralExtra ?? Buffer.alloc(0);
+    const trailer = Buffer.alloc(descriptor ? 16 : 0);
+    if (descriptor) {
       trailer.writeUInt32LE(0x08074b50, 0);
       trailer.writeUInt32LE(crc, 4);
       trailer.writeUInt32LE(stored.length, 8);
@@ -81,9 +91,9 @@ export function rawZip(entries) {
     local.writeUInt16LE(method, 8);
     local.writeUInt16LE(0, 10);
     local.writeUInt16LE(0, 12);
-    local.writeUInt32LE(flags ? 0 : crc, 14);
-    local.writeUInt32LE(zip64 ? 0xffffffff : flags ? 0 : stored.length, 18);
-    local.writeUInt32LE(zip64 ? 0xffffffff : flags ? 0 : uncompressed, 22);
+    local.writeUInt32LE(descriptor ? 0 : crc, 14);
+    local.writeUInt32LE(zip64 ? 0xffffffff : descriptor ? 0 : stored.length, 18);
+    local.writeUInt32LE(zip64 ? 0xffffffff : descriptor ? 0 : uncompressed, 22);
     local.writeUInt16LE(name.length, 26);
     local.writeUInt16LE(extra.length, 28);
     locals.push(local, name, extra, stored, trailer);
@@ -102,13 +112,13 @@ export function rawZip(entries) {
     head.writeUInt32LE(stored.length, 20);
     head.writeUInt32LE(uncompressed, 24);
     head.writeUInt16LE(name.length, 28);
-    head.writeUInt16LE(0, 30);
+    head.writeUInt16LE(centralExtra.length, 30);
     head.writeUInt16LE(0, 32);
     head.writeUInt16LE(0, 34);
     head.writeUInt16LE(0, 36);
     head.writeUInt32LE(entry.unixMode === undefined ? 0 : (entry.unixMode << 16) >>> 0, 38);
     head.writeUInt32LE(offset, 42);
-    central.push(head, name);
+    central.push(head, name, centralExtra);
 
     offset += local.length + name.length + extra.length + stored.length + trailer.length;
   }

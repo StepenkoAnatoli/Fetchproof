@@ -402,6 +402,44 @@ test('the words for two spellings of one capture name each fold the key makes, w
   assert.ok(TWO_SPELLINGS.endsWith('reads the two as one file, and one that does not (Linux) as two'), TWO_SPELLINGS);
 });
 
+// The phase-2 review of the remote route, round 4, 2026-11-13, R4-F2, R4-F11 and R4-F12: the rename for two spellings
+// printed `git mv` with each name bare - a name holding `$(` ran a command when the line was pasted, and one holding a
+// zero-width space printed escaped and named no file; it said a direct git mv refuses wherever the filesystem reads the
+// two as one file, which for two ASCII letter cases git, with core.ignorecase, does not; it renamed each capture where the
+// folder above them was the misspelled part, which left the folder and the finding as they were; and it named git outside
+// a repository, and where git records the ledger's name already. Commands are printed only for names every shell reads as
+// written that print as themselves, the folder is renamed once, and the words say where git is not the way (ADR-0215,
+// amended).
+test('the rename for two spellings quotes names a shell reads as written, names others in words, renames the folder they part at and names git only where it works (the phase-2 review of the remote route, round 4, 2026-11-13, R4-F2, R4-F11 and R4-F12)', () => {
+  const { misspellingFix } = corpusLib;
+  const cp = (...points) => String.fromCodePoint(...points);
+  const fix = (file, named, options) => misspellingFix({ cited: named, file, named }, options);
+  // An ASCII letter-case pair holding a space: the two commands, each name quoted; the reason names the pairs git refuses.
+  const cased = fix('research/raw/A b.md', 'research/raw/a b.md');
+  assert.ok(cased.includes('git mv "research/raw/A b.md" "research/raw/A b.md.renaming", then git mv "research/raw/A b.md.renaming" "research/raw/a b.md"'), cased);
+  assert.ok(cased.includes('a direct git mv refuses where git takes the two names for two and the filesystem for one (a letter outside ASCII, '
+    + 'a Unicode form, a compatibility form, a default-ignorable code point)'), cased);
+  assert.ok(cased.includes('if git records research/raw/a b.md already (git ls-files lists it) - renamed outside git - rename it on disk alone'), cased);
+  // A name a shell reads in part, or one that prints escaped: named in words, and no command.
+  for (const [file, named] of [['research/raw/A$(echo INJECTED).md', 'research/raw/a$(echo INJECTED).md'],
+    ['research/raw/A`id`.md', 'research/raw/a`id`.md'], [`research/raw/a${cp(0x200b)}.md`, 'research/raw/a.md']]) {
+    const words = fix(file, named);
+    assert.doesNotMatch(words, /git mv\s+["']?research/, words);
+    assert.ok(words.includes(`${file} to a name of its own, then that name to ${named} - typing each name for your shell`), words);
+  }
+  // The folder the two spellings part at, renamed once.
+  const folder = fix('Research/raw/a.md', 'research/raw/a.md');
+  assert.ok(folder.startsWith('rename the folder Research to research, the spelling the ledger records, with git mv in two steps through a name '
+    + 'of its own - git mv "Research" "Research.renaming", then git mv "Research.renaming" "research"'), folder);
+  // Outside a repository no git command; inside one, nothing about outside one.
+  const outside = fix('research/raw/A.md', 'research/raw/a.md', { repository: false });
+  assert.doesNotMatch(outside, /git mv|git ls-files/, outside);
+  assert.ok(outside.startsWith('rename research/raw/A.md to research/raw/a.md, the name the ledger records, on disk, in two steps through a name '
+    + 'of its own - research/raw/A.md to research/raw/A.md.renaming, then to research/raw/a.md'), outside);
+  assert.ok(!fix('research/raw/A.md', 'research/raw/a.md', { repository: true }).includes('outside a repository'));
+  assert.ok(fix('research/raw/A.md', 'research/raw/a.md').includes('and outside a repository rename it on disk in the same two steps'));
+});
+
 test('traceOf joins a row to its fetch and its capture', () => {
   const dir = makePassingProject();
   const corpus = readCorpus(dir);

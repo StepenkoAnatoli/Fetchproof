@@ -10,7 +10,9 @@
 //
 // Every structural refusal is decided from the CENTRAL DIRECTORY, before one byte is
 // inflated: names, duplicates, case collisions, entry count, declared uncompressed total,
-// and per-entry compression ratio. A zip bomb is refused by reading its table of
+// and per-entry compression ratio. A name is judged as every extractor reads it: one an
+// extractor reads in another encoding, or a Unicode Path extra field naming another file, is
+// refused (ADR-0271), so the name judged is the name written. A zip bomb is refused by reading its table of
 // contents, which costs nothing. Each entry's LOCAL HEADER is read before inflation too, and
 // must agree with the directory on what an extractor takes from it (audit F05): the name,
 // the method, encryption, the name's encoding, and - unless a data descriptor defers them
@@ -101,6 +103,17 @@ export function checkEntryName(name) {
   if (name.length > ZIP_LIMITS.maxNameLength) {
     return { ok: false, code: 'ZIP-PATH', kind: 'a name over the length limit', detail: `entry name is ${name.length} characters, over the ${ZIP_LIMITS.maxNameLength} limit` };
   }
+  // The bounds `pathKey` folds a name within, so that the reader admits only names it folds whole, in a time linear in
+  // the name (the phase-2 review of the remote route, round 4, 2026-11-13, R4-F3 and R4-F4; ADR-0215, amended).
+  if (MARK_RUN.test(name)) {
+    return { ok: false, code: 'ZIP-PATH', kind: 'a name holding a long run of combining marks', detail: `entry "${name}" holds a run of more than ${MAX_MARK_RUN} combining marks, past the bound Unicode's normalization is built for (UAX #15); no word needs one, and its fold costs the square of its length` };
+  }
+  if (name.length > SHORT_SEGMENT && NOT_ASCII.test(name)) {
+    const folded = name.normalize('NFKC').length;
+    if (folded > ZIP_LIMITS.maxNameLength) {
+      return { ok: false, code: 'ZIP-PATH', kind: 'a name over the length limit once folded', detail: `entry "${name}" is ${folded} characters in its compatibility form (NFKC), over the ${ZIP_LIMITS.maxNameLength} limit` };
+    }
+  }
   // The escape is deliberate. A literal NUL in source is invisible in every editor,
   // every diff and every review, so the one check whose job is to notice an invisible
   // byte must not itself depend on one having been typed correctly.
@@ -159,6 +172,38 @@ export function checkEntryName(name) {
   }
   return { ok: true };
 }
+
+/**
+ * The names Windows writes for `name` where it does not write `name` itself: each segment's trailing dots and spaces
+ * dropped, as Win32 trims a segment it creates and Python's zipfile strips each part (`_sanitize_windows_name`), with a
+ * character Windows does not allow in a name written as `_`, as Python's zipfile and libarchive write it - and, where
+ * the last segment holds a `:`, also the file before it, whose stream it opens. The reader refuses each such name
+ * (`checkEntryName`), but a refusal of one rule is one kind, so a hundred names ending in a space hid one that Windows
+ * writes as `.git`, `GATE_OFF` or a second brief (the phase-2 review of the remote route, round 4, 2026-11-13, R4-F7):
+ * the validator judges what each is written as too (ADR-0271). An empty list for a name the reader admits. A name
+ * shaped like a short name (`GIT~1`) opens whichever file already holds that alias, which no reading here can say.
+ */
+export function windowsReadings(name) {
+  const text = String(name);
+  const trim = (segments) => segments.map((segment) => segment.replace(/[. ]+$/, '')).filter((segment) => segment !== '').join('/');
+  const underscored = trim(text.split('/').map((segment) => segment.replace(WINDOWS_REFUSES, '_')));
+  const out = new Set([underscored]);
+  const segments = text.split('/');
+  const last = segments.at(-1);
+  if (last.includes(':')) out.add(trim([...segments.slice(0, -1), last.slice(0, last.indexOf(':'))]));
+  out.delete(text);
+  out.delete(text.replace(/\/$/, ''));
+  out.delete('');
+  return [...out];
+}
+
+/**
+ * The characters Windows refuses in a name - `<>:"|?*` and the controls U+0001 to U+001F, the set `checkEntryName`
+ * refuses - which `windowsReadings` writes as `_`, as Python's zipfile (`_sanitize_windows_name`) and libarchive's
+ * Windows writer (`cleanup_pathname_win`, 3.7.2) write the first seven; an extractor writes `_` for a control there or
+ * fails.
+ */
+const WINDOWS_REFUSES = /[<>:"|?*\x01-\x1f]/g;
 
 /** CON, PRN, AUX, NUL, COM0-9 and LPT0-9 (and COM/LPT with a superscript 1-3), with any extension. */
 const DEVICE_NAME = /^(?:con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])(?: *\..*)?$/i;
@@ -245,12 +290,97 @@ const DEFAULT_IGNORABLE_ANYWHERE = /\p{Default_Ignorable_Code_Point}/gu;
  * nested path. No other code point composes or changes case with a `/` - checked over every code
  * point - so any other name is folded whole, and a name's key is always its segments' keys joined
  * by `/`.
+ *
+ * The fold's cost is bounded by what it is given (the phase-2 review of the remote route, round 4,
+ * 2026-11-13, R4-F3 and R4-F4; ADR-0215, amended). NFKC puts a run of combining marks in canonical
+ * order by insertion, so a run in descending class order costs about n*n/2 steps: a ledger line
+ * naming `A` and 64,000 such marks held the validator 46 s, and a longer one would hold it for
+ * hours. And a name holding one slash maker was folded a segment at a time, one call to `normalize`
+ * for each of 500 segments where one did. So a segment is folded only within the bounds an entry
+ * name keeps: at most `ZIP_LIMITS.maxNameLength` units, no run of more than `MAX_MARK_RUN` marks, and
+ * an NFKC no longer than the limit (U+FDFA alone is 18 code points there) - a segment past them is
+ * keyed as it is written, its default-ignorable code points dropped, and matches only that spelling.
+ * The reader refuses such an entry name (`checkEntryName`), so the bound changes no key a package's
+ * names have; a ledger's or a disk's names are not entries and may be anything. A name within the
+ * bounds and with no slash maker is folded in one call; any other is folded in runs - the short
+ * segments between two others in one call, each other segment alone - so the calls grow with the
+ * slash makers and the long segments a name holds, not with its segments.
  */
 export function pathKey(name) {
   const text = String(name).replace(DEFAULT_IGNORABLE_ANYWHERE, '');
-  const compatible = text.normalize('NFKC');
-  if (slashCount(compatible) === slashCount(text)) return casedKey(compatible);
-  return text.split('/').map((segment) => casedKey(segment.normalize('NFKC')).split('/').join(FULLWIDTH_SOLIDUS)).join('/');
+  if (text.length <= ZIP_LIMITS.maxNameLength && !MARK_RUN.test(text) && !SLASH_MAKER.test(text)) {
+    const compatible = text.normalize('NFKC');
+    if (compatible.length <= ZIP_LIMITS.maxNameLength && slashCount(compatible) === slashCount(text)) return casedKey(compatible);
+  }
+  return segmentedKey(text);
+}
+
+/**
+ * The longest run of combining marks (`\p{M}`) the key folds: Unicode's Stream-Safe Text Format allows
+ * no more than 30 non-starters in a row once decomposed (UAX #15, section 13, UAX15-D3), the bound
+ * normalizers are built for. Every code point of a combining class other than 0 is a mark, and one
+ * adds at most three non-starters to a run once decomposed (U+1F82), so a run of 30 marks is at most
+ * about 90 to reorder. Two code points outside the marks decompose to a mark alone - U+FF9E and U+FF9F,
+ * to one of class 8 - and so join the runs on either side; such a run is not counted, and is bounded by
+ * the length instead: no segment longer than `ZIP_LIMITS.maxNameLength` units is folded and no run
+ * crosses a `/`, so it costs at most about half a million steps, a few milliseconds. Read 2026-11-13 with
+ * Python 3.14.7's unicodedata (Unicode 16.0) and Node 24.20.0 (Unicode 17.0); the test reads the two
+ * again on the Node it runs on.
+ */
+export const MAX_MARK_RUN = 30;
+/** A run of more than `MAX_MARK_RUN` combining marks. */
+const MARK_RUN = /\p{M}{31}/u;
+/** A character past ASCII, which NFKC may change. */
+const NOT_ASCII = /\P{ASCII}/u;
+
+/**
+ * The code points whose NFKC holds a `/` - the fullwidth solidus and U+2100, U+2101, U+2105 and U+2106
+ * (read over every code point 2026-11-13 on Node 24.20.0, Unicode 17.0; the test reads it again on the
+ * Node it runs on). Spelled by number, so no character of them is typed here.
+ */
+export const SLASH_MAKERS = Object.freeze([0xff0f, 0x2100, 0x2101, 0x2105, 0x2106]);
+const SLASH_MAKER = new RegExp(`[${SLASH_MAKERS.map((cp) => String.fromCodePoint(cp)).join('')}]`, 'u');
+
+/**
+ * A segment the key does not fold - `pathKey`'s bounds above - and its fold's first step otherwise, NFKC.
+ * A segment of up to 56 units cannot have an NFKC past the limit: no code point's NFKC is longer than 18.
+ */
+const SHORT_SEGMENT = Math.floor(ZIP_LIMITS.maxNameLength / 18);
+
+/** One segment's key, folded alone: within the bounds, folded and a slash it makes kept as U+FF0F; past them, as written. */
+function segmentKey(segment) {
+  if (segment.length > ZIP_LIMITS.maxNameLength || MARK_RUN.test(segment)) return segment;
+  const compatible = segment.normalize('NFKC');
+  if (compatible.length > ZIP_LIMITS.maxNameLength) return segment;
+  return casedKey(compatible).split('/').join(FULLWIDTH_SOLIDUS);
+}
+
+/**
+ * A name's key a segment at a time, for a name past the whole-name bounds or holding a slash maker: each run of short
+ * segments holding neither a slash maker nor a long run of marks folded in one call - the fold never crosses a `/`, so
+ * its key splits where the run splits - and every other segment alone (`segmentKey`). A run whose fold makes a slash
+ * anyway - a slash maker a later Unicode adds, which `SLASH_MAKERS` does not name - is folded a segment at a time.
+ */
+function segmentedKey(text) {
+  const segments = text.split('/');
+  const keys = new Array(segments.length);
+  let from = 0;
+  const foldRun = (to) => {
+    if (to > from) {
+      const compatible = segments.slice(from, to).join('/').normalize('NFKC');
+      const parts = slashCount(compatible) === to - from - 1 ? casedKey(compatible).split('/') : null;
+      for (let at = from; at < to; at += 1) keys[at] = parts ? parts[at - from] : segmentKey(segments[at]);
+    }
+  };
+  for (let at = 0; at < segments.length; at += 1) {
+    const segment = segments[at];
+    if (segment.length <= SHORT_SEGMENT && !SLASH_MAKER.test(segment) && !MARK_RUN.test(segment)) continue;
+    foldRun(at);
+    keys[at] = segmentKey(segment);
+    from = at + 1;
+  }
+  foldRun(segments.length);
+  return keys.join('/');
 }
 
 /** A slash the fold makes inside a segment, as its key keeps it: U+FF0F, which NFKC reads as a slash. */
@@ -535,6 +665,8 @@ export function readCentralDirectory(buf, { limits = ZIP_LIMITS } = {}) {
       // The stored bytes, not the decoded name: two different invalid sequences decode to
       // the same replacement character, and an extractor writes the bytes.
       nameBytes: buf.subarray(at + 46, nameEnd),
+      // The directory record's extra block, which an extractor may read a name from (`unicodePathProblem`).
+      extra: buf.subarray(nameEnd, Math.min(nameEnd + extraLength, buf.length)),
       flags,
       method,
       crc32,
@@ -554,6 +686,88 @@ export function readCentralDirectory(buf, { limits = ZIP_LIMITS } = {}) {
     at = nameEnd + extraLength + commentLength;
   }
   return { entries, totalEntries };
+}
+
+// ---------------------------------------------------------------- the name an extractor writes
+
+/** General-purpose bit 11: the entry's name is UTF-8 (APPNOTE 4.4.4). */
+const UTF8_NAME = 0x800;
+/** Info-ZIP's Unicode Path extra field: a version byte, the CRC-32 of the header's name, then a UTF-8 name. */
+const UNICODE_PATH = 0x7075;
+
+/**
+ * The records of an extra block - a two-byte id, a two-byte size, that many bytes - as every extractor named in
+ * `nameEncodingProblem` walks one: from the start, each record after the one before, and no further than the first record
+ * that runs past the block (Python's zipfile refuses the archive there, libarchive the entry, and 7-Zip and Info-ZIP's
+ * unzip stop reading the block), so a record none of them reads is not read here either.
+ */
+function extraRecords(block) {
+  const out = [];
+  for (let at = 0; at + 4 <= block.length;) {
+    const size = block.readUInt16LE(at + 2);
+    if (at + 4 + size > block.length) break;
+    out.push({ id: block.readUInt16LE(at), data: block.subarray(at + 4, at + 4 + size) });
+    at += 4 + size;
+  }
+  return out;
+}
+
+/**
+ * Why an extractor may write another name for an entry than `name` - the name this reader decoded from `nameBytes`,
+ * the header's bytes - or null. Two roads, each a refusal in words (the phase-2 review of the remote route, round 4,
+ * 2026-11-13, R4-F1; ADR-0271):
+ *
+ * - The header's bytes in another encoding. With bit 11 clear an extractor picks the encoding: Python's zipfile code
+ *   page 437 (`Lib/zipfile/__init__.py`), 7-Zip the system's OEM or ANSI code page (`ZipItem.h`, `GetCodePage`), .NET
+ *   and so Expand-Archive "the current system default code page" (the ZipArchive documentation), and Info-ZIP's unzip,
+ *   for an entry made by FAT, HPFS or NTFS, its own OEM table (`oem2iso_850`, `ebcdic.h`; `Ext_ASCII_TO_Native`,
+ *   `unzpriv.h`), which writes byte 0xD5 as "i" and 0xDC as "_": the bytes `.g`, 0xD5, `t` are `.git` there, and were
+ *   `.g` U+FFFD `t` here, so a `.git` file, `commondir`, `GATE_OFF` and, where case folds, a second brief validated PASS
+ *   with building authorized and were written by unzip (reproduced 2026-11-13, UnZip 6.00 of Git for Windows). Only
+ *   ASCII reads alike in all of them, so a name past ASCII must be flagged UTF-8 - and be UTF-8: flagged and not, it is
+ *   refused by Python, and the same unzip read it through its table again and wrote `.git`. Valid UTF-8 through that
+ *   table makes an `i` or a `_` only with a character after it that is no letter, digit, dot or `_` (read over every
+ *   code point), so it spells none of the kit's names, in each of which such a letter is followed by another.
+ * - A Unicode Path extra field (0x7075) naming another file: an extractor writes the field's name in the entry's place
+ *   - libarchive's tar (Windows' own tar.exe) from the local header, Info-ZIP's unzip, Python's zipfile and 7-Zip from
+ *   the directory record - and the field travelled past every check here, which read the header's name: a `.git`, a
+ *   bare repository, `GATE_OFF` and a second brief written over the reviewed one (reproduced 2026-11-13 with bsdtar
+ *   3.7.2, UnZip 6.00 and Python 3.14.7). Each reads the field under its own conditions - a CRC-32 of the header's name
+ *   (libarchive skips it on request), a version, bit 11 clear (unzip, 7-Zip) - so any field whose name is not the
+ *   header's own bytes is refused, whatever those say; one that repeats them changes nothing, and a writer that restates
+ *   every name (Info-ZIP's zip) still travels. A field too short to hold its version and CRC is refused too: unzip reads
+ *   a name past its end (`getUnicodeData`, `process.c`).
+ *
+ * `nameEncodingProblem` answers the first road for an entry's header, and `unicodePathProblem` the second for one of
+ * its extra blocks, `where` naming the header the block is from, for the words. Each refusal is a `ZIP-PATH` of the kind
+ * `EXTRACTOR_NAME_KIND`. An entry with no stored bytes - one a caller made, not one read from a ZIP - has no header
+ * encoding to judge.
+ */
+export function nameEncodingProblem({ name, nameBytes, flags }) {
+  if (!nameBytes) return null;
+  if ((flags & UTF8_NAME) === 0 && !nameBytes.every((byte) => byte < 0x80)) {
+    return `entry "${name}" is named in bytes past ASCII with no UTF-8 flag (bit 11), so each extractor reads its name in an encoding of its own guess - Python's zipfile as code page 437, Info-ZIP's unzip through its OEM table, which writes byte 0xD5 as "i" and 0xDC as "_" (".g", 0xD5, "t" is .git there), 7-Zip and Windows' own tools in the system's code page - and not one of them as the name judged here`;
+  }
+  if ((flags & UTF8_NAME) !== 0 && !Buffer.from(name, 'utf8').equals(nameBytes)) {
+    return `entry "${name}" is flagged as UTF-8 (bit 11) and its name is not UTF-8: Python's zipfile refuses the archive, libarchive the entry, and an unzip that reads it through its OEM table writes another name (".g", 0xD5, "t" is .git there)`;
+  }
+  return null;
+}
+
+/** The kind of both refusals of a name an extractor writes otherwise (`nameEncodingProblem`, `unicodePathProblem`). */
+export const EXTRACTOR_NAME_KIND = 'a name an extractor writes otherwise';
+
+/** The refusal of an entry's extra block whose Unicode Path field names another file than its header, or null. */
+export function unicodePathProblem({ name, nameBytes }, block, where) {
+  for (const { id, data } of extraRecords(block)) {
+    if (id !== UNICODE_PATH) continue;
+    if (data.length < 5) return `entry "${name}" carries a Unicode Path extra field (0x7075) in its ${where} too short to hold a name: Info-ZIP's unzip reads a name past the field's end`;
+    const restated = data.subarray(5);
+    if (!restated.equals(nameBytes ?? Buffer.from(String(name), 'utf8'))) {
+      return `entry "${name}" carries a Unicode Path extra field (0x7075) in its ${where} naming ${JSON.stringify(restated.toString('utf8'))}: Info-ZIP's unzip, Python's zipfile, 7-Zip and libarchive's tar write that name in the entry's place, not the one listed`;
+    }
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------- structural refusal
@@ -576,6 +790,13 @@ export function inspectEntries(entries, { limits = ZIP_LIMITS } = {}) {
   let totalBytes = 0;
 
   for (const entry of entries) {
+    // The name judged below must be the name an extractor writes (ADR-0271): read alike in every encoding, and named
+    // by no Unicode Path field otherwise.
+    const otherwise = nameEncodingProblem(entry) ?? unicodePathProblem(entry, entry.extra ?? Buffer.alloc(0), 'directory record');
+    if (otherwise) {
+      problems.push({ code: 'ZIP-PATH', kind: EXTRACTOR_NAME_KIND, detail: otherwise, path: entry.name });
+      continue;
+    }
     const named = checkEntryName(entry.name.replace(/\/$/, '') || entry.name);
     if (!named.ok) {
       problems.push({ code: named.code, kind: named.kind, detail: named.detail, path: entry.name });
@@ -709,9 +930,12 @@ const hex = (n) => `0x${n.toString(16).padStart(8, '0')}`;
 /**
  * Judge each entry's local header against its directory record, still before one byte is
  * inflated. Returns problems in `inspectEntries`'s shape. Only what an extractor reads from
- * a local header must agree: a version, a timestamp or an extra field that differ change
- * nothing an extractor writes, so comparing every field would refuse archives ordinary
- * tools read. With bit 3 set the writer did not know the CRC-32 and sizes when it wrote the
+ * a local header must agree: a version or a timestamp that differ change nothing an extractor
+ * writes, so comparing every field would refuse archives ordinary tools read. An extra field is
+ * no longer among them: a Unicode Path field (0x7075) in the local header names the file
+ * libarchive's tar writes, so one naming another file than the entry is refused here, as one in
+ * the directory record is (`unicodePathProblem`; the phase-2 review of the remote route, round 4,
+ * 2026-11-13, R4-F1; ADR-0271). With bit 3 set the writer did not know the CRC-32 and sizes when it wrote the
  * local header, so those fields are not compared; the data descriptor holding them is not
  * read (ADR-0200). A body that, at the directory's compressed size, would run past the end
  * of the file is named as that before anything is compared: the directory's own size is then
@@ -739,6 +963,13 @@ export function inspectLocalHeaders(buf, entries) {
       continue;
     }
     const flags = buf.readUInt16LE(at + 6);
+    // A Unicode Path field in the local header names the file libarchive's tar writes (ADR-0271). Asked only where the
+    // directory record's did not already refuse the entry, so an entry draws one such problem.
+    const local = unicodePathProblem(entry, buf.subarray(nameEnd, start), 'local header');
+    if (local && !unicodePathProblem(entry, entry.extra ?? Buffer.alloc(0), 'directory record')) {
+      problems.push({ code: 'ZIP-PATH', kind: EXTRACTOR_NAME_KIND, detail: local, path: entry.name });
+      continue;
+    }
     if (!(flags & DATA_DESCRIPTOR) && (buf.readUInt32LE(at + 18) === U32_MAX || buf.readUInt32LE(at + 22) === U32_MAX)) {
       problems.push({ code: 'ZIP-READ', kind: 'an entry with ZIP64 sizes in its local header', detail: `entry "${entry.name}" uses ZIP64 size fields in its local header, which this reader does not implement`, path: entry.name });
       continue;

@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { PATHS, HEADERS, resolve, exists, readText, kitCommand, ageInDays } from './core.mjs';
-import { readCorpus, captureOf, traceOf, misspelledCitation, misspellingFix, spellingKey, rawPath } from './corpus.mjs';
+import { readCorpus, captureOf, traceOf, misspelledCitation, misspellingFix, spellingKey, rawPath, TWO_SPELLINGS } from './corpus.mjs';
 import { verifyLedger } from './provenance.mjs';
 import { briefState, judgedSection, JUDGED_SECTIONS } from './brief.mjs';
 import { freshnessDay, supersededRows, hiddenTable } from './checks.mjs';
@@ -448,6 +448,9 @@ export function verifyHandoff(root, { corpus = null, now = new Date() } = {}) {
       // paragraph per capture buries the capture names.
       detail: `${problem.rule}${problem.kind ? `/${problem.kind}` : ''}: ${problem.detail}`,
       kind: problem.kind,
+      // The chain check's rule, a constant of its own: the validator lists each rule's problems as a kind of their own
+      // (the phase-2 review of the remote route, round 4, 2026-11-13, R4-F8; ADR-0263, amended again).
+      rule: problem.rule,
     };
     findings.push(finding);
     // Missing sequence links cannot establish travel or loss while entries are unreadable.
@@ -600,11 +603,18 @@ function gitEntryAbove(dir) {
 }
 
 /**
- * A capture named in two spellings that differ in letter case, Unicode form or a default-ignorable code point alone - by a Raw cell,
- * or by its ledger entry and the file on disk (ADR-0248). Nothing failed to travel and no entry was
- * lost, so neither of those remedies applies, and each sent the operator to the wrong machine or to
- * restore a ledger that was whole. The file and every Raw cell take the name the ledger records. One
- * line per change, naming the rows and entries it settles.
+ * A capture named in two spellings one fold of the key apart - letter case, Unicode form, a compatibility form or a
+ * default-ignorable code point - by a Raw cell, or by its ledger entry and the file on disk (ADR-0248). Nothing failed to
+ * travel and no entry was lost, so neither of those remedies applies, and each sent the operator to the wrong machine or
+ * to restore a ledger that was whole. The file and every Raw cell take the name the ledger records. One line per change,
+ * naming the rows and entries it settles.
+ *
+ * The filesystems that fold each pair are `TWO_SPELLINGS`'s, the words every finding about two spellings shares: this
+ * paragraph named case, Unicode form and default-ignorable code points alone, and Windows and macOS for a pair one
+ * compatibility form apart, which they keep as two files (the phase-2 review of the remote route, round 4, 2026-11-13,
+ * R4-F11). Each line is `misspellingFix`'s, asked again with `repository` (git's answer, which `handoffRemedy` asks):
+ * outside a repository it names no git command, as the remedies beside it print none there (R4-F12). An entry that
+ * carries no names keeps the words it carries.
  *
  * Each line prints through `printable`, a joiner escaped with every other character a terminal draws as
  * nothing: through `printableLine`, which keeps the joiners as typed, two names one zero-width
@@ -613,17 +623,19 @@ function gitEntryAbove(dir) {
  * then say the names are shown escaped, that the escape is not the name, and where `--json` holds them as
  * they are; `git mv` reads no names from a file, so no names file can carry the rename.
  */
-export function misspelledRemedy(misspelled = []) {
+export function misspelledRemedy(misspelled = [], { repository = null } = {}) {
   const byFix = new Map();
-  for (const m of misspelled) byFix.set(m.fix, [...(byFix.get(m.fix) ?? []), m.row ?? `seq ${m.seq}`]);
+  for (const m of misspelled) {
+    const fix = m.file === undefined || m.named === undefined ? m.fix
+      : misspellingFix({ cited: m.cited ?? m.named, file: m.file, named: m.named }, { repository });
+    byFix.set(fix, [...(byFix.get(fix) ?? []), m.row ?? `seq ${m.seq}`]);
+  }
   const changes = [...byFix].map(([fix, who]) => `${who.join(', ')}: ${fix}`);
   const hidden = changes.some((change) => printable(change) !== change);
   return [
-    'A capture is named in two spellings that differ only in letter case, Unicode form or a',
-    'default-ignorable code point. Nothing failed to travel and no ledger entry is lost: a filesystem',
-    'that folds them (Windows and macOS fold case, macOS Unicode form, Mac OS Extended sixteen such',
-    'code points, a Linux folder that folds case every one) reads the two as one file, and one that',
-    'does not (Linux) as two, so this corpus means one thing on one machine and another on the next.',
+    'A capture is named in two spellings that differ only in letter case, Unicode form, a compatibility form or a',
+    'default-ignorable code point. Nothing failed to travel and no ledger entry is lost:',
+    `${TWO_SPELLINGS}, so this corpus means one thing on one machine and another on the next.`,
     'The name the ledger records is the capture\'s - the ledger is evidence and is not rewritten - so',
     'the file and every Raw cell take it:',
     ...(hidden ? [
@@ -642,17 +654,17 @@ export function misspelledRemedy(misspelled = []) {
 /** The remedy is picked from the CAUSE, never printed as a constant. */
 export function handoffRemedy(report) {
   const parts = [];
+  // Whether this is inside a repository at all decides which remedies are even runnable.
+  const { inside: isRepo, refused } = repositoryState(report.root ?? '.');
   if (report.didNotTravel) parts.push(HANDOFF_REMEDY);
   if (report.ledgerLost) parts.push(ledgerLostRemedy());
-  if (report.misspelled?.length) parts.push(misspelledRemedy(report.misspelled));
+  if (report.misspelled?.length) parts.push(misspelledRemedy(report.misspelled, { repository: isRepo }));
   if (report.findings?.some((f) => f.name === 'handoff-evidence-unparsed' && f.kind === 'hidden')) parts.push(HIDDEN_EVIDENCE_REMEDY);
   for (const problem of report.ledgerUnparsed ?? []) {
     parts.push(problem.tail
       ? `${PATHS.ledger} line ${problem.line}: the last line is torn (an interrupted append): ${kitCommand('doctor.mjs', '--fix-arity')} drops it. Run handoff again after repair.`
       : `${PATHS.ledger} line ${problem.line}: a broken line inside the chain cannot be repaired here: restore research/raw/.fetches.jsonl from git, then run handoff again.`);
   }
-  // Whether this is inside a repository at all decides which remedies are even runnable.
-  const { inside: isRepo, refused } = repositoryState(report.root ?? '.');
   if (report.altered?.length) parts.push(alteredRemedy(report.altered.map((e) => e.file), { isRepo, refused }));
   if (report.lineEndings?.length) {
     const attributes = readText(path.join(report.root ?? '.', '.gitattributes')) ?? '';

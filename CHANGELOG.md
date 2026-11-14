@@ -5,6 +5,38 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a ZIP entry's Unicode Path extra field, or a name past ASCII with no UTF-8 flag, no longer carries a `.git`, a
+  repository, `GATE_OFF` or a second brief past the validator; the rename for two spellings prints no command a shell
+  would read in part; a long run of combining marks no longer stalls a validation; a structural fault, a broken manifest
+  or a hundred problems of one rule no longer hide a `.git`, `GATE_OFF` or an entry outside the project; and the producer
+  leaves out a repository split across two folders** (the phase-2 review of the remote route, round 4, 2026-11-13, R4-F1
+  to R4-F12, and a road found while fixing R4-F1; ADR-0271; ADR-0215 and ADR-0263 amended). An entry names its file in
+  its header and may name it again in an Info-ZIP Unicode Path extra field (0x7075), which UnZip, Python's zipfile and
+  7-Zip read from the directory record and libarchive's tar - Windows' own `tar.exe` - from the local header, and write in
+  the entry's place; the validator read the header alone, so an entry listed as a note whose field named
+  `project/.git/config`, a bare repository, `GATE_OFF` or a second brief validated PASS with building authorized. And a
+  name past ASCII with bit 11 clear is read in each extractor's own encoding - UnZip's OEM table writes byte 0xD5 as "i"
+  and 0xDC as "_" - where the validator read it as UTF-8, so `GATE`, 0xDC, `OFF` and a `commondir` so spelled validated
+  PASS too, and Git for Windows' UnZip wrote `GATE_OFF` and a repository. A Unicode Path field may only repeat its
+  header's name now, and a name past ASCII travels only flagged as UTF-8 and UTF-8, as the kit's producer writes every
+  name. The two `git mv` steps the findings about two spellings print named each file bare, so a capture named
+  `A$(echo INJECTED)-...` printed a line that ran `echo INJECTED` in bash and in PowerShell when pasted: a command is
+  printed only for names every shell the kit names reads as written in double quotes, and other names are given in
+  words; where the two spellings part at a folder, the folder is renamed once; a file git already records under the
+  ledger's name is renamed on disk alone; and handoff's remedy names no git outside a repository. NFKC orders a run of
+  combining marks in quadratic time, so a ledger line naming `A` and 64,000 marks held a validation 46 s: a segment is
+  folded only within an entry name's bounds - 1,024 units, no run of more than 30 marks (Unicode's Stream-Safe bound), an
+  NFKC within the limit - and keyed as written past them, the reader refuses an entry name past them, and a name holding
+  a slash maker is folded in runs, where a deep one took 500 calls. The checks that read names alone run however the
+  container or the manifest is faulty; a chain finding's kind carries its rule, so 101 missing captures no longer hide an
+  entry naming a path outside the project; and a name the reader refuses is judged as Windows writes it too, so 150 names
+  ending in a space no longer hide `.git./config`. The name refusal reads a ledger behind a byte-order mark as the chain
+  check does; the producer leaves out a repository split across two folders one key apart, which its own read-back
+  refused; and the producer's refusal and handoff's paragraph for two spellings name a compatibility form with the
+  filesystem that folds it. U+0345 before a mark of a lower class keys apart from its own upper case, the one exception,
+  named now. Preflight's verdicts do not move. Fourteen tests added, offline; two changed, and the test fixtures' writer
+  flags a name past ASCII as UTF-8, as the kit's writer does.
+
 - **Fixed: a link in a cloned project no longer has the collector, `doctor --fix-arity` or a reader read or write
   outside the project; a refusal after a paid page pauses the queue again; the waits after a fetch are bounded and said;
   and the audit family holds its names to its own alphabet** (the phase-2 review of the locks, round 7, 2026-11-13, F1 to

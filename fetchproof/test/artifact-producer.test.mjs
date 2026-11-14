@@ -14,7 +14,7 @@ import {
 } from '../lib/artifact.mjs';
 import { validateArtifact, MANIFEST_PATH, MANIFEST_DIGEST_PATH } from '../lib/artifact-validator.mjs';
 import { openZip } from '../lib/artifact-zip.mjs';
-import { readCorpus, appendRow, parseCapture } from '../lib/corpus.mjs';
+import { readCorpus, appendRow, parseCapture, TWO_SPELLINGS } from '../lib/corpus.mjs';
 import { writeRaw } from '../lib/collect.mjs';
 import { firstFinding } from '../lib/finding.mjs';
 import { collectedProject, approvedProject, IDENTITY, withMachineConfig } from './artifact-fixtures.mjs';
@@ -740,6 +740,63 @@ test('a .git or a HEAD spelled in compatibility forms never travels, and a secon
     } finally {
       fs.rmSync(path.join(research, second), { force: true });
     }
+  }
+});
+
+// The phase-2 review of the remote route, round 4, 2026-11-13, R4-F10: the walk asked each listing whether it holds a
+// repository, so HEAD in `docs/` and a fullwidth x, and `objects` and `refs` (or `commondir`) in `docs/x` - no repository
+// in either listing, one to the reader, which groups folders by key (`gitDirectories`) - were packaged, and the package's
+// own read-back refused it: "regenerate the artifact with a producer that excludes it". The reader's grouping is asked of
+// what the walk collected now, and such a repository is left out in every spelling (ADR-0241).
+test('a repository split across two folders one key apart never travels, and the package passes its own read-back (the phase-2 review of the remote route, round 4, 2026-11-13, R4-F10)', () => {
+  const cp = (...points) => String.fromCodePoint(...points);
+  const NL = String.fromCharCode(10);
+  const shown = (rel) => [...rel].map((c) => { const n = c.codePointAt(0); return n >= 0x20 && n < 0x7f ? c : `<U+${n.toString(16).toUpperCase().padStart(4, '0')}>`; }).join('');
+  const head = `ref: refs/heads/main${NL}`;
+  const cases = {
+    'HEAD in a fullwidth x, objects and refs in x': { [`docs/${cp(0xff58)}/HEAD`]: head, 'docs/x/objects/info/packs': `x${NL}`, 'docs/x/refs/heads/main': `${'1'.repeat(40)}${NL}` },
+    'HEAD in a fullwidth x, commondir in x': { [`docs/${cp(0xff58)}/HEAD`]: head, 'docs/x/commondir': `../common${NL}` },
+    'HEAD in x and a zero-width space, objects and refs in x': { [`docs/x${cp(0x200b)}/HEAD`]: head, 'docs/x/objects/info/packs': `x${NL}`, 'docs/x/refs/heads/main': `${'1'.repeat(40)}${NL}` },
+  };
+  let n = 0;
+  for (const [label, left] of Object.entries(cases)) {
+    const root = collectedProject();
+    for (const [rel, body] of Object.entries(left)) {
+      fs.mkdirSync(path.dirname(resolve(root, rel)), { recursive: true });
+      writeText(resolve(root, rel), body);
+    }
+    const names = collectProjectFiles(root);
+    for (const rel of Object.keys(left)) assert.ok(!names.includes(rel), `${label}: ${shown(rel)} must not be packaged`);
+    const file = path.join(scratch, `split-repository-${n += 1}.zip`);
+    fs.writeFileSync(file, build(root).bytes);
+    const result = validateArtifact({ file, tempRoot: scratch });
+    assert.equal(result.status, 'PASS', `${label}: the package fails its own read-back: ${result.errors.map((e) => `${e.code} ${shown(e.message)}`).join('; ')}`);
+  }
+});
+
+// The phase-2 review of the remote route, round 4, 2026-11-13, R4-F11, the producer's side: its refusal of a capture the
+// ledger names in another spelling said the file is the ledger's "where case or Unicode form folds (Windows, macOS) or a
+// code point HFS+ ignores is dropped" - printed for a pair one fullwidth digit or one zero-width space apart, neither of
+// which that is - and told to `git checkout` the file or rename it, where a rename outside git leaves git the old name. It
+// takes the words every finding about two spellings shares (`TWO_SPELLINGS`) and `misspellingFix`'s rename now.
+test('the producer refuses a capture one compatibility form or one default-ignorable code point from its ledger name in words true of each (the phase-2 review of the remote route, round 4, 2026-11-13, R4-F11)', () => {
+  const cp = (...points) => String.fromCodePoint(...points);
+  const cases = [
+    ['a fullwidth digit', (base) => `${cp(base.codePointAt(0) + 0xfee0)}${base.slice(1)}`, /a compatibility form such as a fullwidth letter [(]a ZFS dataset that normalizes by NFKC[)]/],
+    ['a zero-width space', (base) => `${base.slice(0, -'.md'.length)}${cp(0x200b)}.md`, /a default-ignorable code point/],
+  ];
+  for (const [label, respell, says] of cases) {
+    const root = collectedProject();
+    const named = readCorpus(root).ledger.entries[0].raw;
+    const respelled = `${path.posix.dirname(named)}/${respell(path.posix.basename(named))}`;
+    fs.renameSync(resolve(root, named), path.join(root, ...respelled.split('/')));
+    let refused = null;
+    try { build(root); } catch (err) { refused = err; }
+    assert.equal(refused?.code, 'UNPACKAGEABLE_NAME', `${label}: ${refused?.message ?? 'packaged'}`);
+    assert.match(refused.message, says, `${label}: ${refused.message}`);
+    assert.ok(refused.message.includes(TWO_SPELLINGS), `${label}: ${refused.message}`);
+    assert.ok(refused.message.includes(`rename ${respelled} to ${named}, the name the ledger records, with git mv in two steps through a name of its own`), `${label}: ${refused.message}`);
+    assert.ok(!refused.message.includes('git checkout'), `${label}: ${refused.message}`);
   }
 });
 
