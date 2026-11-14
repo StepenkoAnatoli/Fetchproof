@@ -579,13 +579,14 @@ node fetchproof/bin/selftest.mjs            # all of it
 node fetchproof/bin/selftest.mjs gate hook  # just these files
 ```
 
-2970 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
+2974 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
 the assertions settled (ADR-0021), and each test is raced against a watchdog
 (`FETCHPROOF_TEST_TIMEOUT`, default 60s; a test that says so is given up to ten periods). A
 child process the quote-search and lock-attempt tests wait for is given half of one, in whole
-milliseconds (`CHILD_TIMEOUT`); other children keep a fixed bound of their own, or none, and a
-change to the watchdog does not move them. A full run fails when this file has no line that
-begins with its count and "tests, offline", as when the count is stale.
+milliseconds (`CHILD_TIMEOUT`), and a run of the runner `selftest-cli` starts is given one whole
+period (`TEST_TIMEOUT`); other children keep a fixed bound of their own, or none, and a change
+to the watchdog does not move them. A full run fails when this file has no line that begins
+with its count and "tests, offline", as when the count is stale.
 
 A prerequisite this host cannot provide - no POSIX shell, no git, no python, and no
 Chromium or Chrome for the two LIVE browser tests (`NO-BROWSER`) - is reported as `UNSUP`

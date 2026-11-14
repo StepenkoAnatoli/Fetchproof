@@ -673,10 +673,12 @@ function nextActionsFor(derived) {
  */
 export function writeArtifact(outFile, options) {
   const built = createArtifact(options);
-  fs.mkdirSync(path.dirname(path.resolve(outFile)), { recursive: true });
   // Whole or not at all (ADR-0079), and it matters more here than anywhere: this is the
   // package a workflow uploads and a builder consumes, and re-creating it at a name that
   // already holds one must never trade a good package for a truncated one (2026-09-28).
+  // writeBytes makes the output's folder, after it has refused a name Windows reads as another:
+  // the folder made here first was left behind, empty, by every such refusal (the phase-2 review
+  // of the tests and harness, round 3, 2026-11-14, finding 5; ADR-0267, amended 2026-11-14).
   writeBytes(outFile, built.bytes);
   const validation = validateArtifact({ file: outFile, expectedClientRef: built.manifest.clientRef ?? null });
   return { ...built, file: outFile, validation };

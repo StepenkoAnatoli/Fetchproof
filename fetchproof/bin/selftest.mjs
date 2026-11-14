@@ -95,8 +95,12 @@ if (missingAnchors.length) {
 // Almost every test needs a scratch folder. When the temp folder cannot be used (a
 // read-only TMPDIR, a TMPDIR naming a file) the run used to report hundreds of failures
 // with one cause and never say it (found 2026-09-28: 541 x EACCES). Try it once, first,
-// and name it at the top and again under a red summary. The run still happens, so the
-// count and the result file stay honest.
+// and name it. The run is refused there, exit 2 - misuse, not a red suite, as for the
+// refusals above: the scratch home the run is given (below) is made in that folder, and the
+// run that went on without it kept the operator's real home, so the tests read the machine
+// config and doctor ran the Firecrawl CLI's `--status` under the operator's profile (the
+// phase-2 review of the tests and harness, round 3, 2026-11-14, finding 3; ADR-0123,
+// amended 2026-11-14).
 const tempProblem = (() => {
   const base = tempBase();
   try {
@@ -105,11 +109,14 @@ const tempProblem = (() => {
     fs.rmSync(fs.mkdtempSync(path.join(base, 'fp-selftest-')), { recursive: true, force: true });
     return null;
   } catch (err) {
-    return `the temp folder ${base} cannot be used (${err.code ?? err.message}), so every test that needs a scratch folder fails. `
-      + 'Point TMPDIR (TEMP and TMP on Windows) at a folder this user can write, and run again.';
+    return `the temp folder ${base} cannot be used (${err.code ?? err.message}), so no test was run: the run's scratch home is made there, `
+      + 'and almost every test needs a scratch folder. Point TMPDIR (TEMP and TMP on Windows) at a folder this user can write, and run again.';
   }
 })();
-if (tempProblem) process.stderr.write(`\n${tempProblem}\n\n`);
+if (tempProblem) {
+  process.stderr.write(`selftest: ${tempProblem}\n`);
+  process.exit(2);
+}
 
 // The suite describes the kit, not the machine it runs on (ADR-0123). A test that reads
 // the operator's own settings - the machine config under ~/.agents, a deployed kit there,
@@ -121,8 +128,8 @@ if (tempProblem) process.stderr.write(`\n${tempProblem}\n\n`);
 // What stays is what describes the HOST or this RUN rather than the operator's setup: the
 // result file and the unsupported opt-in (this runner's), the browser the operator pointed
 // the kit at, the gate timeout, the live-test opt-ins, and the harness's own
-// FETCHPROOF_TEST_* seams. If the scratch home cannot be made the temp problem above has
-// already said why, and the real home stays.
+// FETCHPROOF_TEST_* seams. The scratch home is made in the temp folder, which the check
+// above found usable - or the run was refused - so no test runs in the operator's own home.
 const RUN_VARIABLES = new Set(['FETCHPROOF_RESULT_FILE', 'FETCHPROOF_ALLOW_UNSUP', 'FETCHPROOF_BROWSER', 'FETCHPROOF_GATE_TIMEOUT', 'FETCHPROOF_COLLECTION_ENV']);
 const VENDOR_KEYS = new Set(['FIRECRAWL_API_KEY', 'SERPAPI_API_KEY', 'TAVILY_API_KEY']);
 const describesTheRun = (name) => RUN_VARIABLES.has(name) || name.startsWith('FETCHPROOF_TEST_') || name.startsWith('FETCHPROOF_LIVE');
@@ -136,15 +143,13 @@ for (const name of Object.keys(process.env)) {
   const asRead = name.toUpperCase();
   if ((asRead.startsWith('FETCHPROOF_') && !describesTheRun(asRead)) || VENDOR_KEYS.has(asRead)) delete process.env[name];
 }
-if (!tempProblem) {
-  // Through the harness's tempDir, so the run removes it with its other scratch when it ends.
-  const home = tempDir('fp-selftest-home-');
-  process.env.HOME = home;
-  process.env.USERPROFILE = home;
-  if (process.platform === 'win32') {
-    process.env.APPDATA = path.join(home, 'AppData', 'Roaming');
-    process.env.LOCALAPPDATA = path.join(home, 'AppData', 'Local');
-  }
+// Through the harness's tempDir, so the run removes it with its other scratch when it ends.
+const home = tempDir('fp-selftest-home-');
+process.env.HOME = home;
+process.env.USERPROFILE = home;
+if (process.platform === 'win32') {
+  process.env.APPDATA = path.join(home, 'AppData', 'Roaming');
+  process.env.LOCALAPPDATA = path.join(home, 'AppData', 'Local');
 }
 
 /**
@@ -247,7 +252,6 @@ if (blocking) {
     await exitAfterFlush(1);
   }
   process.stdout.write(`\nA red suite stops work. cwd: ${process.cwd()} (started in ${invokedFrom})\n`);
-  if (tempProblem) process.stdout.write(`Likely cause: ${tempProblem}\n`);
   // 653 failures with one cause behind them is one broken machine, not 653 broken tests,
   // and a reader told only the count goes looking in 653 places (found 2026-09-29:
   // a 1 MiB TMPDIR, 646 of 653 failures ENOSPC, no cause named anywhere).

@@ -397,13 +397,33 @@ test('install-hooks --help and CONTEXT.md name the config beside FETCHPROOF_HOME
   }
 });
 
+/**
+ * The parent's environment for a child runner, less the three names that would decide the child's verdict for it -
+ * CI, the unsupported opt-in and the result file - in whatever letter case each is spelled. The runner keeps a name
+ * that describes the run in any case (ADR-0123, amended 2026-11-13), and Windows reads `fetchproof_allow_unsup` as
+ * FETCHPROOF_ALLOW_UNSUP: a filter by the exact name passed it to the child, which waived its unsupported tests and
+ * exited 0, so a hand run with the opt-in spelled so failed the test below (the phase-2 review of the tests and
+ * harness, round 3, 2026-11-14, finding 2; ADR-0123, amended 2026-11-14).
+ */
+function runnerEnv(env = process.env) {
+  const decides = new Set(['CI', 'FETCHPROOF_ALLOW_UNSUP', 'FETCHPROOF_RESULT_FILE']);
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !decides.has(name.toUpperCase())));
+}
+
+// The phase-2 review of the tests and harness, round 3 (2026-11-14), finding 2: the three tests below give their child
+// runner this environment, and a name spelled in another letter case reached it. None of the three does now, in any case.
+test('a child runner of these tests gets neither CI, the unsupported opt-in nor the result file, in any letter case', () => {
+  const given = { ci: 'true', Fetchproof_Allow_Unsup: '1', fetchproof_allow_unsup: '1', FETCHPROOF_RESULT_FILE: 'r.json', fetchproof_result_file: 'r.json', KEPT: 'kept' };
+  assert.deepEqual(runnerEnv(given), { KEPT: 'kept' });
+});
+
 // FETCHPROOF_ALLOW_UNSUP (2026-09-30, ADR-0108): a contributor with no Python can ask for
 // a green LOCAL run, told plainly that it was not a full pass; CI ignores the opt-in, so a
 // missing interpreter there still blocks. Exercised on a real run of one group that needs
 // Python, on a host the harness reports as having none.
 test('FETCHPROOF_ALLOW_UNSUP lets a local run without Python pass, says so, and is ignored in CI', () => {
   const selftest = path.join(KIT_ROOT, 'bin', 'selftest.mjs');
-  const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !['CI', 'FETCHPROOF_ALLOW_UNSUP', 'FETCHPROOF_RESULT_FILE'].includes(k)));
+  const base = runnerEnv();
   const suite = (extra) => spawnSync(process.execPath, [selftest, 'canonical-float-policy'], {
     cwd: path.resolve(KIT_ROOT, '..'), encoding: 'utf8', timeout: 120_000,
     env: { ...base, FETCHPROOF_TEST_NO_PYTHON: '1', ...extra },
@@ -453,7 +473,7 @@ test('the run has a scratch home and none of the operator\'s kit variables or ve
 // stands in for the old Node.
 test('below the Node floor selftest refuses before any test runs, exit 2, naming the floor', () => {
   const selftest = path.join(KIT_ROOT, 'bin', 'selftest.mjs');
-  const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !['CI', 'FETCHPROOF_ALLOW_UNSUP', 'FETCHPROOF_RESULT_FILE'].includes(k)));
+  const base = runnerEnv();
   const old = spawnSync(process.execPath, [selftest, 'canonical-float-policy'], {
     cwd: path.resolve(KIT_ROOT, '..'), encoding: 'utf8', timeout: 120_000, env: { ...base, FETCHPROOF_TEST_NODE_VERSION: '20.11.0' },
   });
@@ -489,7 +509,7 @@ test('the advice given to a Node below 22 names only builds doctor passes, and t
 // reporting" beside a green step (break-test 2026-10-02).
 test('a result file that cannot be written is named, and a green run exits 2 for it', () => {
   const selftest = path.join(KIT_ROOT, 'bin', 'selftest.mjs');
-  const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !['CI', 'FETCHPROOF_ALLOW_UNSUP', 'FETCHPROOF_RESULT_FILE'].includes(k)));
+  const base = runnerEnv();
   const target = path.join(tempDir('fp-result-'), 'no-such-folder', 'result.json');
   const r = spawnSync(process.execPath, [selftest, 'canonical-float-policy'], {
     cwd: path.resolve(KIT_ROOT, '..'), encoding: 'utf8', timeout: 120_000, env: { ...base, FETCHPROOF_RESULT_FILE: target },

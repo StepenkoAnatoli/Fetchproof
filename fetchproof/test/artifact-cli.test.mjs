@@ -6,6 +6,7 @@
 // that returns FAIL and a CLI that exits 0 anyway is a green suite and a broken gate.
 
 import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { test, describe, assert, fs, path, cleanup, KIT_ROOT } from './harness.mjs';
 import { sha256 } from '../lib/core.mjs';
 import { createArtifact } from '../lib/artifact.mjs';
@@ -503,6 +504,62 @@ test('create names a write the environment refuses by its cause, not by the scra
   assert.ok(!r.err.includes('.tmp-'), `the refusal named the scratch file, which is gone:\n${r.err}`);
   assert.doesNotMatch(r.err, /^\s+at /m, r.err);
   assert.deepEqual(fs.readdirSync(dir), [], 'the refused write left a file');
+});
+
+const CREATE_FLAGS = ['--repository', 'example-org/example-project', '--ref', 'main',
+  '--commit', '0123456789abcdef0123456789abcdef01234567', '--workflow', 'start-research.yml', '--run-id', '35548135379'];
+
+// The phase-2 review of the tests and harness, round 3 (2026-11-14), finding 4, a regression of the test above's change:
+// the catch asked writeFailure about every error, and the packaging before the write refuses a link out of the project
+// with OUTSIDE_PROJECT, a code writeFailure knows as a write's, so the refusal that names the link and says to remove it
+// read "could not write a file: OUTSIDE_PROJECT (...)", and a project file the kit could not read was named one it could
+// not write. Only an error the write raised is named as a refused write now (ADR-0267, amended 2026-11-14). The link is a
+// junction on Windows, which needs no privilege, and a symbolic link elsewhere; the read is refused through a loader with
+// the EACCES the host would give, so the case runs on every platform and as any user.
+test('create keeps a packaging refusal\'s own words, and names only a refused write as one', () => {
+  const LF = String.fromCharCode(10);
+  const out = tempDir('fp-cli-packaging-');
+  const outside = tempDir('fp-cli-outside-');
+  fs.writeFileSync(path.join(outside, 'notes.md'), `kept outside the project${LF}`);
+  const linked = approvedProject();
+  fs.mkdirSync(path.join(linked, 'docs'), { recursive: true });
+  fs.symlinkSync(outside, path.join(linked, 'docs', 'shared'), 'junction');
+  const link = run(['create', '--root', linked, '--output', path.join(out, 'linked.zip'), ...CREATE_FLAGS]);
+  assert.equal(link.code, 3, `${link.out}${link.err}`);
+  assert.ok(link.err.includes('docs/shared is a link to somewhere outside the project'), link.err);
+  assert.ok(link.err.includes('Remove the link, or replace it with the file itself.'), link.err);
+  assert.doesNotMatch(link.err, /could not write/, link.err);
+
+  const unreadable = approvedProject();
+  fs.mkdirSync(path.join(unreadable, 'docs'), { recursive: true });
+  fs.writeFileSync(path.join(unreadable, 'docs', 'unreadable.md'), `notes${LF}`);
+  const loader = path.join(tempDir('fp-cli-loader-'), 'eacces.mjs');
+  fs.writeFileSync(loader, ["import fs from 'node:fs';", 'const read = fs.readFileSync;', 'fs.readFileSync = (file, ...rest) => {',
+    "  if (String(file).endsWith('unreadable.md')) throw Object.assign(new Error('EACCES: permission denied, open ' + JSON.stringify(String(file))), { code: 'EACCES', errno: -13, syscall: 'open', path: String(file) });",
+    '  return read(file, ...rest);', '};', ''].join(LF));
+  const read = run(['create', '--root', unreadable, '--output', path.join(out, 'unreadable.zip'), ...CREATE_FLAGS],
+    { env: { ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(loader).href}` } });
+  assert.equal(read.code, 3, `${read.out}${read.err}`);
+  assert.match(read.err, /EACCES: permission denied, open .*unreadable\.md/, read.err);
+  assert.doesNotMatch(read.err, /could not write/, read.err);
+  assert.deepEqual(fs.readdirSync(out), [], 'a package was written');
+});
+
+// The phase-2 review of the tests and harness, round 3 (2026-11-14), finding 5: ADR-0267 says a name Windows reads as
+// another is refused with nothing written and no folder made, and create made the output's folder before the write
+// refused the name, so the folder was left, empty - two of them for `new/sub/NUL`. writeBytes makes it, after its check,
+// which the trailing dot shares (ADR-0267, amended 2026-11-14). Off Windows NUL is a name, and the package is written.
+test('create refuses a Windows device name for --output there without making its folder', () => {
+  const folder = path.join(tempDir('fp-cli-windows-name-'), 'new', 'sub');
+  const r = run(['create', '--root', approvedProject(), '--output', path.join(folder, 'NUL'), ...CREATE_FLAGS]);
+  if (process.platform === 'win32') {
+    assert.equal(r.code, 3, `${r.out}${r.err}`);
+    assert.ok(r.err.includes(`could not write ${path.join(folder, 'NUL')}: WINDOWS_DEVICE_NAME (`), r.err);
+    assert.equal(fs.existsSync(path.dirname(folder)), false, 'the refused write made the output\'s folder');
+  } else {
+    assert.equal(r.code, 0, `${r.out}${r.err}`);
+    assert.ok(fs.existsSync(path.join(folder, 'NUL')), 'NUL was not written where it is a name');
+  }
 });
 
 test('create leaves the source artifact of a previous run untouched', () => {

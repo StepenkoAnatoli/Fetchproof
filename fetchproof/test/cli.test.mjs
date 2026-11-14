@@ -2505,16 +2505,19 @@ test('brief, timeline, prior and audit refuse a folder that is not a research pr
 // Found 2026-09-28 (gap sweep): with a temp folder the suite cannot write (uid nobody,
 // TMPDIR read-only) the run reported 541 failures, every one EACCES, and nothing said the
 // cause was one setting. The runner now tries the temp folder once, first, and names it
-// and the fix at the top and again under the red summary.
+// and the fix. Since 2026-11-14 it refuses the run there, exit 2, before any test: the run's
+// scratch home is made in that folder, and the run that went on, naming it at the top and
+// again under the red summary, did so in the operator's real home (the phase-2 review of the
+// tests and harness, round 3, finding 3; ADR-0123, amended 2026-11-14).
 test('an unusable temp folder is named once, with the fix, not left to hundreds of failures', () => {
   const file = path.join(tempDir('fp-tmp-file-'), 'not-a-folder');
   fs.writeFileSync(file, 'a regular file where the temp folder should be\n');
   const r = run('selftest.mjs', ['artifact-cli'], { root: tempDir('fp-tmp-cwd-'), env: { TMPDIR: file, TEMP: file, TMP: file } });
-  assert.notEqual(r.status, 0, 'a run that could not create a scratch folder passed');
-  const said = r.all.split(file).length - 1;
-  assert.ok(said >= 2, `the temp folder was not named at the top and in the summary (${said}x):\n${r.all.slice(0, 600)}`);
-  assert.match(r.all, /temp folder/);
-  assert.match(r.all, /TMPDIR/);
+  assert.equal(r.status, 2, `a run that could not create a scratch folder was not refused:\n${r.all.slice(0, 600)}`);
+  assert.ok(r.err.includes(file), `the temp folder was not named:\n${r.all.slice(0, 600)}`);
+  assert.match(r.err, /temp folder/);
+  assert.match(r.err, /TMPDIR/);
+  assert.doesNotMatch(r.out, /passed, \d+ failed/, `tests ran in a run that could not make its scratch home:\n${r.out.slice(0, 600)}`);
 });
 
 // Found 2026-09-28 (an outside break-test, F-03; confirmed as uid nobody in a read-only
@@ -2752,12 +2755,18 @@ test('on Windows an ENOENT for a path holding a name with a character Windows re
 // --out NUL` - the Windows way to discard an output - wrote a real file named NUL and said "wrote", and that file,
 // `report.` and `report ` were ones cmd and PowerShell could not remove. writeBytes refuses such a last name on Windows
 // before it writes anything, folder included, and writeFailure names it (ADR-0267). Asked as Windows on every platform.
+// The phase-2 review of the tests and harness, round 3 (2026-11-14), finding 1: Microsoft lists CONIN$ and CONOUT$ among
+// the DOS device names and says a colon after one is ignored, and neither was refused - `--out CONOUT$` was written
+// and said "wrote", and `--out NUL:` went as far as the rename, which Windows answered EINVAL, a Node stack. Finding 6:
+// the words said "another program opens the device", which Windows 11 does not do for a name with an extension or for
+// COM0 and LPT0 (ADR-0267, amended 2026-11-14).
 test('on Windows a write to a device name, or to a name ending in a dot or a space, is refused by name before anything is written', () => {
   const dir = path.join(tempDir('fp-windows-names-'), 'out');
-  const device = 'Windows reserves the name for a device - CON, PRN, AUX, NUL, COM0-9 or LPT0-9, with any extension - so another program opens the device, not a file of that name';
+  const device = "the name is a Windows device's in Microsoft's documentation - CON, PRN, AUX, NUL, CONIN$, CONOUT$, or COM or LPT with a digit - alone or with an extension or a colon after it, and the kit does not write it";
   const dropped = 'Windows drops a dot or a space at the end of a name, so another program opens the name without it, not this file';
   const cases = [['NUL', device], ['nul', device], ['CON.warc.gz', device], ['aux .json', device], ['COM1', device], ['COM0', device],
-    ['lpt9.txt', device], [`com${String.fromCharCode(0xb9)}`, device], ['report.', dropped], ['report ', dropped], ['a.warc.gz.', dropped]];
+    ['lpt9.txt', device], [`com${String.fromCharCode(0xb9)}`, device], ['report.', dropped], ['report ', dropped], ['a.warc.gz.', dropped],
+    ['CONOUT$', device], ['conin$', device], ['CoNoUt$.log', device], ['NUL:', device], ['con:', device], ['COM1:', device], ['CONOUT$:', device]];
   for (const [name, why] of cases) {
     const file = path.join(dir, name);
     let refused = null;
@@ -2767,7 +2776,7 @@ test('on Windows a write to a device name, or to a name ending in a dot or a spa
   }
   assert.equal(fs.existsSync(dir), false, 'a refused write made its folder, or a file in it');
   // Names only like them are names, asked as Windows too.
-  for (const name of ['NULL', 'console.md', 'nul-export.warc.gz', 'COM10', 'report.d', 'con-1.zip']) {
+  for (const name of ['NULL', 'console.md', 'nul-export.warc.gz', 'COM10', 'report.d', 'con-1.zip', 'CONIN', 'conout$x']) {
     const file = path.join(dir, name);
     writeBytes(file, 'body\n', 'utf8', { platform: 'win32' });
     assert.equal(fs.readFileSync(file, 'utf8'), 'body\n', JSON.stringify(name));

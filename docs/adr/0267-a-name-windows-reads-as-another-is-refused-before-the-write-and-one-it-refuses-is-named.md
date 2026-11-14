@@ -103,3 +103,66 @@ cause - the length, which export-warc and new-project state - was never said. A 
 Windows stops reading a device's name with an extension as the device on every version the kit supports, or Node stops
 opening paths through the long-path prefix; an operator needs an NTFS stream, or a folder named so, as an output; or
 the colon's EINVAL is taken up, which may want the same refusal before the write.
+
+## Amendment, 2026-11-14 - the device set is Microsoft's, a colon included; only a write's error is a refused write; no folder is made
+
+The phase-2 review of the tests and harness, round 3 (2026-11-14), findings 1, 4, 5 and 6 (a review of 1dd69e1, this
+record's commit). No flag, code, exit or file format is added: CONIN$, CONOUT$ and a colon after a device's name join
+the refusal this record lifted the freeze for, under its own code, and the rest are bug fixes and words under ADR-0117.
+
+1. **The set is closed from Microsoft's documentation, a colon included** (finding 1). Microsoft's "RtlIsDosDeviceName_U
+   function" (learn.microsoft.com/en-us/windows/win32/devnotes/rtlisdosdevicename_u, dated 2023-08-30, read 2026-11-14)
+   lists the DOS device names as LPTn, COMn, PRN, AUX, NUL, CON, CONIN$ and CONOUT$, n a digit, and says a colon after
+   one is ignored; "Naming Files, Paths, and Namespaces" (learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file,
+   updated 2025-04-11) reserves CON, PRN, AUX, NUL, COM1 to COM9 and LPT1 to LPT9, and COM and LPT with a superscript 1
+   to 3, which it says Windows reads as digits, and says to avoid them followed by an extension. Decision 1's set missed
+   two of those names and the colon. `export-warc --out <folder>/CONOUT$` and `artifact create --output` with it said
+   "wrote", and `researcher-release fi-validate --report` wrote it without a word - CONIN$ the same - over a name cmd
+   opens as the console when it is named alone; and `--out <folder>/NUL:`, a device in its DOS spelling, reached the
+   scratch file, whose rename Windows answered EINVAL: a Node stack and exit 1, with an empty `.NUL` left beside the
+   target (`artifact create`: exit 3 and Node's words naming the scratch). On Windows `writeBytes` now refuses, before
+   anything is written, a last name that is CON, PRN, AUX, NUL, CONIN$, CONOUT$, COM0 to COM9, LPT0 to LPT9, or COM or
+   LPT with a superscript 1 to 3, in any letter case, alone or followed - after any spaces - by an extension or by a
+   colon and what follows it.
+   - COM0 and LPT0 stay refused. The first page's "n is a digit" takes in 0; the second lists 1 to 9, and Windows 11
+     makes both names files (the review's verifier: `RtlIsDosDeviceName_U` answers 0 for them). They are kept as ADR-0197
+     keeps them for a ZIP entry: a precaution that costs two names nobody is known to need.
+   - A colon elsewhere in a name is still the other defect the rejected "colon in the character rule" names: only a
+     device's name with its colon, which Windows reads as the device, is refused here, so the trigger's EINVAL is taken up
+     for that spelling alone. `NUL:x`, which met the same EINVAL, is refused with it.
+   - The ZIP entry rule (ADR-0197) is not changed here: it refuses every colon already, and CONIN$ and CONOUT$ are not in
+     its set. Decision 1's "the set ADR-0197 refuses for a ZIP entry" reads: that set, and CONIN$ and CONOUT$.
+   - Decision 1's "No name the kit derives is one" was untrue of one (the review's coverage): a request's plan and result
+     files are named by its id, which REQUEST_ID lets be nul, con, aux, prn, com0 to com9 or lpt0 to lpt9, and on Windows
+     those are refused as an operator's name is.
+2. **The words claim no more than the documentation** (finding 6). The refusal read "Windows reserves the name for a
+   device - CON, PRN, AUX, NUL, COM0-9 or LPT0-9, with any extension - so another program opens the device, not a file
+   of that name", which is untrue on Windows 11 of a name with an extension and of COM0 and LPT0: cmd's `type` printed
+   the file for con.warc.gz, NUL.txt, aux.json, COM0 and LPT0, and there even CON, AUX, PRN, COMn and LPTn named with
+   their folder are files - only NUL is the device in every spelling (the review's verifier, through
+   `RtlIsDosDeviceName_U` and `GetFullPathNameW`). Microsoft's naming page still calls NUL.txt equivalent to NUL. It
+   reads now: "the name is a Windows device's in Microsoft's documentation - CON, PRN, AUX, NUL, CONIN$, CONOUT$, or COM
+   or LPT with a digit - alone or with an extension or a colon after it, and the kit does not write it". Why the kit
+   refuses a name with an extension stands as decision 1 and the rejected "bare only" give it.
+3. **Only an error a write raised is a refused write** (finding 4). Decision 3's catch asked `writeFailure` about every
+   error, and its try holds the packaging too, which reads the whole project and refuses with codes of its own -
+   OUTSIDE_PROJECT among them, a code `WRITE_REFUSALS` holds for the capture write. So a link out of the project under
+   research/ or docs/, refused with its name and "Remove the link, or replace it with the file itself", read "could not
+   write a file: OUTSIDE_PROJECT (a link in the path leads out of the project, and the kit writes only inside it)", and a
+   project file the kit could not read (EACCES, EPERM, EBUSY) was named one it could not write. The catch asks
+   `writeFailure` now only about an error the write raised - one with a target, which `writeBytes` gives its own
+   refusals and every error of the scratch file and the rename it rethrows, or a mkdir's, for the folder it makes - and
+   every other error keeps its message, escaped, as decision 3 says. Rejected: **a code of its own for the packager's
+   link refusal** (the review's further step): the narrowed catch keeps the two apart where they met, and a renamed
+   code would be a second change for the one defect.
+4. **No folder is made** (finding 5). Decision 1's "Nothing is written, no folder is made" was untrue of `artifact
+   create`: `writeArtifact` made the output's folder before `writeBytes` judged the name, so `--output <new>/NUL`,
+   `<new>/report.` or `<new>/sub/CON.zip` exited 3 with the name refused and left the new folders, empty. Its own mkdir
+   is gone: `writeBytes` makes the folder, with the same recursive mkdir, after its check. Rejected: **narrowing the
+   sentence to `writeBytes`** (the review's other fix): an empty folder would be left behind every such refusal, which
+   is what the sentence promises against.
+5. **Pinned.** cli.test asks `writeBytes` as Windows for CONOUT$, conin$, a CONOUT$ with an extension, NUL:, con:, COM1:
+   and CONOUT$: (refused, in the new words) and for CONIN and conout$x (written); warc.test runs export-warc with CONOUT$
+   and NUL: (refused on Windows with nothing left, written elsewhere); artifact-cli runs `create` on a project with a
+   link out of it and on one whose file's read is refused with Node's EACCES (each in its own words, never "could not
+   write") on every platform, and with `--output <new>/sub/NUL` on Windows (exit 3, no folder made).

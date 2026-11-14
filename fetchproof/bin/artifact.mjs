@@ -234,7 +234,12 @@ if (command === 'create') {
     // scratch file writeBytes had already removed, and not the cause - for a name over 255 characters on Windows, the
     // length (the phase-2 review of the tests and harness, round 2, 2026-11-13, finding 7; ADR-0267). The operator's
     // path in it prints as typed where it can (ADR-0218, amended 2026-11-13); any other error, by its message, escaped.
-    const refused = writeFailure(err);
+    // Only an error a write raised is asked: writeBytes gives its target to its own refusals and to every error of the
+    // scratch file and the rename it rethrows, and the folder it makes fails a mkdir. The packaging before the write
+    // reads the whole project and refuses with codes of its own, one of them OUTSIDE_PROJECT, which writeFailure knows
+    // as a write's: a link out of the project lost its name and its remedy to "could not write a file", and a file the
+    // kit could not read was named one it could not write (round 3, 2026-11-14, finding 4; ADR-0267, amended 2026-11-14).
+    const refused = (err?.target !== undefined || err?.syscall === 'mkdir') ? writeFailure(err) : null;
     const said = refused === null ? printableLine(err.message) : (printsAsTyped(refused) ? refused : printableLine(refused));
     process.stderr.write(`could not package ${root}: ${said}\n`);
     await exitAfterFlush(EXIT.BLOCKED);

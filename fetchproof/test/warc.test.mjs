@@ -157,12 +157,14 @@ test('--out holding a character Windows refuses is named there, and written wher
 // The phase-2 review of the tests and harness, round 2 (2026-11-13), finding 6: on Windows `--out NUL` - the way to
 // discard an output there - wrote a real file named NUL, which cmd's del could not remove, and said "wrote"; so did a
 // name ending in a dot or a space (ADR-0267). Refused there by name before anything is written; elsewhere each is a
-// name, and written.
+// name, and written. Round 3 (2026-11-14), finding 1: `--out CONOUT$`, the console's name, said "wrote", and `--out
+// NUL:` - a device's name with its colon - ended in a Node stack at the rename (ADR-0267, amended 2026-11-14).
 test('--out naming a Windows device, or ending in a dot or a space, is refused there before anything is written', () => {
   const bin = fileURLToPath(new URL('../bin/export-warc.mjs', import.meta.url));
   const dir = makePassingProject();
   const out = tempDir('fp-warc-devices-');
-  const cases = [['NUL', 'WINDOWS_DEVICE_NAME'], ['CON.warc.gz', 'WINDOWS_DEVICE_NAME'], ['report.', 'WINDOWS_TRAILING_DOT'], ['report ', 'WINDOWS_TRAILING_DOT']];
+  const cases = [['NUL', 'WINDOWS_DEVICE_NAME'], ['CON.warc.gz', 'WINDOWS_DEVICE_NAME'], ['report.', 'WINDOWS_TRAILING_DOT'], ['report ', 'WINDOWS_TRAILING_DOT'],
+    ['CONOUT$', 'WINDOWS_DEVICE_NAME'], ['NUL:', 'WINDOWS_DEVICE_NAME']];
   for (const [name, code] of cases) {
     const r = spawnSync(process.execPath, [bin, '--out', path.join(out, name)], { cwd: dir, encoding: 'utf8' });
     if (process.platform === 'win32') {

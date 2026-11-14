@@ -713,16 +713,21 @@ export function removeRetrying(dir, { rm = fs.rmSync, sleep = sleepSync, platfor
 }
 
 // A name Windows reads as another is refused there before anything is written: a device's - CON, PRN, AUX, NUL,
-// COM0-9 or LPT0-9, or COM or LPT with a superscript 1 to 3, with any extension, the names the kit refuses for a ZIP
-// entry - or one that ends in a dot or a space, which Windows drops. Node opens every path through the long-path
-// prefix, which turns both rules off, so `export-warc --out NUL` - the Windows way to discard an output - wrote a real
-// file named NUL and said "wrote", and that file, `report.` and `report ` were ones cmd's del and PowerShell's
-// Remove-Item could not remove (the phase-2 review of the tests and harness, round 2, 2026-11-13, finding 6;
-// ADR-0267). The last name only: every name the kit derives is clear of both, so the writers this reaches are the
-// ones that write a name the operator gives - export-warc --out, researcher-release fi-validate --report and
-// artifact create --output.
+// COM0-9 or LPT0-9, or COM or LPT with a superscript 1 to 3, the names the kit refuses for a ZIP entry, and CONIN$ and
+// CONOUT$, the console's - alone or with an extension or a colon after it, or one that ends in a dot or a space,
+// which Windows drops. Node opens every path through the long-path prefix, which turns both rules off, so
+// `export-warc --out NUL` - the Windows way to discard an output - wrote a real file named NUL and said "wrote", and
+// that file, `report.` and `report ` were ones cmd's del and PowerShell's Remove-Item could not remove (the phase-2
+// review of the tests and harness, round 2, 2026-11-13, finding 6; ADR-0267). Microsoft lists CONIN$ and CONOUT$
+// among the DOS device names and says a colon after one is ignored ("RtlIsDosDeviceName_U function", 2023-08-30):
+// `--out CONOUT$` said "wrote", and `--out NUL:` reached the scratch file, where Windows answered the rename EINVAL
+// and the command ended in a Node stack (round 3, 2026-11-14, finding 1; ADR-0267, amended 2026-11-14). The last
+// name only: the writers this reaches are the ones that write a name the operator gives - export-warc --out,
+// researcher-release fi-validate --report and artifact create --output - and, of the names the kit derives, a
+// request's plan and result files, named by its id, which REQUEST_ID lets be nul, con, aux, prn, com0 to com9 or
+// lpt0 to lpt9. `[$]` is a dollar sign, not the end of the name.
 const SUPERSCRIPT_DIGITS = String.fromCharCode(0xb9, 0xb2, 0xb3);
-const WINDOWS_DEVICE_NAME = new RegExp(`^(?:con|prn|aux|nul|com[0-9${SUPERSCRIPT_DIGITS}]|lpt[0-9${SUPERSCRIPT_DIGITS}])(?: *[.].*)?$`, 'i');
+const WINDOWS_DEVICE_NAME = new RegExp(`^(?:con|prn|aux|nul|conin[$]|conout[$]|com[0-9${SUPERSCRIPT_DIGITS}]|lpt[0-9${SUPERSCRIPT_DIGITS}])(?: *[.:].*)?$`, 'i');
 
 /** The code `writeFailure` names it by when Windows would read the last name of `p` as another; else null. */
 function nameWindowsReadsAsAnother(p, platform) {
@@ -879,8 +884,11 @@ const WRITE_REFUSALS = Object.freeze({
   EEXIST: 'something already exists where a folder should be',
   EBUSY: 'the file is in use by another process',
   OUTSIDE_PROJECT: 'a link in the path leads out of the project, and the kit writes only inside it',
-  // The kit's, as OUTSIDE_PROJECT is: `writeBytes` refuses such a name on Windows before it writes (ADR-0267).
-  WINDOWS_DEVICE_NAME: 'Windows reserves the name for a device - CON, PRN, AUX, NUL, COM0-9 or LPT0-9, with any extension - so another program opens the device, not a file of that name',
+  // The kit's, as OUTSIDE_PROJECT is: `writeBytes` refuses such a name on Windows before it writes (ADR-0267). The device
+  // words claim no more than Microsoft's documentation: "so another program opens the device" was untrue on Windows 11 of
+  // a name with an extension and of COM0 and LPT0, which it makes as files (the phase-2 review of the tests and harness,
+  // round 3, 2026-11-14, finding 6; ADR-0267, amended 2026-11-14).
+  WINDOWS_DEVICE_NAME: "the name is a Windows device's in Microsoft's documentation - CON, PRN, AUX, NUL, CONIN$, CONOUT$, or COM or LPT with a digit - alone or with an extension or a colon after it, and the kit does not write it",
   WINDOWS_TRAILING_DOT: 'Windows drops a dot or a space at the end of a name, so another program opens the name without it, not this file',
 });
 

@@ -5,6 +5,33 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a suite run whose temp folder cannot be used is refused, where it ran on in the operator's own home; a child
+  runner of the tests loses the run's own variables in any letter case; on Windows CONIN$, CONOUT$ and a device's name
+  with a colon are refused before the write, in words that claim no more than Microsoft's documentation; `artifact
+  create` keeps a packaging refusal's own words and leaves no folder behind a refused name; and the README names the
+  runs of the runner the watchdog moves** (the phase-2 review of the tests and harness, round 3, 2026-11-14, findings 1
+  to 7; ADR-0267, ADR-0123 and ADR-0247 amended). The runner makes the run's scratch home in the temp folder, and when
+  that folder could not be used - TEMP naming a file, a read-only folder - it said so and ran on with the operator's
+  HOME, USERPROFILE and APPDATA, so the tests read the machine config and doctor ran the Firecrawl CLI's `--status`
+  under the operator's profile; such a run is refused now, exit 2, before any test, naming the folder and the fix. The
+  tests that start a child runner left CI, `FETCHPROOF_ALLOW_UNSUP` and `FETCHPROOF_RESULT_FILE` out by their exact
+  names, which the runner keeps and Windows reads in any case, so a hand run with `fetchproof_allow_unsup=1` failed a
+  support-policy test and a result file so spelled was written over by selftest-cli's children; they go in any case
+  now. Microsoft lists CONIN$ and CONOUT$ among the DOS device names and says a colon after one is ignored:
+  `export-warc --out <folder>/CONOUT$` said "wrote", and `--out <folder>/NUL:` ended in a Node stack at the rename and
+  left an empty `.NUL`; both are refused by name now, as are the same names for `artifact create --output` and
+  `researcher-release fi-validate --report`. The refusal said "so another program opens the device", which Windows 11
+  does not do for a name with an extension or for COM0 and LPT0; it says the name is a device's in Microsoft's
+  documentation. `artifact create` asked `writeFailure` about every error, and the packager refuses a link out of the
+  project with OUTSIDE_PROJECT, a code `writeFailure` knows as a write's, so that refusal lost the link's name and
+  "Remove the link" to "could not write a file", and a project file the kit could not read was named one it could not
+  write; only an error the write raised is a refused write now. And it made the output's folder before `writeBytes`
+  judged the name, so `--output <new>/NUL` left `<new>`, empty, where ADR-0267 says no folder is made; `writeBytes`
+  makes it, after its check. The kit README, and this file's note of 2026-11-13 on the watchdog, said a change to the
+  watchdog moves no child but those given half of it; selftest-cli's runs of the runner are given one whole period,
+  and both say so. Preflight's verdicts do not move. Four tests added, offline; three changed, and
+  six more give their child runner an environment built by the new rule.
+
 - **Fixed: a ZIP entry's Unicode Path extra field, or a name past ASCII with no UTF-8 flag, no longer carries a `.git`, a
   repository, `GATE_OFF` or a second brief past the validator; the rename for two spellings prints no command a shell
   would read in part; a long run of combining marks no longer stalls a validation; a structural fault, a broken manifest
@@ -284,9 +311,11 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   owner's to decide. Four tests.
   Corrected 2026-11-13 (the phase-2 review of the tests and harness, round 2, finding 8): the headline said a
   child a test waits for is bounded by half the watchdog, and the kit README said it too. Three call sites are -
-  the quote search's two, and the lock attempt three tests share - and so is the harness test's own probe; the
-  other children keep a fixed bound of their own, or none, and the watchdog's setting does not move them. The
-  README says which children now.
+  the quote search's two, and the lock attempt three tests share - and so is the harness test's own probe;
+  selftest-cli's runs of the runner are given one whole period (`TEST_TIMEOUT`), and move with it; the other
+  children keep a fixed bound of their own, or none, and the watchdog's setting does not move them. The README
+  says which children now. (selftest-cli's runs added to this note on 2026-11-14: it and the README had left them
+  out - the phase-2 review of the tests and harness, round 3, finding 7.)
 
 - **Fixed: an `<svg>` and a void element in one HTML block, an `<svg>` end tag GitHub's gfm rendering does not close
   at, a line with no `|` straight under a table, a table a tag left open takes in, and a later table in a closed block

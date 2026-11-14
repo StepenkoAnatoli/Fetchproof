@@ -112,3 +112,13 @@ failed that way, and no CLI was run.
 Rejected: **a list of the variables the child keeps** (what a node child needs, and nothing else). Stronger only against
 a key name the kit does not read; and a list that leaves out a variable some platform's node needs fails the test on
 that CI leg, which no run here can show.
+
+## Amendment, 2026-11-14 - every run the runner lets start has its scratch home
+
+The phase-2 review of the tests and harness, round 3 (2026-11-14), finding 3. A test's words are made true by ADR-0123's
+amendment of the same day, which lifts the freeze for the runner's refusal; nothing in this record's test changes.
+
+Decision 3's "the runner still removes the keys and gives the run its scratch home", and the UNSUP text that says so -
+"gives the run a scratch home, so no machine config or Firecrawl login is read either" - were untrue when the temp
+folder could not be used: the runner went on with the operator's own home, where the Firecrawl CLI keeps its login. Such
+a run is refused now, before any test (ADR-0123, amended 2026-11-14), so the text is true of every run that prints it.

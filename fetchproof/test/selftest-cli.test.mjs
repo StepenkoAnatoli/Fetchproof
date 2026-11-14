@@ -10,8 +10,10 @@ describe('selftest-cli');
 const GROUPS = ['ordering', 'witness'];
 
 function runGroups(groups, env = process.env) {
-  const childEnv = { ...env };
-  delete childEnv.FETCHPROOF_RESULT_FILE;
+  // The parent's result file is left out in any letter case: Windows reads `fetchproof_result_file` as
+  // FETCHPROOF_RESULT_FILE, and a delete by the exact name passed it on, so the child wrote its report over the
+  // parent's (the phase-2 review of the tests and harness, round 3, 2026-11-14, finding 2).
+  const childEnv = Object.fromEntries(Object.entries(env).filter(([name]) => name.toUpperCase() !== 'FETCHPROOF_RESULT_FILE'));
   return spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'selftest.mjs'), ...groups], {
     cwd: tempDir('fp-selftest-groups-'), env: childEnv, encoding: 'utf8', windowsHide: true, timeout: TEST_TIMEOUT,
   });
@@ -40,12 +42,19 @@ test('multiple valid groups still run every matching test file', () => {
   assert.match(result.stdout, /all tests passed/);
 });
 
+// The parent's result file is given by its name and spelled in lower case too, which on Windows is the same variable
+// (the phase-2 review of the tests and harness, round 3, 2026-11-14, finding 2); elsewhere the lower-case name is one the
+// child does not read, and the file stays either way.
 test('regression subprocesses cannot overwrite the parent suite report', () => {
-  const file = path.join(tempDir('fp-parent-report-'), 'parent-report.json');
+  const folder = tempDir('fp-parent-report-');
+  const file = path.join(folder, 'parent-report.json');
+  const lower = path.join(folder, 'parent-report-lower-case.json');
   fs.writeFileSync(file, 'PARENT REPORT\n');
-  const result = runGroups(GROUPS, { ...process.env, FETCHPROOF_RESULT_FILE: file });
+  fs.writeFileSync(lower, 'PARENT REPORT\n');
+  const result = runGroups(GROUPS, { ...process.env, FETCHPROOF_RESULT_FILE: file, fetchproof_result_file: lower });
   assert.equal(result.status, 0, output(result));
   assert.equal(fs.readFileSync(file, 'utf8'), 'PARENT REPORT\n');
+  assert.equal(fs.readFileSync(lower, 'utf8'), 'PARENT REPORT\n', 'the result file, named in lower case, reached the child');
 });
 
 // Independent audit 2026-11-04, section 14, item 30: which code path enforces the Node floor the
@@ -180,4 +189,26 @@ test('a full run whose README states its count in another form, or not at all, f
     assert.match(result.stdout, /Fix: begin the line that states the count with "1 tests, offline" in fetchproof\/README\.md/);
     assert.doesNotMatch(result.stdout, /all tests passed/);
   }
+});
+
+// The phase-2 review of the tests and harness, round 3 (2026-11-14), finding 3: the runner gives the run a scratch home
+// made in the temp folder, and when that folder could not be used it said so and ran on in the operator's real home, so
+// the tests read the machine config and doctor ran the Firecrawl CLI under the operator's profile. The run is refused now,
+// exit 2, before any test (ADR-0123, amended 2026-11-14). The scratch run is given a temp folder that is a file and a home
+// that holds a machine config; its one test would print the home it was run in.
+test('a run whose temp folder cannot be used is refused before any test, and no test runs in the home it was given', () => {
+  const printsHome = ["import { test, describe } from './harness.mjs';", "describe('home');",
+    "test('prints its home', () => { console.log(JSON.stringify({ home: process.env.HOME ?? null })); });", ''].join(LF);
+  const repo = scratchSuite({ 'home.test.mjs': printsHome }, ['# Kit', '', '1 tests, offline, no key and no network.', ''].join(LF));
+  const given = tempDir('fp-temp-refused-home-');
+  fs.mkdirSync(path.join(given, '.agents'));
+  fs.writeFileSync(path.join(given, '.agents', 'fetchproof.config.json'), `{ "role": "collector" }${LF}`);
+  const aFile = path.join(tempDir('fp-temp-refused-'), 'a-file');
+  fs.writeFileSync(aFile, `a file, not a folder${LF}`);
+  const set = { TEMP: aFile, TMP: aFile, TMPDIR: aFile, HOME: given, USERPROFILE: given, APPDATA: given, LOCALAPPDATA: given };
+  const result = runWhole(repo, { ...withoutKeysOrKitVariables(process.env, Object.keys(set)), ...set });
+  assert.equal(result.status, 2, output(result));
+  assert.ok(result.stderr.includes(`selftest: the temp folder ${aFile} cannot be used (`), output(result));
+  assert.match(result.stderr, /so no test was run: the run's scratch home is made there/, output(result));
+  assert.doesNotMatch(result.stdout, /"home":|passed, \d+ failed|all tests passed/, `a test ran: ${output(result)}`);
 });

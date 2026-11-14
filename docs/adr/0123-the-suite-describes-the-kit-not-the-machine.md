@@ -113,3 +113,49 @@ Rejected:
   FETCHPROOF_CONFIG there.
 - **Keep only a list of named variables.** The host's own - PATH, the proxies, TMPDIR - are what this decision keeps on
   purpose, and a list would have to name every one a platform needs.
+
+## Amendment, 2026-11-14 - a run whose temp folder cannot be used is refused, and a child runner loses the run's names in any case
+
+The phase-2 review of the tests and harness, round 3 (2026-11-14), findings 3 and 2. **Freeze (ADR-0117):** refusing a
+run the runner used to go on with is a new refusal, so the freeze is lifted for this one item by the owner's instruction
+of 2026-11-06 to do every fix the audits and the reviews found (`fetchproof-audit-rest-brief-2026-11-06.md`, "The
+owner's words") and the owner's decisions of 2026-11-08 (`fetchproof-audit-rest-owner-decisions.md`, D4: keep the
+freeze, record the lift per item). No flag, code or file format is added, and the exit is the runner's own 2. The child
+environments are test mechanics.
+
+1. **A run whose temp folder cannot be used is refused** (finding 3). The decision's scratch home is made in the temp
+   folder, and the runner, finding that folder unusable - TEMP or TMPDIR naming a file, a read-only folder, a drive not
+   mounted - said so and ran on with the operator's own HOME, USERPROFILE and APPDATA. The tests read the machine config,
+   its SerpAPI key included, and repo-hygiene's version test ran doctor, which runs the Firecrawl CLI's `--status`
+   under the operator's profile: with the CLI logged in, two read-only calls on the operator's account. The run
+   was red, so its verdict held; what was untrue is this decision's "no machine config, deployed kit, CLI login or
+   browser profile of the operator's is read", the runner's help, live-collect's UNSUP text and the kit README. The run
+   is refused now, before any test, exit 2 - misuse, not a red suite, as for the runner's other refusals - naming the
+   folder, the error's code and the fix. The commit gate never meets it (its scratch is made in the same folder, and it
+   blocks unbuilt before the runner), and a CI run that met it would fail either way. The runner's comment of
+   2026-09-28, "The run still happens, so the count and the result file stay honest", goes with it: a refused run
+   writes no count and no result file, as none of the runner's other refusals does.
+   Rejected:
+   - **A home that cannot exist** (HOME and the rest moved under the folder that failed; the review's other fix). The
+     run would go on to report hundreds of failures with one cause, "cannot exist" holds for some ways a temp folder
+     fails and not for a read-only one, and "a scratch home" would still be untrue of it.
+   - **Run on, and say the exception in the words.** A run that reads the operator's config and calls the operator's
+     account, to report a failure it has already named.
+2. **A child runner's environment loses the run's own names in any letter case** (finding 2). Item 1 of the amendment
+   of 2026-11-13 keeps a name that describes the run in whatever case it is spelled, and Windows reads
+   `fetchproof_allow_unsup` as FETCHPROOF_ALLOW_UNSUP; the tests that start a child runner left CI, the opt-in and the
+   result file out by their exact names. So on Windows a hand run with the opt-in spelled so passed it to support-policy's
+   child, which waived its unsupported tests and exited 0, and the test failed - a false red; and a result file spelled
+   so reached selftest-cli's children, which wrote their reports over the parent's until it wrote its own at the end.
+   They are left out in any letter case now (support-policy's `runnerEnv`, selftest-cli's `runGroups`). The commit gate
+   gives the runner the upper-case spelling, which Node's spawn on Windows keeps of two, and CI writes them so.
+   Rejected:
+   - **The runner rewriting such a name in upper case**, one place for every child. Off Windows `fetchproof_allow_unsup`
+     is a variable nothing reads, and the rewrite would make it the opt-in.
+   - **A hygiene scan for a test that drops a run's name by its exact case.** The tests' other exact deletes feed an
+     in-process object or a `sh` child, which read names by their exact case, so the scan would need exceptions it
+     cannot judge.
+3. **Pinned.** selftest-cli runs a scratch repository's runner whole with TEMP, TMP and TMPDIR naming a file and a home
+   holding a machine config: exit 2, the folder named, no test run - the old runner ran its test in that home and said
+   "all tests passed". support-policy pins that its child runners' environment has none of the three names in any
+   case; selftest-cli's result-file test passes the name in lower case too, and that file is not written.
