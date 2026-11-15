@@ -297,6 +297,26 @@ test('diff-scope: the restore fix prints no command naming a capture a shell or 
   assert.ok(both.fix.includes(`restore ${odd} from a file`), both.fix);
 });
 
+// The phase-2 review of the CLI output and escaping, round 3 (2026-11-14), finding 2: the restore fix checked out every
+// file the HEAD ledger names, so a ledger whose entry names src/app.js printed `git checkout HEAD -- ... src/app.js`,
+// which discards the uncommitted work there. Only the ledger and the captures are restored; any other file is left as it
+// is, and the fix says why (ADR-0273).
+test('diff-scope: the restore fix restores the ledger and the captures, and leaves a file of the project the ledger names', () => {
+  const { dir, run } = committedProject();
+  const committed = 'export const answer = 1;\n';
+  writeText(resolve(dir, 'src/app.js'), committed);
+  appendFetch(dir, { op: 'scrape', url: 'https://example.invalid/app', type: 'P', raw: 'src/app.js', transport: 'firecrawl-cli', completeness: 'full', cmd: 'firecrawl scrape https://example.invalid/app' });
+  run(['add', '-A', '-f']);
+  run(fixtureCommitArgs('a ledger entry naming a file of the project'));
+  writeText(resolve(dir, PATHS.ledger), '');
+  run(['add', '-f', PATHS.ledger]);
+  const verdict = judgeIndex(dir);
+  assert.equal(verdict.allow, false, `a ledger losing its entries was committable: ${verdict.reason}`);
+  assert.ok(verdict.fix.includes(`git checkout HEAD -- ${PATHS.ledger}`), verdict.fix);
+  assert.doesNotMatch(verdict.fix, /git checkout HEAD -- [^)]*src\/app\.js/, verdict.fix);
+  assert.ok(verdict.fix.includes('leave src/app.js as it is: it is no capture (each capture is one file directly in research/raw/, its name not beginning with a dot), so no command restores it'), verdict.fix);
+});
+
 test('diff-scope: a capture that is not in HEAD yet is unfinished, not deleted - still committable', () => {
   const { dir, run } = committedProject();
   // A second fetch, its ledger line staged and its capture not: a part-staged corpus.

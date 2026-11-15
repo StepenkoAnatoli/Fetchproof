@@ -661,6 +661,12 @@ const POSTURE_ROWS = [
   { name: 'unreadable, snapshot an empty object', config: '{"failOpen": fal', snapshot: '{}', exit: 0 },
   { name: 'unreadable, snapshot failOpen true nested, false at the top', config: '{"failOpen": fal', snapshot: '{"editGate": {"failOpen": true}, "failOpen": false}', exit: 1 },
   { name: 'readable fail-closed, snapshot fail-open: the config decides', config: '{"failOpen": false}', snapshot: '{"failOpen": true}', exit: 1 },
+  // The phase-2 review of the CLI output and escaping, round 3 (2026-11-14), finding 10: the row above holds "the config
+  // decides" in the fail-closed direction alone, so a reader that held a readable fail-open config to a fail-closed
+  // snapshot - ADR-0234's rejected "take the stricter" - or let the snapshot decide for a config naming no failOpen passed
+  // every row. The other direction, and a config that says nothing of failOpen.
+  { name: 'readable fail-open, snapshot fail-closed: the config decides', config: '{"failOpen": true}', snapshot: '{"failOpen": false}', exit: 0 },
+  { name: 'readable with no failOpen, snapshot fail-closed: the config decides', config: '{"role": "builder"}', snapshot: '{"failOpen": false}', exit: 0 },
   { name: 'a comma left out', config: `{${CH(10)}  "role": "builder"${CH(10)}  "failOpen": true${CH(10)}}`, snapshot: null, exit: 2 },
   { name: 'a value JSON has no word for', config: '{"role": builder, "failOpen": true}', snapshot: null, exit: 2 },
   { name: 'a comment line, failOpen true', config: `{${CH(10)}  // fail open${CH(10)}  "failOpen": true${CH(10)}}`, snapshot: null, exit: 2 },
@@ -712,8 +718,11 @@ for (const row of POSTURE_ROWS) {
 // here is fail-open to the module and fail-closed to the hook, the stricter reader; making them agree loosens the
 // hook, which is the owner's to decide. Both codes are pinned, so a change in either reader is seen. The shapes are
 // two classes, not a list (the phase-2 review of the CLI output and escaping, round 2, 2026-11-13, finding 9): a file
-// that escapes any of U+0040 to U+007F anywhere, and a "failOpen" anywhere that is not followed on its own line by a
-// colon, true and a comma, a brace or the line end. A row of each class beyond the first five pins the class.
+// whose text holds a backslash, u, 00 and a hex pair from 40 to 7f anywhere, and a "failOpen" anywhere that is not
+// followed on its own line by a colon, true and a comma, a brace or the line end. A row of each class beyond the first
+// five pins the class. The first class is the grep's text, not an escape's: a Windows path through a folder named
+// u0045678 escapes its backslash and nothing else, and the hook read it fail-closed where the words named only a file
+// that escapes a character (round 3, 2026-11-14, finding 9).
 const NOT_MIRRORED = [
   { name: 'failOpen false nested, none at the top', config: '{"editGate": {"failOpen": false}}', module: 0, sh: 1 },
   { name: 'failOpen and its true on two lines', config: `{"failOpen":${CH(10)}  true}`, module: 0, sh: 1 },
@@ -722,6 +731,7 @@ const NOT_MIRRORED = [
   { name: 'failOpen spelled with an escape, true', config: `{"fail${CH(92)}u004fpen": true}`, module: 0, sh: 1 },
   { name: 'a value that escapes a letter, and no failOpen', config: `{"role": "${CH(92)}u0062uilder"}`, module: 0, sh: 1 },
   { name: 'failOpen null nested, true at the top', config: '{"editGate": {"failOpen": null}, "failOpen": true}', module: 0, sh: 1 },
+  { name: 'an escaped backslash before u0045 text, a Windows path through a folder named so', config: `{"failOpen": true, "skillRoots": ["C:${CH(92)}${CH(92)}Users${CH(92)}${CH(92)}u0045678${CH(92)}${CH(92)}skills"]}`, module: 0, sh: 1 },
 ];
 
 for (const row of NOT_MIRRORED) {

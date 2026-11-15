@@ -142,8 +142,9 @@ test('a project below the repository root is judged by the commit gate run at th
   const code = gateCli(top, staged('packages/a/src/app.js'));
   assert.equal(code.status, 1, `code in a failing project below the root was committable:\n${code.stdout}${code.stderr}`);
   assert.match(code.stderr, /research gate: BLOCKED in packages\/a - /);
-  // Its fix runs in the project, and only the project's own GATE_OFF turns its gate off.
-  assert.match(code.stderr, /Fix: cd packages\/a && node /);
+  // Its fix runs in the project, changed into from the top level, which the line names since the phase-2 review of the CLI
+  // output and escaping, round 3 (2026-11-14), finding 7; and only the project's own GATE_OFF turns its gate off.
+  assert.match(code.stderr, /Fix: \(from the repository's top level\) cd packages\/a && node /);
   assert.match(code.stderr, /packages\/a\/research\/GATE_OFF +turn the gate off for that project/);
   assert.equal(gateCli(top, staged('README.md')).status, 0, 'a path under no gated project is not judged');
   const evidence = gateCli(top, staged('packages/a/research/EVIDENCE.md', 'packages/a/AGENTS.md'));
@@ -189,7 +190,7 @@ test('the Fix and GATE_OFF lines name a project below the top level by its folde
   assert.equal(r.status, 1, `exit ${r.status}:\n${r.stdout}${r.stderr}`);
   // The line that names the project still shows what its name holds.
   assert.ok(r.stderr.includes(`research gate: BLOCKED in docs/decisions/2026-11-10-pricing${B}u200b-review - `), r.stderr);
-  const [, cd] = r.stderr.match(/^Fix: cd "([^"]+)" && node /m) ?? [];
+  const [, cd] = r.stderr.match(/^Fix: \(from the repository's top level\) cd "([^"]+)" && node /m) ?? [];
   assert.equal(cd, rel, `the Fix line does not change into the folder as it is:\n${r.stderr}`);
   assert.ok(fs.statSync(path.join(top, ...cd.split('/'))).isDirectory(), 'the folder the printed cd names is not there');
   assert.ok(r.stderr.includes(`  ${rel}/research/GATE_OFF turn the gate off for that project, deliberately - recorded in ${rel}/research/overrides.log`),
@@ -211,7 +212,7 @@ test('the Fix and GATE_OFF lines name a project below the top level by its folde
     assert.equal(blocked.status, 1, `exit ${blocked.status}: ${said}`);
     assert.ok(!blocked.stderr.includes(mark), `the folder's character reached the terminal raw: ${said}`);
     assert.ok(blocked.stderr.includes(`\nFix: (from packages/a${shown}b) node `), said);
-    assert.doesNotMatch(blocked.stderr, /^Fix: cd /m, `a cd into a folder the line cannot name: ${said}`);
+    assert.doesNotMatch(blocked.stderr, /^Fix: .*\bcd /m, `a cd into a folder the line cannot name: ${said}`);
     assert.ok(blocked.stderr.includes('The folder is named escaped - its name holds a character that ends a line, drives a terminal, reorders what it shows or hides text - so no command into it is printed.'), said);
     assert.ok(blocked.stderr.includes(`  packages/a${shown}b/research/GATE_OFF turn the gate off for that project`), said);
   }
@@ -240,7 +241,7 @@ test('a folder whose name holds hidden text is named escaped in the Fix and GATE
       return code > 0xffff ? `${B}u{${code.toString(16)}}` : `${B}u${code.toString(16).padStart(4, '0')}`;
     }).join('');
     assert.ok(blocked.stderr.includes(`\nFix: (from docs/decisions/2026-11-13-pricing${shown}) node `), said);
-    assert.doesNotMatch(blocked.stderr, /^Fix: cd /m, `a cd into a folder named with hidden text: ${said}`);
+    assert.doesNotMatch(blocked.stderr, /^Fix: .*\bcd /m, `a cd into a folder named with hidden text: ${said}`);
     assert.ok(blocked.stderr.includes('The folder is named escaped - its name holds a character that ends a line, drives a terminal, reorders what it shows or hides text - so no command into it is printed.'), said);
     assert.ok(blocked.stderr.includes(`docs/decisions/2026-11-13-pricing${shown}/research/GATE_OFF`), said);
   }
@@ -261,7 +262,7 @@ test('the Fix line prints a cd only into a folder every shell reads as written, 
     const blocked = gateCli(top, staged(`${rel}/src/app.js`), undefined, env);
     const said = JSON.stringify(blocked.stderr);
     assert.equal(blocked.status, 1, said);
-    assert.doesNotMatch(blocked.stderr, /^Fix: cd /m, `a cd into a folder a shell reads part of: ${said}`);
+    assert.doesNotMatch(blocked.stderr, /^Fix: .*\bcd /m, `a cd into a folder a shell reads part of: ${said}`);
     assert.ok(blocked.stderr.includes(`\nFix: (from ${rel}) node `), said);
     assert.ok(blocked.stderr.includes('No command into the folder is printed - cmd.exe, PowerShell or sh would read part of its name'), said);
     assert.ok(blocked.stderr.includes(`${rel}/research/GATE_OFF`), said);
@@ -271,8 +272,41 @@ test('the Fix line prints a cd only into a folder every shell reads as written, 
     const rel = `docs/${name}`;
     makeProject(path.join(top, ...rel.split('/')));
     const blocked = gateCli(top, staged(`${rel}/src/app.js`), undefined, env);
-    assert.ok(blocked.stderr.includes(`\nFix: cd "${rel}" && node `), JSON.stringify(blocked.stderr));
+    assert.ok(blocked.stderr.includes(`\nFix: (from the repository's top level) cd "${rel}" && node `), JSON.stringify(blocked.stderr));
   }
+});
+
+// The phase-2 review of the CLI output and escaping, round 3 (2026-11-14), findings 4 and 7: a project in a top-level
+// folder named `~` - scaffolded with a tilde no shell expanded - had its Fix line print `cd "~/research/pricing"`, which
+// PowerShell reads as the home folder's research/pricing, quoted or not, and its GATE_OFF path began `~/`, a file under
+// the home folder there; a `+` alone is PowerShell 7's next location, zsh's `cd +1` an entry of its directory stack. And
+// the `cd` into any project below the top level is relative to the top level, where git runs the hook, so run from inside
+// the project, where AGENTS.md has the agent work and commit, it reached no folder; the line now says where it runs from.
+// A folder beginning with `~` or `+` gets no command, and a `~` is named from `./` (ADR-0273). NTFS takes both in a name.
+test('the Fix line says its cd runs from the top level, and a folder beginning with ~ or + gets none, named so every shell reads it', () => {
+  for (const rel of ['~/research/pricing', '~', '+1']) {
+    const top = tempDir('fp-fix-tilde-');
+    const env = { GIT_CEILING_DIRECTORIES: path.dirname(top) };
+    makeProject(path.join(top, ...rel.split('/')));
+    const blocked = gateCli(top, staged(`${rel}/src/app.js`), undefined, env);
+    const said = JSON.stringify(blocked.stderr);
+    assert.equal(blocked.status, 1, said);
+    assert.doesNotMatch(blocked.stderr, /^Fix: .*\bcd /m, `a cd into a folder PowerShell or zsh reads as another: ${said}`);
+    const named = rel.startsWith('~') ? `./${rel}` : rel;
+    assert.ok(blocked.stderr.includes(`\nFix: (from ${named}) node `), said);
+    assert.ok(blocked.stderr.includes('(a quote, $, %, !, the backtick, a backslash, [ ] * ?, or a leading -, ~ or +)'), said);
+    assert.ok(blocked.stderr.includes(`  ${named}/research/GATE_OFF`), said);
+    assert.ok(blocked.stderr.includes(`recorded in ${named}/research/overrides.log (both paths from the repository's top level)`), said);
+    // The override at the path printed, made from the top level, is that project's.
+    writeText(path.join(top, ...`${named}/research/GATE_OFF`.split('/')), 'deliberate fixture override\n');
+    const off = gateCli(top, staged(`${rel}/src/app.js`), undefined, env);
+    assert.equal(off.status, 0, `the GATE_OFF at the printed path did not turn the gate off: ${JSON.stringify(off.stdout + off.stderr)}`);
+  }
+  // A folder every shell reads as written is changed into from the top level, and the line says so.
+  const top = tempDir('fp-fix-top-');
+  makeProject(path.join(top, 'docs', 'decisions', '2026-11-14-pricing'));
+  const blocked = gateCli(top, staged('docs/decisions/2026-11-14-pricing/src/app.js'), undefined, { GIT_CEILING_DIRECTORIES: path.dirname(top) });
+  assert.ok(blocked.stderr.includes("\nFix: (from the repository's top level) cd docs/decisions/2026-11-14-pricing && node "), JSON.stringify(blocked.stderr));
 });
 
 test('a project below the repository root is judged from the INDEX, not the working tree', () => {

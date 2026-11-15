@@ -106,7 +106,7 @@ export function alteredRemedy(files = [], { isRepo = true, refused = null } = {}
   const more = files.length > named.length ? `, +${files.length - named.length} more` : '';
   // Classified over EVERY affected file, never over the five the text names: an unsafe sixth
   // file got no note and "handle the remaining files the same way" (third review, 2026-10-04).
-  const { safe, shown, rest, unsafe } = classify(files);
+  const { shown, rest, unsafe, outside } = classify(files);
   const head = [
     'Everything travelled, and a capture was changed AFTER its fetch: its bytes no longer',
     'match the hash the ledger recorded, and not by line endings. An edited capture is not',
@@ -140,7 +140,9 @@ export function alteredRemedy(files = [], { isRepo = true, refused = null } = {}
   // capture (`.r2.md`) beside this one, or refuses to overwrite a differing source sibling,
   // and verifyLedger still checks the entry that names this file.
   // The paragraphs that print one command per file are left out when no name is printable:
-  // a heading over an empty block reads as a command that went missing.
+  // a heading over an empty block reads as a command that went missing. And the restore from
+  // a commit is a capture's alone: a ledger entry naming any other file named a project file,
+  // whose work a checkout discards (`capturePath`, ADR-0273).
   return [
     ...head,
     ...(shown.length ? [
@@ -156,17 +158,20 @@ export function alteredRemedy(files = [], { isRepo = true, refused = null } = {}
       ...(rest ? ['', `and the remaining ${rest} safe-named files handoff lists above the same way, each by name.`] : []),
     ] : []),
     ...unsafeNote(unsafe, [`git --literal-pathspecs checkout HEAD --pathspec-from-file=${NAMES_FILE}`]),
-    '',
-    'If handoff still fails on it, or the status printed nothing, the altered bytes were',
-    'committed. Find the last commit that held the fetched bytes - the one before the change:',
-    '',
-    ...(shown.length ? shown.map((file) => `    git log --oneline -- ${file}`) : ['    git log --oneline -- research/raw/']),
-    '',
-    'and restore the file from it with `git checkout <that commit> -- <file>`, here or on the',
-    'collector, where the ledger was written. If no commit holds them, the capture is unproven',
-    'and stays so: the ledger is never edited to agree with it, and re-collecting does not',
-    'clear it - a new fetch writes a new capture beside this one, and the ledger still names',
-    'this one. Pushing from the collector sends the same bytes.',
+    ...outsideNote(outside, 'altered'),
+    ...(shown.length || unsafe.length ? [
+      '',
+      'If handoff still fails on it, or the status printed nothing, the altered bytes were',
+      'committed. Find the last commit that held the fetched bytes - the one before the change:',
+      '',
+      ...(shown.length ? shown.map((file) => `    git log --oneline -- ${file}`) : ['    git log --oneline -- research/raw/']),
+      '',
+      'and restore the file from it with `git checkout <that commit> -- <file>`, here or on the',
+      'collector, where the ledger was written. If no commit holds them, the capture is unproven',
+      'and stays so: the ledger is never edited to agree with it, and re-collecting does not',
+      'clear it - a new fetch writes a new capture beside this one, and the ledger still names',
+      'this one. Pushing from the collector sends the same bytes.',
+    ] : []),
   ].join('\n');
 }
 
@@ -189,13 +194,47 @@ export function safePathspec(file) {
 }
 
 /**
- * The affected files split for printing: `safe` (printable as commands), `shown` (the first
- * five of them, one command each), `rest` (how many safe ones are left for "the same way"),
- * `unsafe` (every file that is only named). All of `files`, never the five the text names.
+ * Whether a name a ledger entry records is a capture's own - `research/raw/` and one name that does not begin with a
+ * dot, as the collector writes a capture and its source (`captureName`, `sourcePathFor`) and the corpus reads one
+ * (`readCaptures`), joined as the joins read it (`rawPath`) - so that a command restoring it touches a capture alone.
+ * `verifyLedger` reads any regular file inside the project (ADR-0109), and a ledger naming `src/app.js` had the builder
+ * who edited it told to `git checkout HEAD -- src/app.js`, which discarded the edit (the phase-2 review of the CLI output
+ * and escaping, round 3, 2026-11-14, finding 2; ADR-0273). Any other name is named, with no command: the ledger, the
+ * machine-local logs and the lock are dot files, and a file outside the folder is the project's.
+ */
+export function capturePath(file) {
+  const rel = rawPath(file);
+  const name = rel.startsWith(`${PATHS.raw}/`) ? rel.slice(PATHS.raw.length + 1) : '';
+  return name !== '' && !name.includes('/') && !name.startsWith('.');
+}
+
+/**
+ * The affected files split for printing: `safe` (captures printable as commands), `shown` (the first five of them, one
+ * command each), `rest` (how many safe ones are left for "the same way"), `unsafe` (every capture that is only named),
+ * `outside` (every name that is no capture's, `capturePath`, which no command restores). All of `files`, never the five
+ * the text names.
  */
 function classify(files) {
-  const safe = files.filter(safePathspec);
-  return { safe, shown: safe.slice(0, 5), rest: Math.max(0, safe.length - 5), unsafe: files.filter((file) => !safePathspec(file)) };
+  const captures = files.filter(capturePath);
+  const safe = captures.filter(safePathspec);
+  return { safe, shown: safe.slice(0, 5), rest: Math.max(0, safe.length - 5), unsafe: captures.filter((file) => !safePathspec(file)),
+    outside: files.filter((file) => !capturePath(file)) };
+}
+
+/**
+ * The note for the names a ledger entry records outside the capture folder (`capturePath`): named, with no command, and
+ * no step that would restore them - a checkout of a project's file discards its uncommitted work. `key` is the report's
+ * list that holds them (`altered`, `lineEndings`).
+ */
+function outsideNote(files, key) {
+  return files.length ? [
+    '',
+    `Not restored, and no command is printed for ${files.length === 1 ? 'it' : 'them'}: ${files.map(printableLine).join(', ')} - a ledger`,
+    `entry names ${files.length === 1 ? 'it, and it is' : 'them, and they are'} no capture (the collector writes each capture as one file directly in ${PATHS.raw}/,`,
+    'its name not beginning with a dot), so a checkout would discard uncommitted work there.',
+    'The ledger is evidence and is not edited: take the entry to the collector machine, where the corpus is kept',
+    `(handoff --json lists ${files.length === 1 ? 'it' : 'them'} in ${key}).`,
+  ] : [];
 }
 
 /** The file an operator lists unsafe names in, for `--pathspec-from-file` (NAMES_FILE). */
@@ -247,7 +286,7 @@ export const PIN_LINES = Object.freeze(['research/raw/* text eol=lf', '*.jsonl t
 export function lineEndingRemedy(files = [], { isRepo = true, pinned = false, refused = null } = {}) {
   const named = files.slice(0, 5);
   const more = files.length > named.length ? `, +${files.length - named.length} more` : '';
-  const { shown, rest, unsafe } = classify(files);
+  const { safe, shown, unsafe, outside } = classify(files);
 
   if (!isRepo) {
     return [
@@ -309,7 +348,9 @@ export function lineEndingRemedy(files = [], { isRepo = true, pinned = false, re
       `git --literal-pathspecs rm --cached --quiet --pathspec-from-file=${NAMES_FILE}`,
       `git --literal-pathspecs checkout HEAD --pathspec-from-file=${NAMES_FILE}`,
     ]),
-    ...(files.length > named.length ? [
+    ...outsideNote(outside, 'lineEndings'),
+    // The rest of the captures past the five named; a name that is no capture's (`capturePath`) is not counted.
+    ...(safe.length + unsafe.length > 5 ? [
       '',
       'and the rest of the captures the same way:',
       '',

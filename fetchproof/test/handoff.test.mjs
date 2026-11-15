@@ -7,7 +7,7 @@ import { evaluate } from '../lib/gate.mjs';
 import { TEMPLATE_DIR } from '../lib/scaffold.mjs';
 import { PATHS, HEADERS, resolve, writeText, today } from '../lib/core.mjs';
 import { verifyHandoff, handoffRemedy, HANDOFF_REMEDY, lineEndingRemedy, alteredRemedy, misspelledRemedy, safePathspec, insideRepository, repositoryState, NAMES_FILE, PIN_LINES } from '../lib/handoff.mjs';
-import { readCorpus, TWO_SPELLINGS } from '../lib/corpus.mjs';
+import { readCorpus, TWO_SPELLINGS, misspellingFix } from '../lib/corpus.mjs';
 import { runDoctor } from '../lib/doctor.mjs';
 import { appendFetch } from '../lib/provenance.mjs';
 import { writeRaw, collectOne } from '../lib/collect.mjs';
@@ -642,8 +642,16 @@ test("a name, a seq or git's words a remedy quotes is one line of the remedy, it
   }
   // Where each is quoted: `Affected:`, the names no command is printed for, git's words, the misspelled entry's line.
   assert.ok(remedies.altered.includes(`Affected: ${shown}${LF}`), remedies.altered);
-  assert.ok(remedies.altered.includes(`would read part of the name: ${shown}.`), remedies.altered);
-  assert.ok(remedies['line endings'].includes(`would read part of the name: ${shown}.`), remedies['line endings']);
+  // The forged line holds a `/`, so the name is in a folder below research/raw/ and no capture's (ADR-0273): it is named
+  // with no command. A capture's name holding a line feed is named where no command can name it.
+  for (const label of ['altered', 'line endings']) {
+    assert.ok(remedies[label].includes(`Not restored, and no command is printed for it: ${shown} - a ledger${LF}`), remedies[label]);
+  }
+  const capture = `research/raw/a.md${LF}    git log`;
+  for (const remedy of [alteredRemedy([capture], { isRepo: true }), lineEndingRemedy([capture], { isRepo: true })]) {
+    assert.ok(!remedy.split(LF).some((line) => line.trim() === 'git log'), remedy);
+    assert.ok(remedy.includes(`would read part of the name: research/raw/a.md${B}x0a    git log.`), remedy);
+  }
   for (const label of ['altered, git refusing', 'line endings, git refusing']) {
     assert.ok(remedies[label].includes(`repository: fatal: detected dubious ownership in repository at 'C:/corpus'${B}x0a${forged}${LF}`), remedies[label]);
   }
@@ -675,6 +683,57 @@ test('the misspelled remedy shows two spellings one joiner apart as two, and say
   const cased = misspelledRemedy([{ seq: 4, fix: 'rename research/raw/A.md to research/raw/a.md, the name the ledger records' }]);
   assert.ok(cased.includes(`${LF}    seq 4: rename research/raw/A.md to research/raw/a.md, the name the ledger records${LF}`), cased);
   assert.ok(!cased.includes('handoff --json lists both names'), `a note for names that print as they are:${LF}${cased}`);
+});
+
+// The phase-2 review of the CLI output and escaping, round 3, 2026-11-14, finding 5: a finding prints a joiner as typed,
+// so two spellings one zero-width non-joiner apart read "rename X to X" in handoff's, preflight's and the commit gate's
+// findings, and a letter composed in one spelling and decomposed in the other read so in every printer, handoff's remedy
+// too. The fix says in words why the two are two; the names stay as they are (ADR-0218, amended 2026-11-14).
+test('two spellings a line shows as one name are said to be two, in every finding and fix that names them', () => {
+  const C = (n) => String.fromCharCode(n);
+  const LF = C(10);
+  const flat = (text) => text.split(LF).join(' ');
+  const dir = makePassingProject();
+  const capture = readCorpus(dir).captures.entries[0].file;
+  const base = path.posix.basename(capture, '.md');
+  fs.renameSync(resolve(dir, capture), resolve(dir, `${PATHS.raw}/${base.slice(0, 4)}${C(0x200c)}${base.slice(4)}.md`));
+  const joiner = 'the two spellings differ only by a zero-width joiner or non-joiner, U+200D or U+200C, so a line can show them as one name';
+  const report = verifyHandoff(dir);
+  const misspelled = report.findings.filter((f) => f.name === 'handoff-capture-misspelled');
+  assert.ok(misspelled.length > 0 && misspelled.every((f) => flat(f.detail).includes(joiner)), JSON.stringify(report.findings));
+  assert.ok(flat(report.remedy).includes(joiner), report.remedy);
+  const spelled = runPreflight(dir).findings.filter((f) => f.rule === 'raw-spelling');
+  assert.ok(spelled.length > 0 && spelled.every((f) => flat(f.detail).includes(joiner)), JSON.stringify(spelled));
+  const composed = `${PATHS.raw}/caf${C(0xe9)}.md`;
+  const decomposed = `${PATHS.raw}/cafe${C(0x301)}.md`;
+  const form = misspellingFix({ cited: composed, file: decomposed, named: composed });
+  assert.ok(form.includes('the two spellings differ only in Unicode form, a letter composed in one and decomposed in the other, so a line can show them as one name'), form);
+  const cased = misspellingFix({ cited: 'research/raw/a.md', file: 'research/raw/A.md', named: 'research/raw/a.md' });
+  assert.ok(!cased.includes('the two spellings differ only'), `words for names a line shows apart: ${cased}`);
+});
+
+// The same review, finding 2: the altered and line-ending remedies restored whatever file a ledger entry names, so an
+// entry naming src/app.js - a received corpus's, a hand-made one's - had the builder run `git checkout HEAD -- src/app.js`
+// and lose the uncommitted work there. A restore is printed for a capture alone, research/raw/ and one name; any other
+// is named as a file of the project the ledger names, with no command (ADR-0273). The ledger is evidence, not edited.
+test('a remedy restores only a capture: a ledger entry naming a file of the project gets no command that would discard its work', () => {
+  const LF = String.fromCharCode(10);
+  const dir = makePassingProject();
+  const committed = `export const answer = 1;${LF}`;
+  fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'src', 'app.js'), committed);
+  appendFetch(dir, { url: 'https://example.invalid/page', raw: 'src/app.js', bodySha256: crypto.createHash('sha256').update(committed).digest('hex'), transport: 'http-keyless', completeness: 'full' });
+  fs.writeFileSync(path.join(dir, 'src', 'app.js'), `${committed}// the builder's work${LF}`);
+  const report = verifyHandoff(dir);
+  assert.deepEqual(report.altered.map((e) => e.file), ['src/app.js'], JSON.stringify(report.findings));
+  const alone = alteredRemedy(report.altered.map((e) => e.file), { isRepo: true });
+  assert.doesNotMatch(alone, /^ {4}git /m, alone);
+  assert.doesNotMatch(alone, /the altered bytes were/, `a commit to restore the file from is looked up:${LF}${alone}`);
+  for (const remedy of [alteredRemedy(['src/app.js', 'research/raw/a.md'], { isRepo: true }), lineEndingRemedy(['src/app.js', 'research/raw/a.md'], { isRepo: true })]) {
+    assert.doesNotMatch(remedy, /^ {4}git .*src\/app\.js/m, remedy);
+    assert.match(remedy, /^ {4}git checkout HEAD -- research\/raw\/a\.md$/m, remedy);
+    assert.ok(remedy.split(LF).join(' ').includes('Not restored, and no command is printed for it: src/app.js - a ledger entry names it, and it is no capture (the collector writes each capture as one file directly in research/raw/, its name not beginning with a dot)'), remedy);
+  }
 });
 
 // The phase-2 review of the remote route, round 4, 2026-11-13, R4-F11 and R4-F12: the misspelled remedy said the two

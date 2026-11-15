@@ -634,6 +634,22 @@ test('README-FIRST gives the reviewer commands that take a reviewed package to A
   assert.equal(manifest.clientRef, 'job-r');
 });
 
+// The phase-2 review of the CLI output and escaping, round 3, 2026-11-14 (the sweep of every printed command): the
+// re-package command quoted a value in single quotes, which cmd.exe does not read and a quote in the value ends - a ref
+// may hold any character git allows - so a ref `a'$(...)'` ran what it held when the command was pasted. A value is
+// named in plain double quotes where cmd.exe, PowerShell and sh all read it as written, and otherwise the README prints
+// no command and names the value escaped (ADR-0273).
+test('README-FIRST names an identity value in the re-package command only where every shell reads it as written', () => {
+  const readme = (overrides) => createArtifact({ root: collectedProject(), ...IDENTITY, clientRef: 'job-q', ...overrides })
+    .entries.find((entry) => entry.name === 'README-FIRST.md').data.toString('utf8');
+  const spaced = readme({ workflow: 'Collect research' });
+  assert.match(spaced, /^node ".*\/bin\/artifact\.mjs" create .* --workflow "Collect research" --run-id /m, spaced);
+  const hostile = readme({ ref: "a'$(echo pwned > marker)'" });
+  assert.doesNotMatch(hostile, /artifact\.mjs" create/, hostile);
+  assert.match(hostile, /No command is printed for it: the identity this package arrived with holds a value that cmd\.exe,/);
+  assert.ok(hostile.includes(`${'```'}\nref "a'$(echo pwned > marker)'"\n${'```'}`), hostile);
+});
+
 // Found 2026-09-27: `create --commit abc` wrote the package, then said the package it had just
 // written did not validate, and left it on disk. A bad identity field is refused first.
 test('create refuses an identity the manifest schema would reject, and writes nothing', () => {

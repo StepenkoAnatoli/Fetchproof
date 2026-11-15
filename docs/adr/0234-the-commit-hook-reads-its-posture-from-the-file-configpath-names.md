@@ -1,6 +1,6 @@
 # ADR-0234 — The commit hook reads its posture from the file `configPath` names, the one beside `FETCHPROOF_HOME`'s folder included
 
-- **Date:** 2026-11-09 (amended 2026-11-10 and twice on 2026-11-13, below)
+- **Date:** 2026-11-09 (amended 2026-11-10, twice on 2026-11-13 and on 2026-11-14, below)
 - **Status:** accepted
 - **Area:** `fetchproof/githooks/pre-commit` (which file the posture reader reads: `agents_config`
   and the choice of `CONFIG`; its header); `README.md` ("When the commit gate cannot judge", the
@@ -9,7 +9,7 @@
   `posture_without_kit` and `object_shaped`, `fetchproof/bin/install-hooks.mjs`'s help and the
   "fail open" term in `CONTEXT.md`; by the amendment of 2026-11-13, the reader's `fail_open_in`, `json_tokens`,
   `json_value` and `object_shaped`, and the hook's header; by the second of 2026-11-13, the hook's header again and
-  the posture rows of `fetchproof/test/hook.test.mjs`
+  the posture rows of `fetchproof/test/hook.test.mjs`; by that of 2026-11-14, the header and the posture rows again
 - **Prompted by:** a finding of 2026-11-09, made while the README's "When the commit gate cannot
   judge" was written - that change stated the hook's reading as it was, in that section and in the
   `FETCHPROOF_CONFIG` row, and named it for a fix
@@ -315,3 +315,34 @@ Tests: two new rows in the hook group's `NOT_MIRRORED`, which pin what both read
 was the words; and the posture rows' loop changed, so the row of finding 8 fails on a reader that lets a snapshot that
 parses decide first (a line saying so put at the top of `posture_without_kit`), where it passed. Taking the escape test
 out of `fail_open_in` fails the new escape row.
+
+## Amendment, 2026-11-14 - class 1 is named as the grep reads it, and the posture rows hold the config deciding both ways
+
+The phase-2 review of the CLI output and escaping, round 3 (2026-11-14), findings 9 and 10. Finding 9 fired the second
+amendment of 2026-11-13's trigger, a config outside both classes on which the two readers disagree, in its words alone:
+the reader is unchanged. A bug fix under ADR-0117: no flag, check, code, exit or file format is added.
+
+1. **Class 1 is named as `fail_open_in`'s grep reads it** (finding 9). The hook's header, that amendment's item 1 and the
+   map's githooks entry named it "a file that escapes any of U+0040 to U+007F". The grep reads a backslash, `u`, `00` and
+   a hex pair from 40 to 7f anywhere, in any key or value: an escape of such a character, and an escaped backslash
+   before such text too, as a Windows path through a folder named `u0045678` holds once JSON doubles its backslashes,
+   which escapes nothing. `lib/machine.mjs` reads such a config - a hand-set `skillRoots` - fail-open, and the hook,
+   deciding alone, fail-closed. The header and the map now say what the grep reads, and a `NOT_MIRRORED` row pins the
+   file (the module 0, the hook 1).
+2. **The posture rows hold "the config decides" in both directions** (finding 10). Of the rows, one laid a snapshot that
+   disagreed with a readable config, in the fail-closed direction, so a reader that held a readable fail-open config to
+   a fail-closed snapshot - this record's rejected "the stricter of the two files" - or gave a config that names no
+   `failOpen` the snapshot's, passed every row. Two rows lay `{"failOpen": false}` as the snapshot beside a readable
+   `{"failOpen": true}` and beside `{"role": "builder"}`, each exit 0. The posture reader changed each way in turn, in
+   a scratch copy of the hook, fails its row, and the escape grep removed fails item 1's.
+
+Rejected: the grep narrowed to an odd run of backslashes, the review's other fix. The readers would agree on this file,
+and the hook would read looser than it does: the owner's call under this record, named for the owner.
+
+Consequences: the hook is unchanged; a config holding a hand-set Windows path through such a folder still fails closed
+where the hook decides alone, and the words say so.
+
+Trigger to revisit, added: the owner deciding to narrow the grep.
+
+Tests: three rows, offline: two `POSTURE_ROWS` and one `NOT_MIRRORED` row. They pass on 6295664, whose reader is this
+one, and each fails against the reader changed as item 2 says.

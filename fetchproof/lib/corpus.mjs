@@ -5060,10 +5060,31 @@ export function misspelledCitation(corpus, row) {
  *   (`repository: null`, the default), name the rename on disk for a project outside one as well.
  */
 export function misspellingFix({ cited, file, named }, { repository = null } = {}) {
+  const alike = [cited, file].map((spelling) => alikeWords(String(spelling ?? ''), String(named ?? ''))).find(Boolean);
   return [
     cited !== named ? `write the Raw cell as ${named}` : '',
     file !== named ? renameWords(file, named, repository) : '',
-  ].filter(Boolean).join(', and ');
+  ].filter(Boolean).join(', and ') + (alike ? ` (${alike})` : '');
+}
+
+// The joiners U+200C and U+200D (`Join_Control`), which a finding prints as typed (`printableLine`).
+const JOINERS = /\p{Join_Control}/gu;
+
+/**
+ * Why two spellings a line can show as one name are two, in words, or '': they are one string once each is put in NFC
+ * and its joiners are dropped. A finding prints a joiner as typed, and a composed letter and its decomposed spelling look
+ * the same in every printer, so the fix read "rename X to X" in preflight's table, the commit gate's lines, the edit
+ * hook's reason and handoff's findings, and a decomposed pair so in handoff's remedy as well (the phase-2 review of the
+ * CLI output and escaping, round 3, 2026-11-14, finding 5; ADR-0218, amended 2026-11-14). The names stay as they are.
+ */
+function alikeWords(a, b) {
+  const plain = (text) => text.normalize('NFC').replace(JOINERS, '');
+  if (a === b || plain(a) !== plain(b)) return '';
+  const joiner = a.normalize('NFC') !== b.normalize('NFC');
+  const form = a.replace(JOINERS, '') !== b.replace(JOINERS, '');
+  const how = joiner && form ? 'in Unicode form and by a zero-width joiner or non-joiner, U+200D or U+200C,'
+    : joiner ? 'by a zero-width joiner or non-joiner, U+200D or U+200C,' : 'in Unicode form, a letter composed in one and decomposed in the other,';
+  return `the two spellings differ only ${how} so a line can show them as one name; handoff --json lists both as they are, in misspelled`;
 }
 
 /** The rename of `misspellingFix`: the first segment `file` and `named` part at, in two steps, with or without git. */

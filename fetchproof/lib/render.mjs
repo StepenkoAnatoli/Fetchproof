@@ -196,18 +196,19 @@ export function printableLine(text, options) {
 
 // What a folder cannot carry into a line a person types or copies as it is: a control (`Cc`: a line feed, ESC, U+0085),
 // a line or paragraph separator, which end a line for some readers, a bidirectional control, which reorders what the
-// terminal shows around it, a surrogate that pairs with nothing, which a UTF-8 writer prints as U+FFFD - and a hidden
-// character that is text, not a control of the text: one Unicode lets a renderer draw as nothing that is not a format
-// character (`Default_Ignorable_Code_Point` outside `Cf`, DerivedCoreProperties.txt: the variation selectors, the Hangul
-// fillers, the combining grapheme joiner, the code points reserved as ignorable), and a format character that extends
-// the character before it (`Cf` with `Grapheme_Extend`, which PropList.txt's Other_Grapheme_Extend gives the tag
-// characters U+E0020-E007F), but for the joiners (`Join_Control`), which Persian's words and an Indic conjunct are
-// spelled with. A run of tag characters behind one letter spells ASCII no one sees, and one of variation selectors a
-// byte each; both printed raw in the Fix and GATE_OFF lines and in "Judged by" (the phase-2 review of the CLI output and
-// escaping, round 2, 2026-11-13, finding 3; ADR-0218, amended 2026-11-13). A format character that stands alone - the
-// zero-width space, the word joiner, the byte-order mark, the soft hyphen - controls how the text is laid out, spells
-// nothing alone, and prints so.
-const UNTYPED = /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}\p{Cs}[[[\p{Default_Ignorable_Code_Point}--\p{Cf}][\p{Cf}&&\p{Grapheme_Extend}]]--\p{Join_Control}]]/v;
+// terminal shows around it, a surrogate that pairs with nothing, which a UTF-8 writer prints as U+FFFD - and a character
+// Unicode lets a renderer draw as nothing (`Default_Ignorable_Code_Point`, DerivedCoreProperties.txt): the variation
+// selectors, the Hangul fillers, the tag characters, the combining grapheme joiner, the invisible operators U+2061 to
+// U+2064, the deprecated format characters U+206A to U+206F, the Mongolian vowel separator, the language tag U+E0001, the
+// shorthand and musical format controls - but for the joiners (`Join_Control`), which Persian's words and an Indic
+// conjunct are spelled with, and four format characters that stand alone between two graphemes, lay the text out and
+// spell nothing: the zero-width space, the word joiner, the byte-order mark and the soft hyphen. A run of tag characters
+// behind one letter spells ASCII no one sees, and one of variation selectors a byte each; both printed raw in the Fix and
+// GATE_OFF lines and in "Judged by" (the phase-2 review of the CLI output and escaping, round 2, 2026-11-13, finding 3).
+// The class kept 24 format characters typed past those four and the joiners - a run of them spells a sentence in hex, a
+// character a digit - and the lock refusals, which name the working folder as it is where this holds, printed such a
+// folder raw where they had escaped it (round 3, 2026-11-14, finding 3; ADR-0218, amended 2026-11-14).
+const UNTYPED = /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}\p{Cs}[\p{Default_Ignorable_Code_Point}--[\p{Join_Control}\u00AD\u200B\u2060\uFEFF]]]/v;
 // An emoji Unicode recommends (UTS #51's RGI emoji set: emoji-sequences.txt and emoji-zwj-sequences.txt) is one picture,
 // and what its sequence holds - an emoji's U+FE0F, a subdivision flag's tag characters - hides nothing: such a folder
 // prints as typed, as one an emoji picker named does.
@@ -241,7 +242,12 @@ const SHELL_READS = new Set(['"', '$', '`', '%', '!', String.fromCharCode(92), '
 /**
  * Whether a path, its names joined by `/`, can be named in a printed command - in plain double quotes, with no escape -
  * that every shell the kit names reads as the path itself: it prints as typed (`printsAsTyped`), holds no character a
- * shell reads otherwise (`SHELL_READS`), and does not begin with `-`, which sh's `cd` takes for an option. No one quoting
+ * shell reads otherwise (`SHELL_READS`), and does not begin with `-`, which sh's `cd` takes for an option, with `~`,
+ * which PowerShell reads as the home folder however it is quoted (about_Providers: "The `~` character can be used to
+ * represent the provider's home directory"; Windows PowerShell 5.1's `cd "~/x"` reached the home folder's `x`), or
+ * with `+`, which PowerShell 7 reads alone as the next location of its history (Set-Location: "PowerShell 6.2 added
+ * support for - and + as a values for the Path parameter") and zsh's `cd` before a number as an entry of its directory
+ * stack (the phase-2 review of the CLI output and escaping, round 3, 2026-11-14, finding 4). No one quoting
  * is read as written by cmd.exe, PowerShell and sh alike, so a path this answers false for is named with no command, as
  * handoff names a capture it cannot quote (ADR-0070). The commit gate's `cd` quoted a folder by sh's rules alone, and in
  * PowerShell the printed `cd` into a folder named `p$(...)` ran what the name held (the phase-2 review of the CLI output
@@ -250,7 +256,7 @@ const SHELL_READS = new Set(['"', '$', '`', '%', '!', String.fromCharCode(92), '
  */
 export function printsInCommand(text) {
   const word = String(text);
-  return word !== '' && !word.startsWith('-') && printsAsTyped(word) && ![...word].some((character) => SHELL_READS.has(character));
+  return word !== '' && !'-~+'.includes(word[0]) && printsAsTyped(word) && ![...word].some((character) => SHELL_READS.has(character));
 }
 
 // The spellings the kit writes a character it escapes in, lower-case hex as each writes it: `printable`'s `\x` and

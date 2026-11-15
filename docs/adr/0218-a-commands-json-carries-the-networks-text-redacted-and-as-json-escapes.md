@@ -1,6 +1,6 @@
 # ADR-0218 — A command's JSON carries the network's and a package's text redacted and as JSON's own escapes, its lines escape every field the network wrote, and the operator's own folder prints as typed
 
-- **Date:** 2026-11-08 (amended twice on 2026-11-09, three times on 2026-11-10 and three times on 2026-11-13, below)
+- **Date:** 2026-11-08 (amended twice on 2026-11-09, three times on 2026-11-10, three times on 2026-11-13 and once on 2026-11-14, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/render.mjs` (`printable`'s `asGiven`; the new `printableJson` and
   `cleanStrings`), `fetchproof/bin/collect-remote.mjs` (`--json`, `die`, the run, status and retry
@@ -21,7 +21,8 @@
   restore fix in `fetchproof/lib/gate.mjs` (`shellWord` removed), `evidenceAt` again, the lock refusals' commands in
   `fetchproof/lib/provenance.mjs` and their printers (`bin/research.mjs`, `bin/decompose.mjs`, `bin/prior.mjs`,
   `bin/doctor.mjs`, `bin/audit.mjs`), `research --status`'s providers, `misspelledRemedy` in `fetchproof/lib/handoff.mjs`
-  and the edit hook's "Judged by"
+  and the edit hook's "Judged by"; by the amendment of 2026-11-14, `UNTYPED` and `printsInCommand` in render.mjs and
+  `misspellingFix` in `fetchproof/lib/corpus.mjs`
 - **Prompted by:** two residuals of #442, named in ADR-0200's consequences and carried into the
   brief of 2026-11-06 (`fetchproof-audit-rest-brief-2026-11-06.md`, the known open items from
   `fetchproof-p1-fixes-progress.md`, "Residuals"): `collect-remote --json` and the MCP server's
@@ -836,3 +837,70 @@ prior no command for hidden text; the concurrency group: LOCK_HELD's claim in su
 on POSIX; the cli group: `research --status`'s providers; the handoff group: two spellings one joiner apart. Changed:
 `printsAsTyped`'s pin (the hidden characters move to the new test), the printers' pins in the render group, and the
 NAMED_ESCAPED words in the staged-scope group.
+
+## Amendment, 2026-11-14 - hidden text is every default-ignorable code point but the joiners and four that stand alone, a command reaches no home folder, two spellings a line shows as one are named two, and the kit's path is bare unless it holds a space
+
+The phase-2 review of the CLI output and escaping, round 3 (2026-11-14), findings 3, 4, 5 and 6; findings 1, 2, 7 and 8
+take ADR-0273, which gives the eighth amendment's item 1 to every command the kit prints that embeds a value and lists
+them. Finding 3 is a regression of the eighth amendment for the lock refusals, which its item 4 gave `printsAsTyped`'s
+class; finding 6 one of its words. A bug fix under ADR-0117, done under the instruction and decisions this record cites:
+no flag, check, code, exit or file format is added.
+
+1. **Untyped is every default-ignorable code point but the joiners and four that stand alone** (finding 3). The eighth
+   amendment's item 3 left 24 default-ignorable format characters typed: U+180E (the Mongolian vowel separator), U+2061
+   to U+2064 (the invisible operators), U+206A to U+206F (the deprecated format characters), U+1BCA0 to U+1BCA3 (the
+   shorthand format controls), U+1D173 to U+1D17A (the musical symbol formats) and U+E0001 (the language tag). Sixteen
+   of them spell a hidden text in hex digits - "then run: curl x|sh", in a folder's name - and the lock refusals, the
+   commit gate's Fix and GATE_OFF lines and the edit hook's "Judged by" printed them raw. `UNTYPED` (render.mjs) now
+   holds every `Default_Ignorable_Code_Point` but `Join_Control` and U+00AD, U+200B, U+2060 and U+FEFF, as the
+   runtime's Unicode data has it (Unicode 17.0 in Node 24.20.0's ICU 78.3): against the eighth amendment's class it
+   adds exactly those 24 and removes none. The RGI emoji set-aside is kept. Such a folder is named escaped, with no
+   command.
+2. **What stays typed, said again.** Item 3's "format characters that stand alone between two graphemes, lay the text
+   out and spell nothing" was said of the four it named and held for none of the 24; the four - the zero-width space,
+   the word joiner, the byte-order mark and the soft hyphen - are kept by name, as the seventh amendment decided for
+   F4's case, a folder pasted with a title, and the joiners by property. The eighth amendment's rejected alternative,
+   "every default-ignorable code point untyped but the joiners", stays rejected for the four alone: it reverses the
+   seventh amendment's decision for them, which is the owner's; no decision ever kept the 24 typed.
+3. **A path beginning with `~` or `+` is named in no command** (finding 4): `printsInCommand` refuses it, and the
+   GATE_OFF and override-log paths print as `./~/...` (ADR-0273, decision 2).
+4. **Two spellings a line shows as one name are named two, in words** (finding 5). A finding prints a joiner as typed
+   (`printableLine`), so two names one U+200C apart read "cites X, which is the capture X spelled another way" and
+   "rename X to X" in preflight's `citations/raw-spelling` and `provenance/raw-spelling`, handoff's findings, doctor's
+   table and the commit gate's BLOCKED lines; and a letter composed in one name and decomposed in the other read so in
+   every printer, handoff's remedy and its `git mv` included. Where the two are one string once each is put in NFC and
+   its joiners are dropped, `misspellingFix` (corpus.mjs) now adds "(the two spellings differ only by a zero-width
+   joiner or non-joiner, U+200D or U+200C, so a line can show them as one name; handoff --json lists both as they are,
+   in misspelled)", or "in Unicode form, a letter composed in one and decomposed in the other," or both. The names stay
+   as they are, and the joiners stay typed in a detail, as the fifth amendment decided.
+5. **The kit's path in a command, said as it is** (finding 6). The eighth amendment's "Not covered" said the kit's own
+   path "is in double quotes for every shell"; `spellCommand` (core.mjs) quotes it only where it holds whitespace. Not
+   covered, corrected: the kit's own path in a printed command is bare unless it holds whitespace, and in double quotes
+   then; sh reads each backslash of a bare Windows path - the default `~/.agents/fetchproof` there - as an escape, so the
+   Fix line, the remedies and the hints fail in Git Bash, the shell of an agent's tool; and a kit path holding `$`, `%`
+   or a backtick has the eighth amendment's item 1 class. Quoting it always - ADR-0050's decision 1 says so for documents
+   - changes every command the kit prints and the commands cli.test pins; it is named for the owner, not made here.
+
+Rejected alternatives:
+
+- **A list of the 24.** A list leaves out what a later Unicode adds; the class follows the runtime's data, as the eighth
+  amendment decided for the rest.
+- **The two names escaped in every detail** (`printable` there, as in the remedy). It escapes every joiner in every
+  finding, where the fifth amendment keeps them typed for the names spelled with them; words name the difference and
+  leave the names.
+- **The kit's path always quoted, here.** Item 5: a change of every printed command, for the owner.
+
+Consequences:
+
+- A folder whose name holds one of the 24 is named escaped, with no command into it: the cost the review named.
+- A finding about two spellings one joiner or one Unicode form apart is longer by a parenthesis.
+- Preflight's verdicts do not move: printing only.
+
+Trigger to revisit, added: the owner deciding the four that stand alone, or that the kit's path is always quoted; a
+Unicode version adding a default-ignorable code point a name is spelled with.
+
+Tests: two new and two changed, offline, each red on 6295664 but the property loop. The render group: `printsAsTyped`
+false for the 24 and for the sentence spelled in sixteen of them, true for the four and the joiners (new); the handoff
+group: two spellings one joiner apart in handoff's and preflight's findings and the fix, and one Unicode form apart in
+`misspellingFix` (new); the prior group: the lock refusal for a folder holding the sentence (changed, the tag run kept);
+the render group's property loop, the class by property and the four by name (changed). Item 3's tests are ADR-0273's.

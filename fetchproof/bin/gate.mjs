@@ -271,18 +271,26 @@ const where = (v) => (v.project ? ` in ${printableLine(v.project)}` : '');
 // a character that ends a line, drives a terminal, reorders what it shows or is hidden text - a run of tag characters
 // spelled a sentence the BLOCKED line showed escaped and these lines carried raw (round 2, 2026-11-13, finding 3) -
 // cannot print so (`printsAsTyped`): it is named escaped, and its Fix line says so and prints no command into it, as
-// handoff names a capture it cannot quote (ADR-0218, amended 2026-11-13).
-const typed = (folder) => (printsAsTyped(folder) ? folder : printableLine(folder));
+// handoff names a capture it cannot quote (ADR-0218, amended 2026-11-13). A folder whose first name is `~` is named from
+// `./`: PowerShell reads a path beginning `~` as the home folder, quoted or not, so the GATE_OFF line of a project at
+// `~/research/pricing` named a file under the home folder (the phase-2 review of the CLI output and escaping, round 3,
+// 2026-11-14, finding 4; ADR-0273).
+const typed = (folder) => {
+  const shown = printsAsTyped(folder) ? folder : printableLine(folder);
+  return shown.startsWith('~') ? `./${shown}` : shown;
+};
 const NAMED_ESCAPED = 'The folder is named escaped - its name holds a character that ends a line, drives a terminal, reorders '
   + 'what it shows or hides text - so no command into it is printed.';
 // The `cd` into a folder is printed only where cmd.exe, PowerShell and sh all read it as the folder (`printsInCommand`):
 // bare when it holds letters, digits, `.`, `_`, `-` and `/` alone, else in plain double quotes. It was quoted by sh's
 // rules alone (a backslash before `$`, the backtick, `"`), which PowerShell does not have: there the printed `cd` into a
 // folder named `p$(...)` ran what the name held, and cmd and PowerShell never reached `cost-$5-tier` (the phase-2 review
-// of the CLI output and escaping, round 2, 2026-11-13, finding 1; ADR-0218, amended 2026-11-13).
+// of the CLI output and escaping, round 2, 2026-11-13, finding 1; ADR-0218, amended 2026-11-13). The `cd` is relative to
+// the repository's top level, where git runs the hook, and the line says so: from inside the project, where AGENTS.md has
+// the agent work and commit, `cd <project>` reached no folder (round 3, 2026-11-14, finding 7; ADR-0273).
 const word = (folder) => (/^[A-Za-z0-9._/-]+$/.test(folder) ? folder : `"${folder}"`);
 const NO_COMMAND = 'No command into the folder is printed - cmd.exe, PowerShell or sh would read part of its name as something '
-  + 'else (a quote, $, %, !, the backtick, a backslash, [ ] * ?, or a leading -) - so change into it yourself.';
+  + 'else (a quote, $, %, !, the backtick, a backslash, [ ] * ?, or a leading -, ~ or +) - so change into it yourself.';
 // What the gate could not tell is the posture's only when nothing judged blocks; beside a block it is named.
 if (!blocked.length) undecided();
 for (const group of unsure) process.stderr.write(`research gate: ${printableLine(cannotTell(group))}, so it was not judged\n`);
@@ -323,8 +331,8 @@ research gate: BLOCKED${where(v)} - ${printableLine(verdict.reason)}
   const line = printableLine(fix);
   const run = !v.project ? line
     : !printsAsTyped(v.project) ? `(from ${typed(v.project)}) ${line}\n${NAMED_ESCAPED}`
-      : !printsInCommand(v.project) ? `(from ${v.project}) ${line}\n${NO_COMMAND}`
-        : /^(node|git) /.test(fix) ? `cd ${word(v.project)} && ${line}` : `(from ${word(v.project)}) ${line}`;
+      : !printsInCommand(v.project) ? `(from ${typed(v.project)}) ${line}\n${NO_COMMAND}`
+        : /^(node|git) /.test(fix) ? `(from the repository's top level) cd ${word(v.project)} && ${line}` : `(from ${word(v.project)}) ${line}`;
   process.stderr.write(`
 Fix: ${run}
 `);
@@ -332,7 +340,8 @@ Fix: ${run}
 // A rule block happens only when the gate PASSES, so the phase-1 line would be false there.
 const { breach } = blocked[0].verdict;
 // The override is a file the operator makes in the project's folder, and the log is beside it: both are named in the
-// folder as `typed` names it, as its Fix line does.
+// folder as `typed` names it, as its Fix line does, and from the repository's top level, as its `cd` is - which the line
+// says for a project below it (round 3, 2026-11-14, finding 7).
 const folder = blocked[0].project ? `${typed(blocked[0].project)}/` : '';
 const gateOff = `${folder}${PATHS.gateOff}`;
 // A gate that judged nothing - the index unread, the gate stopped by an error - knows nothing of
@@ -347,6 +356,6 @@ const why = breach?.rule === SUITE_RULE
 process.stderr.write(`
 ${why}
   git commit --no-verify        the native escape hatch - git skips this hook, so nothing records it; say so in your reply
-  ${gateOff.padEnd(29)} turn the gate off for ${blocked[0].project ? 'that project' : 'this repository'}, deliberately - recorded in ${folder}research/overrides.log
+  ${gateOff.padEnd(29)} turn the gate off for ${blocked[0].project ? 'that project' : 'this repository'}, deliberately - recorded in ${folder}research/overrides.log${blocked[0].project ? ' (both paths from the repository\'s top level)' : ''}
 `);
 process.exit(1);

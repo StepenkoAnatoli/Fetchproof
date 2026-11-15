@@ -2200,6 +2200,31 @@ test('audit --list prints a manifest field holding a line break as one line, and
   assert.deepEqual(fs.readdirSync(audits).filter((name) => name.endsWith('.zip')), [], 'a bundle was written');
 });
 
+// The phase-2 review of the CLI output and escaping, round 3, 2026-11-14, finding 1: after a render that continued a
+// topic held under another key, the bundle hint named the key in its `--topic`, and a key of the family's alphabet may
+// begin with a hyphen - `--zip --topic -rf`, which the kit's parser reads as a --topic with no value and an unknown flag.
+// Such a key is named in words, and the command says `<key>`; a key every shell and the kit read as written keeps its
+// command (ADR-0273).
+test('audit names a topic key in the --zip hint only where every shell and the kit read it as written', () => {
+  for (const [key, named] of [['-rf', false], ['fixture-topic-old', true]]) {
+    const root = makePassingProject();
+    const audits = path.join(root, 'research', 'audits');
+    fs.mkdirSync(audits, { recursive: true });
+    fs.writeFileSync(path.join(audits, 'index.json'), JSON.stringify({ version: 1, topics: {
+      [key]: { topic: 'Fixture topic', versions: {} }, zzz: { topic: 'another topic', versions: {} } } }));
+    const r = run('audit.mjs', [], { root });
+    assert.equal(r.status, 0, r.all);
+    if (named) {
+      assert.match(r.out, new RegExp(`audit\.mjs"? --zip --topic ${key}\n`), r.out);
+      assert.ok(!r.out.includes('<key> being'), r.out);
+    } else {
+      assert.ok(!r.out.includes(`--topic ${key}`), r.out);
+      assert.match(r.out, /audit\.mjs"? --zip --topic <key>\n/, r.out);
+      assert.ok(r.out.includes(`  <key> being this topic's key as --list shows it, "${key}": no command names it`), r.out);
+    }
+  }
+});
+
 test('audit refuses --version without --show, and --topic without --zip', () => {
   const root = planned('audit flags');
   const version = run('audit.mjs', ['--version', 'v9'], { root });

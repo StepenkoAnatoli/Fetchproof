@@ -19,7 +19,7 @@ import { runPreflight, verdictContext, readGateState, fixCommand } from './prefl
 import { readCorpus } from './corpus.mjs';
 import { isGitRepo } from './machine.mjs';
 import { recordOverride } from './provenance.mjs';
-import { CORPUS_ADD, safePathspec } from './handoff.mjs';
+import { CORPUS_ADD, safePathspec, capturePath } from './handoff.mjs';
 
 export const DEFAULT_CODE_PATHS = Object.freeze(['src', 'lib', 'bin', 'scripts', 'app']);
 
@@ -1207,19 +1207,26 @@ function evidenceRemoval(snapshot, stagedPaths, { listDeleted, headLedger }) {
   // were quoted by sh's rules alone: in PowerShell a capture named `a$(...).md` ran what the name held, and a `[12]` is a
   // pattern to git whatever the shell did (the phase-2 review of the CLI output and escaping, round 2, 2026-11-13,
   // finding 1; ADR-0218, amended 2026-11-13). Any other name is named, and git reads it from a file, as handoff's
-  // `unsafeNote` has it read one.
+  // `unsafeNote` has it read one. And only the ledger and the captures are restored (`capturePath`): a ledger's entry can
+  // name any file of the project, and the checkout printed for `src/app.js` discarded its uncommitted work (round 3,
+  // 2026-11-14, finding 2; ADR-0273).
   const restore = (files) => {
     const named = files.slice(0, 5);
-    const safe = named.filter(safePathspec);
-    const unsafe = named.filter((file) => !safePathspec(file));
+    const corpus = named.filter((file) => file === PATHS.ledger || capturePath(file));
+    const outside = named.filter((file) => !corpus.includes(file));
+    const safe = corpus.filter(safePathspec);
+    const unsafe = corpus.filter((file) => !safePathspec(file));
     const them = (list) => (list.length === 1 ? 'it' : 'them');
     const byCommand = !safe.length ? []
-      : [`restore ${!unsafe.length ? them(files) : `the ${safe.length === 1 ? 'one' : 'ones'} a command can name`} (git checkout HEAD -- ${safe.join(' ')})`];
+      : [`restore ${!unsafe.length && !outside.length ? them(files) : `the ${safe.length === 1 ? 'one' : 'ones'} a command can name`} (git checkout HEAD -- ${safe.join(' ')})`];
     const byFile = !unsafe.length ? []
       : [`restore ${unsafe.join(', ')} from a file, as no command can name ${them(unsafe)} - a shell or git would read part of `
         + `the name: put each name on a line of its own, exactly as listed, in a file named ${RESTORE_NAMES} at the project `
         + `root, run git --literal-pathspecs checkout HEAD --pathspec-from-file=${RESTORE_NAMES}, and delete the file`];
-    return `${[...byCommand, ...byFile].join('; and ')}; `
+    const left = !outside.length ? []
+      : [`leave ${outside.join(', ')} as ${outside.length === 1 ? 'it is' : 'they are'}: ${outside.length === 1 ? 'it is' : 'they are'} no capture (each capture is one file `
+        + `directly in ${PATHS.raw}/, its name not beginning with a dot), so no command restores ${them(outside)} - a checkout would discard uncommitted work there`];
+    return `${[...byCommand, ...byFile, ...left].join('; and ')}; `
       + 'collecting a page again adds a capture and a ledger line beside the old ones, and never replaces one';
   };
   const integrity = 'a capture is never removed, and an integrity failure is never committable, whatever else is staged';

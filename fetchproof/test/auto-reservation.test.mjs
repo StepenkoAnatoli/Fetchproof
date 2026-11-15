@@ -1388,7 +1388,7 @@ test('a meter lock a live panel left while another program still holds it is ref
     assert(!/REUSED/.test(message), `the refusal sends the operator to look a live panel's pid up as a reused one: ${message}`);
     assert(message.includes('Wait and try again, or restart that process.'), `the refusal does not say to wait for that panel or restart it: ${message}`);
     assert(message.includes(`Pid ${left.pid} is alive.`), message);
-    assert(message.includes(process.platform === 'win32' ? `tasklist /FI "PID eq ${left.pid}"` : `ps -p ${left.pid} `), message);
+    assert(message.includes(process.platform === 'win32' ? `tasklist -FI "PID eq ${left.pid}"` : `ps -p ${left.pid} `), message);
     assert(/delete the lock file/.test(message), `the refusal no longer says what to do when the pid is not a fetchproof process: ${message}`);
     assertEqual(fs.readFileSync(meter, 'utf8'), before, 'the meter changed under another panel\'s lock');
     assertEqual(JSON.parse(fs.readFileSync(lock, 'utf8')).pid, left.pid, 'a live panel\'s lock was broken');

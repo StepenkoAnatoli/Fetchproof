@@ -388,10 +388,20 @@ export function recoverStaleLock(file) {
  * (decision 5; its printers keep the working folder as given), so a folder spelled with a zero-width space is named as
  * the one on disk; escaped, the printed `rmdir` reached no file and the lock stayed (the phase-2 review of the CLI output
  * and escaping, round 2, 2026-11-13, finding 4; ADR-0218, amended 2026-11-13).
+ *
+ * The verb is the one for `kind`, what is at the path: `rm -r` for a directory and `rm` for anything else, and on Windows
+ * cmd.exe's and PowerShell's - `rmdir` for a directory or a link to a folder, which it removes without its target, `del`
+ * for anything else - beside sh's, the path's names joined by `/`: in Git for Windows' bash, an agent's tool, `del` is no
+ * command, and the lock stayed (round 3 of that review, 2026-11-14, finding 8; ADR-0273).
  */
-function removal(verb, file) {
+function removal(file, kind = 'file') {
   const name = path.basename(file);
-  return printsInCommand(file.split(path.sep).join('/')) && printableLine(name) === name ? `${verb} "${file}"` : null;
+  const slashed = file.split(path.sep).join('/');
+  if (!printsInCommand(slashed) || printableLine(name) !== name) return null;
+  const sh = kind === 'directory' ? 'rm -r' : 'rm';
+  if (process.platform !== 'win32') return `${sh} "${file}"`;
+  const verb = kind === 'directory' || (kind === 'symbolic link' && pointsAtFolder(file)) ? 'rmdir' : 'del';
+  return `${verb} "${file}" in cmd.exe or PowerShell, or ${sh} "${slashed}" in sh (Git Bash)`;
 }
 
 // What a refusal says where `removal` names no command.
@@ -404,7 +414,7 @@ const NO_COMMAND = ' (no command is printed for it: a shell, or the terminal, wo
  * finding 6); it is quoted as `notALockFile`'s and `heldRefusal`'s are.
  */
 function stuckRefusal(file, why, err, words = COLLECTOR_WORDS) {
-  const remove = removal(process.platform === 'win32' ? 'del' : 'rm', file);
+  const remove = removal(file);
   const stuck = new Error(
     `${words.lock} looks stale (${printableLine(why)}) but could not be removed (${err.code}): ${file}. ${words.outcome}\n`
     + `No ${words.holder} is holding it, so remove it by hand${remove ? `: ${remove}` : NO_COMMAND}`,
@@ -419,11 +429,7 @@ function stuckRefusal(file, why, err, words = COLLECTOR_WORDS) {
  * is `Remove-Item`, reads the `/s` as a path.
  */
 function notALockFile(file, kind, words = COLLECTOR_WORDS) {
-  const win = process.platform === 'win32';
-  let verb = win ? 'del' : 'rm';
-  if (kind === 'directory') verb = win ? 'rmdir' : 'rm -r';
-  else if (win && kind === 'symbolic link' && pointsAtFolder(file)) verb = 'rmdir';
-  const remove = removal(verb, file);
+  const remove = removal(file, kind);
   const refusal = new Error(
     `${words.lock} is a ${kind}, not a lock file: ${file}. ${words.outcome}\n`
     + `A ${words.holder} only ever writes a file there, so no ${words.holder} made this ${kind} and none will remove it. `
@@ -487,13 +493,17 @@ function heldRefusal(file, why, blocker, words = COLLECTOR_WORDS) {
   // 2026-11-10, F1's class; ADR-0218, amended). `pid` itself is compared as it is. The claim's own name is escaped and
   // its folder, the project's, is not: escaped whole, the path the refusal told the operator to delete was not there
   // (the phase-2 review of the CLI output and escaping, round 2, 2026-11-13, finding 4). A command names it only where
-  // `removal` can, and the look-up only a pid that is a number, the one a lock records.
+  // `removal` can, and the look-up only a pid that is a number, the one a lock records. The look-up is one command for every
+  // shell: `tasklist -FI`, as tasklist reads a switch after `-` as after `/` (`tasklist -?` prints its help), where Git
+  // Bash turned the `/FI` printed before into a path, and tasklist refused it; and `ps`'s `comm`, which procps-ng's and
+  // the BSDs' ps both name, where `lastcomm` is in neither's list of keywords (the phase-2 review of the CLI output and
+  // escaping, round 3, 2026-11-14, finding 8; ADR-0273).
   const shownPid = printableLine(String(pid));
   const claimed = `${path.dirname(blocker.file)}${path.sep}${printableLine(path.basename(blocker.file))}`;
-  const removed = removal(process.platform === 'win32' ? 'del' : 'rm', blocker.file);
+  const removed = removal(blocker.file);
   const remove = removed ? `: ${removed}` : NO_COMMAND;
   const look = !Number.isInteger(pid) ? null
-    : process.platform === 'win32' ? `tasklist /FI "PID eq ${pid}"` : `ps -p ${pid} -o pid,lastcomm,args`;
+    : process.platform === 'win32' ? `tasklist -FI "PID eq ${pid}"` : `ps -p ${pid} -o pid,comm,args`;
   const refusal = new Error(
     `${words.section} is still held (${printableLine(why)}): ${file}. ${words.outcome}\n`
     + (blocker.claim ? `The lock looks stale, and another process's recovery of it is under way: ${claimed}\n` : '')

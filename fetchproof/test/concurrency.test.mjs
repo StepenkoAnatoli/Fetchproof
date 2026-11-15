@@ -844,3 +844,43 @@ test('a stale lock this process cannot remove is named with an rm that quotes it
   assert.equal(attempt.error?.code, 'LOCK_STUCK', `the refusal was not named: ${JSON.stringify(attempt.error)}`);
   assert.ok(attempt.error.message.includes(`so remove it by hand: rm "${lock}"`), attempt.error.message);
 });
+
+// The phase-2 review of the CLI output and escaping, round 3 (2026-11-14), finding 8: LOCK_HELD's look-up asked ps for
+// `lastcomm`, a keyword neither procps-ng's ps nor the BSDs' has, and on Windows printed `tasklist /FI`, which Git Bash
+// turns into a path; LOCK_STUCK's `del` is no command there. The look-up is one command for every shell, and on Windows a
+// delete names the shells it is for and gives sh its own (ADR-0273). The platform is set in a child, so every host runs
+// both; the lock's holder is this process, alive, which the child is not.
+test("a lock refusal's look-up runs in every shell, and on Windows its delete names the shells it is for", () => {
+  const dir = makeProject(path.join(tempDir('fp-lock-shells-'), 'proj'));
+  const lock = resolve(dir, PATHS.lock);
+  writeText(lock, JSON.stringify({ pid: process.pid, host: os.hostname(), nonce: 'held', at: new Date().toISOString() }));
+  const held = (platform) => {
+    const script = `
+      Object.defineProperty(process, 'platform', { value: ${JSON.stringify(platform)} });
+      const { withLock } = await import(${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib', 'provenance.mjs')).href)});
+      try { withLock(process.argv[1], () => {}, { waitMs: 50 }); process.stdout.write(JSON.stringify({ entered: true })); }
+      catch (err) { process.stdout.write(JSON.stringify({ code: err.code ?? null, message: String(err.message ?? err) })); }
+    `;
+    const child = spawnSync(process.execPath, ['--input-type=module', '-e', script, dir], { encoding: 'utf8', timeout: CHILD_TIMEOUT, windowsHide: true });
+    let said = {};
+    try { said = JSON.parse(child.stdout); } catch { /* the child answered nothing: its status and stderr say why */ }
+    return { ...said, status: child.status, signal: child.signal, stderr: child.stderr };
+  };
+  const posix = held('linux');
+  assert.equal(posix.code, 'LOCK_HELD', JSON.stringify(posix));
+  assert.ok(posix.message.includes(`ps -p ${process.pid} -o pid,comm,args`), posix.message);
+  assert.doesNotMatch(posix.message, /lastcomm/, posix.message);
+  const windows = held('win32');
+  assert.equal(windows.code, 'LOCK_HELD', JSON.stringify(windows));
+  assert.ok(windows.message.includes(`tasklist -FI "PID eq ${process.pid}"`), windows.message);
+
+  writeText(lock, JSON.stringify({ pid: 999_999, host: os.hostname(), nonce: 'dead', at: new Date().toISOString() }));
+  const stuck = lockAttempt(dir, `
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    const fs = (await import('node:fs')).default;
+    fs.unlinkSync = (target) => { const err = new Error('EACCES: permission denied, unlink ' + target); err.code = 'EACCES'; throw err; };
+  `);
+  assert.equal(stuck.error?.code, 'LOCK_STUCK', `the refusal was not named: ${JSON.stringify(stuck.error)}`);
+  const slashed = lock.split(path.sep).join('/');
+  assert.ok(stuck.error.message.includes(`so remove it by hand: del "${lock}" in cmd.exe or PowerShell, or rm "${slashed}" in sh (Git Bash)`), stuck.error.message);
+});

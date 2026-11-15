@@ -5,6 +5,28 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: no command the kit prints names a value a shell would read otherwise or restores a file outside the captures;
+  hidden text in a folder's name is named escaped; two spellings a line shows as one name are said to be two; the lock
+  refusals' commands run in Git Bash and on Linux; and the commit hook's words and posture rows say what it reads** (the
+  phase-2 review of the CLI output and escaping, round 3, 2026-11-14, findings 1 to 11, and the sweep its fix asked for;
+  ADR-0273; ADR-0218 and ADR-0234 amended). The bundle hint after a render printed `audit.mjs --zip --topic -rf`, which
+  the kit's parser reads as no value, and now prints `--topic <key>` and names the key; handoff's altered and
+  line-ending remedies and the commit gate's restore checked out any file a ledger names, so an entry naming
+  `src/app.js` had the builder discard the uncommitted work there - a restore is now printed for a capture alone, and
+  any other file is named with no command. A folder beginning with `~` or `+` gets no `cd` (PowerShell read
+  `cd "~/x"` as the home folder's), its GATE_OFF path prints as `./~/...`, and a nested project's Fix line says it runs
+  from the repository's top level. The lock refusals' look-up is `tasklist -FI` (Git Bash turned `/FI` into a path) or
+  `ps -p <pid> -o pid,comm,args` (neither procps-ng's ps nor the BSDs' has `lastcomm`), and on Windows the delete names
+  its shells and gives sh its own `rm`. The package README's re-package command quoted a ref or workflow in single quotes, which a quote in it ends
+  and cmd.exe does not read; a value is now bare, in double quotes, or named in a step that prints no command. A folder
+  holding one of 24 more default-ignorable format characters - sixteen of which spelled a sentence in hex digits that
+  the lock refusals, the Fix line and "Judged by" printed raw - is named escaped. Preflight's, handoff's and the gate's
+  findings about two spellings one joiner or one Unicode form apart say so in words, where they read "rename X to X".
+  The commit hook's header and the map name the escapes its posture reader reads as they are, and two posture rows hold
+  "the config decides" against a fail-closed snapshot. ADR-0218's eighth amendment is corrected: the kit's path in a
+  command is bare unless it holds whitespace. Every command the kit prints that embeds a value is now listed in
+  ADR-0273, and render.test fails on one the list does not name. Preflight's verdicts do not move.
+
 - **Fixed: a suite run whose temp folder cannot be used is refused, where it ran on in the operator's own home; a child
   runner of the tests loses the run's own variables in any letter case; on Windows CONIN$, CONOUT$ and a device's name
   with a colon are refused before the write, in words that claim no more than Microsoft's documentation; `artifact

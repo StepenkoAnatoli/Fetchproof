@@ -41,7 +41,7 @@ export { deriveState, findingsReviewState };
 import {
   validateArtifact, spelledAnotherWay, ledgerNamesSpelledAnotherWay, MANIFEST_PATH, MANIFEST_DIGEST_PATH, README_PATH,
 } from './artifact-validator.mjs';
-import { renderGateWarnings } from './render.mjs';
+import { renderGateWarnings, printsInCommand, printableLine } from './render.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const KIT_ROOT = path.resolve(here, '..');
@@ -353,11 +353,7 @@ ${homeCommand('brief.mjs')}
 
 ## Then package the reviewed project
 
-From this folder, the one holding this file:
-
-\`\`\`
-${homeCommand('artifact.mjs', repackageArgs(source))}
-\`\`\`
+${repackageStep(source)}
 
 It writes \`reviewed.zip\` with the identity of this package and a manifest derived from
 the project as it now stands. Building is permitted only when that manifest says all of:
@@ -379,18 +375,44 @@ Start by opening:
  * with. The package said building needs APPROVED_BRIEF, and nothing in it said how a reviewer
  * gets a manifest that says so (found 2026-09-27 on collector run 36300088606). Identity only:
  * the new manifest's state is derived from the project, as every manifest's is.
+ *
+ * A value prints bare where no shell reads anything in it, in plain double quotes where cmd.exe,
+ * PowerShell and sh all read it as written (\`printsInCommand\`), and otherwise in no command: a
+ * ref or a workflow may hold any character, and the single quotes this printed are no quotes in
+ * cmd.exe and end at a quote in PowerShell and sh - a ref \`a'$(...)'\` ran what it held when the
+ * command was pasted (the phase-2 review of the CLI output and escaping, round 3, 2026-11-14;
+ * ADR-0273). Such a value is in \`refused\`, by the manifest's name for it, and \`line\` is null.
  */
 function repackageArgs({ clientRef, repository, ref, commit, workflow, workflowRunId, runAttempt, apiVersion, runUrl, htmlUrl }) {
-  const bare = (value) => (/^[A-Za-z0-9._\/:@+-]+$/.test(String(value)) ? String(value) : `'${String(value)}'`);
+  const refused = [];
+  const word = (flag, key, value) => {
+    const text = String(value);
+    if (/^[A-Za-z0-9._\/:@+-]+$/.test(text) && !/^[-+@]/.test(text)) return `${flag} ${text}`;
+    if (printsInCommand(text)) return `${flag} "${text}"`;
+    refused.push([key, text]);
+    return null;
+  };
   const [owner, name] = String(repository).split('/');
   const args = ['create', '--root project', '--output reviewed.zip',
-    `--repository ${bare(repository)}`, `--ref ${bare(ref)}`, `--commit ${bare(commit)}`,
-    `--workflow ${bare(workflow)}`, `--run-id ${workflowRunId}`, `--run-attempt ${runAttempt}`];
-  if (clientRef) args.push(`--client-ref ${bare(clientRef)}`);
-  if (apiVersion !== GITHUB_API_VERSION) args.push(`--api-version ${bare(apiVersion)}`);
-  if (runUrl !== `https://api.github.com/repos/${owner}/${name}/actions/runs/${workflowRunId}`) args.push(`--run-url ${bare(runUrl)}`);
-  if (htmlUrl !== `https://github.com/${owner}/${name}/actions/runs/${workflowRunId}`) args.push(`--html-url ${bare(htmlUrl)}`);
-  return args.join(' ');
+    word('--repository', 'repository', repository), word('--ref', 'ref', ref), word('--commit', 'commit', commit),
+    word('--workflow', 'workflow', workflow), `--run-id ${workflowRunId}`, `--run-attempt ${runAttempt}`];
+  if (clientRef) args.push(word('--client-ref', 'clientRef', clientRef));
+  if (apiVersion !== GITHUB_API_VERSION) args.push(word('--api-version', 'apiVersion', apiVersion));
+  if (runUrl !== `https://api.github.com/repos/${owner}/${name}/actions/runs/${workflowRunId}`) args.push(word('--run-url', 'runUrl', runUrl));
+  if (htmlUrl !== `https://github.com/${owner}/${name}/actions/runs/${workflowRunId}`) args.push(word('--html-url', 'htmlUrl', htmlUrl));
+  return { line: refused.length ? null : args.join(' '), refused };
+}
+
+const FENCE = '```';
+/** The README's re-package step: the command where \`repackageArgs\` prints one, else the values no command names. */
+function repackageStep(source) {
+  const { line, refused } = repackageArgs(source);
+  if (line) return ['From this folder, the one holding this file:', '', FENCE, homeCommand('artifact.mjs', line), FENCE].join('\n');
+  return ['No command is printed for it: the identity this package arrived with holds a value that cmd.exe,',
+    'PowerShell or sh would not read as written, so a pasted command could run part of it. From this folder,',
+    'run `artifact.mjs create --root project --output reviewed.zip` with its identity flags, each value as',
+    '`manifest.json` holds it and quoted as your shell reads it; the values no command names:', '', FENCE,
+    ...refused.map(([key, value]) => `${key} ${printableLine(JSON.stringify(value))}`), FENCE].join('\n');
 }
 
 function renderSummary(derived, manifestish) {

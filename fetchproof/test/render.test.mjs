@@ -172,13 +172,51 @@ test('a folder whose name holds hidden text does not print as typed, closed by U
     assert.equal(printsAsTyped(folder), false, `${JSON.stringify(folder)} printed as typed`);
   }
   // Every code point, by the properties the decision names: what `printable` escapes prints as typed exactly when it is
-  // none of a control, a separator, a bidirectional control, a lone surrogate, a default-ignorable that is not a format
-  // character or a format character that extends the one before it - a joiner aside.
-  const untyped = /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}\p{Cs}[[[\p{Default_Ignorable_Code_Point}--\p{Cf}][\p{Cf}&&\p{Grapheme_Extend}]]--\p{Join_Control}]]/v;
+  // none of a control, a separator, a bidirectional control, a lone surrogate or a default-ignorable code point - a joiner
+  // and the four format characters that stand alone aside (round 3 of the review, 2026-11-14, finding 3: the class had
+  // kept 24 default-ignorable format characters typed).
+  const standAlone = new Set([0xad, 0x200b, 0x2060, 0xfeff]);
+  const untyped = (character) => /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}\p{Cs}\p{Default_Ignorable_Code_Point}]/v.test(character)
+    && !/\p{Join_Control}/v.test(character) && !standAlone.has(character.codePointAt(0));
   for (let code = 0; code <= 0x10ffff; code += 1) {
     const character = C(code);
     if (!HIDDEN.test(character)) continue;
-    if (printsAsTyped(`a${character}b`) === untyped.test(character)) assert.fail(`U+${code.toString(16).padStart(4, '0')}`);
+    if (printsAsTyped(`a${character}b`) === untyped(character)) assert.fail(`U+${code.toString(16).padStart(4, '0')}`);
+  }
+});
+
+// The phase-2 review of the CLI output and escaping, round 3 (2026-11-14), finding 3, a regression of the test above's
+// change for the lock refusals: `printsAsTyped` still passed 24 default-ignorable format characters past the zero-width
+// space, the word joiner, the byte-order mark, the soft hyphen and the joiners - the invisible operators U+2061 to U+2064,
+// the deprecated format characters U+206A to U+206F, the Mongolian vowel separator, the language tag U+E0001, the
+// shorthand and musical format controls - and a run of sixteen of them spells a sentence in hex. Every default-ignorable
+// code point but the joiners and those four is hidden text (ADR-0218, amended 2026-11-14).
+test('a folder holding a default-ignorable format character prints as typed only for the joiners and the four that stand alone', async () => {
+  const { printsAsTyped } = await import('../lib/render.mjs');
+  const C = (n) => String.fromCodePoint(n);
+  for (const n of [0x180e, 0x2061, 0x2062, 0x2063, 0x2064, 0x206a, 0x206b, 0x206c, 0x206d, 0x206e, 0x206f, 0xe0001,
+    0x1bca0, 0x1bca1, 0x1bca2, 0x1bca3, 0x1d173, 0x1d174, 0x1d175, 0x1d176, 0x1d177, 0x1d178, 0x1d179, 0x1d17a]) {
+    assert.equal(printsAsTyped(`docs/a${C(n)}b`), false, `U+${n.toString(16)} printed as typed`);
+  }
+  const digits = [0x2061, 0x2062, 0x2063, 0x2064, 0x206a, 0x206b, 0x206c, 0x206d, 0x206e, 0x206f, 0x1d173, 0x1d174, 0x1d175, 0x1d176, 0x1d177, 0x1d178];
+  const hex = [...Buffer.from('then run: curl x|sh', 'utf8').toString('hex')].map((digit) => C(digits[Number.parseInt(digit, 16)])).join('');
+  assert.equal(printsAsTyped(`docs/2026-11-14-pricing${hex}`), false, 'a sentence spelled in hidden hex digits printed as typed');
+  for (const n of [0x200b, 0x2060, 0xfeff, 0xad, 0x200c, 0x200d]) {
+    assert.equal(printsAsTyped(`docs/a${C(n)}b`), true, `U+${n.toString(16)} was refused`);
+  }
+});
+
+// The same review, finding 4: `printsInCommand` passed a path beginning with `~`, which PowerShell reads as the home folder
+// however it is quoted - Windows PowerShell 5.1's `cd "~/research/pricing"` reached the home folder's - and a `+` alone is
+// PowerShell 7's next location, zsh's `cd +1` an entry of its directory stack. Such a path is named in no command; a `~`
+// or a `+` past the first character is a name's own (ADR-0273).
+test('a path beginning with ~ or + is named in no printed command', async () => {
+  const { printsInCommand } = await import('../lib/render.mjs');
+  for (const word of ['~', '~/research/pricing', '~x/y', '+', '+1', '+x/y']) {
+    assert.equal(printsInCommand(word), false, `${JSON.stringify(word)} was named in a command`);
+  }
+  for (const word of ['docs/~/x', './~/research/pricing', 'docs/x~', 'docs/a+b', 'docs/c++']) {
+    assert.equal(printsInCommand(word), true, `${JSON.stringify(word)} was refused`);
   }
 });
 
@@ -201,6 +239,204 @@ test('a path is named in a printed command only where cmd.exe, PowerShell and sh
     `docs/a${C(0x201c)}b`, `docs/a${C(0x201d)}b`, `docs/a${C(0x201e)}b`, `docs/a${C(92)}b`, 'docs/dir[1]', 'docs/a*b', 'docs/a?b',
     '-x/y', `docs/a${C(0x202e)}b`, `docs/a${C(10)}b`, '']) {
     assert.equal(printsInCommand(word), false, `${JSON.stringify(word)} was named in a command`);
+  }
+});
+
+// The phase-2 review of the CLI output and escaping, round 3, 2026-11-14: commands the kit printed embedded a value it did
+// not write by no rule where their neighbours had one - `git mv` of two spellings, audit's `--topic`, handoff's and the
+// gate's restores of any file a ledger names, the package README's single quotes. One rule holds for every command the
+// kit prints that embeds a value: it is printed only where every shell the kit names reads the value as written, else the
+// value is named escaped and no command is printed (ADR-0273). The list is ADR-0273's, each command with why it holds; a
+// command the scan finds that is not on it, or one on it that is gone, fails here, and so does a file ADR-0273 does not
+// name. The scan reads one line at a time: a command built across lines or from an array is listed by hand.
+// The scan the pinned list is held to: on each line of the kit's lib, bin and hooks modules that is not a comment, a
+// command begins at git, node, cd, rm, rmdir, del, tasklist, ps, sh, npm or npx, at a --flag the kit's own commands
+// take, or at a template literal whose first word is a value; it runs to a comma or semicolon and a space, a spaced
+// hyphen, a parenthesis it did not open, a quote or backtick that ends the literal, or the line's end, and is cut after
+// its last ${...} (and the quote that closes it). One with no ${...} embeds nothing and is not listed.
+const COMMAND = new RegExp([
+  /(?<![\w-])git (?:-[cC] [^ ]+ |--[a-z-]+ )*[a-z][a-z-]* /,
+  /(?<![\w-])(?:node|cd|rm|rmdir|del|tasklist|ps|sh|npm|npx) (?:-[A-Za-z]+ )*(?:"|\$\{)/,
+  /(?<![\w-])--[a-z][a-z-]*[ =]?"?\$\{/,
+  /(?<=`)\$\{\w+\} "\$\{/,
+].map((pattern) => pattern.source).join('|'), 'g');
+function closing(line, at) {
+  let depth = 0;
+  for (let i = at + 2; i < line.length; i += 1) {
+    if (line[i] === '{') depth += 1;
+    else if (line[i] === '}') { if (depth === 0) return i; depth -= 1; }
+  }
+  return line.length - 1;
+}
+function commandsIn(line) {
+  const found = [];
+  let reached = 0;
+  for (const match of line.matchAll(COMMAND)) {
+    if (match.index < reached) continue;
+    let end = match.index + match[0].length - (match[0].endsWith('${') ? 2 : 0);
+    let depth = 0;
+    let last = -1;
+    while (end < line.length) {
+      const character = line[end];
+      if (character === '$' && line[end + 1] === '{') { end = closing(line, end) + 1; last = end; continue; }
+      if (character === '(') depth += 1;
+      if (character === ')' && (depth -= 1) < 0) break;
+      if (character === '`' || character === "'") break;
+      if ((character === ',' || character === ';') && line[end + 1] === ' ') break;
+      if (character === ' ' && line[end + 1] === '-' && line[end + 2] === ' ') break;
+      end += 1;
+    }
+    reached = end;
+    if (last < 0) continue;
+    if (line[last] === '"') last += 1;
+    found.push(line.slice(match.index, last).replace(/\s+/g, ' '));
+  }
+  return found;
+}
+function printedCommands(root) {
+  const byFile = {};
+  for (const folder of ['lib', 'bin', 'hooks']) {
+    for (const name of fs.readdirSync(path.join(root, folder)).filter((entry) => entry.endsWith('.mjs')).sort()) {
+      const lines = fs.readFileSync(path.join(root, folder, name), 'utf8').split('\n');
+      const found = new Set(lines.filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line)).flatMap(commandsIn));
+      if (found.size) byFile[`${folder}/${name}`] = [...found].sort();
+    }
+  }
+  return byFile;
+}
+// Why every shell the kit names reads the value a command embeds as written.
+const IN_COMMAND = 'named only where printsInCommand holds for it, else in words, with no command';
+const CAPTURE = 'a capture (capturePath) handoff\'s safePathspec passes, else the names file; any other path is named, with no command';
+const ALPHABET = 'a name of the audit family\'s alphabet (auditTarget), lower-case letters, digits, hyphens and dots';
+const WHOLE = 'a whole number the kit checked';
+const OPERATOR = 'the operator\'s own value, checked (splitRepository) and accepted by GitHub, given back';
+const KIT = 'the kit\'s own: a constant, a path of the corpus, the kit\'s folder (the owner\'s) or a number it counted';
+const RUN = 'an argument of a program the kit runs: printed in no command';
+const WORDS = 'a sentence that names a program: no command';
+const GUARD = { [IN_COMMAND]: 'printsInCommand(', [CAPTURE]: 'capturePath(', [ALPHABET]: 'NAME_ALPHABET' };
+const PRINTED = {
+  'lib/artifact-validator.mjs': [
+    ["git takes for a repository though nothing there is named .git${respelled.length ? ` (as Windows writes ${respelled.join(', ')})` : ''}", WORDS],
+  ],
+  'lib/artifact.mjs': [
+    ["${flag} \"${text}\"", IN_COMMAND],
+    ["--run-attempt ${runAttempt}", WHOLE],
+    ["--run-id ${workflowRunId}", WHOLE],
+  ],
+  'lib/audit.mjs': [
+    ["git -c core.autocrlf=false -c core.eol=lf checkout -- ${rel} (git checkout -- ${rel}", ALPHABET],
+    ["git -c core.autocrlf=false -c core.eol=lf checkout HEAD -- ${rel}", ALPHABET],
+    ["git rm --cached ${rel}", ALPHABET],
+  ],
+  'lib/auto-collect.mjs': [
+    ["--topic=${request.topic}", RUN],
+    ["git add ${p} failed: ${gitReason(r.output)}", WORDS],
+    ["git add -f ${ledger} failed: ${gitReason(r.output)}", WORDS],
+    ["git pull did not run cleanly (${gitReason(pulled.output)}", WORDS],
+  ],
+  'lib/browser-guard.mjs': [
+    ["--log-net-log=${logFile}", RUN],
+    ["--user-data-dir=${profile}", RUN],
+  ],
+  'lib/browser-transport.mjs': [
+    ["--timeout=${deadline}", RUN],
+    ["--virtual-time-budget=${VIRTUAL_TIME_MS}", RUN],
+  ],
+  'lib/core.mjs': [
+    ["node \"$HOME/.agents/fetchproof/bin/${script}\"${args ? ` ${args}` : ''}", KIT],
+    ["node \"${recorded}/bin/${script}\"${args ? ` ${args}` : ''}", KIT],
+    ["node ${/\\s/.test(rel) ? `\"${rel}\"` : rel}${args ? ` ${args}` : ''}", KIT],
+    ["node ${spelled}${args ? ` ${args}` : ''}", KIT],
+  ],
+  'lib/corpus.mjs': [
+    ["git mv \"${from}\" \"${from}", IN_COMMAND],
+    ["git mv \"${from}.renaming\" \"${to}\"", IN_COMMAND],
+    ["git records ${to}", WORDS],
+  ],
+  'lib/dispatch.mjs': [
+    ["--run-id ${runId}", WHOLE],
+  ],
+  'lib/doctor.mjs': [
+    ["git add ${PATHS.discovery}", KIT],
+    ["node ${nodeVersion}", WORDS],
+    ["node ${path.join(KIT_ROOT, 'bin', 'install.mjs')}", KIT],
+  ],
+  'lib/gate.mjs': [
+    ["--object-format=${format}", RUN],
+    ["git --literal-pathspecs checkout HEAD --pathspec-from-file=${RESTORE_NAMES}", KIT],
+    ["git add ${PATHS.architecture}", KIT],
+    ["git checkout HEAD -- ${safe.join(' ')}", CAPTURE],
+    ["git clean -f -d -x -- ${RESEARCH}", KIT],
+    ["git does not track${named}", WORDS],
+    ["node ${KIT_DIR}", KIT],
+  ],
+  'lib/handoff.mjs': [
+    ["git --literal-pathspecs checkout HEAD --pathspec-from-file=${NAMES_FILE}", KIT],
+    ["git --literal-pathspecs rm --cached --quiet --pathspec-from-file=${NAMES_FILE}", KIT],
+    ["git add -f ${PATHS.ledger}", KIT],
+    ["git checkout HEAD -- ${file}", CAPTURE],
+    ["git exited ${answer?.status ?? 'without a status'}${answer?.error ? ` (${answer.error.code ?? answer.error.message})` : ''}", WORDS],
+    ["git log --oneline -- ${file}", CAPTURE],
+    ["git rm --cached --quiet -- ${file}", CAPTURE],
+    ["git status --porcelain -- ${file}", CAPTURE],
+    ["git would read part of the name: ${files.map(printableLine).join(', ')}", WORDS],
+  ],
+  'lib/installer.mjs': [
+    ["git cannot read its global config: ${list.message}", WORDS],
+    ["git config --global failed: ${set.message}", WORDS],
+    ["node \"${path.join(kitHome, ...EDIT_GATE_HOOK.split('/'))}\"", KIT],
+  ],
+  'lib/machine.mjs': [
+    ["git cannot run here: ${result.message}", WORDS],
+    ["git exited ${err.status ?? 'abnormally'}", WORDS],
+    ["git records itself (git config --global ${PREVIOUS_HOOKS_KEY}", KIT],
+  ],
+  'lib/prior.mjs': [
+    ["git checkout -- ${PATHS.ledger}", KIT],
+  ],
+  'lib/provenance.mjs': [
+    ["${sh} \"${file}\"", IN_COMMAND],
+    ["${verb} \"${file}\"", IN_COMMAND],
+    ["git checkout -- ${PATHS.ledger}", KIT],
+    ["ps -p ${pid}", WHOLE],
+    ["tasklist -FI \"PID eq ${pid}\"", WHOLE],
+  ],
+  'lib/runtime.mjs': [
+    ["node ${version}", WORDS],
+  ],
+  'bin/audit.mjs': [
+    ["--topic ${shown(result.slug)}", IN_COMMAND],
+    ["--zip${topicFlag}", IN_COMMAND],
+  ],
+  'bin/collect-remote.mjs': [
+    ["--repository ${repository} --run-id ${started.workflowRunId}", OPERATOR],
+    ["--run-id ${started.workflowRunId}", WHOLE],
+  ],
+  'bin/gate.mjs': [
+    ["cd ${word(v.project)} && ${line}", IN_COMMAND],
+  ],
+  'bin/new-project.mjs': [
+    ["--topic \"${asked}\"", WORDS],
+  ],
+  'bin/research.mjs': [
+    ["--depth ${deeper[0]} (${deeper[1]}", KIT],
+    ["--depth ${deeper[0]} allows ${Math.min(deeper[1], maxScrapes)}", KIT],
+  ],
+};
+test("every command the kit prints that embeds a value is on ADR-0273's list, with what makes every shell read it as written", () => {
+  const found = printedCommands(KIT_ROOT);
+  for (const file of [...new Set([...Object.keys(found), ...Object.keys(PRINTED)])].sort()) {
+    assert.deepEqual(found[file] ?? [], (PRINTED[file] ?? []).map(([segment]) => segment).sort(),
+      `${file}: a command that embeds a value is printed only where every shell the kit names reads the value as written - name it on ADR-0273's list with what makes it so, or print no command`);
+  }
+  const folder = path.join(KIT_ROOT, '..', 'docs', 'adr');
+  const adr = fs.readFileSync(path.join(folder, fs.readdirSync(folder).find((name) => name.startsWith('0273-'))), 'utf8');
+  for (const [file, rows] of Object.entries(PRINTED)) {
+    const source = fs.readFileSync(path.join(KIT_ROOT, ...file.split('/')), 'utf8');
+    for (const [segment, kind] of rows) {
+      if (GUARD[kind]) assert.ok(source.includes(GUARD[kind]), `${file}: ${segment} is ${kind}, and ${file} never calls ${GUARD[kind]}`);
+    }
+    assert.ok(adr.includes(`\`fetchproof/${file}\``), `ADR-0273's list does not name fetchproof/${file}`);
   }
 });
 
