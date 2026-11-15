@@ -4536,6 +4536,10 @@ export function readCorpus(root, { sketches = true, strict = false } = {}) {
   let realRoot = null;
   try { realRoot = realPath(root); } catch { /* left to each judgement */ }
   const outside = new Map();   // rel -> leadsOut's words, for a file never read
+  // For the snapshot's flags: the words of a file never read for leading out, and whether one that was not read is
+  // something there that could not be read - which a file never read for leading out is not (round 8, F10).
+  const outsideAt = (rel) => outside.get(rel) ?? null;
+  const unreadableAt = (rel, text) => text === null && !outside.has(rel) && exists(at(rel));
   const read = (rel) => {
     const judged = leadsOut(root, at(rel), { realRoot });
     if (judged) {
@@ -4724,18 +4728,22 @@ export function readCorpus(root, { sketches = true, strict = false } = {}) {
     // Whether the evidence table travelled at all: the file, and a header row naming its columns.
     // `unreadable`: something stands at the path that could not be read as a file - a directory
     // in its place read as an absent file (independent audit 2026-11-04, FP-011; ADR-0199).
-    evidenceFile: { present: evidenceText !== null, found: evidenceTable.found, unreadable: evidenceText === null && exists(at(PATHS.evidence)) },
+    // `outside`: the rule's words, `{ what, fix }`, for a file not read because it is no file of the project (`leadsOut`,
+    // `file-outside` above) - not `unreadable`, which `exists` said through the link, so the checks named the link a file
+    // that could not be read and sent the operator to git, which holds the link (the phase-2 review of the locks, round 8,
+    // 2026-11-15, F10). The map, the source list and the plan carry the same.
+    evidenceFile: { present: evidenceText !== null, found: evidenceTable.found, unreadable: unreadableAt(PATHS.evidence, evidenceText), outside: outsideAt(PATHS.evidence) },
     // The map, the source list and the plan, as the evidence table: whether each is there, and for
     // the two tables whether the file holds one the reader reads. Each was read as an empty table or
     // an absent file, and its loss was not named (independent audit 2026-11-04, FP-011's residual;
     // ADR-0233).
     map: {
-      present: mapText !== null, unreadable: mapText === null && exists(at(PATHS.map)), text: mapText ?? '', table: subtopicTable,
+      present: mapText !== null, unreadable: unreadableAt(PATHS.map, mapText), outside: outsideAt(PATHS.map), text: mapText ?? '', table: subtopicTable,
       topic: sectionOf(mapText, 'Topic').split(/\r?\n/).filter(Boolean).join(' ').trim(),
     },
-    sourcesFile: { present: sourcesText !== null, found: sourcesTable.found, unreadable: sourcesText === null && exists(at(PATHS.sources)) },
+    sourcesFile: { present: sourcesText !== null, found: sourcesTable.found, unreadable: unreadableAt(PATHS.sources, sourcesText), outside: outsideAt(PATHS.sources) },
     brief: { present: briefText !== null, text: briefText ?? '' },
-    plan, planPresent: planText !== null, planUnreadable: planText === null && exists(at(PATHS.plan)),
+    plan, planPresent: planText !== null, planUnreadable: unreadableAt(PATHS.plan, planText), planOutside: outsideAt(PATHS.plan),
     unknowns, evidence, sources, subtopics,
     captures, ledger,
     overrides: overrideLines.entries, overridesMalformed: overrideLines.malformed,

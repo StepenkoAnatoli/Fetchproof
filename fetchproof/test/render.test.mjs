@@ -326,6 +326,7 @@ const PRINTED = {
   'lib/audit.mjs': [
     ["git -c core.autocrlf=false -c core.eol=lf checkout -- ${rel} (git checkout -- ${rel}", ALPHABET],
     ["git -c core.autocrlf=false -c core.eol=lf checkout HEAD -- ${rel}", ALPHABET],
+    ["git holds it (git ls-files --error-unmatch ${rel}", ALPHABET],
     ["git rm --cached ${rel}", ALPHABET],
   ],
   'lib/auto-collect.mjs': [

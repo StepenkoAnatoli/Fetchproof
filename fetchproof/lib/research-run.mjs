@@ -140,9 +140,13 @@ export function planProblems(plan, { unknowns = null } = {}) {
  * against, and the gate already says the contract is unwritten. Only the contract is read,
  * with the corpus loader's own table parser and id rule; `readCorpus` would read every
  * capture and the ledger first, seconds on a large corpus, on every run and dry run.
+ * A contract that is not the project's own file is not read (`leadsOut`, ADR-0270), and declares none here: the run's
+ * checks before spending refuse it by name (the phase-2 review of the locks, round 8, 2026-11-15, F3).
  */
 export function contractUnknownIds(root) {
-  const ids = parseTable(readText(resolve(root, PATHS.discovery)), HEADERS.unknowns).rows
+  const contract = resolve(root, PATHS.discovery);
+  if (leadsOut(root, contract)) return null;
+  const ids = parseTable(readText(contract), HEADERS.unknowns).rows
     .map((row) => String(row.ID ?? '').trim())
     .filter((id) => /^U-\d+$/i.test(id));
   return ids.length ? ids : null;
@@ -480,8 +484,10 @@ ${compatibility.remedy}`);
     // checks judge) is the project's own (`ownPath`, ADR-0270): research/raw, where the captures and the lock go, and the
     // logs appended beside them. research/raw linked out of the project was refused only once a page was paid for, and a
     // clone's link at a log had each row appended to the file it named (the phase-2 review of the locks, round 7,
-    // 2026-11-13, F7 and F1's class).
-    for (const rel of [PATHS.raw, PATHS.usage, PATHS.failures, ...(witness ? [PATHS.witnesses] : [])]) ownPath(root, resolve(root, rel));
+    // 2026-11-13, F7 and F1's class). And the contract, which the run reads to skip the searches of CLOSED unknowns: linked
+    // out, it was read as no contract, nothing was CLOSED, and every run paid again for what it skips (round 8,
+    // 2026-11-15, F3).
+    for (const rel of [PATHS.raw, PATHS.usage, PATHS.failures, PATHS.discovery, ...(witness ? [PATHS.witnesses] : [])]) ownPath(root, resolve(root, rel));
     assertAppendable(root);
     // And an evidence or sources table no reader reads, which the writer would refuse only
     // after the fetch, leaving the capture with no row (ADR-0204). A dry run too, as above.

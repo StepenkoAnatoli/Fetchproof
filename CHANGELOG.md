@@ -5,6 +5,42 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a working folder in the volume-GUID or GLOBALROOT form, or a junction to a volume-GUID target, no longer lets
+  a link out of the project pass as the project's own; export-warc's default output, `artifact create`'s package, a
+  deploy's SKILL.md and its mirror's removals, the scaffold and the collector's lock no longer write or remove through a
+  link to a file outside the project; a linked request file, a linked contract, a loop at an old audit and a held
+  capture on record no longer refuse for good, pay again or pause every queue; a read-only ledger is refused before a
+  page is paid for; and the audit family records the key "constructor", a topic that is not text and a linked manifest
+  saved with a byte-order mark** (the peer's re-review of 063a9f6, 2026-11-14, C70-F1 to C70-F4, and the phase-2 review
+  of the locks, round 8, 2026-11-15, F1 to F11 and the two writers it found outside its task, with their class;
+  ADR-0270, ADR-0252, ADR-0250 and ADR-0237 amended). The kit's one rule for a file of the project resolved the root and
+  the file with Node's real path, which cannot walk a working folder in the volume-GUID or GLOBALROOT form, so every file
+  of such a folder was the project's own - a linked-out plan.json was read, and `audit --force` wrote through a junction
+  at research/audits - and Node reads a junction whose target is spelled in the volume-GUID form as a plain folder. The
+  system's own resolution judges the pair now, Node's where the system's cannot, and a project folder neither resolves
+  is refused, "open the project by its drive path"; an in-project junction under a share of the drive is the project's
+  own, and a link to a device-form target is judged by where it leads, not as one that names nothing. export-warc wrote
+  its default research-corpus.warc.gz through a link to a file outside the project, and `install --into` wrote the kit's
+  SKILL.md through a link at a project's SKILL.md; the sweep of every writer found the same at `artifact create`'s
+  package named inside the project, at a bound project's skill folder, at a bound set skill's mirror - which removed a
+  file outside the project found through a link in it - at the scaffold's merged and replaced files and its .gitkeep,
+  and at the collector's lock. Each asks the rule before its first byte - `--into` such a project is refused, its
+  preview too, and a project bound earlier is reported failed and stays bound - and a test pins every call in the kit
+  that writes or removes a file, with what keeps it to the project's own files. A builder's request with a link at its
+  contract, plan.json or plan waits, named with the step that ends it, where it was refused for good; a contract linked
+  out is refused before a run spends, where it was read as none and every run paid again for the searches it skips; a
+  loop at an old record's main audit is a loop, not a file another program holds; a linked-out file of the corpus is
+  named once, in the rule's words, not also "not a readable file" to restore from git; a fresh capture on record another
+  program holds is that page's outcome, skipped and nothing paid, where it refused the run and, under auto-collect,
+  paused every queue; a ledger this account may not write is refused before the first search; the audit family records
+  a topic whose slug is "constructor", takes plan.json's topic only as text, reads an audit once however its name is
+  spelled, reads a linked manifest saved with a byte-order mark as the manifest, and words a recorded audit's restore
+  for a copy git holds, `git ls-files --error-unmatch` the check; and ADR-0252 says a waiting collector counts its two
+  minutes from when it began to wait. Preflight's verdicts move: from a working folder in the device forms, or with a
+  junction to a volume-GUID target at a file of the corpus, a file that leads out fails `file-outside` where it was read,
+  and a project folder neither resolution resolves fails every file it holds; a linked-out evidence table, map, source
+  list or plan is named once. Nineteen tests added, offline; seven changed.
+
 - **Fixed: a proxy password no longer reaches the ledger, the timeline or a witness file; a capture is graded full only
   when the kit can show its body is the whole page asked for; a Firecrawl status check past its deadline is no longer
   "not authenticated"; a CLI that answered is not thrown away; the guard tries each address a name resolves to and keeps
@@ -287,9 +323,10 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   `collectOne` read the ledger again, appended the entry once and read the new capture back once for its hash, and a
   moment's hold on either file - a sync client reading the ledger, a scanner opening the capture - stopped the run with
   the page paid for and unrecorded, and the run again paid for it again: the ledger's reading, the append and the hash's
-  reading are tried again, a hold on a page paid for waited out for up to two minutes, as long as a collector waits on a
-  lock; a hold past that says what it leaves. A table's write the system refused after the fetch - a reader that shares
-  reads and not writes - said "could not write research/EVIDENCE.md" alone: it names the capture and the row to add. A
+  reading are tried again, a hold on a page paid for waited out for up to two minutes, counted from the fetch's return,
+  while a collector waiting on the lock gives up two minutes after it began to wait, which can come first (corrected in
+  place, 2026-11-15); a hold past that says what it leaves. A table's write the system refused after the fetch - a
+  reader that shares reads and not writes - said "could not write research/EVIDENCE.md" alone: it names the capture and the row to add. A
   refusal met on a page sent auto-collect no accounting, so the request failed as "collection accounting unavailable"
   and its whole reservation was charged, though no page had been fetched: research.mjs reports what the run had paid for
   when the refusal came, the request is charged that and failed in research.mjs's words, and the pause says "refused

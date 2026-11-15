@@ -1,8 +1,8 @@
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
-import { test, describe, assert, assertEqual, tempDir, fs, path, os, KIT_ROOT, makeProject } from './harness.mjs';
-import { readAutoCollect, saveAutoCollect, reserveCollection, settleCollection, autoCollectPath, recordSpend, setPaused, isTrustedResult } from '../lib/requests.mjs';
+import { test, describe, assert, assertEqual, tempDir, fs, path, os, KIT_ROOT, makeProject, requireSymlink } from './harness.mjs';
+import { readAutoCollect, saveAutoCollect, reserveCollection, settleCollection, autoCollectPath, recordSpend, setPaused, isTrustedResult, contractUnknownStatus } from '../lib/requests.mjs';
 import { createAutoCollect, execFile } from '../lib/auto-collect.mjs';
 import { appendFetch } from '../lib/provenance.mjs';
 import { collectOne } from '../lib/collect.mjs';
@@ -822,7 +822,8 @@ test('a reservation refused by another panel\'s run leaves nothing behind: a new
 // in research.mjs's words: the next request waits, and Resume collects it once the ledger is repaired.
 // The real child, offline: both transports are pinned to http-keyless, and it refuses before a request.
 // Round 6 of the phase-2 review of the locks (2026-11-13), F4: the pause says "before it paid for a page", which a refusal
-// met on a page after the run's searches is too (the test after this one).
+// met on a page after the run's searches is too (the test after this one, until round 8 of that review made that refusal
+// the page's own outcome).
 test('a research child that refuses before its first provider call is settled at 0 and pauses the queue in its words: the next request waits, and Resume collects it', async () => {
   const { env, projects } = fixture();
   const dir = projects[0];
@@ -875,7 +876,11 @@ test('a research child that refuses before its first provider call is settled at
 // "before its first provider call", which a refusal met after the run's searches is not (ADR-0252, amended 2026-11-13).
 // The real child, offline: the request's page is an address (no lookup), it is never fetched, and a preload refuses the
 // capture's readings and any connection but a pipe's.
-test('a research child stopped by a capture another program holds reports what it measured: the request fails in its words, and nothing is charged', async () => {
+// Round 8 of that review (2026-11-15), F5: that refusal was the run's, and paused the queue for a condition of the page's
+// own. It is the page's outcome now - skipped, the capture named, not fetched - so the run ends 0, nothing is charged and
+// nothing pauses (ADR-0252, amended 2026-11-15; the test after this one runs a request past it). On the code before, the
+// request failed in research.mjs's words and the queue paused.
+test('a research child meeting a capture another program holds skips that page: nothing is charged, and the queue does not pause', async () => {
   const { env, dir } = measuredFixture();
   Object.assign(env, { FETCHPROOF_TRANSPORT: 'http-keyless', FETCHPROOF_SEARCH_TRANSPORT: 'http-keyless' });
   const url = 'https://93.184.216.34/limits';
@@ -911,12 +916,78 @@ test('a research child stopped by a capture another program holds reports what i
   const status = await queue.cycle();
   assertEqual(children, 1);
   const row = status.requests[0];
-  assertEqual(row.status, 'failed', JSON.stringify(row));
-  assert(row.detail.includes(`${page.entry.file} cannot be read (EBUSY)`), row.detail);
-  assert(!row.detail.includes('accounting unavailable'), row.detail);
+  assert(row.status !== 'failed', JSON.stringify(row));
+  assert(!String(row.detail ?? '').includes('accounting unavailable'), row.detail);
   assertEqual(status.spent.pages, 0, 'pages were charged for a run that paid for none');
-  assert(status.paused.startsWith('research.mjs refused before it paid for a page during request attempt in '), `the queue did not pause: ${JSON.stringify(status.paused)}`);
-  assert(status.paused.includes('cannot be read (EBUSY)'), `the pause is not in research.mjs's words: ${status.paused}`);
+  assertEqual(status.paused, '', `the queue paused for a condition of one page's own: ${status.paused}`);
+});
+
+// The phase-2 review of the locks, round 8 (2026-11-15), F5: a refusal of one page's own - its capture on record held by
+// another program past the retry - was the run's: met after a page of the request was paid for, research.mjs exited 2
+// and the queue paused, on the machine config every panel shares, so the requests the next run would have served waited
+// for Resume. It is that page's outcome now: skipped, named, nothing paid for it, and the run goes on (ADR-0252 and
+// ADR-0237, amended 2026-11-15). The real child, offline: a preload answers the keyless fetches with a page and counts
+// them, refuses the held capture's readings, and any connection but a pipe's.
+test('a page whose capture on record another program holds is skipped: its request and the next one are collected in one check, and nothing pauses', async () => {
+  const { env, projects } = fixture();
+  const dir = projects[0];
+  saveAutoCollect({ perRequestPages: 2, dailyPages: 10 }, env);
+  Object.assign(env, { FETCHPROOF_TRANSPORT: 'http-keyless', FETCHPROOF_SEARCH_TRANSPORT: 'http-keyless' });
+  const held = 'https://93.184.216.34/held';
+  const page = collectOne(dir, held, { corpus: readCorpus(dir), transportName: 'stub', type: 'P', usedFor: 'U-1',
+    runScrape: (asked) => ({ ok: true, url: asked, title: 'Held', markdown: '# Held\n\nThe held page states the limit.\n', statusCode: 200, transport: 'stub' }) });
+  assertEqual(page.status, 'collected', JSON.stringify(page));
+  fs.writeFileSync(path.join(dir, 'research/requests/attempt.json'), JSON.stringify({ fact: 'The limit', blocks: 'the retry design', urls: ['https://93.184.216.34/page-a', held], maxPages: 2 }));
+  fs.writeFileSync(path.join(dir, 'research/requests/next.json'), JSON.stringify({ fact: 'The other limit', blocks: 'the queue after a skipped page', urls: ['https://93.184.216.34/page-c'], maxPages: 1 }));
+  const scratch = tempDir('fp-held-page-');
+  const fetched = path.join(scratch, 'fetched.txt');
+  const preload = path.join(scratch, 'held.cjs');
+  fs.writeFileSync(preload, [
+    "const cp = require('child_process');",
+    "const fs = require('fs');",
+    "const net = require('net');",
+    "const path = require('path');",
+    `const held = ${JSON.stringify(path.resolve(dir, page.entry.file))};`,
+    `const fetched = ${JSON.stringify(fetched)};`,
+    'const spawnSync = cp.spawnSync;',
+    'cp.spawnSync = function (command, args, options) {',
+    "  if (!(Array.isArray(args) && args.length === 1 && /http-transport[.]mjs$/.test(String(args[0])))) return spawnSync.apply(this, arguments);",
+    "  const job = JSON.parse(String(options && options.input || '{}'));",
+    "  fs.appendFileSync(fetched, job.url + '\\n');",
+    "  const words = 'The API allows sixty requests per minute per key, and a key may be rotated at any time by its owner.';",
+    "  const body = '<!doctype html><html><head><title>Limits</title></head><body><main><h1>Limits</h1><p>' + words + '</p><p>' + words + '</p></main></body></html>';",
+    "  const answer = { ok: true, url: job.url, statusCode: 200, contentType: 'text/html; charset=utf-8', contentEncoding: '', contentRange: '', body, decodeFallback: '', error: '' };",
+    "  return { status: 0, signal: null, pid: 0, output: [null, JSON.stringify(answer), ''], stdout: JSON.stringify(answer), stderr: '' };",
+    '};',
+    "require('module').syncBuiltinESMExports();",
+    'const read = fs.readFileSync;',
+    'fs.readFileSync = function (p, ...rest) {',
+    "  if (typeof p === 'string' && path.resolve(p) === held) throw Object.assign(new Error('EBUSY: resource busy or locked, open ' + p), { code: 'EBUSY' });",
+    '  return read.call(this, p, ...rest);',
+    '};',
+    "globalThis.fetch = async () => { throw new Error('offline test: no network'); };",
+    'const connect = net.Socket.prototype.connect;',
+    'net.Socket.prototype.connect = function (...args) {',
+    '  const first = Array.isArray(args[0]) ? args[0][0] : args[0];',
+    "  if ((first && typeof first === 'object' && first.path) || (typeof first === 'string' && Number.isNaN(Number(first)))) return connect.apply(this, args);",
+    "  throw new Error('offline test: no connection');",
+    '};',
+  ].join('\n'));
+  let children = 0;
+  const queue = offlineQueue(env, dir, (command, args, options) => {
+    children += 1;
+    return execFile(command, ['--require', preload, ...args], { ...options, timeout: 60_000 });
+  });
+  const status = await queue.cycle();
+  assertEqual(children, 2, 'the next request was not collected in the same check');
+  assertEqual(fs.readFileSync(fetched, 'utf8').trim().split('\n').sort().join(' '), 'https://93.184.216.34/page-a https://93.184.216.34/page-c',
+    'the pages fetched');
+  assertEqual(status.paused, '', `the queue paused for a condition of one page's own: ${status.paused}`);
+  for (const id of ['attempt', 'next']) {
+    const row = status.requests.find((r) => r.id === id);
+    assertEqual(row?.status, 'collected', `${id}: ${JSON.stringify(row)}`);
+  }
+  assertEqual(status.spent.pages, 2, 'the two pages fetched were not what was charged');
 });
 
 // Round 7 of the phase-2 review of the locks (2026-11-13), F2, a regression of the commit that taught research.mjs to report
@@ -1003,6 +1074,55 @@ test('a research child refused once it paid for a page pauses the queue in its w
   assertEqual(status.requests.find((r) => r.id === 'next')?.status, 'collected', JSON.stringify(status.requests));
   assertEqual(status.requests.find((r) => r.id === 'attempt')?.status, 'failed', JSON.stringify(status.requests));
   assertEqual(status.paused, '');
+});
+
+// The phase-2 review of the locks, round 8 (2026-11-15), F9: a link at research/DISCOVERY.md - to a copy beside the
+// project, or one that names nothing - refused every queued request for good ("is a symbolic link - the collector does
+// not read or write through links", or a project with no contract), though ADR-0270 decision 7 says such a request
+// waits: once the link was replaced each stayed refused, and the builder had to ask again. They wait now, named, with
+// the step that ends it, and nothing is written or read through the link; once it is replaced, the next check collects
+// them. requireSymlink names a host that refuses a file link, UNSUP.
+test('a link at the contract leaves every queued request waiting, named, and once it is replaced the next check collects them', async () => {
+  for (const how of ['out', 'nothing']) {
+    const { env, projects } = fixture();
+    const dir = projects[0];
+    saveAutoCollect({ perRequestPages: 1, dailyPages: 10 }, env);
+    fs.writeFileSync(path.join(dir, 'research/requests/next.json'), JSON.stringify({
+      fact: 'Offline next fact', blocks: 'the queue behind a linked contract', queries: ['offline synthetic query two'], maxPages: 1,
+    }));
+    const contract = path.join(dir, 'research', 'DISCOVERY.md');
+    const text = fs.readFileSync(contract, 'utf8');
+    const away = path.join(tempDir('fp-linked-contract-'), 'DISCOVERY.md');
+    if (how === 'out') fs.writeFileSync(away, text);
+    fs.rmSync(contract);
+    requireSymlink(away, contract, 'a link at research/DISCOVERY.md');
+    if (how === 'out') {
+      let resumed = null;
+      try { contractUnknownStatus(dir, 'U-1'); } catch (err) { resumed = err; }
+      assertEqual(resumed?.code, 'LINK_OUT', `a resumed request's row was read through the link: ${resumed?.message ?? 'no refusal'}`);
+    }
+    let children = 0;
+    const queue = offlineQueue(env, dir, () => { children += 1; return Promise.resolve(ONE_PAGE); });
+    let status = await queue.cycle();
+    assertEqual(children, 0, `${how}: a request was collected over the linked contract`);
+    for (const id of ['attempt', 'next']) {
+      const row = status.requests.find((r) => r.id === id);
+      assertEqual(row?.status, 'waiting', `${how}: ${id}: ${JSON.stringify(row)}`);
+      assert(row.detail.startsWith('research/DISCOVERY.md is a symbolic link - the collector does not read or write through links - replace the link '
+        + 'research/DISCOVERY.md with the file it names'), `${how}: ${row.detail}`);
+      assert(!fs.existsSync(path.join(dir, `research/requests/${id}.result.json`)), `${how}: ${id}: a result was written`);
+    }
+    if (how === 'out') assertEqual(fs.readFileSync(away, 'utf8'), text, 'written through the link');
+    else assert(!fs.existsSync(away), 'the file the link names was created');
+    // The link replaced with the file it names: the next check collects both.
+    fs.rmSync(contract);
+    fs.writeFileSync(contract, text);
+    status = await queue.cycle();
+    assertEqual(children, 2, `${how}: the requests were not collected once the link was replaced`);
+    for (const id of ['attempt', 'next']) {
+      assertEqual(status.requests.find((r) => r.id === id)?.status, 'collected', `${how}: ${id}: ${JSON.stringify(status.requests)}`);
+    }
+  }
 });
 
 // Round 7 of the phase-2 review of the locks (2026-11-13), F4: research.mjs prints a refusal of the kit's own as

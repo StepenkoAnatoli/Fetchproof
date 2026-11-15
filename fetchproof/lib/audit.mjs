@@ -12,7 +12,7 @@ import path from 'node:path';
 import {
   PATHS, resolve, relative, isInside, realInside, exists, readJson, writeJson, writeText, readText, today,
   readFileState, readTextOrAbsent, fileUnreadable, isRegularFile,
-  makeSlug, sha256, canonicalJson, compareText, leadsOut, leadsOutWords, realPath, plainPath, parseJson,
+  makeSlug, sha256, canonicalJson, compareText, leadsOut, leadsOutWords, leadsOutRefusal, realPath, plainPath, parseJson,
 } from './core.mjs';
 import { readCorpus, claimOf, captureOf, traceOf, unescapeMarkdown } from './corpus.mjs';
 import { runPreflight } from './preflight.mjs';
@@ -208,9 +208,20 @@ export function resolveVersion(root, slug, version = null) {
   return versionIn(readManifest(root), slug, version);
 }
 
+/**
+ * The record the manifest holds under the key `slug`, its own, or undefined. Looked up as a property, the key
+ * "constructor" - the one name of Object.prototype `makeSlug` makes, from a topic "Constructor" - found the Object
+ * function: the render took it for the topic's record, set its versions on it, and wrote a manifest that recorded nothing,
+ * every render again v0.1 (the phase-2 review of the locks, round 8, 2026-11-15, F2).
+ */
+function recordOf(manifest, slug) {
+  const topics = manifest?.topics;
+  return topics && Object.hasOwn(topics, slug) ? topics[slug] : undefined;
+}
+
 /** `resolveVersion` in a manifest already read. */
 function versionIn(manifest, slug, version = null) {
-  const record = manifest.topics?.[slug];
+  const record = recordOf(manifest, slug);
   if (!record) return null;
   const want = version ?? record.latest;
   const held = record.versions?.[want];
@@ -244,7 +255,7 @@ export function nextVersion(root, slug, fingerprint) {
 
 /** `nextVersion` in a manifest already read. */
 function nextVersionIn(manifest, slug, fingerprint) {
-  const record = manifest.topics?.[slug];
+  const record = recordOf(manifest, slug);
   if (!record) return { version: '0.1', fresh: true };
   const latest = record.versions?.[record.latest];
   if (latest?.fingerprint === fingerprint) return { version: record.latest, fresh: false };
@@ -408,7 +419,11 @@ function linkedManifest(root, abs) {
   const text = readTextOrAbsent(abs, null);
   if (text === null) return '';
   let parsed;
-  try { parsed = JSON.parse(text); } catch { return ''; }
+  // Parsed as the manifest itself is read (`parseJson`, `readManifestState`): with JSON.parse, one saved with a byte-order
+  // mark, which every reader of the family reads and a render continues, was no manifest here, and the words said "remove
+  // the link" - followed, the next render started the topic at v0.1 again (the phase-2 review of the locks, round 8,
+  // 2026-11-15, F1).
+  try { parsed = parseJson(text); } catch { return ''; }
   const object = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
   if (!object(parsed) || !Object.hasOwn(parsed, 'topics') || !object(parsed.topics)) return '';
   // Resolved as `realInside` resolves them (`realPath`): from a working folder spelled with the long-path prefix the root
@@ -457,7 +472,9 @@ function linkOut(root, dir) {
  * it (C61-F3, measured with git 2.55 on Windows). That restore is a committed audit's: for one staged and not yet
  * committed, `git rm --cached` took it out of the index and the checkout of HEAD then failed, HEAD holding no such path, the audit
  * left untracked with its CRLF bytes; such an audit is restored from the index - the file deleted, then checked out with
- * the conversion off (the peer's re-review of 5e8af0b, 2026-11-13, C64-F5).
+ * the conversion off (the peer's re-review of 5e8af0b, 2026-11-13, C64-F5). Both restore from a copy git holds, which
+ * `git ls-files --error-unmatch` names: for an audit git never held, the staged case's steps, followed, deleted the only
+ * copy, and the checkout then failed (the peer's re-review of 063a9f6, 2026-11-14, C70-F4).
  */
 function judgeAudit(root, rel, body, { recorded = null, own = null } = {}) {
   const there = readTextOrAbsent(resolve(root, rel), null);
@@ -474,7 +491,8 @@ function judgeAudit(root, rel, body, { recorded = null, own = null } = {}) {
           + `audit takes the same name: change the topic line of ${PATHS.map}, or render on another day, then run again`
         : recorded
           ? `${PATHS.audits}/${MANIFEST} records ${rel}, so it stays as it is: render without --force, which keeps it - and if it `
-            + `was changed since it was written, restore it as git holds it, line ends included: committed, git rm --cached ${rel}, then `
+            + `was changed since it was written and git holds it (git ls-files --error-unmatch ${rel} names it; where it does not, git `
+            + `has no copy to restore), restore it as git holds it, line ends included: committed, git rm --cached ${rel}, then `
             + `git -c core.autocrlf=false -c core.eol=lf checkout HEAD -- ${rel}; staged and not yet committed, delete ${rel}, then `
             + `git -c core.autocrlf=false -c core.eol=lf checkout -- ${rel} (git checkout -- ${rel} alone leaves line ends a `
             + 'checkout rewrote as they are) - then run again'
@@ -625,10 +643,11 @@ function outsideRefusal(root, { what, writesManifest = false }) {
   // A loop, or a link above index.json that names nothing, on the manifest's path: the rule's own words, naming the link
   // (`leadsOut`, ADR-0270). A loop at research/audits was said to lead out of the project, or to be held by another
   // program (F10). A link at index.json itself that names nothing keeps the words below: it holds no history, and is
-  // removed (ADR-0250, amended 2026-11-10).
+  // removed (ADR-0250, amended 2026-11-10). A project whose folder neither Node nor the system resolves is not judged at
+  // all, and says so - not "leads out" (the peer's re-review of 063a9f6, 2026-11-14, C70-F1).
   const judged = leadsOut(root, manifestPath(root));
   const atName = Boolean(judged?.link) && plainPath(path.resolve(judged.link)) === plainPath(path.resolve(manifestPath(root)));
-  if (judged?.problem === 'loop' || (judged?.problem === 'dangling' && !atName)) {
+  if (judged?.problem === 'loop' || judged?.problem === 'unresolved' || (judged?.problem === 'dangling' && !atName)) {
     const words = leadsOutWords(root, manifestPath(root), judged);
     return { reason: `${PATHS.audits}/${MANIFEST} ${words.what} - refusing to read it or to write the ${what}`, fix: words.fix };
   }
@@ -693,7 +712,11 @@ export function writeAudit(root, { date = today(), force = false, env = process.
   // The manifest stores the topic as plain text, the map's Topic read as GitHub shows it: written into Markdown with
   // a backslash before a `<` (`escapeLine`), it was stored and listed with that backslash (ADR-0207, amended). The
   // audit's own heading keeps the map's Markdown, and so does the fingerprint; a slug reads both alike.
-  const topic = (corpus.map.topic ? unescapeMarkdown(corpus.map.topic) : '') || corpus.plan?.topic || 'untitled';
+  // plan.json's topic is taken only as text, as decompose, the panel and the WARC export read it: a number stored as the
+  // record's topic made the next render refuse the manifest the render had written ("holds a topic that is a JSON
+  // number"), and an object holding its own `toString` threw (the phase-2 review of the locks, round 8, 2026-11-15, F6).
+  const planTopic = typeof corpus.plan?.topic === 'string' ? corpus.plan.topic : '';
+  const topic = (corpus.map.topic ? unescapeMarkdown(corpus.map.topic) : '') || planTopic || 'untitled';
   const made = makeSlug(topic);
   const fingerprint = fingerprintOf(corpus, verdict);
   // Choosing the version, writing the immutable files and updating the manifest are one
@@ -767,7 +790,7 @@ export function writeAudit(root, { date = today(), force = false, env = process.
     const subtopics = rows.map(([, file]) => file);
 
     manifest.topics = manifest.topics ?? {};
-    const record = manifest.topics[slug] ?? { topic, versions: {} };
+    const record = recordOf(manifest, slug) ?? { topic, versions: {} };
     // A record with no versions yet - a hand-made one - is given them, where the first version written into it threw.
     if (!isObject(record.versions)) record.versions = {};
     record.topic = topic;
@@ -796,7 +819,7 @@ export function writeAudit(root, { date = today(), force = false, env = process.
  */
 function continuedSlug(root, manifest, topic, made) {
   const topics = manifest?.topics ?? {};
-  if (topics[made]) return made;
+  if (recordOf(manifest, made)) return made;
   const keys = Object.keys(topics).sort(compareText);
   const sameText = keys.find((key) => topics[key]?.topic === topic);
   if (sameText) return sameText;
@@ -804,17 +827,33 @@ function continuedSlug(root, manifest, topic, made) {
   const untitled = keys.filter((key) => typeof topics[key]?.topic !== 'string');
   // Each main audit is read once, whatever number of records name it: read once per record, a crafted manifest of many
   // untitled records naming one large audit kept the render inside the collector's lock for records times its size -
-  // 806 MiB read for 100 records of an 8 MiB file (the phase-2 review of the locks, round 7, 2026-11-13, F8).
+  // 806 MiB read for 100 records of an 8 MiB file (the phase-2 review of the locks, round 7, 2026-11-13, F8). Known by the
+  // file a record's name reaches, not by how the name is spelled: keyed by the spelling, `./`, `d/..` and letter case
+  // made one audit sixty, and a render read it sixty times (round 8, 2026-11-15, F7). A name outside research/audits is
+  // refused by its spelling, unread (`readAuditFile`), so it is known by that.
+  const audits = resolve(root, PATHS.audits);
   const stated = new Map();
   const statedBy = (key) => {
     const main = versionIn(manifest, key)?.main;
     if (typeof main !== 'string' || !main) return null;
-    if (!stated.has(main)) stated.set(main, auditedTopic(root, main));
-    return stated.get(main);
+    const at = resolve(root, main);
+    const file = isInside(audits, at) ? fileIdentity(at) : at;
+    if (!stated.has(file)) stated.set(file, auditedTopic(root, main));
+    return stated.get(file);
   };
   return untitled.find((key) => key === legacy)
     ?? untitled.find((key) => statedBy(key) === topic)
     ?? made;
+}
+
+/**
+ * The one file `abs` names, however the name is spelled - its letter case, a short 8.3 name, a link of the project on
+ * its way: the system's real path of it (`fs.realpathSync.native`, the letter case as on disk), or the name resolved
+ * where nothing is there or the system cannot say. A cache key for a name inside research/audits, never a judgement:
+ * the reading that follows judges the file, and two names of one file read alike.
+ */
+function fileIdentity(abs) {
+  try { return fs.realpathSync.native(plainPath(abs)); } catch { return path.resolve(abs); }
 }
 
 /** The 2026-09-14 writer's spelling: apostrophes dropped, not hyphenated, and cut at 46. */
@@ -841,12 +880,18 @@ function auditedTopic(root, main) {
 
 /**
  * One audit file the manifest names, read only if it is inside research/audits/:
- * `{ text }`, or `{ text: null, outside, reason }`. `zipAudit` and `audit --show` both read
- * through this - --show read the path as given, and printed a file --zip refused
+ * `{ text }`, or `{ text: null, outside, reason, fix }` (`fix` where a link is the cause). `zipAudit` and `audit --show`
+ * both read through this - --show read the path as given, and printed a file --zip refused
  * (2026-09-28). A manifest can arrive from another machine with the corpus, so containment
  * is checked on the SOURCE PATH, before the read. `strict` is for a render deciding what to write from the text: a
  * file that is there and cannot be read is refused, FILE_UNREADABLE (`readTextOrAbsent`, ADR-0252); `--zip` and
  * `--show` read as before.
+ *
+ * The file is judged by the kit's one rule for a file of the project (`leadsOut`, ADR-0270) before it is read: a link at
+ * it, or on its path, that leads out of the project, names nothing or loops is named in that rule's words and step, and
+ * `strict` refuses it, `LINK_OUT`. A loop at an old record's main audit was read as a file another program holds - "run
+ * again once it can be read", with --force too - and `--zip` called it "not on disk" and named a render (the phase-2
+ * review of the locks, round 8, 2026-11-15, F8).
  */
 export function readAuditFile(root, file, { strict = false } = {}) {
   const auditsDir = resolve(root, PATHS.audits);
@@ -865,11 +910,17 @@ export function readAuditFile(root, file, { strict = false } = {}) {
   let auditsReal = auditsDir;
   try { auditsReal = realPath(auditsDir); } catch { /* not created yet; plain check still applies */ }
   const abs = resolve(root, file);
+  const outside = { text: null, outside: true, reason: `the manifest names ${file}, which resolves outside ${PATHS.audits}/` };
+  if (!isInside(auditsDir, abs)) return outside;
+  const judged = leadsOut(root, abs);
+  if (judged) {
+    if (strict) throw leadsOutRefusal(root, abs, judged);
+    const { what, fix } = leadsOutWords(root, abs, judged);
+    return { text: null, outside: judged.problem === 'outside', reason: `the manifest names ${file}, which ${what}`, fix };
+  }
   let real = abs;
   try { real = realPath(abs); } catch { /* checked as a plain path below */ }
-  if (!isInside(auditsDir, abs) || (exists(abs) && !isInside(auditsReal, real))) {
-    return { text: null, outside: true, reason: `the manifest names ${file}, which resolves outside ${PATHS.audits}/` };
-  }
+  if (exists(abs) && !isInside(auditsReal, real)) return outside;
   const text = strict ? readTextOrAbsent(abs, null) : readText(abs);
   return text === null ? { text: null, outside: false, reason: `the manifest names ${file}, which is not on disk` } : { text };
 }
@@ -920,10 +971,12 @@ export function zipAudit(root, { topic = '', date = today() } = {}) {
   const entries = [];
   for (const file of files) {
     const read = readAuditFile(root, file);
-    if (read.outside) return { ok: false, exit: 1, reason: `${read.reason} - refusing to package it`, fix: `repair ${PATHS.audits}/index.json` };
+    // A link at the file, or on its path, is ended by its own step (`readAuditFile`'s `fix`): a loop there was "not on
+    // disk", and the render the words named refused it (the phase-2 review of the locks, round 8, 2026-11-15, F8).
+    if (read.outside) return { ok: false, exit: 1, reason: `${read.reason} - refusing to package it`, fix: read.fix ?? `repair ${PATHS.audits}/index.json` };
     if (read.text === null) {
       // A partial bundle looks like a complete one until somebody reads it.
-      return { ok: false, exit: 1, reason: `${read.reason} - refusing to bundle short`, fix: kitCommand('audit.mjs') };
+      return { ok: false, exit: 1, reason: `${read.reason} - refusing to bundle short`, fix: read.fix ?? kitCommand('audit.mjs') };
     }
     entries.push({ name: path.basename(file), data: read.text });
   }

@@ -2,7 +2,7 @@
 // bin/export-warc.mjs - the corpus as one .warc.gz, a copy for archive tools (ADR-0090).
 
 import fs from 'node:fs';
-import { parseFlags, refuseUnknownFlags, checkFlagValues, kitCommand, operatorPath, writeBytes, writeFailure } from '../lib/core.mjs';
+import { parseFlags, refuseUnknownFlags, checkFlagValues, kitCommand, operatorPath, writeBytes, writeFailure, isInside, leadsOut, leadsOutRefusal } from '../lib/core.mjs';
 import { exportWarc, readWarc } from '../lib/warc.mjs';
 import { evidenceAt } from '../lib/corpus.mjs';
 import { isGatedOrRefuse } from '../lib/gate.mjs';
@@ -48,6 +48,12 @@ const out = operatorPath(root, typeof flags.out === 'string' ? flags.out : 'rese
 // space was named as one that is not there (ADR-0218, amended 2026-11-13).
 const refusal = evidenceAt(root, out, { quote: printableLine });
 if (refusal) { process.stderr.write(`export-warc: refused - ${refusal}\n`); process.exit(2); }
+// A name inside the project is a file of the project, judged by the kit's one rule before a byte is read (`leadsOut`,
+// ADR-0270): a link at research-corpus.warc.gz, or on the way to it, was written through, over the file it named outside
+// the project (the phase-2 review of the locks, round 8, 2026-11-15, outside its task, (a)). A name outside the project
+// is the operator's, written where it is, as typed.
+const linked = isInside(root, out) ? leadsOut(root, out) : null;
+if (linked) { process.stderr.write(`export-warc: refused - ${leadsOutRefusal(root, out, linked).message}\n`); process.exit(2); }
 const { bytes, records, captures, skipped } = exportWarc(root);
 readWarc(bytes); // a self-check: an export this reader cannot split is never written
 try {

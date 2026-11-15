@@ -212,6 +212,33 @@ test('F13: release removes only this acquisition', () => {
   fs.rmSync(lock);
 });
 
+// The phase-2 review of the locks, round 8, 2026-11-15: the class of the two writers it found outside its task. The lock
+// is a file the kit makes in the project: with research/raw a link out of it, the collector made its lock in the folder
+// the link named, and removed it after. It is judged by the kit's one rule before it is made (`ownPath`, ADR-0270) and
+// refused, LINK_OUT: no lock is made, and the section is not entered. A junction on Windows, which needs no privilege; a
+// symbolic link elsewhere.
+test('a lock whose folder leads out of the project is refused before it is made, and the section is not entered', () => {
+  const dir = makeProject();
+  const away = tempDir('fp-lock-away-');
+  fs.rmSync(resolve(dir, PATHS.raw), { recursive: true, force: true });
+  fs.symlinkSync(away, resolve(dir, PATHS.raw), process.platform === 'win32' ? 'junction' : 'dir');
+  const opened = [];
+  const open = fs.openSync;
+  fs.openSync = function (p, ...rest) { opened.push(String(p)); return open.call(this, p, ...rest); };
+  let entered = false;
+  try {
+    assert.throws(() => withLock(dir, () => { entered = true; }), (err) => err.code === 'LINK_OUT'
+      && err.message === `${PATHS.lock} leads out of the project through the link ${PATHS.raw}. The kit reads and writes only `
+        + `the project's own files, so nothing was read from it or written to it: make ${PATHS.raw} a folder of the project, then run again.`,
+    'a lock whose folder leads out of the project was not refused');
+  } finally {
+    fs.openSync = open;
+  }
+  assert.equal(entered, false, 'the section was entered with its lock outside the project');
+  assert.deepEqual(opened, [], 'a lock was made');
+  assert.deepEqual(fs.readdirSync(away), [], 'something was left in the folder the link names');
+});
+
 // --- F12 residual: never append onto a damaged chain -------------------------------
 
 test('F12: appendFetch REFUSES a torn tail instead of welding a valid entry to it', () => {

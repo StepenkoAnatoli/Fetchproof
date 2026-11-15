@@ -27,7 +27,7 @@ import { collectionPolicy } from './machine.mjs';
 import { assertTablesWritable, readLedger } from './corpus.mjs';
 import { assertHeadersWritable } from './collect.mjs';
 import {
-  REQUESTS_DIR, REQUEST_LIMITS, listRequests, requestProblemsResolved, requestPages, contractUnknownStatus, applyRequest, writeResult,
+  REQUESTS_DIR, REQUEST_LIMITS, listRequests, requestProblemsResolved, requestPages, contractUnknownStatus, applyRequest, refuseRequestLinks, writeResult,
   readAutoCollect, reserveCollection, settleCollection, setPaused, recordTrustedResult, isTrustedResult, resultState, resultTrust,
 } from './requests.mjs';
 
@@ -216,10 +216,14 @@ export function createAutoCollect({
   };
   /**
    * A `FILE_UNREADABLE` refusal in the words of a waiting row: the file as the repository names it, and why. A `LINK_OUT` one
-   * - a file of the corpus leading out of the project through a link, or whose link names nothing or loops (ADR-0270) -
-   * waits the same way: it is the collector's corpus, and refused for good, every queued request was refused on it.
+   * - a file of the corpus leading out of the project through a link, or whose link names nothing or loops (ADR-0270), or a
+   * link at a file of a builder's request (`refuseRequestLinks`) - waits the same way: it is the collector's corpus, and
+   * refused for good, every queued request was refused on it. Its row names the step that ends it (`waitingOn`): it said
+   * nothing is collected "until a check can read it", which no wait brings (the phase-2 review of the locks, round 8,
+   * 2026-11-15, F9).
    */
   const unreadableOf = (top, err) => `${relTo(top, err.file)} ${err.unreadable}`;
+  const waitingOn = (top, err) => (err?.code === 'LINK_OUT' && err.fix ? `${unreadableOf(top, err)} - ${err.fix}` : unreadableOf(top, err));
   const waits = (err) => err?.code === 'FILE_UNREADABLE' || err?.code === 'LINK_OUT';
   const firstLine = (err) => String(err?.message ?? err).split('\n')[0];
   const kit = (script, args, cwd, commandEnv = env, accountingPages = null) => exec(nodePath, [path.join(kitRoot, 'bin', script), ...args],
@@ -648,10 +652,16 @@ export function createAutoCollect({
       if (safe.problem) return refuse(top, dir, item, [safe.problem]);
       target = safe.target;
       if (fs.existsSync(target)) return refuse(top, dir, item, [`${relTo(top, target)} already exists; a new topic never goes over an existing project`]);
-    } else if (!fs.existsSync(path.join(dir, 'research', 'plan.json')) || !fs.existsSync(path.join(dir, 'research', 'DISCOVERY.md'))) {
-      return refuse(top, dir, item, ['this project has no research/plan.json and research/DISCOVERY.md to add the fact to']);
     } else {
       try {
+        // A link at the contract, plan.json or the request's plan, or on the way to one, waits, named, before the files'
+        // existence is asked (`refuseRequestLinks`, ADR-0270 decision 7): asked after it, a link that names nothing was a
+        // project with neither, and the request was refused for good (the phase-2 review of the locks, round 8,
+        // 2026-11-15, F9).
+        refuseRequestLinks(target, item.id);
+        if (!fs.existsSync(path.join(dir, 'research', 'plan.json')) || !fs.existsSync(path.join(dir, 'research', 'DISCOVERY.md'))) {
+          throw new Error('this project has no research/plan.json and research/DISCOVERY.md to add the fact to');
+        }
         assertCollectable(target);
         if (resume) {
           // A plan that is there and cannot be read waits (below): read as null it was "invalid", and the
@@ -663,7 +673,7 @@ export function createAutoCollect({
           if (!resumePlan || typeof resumePlan !== 'object' || Array.isArray(resumePlan)) throw new Error('partial request plan is invalid');
         }
       } catch (err) {
-        if (waits(err)) return waitOn(dir, item, unreadableOf(top, err));
+        if (waits(err)) return waitOn(dir, item, waitingOn(top, err));
         return refuse(top, dir, item, [err.message]);
       }
     }
@@ -715,7 +725,7 @@ export function createAutoCollect({
       // wait once its folder is scaffolded above: the next check would find the folder and refuse the request
       // as one that "already exists", so it is refused now, in words that name the file.
       if (waits(err)) {
-        if (!topic) return waitOn(dir, item, unreadableOf(top, err));
+        if (!topic) return waitOn(dir, item, waitingOn(top, err));
         // A link out of the project, or one that names nothing or loops (`LINK_OUT`, ADR-0270), is no program's hold.
         const held = err.code === 'LINK_OUT' ? '' : ' - another program may have been holding it';
         return refuse(top, dir, item, [`${unreadableOf(top, err)} just after this request's new topic was scaffolded, so nothing was collected for it${held}`]);
@@ -1119,7 +1129,7 @@ export function createAutoCollect({
         let resume;
         try { resume = await resumeInfo(top, dir, item, current.settings); } catch (err) {
           // A contract that cannot be read says nothing of the row a partial request resumes (ADR-0252).
-          if (waits(err)) { waitOn(dir, item, unreadableOf(top, err)); continue; }
+          if (waits(err)) { waitOn(dir, item, waitingOn(top, err)); continue; }
           await refuse(top, dir, item, [err.message]);
           continue;
         }

@@ -173,3 +173,135 @@ A supported layout that keeps a file of the corpus outside the project (ADR-0076
 seen planting a hard link to a file outside the project in a corpus - then the appending writers judge a link count; a
 legitimate corpus seen holding a link to a file of the project not yet made - then a dangling link judged by the name
 it holds, by the system's own resolution.
+
+## Amendment, 2026-11-15 - the system's resolution judges the pair, a project folder it cannot resolve is refused, a builder's request waits on a link, and every writer of a file of a project asks the rule
+
+The peer's re-review of `063a9f6` (2026-11-14, this ADR as built) and round 8 of the phase-2 review of the locks
+(2026-11-15, fresh eyes on `063a9f6`) found these gaps, each measured with their probes on Windows 11, Node 24.20.0, and
+driven again on this change - links, junctions and volume spellings made only inside scratch folders:
+
+- **C70-F1 (medium, a regression of this ADR).** Decision 1 resolved the root and the file with Node's
+  `fs.realpathSync`, which cannot walk a working folder spelled in the volume-GUID form (EISDIR) or the GLOBALROOT form
+  (ENOENT); the root's failure was read as the project's own, for every file: from such a working folder a plan.json
+  linked out was read, and `audit --force` wrote an audit through a junction at research/audits to the folder it named
+  outside the project. The peer's fix - Node's first, the system's on any error - leaves one form open: Node reads a
+  junction whose target is spelled in the volume-GUID form as a plain folder (it takes the target for a mount point),
+  answers without an error, and calls the junction a folder of the project.
+- **C70-F2.** From a root spelled as an administrative share of the machine's own drive, Node resolved an in-project
+  junction to the drive's spelling, outside the share's spelling of the root: a folder of the project was refused.
+- **C70-F3.** A symbolic link whose target is spelled in the device form was "a link that names nothing".
+- **F3 (money).** research/DISCOVERY.md linked out was read by the run as no contract: no unknown was CLOSED, and every
+  run paid again for the searches it skips for a CLOSED one.
+- **F8 (stuck).** A loop at an old record's main audit was read as a file another program holds - "run again once it
+  can be read", with `--force` too - and `--zip` called it "not on disk" and named a render the render refused.
+- **F9 (stuck, decision 7 untrue).** The collector refused a link at a builder's request files - the contract,
+  plan.json, the request's plan - with a plain error: the request was refused for good, and stayed refused once the link
+  was replaced; a link there that names nothing was asked about after the files' existence, as a project with neither.
+- **F10 (words).** A file of the corpus not read because it leads out was named again, by the evidence, citation, map
+  and source checks and by handoff, as "not a readable file" to restore "from git" - which holds the link.
+- **Outside its task, (a) and (b), and their class.** export-warc's default output research-corpus.warc.gz, a link to a
+  file outside the project, was written through, the file replaced by the WARC; a deploy wrote the kit's SKILL.md
+  through a link at a project's .claude/skills/research-first/SKILL.md. The sweep of every call in the kit that writes or
+  removes a file found the same at artifact create's package named inside the project, at a bound project's skill
+  folder, at the files a deploy's mirror of a bound project's set skill removes - found through a link in it, a file
+  outside the project was removed - at the scaffold's merged and replaced files and its .gitkeep, and at the collector's
+  lock, made and removed in the folder research/raw named.
+
+Decided:
+
+1. **The system resolves the pair first** (C70-F1 to F3). `leadsOut` resolves the root and the nearest thing on disk at
+   the name by `fs.realpathSync.native`, the system's own final path, given for the root and the name alike whatever
+   spelling reached them - the device forms, a junction to a volume-GUID target and a share of the machine's own drive
+   among them, as measured - and judges by its answer. Where the system's cannot resolve the root, or refuses to look at the
+   name, both are resolved by Node's (`realRoot`, ADR-0220, serves that pair). A link names nothing only where an engine
+   says nothing is there (ENOENT, ENOTDIR); ELOOP is a loop. A folder the system resolves elsewhere is named as the link
+   on the path. `realPath` is Node's, then the system's where Node's fails.
+2. **A project folder neither resolves, or a name neither can place, is not the project's own:** `unresolved`, refused
+   `LINK_OUT` - "<file> cannot be judged - the system gives no real path for it or for the project's folder, so where it
+   leads is not known", "open the project by its drive path, then run again" (with the link to replace, where one is
+   found). A refusal of the look itself - EACCES, EPERM, EBUSY - by either engine is still left to the reading or the
+   writing that follows (decision 1).
+3. **Every writer of a file of a project asks the rule before its first byte, and the list of writers is pinned.** A
+   test (`corpus.test.mjs`) names every call in the kit that writes or removes a file - an fs call of that kind, or a call
+   of a function that writes or removes the path its caller hands it - by module, the function it stands in and the call,
+   with how many, and what keeps each to the project's own files, or whose file it is (the machine's, a temporary
+   folder's, the operator's, the suite's); a new one fails it until it is named. Asked now:
+   - by export-warc and artifact create, for an output named inside the project; one named outside it is the
+     operator's, written where it is;
+   - by a deploy, for each file it would write into a project and each a mirror would remove (`projectTreeRefusal`):
+     this run's `--into` project so linked refuses the deploy and its preview with nothing written, as a typo in `--into`
+     does; a project bound earlier is not written, is reported failed with the rule's words, and stays bound;
+   - by the scaffold, for each template file it would merge, replace or write, before reading it, and each .gitkeep;
+   - by the collector's lock (`withLock`), before the lock is made;
+   - by research.mjs's checks before spending, for the contract too (F3);
+   - by `readAuditFile`, for the audits the manifest names (F8): a loop, a link out or one that names nothing is named in
+     the rule's words, `--zip` and `--show` print its step, and the render's strict reading refuses it.
+
+   The corpus package collect-remote saves keeps its own stricter rule: any link at the package's name is refused.
+4. **A builder's request** (F9). Decision 6 holds for every writer but this one: the collector writes no file of a
+   builder's request through a link, inside the project or out of it - one a pull brings in can name the repository's
+   own hooks - a rule older than this ADR, kept. It refuses one `LINK_OUT` now, the link named with the step that ends
+   it, so the request waits, as decision 7 says (`refuseRequestLinks`), asked before the contract's and plan.json's
+   existence is, and by the reading of a resumed request's contract row; the waiting row says the step.
+5. **A file not read because it leads out is named by the rule's words alone** (F10): corpus-shape names it once,
+   `file-outside`, and the evidence, citation, map and source checks and handoff give its words and its step, never
+   "not a readable file" or "from git".
+
+**Freeze (ADR-0117).** `LINK_OUT` met at more writers and readers, and for one more finding, `unresolved`; no command,
+flag, configuration key, error code or file format is added. The freeze is lifted for them by the owner's instruction of
+2026-11-06 to do every fix the audits and the reviews found (the brief `fetchproof-audit-rest-brief-2026-11-06.md`, "The
+owner's words") and the owner's decisions of 2026-11-08 (`fetchproof-audit-rest-owner-decisions.md`, D4: keep the
+freeze, record the lift per item).
+
+Rejected alternatives:
+
+- **The peer's order, Node's resolution first and the system's on an error.** It closes the device-form working
+  folders, but Node answers for a junction to a volume-GUID target without an error, and wrongly.
+- **The system's resolution alone.** Where it cannot resolve the root - a folder on the way this account may not open -
+  Node's walk may, and a project judged by neither would refuse every file.
+- **Judging by the file's identity, its volume and file number, instead of its path** (C70-F2). It fails open: volumes
+  cloned from one image share serial numbers, and a file outside the project would read as its own.
+- **Refusing a working folder not spelled by a drive letter.** Shares, subst and mapped drives and the long-path
+  spelling are working folders people use, and the system resolves them.
+- **Judging in the write primitives** (`writeText`, `writeBytes`). They write the machine's files and temporary ones
+  too, and know no project; every caller would hand one in. The pin names what keeps each call to the project's own
+  files instead.
+- **A text rule that every write call follows an `ownPath`.** No such rule tells a project's file from the machine's;
+  the pin is a list a reader checks, and a new call fails the test until it is named.
+- **Writing a builder's request through a link that stays in the project, as the kit's other writers do** (decision 6).
+  The request comes over git from another machine; its link inside the project can still name the repository's hooks.
+
+Consequences:
+
+- **Preflight verdicts move.** From a working folder spelled in the volume-GUID or GLOBALROOT form, a file of the corpus
+  that leads out of the project now fails, `file-outside`, where it was read; a junction to a volume-GUID target at a
+  file of the corpus fails, where it was the project's own; a project folder neither resolution resolves fails every
+  file it holds, `unresolved`, where it passed. A linked-out evidence table, map, source list or plan is named once,
+  `file-outside`, without a second finding beside it.
+- export-warc, `install --into` and new-project refuse a file so linked, exit 2, artifact create exit 3, as its other
+  refusals; a plain install names a bound project so linked - "could not refresh bound project ..." - and goes on; a
+  lock whose folder leads out is refused before it is made; under auto-collect a request whose files are linked waits,
+  named, and is collected once the link is replaced.
+- A limit, kept: from a root spelled as a share of the drive, a symbolic link inside the project whose target is spelled
+  by the drive letter resolves by both engines to the drive's spelling, and is refused as a link that leads out of the
+  project; the project opened by its drive path reads it as its own.
+- `realInside` (ADR-0076: the captures' reading, packaging) still resolves Node's first; a junction to a volume-GUID
+  target under research/raw reads as inside there. Left for a change of that ADR, whose resolution ADR-0220's test
+  counts.
+- The cost: the system's resolution of the root is one call each time a file is judged - about 0.6 ms measured on a
+  loaded Windows machine, beside 1.9 ms for Node's walk; a scaffold's time with its judgements was within the noise.
+- Tests: offline. New: in `corpus.test.mjs`, a working folder in the device form, a junction or a link whose target is
+  so spelled and an in-project junction under a share of the drive judged as the system resolves them; a linked-out
+  file of the corpus named in the rule's words alone; and the pin of every call that writes or removes a file. In
+  `audit.test.mjs`, a loop at the main audit an untitled record names refused as a loop by the render, the bundle and
+  `--show`. In `collect.test.mjs`, a contract linked out refused before anything is searched. In
+  `auto-reservation.test.mjs`, a link at the contract leaving every queued request waiting, named, and collected once
+  it is replaced. In `warc.test.mjs`, the default export name linked out; in `artifact-cli.test.mjs`, an `--output`
+  inside the project through a link; in `installer-project-guard.test.mjs`, `--into` a project whose SKILL.md links out,
+  and bound projects whose skill folder links out or whose set skill holds a link the mirror would empty; in
+  `scaffold.test.mjs`, research/raw and .gitignore linked out; in `concurrency.test.mjs`, a lock whose folder leads out.
+  Junctions need no privilege; a file link reports UNSUP where the account may not make one.
+
+Trigger to revisit, added: a working folder people use that the system's resolution cannot resolve - then the root is
+judged by an open handle; `realInside` judged by this rule (ADR-0076's trigger); a writer that must keep a file of a
+project behind a link.

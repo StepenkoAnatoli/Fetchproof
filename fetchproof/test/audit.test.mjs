@@ -987,6 +987,29 @@ test('a link at index.json is refused with a remedy that keeps the topic\'s hist
   assert.equal(writeAudit(dangling, { date: '2026-11-10', env: {} }).fix, `remove the link ${PATHS.audits}/index.json, then run again`);
 });
 
+// The phase-2 review of the locks, round 8 (2026-11-15), F1: the manifest a link at index.json names was parsed with
+// JSON.parse, so the project's own manifest saved with a byte-order mark - which every reader of the family reads past
+// (ADR-0250, amended 2026-11-13) - was no manifest to the remedy, which said "remove the link"; followed, the next render
+// started the topic at v0.1 again. It is parsed as the manifest itself is read. requireSymlink names a host that refuses
+// the link, UNSUP. On the code before, the remedy said "remove the link".
+test('a link at index.json to the project\'s manifest saved with a byte-order mark is told to be replaced with it, which keeps the history', () => {
+  const dir = threeVersions();
+  const manifest = resolve(dir, `${PATHS.audits}/index.json`);
+  const kept = path.join(dir, 'history', 'index.json');
+  fs.mkdirSync(path.dirname(kept), { recursive: true });
+  fs.writeFileSync(kept, `${String.fromCharCode(0xfeff)}${fs.readFileSync(manifest, 'utf8')}`);
+  fs.rmSync(manifest);
+  requireSymlink(kept, manifest, 'a link at research/audits/index.json');
+  const linked = writeAudit(dir, { date: '2026-11-10', env: {} });
+  assert.deepEqual([linked.written, linked.refused, linked.fix], [false, true,
+    `replace the link ${PATHS.audits}/index.json with the file it names, history/index.json, then run again`], JSON.stringify(linked));
+  // Followed as worded, the history is kept: the next render is v0.4.
+  fs.rmSync(manifest);
+  fs.copyFileSync(kept, manifest);
+  const next = writeAudit(dir, { date: '2026-11-10', env: {} });
+  assert.equal(next.version, '0.4', JSON.stringify(next));
+});
+
 // The peer's re-review of 8657276 (2026-11-13), C54-F1: "replace the link research/audits/index.json with the file it
 // names" was offered for any file the link named. Over a link to the machine config, followed as worded, the config was
 // copied into the project, and the render read it as `{ ...emptyManifest(), ...parsed }` and wrote it back with the
@@ -1293,9 +1316,12 @@ test('the restore a recorded audit\'s remedy names undoes line ends a checkout r
   const steps = [['rm', '--cached', first.main], ['-c', 'core.autocrlf=false', '-c', 'core.eol=lf', 'checkout', 'HEAD', '--', first.main]];
   // The committed audit's restore; a staged one's is named beside it (the test after this one).
   assert.equal(refused.fix, `${PATHS.audits}/index.json records ${first.main}, so it stays as it is: render without --force, which keeps it - and if it `
-    + `was changed since it was written, restore it as git holds it, line ends included: committed, git ${steps[0].join(' ')}, then git ${steps[1].join(' ')}; `
+    + `was changed since it was written and git holds it (git ls-files --error-unmatch ${first.main} names it; where it does not, git has no copy to `
+    + `restore), restore it as git holds it, line ends included: committed, git ${steps[0].join(' ')}, then git ${steps[1].join(' ')}; `
     + `staged and not yet committed, delete ${first.main}, then git -c core.autocrlf=false -c core.eol=lf checkout -- ${first.main} `
     + `(git checkout -- ${first.main} alone leaves line ends a checkout rewrote as they are) - then run again`, JSON.stringify(refused));
+  // The check the words name first names a committed audit (the peer's re-review of 063a9f6, 2026-11-14, C70-F4).
+  assert.equal(git('ls-files', '--error-unmatch', first.main).status, 0, 'the check named no copy of a committed audit');
   // The step git names first, as the words say, leaves the line ends as they are.
   assert.equal(git('checkout', '--', first.main).status, 0);
   assert.ok(!fs.readFileSync(audit).equals(written), 'git checkout -- alone restored the line ends');
@@ -1337,6 +1363,8 @@ test('the restore a staged, uncommitted audit\'s remedy names writes back the by
   const restore = ['-c', 'core.autocrlf=false', '-c', 'core.eol=lf', 'checkout', '--', first.main];
   assert.ok(String(refused.fix).includes(`; staged and not yet committed, delete ${first.main}, then git ${restore.join(' ')} (`),
     `the remedy names no restore for a staged audit: ${refused.fix}`);
+  // The check the words name first names a staged audit (the peer's re-review of 063a9f6, 2026-11-14, C70-F4).
+  assert.equal(git('ls-files', '--error-unmatch', first.main).status, 0, 'the check named no copy of a staged audit');
   // As worded: the file deleted, then checked out of the index with the conversion off.
   fs.rmSync(audit);
   const done = git(...restore);
@@ -1346,6 +1374,41 @@ test('the restore a staged, uncommitted audit\'s remedy names writes back the by
   assert.equal(git('diff', '--cached', '--name-only', '--', first.main).stdout.trim(), first.main, 'the audit is staged no more');
   const kept = writeAudit(dir, { date: '2026-11-13', force: true, env: {} });
   assert.equal(kept.written, true, kept.reason ?? kept.fix);
+});
+
+// The peer's re-review of 063a9f6 (2026-11-14), C70-F4: for an audit the manifest records and git never held, the restore
+// named a committed case and a staged one, and neither fits: followed as the staged case, "delete <file>, then git ...
+// checkout -- <file>" deleted the only copy, and the checkout then failed. Both restore a copy git holds, which the
+// remedy says `git ls-files --error-unmatch` names; run here as worded, it names none, so no step is taken and the audit
+// stays (ADR-0250, amended 2026-11-15). On the code before, the remedy named no such check.
+test('the restore a recorded audit\'s remedy names is for a copy git holds: for an audit git never held, the check names none', () => {
+  requireGit('the check of an audit git never held');
+  const dir = makePassingProject();
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: path.join(tempDir('fp-untracked-git-'), 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
+  const git = (...args) => spawnSync('git', args, { cwd: dir, env, encoding: 'utf8', windowsHide: true });
+  for (const args of [fixtureInitArgs(), ['add', '-A'], ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', ...fixtureCommitArgs('corpus')]]) {
+    const done = git(...args);
+    assert.equal(done.status, 0, `git ${args.join(' ')}: ${done.stderr}`);
+  }
+  // Rendered after the commit and never added: an audit git never held.
+  const first = writeAudit(dir, { date: '2026-11-13', env: {} });
+  assert.equal(first.written, true, first.reason);
+  const audit = resolve(dir, first.main);
+  fs.appendFileSync(audit, 'an edit after the audit was written\n');
+  const edited = fs.readFileSync(audit);
+  const refused = writeAudit(dir, { date: '2026-11-13', force: true, env: {} });
+  assert.equal(refused.code, 'IMMUTABLE_AUDIT', JSON.stringify(refused));
+  const check = ['ls-files', '--error-unmatch', first.main];
+  assert.ok(String(refused.fix).includes(` and git holds it (git ${check.join(' ')} names it; where it does not, git has no copy to restore), restore it `),
+    `the remedy names no check that git holds a copy: ${refused.fix}`);
+  // As worded: the check names no copy, so neither restore is run, and the audit is as it was.
+  const asked = git(...check);
+  assert.notEqual(asked.status, 0, `git ${check.join(' ')} named an audit git never held: ${asked.stdout}`);
+  assert.ok(fs.readFileSync(audit).equals(edited), 'the audit changed');
+  // Render without --force, which keeps it, as the remedy says first.
+  const kept = writeAudit(dir, { date: '2026-11-13', env: {} });
+  assert.notEqual(kept.refused, true, JSON.stringify(kept));
+  assert.ok(fs.readFileSync(audit).equals(edited), 'the render without --force changed the audit');
 });
 
 // Round 6 of the phase-2 review of the locks (2026-11-13), F3: the render read the corpus with readers that answered "no
@@ -1413,6 +1476,47 @@ test('a render reads an audit that untitled records name once, however many reco
   assert.equal(many, one, `60 untitled records naming one audit: it was read ${many} times, for 1 record ${one}`);
 });
 
+// The phase-2 review of the locks, round 8 (2026-11-15), F7: the reading above was kept by how a record spells the
+// audit's name, so sixty records each spelling one audit another way - `./`, `d<i>/..`, its letter case where the
+// filesystem folds case - read it sixty times inside the collector's lock. Kept by the file the name reaches, the audit
+// is read as often as for one record. Counted, not timed.
+test('a render reads an audit that untitled records name once, however each record spells its name', () => {
+  const readingsFor = (records) => {
+    const dir = makePassingProject();
+    const name = 'shared-v0.1-2026-11-01.md';
+    const main = `${PATHS.audits}/${name}`;
+    writeText(resolve(dir, main), `---\ntopic: Another topic\n---\n\n# Another topic\n\n${'An audit of another topic. '.repeat(200)}\n`);
+    const abs = path.resolve(resolve(dir, main));
+    // Letter case spells the same file only where the filesystem folds case (Windows, macOS).
+    const folds = fs.existsSync(resolve(dir, `${PATHS.audits}/${name.toUpperCase()}`));
+    const spelled = (n) => (records === 1 ? main : [
+      `${PATHS.audits}/./${name}`,
+      `${PATHS.audits}/d${n}/../${name}`,
+      folds ? `${PATHS.audits}/${n % 2 ? name.toUpperCase() : name.replace('shared', 'Shared')}` : `${PATHS.audits}/././${name}`,
+    ][n % 3]);
+    const topics = {};
+    for (let n = 1; n <= records; n += 1) {
+      topics[`old-${n}`] = { latest: '0.1', versions: { '0.1': { main: spelled(n), date: '2026-11-01', fingerprint: `f${n}`, subtopics: [] } } };
+    }
+    writeText(resolve(dir, `${PATHS.audits}/index.json`), JSON.stringify({ version: 1, topics }));
+    const real = fs.readFileSync;
+    let readings = 0;
+    fs.readFileSync = function (p, ...rest) {
+      const named = path.resolve(String(p));
+      if (named === abs || (folds && named.toLowerCase() === abs.toLowerCase())) readings += 1;
+      return real.call(this, p, ...rest);
+    };
+    let rendered;
+    try { rendered = writeAudit(dir, { date: '2026-11-13', env: {} }); } finally { fs.readFileSync = real; }
+    assert.equal(rendered.written, true, `${records}: ${rendered.reason}`);
+    return readings;
+  };
+  const one = readingsFor(1);
+  const many = readingsFor(60);
+  assert.ok(one >= 1, `the premise: the audit an untitled record names was not read (${one})`);
+  assert.equal(many, one, `60 untitled records each spelling one audit another way: it was read ${many} times, for 1 record ${one}`);
+});
+
 // Round 7 of the phase-2 review of the locks (2026-11-13), F9 (C61-F6's class): a record's topic, latest, a version's
 // main, file or date, or a subtopic's file that is a JSON object is read as a name - and an object holding its own
 // `toString` cannot be one: `audit --list`, `--show`, `--zip` and a render continuing an untitled record threw a TypeError
@@ -1448,6 +1552,48 @@ test('a record holding an object where a name goes is refused by its key, and no
   }
 });
 
+// The phase-2 review of the locks, round 8 (2026-11-15), F2: a topic whose slug is "constructor" - the one name of
+// Object.prototype a slug can be - was looked up as a property: the render took the Object function for the topic's
+// record, set its versions on it, and wrote a manifest that recorded nothing - --list printed nothing, --zip said "no
+// audits exist yet", and each render was v0.1 again. A record is the one the manifest holds under its own key, or none.
+test('a topic whose slug is "constructor" is recorded, listed, continued and bundled like any other', () => {
+  const dir = makePassingProject();
+  corrupt(dir, PATHS.map, (text) => text.replace('## Topic\n\nFixture topic\n', '## Topic\n\nConstructor\n'));
+  const first = writeAudit(dir, { date: '2026-11-13', env: {} });
+  assert.deepEqual([first.written, first.slug, first.version], [true, 'constructor', '0.1'], JSON.stringify(first));
+  assert.deepEqual(listVersions(dir).topics.map((t) => [t.slug, t.latest]), [['constructor', '0.1']]);
+  corrupt(dir, PATHS.discovery, (text) => text.replace(/deserves it[^.]*\./, 'deserves it, again.'));
+  const next = writeAudit(dir, { date: '2026-11-14', env: {} });
+  assert.deepEqual([next.written, next.version], [true, '0.2'], JSON.stringify(next));
+  const bundle = zipAudit(dir);
+  assert.equal(bundle.ok, true, bundle.reason);
+  assert.equal(Object.hasOwn(Object, 'versions'), false, 'the render set versions on the Object function');
+});
+
+// The phase-2 review of the locks, round 8 (2026-11-15), F6: with no topic in the map, plan.json's was taken for the
+// record's however it was stored: a number was written as the record's topic, and the next render refused the manifest
+// the kit had written ("holds a topic that is a JSON number, not a string"), --list printing nothing; an object holding
+// its own `toString` threw. It is taken only as text, as decompose, the panel and the WARC export take it.
+test('a plan.json topic that is not text is not the record\'s topic: renders on two days are written, listed and bundled', () => {
+  const dir = makePassingProject();
+  corrupt(dir, PATHS.map, (text) => text.replace('## Topic\n\nFixture topic\n', '## Topic\n\n'));
+  const planAt = resolve(dir, PATHS.plan);
+  const plan = readJson(planAt);
+  const versions = [];
+  for (const [date, topic, word] of [['2026-11-13', 2026, 'one'], ['2026-11-14', { toString: 1 }, 'two']]) {
+    writeText(planAt, `${JSON.stringify({ ...plan, topic }, null, 2)}\n`);
+    corrupt(dir, PATHS.discovery, (text) => text.replace(/deserves it[^.]*\./, `deserves it, ${word}.`));
+    let rendered;
+    try { rendered = writeAudit(dir, { date, env: {} }); } catch (err) { rendered = { threw: `${err?.name}: ${err?.message}` }; }
+    assert.equal(rendered.threw, undefined, `${JSON.stringify(topic)}: ${rendered.threw}`);
+    assert.equal(rendered.written, true, `${JSON.stringify(topic)}: ${rendered.reason}`);
+    versions.push(rendered.version);
+  }
+  assert.deepEqual(versions, ['0.1', '0.2']);
+  assert.deepEqual(listVersions(dir).topics.map((t) => [t.slug, t.latest, t.versions]), [['untitled', '0.2', ['0.1', '0.2']]]);
+  assert.equal(zipAudit(dir).ok, true);
+});
+
 // Round 7 of the phase-2 review of the locks (2026-11-13), F10: research/audits a link to itself - a junction made by
 // mistake, or a clone's link - was read as "not there, the project's own", then refused as "cannot be looked at (ELOOP) -
 // another program may be holding it", which no wait ends; the render threw. It is judged by the kit's one rule for a file
@@ -1469,6 +1615,43 @@ test('research/audits a link to itself is refused as a loop, naming the link, fo
     assert.ok(!/another program/.test(refusal.reason), `${label}: a loop is told to wait: ${refusal.reason}`);
     assert.ok(refusal.fix.startsWith(`remove the link ${PATHS.audits}`), `${label}: ${refusal.fix}`);
   }
+});
+
+// The phase-2 review of the locks, round 8 (2026-11-15), F8: a loop at the main audit an untitled record names - a link
+// to itself - was read as a file another program holds: the render said "cannot be looked at (ELOOP) - another program
+// may be holding it ... run again once it can be read", every time and with --force too, and --zip said "which is not on
+// disk - refusing to bundle short" and named the render. The audit is judged by the kit's one rule for a file of the
+// project before it is read (`readAuditFile`, ADR-0270): a loop, named, with the link to remove - nothing written.
+test('a loop at the main audit an untitled record names is refused as a loop by the render, the bundle and --show', () => {
+  const dir = makePassingProject();
+  const main = `${PATHS.audits}/old-v0.1-2026-11-01.md`;
+  const manifest = resolve(dir, `${PATHS.audits}/index.json`);
+  const text = JSON.stringify({ version: 1, topics: { old: { latest: '0.1', versions: { '0.1': { main, date: '2026-11-01', subtopics: [] } } } } });
+  writeText(manifest, text);
+  const at = resolve(dir, main);
+  fs.symlinkSync(at, at, 'junction');
+  const names = () => fs.readdirSync(resolve(dir, PATHS.audits)).sort();
+  const before = names();
+  let outcome;
+  try {
+    let rendered;
+    try { rendered = writeAudit(dir, { date: '2026-11-13', force: true, env: {} }); } catch (err) { rendered = { threw: err }; }
+    const shown = spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'audit.mjs'), '--show', 'old'], { cwd: dir, encoding: 'utf8', windowsHide: true });
+    outcome = { rendered, zipped: zipAudit(dir, { topic: 'old' }), shown, after: names() };
+  } finally { fs.rmSync(at, { force: true }); }
+  const { rendered, zipped, shown, after } = outcome;
+  const loop = 'is a link that leads back to itself: nothing is behind it, and waiting does not change that';
+  const fix = `remove the link ${main}, or put a folder or a file of the project in its place, then run again`;
+  assert.equal(rendered.threw?.code, 'LINK_OUT', `a render: ${rendered.threw?.message ?? JSON.stringify(rendered)}`);
+  assert.equal(rendered.threw.message, `${main} ${loop}. The kit reads and writes only the project's own files, so nothing was read `
+    + `from it or written to it: ${fix}.`);
+  assert.deepEqual(after, before, 'the render wrote in research/audits');
+  assert.equal(readText(manifest), text, 'the render wrote the manifest');
+  assert.deepEqual([zipped.ok, zipped.reason, zipped.fix], [false, `the manifest names ${main}, which ${loop} - refusing to bundle short`, fix],
+    JSON.stringify(zipped));
+  assert.equal(shown.status, 1, shown.stderr);
+  assert.equal(shown.stderr, `the manifest names ${main}, which ${loop}\n${fix}\n`);
+  for (const words of [rendered.threw.message, zipped.reason, shown.stderr]) assert.ok(!/another program|not on disk/.test(words), words);
 });
 
 // The peer's re-review of 5e8af0b (2026-11-13), C64-F3: the render's refusal of a manifest that does not parse carried

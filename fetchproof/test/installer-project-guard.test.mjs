@@ -1,6 +1,6 @@
 // ADR-0006: --into binds only a project, and refusal precedes every deployment write.
 import { spawnSync } from 'node:child_process';
-import { test, describe, assert, tempDir, fs, path, KIT_ROOT } from './harness.mjs';
+import { test, describe, assert, tempDir, fs, path, KIT_ROOT, requireSymlink } from './harness.mjs';
 import { writeText } from '../lib/core.mjs';
 import { deploy } from '../lib/installer.mjs';
 
@@ -264,4 +264,67 @@ test('an --into that throws still records the hashes of what the deploy wrote be
   assert.equal(next.ok, true);
   assert.equal(next.skillConflicts.includes(path.dirname(demo)), false, 'the kit\'s own copy now reads as somebody else\'s');
   assert.equal(fs.readFileSync(demo, 'utf8'), '# demo v3\n');
+});
+
+// The phase-2 review of the locks, round 8, 2026-11-15, outside its task, (b): deploy wrote the kit's SKILL.md through a
+// link at a project's .claude/skills/research-first/SKILL.md, over the file it named outside the project. What a deploy
+// writes into a project is judged by the kit's one rule before anything is written (`leadsOut`, ADR-0270): this run's
+// --into project so linked refuses the deploy and its preview, as a typo in --into does, with nothing written anywhere.
+// Made only where the account may make a file link.
+test('deploy --into a project whose research-first SKILL.md links out of it is refused, its preview too, and nothing is written', () => {
+  const f = fixture();
+  const [project] = projectsIn(f, ['linked']);
+  const outside = path.join(f.home, 'outside', 'notes.md');
+  writeText(outside, '# the operator\'s own notes\n');
+  fs.mkdirSync(bound(project), { recursive: true });
+  requireSymlink(outside, path.join(bound(project), 'SKILL.md'), 'a research-first SKILL.md linked out of the project');
+  f.into = project;
+  const now = () => ({ ...deploymentState(f), outside: tree(path.dirname(outside)) });
+  const before = now();
+  for (const dryRun of [true, false]) {
+    const result = deploy({ ...f, dryRun });
+    assert.equal(result.ok, false, `dryRun=${dryRun}: --into a project whose SKILL.md links out of it was not refused`);
+    assert.equal(result.refused, '.claude/skills/research-first/SKILL.md is a link that leads out of the project. The kit reads '
+      + 'and writes only the project\'s own files, so nothing was read from it or written to it: replace the link with what it '
+      + 'names, or remove it, then run again.');
+    assert.deepEqual(now(), before, `dryRun=${dryRun}: the refusal wrote something`);
+  }
+});
+
+// The same finding for a project bound earlier, and its class in the mirror: a bound project whose research-first folder
+// is a link to a folder outside it - holding what the kit wrote, so the kit would refresh it - had the kit written there,
+// and a set skill the kit mirrors, holding a link to a folder outside, had each file there the kit does not ship removed.
+// Such a project is not written at all, and is reported as one that cannot be written is: failed, named, still bound.
+// Junctions on Windows, which need no privilege; symbolic links elsewhere.
+test('a project bound earlier whose skill folder links out of it, or holds a link a mirror would empty, is not written and is named as failed', () => {
+  const f = fixture();
+  writeText(path.join(f.from, 'skills', 'demo', 'SKILL.md'), '# demo v1\n');
+  const [kept, linked, mirrored] = projectsIn(f, ['kept', 'linked', 'mirrored']);
+  for (const into of [kept, linked, mirrored]) assert.equal(deploy({ ...f, into }).ok, true);
+  const kind = process.platform === 'win32' ? 'junction' : 'dir';
+  const awayLinked = path.join(f.home, 'away-linked');
+  writeText(path.join(awayLinked, 'SKILL.md'), '# new research-first\n');
+  fs.rmSync(bound(linked), { recursive: true, force: true });
+  fs.symlinkSync(awayLinked, bound(linked), kind);
+  const awayMirrored = path.join(f.home, 'away-mirrored');
+  writeText(path.join(awayMirrored, 'mine.md'), '# the operator\'s own\n');
+  fs.symlinkSync(awayMirrored, path.join(bound(mirrored, 'demo'), 'notes'), kind);
+  writeText(path.join(f.from, 'skill', 'SKILL.md'), '# research-first v2\n');
+  writeText(path.join(f.from, 'skills', 'demo', 'SKILL.md'), '# demo v2\n');
+  const outside = () => ({ linked: tree(awayLinked), mirrored: tree(awayMirrored) });
+  const before = outside();
+  const words = (shown, what, fix) => `${shown} ${what}. The kit reads and writes only the project's own files, so nothing was read from it or written to it: ${fix}.`;
+  for (const dryRun of [true, false]) {
+    const result = deploy({ ...f, into: '', dryRun });
+    assert.deepEqual(result.failed, [
+      { dir: bound(linked), why: words('.claude/skills/research-first', 'is a link that leads out of the project', 'replace the link with what it names, or remove it, then run again') },
+      { dir: bound(mirrored), why: words('.claude/skills/demo/notes/mine.md', 'leads out of the project through the link .claude/skills/demo/notes', 'make .claude/skills/demo/notes a folder of the project, then run again') },
+    ], `dryRun=${dryRun}`);
+    assert.deepEqual(outside(), before, `dryRun=${dryRun}: a file outside the projects was written or removed`);
+  }
+  assert.equal(readSkill(kept, 'research-first'), '# research-first v2\n', 'the project beside them was not refreshed');
+  assert.equal(readSkill(mirrored, 'research-first'), '# new research-first\n', 'a project not written had a part written');
+  assert.equal(readSkill(mirrored, 'demo'), '# demo v1\n', 'a project not written had a part written');
+  const state = JSON.parse(fs.readFileSync(f.state, 'utf8'));
+  for (const project of [linked, mirrored]) assert.ok(state.boundProjects.includes(bound(project)), `${project} was dropped from the record`);
 });

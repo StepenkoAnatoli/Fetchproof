@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 import crypto from 'node:crypto';
-import { HEADERS, parseJson, readText, readFileState, readTextOrAbsent, writeJson, writeText, today, nowIso } from './core.mjs';
+import { HEADERS, parseJson, readText, readFileState, readTextOrAbsent, writeJson, writeText, today, nowIso, ownPath } from './core.mjs';
 import { duplicateKey, parseTable, appendRow, assertTablesWritable } from './corpus.mjs';
 import { DEPTH_SCRAPES, planFrom, taggedRequest } from './research-run.mjs';
 import { internalTarget, isInternal } from './http-transport.mjs';
@@ -144,19 +144,39 @@ function isSymlink(file) {
   try { return fs.lstatSync(file).isSymbolicLink(); } catch { return false; }
 }
 
-/** Refuse to write a collector-owned file through a link: `writeText` follows link targets. */
-function refuseSymlink(file) {
-  if (isSymlink(file)) throw new Error(`${path.basename(file)} is a symbolic link - the collector does not write through links`);
-}
-
-/** Reject linked path components under the project before reading or writing collector files. */
+/**
+ * Reject linked path components under the project before reading or writing collector files: a link on the way, in the
+ * project or out of it, and then anything the kit's one rule finds there (`ownPath`: a folder the system resolves
+ * elsewhere, ADR-0270), refused `LINK_OUT`, the link named, with the step that ends it - so the request waits, as ADR-0270
+ * decision 7 says, until the link is replaced. The collector writes no file of a builder's request through a link that
+ * stays in the project either, which the kit's other writers keep: one a pull brings in can name the repository's own
+ * hooks. Refused with a plain error, every queued request was refused for good on it, and stayed refused once the link was
+ * replaced (the phase-2 review of the locks, round 8, 2026-11-15, F9).
+ */
 function refuseLinkedPath(project, relative) {
   let current = path.resolve(project);
   const root = current;
   for (const part of relative.split(/[\\/]+/).filter(Boolean)) {
     current = path.join(current, part);
-    if (isSymlink(current)) throw new Error(`${path.relative(root, current)} is a symbolic link - the collector does not read or write through links`);
+    if (!isSymlink(current)) continue;
+    const named = path.relative(root, current).split(path.sep).join('/');
+    const err = new Error(`${named} is a symbolic link - the collector does not read or write through links`);
+    err.code = 'LINK_OUT';
+    err.file = current;
+    err.unreadable = 'is a symbolic link - the collector does not read or write through links';
+    err.fix = `replace the link ${named} with the file it names`;
+    throw err;
   }
+  ownPath(root, path.join(root, ...relative.split(/[\\/]+/).filter(Boolean)));
+}
+
+/**
+ * The files a builder's request has the collector write - the contract, plan.json and the request's own plan - judged
+ * before any is read (`refuseLinkedPath`): asked by `applyRequest`, and by the check before it asks whether the project
+ * holds the plan and the contract at all - a link there that names nothing was a project with neither, refused for good.
+ */
+export function refuseRequestLinks(project, id) {
+  for (const rel of ['research/DISCOVERY.md', 'research/plan.json', `${REQUESTS_DIR}/${id}.plan.json`]) refuseLinkedPath(project, rel);
 }
 
 /**
@@ -237,9 +257,12 @@ export function listRequests(project) {
  * The status of a contract unknown, or '' when it is not present. A contract that is there and cannot be read
  * is refused, `FILE_UNREADABLE` (`readTextOrAbsent`, ADR-0252): read as the empty text it held no rows, and a
  * resumed request was refused for good as naming "no row of research/DISCOVERY.md", its partial result
- * rewritten and pushed (round 4 of the phase-2 review of the locks, 2026-11-10, F2's class).
+ * rewritten and pushed (round 4 of the phase-2 review of the locks, 2026-11-10, F2's class). A contract behind a link is
+ * not read: refused `LINK_OUT` as the request's writes refuse it (`refuseLinkedPath`), the resumed request waits - read
+ * through, a link out of the project chose the row a partial request resumes (round 8 of that review, 2026-11-15, F9).
  */
 export function contractUnknownStatus(project, id) {
+  refuseLinkedPath(project, 'research/DISCOVERY.md');
   const table = parseTable(readTextOrAbsent(path.join(project, 'research', 'DISCOVERY.md'), ''), HEADERS.unknowns);
   const row = table.rows.find((entry) => String(entry.cells[0] ?? '').trim() === id);
   return String(row?.cells[3] ?? '').trim().toUpperCase();
@@ -282,9 +305,7 @@ function earlierUnknown(plan, id) {
  */
 export function applyRequest(project, id, request, pages) {
   const planFile = `${REQUESTS_DIR}/${id}.plan.json`;
-  refuseLinkedPath(project, 'research/DISCOVERY.md');
-  refuseLinkedPath(project, 'research/plan.json');
-  refuseLinkedPath(project, planFile);
+  refuseRequestLinks(project, id);
   const planPath = path.join(project, 'research', 'plan.json');
   const source = readTextOrAbsent(planPath, null);
   const contract = readTextOrAbsent(path.join(project, 'research', 'DISCOVERY.md'), '');
@@ -358,11 +379,14 @@ export function applyRequest(project, id, request, pages) {
  * `{ file, resultHash }`: `resultHash` is the hash of the text written, which a trusted-result record
  * binds without reading the result back - read back, a reading another program refused for a moment
  * left the collector's own result unrecorded, and the next check collected the request again (round 3
- * of the phase-2 review of the locks, 2026-11-10, F1).
+ * of the phase-2 review of the locks, 2026-11-10, F1). Judged on the whole way (`refuseLinkedPath`), as the request's
+ * other files are: only a link at the result's own name was refused, and a folder on the way that the system resolves
+ * elsewhere was written through (the phase-2 review of the locks, round 8, 2026-11-15: the class of the two writers it
+ * found outside its task).
  */
 export function writeResult(project, id, result) {
   const file = path.join(project, REQUESTS_DIR, `${id}.result.json`);
-  refuseSymlink(file);
+  refuseLinkedPath(project, `${REQUESTS_DIR}/${id}.result.json`);
   const text = `${JSON.stringify({ id, at: nowIso(), ...result }, null, 2)}\n`;
   writeText(file, text);
   return { file, resultHash: textHash(text) };

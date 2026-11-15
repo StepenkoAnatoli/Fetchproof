@@ -365,9 +365,21 @@ export function collectOne(root, url, {
     // A capture on record for this page that neither reading of the captures could read - another program holding it
     // at the run's start and again here - was no capture: "not collected", and the page was paid for again, under a
     // second capture and a second row (round 5 of the phase-2 review of the locks, 2026-11-13, F4). It is read again
-    // as a writer reads (`readTextOrAbsent`, ADR-0252), and one still held refuses the run before the fetch.
-    if (!decision.hit && !force && heldCaptures(root, fresh, url, { ledger, rows: corpus.evidence })) {
-      decision = cacheDecision(fresh, url, { refreshDays, force, now, ledger, rows: corpus.evidence });
+    // as a writer reads (`readTextOrAbsent`, ADR-0252), and one still held, or that this account may not read, is this
+    // page's outcome: not fetched, nothing paid, the capture named. It refused the run, and under auto-collect, met
+    // after a page of the request was paid for, paused every queue on the machine for a condition of this page's own
+    // (the phase-2 review of the locks, round 8, 2026-11-15, F5).
+    if (!decision.hit && !force) {
+      let indexed;
+      try {
+        indexed = heldCaptures(root, fresh, url, { ledger, rows: corpus.evidence });
+      } catch (err) {
+        if (err?.code !== 'FILE_UNREADABLE') throw err;
+        return { status: 'skipped', url, entry: null, spent: 0,
+          reason: `its capture on record ${shownPath(err.file, root)} ${err.unreadable} - another program may be holding it, or this `
+            + 'account may not be allowed to read it - so the page was not fetched again, and nothing was paid for; run again once it can be read' };
+      }
+      if (indexed) decision = cacheDecision(fresh, url, { refreshDays, force, now, ledger, rows: corpus.evidence });
     }
     if (decision.hit) {
       return { status: 'cached', url, entry: decision.entry, reason: `fresh capture from ${decision.entry.retrieved}`, spent: 0 };

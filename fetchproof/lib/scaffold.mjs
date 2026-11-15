@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PATHS, resolve, exists, isDirectory, readText, readTextOrAbsent, writeText, ensureDir, listFiles, today, keepBackup } from './core.mjs';
+import { PATHS, resolve, exists, isDirectory, readText, readTextOrAbsent, writeText, ensureDir, listFiles, today, keepBackup, ownPath } from './core.mjs';
 import { readCorpus, escapeLine } from './corpus.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -158,10 +158,17 @@ export function scaffoldProject(dir, { topic = UNTITLED_TOPIC, kit = '$HOME/.age
   }
   // Each template file's step, with the texts it is written from, read here, before the first write. Without
   // `force` a file already here is kept unread, but for one the kit's rules are merged into.
+  //
+  // Each file the scaffold writes is a file of the project, judged by the kit's one rule before it is read and before
+  // the first write (`ownPath`, ADR-0270): a clone's link at a file it merges the kit's rules into or `force` replaces,
+  // or at a folder it keeps a .gitkeep in, was written through, to the file it named outside the project (the phase-2
+  // review of the locks, round 8, 2026-11-15: the class of the two writers it found outside its task). A backup `force`
+  // keeps is judged where it is named, by `keepBackup`.
   const steps = templateFiles(templateDir).map((rel) => {
     const target = resolve(dir, rel);
     const there = exists(target);
     if (there && !force && !MERGED_FILES.includes(rel)) return { rel, keep: true };
+    ownPath(dir, target);
     const own = there ? readTextOrAbsent(target, null) : null;
     const source = readTextOrAbsent(path.join(templateDir, ...rel.split('/')), '');
     return { rel, target, own, source, merge: own !== null && !force };
@@ -176,6 +183,11 @@ export function scaffoldProject(dir, { topic = UNTITLED_TOPIC, kit = '$HOME/.age
   // it was already a kit project - its research/ folder - not that the operator had a
   // .gitignore of their own there (found 2026-09-27).
   const existed = isDirectory(resolve(dir, 'research'));
+  // A folder's .gitkeep, judged as the template files are above, before the first write.
+  for (const entry of LAYOUT) {
+    const keep = path.join(resolve(dir, entry.path), '.gitkeep');
+    if (entry.dir && !exists(keep)) ownPath(dir, keep);
+  }
 
   for (const entry of LAYOUT) {
     const abs = resolve(dir, entry.path);

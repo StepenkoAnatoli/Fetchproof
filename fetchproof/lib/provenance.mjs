@@ -21,7 +21,7 @@ import crypto from 'node:crypto';
 import { threadId } from 'node:worker_threads';
 import {
   PATHS, GENESIS, resolve, exists, projectFile, readText, readTextOrAbsent, ensureDir, appendLine,
-  canonicalJson, sha256, nowIso, writeText, ownPath, realPath,
+  canonicalJson, sha256, nowIso, writeText, ownPath, realPath, assertWritable,
 } from './core.mjs';
 import { readLedger, ledgerOf } from './corpus.mjs';
 import { rawPath, spelledOnDisk, TWO_SPELLINGS, misspellingFix } from './corpus.mjs';
@@ -733,9 +733,14 @@ function exclusive(file, fn, options) {
  * decision, capture write, ID allocation, ledger append, row updates) sits inside ONE
  * boundary. A slow fetch never looks like a crash, because what is asked is whether the
  * holder still EXISTS, not how long it has been there.
+ *
+ * The lock is a file the kit writes in the project, judged by the kit's one rule before it is made (`ownPath`, ADR-0270):
+ * with research/raw leading out of the project the collector made its lock in the folder the link named, and removed it,
+ * before its own judgement of research/raw refused the page (the phase-2 review of the locks, round 8, 2026-11-15: the
+ * class of the two writers it found outside its task).
  */
 export function withLock(root, fn, { waitMs } = {}) {
-  return exclusive(lockFile(root), fn, { waitMs });
+  return exclusive(ownPath(root, lockFile(root)), fn, { waitMs });
 }
 
 /**
@@ -813,9 +818,16 @@ export function chainProblems(entries) {
  * link passed this check, and once the page was paid for the entry was appended to the file the link named, outside the
  * project; a dangling one created that file (the phase-2 review of the locks, round 7, 2026-11-13, F1). `runResearch`
  * asks this before the first fetch, so such a ledger costs nothing.
+ *
+ * And a ledger this account may not write - read-only, an operator protecting the evidence or a sync or restore tool's
+ * doing - is refused by the system's own refusal (`assertWritable`: EPERM, EACCES or EROFS, which `writeFailure` names):
+ * only read here, it passed, the page was paid for, the append was refused, and the request failed with nothing recorded,
+ * its page paid again when the builder asked again (the phase-2 review of the locks, round 8, 2026-11-15, F4).
  */
 export function assertAppendable(root, { waitMs = 0, sleep: pause = sleep } = {}) {
-  const text = readTextOrAbsent(ownPath(root, resolve(root, PATHS.ledger)), null, { waitMs, sleep: pause });
+  const file = ownPath(root, resolve(root, PATHS.ledger));
+  const text = readTextOrAbsent(file, null, { waitMs, sleep: pause });
+  if (text !== null) assertWritable(file, { sleep: pause });
   const ledger = ledgerOf(text);
   if (ledger.problems.length) {
     const err = new Error(

@@ -16,7 +16,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseFlags, canonicalJson, checkFlagValues, repeatedFlags, exitAfterFlush, writeFailure } from '../lib/core.mjs';
+import { parseFlags, canonicalJson, checkFlagValues, repeatedFlags, exitAfterFlush, writeFailure, isInside, leadsOut, leadsOutRefusal } from '../lib/core.mjs';
 import { requireRuntime } from '../lib/runtime.mjs';
 import { validateArtifact } from '../lib/artifact-validator.mjs';
 import { writeArtifact, packageName, checkClientRef, GITHUB_API_VERSION } from '../lib/artifact.mjs';
@@ -213,6 +213,12 @@ if (command === 'create') {
   // 2026-11-13).
   const refusal = evidenceAt(root, path.resolve(output), { quote: printableLine });
   if (refusal) { process.stderr.write(`artifact create: refused - ${refusal}\n`); await exitAfterFlush(EXIT.BLOCKED); }
+  // A package named inside the project is a file of the project, judged by the kit's one rule before it is built
+  // (`leadsOut`, ADR-0270): a link at its name, or on the way to it, was written through to the file it named outside the
+  // project (the phase-2 review of the locks, round 8, 2026-11-15: the class of the two writers it found outside its task).
+  // One named outside the project is the operator's, written where it is.
+  const linked = isInside(root, path.resolve(output)) ? leadsOut(root, path.resolve(output)) : null;
+  if (linked) { process.stderr.write(`artifact create: refused - ${leadsOutRefusal(root, path.resolve(output), linked).message}\n`); await exitAfterFlush(EXIT.BLOCKED); }
 
   let written;
   try {

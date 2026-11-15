@@ -416,10 +416,15 @@ export function verifyHandoff(root, { corpus = null, now = new Date() } = {}) {
   // cited capture on disk" held vacuously: handoff said OK over a corpus whose EVIDENCE.md a
   // sync tool had dropped or a filter rewritten (found 2026-10-02, break-test).
   if (!snapshot.evidenceFile.present) {
+    // One not read because it leads out of the project through a link is in the checkout, as the link: named so, with the
+    // step that ends it (`file-outside`, ADR-0270; the phase-2 review of the locks, round 8, 2026-11-15, F10's class).
+    const outside = snapshot.evidenceFile.outside;
     findings.push({
       name: 'handoff-evidence-missing',
       severity: 'fail',
-      detail: `${PATHS.evidence} is not in this checkout - the table whose rows name the captures did not travel`,
+      detail: outside
+        ? `${PATHS.evidence} ${outside.what}, so it was not read - the table whose rows name the captures cannot be checked; ${outside.fix}`
+        : `${PATHS.evidence} is not in this checkout - the table whose rows name the captures did not travel`,
     });
   } else if (!snapshot.evidenceFile.found) {
     // A table the reader names as there and hidden - a block left open above its header, a header GitHub makes no table

@@ -104,11 +104,16 @@ function discoveryContract(corpus) {
  * rows, and a corpus of known-unknowns passed (independent audit 2026-11-04, FP-011). Both
  * checks name it, in every gated project, as raw-missing and contract-missing are named.
  * `hidden`: where the reader named why it read no table there, the remedy that fixes it in place
- * (`hiddenTable`); null where the file is to be restored.
+ * (`hiddenTable`); null where the file is to be restored. `fix`: for a file not read because it leads out of the
+ * project through a link (`file-outside`, ADR-0270), the rule's own step - it was "not a readable file", to restore
+ * "from git", which holds the link (the phase-2 review of the locks, round 8, 2026-11-15, F10).
  */
 function lostEvidenceTable(corpus) {
   const file = corpus.evidenceFile;
   if (file.present && file.found) return null;
+  if (!file.present && file.outside) {
+    return { rule: 'evidence-missing', detail: `${PATHS.evidence} ${file.outside.what}, so it was not read`, hidden: null, fix: file.outside.fix };
+  }
   if (!file.present) {
     return {
       rule: 'evidence-missing',
@@ -168,8 +173,9 @@ function citations(corpus) {
   if (lost) {
     return [finding('fail', 'citations', lost.rule,
       `${lost.detail} - every citation rests on a row of that table, so none can be checked; `
-      + `${lost.hidden ? `${lost.hidden}, rather than restoring the file or editing` : 'restore the file (from git, or from the handoff it came in) rather than editing'} `
-      + 'the citations that now point at nothing')];
+      + (lost.fix ? lost.fix
+        : `${lost.hidden ? `${lost.hidden}, rather than restoring the file or editing` : 'restore the file (from git, or from the handoff it came in) rather than editing'} `
+          + 'the citations that now point at nothing'))];
   }
   const out = [];
   let quoted = 0;
@@ -587,9 +593,12 @@ function unknownClosure(corpus, options = {}) {
  * (`<name>-unparsed`). `artifact` is the snapshot's `{ present, found, unreadable }` for it. Where
  * the reader named why it found no table - a block above it never closed, a header GitHub makes no
  * table of - hygiene fails it as a `table-split` at the header's line, with the fix, and the remedy
- * sends the reader there rather than to git.
+ * sends the reader there rather than to git. One not read because it leads out of the project through a link is named
+ * with the rule's step (`artifact.outside`, ADR-0270): it was "not a readable file", to make so "from git", which holds
+ * the link (the phase-2 review of the locks, round 8, 2026-11-15, F10).
  */
 function unreadTable(corpus, { name, rel, header, artifact = {}, what }) {
+  if (artifact.outside) return { rule: `${name}-unreadable`, detail: `${rel} ${artifact.outside.what}, so it was not read`, remedy: artifact.outside.fix };
   if (artifact.unreadable) {
     return { rule: `${name}-unreadable`, detail: `${rel} is not a readable file (a directory, or a file that could not be read)`,
       remedy: 'make it a readable file again, from git' };
@@ -611,7 +620,7 @@ function subtopicCoverage(corpus) {
   // 2026-11-04, FP-011's residual, its harness case S21 and open question 9; the owner's decision of
   // 2026-11-08, D5 b; ADR-0233). A map that is not there keeps that warning (AGENTS.md, rule 1).
   const lost = unreadTable(corpus, { name: 'map', rel: PATHS.map, header: HEADERS.subtopics, what: 'subtopic table',
-    artifact: { present: corpus.map.present, found: corpus.map.table?.found, unreadable: corpus.map.unreadable } });
+    artifact: { present: corpus.map.present, found: corpus.map.table?.found, unreadable: corpus.map.unreadable, outside: corpus.map.outside } });
   if (lost) {
     return [finding('fail', 'subtopic-coverage', lost.rule,
       `${lost.detail} - the map is there, so its rows are a coverage claim, and no check reads them: a GAP among them passes unjudged; ${lost.remedy}`)];
@@ -1550,8 +1559,11 @@ function corpusShape(corpus) {
     out.push(finding('fail', 'corpus-shape', 'raw-missing',
       `${PATHS.raw}/ does not exist - a gated project needs somewhere to keep its captures`));
   }
+  // A file of the corpus not read because it leads out of the project is this check's `file-outside`, above, with the
+  // step that ends it: named again here as a file to restore, the remedy was git's, which holds the link (the phase-2
+  // review of the locks, round 8, 2026-11-15, F10).
   const lost = lostEvidenceTable(corpus);
-  if (lost) {
+  if (lost && !lost.fix) {
     out.push(finding('fail', 'corpus-shape', lost.rule,
       `${lost.detail} - a gated project keeps its evidence table there; `
       + `${lost.hidden ? `${lost.hidden}, rather than restoring the file or editing` : 'restore the file rather than editing'} the citations that now point at nothing`));
@@ -1560,7 +1572,7 @@ function corpusShape(corpus) {
   // loss was the one corpus-shape passed over: a truncated plan failed and a missing one passed
   // (independent audit 2026-11-04, its harness case S04 and open question 9; ADR-0233). A plan that
   // parses to no object is a `plan-unparsed` problem, above.
-  if (!corpus.planPresent) {
+  if (!corpus.planPresent && !corpus.planOutside) {
     out.push(finding('fail', 'corpus-shape', 'plan-missing',
       `${PATHS.plan} ${corpus.planUnreadable ? 'is not a readable file (a directory, or a file that could not be read)' : 'does not exist'}`
       + ' - a gated project keeps its collection plan there, and research.mjs refuses to run without it; restore it from git, '
@@ -1569,7 +1581,8 @@ function corpusShape(corpus) {
   // The source list is not required, and no check reads it: one that is there and holds no table the
   // reader reads is named, not blocked; one that is not there is not named (the owner's decision of
   // 2026-11-08, D5 b; ADR-0233).
-  const sources = unreadTable(corpus, { name: 'sources', rel: PATHS.sources, header: HEADERS.sources, what: 'source table', artifact: corpus.sourcesFile });
+  const sources = corpus.sourcesFile?.outside ? null
+    : unreadTable(corpus, { name: 'sources', rel: PATHS.sources, header: HEADERS.sources, what: 'source table', artifact: corpus.sourcesFile });
   if (sources) {
     out.push(finding('warn', 'corpus-shape', sources.rule,
       `${sources.detail} - the collector lists each page it fetched there, and that list is not read; ${sources.remedy}`));

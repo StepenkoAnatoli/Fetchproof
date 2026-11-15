@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   exists, readText, writeText, ensureDir, readJson, today, sha256, sha256File, parseJson, isDirectory, readFileState, fileUnreadable,
+  leadsOut, leadsOutRefusal,
 } from './core.mjs';
 import {
   KIT_HOME, EDIT_GATE_HOOK, RETIRED_EDIT_GATE_HOOKS, RETIRED_KIT_FILES, SKILL_NAME,
@@ -624,6 +625,23 @@ function copyTree(from, to, { prune = [], mirror = false } = {}) {
   return { written, pruned };
 }
 
+/**
+ * The refusal (`leadsOutRefusal`, `LINK_OUT`) of the first name `copyTree(from, to)` would write into the project at
+ * `root` - the folder `to`, then each file - that is no file of that project by the kit's one rule (`leadsOut`, ADR-0270),
+ * or null. `copyTree` writes, and makes writable, through whatever link stands at a name: a link at a bound project's
+ * .claude/skills/research-first/SKILL.md had the kit's SKILL.md written over the file it named outside the project (the
+ * phase-2 review of the locks, round 8, 2026-11-15, outside its task, (b)). A `mirror` copy also removes each file it
+ * finds in `to` that the kit does not ship, found through links as `listTree` finds them, so those names are judged too.
+ */
+function projectTreeRefusal(root, from, to, { mirror = false } = {}) {
+  const named = (rels) => rels.map((rel) => path.join(to, ...rel.split('/')));
+  for (const target of [to, ...named(listTree(from)), ...(mirror ? named(listTree(to)) : [])]) {
+    const judged = leadsOut(root, target);
+    if (judged) return leadsOutRefusal(root, target, judged);
+  }
+  return null;
+}
+
 /** Where the kit keeps its skill set (ADR-0146): one directory per skill, beside `skill/`. */
 export const SKILL_SET_DIR = 'skills';
 
@@ -945,6 +963,22 @@ export function deploy({ from = KIT_ROOT, kitHome = KIT_HOME, env = process.env,
   const writable = projectDirs.filter((d) => !judged.get(path.join(d, SKILL_NAME))?.error);
   const { set, write, conflicts: setConflicts } = setSkillTargets({ from, env, projectDirs: writable, state });
   const conflicts = [...edited, ...setConflicts];
+  // What a deploy writes into a project is judged before anything is written (`projectTreeRefusal`, ADR-0270): this
+  // run's --into project so refused refuses the deploy, nothing written, as a typo in --into does; a project bound
+  // earlier is not written, and is reported as one that cannot be written is - it stays bound.
+  const skillDirParts = runtimePaths(env).projectSkillDir.split('/').filter(Boolean);
+  const linkedOut = new Map();
+  for (const projectDir of writable) {
+    const own = projectDir === binding.own;
+    const dir = path.join(projectDir, SKILL_NAME);
+    const trees = [...(own || !edited.includes(dir) ? [[skillSource, dir, false]] : []),
+      ...write.filter((w) => w.bound && w.projectDir === projectDir).map((w) => [path.join(from, SKILL_SET_DIR, w.name), w.target, true])];
+    const project = own ? into : path.resolve(projectDir, ...skillDirParts.map(() => '..'));
+    const refusal = trees.map(([src, to, mirror]) => projectTreeRefusal(project, src, to, { mirror })).find(Boolean);
+    if (refusal) linkedOut.set(projectDir, refusal);
+  }
+  if (binding.own && linkedOut.has(binding.own)) return { ok: false, dryRun, from, to: kitHome, refused: linkedOut.get(binding.own).message };
+  const notWritten = [...linkedOut].map(([projectDir, err]) => ({ dir: path.join(projectDir, SKILL_NAME), why: err.message }));
   // What the deploy below would prune, computed the same way: retired files that are there, and
   // the mirror's extras. It listed every retired name whether or not it existed, and none of the
   // extras (2026-09-29, Arena break test: "would prune" three files on a machine never installed).
@@ -954,7 +988,8 @@ export function deploy({ from = KIT_ROOT, kitHome = KIT_HOME, env = process.env,
     const extra = listTree(kitHome).filter((rel) => !shipped.has(rel) && !retired.includes(rel));
     return {
       dryRun: true, from, to: kitHome, prune: [...retired, ...extra], skillConflicts: conflicts,
-      refresh: refresh.filter((dir) => judged.get(dir).kits), failed: unreadable, dropped: binding.dropped, skipped: binding.skipped,
+      refresh: refresh.filter((dir) => judged.get(dir).kits && !linkedOut.has(path.dirname(dir))), failed: [...unreadable, ...notWritten],
+      dropped: binding.dropped, skipped: binding.skipped,
     };
   }
 
@@ -963,7 +998,7 @@ export function deploy({ from = KIT_ROOT, kitHome = KIT_HOME, env = process.env,
   const written = [];
   let bound = '';
   const refreshed = [];
-  const failed = [...unreadable];
+  const failed = [...unreadable, ...notWritten];
   const boundSetWritten = [];
   let ownBound = false;
   // Everything after the mirror runs inside try/finally: whatever throws - an explicit `--into` a
@@ -991,7 +1026,7 @@ export function deploy({ from = KIT_ROOT, kitHome = KIT_HOME, env = process.env,
     // bound earlier is written inside its own try: one that cannot be written - a read-only mount,
     // a locked file - had thrown out of every later install, `--into` another project included.
     // It is reported, kept in the record, and the deploy goes on. An explicit `--into` still throws.
-    const ordered = [...writable.filter((d) => d === binding.own), ...writable.filter((d) => d !== binding.own)];
+    const ordered = [...writable.filter((d) => d === binding.own), ...writable.filter((d) => d !== binding.own && !linkedOut.has(d))];
     for (const projectDir of ordered) {
       const dir = path.join(projectDir, SKILL_NAME);
       const own = projectDir === binding.own;

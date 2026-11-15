@@ -503,3 +503,72 @@ Consequences:
 
 Trigger to revisit: a manifest the kit itself wrote refused for its alphabet; a platform where the family's names need a
 character outside it.
+
+## Amendment, 2026-11-15 - a linked manifest read as the manifest is, the key "constructor", a topic that is not text, one audit however its name is spelled, a loop at an old audit, and the restore for a copy git holds
+
+Round 8 of the phase-2 review of the locks (2026-11-15, fresh eyes on `063a9f6`, the amendment above as built) and the
+peer's re-review of `063a9f6` (2026-11-14) found these gaps, each measured with their probes on Windows and driven again
+on this change:
+
+- **F1 (words; a regression of the amendment above).** A link at index.json to the project's own manifest saved with a
+  byte-order mark - which every reader of the family reads, and a render continues (item 5 above) - was judged by
+  JSON.parse, no manifest, and told "remove the link"; followed, the next render started the topic at v0.1 again.
+- **F2 (data).** The key "constructor" - the one name of Object.prototype `makeSlug` makes, from a topic "Constructor" -
+  was looked up as a property and found the Object function: the render took it for the topic's record, set its
+  versions on it, and wrote a manifest that recorded nothing, every render again v0.1.
+- **F6 (stuck).** plan.json's topic was taken as the record's topic whatever it was: a number made the next render
+  refuse the manifest the render had written ("holds a topic that is a JSON number"), and an object holding its own
+  `toString` threw.
+- **F7 (cost).** Item 1 above kept each main audit's topic by its name as spelled: `./`, `d/..` and letter case made one
+  audit sixty, read sixty times.
+- **F8 (stuck).** A loop at an old record's main audit was told to wait for another program (ADR-0270, amended
+  2026-11-15, item 3).
+- **C70-F4 (data).** The restore item 6 above names deletes the audit, then checks out the copy git holds: for an
+  audit git never held, its staged case's steps deleted the only copy, and the checkout failed.
+
+Decided:
+
+1. **A linked manifest is read as the manifest is** (F1): with `parseJson`, a byte-order mark read past, so a link at
+   index.json to the project's own manifest saved with one is told to be replaced with it, which keeps the history.
+2. **A record is the manifest's own key or none** (F2, `recordOf`): looked up as the topics' own property, so
+   "constructor" is recorded, listed, continued and bundled like any other key.
+3. **plan.json's topic is taken only as text** (F6), as decompose, the panel and the WARC export read it; a topic that is
+   not a string is no topic, and the record's topic comes from the map or is "untitled".
+4. **One audit however its name is spelled** (F7): item 1's reading is kept by the file a name inside research/audits
+   reaches - its real path as the system gives it, the letter case as on disk - and a name outside research/audits,
+   refused by its spelling unread (`readAuditFile`), by that spelling.
+5. **A loop, a link out or one that names nothing at an audit the manifest names** is named in ADR-0270's words and
+   step, and `--zip` and `--show` print the step (F8; ADR-0270, amended 2026-11-15).
+6. **The restore is for a copy git holds** (C70-F4): the recorded audit's words say "was changed since it was written
+   and git holds it (git ls-files --error-unmatch <file> names it; where it does not, git has no copy to restore),
+   restore it as git holds it, line ends included: ..." - a check the operator runs as they read, as item 6 above has
+   them read `git status`, not a script in the words.
+
+**Freeze (ADR-0117).** No command, flag, configuration key, error code, check or file format is added: items 1 to 4 are
+readings, item 5 is ADR-0270's refusal, whose amendment records its lift, item 6 words. The freeze is lifted for these
+by the owner's instruction of 2026-11-06 to do every fix the audits found (the brief
+`fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words") and the owner's decisions of 2026-11-08
+(`fetchproof-audit-rest-owner-decisions.md`, D4: keep the freeze, record the lift per item).
+
+Rejected alternatives:
+
+- **Keying item 1's reading by the file's volume and file number** (`lstat`'s `dev` and `ino`). Node gives the file
+  number as a JavaScript number, which holds NTFS's 64-bit file numbers only to 53 bits: two files could share a key,
+  and one's reading stand for the other's. The system's real path names one file.
+- **Refusing a name spelled other than the kit spells it** (`./`, `..`, another letter case). A manifest another
+  machine or an older kit wrote may spell names so; read once by the file it reaches, it costs its reading and no more.
+- **Dropping the restore's staged case.** A staged audit's restore is the one C64-F5 asked for; the check says which
+  copy git holds, and where it holds none the words say there is nothing to restore.
+
+Consequences:
+
+- A render over a manifest whose key is "constructor", or whose plan.json topic is not text, records its versions and
+  continues them; a render over many spellings of one audit reads it once.
+- Tests: offline. New, in `audit.test.mjs`: a link at index.json to the project's manifest saved with a byte-order mark
+  told to be replaced with it; a topic whose slug is "constructor" recorded, listed, continued and bundled; a plan.json
+  topic that is not text, renders on two days written, listed and bundled; an audit untitled records name read once
+  however each spells its name; a loop at the main audit an untitled record names refused as a loop by the render, the
+  bundle and `--show`; the restore a recorded audit's remedy names checked against `git ls-files`. Changed: the
+  committed and staged restores' tests, here and in `cli.test.mjs`, expect the check's words.
+
+Trigger to revisit: unchanged.

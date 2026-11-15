@@ -105,7 +105,11 @@ if (typeof flags.show === 'string') {
   if (!held) { process.stderr.write(`no such version for "${shown(slug)}"\n`); process.exit(1); }
   if (!held.main) { process.stderr.write(`the manifest records no audit file for "${shown(slug)}" v${shown(held.version)}\n`); process.exit(1); }
   const read = readAuditFile(root, held.main);
-  if (read.text === null) { process.stderr.write(`${shown(read.reason)}${read.outside ? ` - refusing to show it. Repair ${PATHS.audits}/index.json` : ''}\n`); process.exit(1); }
+  // A link at the audit, or on its path, is named with its own step on a line of its own, as --zip prints it
+  // (`readAuditFile`'s `fix`, ADR-0270), not with a repair of the manifest (the phase-2 review of the locks, round 8,
+  // 2026-11-15, F8).
+  const step = read.fix ? `\n${shown(read.fix)}` : read.outside ? `. Repair ${PATHS.audits}/index.json` : '';
+  if (read.text === null) { process.stderr.write(`${shown(read.reason)}${read.outside ? ' - refusing to show it' : ''}${step}\n`); process.exit(1); }
   process.stdout.write(shownFile(read.text));
   await exitAfterFlush(0);
 }

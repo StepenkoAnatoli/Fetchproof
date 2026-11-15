@@ -547,7 +547,10 @@ Rejected alternatives:
   no panel process calls `collectOne` - and neither ends in a rename. This ADR's first trigger, a file held past the
   retries, names the longer wait.
 - **An unbounded wait.** A holder that never lets go would hang the run, and every collector waiting on its lock;
-  bounded by that lock's own wait, a collector waiting on this one gives up when this one does.
+  bounded at that lock's own wait, two minutes, counted from the fetch's return, while a collector waiting on the lock
+  counts its two minutes from when it began to wait - so it can give up first, and the holder then records its page
+  (corrected in place, 2026-11-15, by the amendment below: this said a collector waiting on this one gives up when this
+  one does).
 - **Waiting out EPERM and EACCES too.** A permission or a read-only file does not pass by waiting, and the run would
   wait two minutes for a refusal it can name at once.
 - **Hashing the bytes the kit wrote instead of reading them back.** The entry would vouch for bytes no reading
@@ -572,7 +575,8 @@ Rejected alternatives:
 Consequences:
 
 - A file another program holds between a page's fetch and its entry - the ledger, the new capture - is waited out for up
-  to two minutes, the run holding its lock; a collector waiting on that lock waits as long. A hold past that, or a
+  to two minutes, the run holding its lock; a collector waiting on that lock waits two minutes too, from when it began
+  to wait, and can give up first (corrected in place, 2026-11-15, by the amendment below). A hold past that, or a
   permission, stops the run with the page paid for and unrecorded, named, and the run again pays for it - as before, now
   said.
 - A request whose run met a page's refusal is charged what the run measured, not its reservation, and is failed in
@@ -699,3 +703,70 @@ Consequences:
 
 Trigger to revisit: a pause on a failed exit seen for a condition of the request's own - then research.mjs says which in
 its report; a hold seen to need both two-minute waits - then a budget for each file.
+
+## Amendment, 2026-11-15 - a capture on record that cannot be read is that page's outcome, a ledger this account may not write is refused before the spend, and the waiting collector's two minutes
+
+Round 8 of the phase-2 review of the locks (2026-11-15, fresh eyes on `063a9f6`, the amendment above as built) found, in
+this record's area, these gaps, each measured with their probes and driven again on this change:
+
+- **F5 (money, stuck; a regression of the amendment above).** A fresh capture on record for a page, held by another
+  program past the retries or one this account may not read, refused the run, `FILE_UNREADABLE` (round 5's change,
+  amended 2026-11-13). Met under auto-collect after a page of the request was paid for, such a refusal is the
+  collector's by item 1 above: the queue paused on every panel of the machine for a condition of that one page, and
+  each Resume met it again until the capture could be read. The trigger of the amendment above - a pause on a failed
+  exit seen for a condition of the request's own - is met.
+- **F4 (money).** A read-only ledger - an operator protecting the evidence, a sync or restore tool's doing - passed
+  `assertAppendable`, which only read it: the page was paid for, the append was refused, and the request failed with
+  nothing recorded, its page paid again when the builder asked again.
+- **F11 (words).** The amendment of 2026-11-13 on the waits between a fetch and its ledger entry said that a collector
+  waiting on the lock gives up when the holder does; it counts its two minutes from when it began to wait, and can give
+  up first.
+
+Decided:
+
+1. **A capture on record that cannot be read is that page's outcome** (F5). `collectOne` answers `skipped`, nothing
+   fetched, paid or written: "its capture on record research/raw/<capture> cannot be read (EBUSY) - another program may
+   be holding it, or this account may not be allowed to read it - so the page was not fetched again, and nothing was
+   paid for; run again once it can be read". The run goes on to its next page and exits 0, as for a page that failed,
+   so under auto-collect the request settles at what it measured and no queue pauses; the next run reads the capture as
+   the cache hit it is. The pause of item 1 above stays for a refusal that is the collector's.
+2. **A ledger this account may not write is refused before anything is spent** (F4). `assertAppendable` opens a ledger
+   that is there for writing and closes it, nothing written (`assertWritable`), and the system's refusal - EPERM,
+   EACCES, EROFS - stops the run before its first search, a dry run too, in `writeFailure`'s words: "could not write
+   research/raw/.fetches.jsonl: ...". A ledger another program holds (EBUSY) past the retries is not refused there: the
+   append waits it out (item 4 above).
+3. **The waiting collector's two minutes** (F11) are corrected in place, in that amendment's rejected alternative "An
+   unbounded wait" and in its Consequences, each marked so.
+
+**Freeze (ADR-0117).** No command, flag, configuration key, error code, check or file format is added: item 1 is one
+refusal fewer and a page's existing `skipped` outcome, item 2 the system's refusal of the append met before the spend,
+item 3 words. The freeze is lifted for these by the owner's instruction of 2026-11-06 to do every fix the audits found
+(the brief `fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words") and the owner's decisions of 2026-11-08
+(`fetchproof-audit-rest-owner-decisions.md`, D4: keep the freeze, record the lift per item).
+
+Rejected alternatives:
+
+- **A field of research.mjs's report saying which refusal is the request's own** (the trigger's own answer). The report
+  is ADR-0149's three fields, which auto-collect requires exactly, as the amendment above found; and a condition of one
+  page's own needs no refusal at all.
+- **Fetching the page again over a capture that cannot be read.** Round 5 set it aside: the page paid for twice, under a
+  second capture and a second row.
+- **Waiting longer for the capture.** The run holds the collector's lock while it waits, and every other page waits
+  behind it; past the retries the page is left, named, for the next run.
+- **Asking `fs.accessSync` whether the ledger may be written.** On Windows it reads the read-only attribute alone, not
+  the file's permissions; an open for writing asks the system what the append will ask.
+
+Consequences:
+
+- A research run whose page's capture on record cannot be read collects its other pages and names that one skipped,
+  exit 0; under auto-collect nothing pauses for it.
+- A ledger this account may not write stops the run before its first search, nothing paid, where it stopped it after
+  the page.
+- Tests: offline. New, in `collect.test.mjs`: a ledger this account may not write refused before anything is searched
+  or fetched, a dry run too (UNSUP where the account writes a read-only file); in `auto-reservation.test.mjs`: a page
+  whose capture on record another program holds skipped, its request and the next one collected in one check, nothing
+  paused. Changed: `collect.test.mjs`'s held capture on record expects the skipped page, and `auto-reservation.test.mjs`'s
+  research child meeting a held capture expects the skip and no pause, where they expected the refusal.
+
+Trigger to revisit, added: a page skipped for a capture on record seen paid for again - then the skip is recorded where
+the cache decision reads it.

@@ -243,6 +243,24 @@ test('create names a refused --output through a link as typed, and the link targ
   assert.deepEqual(fs.readdirSync(target), [], 'something was written through the link');
 });
 
+// The phase-2 review of the locks, round 8, 2026-11-15: the class of the two writers it found outside its task. A package
+// named inside the project is a file of the project: with `exports` a link out of it, the package was written into the
+// folder the link named. It is judged by the kit's one rule (`leadsOut`, ADR-0270) and refused, and nothing is written
+// there. A junction on Windows, which needs no privilege; a symbolic link elsewhere.
+test('create refuses an --output inside the project that leads out of it through a link, and writes nothing there', () => {
+  const root = collectedProject();
+  const identity = ['--client-ref', 'probe', '--repository', 'o/r', '--ref', 'main',
+    '--commit', '0123456789abcdef0123456789abcdef01234567', '--workflow', 'collect.yml', '--run-id', '1'];
+  const away = tempDir('fp-cli-away-');
+  fs.symlinkSync(away, path.join(root, 'exports'), process.platform === 'win32' ? 'junction' : 'dir');
+  const r = run(['create', '--root', '.', '--output', 'exports/pkg.zip', ...identity], { cwd: root });
+  assert.equal(r.code, 3, `expected a refusal, got exit ${r.code}\n${r.out}${r.err}`);
+  assert.equal(r.err, 'artifact create: refused - exports/pkg.zip leads out of the project through the link exports. The kit '
+    + 'reads and writes only the project\'s own files, so nothing was read from it or written to it: make exports a folder of '
+    + 'the project, then run again.\n');
+  assert.deepEqual(fs.readdirSync(away), [], 'the package was written through the link');
+});
+
 // Found 2026-10-11 (#286): a repeated --ref was joined with a comma into the manifest, and
 // the package it wrote validated PASS with `"ref": "a,b"`.
 test('create refuses a flag given twice by name, and writes nothing', () => {

@@ -1,7 +1,8 @@
 // One URL's journey, and many URLs in one run. Offline: the adapter is a stub behind
 // the runScrape seam, so no key, no credits, no network.
 
-import { test, describe, assert, makeProject, makePassingProject, fs, path, KIT_ROOT, tempDir, requireSymlink } from './harness.mjs';
+import { spawnSync } from 'node:child_process';
+import { test, describe, assert, makeProject, makePassingProject, fs, path, KIT_ROOT, tempDir, requireSymlink, requireCapability } from './harness.mjs';
 import { PATHS, resolve, readText, writeText, writeJson, today, writeFailure } from '../lib/core.mjs';
 import { readCorpus, parseTable, cacheDecision, CAPTURE_MAX_BYTES } from '../lib/corpus.mjs';
 import { HEADERS } from '../lib/core.mjs';
@@ -2366,8 +2367,10 @@ function refuseReadings(file, when = () => true) {
 // Round 5 of the phase-2 review of the locks (2026-11-13), F4: a fresh capture on record for the page, that another
 // program held when the run read the captures and again when it read them under its lock, was no capture to the
 // cache decision - "not collected" - and the page was paid for again, under a second capture and a second row. It is
-// read again as a writer reads (ADR-0252, amended 2026-11-13): one still held refuses the run before the fetch,
-// FILE_UNREADABLE, and nothing is paid or written.
+// read again as a writer reads (ADR-0252, amended 2026-11-13), and nothing is paid or written. Round 8 of that review
+// (2026-11-15), F5: one still held is that page's outcome, not a refusal of the run - skipped, the capture named, not
+// fetched - so a run's other pages are collected, and under auto-collect no queue pauses (ADR-0252, amended 2026-11-15).
+// On the code before, the run was refused, FILE_UNREADABLE.
 test('a research run whose fresh capture of the page another program holds pays for nothing and writes nothing', () => {
   const dir = makePassingProject();
   const url = 'https://example.invalid/docs/limits';
@@ -2382,14 +2385,15 @@ test('a research run whose fresh capture of the page another program holds pays 
   // The premise: nothing held, the capture is a cache hit.
   assert.equal(collectOne(dir, url, { runScrape, corpus: readCorpus(dir), transportName: 'stub' }).status, 'cached');
   const reading = refuseReadings(resolve(dir, capture));
-  let refusal = null;
+  let outcome = null;
   try {
-    collectOne(dir, url, { runScrape, corpus: readCorpus(dir), transportName: 'stub' });
-  } catch (err) { refusal = err; } finally { reading.stop(); }
+    outcome = collectOne(dir, url, { runScrape, corpus: readCorpus(dir), transportName: 'stub' });
+  } catch (err) { outcome = { threw: `${err?.code}: ${err?.message}` }; } finally { reading.stop(); }
   assert.ok(reading.refused >= 2, 'the premise: the capture\'s readings were not refused');
   assert.equal(fetched, 0, 'the page was paid for again over a capture another program held');
-  assert.equal(refusal?.code, 'FILE_UNREADABLE', refusal?.message ?? 'the run went on');
-  assert.ok(refusal.message.includes(`${capture.split('/').pop()} cannot be read (EBUSY)`), refusal.message);
+  assert.equal(outcome.threw, undefined, `the run was refused: ${outcome.threw}`);
+  assert.deepEqual([outcome.status, outcome.spent, outcome.entry], ['skipped', 0, null], JSON.stringify(outcome));
+  assert.ok(outcome.reason.startsWith(`its capture on record ${capture} cannot be read (EBUSY) - another program may be holding it`), outcome.reason);
   for (const [name, text] of watched) assert.equal(fs.readFileSync(resolve(dir, name), 'utf8'), text, `${name} was written`);
   assert.deepEqual(fs.readdirSync(resolve(dir, PATHS.raw)).sort(), captures, 'a capture was written');
   // The other program lets go: the capture is the cache hit it was, and nothing is paid.
@@ -2604,12 +2608,18 @@ test('a table write the system refuses after the fetch names the capture it leav
 // failed the request as "collection accounting unavailable" and charged its whole reservation. The run marks such a
 // refusal with what it had measured when it came (`measured`): the pages paid for before it, and the page itself where it
 // was fetched first (ADR-0252, amended 2026-11-13). The real research child under the queue: auto-reservation.test.mjs.
+// Round 8 of that review (2026-11-15), F5: the refusal this test met before a page's fetch - the page's fresh capture
+// held - is that page's outcome now, skipped and named, and no refusal of the run (the test of such a capture, above). The
+// one met before the fetch is a table held at the page's own check, once the page before it is recorded.
 test('a refusal met on a page carries what the run had paid for when it came', () => {
   const fresh = 'https://example.invalid/docs/new';
   const other = 'https://example.invalid/docs/other';
-  const limits = 'https://example.invalid/docs/limits';   // the passing project's fresh capture
   for (const [label, urls, hold, measured] of [
-    ['its fresh capture held, before the page is fetched', [fresh, limits], (dir) => refuseReadings(resolve(dir, readCorpus(dir).evidence[0].raw)), 1],
+    ['a table held before the page is fetched', [fresh, other], (dir) => {
+      const evidence = resolve(dir, PATHS.evidence);
+      const read = fs.readFileSync;
+      return refuseReadings(evidence, () => read.call(fs, evidence, 'utf8').includes(fresh));
+    }, 1],
     ['a table held once the page was fetched', [fresh, other], (dir) => {
       const ledger = resolve(dir, PATHS.ledger);
       const read = fs.readFileSync;
@@ -2620,14 +2630,17 @@ test('a refusal met on a page carries what the run had paid for when it came', (
     writeJson(resolve(dir, PATHS.plan), {
       topic: 'Fixture topic', depth: 'quick', refreshDays: 30, limit: 8, perQuery: 1, maxScrapes: 10, prefer: [], queries: [], urls,
     });
+    let fetched = 0;
+    const adapter = { ...stubAdapter(), runScrape: (url) => { fetched += 1; return stubAdapter().runScrape(url); } };
     const reading = hold(dir);
     let refusal = null;
     try {
-      runResearch(dir, { adapter: stubAdapter(), sleep: () => {} });
+      runResearch(dir, { adapter, sleep: () => {} });
     } catch (err) { refusal = err; } finally { reading.stop(); }
     assert.ok(reading.refused >= 1, `${label}: the premise: no reading was refused`);
     assert.equal(refusal?.code, 'FILE_UNREADABLE', `${label}: ${refusal?.message ?? 'the run went on'}`);
     assert.equal(refusal.measured, measured, label);
+    assert.equal(fetched, measured, `${label}: the pages fetched`);
   }
 });
 
@@ -2713,6 +2726,74 @@ test('research/raw or a log beside the ledger leading out of the project is refu
     assert.equal(refusal.beforeSpending, true, `${rel}: the refusal is not marked as made before anything was spent`);
     assert.equal(fs.readFileSync(outside, 'utf8'), 'kept\n', `${rel}: written through the link`);
   }
+});
+
+// The phase-2 review of the locks, round 8 (2026-11-15), F3: research/DISCOVERY.md linked out of the project was read by
+// the run's corpus as no contract (`file-outside`), so no unknown was CLOSED, and every run paid again for the searches
+// and pages of the closed unknowns it skips, until the link was replaced; the plan's check read the contract through the
+// link. The run's checks before its first search judge the contract too, as a dry run's do (ADR-0270), and the plan's
+// check reads no contract that is not the project's own. requireSymlink names a host that refuses a file link, UNSUP.
+test('a contract that is a link out of the project is refused before anything is searched, and research.mjs --dry-run names it', () => {
+  const dir = makePassingProject();
+  writeJson(resolve(dir, PATHS.plan), { topic: 'Fixture topic', depth: 'quick', refreshDays: 30, limit: 8, perQuery: 1, maxScrapes: 10, prefer: [],
+    queries: [{ q: 'fixture free tier', why: 'U-1' }], urls: [] });
+  const outside = path.join(tempDir('fp-contract-outside-'), 'DISCOVERY.md');
+  fs.copyFileSync(resolve(dir, PATHS.discovery), outside);
+  const kept = fs.readFileSync(outside);
+  fs.rmSync(resolve(dir, PATHS.discovery));
+  requireSymlink(outside, resolve(dir, PATHS.discovery), 'a link at research/DISCOVERY.md to a file outside the project');
+  let asked = 0;
+  const adapter = { ...stubAdapter(), runScrape: (u) => { asked += 1; return stubAdapter().runScrape(u); }, search: (q) => { asked += 1; return stubAdapter().search(q); } };
+  const words = `${PATHS.discovery} is a link that leads out of the project`;
+  for (const dryRun of [false, true]) {
+    let refusal = null;
+    try { runResearch(dir, { adapter, dryRun, sleep: () => {} }); } catch (err) { refusal = err; }
+    assert.equal(asked, 0, `dry run ${dryRun}: a search or a page was paid for (${refusal?.message ?? 'the run went on'})`);
+    assert.equal(refusal?.code, 'LINK_OUT', `dry run ${dryRun}: ${refusal?.message}`);
+    assert.equal(refusal.beforeSpending, true, `dry run ${dryRun}: the refusal is not marked as made before anything was spent`);
+    assert.ok(refusal.message.startsWith(words), refusal.message);
+  }
+  assert.equal(contractUnknownIds(dir), null, 'the plan\'s check read the contract through the link');
+  const env = { ...process.env, FETCHPROOF_CONFIG: path.join(tempDir('fp-contract-config-'), 'absent.json') };
+  const r = spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'research.mjs'), '--dry-run', '--transport', 'http-keyless', '--search-transport', 'http-keyless'],
+    { cwd: dir, env, encoding: 'utf8', windowsHide: true });
+  assert.equal(r.status, 2, `${r.stdout}${r.stderr}`);
+  assert.ok(r.stderr.includes(words), r.stderr);
+  assert.deepEqual(fs.readFileSync(outside), kept, 'written through the link');
+});
+
+// The phase-2 review of the locks, round 8 (2026-11-15), F4: a ledger this account may not write - read-only, as an
+// operator protecting the evidence, or a sync or restore tool, leaves it - was only read before the spend: the page was
+// paid for, the append was refused, nothing was recorded, and under auto-collect the request failed for good, its page
+// paid again when the builder asked again. The checks before the first search open it for writing and close it, nothing
+// written, and refuse it by the system's refusal, a measured 0, a dry run too (ADR-0252, amended 2026-11-15).
+test('a ledger this account may not write is refused before anything is searched or fetched', () => {
+  const dir = makePassingProject();
+  writeJson(resolve(dir, PATHS.plan), { topic: 'Fixture topic', depth: 'quick', refreshDays: 30, limit: 8, perQuery: 1, maxScrapes: 10, prefer: [],
+    queries: [{ q: 'fixture rate limits' }], urls: ['https://example.invalid/docs/new'] });
+  const ledger = resolve(dir, PATHS.ledger);
+  const before = fs.readFileSync(ledger);
+  // The POSIX mode or the Windows read-only attribute, restored for the harness's own clean-up.
+  fs.chmodSync(ledger, 0o444);
+  try {
+    let writable = true;
+    try { fs.closeSync(fs.openSync(ledger, 'r+')); } catch { writable = false; }
+    requireCapability(!writable, 'READ-ONLY-WRITTEN', 'this account writes a read-only file (root on POSIX), so a ledger it may not write cannot be made');
+    let asked = 0;
+    const adapter = { ...stubAdapter(), runScrape: (u) => { asked += 1; return stubAdapter().runScrape(u); }, search: (q) => { asked += 1; return stubAdapter().search(q); } };
+    for (const dryRun of [false, true]) {
+      let refusal = null;
+      try { runResearch(dir, { adapter, dryRun, sleep: () => {} }); } catch (err) { refusal = err; }
+      assert.equal(asked, 0, `dry run ${dryRun}: a search or a page was paid for (${refusal?.message ?? 'the run went on'})`);
+      assert.ok(['EPERM', 'EACCES'].includes(refusal?.code), `dry run ${dryRun}: ${refusal?.code} ${refusal?.message}`);
+      assert.equal(refusal.beforeSpending, true, `dry run ${dryRun}: the refusal is not marked as made before anything was spent`);
+      const said = writeFailure(refusal, dir);
+      assert.ok(said?.startsWith('could not write ') && said.includes('.fetches.jsonl'), String(said));
+    }
+  } finally {
+    fs.chmodSync(ledger, 0o644);
+  }
+  assert.deepEqual(fs.readFileSync(ledger), before, 'the ledger was written');
 });
 
 // Round 7 of the phase-2 review of the locks (2026-11-13), F5: a source sibling the collector wrote and then could not

@@ -3,7 +3,7 @@
 // invented a directory the template never carried.
 
 import { spawnSync } from 'node:child_process';
-import { test, describe, assert, makeProject, tempDir, fs, path, KIT_ROOT, requireCapability } from './harness.mjs';
+import { test, describe, assert, makeProject, tempDir, fs, path, KIT_ROOT, requireCapability, requireSymlink } from './harness.mjs';
 import { PATHS, resolve, readText, writeText } from '../lib/core.mjs';
 import {
   LAYOUT, GATE_MARKERS, HOOK_MODE, hookExecutability, scaffoldProject, createEmptyProject,
@@ -445,4 +445,34 @@ test('a file another program will not let the scaffold read decides no write: --
   const ignore = readText(path.join(merged, '.gitignore'));
   assert.match(ignore, /^# mine\nnode_modules\/\nsecrets\/\n/, `the operator's lines were lost:\n${ignore}`);
   assert.match(ignore, /^!research\/raw\/\.fetches\.jsonl$/m, 'the kit\'s rules were not added');
+});
+
+// The phase-2 review of the locks, round 8, 2026-11-15: the class of the two writers it found outside its task. A
+// research/raw that is a link out of the project had its .gitkeep made in the folder the link named, and a clone's
+// .gitignore that is a link to a file outside the project had the kit's rules merged into that file. Each file the
+// scaffold writes is judged by the kit's one rule before it is read and before the first write (`ownPath`, ADR-0270):
+// LINK_OUT, with nothing written, here or there. A junction on Windows (no privilege needed), a symbolic link elsewhere;
+// the file link only where the account may make one.
+test('a file or folder the scaffold would write that links out of the project is refused, LINK_OUT, and nothing is written here or there', () => {
+  const files = (dir) => fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))
+    .flatMap((e) => (e.isDirectory() && !e.isSymbolicLink() ? files(path.join(dir, e.name)).map((n) => `${e.name}/${n}`) : [e.name]));
+  const contents = (dir) => fs.readdirSync(dir).sort().map((name) => [name, fs.readFileSync(path.join(dir, name), 'utf8')]);
+  const words = (shown, what, fix) => `${shown} ${what}. The kit reads and writes only the project's own files, so nothing was read from it or written to it: ${fix}.`;
+  const refuses = (dir, outside, message) => {
+    const before = { here: files(dir), there: contents(outside) };
+    assert.throws(() => scaffoldProject(dir, { topic: 'Linked' }), (err) => err.code === 'LINK_OUT' && err.message === message,
+      'a file the scaffold writes that links out of the project was not refused');
+    assert.deepEqual({ here: files(dir), there: contents(outside) }, before, 'the scaffold wrote here or there');
+  };
+  const raw = path.join(tempDir(), 'p');
+  const away = tempDir('fp-scaffold-away-');
+  fs.mkdirSync(path.join(raw, 'research'), { recursive: true });
+  fs.symlinkSync(away, path.join(raw, 'research', 'raw'), process.platform === 'win32' ? 'junction' : 'dir');
+  refuses(raw, away, words('research/raw/.gitkeep', 'leads out of the project through the link research/raw', 'make research/raw a folder of the project, then run again'));
+  const merged = path.join(tempDir(), 'p');
+  const theirs = tempDir('fp-scaffold-theirs-');
+  fs.writeFileSync(path.join(theirs, 'ignore'), 'node_modules/\n');
+  fs.mkdirSync(merged, { recursive: true });
+  requireSymlink(path.join(theirs, 'ignore'), path.join(merged, '.gitignore'), 'a .gitignore linked out of the project');
+  refuses(merged, theirs, words('.gitignore', 'is a link that leads out of the project', 'replace the link with what it names, or remove it, then run again'));
 });

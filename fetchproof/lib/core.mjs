@@ -243,10 +243,33 @@ export function plainPath(p, { platform = process.platform } = {}) {
   return text;
 }
 
-/** `fs.realpathSync` of `p` with the long-path prefix dropped (`plainPath`); throws as it throws. */
+/**
+ * The real path of `p`, the long-path prefix dropped (`plainPath`): `fs.realpathSync`'s, and where it cannot give one, the
+ * system's own (`fs.realpathSync.native`); throws as `fs.realpathSync` throws where neither can. Node's walks a path's
+ * names itself and cannot walk a working folder in the volume-GUID form (EISDIR) or the GLOBALROOT form (ENOENT), nor a
+ * junction whose target is so spelled, which the system resolves (the peer's re-review of 063a9f6, 2026-11-14, C70-F1).
+ */
 export function realPath(p) {
-  return fs.realpathSync(plainPath(p));
+  const plain = plainPath(p);
+  try {
+    return fs.realpathSync(plain);
+  } catch (err) {
+    try { return fs.realpathSync.native(plain); } catch { throw err; }
+  }
 }
+
+/** `p`'s real path by `engine` - `fs.realpathSync` or its `.native` - as `{ real }`, or the code it failed with, `{ code }`. */
+function resolvedBy(engine, p) {
+  try { return { real: engine(p) }; } catch (err) { return { code: err?.code ?? 'EUNKNOWN' }; }
+}
+
+/** Is `real` the folder `rootReal` or inside it? Both real paths, of one engine. */
+function within(rootReal, real) {
+  return real === rootReal || isInside(rootReal, real);
+}
+
+/** The codes a look the system refused answers with, left to the reading or the writing that follows (ADR-0270). */
+const REFUSED_LOOK = Object.freeze(['EACCES', 'EPERM', 'EBUSY']);
 
 /**
  * Where a file or folder the kit reads or writes in the project at `root` leads, judged before a byte of it is read or
@@ -257,8 +280,21 @@ export function realPath(p) {
  *   'dangling' - a link at the name or on the path names nothing: written through, it would create the file it names,
  *                wherever that is, and read through, it holds nothing of the project's
  *   'loop'     - a link at the name or on the path leads back to itself: nothing is behind it, and waiting never ends it
+ *   'unresolved' - neither Node's resolution nor the system's gives a real path for the project's folder, or for the
+ *                nearest thing on disk at the name, though it is there: where it leads is not known
  * `link` is the nearest link on the path from the name up to the root - the name itself where the name is one - or null.
  * The name itself is judged by its spelling first: one that climbs out of the project is `outside`.
+ *
+ * The root and the name are resolved as a pair, by one engine: the system's (`fs.realpathSync.native`), and Node's
+ * (`fs.realpathSync`) for both where the system's cannot resolve the root or refuses to look at the name. Node's, judged
+ * alone, failed for a working folder spelled in the volume-GUID or the GLOBALROOT form, and every such failure was read
+ * as the project's own: from such a working folder a linked-out plan.json was read and `audit --force` wrote outside the
+ * project through a junction at research/audits; and it reads a junction whose target is spelled in the volume-GUID form
+ * as a plain folder of the project (the peer's re-review of 063a9f6, 2026-11-14, C70-F1). A symbolic link with such a
+ * target was called one that names nothing (C70-F3), and with the root spelled as a share of this machine's own drive an
+ * in-project junction was outside (C70-F2). A link names nothing only where the system says nothing is there. The
+ * system's resolves a subst drive, a mapped drive and a short 8.3 name for the root and the name alike, so they read as
+ * before.
  *
  * One rule for every such file - the tables, the ledger and the logs beside it, the plan, kit.json, the contract, the
  * map, the brief, the override log, research/raw, the audits - shared by the collector, the readers, `doctor
@@ -267,18 +303,15 @@ export function realPath(p) {
  * and a linked ledger, plan.json or kit.json was read by every reader, which printed JSON.parse's quote of its first
  * characters (the phase-2 review of the locks, round 7, 2026-11-13, F1, F3, F7 and F10; the peer's re-review of
  * 5e8af0b, C64-F2 and C64-F7). A link that stays inside the project is the project's (ADR-0076), and a project that
- * lives under a link is judged by its real path. A system refusal of the look itself (EACCES, EPERM) is not judged
- * here: the reading or the writing that follows names it. `realRoot`: the root's real path, resolved once by a caller
- * that judges many files (ADR-0220).
+ * lives under a link is judged by its real path. A system refusal of the look itself (EACCES, EPERM, EBUSY) is not
+ * judged here: the reading or the writing that follows names it. `realRoot`: the root's real path as `realPath` resolves
+ * it, resolved once by a caller that judges many files (ADR-0220), for Node's pair - Node's walk of every folder above
+ * the root; the system's resolution of the root is one call, made each time.
  */
 export function leadsOut(root, abs, { realRoot = null } = {}) {
   const top = plainPath(path.resolve(String(root)));
   const at = plainPath(path.resolve(String(abs)));
   if (at !== top && !isInside(top, at)) return { problem: 'outside', link: null };
-  let rootReal = realRoot;
-  if (rootReal === null) {
-    try { rootReal = fs.realpathSync(top); } catch { return null; }   // no root to judge by: every reading fails on its own
-  }
   let probe = at;
   for (;;) {
     try {
@@ -292,23 +325,46 @@ export function leadsOut(root, abs, { realRoot = null } = {}) {
       probe = up;
     }
   }
-  let real;
-  try {
-    real = fs.realpathSync(probe);
-  } catch (err) {
-    if (err?.code === 'ELOOP') return { problem: 'loop', link: nearestLink(top, probe) };
-    if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') return { problem: 'dangling', link: nearestLink(top, probe) };
-    return null;
-  }
-  return real === rootReal || isInside(rootReal, real) ? null : { problem: 'outside', link: nearestLink(top, probe) };
+  const found = (problem) => ({ problem, link: nearestLink(top, probe) });
+  // The system's pair: where it resolves the root and the name, its answer is the answer.
+  const rootNative = resolvedBy(fs.realpathSync.native, top);
+  const atNative = rootNative.real === undefined ? null : resolvedBy(fs.realpathSync.native, probe);
+  if (atNative?.real !== undefined) return within(rootNative.real, atNative.real) ? null : found('outside');
+  if (atNative?.code === 'ELOOP') return found('loop');
+  if (atNative?.code === 'ENOENT' || atNative?.code === 'ENOTDIR') return found('dangling');
+  // Node's pair, where the system's cannot resolve the root, or refused to look at the name.
+  const rootJs = realRoot !== null ? { real: realRoot } : resolvedBy(fs.realpathSync, top);
+  if (rootJs.real === undefined && rootNative.real === undefined) return found('unresolved');   // it is there: no "own"
+  const atJs = resolvedBy(fs.realpathSync, probe);
+  if (rootJs.real !== undefined && atJs.real !== undefined) return within(rootJs.real, atJs.real) ? null : found('outside');
+  const code = atJs.code ?? atNative?.code;
+  if (code === 'ELOOP') return found('loop');
+  if (code === 'ENOENT' || code === 'ENOTDIR') return found('dangling');
+  // A refusal of the look itself, by either engine, is left to the reading or the writing that follows; anything else is
+  // not known.
+  return [atJs.code, atNative?.code].some((failed) => REFUSED_LOOK.includes(failed)) ? null : found('unresolved');
 }
 
-/** The nearest name from `at` up to `top`, not `top` itself, that is a link (a junction too), or null. */
+/**
+ * The nearest name from `at` up to `top`, not `top` itself, that is a link (a junction too), or null - a folder Node
+ * reads as a folder that the system resolves elsewhere among them: a junction whose target is spelled in the volume-GUID
+ * form, which Node takes for a mount point and reads as a plain folder (C70-F1).
+ */
 function nearestLink(top, at) {
   for (let probe = at; probe !== top && isInside(top, probe); probe = path.dirname(probe)) {
-    try { if (fs.lstatSync(probe).isSymbolicLink()) return probe; } catch { /* not on disk, or not to be looked at */ }
+    try { if (fs.lstatSync(probe).isSymbolicLink() || resolvedElsewhere(probe)) return probe; } catch { /* not on disk, or not to be looked at */ }
   }
   return null;
+}
+
+/** Does the system resolve the folder `p` to anything but its name in its folder's real path? False where it cannot say. */
+function resolvedElsewhere(p) {
+  try {
+    if (!fs.lstatSync(p).isDirectory()) return false;
+    return path.relative(path.join(fs.realpathSync.native(path.dirname(p)), path.basename(p)), fs.realpathSync.native(p)) !== '';
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -336,6 +392,13 @@ export function leadsOutWords(root, abs, judged) {
         : `remove the link ${link || 'on its path'}, or put a folder of the project in its place, then run again`,
     };
   }
+  if (judged?.problem === 'unresolved') {
+    return {
+      what: `cannot be judged - the system gives no real path for ${link ? `the link ${link}` : 'it or for the project\'s folder'}, so where it leads is not known`,
+      fix: link ? `replace the link ${link} with what it names, or open the project by its drive path, then run again`
+        : 'open the project by its drive path, then run again',
+    };
+  }
   return {
     what: self ? 'is a link that leads out of the project'
       : link ? `leads out of the project through the link ${link}` : 'is not a file of this project by its real path',
@@ -358,6 +421,7 @@ export function leadsOutRefusal(root, abs, judged) {
   err.code = 'LINK_OUT';
   err.file = path.resolve(String(abs));
   err.unreadable = what;   // as a `FILE_UNREADABLE` refusal says why, for a caller that names the file itself
+  err.fix = fix;           // and the step, for one that words it so (auto-collect's waiting row)
   err.link = judged?.link ?? null;
   err.problem = judged?.problem ?? 'outside';
   return err;
@@ -653,6 +717,33 @@ export function readTextOrAbsent(p, absent = null, { waitMs = 0, sleep = sleepSy
   if (state.text !== undefined) return state.text;
   if (state.absent) return absent;
   throw fileUnreadable(p, state);
+}
+
+/** The refusals of a write that no wait ends: the file is read-only, or this account may not write it (`assertWritable`). */
+const WRITE_DENIED = new Set(['EPERM', 'EACCES', 'EROFS']);
+
+/**
+ * Throws the system's refusal where the file at `p` is there and this account may not write it - opened for writing and
+ * closed again, nothing written (`r+`), a refusal tried again as a held reading is (`heldWait`): EPERM, EACCES or EROFS,
+ * which `writeFailure` names. Nothing there, or a file another program holds (EBUSY) past the retries, is no refusal
+ * here: the write makes the one, and waits out or names the other. For a check made before anything is spent, of a file a step
+ * after the spend appends to - a read-only ledger was met only once the page was paid for (the phase-2 review of the
+ * locks, round 8, 2026-11-15, F4).
+ */
+export function assertWritable(p, { sleep = sleepSync, platform = process.platform } = {}) {
+  for (let attempt = 0; ; attempt += 1) {
+    let fd;
+    try {
+      fd = fs.openSync(p, 'r+');
+    } catch (err) {
+      const wait = heldWait(err?.code, attempt, 0, { platform });
+      if (wait !== null) { sleep(wait); continue; }
+      if (WRITE_DENIED.has(err?.code)) throw err;
+      return;
+    }
+    fs.closeSync(fd);
+    return;
+  }
 }
 
 /** A file as the working folder shows it: relative where the working folder holds it, else absolute. */

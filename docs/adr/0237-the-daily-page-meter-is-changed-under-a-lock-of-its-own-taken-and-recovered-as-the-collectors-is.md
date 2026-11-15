@@ -696,3 +696,33 @@ Consequences:
 
 Trigger, added: a refusal after a paid page seen to pause the queue for a condition of the request's own - then
 research.mjs says which in its report.
+
+## Amendment, 2026-11-15 - the trigger above, met: a page's own capture refusal is that page's outcome, and pauses nothing
+
+Round 8 of the phase-2 review of the locks (2026-11-15, F5, a regression of `063a9f6`) met the trigger above: a fresh
+capture on record that another program held past the retries, or that this account could not read, refused research.mjs
+once a page of the request was paid for, and the queue paused on every panel of the machine for a condition of that one
+page's own; each Resume met it again until the capture could be read.
+
+Decided: **such a capture is that page's outcome, not a refusal** (ADR-0252, amended 2026-11-15, item 1). The page is
+skipped and named, nothing fetched or paid, the run goes on and exits 0, and the request settles at what it measured;
+nothing pauses. The trigger's answer - research.mjs saying in its report which refusal is the request's own - is not
+taken: the report stays ADR-0149's three fields, and this condition is no refusal now. The pause of the amendment above
+stays for every failed exit that reports: a refusal that is the collector's - a read-only ledger, a full disk, a table's
+rename - still meets the next request.
+
+**Freeze (ADR-0117).** One refusal fewer; nothing is added. The freeze is lifted for it by the owner's instruction of
+2026-11-06 to do every fix the audits found (the brief `fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words")
+and the owner's decisions of 2026-11-08 (`fetchproof-audit-rest-owner-decisions.md`, D4: keep the freeze, record the
+lift per item).
+
+Rejected: **the report field.** A format change for a condition that needs no refusal; ADR-0252's amendment of
+2026-11-13 set the field aside for the same reason.
+
+Consequences: under auto-collect a request one of whose pages has a capture on record another program holds is
+collected without that page, and the next request is collected in the same check. Tests: in
+`auto-reservation.test.mjs`, two queued requests, one page's capture held: both collected in one check, nothing paused;
+changed, the research child meeting a held capture expects the skip and no pause.
+
+Trigger to revisit, kept: a pause seen for a condition of the request's own that is still a refusal - then research.mjs
+says which in its report.

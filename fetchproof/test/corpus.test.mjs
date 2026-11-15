@@ -1,7 +1,7 @@
 // The corpus has one owner (ADR-0003), and the format's joins live with it (ADR-0015).
 
 import { spawnSync } from 'node:child_process';
-import { test, describe, assert, makePassingProject, makeProject, corrupt, fs, path, KIT_ROOT, requireSymlink, equalWork, withinCost, tempDir } from './harness.mjs';
+import { test, describe, assert, makePassingProject, makeProject, corrupt, fs, path, KIT_ROOT, requireSymlink, requireCapability, equalWork, withinCost, tempDir } from './harness.mjs';
 import { PATHS, HEADERS, resolve, writeText, readText, sha256File, isRegularFile, urlKey } from '../lib/core.mjs';
 import {
   readCorpus, readCaptures, readLedger, parseTable, parseCapture, splitRow, escapeCell, tableRow,
@@ -5786,5 +5786,296 @@ test('a file of the corpus that is a link out of the project is never read: the 
     assert.ok(verdict.failures.some((f) => f.check === 'corpus-shape' && f.rule === 'file-outside'), `${rel}: ${JSON.stringify(verdict.failures.map((f) => `${f.check}/${f.rule}`))}`);
     assert.throws(() => readCorpus(dir, { strict: true }), (err) => err?.code === 'LINK_OUT' && err.message.startsWith(`${rel} is a link that leads out of the project.`) && !err.message.includes(SECRET), rel);
     assert.equal(fs.readFileSync(outside, 'utf8'), `${SECRET} {\n| a | b |\n`, `${rel}: the file the link names was written`);
+  }
+});
+
+// The phase-2 review of the locks, round 8 (2026-11-15), F10: a file of the corpus not read because it is a link out of
+// the project was named by file-outside, with the step that ends it - and again by the checks that missed its table, as
+// "not a readable file (a directory, or a file that could not be read)", to make readable "from git" or restore from it,
+// which holds the link. A check whose own loss it is names it in the rule's words; corpus-shape names it once (ADR-0270,
+// amended 2026-11-15). requireSymlink names a host that refuses a file link, UNSUP. On the code before, the map, the
+// evidence table and the plan were each named so.
+test('a file of the corpus that is a link out of the project is named in the rule\'s words alone: never "not a readable file", never "from git"', () => {
+  const elsewhere = tempDir('fp-corpus-outside-words-');
+  for (const rel of [PATHS.map, PATHS.evidence, PATHS.sources, PATHS.plan]) {
+    const dir = makePassingProject();
+    const outside = path.join(elsewhere, `${path.basename(rel)}.copy`);
+    fs.copyFileSync(resolve(dir, rel), outside);
+    fs.rmSync(resolve(dir, rel), { force: true });
+    requireSymlink(outside, resolve(dir, rel), `a link at ${rel} to a file outside the project`);
+    const about = runPreflight(dir).findings.filter((f) => String(f.detail ?? '').includes(rel));
+    const shown = JSON.stringify(about.map((f) => `${f.check}/${f.rule}: ${f.detail}`));
+    assert.ok(about.some((f) => f.check === 'corpus-shape' && f.rule === 'file-outside'), `${rel}: ${shown}`);
+    assert.equal(about.filter((f) => f.check === 'corpus-shape').length, 1, `${rel}: corpus-shape named it more than once: ${shown}`);
+    for (const f of about) assert.ok(!/not a readable file|from git/.test(f.detail), `${rel}: ${f.check}/${f.rule}: ${f.detail}`);
+  }
+});
+
+// The peer's re-review of 063a9f6 (2026-11-14), C70-F1 (medium), C70-F2 and C70-F3: the rule resolved the root and the
+// file with Node's realpath alone. A working folder spelled in the GLOBALROOT or the volume-GUID form, which Node cannot
+// resolve (ENOENT, EISDIR), was read as the project's own for every file: a linked-out file was read, and `audit --force`
+// wrote its audits through a junction at research/audits into a folder outside. Node reads a junction whose target is so
+// spelled as a plain folder of the project, and called a symbolic link with such a target one that names nothing. The
+// root and the file are now resolved as the system resolves them, by one engine (ADR-0270, amended 2026-11-15): from such
+// a working folder the link is outside, the junction is outside, and the link is a link out. And from a share of this
+// machine's own drive, an in-project junction is the project's own. The device forms are Windows's; elsewhere each path
+// is spelled as it is, and the same is asked of it.
+test('the rule resolves the project and its links as the system does: a working folder in the device form, a junction or a link whose target is so spelled, an in-project junction under a share of the drive', async () => {
+  const { leadsOut } = await import('../lib/core.mjs');
+  const { writeAudit } = await import('../lib/audit.mjs');
+  const BS = String.fromCharCode(92);
+  const windows = process.platform === 'win32';
+  const root = makePassingProject();
+  const away = tempDir('fp-rule-device-away-');
+  writeText(path.join(away, 'x.md'), 'outside');
+  // The GLOBALROOT form of a path on the scratch folders' drive, found by reading a file through each device.
+  let volume = null;
+  const device = (p, n = volume) => [`${BS}${BS}?`, 'GLOBALROOT', 'Device', `HarddiskVolume${n}`, path.resolve(p).slice(3)].join(BS);
+  if (windows) {
+    for (let n = 1; n <= 64 && volume === null; n += 1) {
+      try { if (fs.readFileSync(device(path.join(away, 'x.md'), n), 'utf8') === 'outside') volume = n; } catch { /* not this one */ }
+    }
+    requireCapability(volume, 'DEVICE-PATH-NOT-FOUND', `${away} is reached through no HarddiskVolume device, so no path can be spelled in the device form`);
+  }
+  const spell = (p) => (windows ? device(p) : path.resolve(p));
+  const under = (base, rel) => (windows ? [base, ...rel.split('/')].join(BS) : path.join(base, ...rel.split('/')));
+  const made = [];
+  const junction = (target, at) => { fs.symlinkSync(target, at, 'junction'); made.push(at); };
+  try {
+    // From a working folder in the device form: a file of the project is its own, and research/audits a junction out is not.
+    const audits = resolve(root, PATHS.audits);
+    fs.rmSync(audits, { recursive: true, force: true });
+    junction(away, audits);
+    const spelled = spell(root);
+    assert.equal(leadsOut(spelled, under(spelled, PATHS.evidence)), null, 'a file of the project, from the device form');
+    assert.equal(leadsOut(spelled, under(spelled, `${PATHS.audits}/index.json`))?.problem, 'outside', 'research/audits leads out, from the device form');
+    const rendered = writeAudit(spelled, { date: '2026-11-15', force: true, env: {} });
+    assert.equal(rendered.written, false, 'the render wrote through research/audits, from the device form');
+    assert.deepEqual(fs.readdirSync(away), ['x.md'], 'the render wrote into the folder outside the project');
+    // A junction whose target is spelled in the device form: out of the project, the link named; into it, its own.
+    junction(spell(away), resolve(root, 'research/elsewhere'));
+    assert.deepEqual(leadsOut(root, resolve(root, 'research/elsewhere/x.md')), { problem: 'outside', link: resolve(root, 'research/elsewhere') });
+    fs.mkdirSync(resolve(root, 'research/kept'));
+    junction(spell(resolve(root, 'research/kept')), resolve(root, 'research/kept-again'));
+    assert.equal(leadsOut(root, resolve(root, 'research/kept-again/y.md')), null, 'a junction to a folder of the project');
+    // Under a share of this machine's own drive, where it answers, an in-project junction is the project's own.
+    const share = windows ? [`${BS}${BS}localhost`, `${path.resolve(root)[0]}${String.fromCharCode(36)}`, path.resolve(root).slice(3)].join(BS) : '';
+    if (share && fs.existsSync(share)) assert.equal(leadsOut(share, under(share, 'research/kept-again/y.md')), null, 'an in-project junction, from a share of the drive');
+    // A symbolic link whose target is spelled in the device form leads out; it does not name nothing.
+    requireSymlink(spell(path.join(away, 'x.md')), resolve(root, 'research/linked.md'), 'a link whose target is spelled in the device form');
+    made.push(resolve(root, 'research/linked.md'));
+    assert.equal(leadsOut(root, resolve(root, 'research/linked.md'))?.problem, 'outside');
+  } finally {
+    // Removed here: a junction Node reads as a plain folder would be walked into by a recursive removal.
+    for (const at of made.reverse()) { try { const s = fs.lstatSync(at); if (s.isDirectory() && !s.isSymbolicLink()) fs.rmdirSync(at); else fs.unlinkSync(at); } catch { /* gone */ } }
+  }
+});
+
+// The phase-2 review of the locks, round 8, 2026-11-15, outside its task, (a) and (b), and their class: export-warc's
+// default output and deploy's SKILL.md in a bound project were written through a link, over the file it named outside the
+// project. Every call in the kit that writes or removes a file is pinned here - an fs call of that kind, or a call of a
+// function that writes or removes the path its caller hands it - by its module, the top-level function it stands in and
+// the call, with how many such calls that function makes and what keeps each to the project's own files: the kit's one
+// rule (`leadsOut`, ADR-0270), or a function that applies it, called in that function or in the ones named; or, for a
+// file that is no project's, whose file it is. A new writer is a name this list does not hold, and fails here until it
+// is judged.
+test('every call that writes or removes a file is pinned, and each that can reach a file of a project applies the kit\'s one rule', () => {
+  const judged = (rule, ...at) => ({ rule, at });
+  const HANDS = 'the path its caller hands it: each call of it is pinned here';
+  const MACHINE = 'the machine\'s: the kit\'s deployment, the machine config and install state, the daily page meter and the records beside it, the agent\'s settings';
+  const TEMPORARY = 'a folder it makes in the temporary folder, and what it writes there';
+  const OPERATOR = 'where the operator names it - an --out, --report or out_dir - and by default the working folder or a new temporary one';
+  const SUITE = 'the suite\'s own result file';
+  const NOTHING = 'opens the file for writing and closes it, and writes nothing';
+  // A function whose write is a function handed in - the tests' seam - so no fs call of its own is seen here.
+  const SEAMS = { renameRetrying: 'lib/core.mjs', removeRetrying: 'lib/core.mjs' };
+  // Each function a writer judges its names by, and the call in it that is the kit's rule or one that applies it.
+  const RULES = {
+    ownPath: ['lib/core.mjs ownPath', 'leadsOut'],
+    auditTarget: ['lib/audit.mjs auditTarget', 'leadsOut'],
+    assertCapturePath: ['lib/collect.mjs assertCapturePath', 'leadsOut'],
+    assertAppendable: ['lib/provenance.mjs assertAppendable', 'ownPath'],
+    refuseLinkedPath: ['lib/requests.mjs refuseLinkedPath', 'ownPath'],
+    refuseRequestLinks: ['lib/requests.mjs refuseRequestLinks', 'refuseLinkedPath'],
+    projectTreeRefusal: ['lib/installer.mjs projectTreeRefusal', 'leadsOut'],
+  };
+  // `isSymbolicLink` stands for the stricter rule of a name the kit makes in a folder the operator names: a link at the
+  // name is refused outright (the corpus package collect-remote saves).
+  const PINNED = {
+    'bin/artifact.mjs (top) writeArtifact': [1, judged('leadsOut')],
+    'bin/collect-remote.mjs (top) usableOutDir': [1, OPERATOR],
+    'bin/export-warc.mjs (top) writeBytes': [1, judged('leadsOut')],
+    'bin/researcher-release.mjs main writeText': [1, OPERATOR],
+    'bin/selftest.mjs tempProblem mkdtempSync': [1, TEMPORARY],
+    'bin/selftest.mjs tempProblem rmSync': [1, TEMPORARY],
+    'bin/selftest.mjs writeResultFile writeFileSync': [1, SUITE],
+    'lib/archive.mjs writeZip ensureDir': [1, HANDS],
+    'lib/archive.mjs writeZip writeBytes': [1, HANDS],
+    'lib/artifact-validator.mjs materializeProject mkdirSync': [1, HANDS],
+    'lib/artifact-validator.mjs materializeProject writeFileSync': [1, HANDS],
+    'lib/artifact-validator.mjs validateArtifact materializeProject': [1, TEMPORARY],
+    'lib/artifact-validator.mjs validateArtifact mkdtempSync': [1, TEMPORARY],
+    'lib/artifact-validator.mjs validateArtifact rmSync': [1, TEMPORARY],
+    'lib/artifact.mjs writeArtifact writeBytes': [1, HANDS],
+    'lib/audit.mjs writeAudit writeJson': [1, judged('auditTarget')],
+    'lib/audit.mjs writeAudit writeText': [1, judged('auditTarget')],
+    'lib/audit.mjs zipAudit writeZip': [1, judged('auditTarget')],
+    'lib/auto-collect.mjs createAutoCollect mkdtempSync': [1, TEMPORARY],
+    'lib/auto-collect.mjs createAutoCollect rmSync': [1, TEMPORARY],
+    'lib/auto-collect.mjs createAutoCollect writeJson': [2, judged('refuseRequestLinks', 'lib/auto-collect.mjs createAutoCollect', 'lib/requests.mjs applyRequest')],
+    'lib/brief.mjs renderBrief writeText': [1, judged('ownPath')],
+    'lib/browser-guard.mjs makeRenderFolder mkdtempSync': [1, TEMPORARY],
+    'lib/browser-guard.mjs renderThroughGuard mkdirSync': [1, TEMPORARY],
+    'lib/browser-guard.mjs renderThroughGuard removeRetrying': [1, TEMPORARY],
+    'lib/collect.mjs writeRaw writeText': [1, judged('assertCapturePath')],
+    'lib/collect.mjs writeSource rmSync': [1, judged('assertCapturePath')],
+    'lib/collect.mjs writeSource writeText': [1, judged('assertCapturePath')],
+    'lib/core.mjs appendLine ensureDir': [1, HANDS],
+    'lib/core.mjs assertWritable openSync': [1, NOTHING],
+    'lib/core.mjs ensureDir mkdirSync': [1, HANDS],
+    'lib/core.mjs keepBackup writeText': [1, judged('ownPath')],
+    'lib/core.mjs writeBytes chmodSync': [1, HANDS],
+    'lib/core.mjs writeBytes ensureDir': [1, HANDS],
+    'lib/core.mjs writeBytes renameRetrying': [1, HANDS],
+    'lib/core.mjs writeBytes rmSync': [1, HANDS],
+    'lib/core.mjs writeBytes writeFileSync': [4, HANDS],
+    'lib/core.mjs writeJson writeText': [1, HANDS],
+    'lib/core.mjs writeText writeBytes': [1, HANDS],
+    'lib/corpus.mjs appendChecked writeText': [2, HANDS],
+    'lib/corpus.mjs appendJsonLine appendLine': [1, judged('ownPath')],
+    'lib/corpus.mjs appendRow appendChecked': [1, judged('ownPath')],
+    'lib/corpus.mjs upsertRow appendChecked': [1, judged('ownPath')],
+    'lib/corpus.mjs upsertRow writeText': [1, judged('ownPath')],
+    'lib/decompose.mjs decompose writeText': [1, judged('ownPath')],
+    'lib/dispatch.mjs fetchCorpus mkdtempSync': [1, TEMPORARY],
+    'lib/dispatch.mjs fetchCorpus usableOutDir': [3, OPERATOR],
+    'lib/dispatch.mjs fetchCorpus writeBytes': [1, judged('isSymbolicLink')],
+    'lib/dispatch.mjs usableOutDir mkdirSync': [1, HANDS],
+    'lib/dispatch.mjs usableOutDir rmSync': [1, HANDS],
+    'lib/gate.mjs evaluate rmSync': [2, TEMPORARY],
+    'lib/gate.mjs materializeIndex mkdtempSync': [1, TEMPORARY],
+    'lib/gate.mjs materializeIndex removeScratch': [2, TEMPORARY],
+    'lib/gate.mjs removeScratch rmSync': [1, HANDS],
+    'lib/gate.mjs runSuiteHere rmSync': [1, TEMPORARY],
+    'lib/gate.mjs runSuiteOnCommit mkdirSync': [1, TEMPORARY],
+    'lib/gate.mjs runSuiteOnCommit mkdtempSync': [1, TEMPORARY],
+    'lib/gate.mjs runSuiteOnCommit rmSync': [1, TEMPORARY],
+    'lib/gate.mjs runSuiteOnCommit writeFileSync': [1, TEMPORARY],
+    'lib/gate.mjs sweepAbandonedScratches rmSync': [1, TEMPORARY],
+    'lib/installer.mjs copyTree chmodSync': [3, HANDS],
+    'lib/installer.mjs copyTree copyFileSync': [1, HANDS],
+    'lib/installer.mjs copyTree ensureDir': [1, HANDS],
+    'lib/installer.mjs copyTree rmSync': [2, HANDS],
+    'lib/installer.mjs copyTree rmdirSync': [1, HANDS],
+    'lib/installer.mjs deploy copyTree': [5, judged('projectTreeRefusal')],
+    'lib/installer.mjs installCommitGate chmodSync': [1, MACHINE],
+    'lib/installer.mjs installEditGate ensureDir': [1, MACHINE],
+    'lib/installer.mjs installEditGate writeText': [2, MACHINE],
+    'lib/installer.mjs removeEditGate rmSync': [1, MACHINE],
+    'lib/installer.mjs removeEditGate writeText': [1, MACHINE],
+    'lib/machine.mjs readMachineConfig refreshSnapshot': [1, MACHINE],
+    'lib/machine.mjs refreshSnapshot writeText': [1, HANDS],
+    'lib/machine.mjs saveConfig ensureDir': [1, MACHINE],
+    'lib/machine.mjs saveConfig writeText': [2, MACHINE],
+    'lib/machine.mjs writeInstallState ensureDir': [1, MACHINE],
+    'lib/machine.mjs writeInstallState writeText': [1, MACHINE],
+    'lib/mcp.mjs callTool usableOutDir': [1, OPERATOR],
+    'lib/prior.mjs registerPrior rmSync': [1, judged('ownPath')],
+    'lib/prior.mjs registerPrior writeText': [1, judged('ownPath')],
+    'lib/property-replay.mjs persistPropertyFailure mkdirSync': [1, HANDS],
+    'lib/property-replay.mjs persistPropertyFailure writeFileSync': [1, HANDS],
+    'lib/provenance.mjs acquire createExclusive': [1, HANDS],
+    'lib/provenance.mjs acquire ensureDir': [1, HANDS],
+    'lib/provenance.mjs acquire recoverStaleLock': [1, HANDS],
+    'lib/provenance.mjs appendFetch appendLine': [1, judged('assertAppendable')],
+    'lib/provenance.mjs createExclusive openSync': [1, HANDS],
+    'lib/provenance.mjs createExclusive unlinkSync': [1, HANDS],
+    'lib/provenance.mjs createExclusive writeSync': [1, HANDS],
+    'lib/provenance.mjs exclusive acquire': [1, HANDS],
+    'lib/provenance.mjs exclusive release': [1, HANDS],
+    'lib/provenance.mjs leave leave': [1, HANDS],
+    'lib/provenance.mjs leave removeLeftover': [1, HANDS],
+    'lib/provenance.mjs rebuildLedger writeText': [1, judged('ownPath')],
+    'lib/provenance.mjs recordOverride appendLine': [1, judged('ownPath')],
+    'lib/provenance.mjs recoverStaleLock createExclusive': [1, HANDS],
+    'lib/provenance.mjs recoverStaleLock removeQuietly': [2, HANDS],
+    'lib/provenance.mjs recoverStaleLock unlinkSync': [1, HANDS],
+    'lib/provenance.mjs release leave': [3, HANDS],
+    'lib/provenance.mjs release unlinkSync': [1, HANDS],
+    'lib/provenance.mjs removeLeftover unlinkSync': [1, HANDS],
+    'lib/provenance.mjs removeQuietly unlinkSync': [1, HANDS],
+    'lib/provenance.mjs repairLedgerTail writeText': [2, judged('ownPath')],
+    'lib/provenance.mjs withLock exclusive': [1, judged('ownPath')],
+    'lib/provenance.mjs withLockFile exclusive': [1, HANDS],
+    'lib/requests.mjs applyRequest writeJson': [2, judged('refuseRequestLinks')],
+    'lib/requests.mjs changeMeter rmSync': [1, MACHINE],
+    'lib/requests.mjs changeMeter withLockFile': [1, MACHINE],
+    'lib/requests.mjs recordTrustedResult writeJson': [1, MACHINE],
+    'lib/requests.mjs writeAutoCollect writeJson': [1, MACHINE],
+    'lib/requests.mjs writeResult writeText': [1, judged('refuseLinkedPath')],
+    'lib/scaffold.mjs createEmptyProject ensureDir': [2, HANDS],
+    'lib/scaffold.mjs createEmptyProject writeText': [2, HANDS],
+    'lib/scaffold.mjs scaffoldProject ensureDir': [2, judged('ownPath')],
+    'lib/scaffold.mjs scaffoldProject writeText': [3, judged('ownPath')],
+    'lib/timeline.mjs recordDiagnostic appendLine': [1, judged('ownPath')],
+    'lib/timeline.mjs renderTimeline writeText': [1, judged('ownPath')],
+  };
+  const handed = new Map(Object.entries(SEAMS));
+  for (const [key, [, how]] of Object.entries(PINNED)) if (how === HANDS) handed.set(key.split(' ')[1], key.split(' ')[0]);
+  const FS_WRITE = /^(write|append|copy|cp|rename|link|symlink|mkdir|mkdtemp|chmod|lchmod|fchmod|chown|lchown|fchown|rm|unlink|truncate|ftruncate|utimes|lutimes|futimes|open|createWriteStream)/;
+  const HEAD = [/^(?:export )?(?:async )?function\s*\*?\s*([A-Za-z0-9_$]+)/, /^(?:export )?const ([A-Za-z0-9_$]+) = (?:async )?(?:\([^)]*\)|[a-z]+) =>/];
+  const texts = new Map();
+  const found = new Map();
+  for (const sub of ['lib', 'bin', 'hooks']) {
+    for (const name of fs.readdirSync(path.join(KIT_ROOT, sub)).filter((n) => n.endsWith('.mjs')).sort()) {
+      const module = `${sub}/${name}`;
+      const text = fs.readFileSync(path.join(KIT_ROOT, sub, name), 'utf8');
+      // Seen only as it is spelled: fs imported whole as fs, and a function that writes the path it is handed imported by
+      // its own name from its own module - or, in a module that loads the kit by import(), any such call.
+      const callable = new Set([...handed].filter(([, home]) => home === module).map(([fn]) => fn));
+      for (const [, what, from] of text.matchAll(/^import\s+([^;]*?)\s+from\s+'([^']+)';/gm)) {
+        if (/^(node:)?fs(\/promises)?$/.test(from)) assert.equal(what, 'fs', `${module} imports ${from} as ${what}: the writers are seen here as fs.<call>`);
+        if (!from.startsWith('.')) continue;
+        const home = path.posix.join(sub, from);
+        assert.ok(!what.startsWith('*') || ![...handed.values()].includes(home), `${module} imports ${home} whole: call its writers by name`);
+        for (const one of what.replace(/^\{|\}$/g, '').split(',').map((s) => s.trim()).filter(Boolean)) {
+          const [own, as] = one.split(/\s+as\s+/);
+          if (!handed.has(own)) continue;
+          assert.ok(!as && handed.get(own) === home, `${module} imports ${one} from ${home}: take it by its own name from ${handed.get(own)}`);
+          callable.add(own);
+        }
+      }
+      if (/\bimport\(/.test(text)) for (const fn of handed.keys()) callable.add(fn);
+      let fn = '(top)';
+      for (const line of text.split('\n')) {
+        const head = HEAD.map((re) => re.exec(line)).find(Boolean);
+        if (head) fn = head[1];
+        const at = `${module} ${fn}`;
+        if (/^\};?\s*$/.test(line)) fn = '(top)';
+        const bare = line.trim();
+        if (bare.startsWith('//') || bare.startsWith('*') || bare.startsWith('/*')) continue;
+        texts.set(at, `${texts.get(at) ?? ''}${line}\n`);
+        for (const [, call] of line.matchAll(/\bfs\.(?:promises\.)?([A-Za-z]+)(?![\w(])/g)) {
+          assert.ok(!FS_WRITE.test(call) || handed.has(fn), `${at} hands fs.${call} on as a value: name it in SEAMS, so each call of it is pinned`);
+        }
+        const calls = [...line.matchAll(/\bfs\.(?:promises\.)?([A-Za-z]+)\(/g)].map((m) => m[1]).filter((call) => FS_WRITE.test(call))
+          .concat([...line.matchAll(/(?<![.\w$])([A-Za-z_$][\w$]*)\(/g)].map((m) => m[1]).filter((call) => callable.has(call) && !line.includes(`function ${call}(`)));
+        for (const call of calls) found.set(`${at} ${call}`, (found.get(`${at} ${call}`) ?? 0) + 1);
+      }
+    }
+  }
+  for (const [key, [, how]] of Object.entries(PINNED)) {
+    if (!found.has(key) || typeof how === 'string') continue;
+    assert.ok(how.rule === 'leadsOut' || how.rule === 'isSymbolicLink' || how.rule in RULES, `${key}: ${how.rule} is not one of the kit's rules`);
+    for (const at of how.at.length ? how.at : [key.split(' ').slice(0, 2).join(' ')]) {
+      assert.ok(texts.get(at)?.includes(`${how.rule}(`), `${key}: ${at} does not call ${how.rule}, the rule that keeps it to the project's own files`);
+    }
+  }
+  for (const [rule, [at, call]] of Object.entries(RULES)) assert.ok(texts.get(at)?.includes(`${call}(`), `${rule} (${at}) does not call ${call}`);
+  const unpinned = [...found.keys()].filter((key) => !(key in PINNED));
+  assert.deepEqual(unpinned, [], 'a call that writes or removes a file that this list does not hold: judge it by the kit\'s one rule (ADR-0270), or say whose file it is, and pin it here');
+  assert.deepEqual(Object.keys(PINNED).filter((key) => !found.has(key)), [], 'pinned here and no longer in the kit');
+  for (const [key, [count]] of Object.entries(PINNED)) {
+    assert.equal(found.get(key), count, `${key}: ${found.get(key)} such calls, where ${count} are pinned - judge the new one, and pin the count`);
   }
 });

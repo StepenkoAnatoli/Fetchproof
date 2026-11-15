@@ -313,6 +313,24 @@ test('a refused default export through a link is named as typed, and the link ta
   assert.equal(fs.existsSync(path.join(dir, 'research', 'raw', named)), false, 'something was written through the link');
 });
 
+// The phase-2 review of the locks, round 8, 2026-11-15, outside its task, (a): the default export's name, a link to a
+// file outside the project - a clone's, say - was written through, and the file it named replaced by the WARC. A name
+// inside the project is a file of the project, judged by the kit's one rule (`leadsOut`, ADR-0270), and refused with
+// nothing written. Made only where the account may make a file link.
+test('a default export name that links out of the project is refused, and the file it names is left as it was', () => {
+  const bin = fileURLToPath(new URL('../bin/export-warc.mjs', import.meta.url));
+  const dir = makePassingProject();
+  const outside = path.join(tempDir('fp-warc-outside-'), 'kept.txt');
+  fs.writeFileSync(outside, 'the operator\'s own file\n');
+  requireSymlink(outside, path.join(dir, 'research-corpus.warc.gz'), 'a default export name linked out of the project');
+  const r = spawnSync(process.execPath, [bin], { cwd: dir, encoding: 'utf8' });
+  assert.equal(r.status, 2, `${r.stdout}${r.stderr}`);
+  assert.equal(r.stderr, 'export-warc: refused - research-corpus.warc.gz is a link that leads out of the project. The kit reads and '
+    + 'writes only the project\'s own files, so nothing was read from it or written to it: replace the link with what it names, '
+    + 'or remove it, then run again.\n');
+  assert.equal(fs.readFileSync(outside, 'utf8'), 'the operator\'s own file\n', 'the file the link names was written over');
+});
+
 test('the default export is ignored by git, in a scaffolded project and in this repository', () => {
   // Declared, not assumed: every assertion below is a `git check-ignore` exit status, and
   // on a host without git they were raw failures instead of the UNSUP this harness reports

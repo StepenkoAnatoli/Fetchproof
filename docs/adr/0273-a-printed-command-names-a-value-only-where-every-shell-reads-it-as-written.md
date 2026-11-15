@@ -97,8 +97,8 @@ What makes every shell the kit names read the value as written, by file (the seg
 - **A capture (`capturePath`) `safePathspec` passes, else the names file; any other path named, with no command:**
   `git status --porcelain`, `git checkout HEAD`, `git log --oneline` and `git rm --cached --quiet` of a capture in
   `fetchproof/lib/handoff.mjs`; the restore's `git checkout HEAD -- <ledger> <captures>` in `fetchproof/lib/gate.mjs`.
-- **The audit family's alphabet:** `IMMUTABLE_AUDIT`'s `git rm --cached` and `git checkout` of `research/audits/<name>`
-  in `fetchproof/lib/audit.mjs`.
+- **The audit family's alphabet:** `IMMUTABLE_AUDIT`'s `git ls-files --error-unmatch`, `git rm --cached` and `git checkout`
+  of `research/audits/<name>` in `fetchproof/lib/audit.mjs`.
 - **A whole number the kit checked:** the look-up's pid in `fetchproof/lib/provenance.mjs`; `--run-id` and
   `--run-attempt` in `fetchproof/lib/artifact.mjs`, `fetchproof/lib/dispatch.mjs` and `fetchproof/bin/collect-remote.mjs`.
 - **The operator's own, checked:** collect-remote's way back, `--repository <owner/name> --run-id <n>`, in
