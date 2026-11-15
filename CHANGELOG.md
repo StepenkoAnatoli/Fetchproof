@@ -5,6 +5,36 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a ZIP entry an extractor writes as a link, a device or a FIFO is refused whatever host made it or field gives
+  its type; an extra block is read in one walk within a limit of records, where a crafted directory held a validation
+  34 s; a case pair split inside a run of marks, and a run holding U+FF9E or U+FF9F, are refused; a hundred refusals no
+  longer hide what a Unicode Path field names; and a ZIP entry named CONIN$ or CONOUT$ is refused by the set the kit's
+  writer refuses** (the phase-2 review of the remote route, round 5, 2026-11-14, R5-F1 to R5-F5, and a set found while
+  fixing the phase-2 review of the tests and harness, round 3, finding 1; ADR-0271, ADR-0263, ADR-0215 and ADR-0197
+  amended). The reader read an entry's type from the external attributes of an entry made by Unix alone, so an entry
+  Info-ZIP's UnZip writes as a symbolic link - made by FAT with a link's mode whose owner bits agree with its DOS bits, by
+  VMS, Atari, BeOS or AtheOS, or carrying an ASi Unix field (0x756e) with a link's mode - validated PASS with building
+  authorized, as did one 7-Zip writes as a link from the attributes of an entry made by FAT or NTFS or from Windows'
+  reparse-point bit, and one libarchive types by its xl field (0x6c78); each source is read now for every entry, and any
+  type but a file's or a folder's is refused as `ZIP-SPECIAL-ENTRY`. The reader made an object for every record of every
+  extra block: 5,000 entries of 16,383 empty records held `openZip` - and so `artifact validate`, collect-remote and the
+  MCP server's `fetch_corpus` - about 34 s before anything was refused; a block is walked once now, no further than 64
+  records (`ZIP_LIMITS.maxExtraRecords`; APPNOTE names 59 kinds), and one holding more is refused as `ZIP-SIZE-LIMIT`.
+  The reader counted a run of combining marks on the name as written and the key with its default-ignorable code points
+  dropped, so `A`, 30 marks, a zero-width space and one more mark, beside its lower case, validated PASS and was one file
+  on NTFS; it counts the run as the key does now. U+FF9E and U+FF9F, which decompose to a mark, slipped past the count,
+  so a recorded name of such pairs folded about a second a megabyte; they count with the marks, and the count is one
+  pass, where the pattern for 31 marks cost as much as the fold. A name past ASCII not flagged UTF-8 and a Unicode Path
+  field naming another file were one kind of problem, and nothing else judged what the field named, so 101 of either
+  hid a field naming `project/.git/config`, `GATE_OFF` or a second brief; they are two kinds, and the names a field gives
+  are judged as names are. And the ZIP entry rule kept a set of device names of its own, without the CONIN$ and CONOUT$
+  round 3 of the tests and harness added to the writer's, so `project/docs/CONOUT$` validated; it takes the writer's set
+  now (`WINDOWS_DEVICE_NAME`, exported by `core.mjs`), in words that claim the documentation. Preflight's verdicts do not
+  move: a recorded name holding a run past the bound, U+FF9E and U+FF9F counted, and a file one fold from it on disk are
+  `raw-missing` where they were `raw-spelling`, FAIL to FAIL. Six tests added, offline; one test's comment changed, and
+  render.test's entry for the `.git` refusal's words; the fixtures' `rawZip` takes an entry's host and
+  external attributes.
+
 - **Fixed: a working folder in the volume-GUID or GLOBALROOT form, or a junction to a volume-GUID target, no longer lets
   a link out of the project pass as the project's own; export-warc's default output, `artifact create`'s package, a
   deploy's SKILL.md and its mirror's removals, the scaffold and the collector's lock no longer write or remove through a

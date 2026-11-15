@@ -195,3 +195,42 @@ Consequences:
 
 Trigger to revisit: as above; and a check that reads names alone is found to need the manifest - it runs where the
 manifest reads, and this amendment says so.
+
+## Amendment, 2026-11-15 - each refusal of a name an extractor writes otherwise is a kind of its own, and what a field names is judged
+
+Prompted by the phase-2 review of the remote route, round 5, 2026-11-14, R5-F4, which fired this record's trigger again
+("one kind is found to stand for two dangers").
+
+ADR-0271 made two refusals of one kind, "a name an extractor writes otherwise": a name past ASCII not flagged UTF-8, and a
+Unicode Path field naming another file than its header. The first names nothing but its entry; the second names a file an
+extractor writes in the entry's place, which may be `project/.git/config`, `GATE_OFF` or a second brief, and nothing but
+the refusal judged that name. So 101 unflagged names left a field naming `project/.git/config` unlisted, and 101 fields
+naming harmless files did the same, and so for `GATE_OFF` and `BRIEF.md` (the review's verifier, 2026-11-14): the verdict
+stayed FAIL, and whoever extracted the package to see what was wrong was not told it carries a repository.
+
+1. **Each refusal is a kind of its own**: "a name past ASCII not flagged as UTF-8, or not UTF-8" (`ENCODING_KIND`), "a
+   Unicode Path field naming another file" (`UNICODE_PATH_KIND`), and ADR-0271's new refusal of this date, "an extra block
+   over the record limit". An entry that draws more than one draws each, where it drew the first.
+2. **What a field names is judged as a name is** (ADR-0271, amended 2026-11-15): the field's refusal carries the names its
+   fields give, and the checks that read names alone judge each, under the kind of what they find, so a field naming a
+   `.git`, `GATE_OFF` or a second brief is listed however many refusals of either kind come before it.
+
+**Freeze (ADR-0117).** Bug fixes to the limit this record lifted the freeze for. No code, field or format is added: the
+names a refusal carries stay inside the validator.
+
+Rejected:
+
+- **The split alone**, which the review called not enough: 101 fields naming harmless files still hide the 102nd, which
+  names `.git`.
+- **A kind of the field's refusal for each danger it names** - a `.git`, `GATE_OFF`, a brief. A second copy of the name
+  checks; the checks themselves judge the names, as they judge a refused name's Windows readings (ADR-0271, decision 3),
+  each under a kind it has.
+
+Consequences:
+
+- A report lists up to 100 problems of each of the two kinds where it listed 100 of both together, and a field's `.git`,
+  repository, never-packaged path or kit path behind them; no verdict moves.
+- The closing problem names the kind it stands for: "... (a Unicode Path field naming another file) were found ...",
+  where it named "a name an extractor writes otherwise"; nothing in the kit reads those words.
+
+Trigger to revisit: as above. The rest of this record stands.

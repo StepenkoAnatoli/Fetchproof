@@ -278,7 +278,10 @@ export function validateArtifact({
   // review of the remote route, round 4, 2026-11-13, R4-F6; ADR-0263, amended again). Each name is judged as it is
   // written and, where Windows writes another (`windowsReadings`: a name the reader refuses for a trailing dot or space or
   // a character Windows does not allow), as that one too, so a hundred names of one rule hide none Windows writes as
-  // `.git`, `GATE_OFF` or a brief (R4-F7; ADR-0271). Run once, where the validation stops or after the inventory.
+  // `.git`, `GATE_OFF` or a brief (R4-F7; ADR-0271). And an entry the reader refused for a Unicode Path field naming
+  // another file is judged as each name its fields give, and as Windows writes those, which an extractor writes in its
+  // place: the refusals were one kind, and a hundred hid a field naming `project/.git/config`, `GATE_OFF` or a second
+  // brief (round 5, 2026-11-14, R5-F4; ADR-0263, amended). Run once, where the validation stops or after the inventory.
   let zip = null;
   let carriesRepository = false;
   let spelledOtherwise = false;
@@ -286,17 +289,34 @@ export function validateArtifact({
   const judgeNames = () => {
     if (namesJudged || !zip) return;
     namesJudged = true;
-    const asWritten = (name) => [name, ...windowsReadings(name)];
-    const subject = (name, as) => (as === name ? name : `${name}, which Windows writes as ${as},`);
-    const files = zip.names.flatMap((name) => asWritten(name).map((as) => ({ name, as, folder: false })));
-    const folders = zip.directories.flatMap((name) => asWritten(name).map((as) => ({ name, as, folder: true })));
+    // A field's name longer than an entry name may be is not judged: the reader refuses such a name before it reaches path
+    // logic, and the field's refusal names it.
+    const byField = new Map();   // an entry's name -> the names its Unicode Path fields give
+    for (const p of zip.problems) {
+      const judged = (p.written ?? []).filter((field) => field.length <= limits.maxNameLength);
+      if (judged.length) byField.set(p.path, [...(byField.get(p.path) ?? []), ...judged]);
+    }
+    // Each reading `{ name, as, field }`: `as` the name written, `field` the field's name it comes from, or null.
+    const asWritten = (name) => {
+      const readings = [{ as: name, field: null }, ...windowsReadings(name).map((as) => ({ as, field: null }))];
+      for (const field of byField.get(name) ?? []) readings.push(...[field, ...windowsReadings(field)].map((as) => ({ as, field })));
+      const seen = new Set();
+      return readings.filter(({ as }) => !seen.has(as) && seen.add(as)).map((reading) => ({ name, ...reading }));
+    };
+    const subject = ({ name, as, field }) => {
+      if (field === null) return as === name ? name : `${name}, which Windows writes as ${as},`;
+      return `${name}, whose Unicode Path extra field names ${field},${as === field ? '' : ` which Windows writes as ${as},`}`;
+    };
+    const files = zip.names.flatMap((name) => asWritten(name).map((reading) => ({ ...reading, folder: false })));
+    const folders = zip.directories.flatMap((name) => asWritten(name).map((reading) => ({ ...reading, folder: true })));
 
     // By pathKey, and as a folder as well as a file (independent audit 2026-11-04, F03): an
     // extractor on Windows or macOS writes `research/gate_off` onto GATE_OFF, a folder of that
     // name answers the gate's `exists()` as a file does, and a file below it makes the folder.
     const forbidden = new Map(FORBIDDEN_PAYLOAD.map((name) => [pathKey(name), name]));
     const forbiddenPrefixes = FORBIDDEN_PREFIX.map(pathKey);
-    for (const { name, as, folder } of [...files, ...folders]) {
+    for (const reading of [...files, ...folders]) {
+      const { name, as, folder } = reading;
       const key = pathKey(as.replace(/\/$/, ''));
       let hit = forbidden.get(key);
       for (const [forbiddenKey, forbiddenName] of forbidden) {
@@ -306,15 +326,16 @@ export function validateArtifact({
       const claim = hit === undefined && forbiddenPrefixes.some((prefix) => key.startsWith(prefix));
       if (claim) hit = as;
       if (hit === undefined) continue;
-      let named = subject(name, as);
+      let named = subject(reading);
       if (as !== hit && key === pathKey(hit)) named = `${named} is ${hit} ${folder ? 'as a folder' : 'where case, Unicode form and compatibility forms are folded and default-ignorable code points dropped'}, and ${hit}`;
       else if (as !== hit) named = `${named} makes a folder ${hit}, and ${hit}`;
       reject('FAIL', 'FILE-UNDECLARED', `${named} must never be packaged - it is machine-local state, not evidence`,
         { kind: claim ? 'a recovery claim, never packaged' : `${hit}, never packaged`, path: name, remedy: 'regenerate the artifact with a producer that excludes it' });
     }
-    for (const { name, as } of files) {
+    for (const reading of files) {
+      const { name, as } = reading;
       if (name === MANIFEST_PATH || name === MANIFEST_DIGEST_PATH || !FORBIDDEN_NAME.test(as)) continue;
-      reject('FAIL', 'SECRET-DETECTED', `${subject(name, as)} is a credential file by name and must never be packaged`,
+      reject('FAIL', 'SECRET-DETECTED', `${subject(reading)} is a credential file by name and must never be packaged`,
         { kind: 'a credential file by name', path: name, remedy: 'rotate anything this package may have exposed, then regenerate the artifact' });
     }
 
@@ -324,12 +345,13 @@ export function validateArtifact({
     // which the extracted `project/` would hand to the next git command run there. Checked
     // as a file, a folder entry and a folder prefix, by `pathKey` as the never-packaged
     // paths above are (ADR-0205).
-    for (const { name, as } of [...files, ...folders]) {
+    for (const reading of [...files, ...folders]) {
+      const { name, as } = reading;
       const hit = forbiddenSegment(as);
       if (hit === null) continue;
       if (hit === '.git') carriesRepository = true;
       reject('FAIL', 'FILE-UNDECLARED',
-        `${subject(name, as)} carries a ${hit} segment and must never be packaged - a package is a research corpus, not a repository, dependency tree or vendor cache`,
+        `${subject(reading)} carries a ${hit} segment and must never be packaged - a package is a research corpus, not a repository, dependency tree or vendor cache`,
         { kind: `a ${hit} segment`, path: name, remedy: 'regenerate the artifact with a producer that excludes it' });
     }
 
@@ -341,14 +363,19 @@ export function validateArtifact({
     // safe.bareRepository is `all`). Judged from the names alone, by `pathKey`, so a file merely named
     // config or HEAD still travels (ADR-0241) - and from the names Windows writes, so a name it writes
     // as HEAD counts as HEAD.
-    const listedAs = new Map([...files, ...folders].map(({ name, as }) => [as.replace(/\/$/, ''), name]));
+    const listedAs = new Map([...files, ...folders].map((reading) => [reading.as.replace(/\/$/, ''), reading]));
     for (const { folder, names, paths } of gitDirectories(files.map((f) => f.as), folders.map((f) => f.as))) {
       carriesRepository = true;
       const list = `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
-      const respelled = paths.filter((p) => listedAs.has(p) && listedAs.get(p).replace(/\/$/, '') !== p).map((p) => listedAs.get(p));
+      const respelled = paths.map((p) => listedAs.get(p)).filter((r) => r !== undefined && r.name.replace(/\/$/, '') !== r.as.replace(/\/$/, ''));
+      const byWindows = respelled.filter((r) => r.field === null).map((r) => r.name);
+      const byFields = respelled.filter((r) => r.field !== null).map((r) => r.name);
+      const how = (byWindows.length ? ` (as Windows writes ${byWindows.join(', ')})` : '')
+        + (byFields.length === 1 ? ` (as the Unicode Path extra field of ${byFields[0]} names it)` : '')
+        + (byFields.length > 1 ? ` (as the Unicode Path extra fields of ${byFields.join(', ')} name them)` : '');
       reject('FAIL', 'FILE-UNDECLARED',
-        `${folder === '' ? 'the package\'s root' : `${folder}/`} holds ${list}, which git takes for a repository though nothing there is named .git${respelled.length ? ` (as Windows writes ${respelled.join(', ')})` : ''}: a git command run in it, or in a folder below, obeys that repository's config, which can name a hook or an fsmonitor to run. It must never be packaged - a package is a research corpus, not a repository`,
-        { kind: 'a folder git takes for a repository', path: listedAs.get(paths[0]) ?? paths[0], remedy: 'regenerate the artifact with a producer that excludes it' });
+        `${folder === '' ? 'the package\'s root' : `${folder}/`} holds ${list}, which git takes for a repository though nothing there is named .git${how}: a git command run in it, or in a folder below, obeys that repository's config, which can name a hook or an fsmonitor to run. It must never be packaged - a package is a research corpus, not a repository`,
+        { kind: 'a folder git takes for a repository', path: listedAs.get(paths[0])?.name ?? paths[0], remedy: 'regenerate the artifact with a producer that excludes it' });
     }
 
     // A path the kit reads by name, spelled another way (independent audit 2026-11-04, F03;
@@ -358,14 +385,21 @@ export function validateArtifact({
     // filesystem that does not fold case has no such path either. Judged from the names alone,
     // so the verdict is the same on every machine. A name Windows writes as such a path - its own
     // spelling included, `BRIEF.md.` written as `BRIEF.md` - is that path there and another elsewhere.
-    for (const { name, as } of [...files, ...folders]) {
+    for (const reading of [...files, ...folders]) {
+      const { name, as, field } = reading;
       const variant = as === name ? spelledAnotherWay(name) : kitPathWritten(as);
       if (variant === null) continue;
       spelledOtherwise = true;
+      // A field naming the path as the kit spells it is that path wherever an extractor reads the field.
+      if (field !== null && variant.spelled.replace(/\/$/, '') === variant.path) {
+        reject('FAIL', 'ZIP-PATH', `${subject(reading)} is ${variant.path} to an extractor that reads the field, and another file to one that does not, so the package would mean one thing on one machine and another on the next`,
+          { kind: `${variant.path}, named by a Unicode Path field`, path: name, remedy: 'this package is not safe to extract; regenerate it from the original corpus' });
+        continue;
+      }
       const whole = as === name ? variant.spelled === name.replace(/\/$/, '') : variant.spelled === as;
-      const subjectText = as !== name ? `${name}, which Windows writes as ${as},` : whole ? name : `${name} sits in ${variant.spelled}, and ${variant.spelled}`;
+      const subjectText = as !== name ? subject(reading) : whole ? name : `${name} sits in ${variant.spelled}, and ${variant.spelled}`;
       reject('FAIL', 'ZIP-PATH', `${subjectText} is ${variant.path} spelled another way, ${twoMeanings(variant.path)}`,
-        { kind: `${variant.path} spelled another way`, path: name, remedy: `spell it exactly ${variant.path}, then package the project again` });
+        { kind: `${variant.path} spelled another way`, path: name, remedy: field === null ? `spell it exactly ${variant.path}, then package the project again` : 'this package is not safe to extract; regenerate it from the original corpus' });
     }
   };
   // Where the validation stops early once the container is open, the names are judged first (R4-F6, above).

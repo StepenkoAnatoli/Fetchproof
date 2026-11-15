@@ -144,3 +144,113 @@ directory and the local headers before a byte is inflated, as every structural r
   in hand, whether to read that one code page.
 - An extractor in use writes a short name's alias, or takes an entry's type from a field the reader does not read: judge
   it there.
+
+## Amendment, 2026-11-15 - an entry's type is judged as every extractor reads one, an extra block is read whole within a limit, and the names a field gives are judged
+
+Prompted by the phase-2 review of the remote route, round 5, 2026-11-14: R5-F1, which fired this record's last trigger
+(an extractor in use "takes an entry's type from a field the reader does not read"), R5-F2 (the cost of reading the extra
+blocks, a regression of this record's commit) and R5-F4 (what a Unicode Path field names, hidden by the kind).
+
+1. **An entry's type is judged as every extractor reads one** (R5-F1). The reader read a type from the high 16 bits of
+   the external attributes of an entry made by Unix (host 3) alone, so an entry an extractor writes as a symbolic link
+   passed as a file when another host made it or an extra field gave its type, and a package carrying one validated PASS
+   with building authorized. What each extractor reads for a type, from its source (read 2026-11-14 and 2026-11-15; what
+   the external attributes mean is the host's to say, APPNOTE 6.3.10, 4.4.2 and 4.4.15):
+   - **Info-ZIP's UnZip 6.0** takes the mode from the high 16 bits for an entry made by Unix, VMS, Atari, BeOS, AtheOS and
+     a few more, and where those are 0 from an ASi Unix extra field in the directory record (0x756e, "ASi UNIX" in APPNOTE
+     4.6.1: a CRC-32, then "the standard Unix st_mode field from struct stat", Info-ZIP's `proginfo/extrafld.txt`); for an
+     entry made by FAT it keeps the high 16 bits where their owner bits agree with the DOS bits (`unix/unix.c`, `mapattr`,
+     350-488). It writes a link where the mode says one for an entry made by FAT or by a host it trusts with links - Unix,
+     Atari, AtheOS, BeOS, VMS (`SYMLINK_HOST`, `unzpriv.h` 2757) - and makes no device and no FIFO. The review's verifier
+     ran it (UnZip 6.00 with SYMLINKS): real links for FAT with 0o120644, and 0o120444 with the read-only bit, for hosts 2,
+     5, 16 and 30, and for the ASi field.
+   - **7-Zip 26.06** reads the external attributes of an entry made by FAT or NTFS whole, as Windows attributes - hosts 0
+     and 11 as 7-Zip and Info-ZIP number them (`ZipHeader.h`, `unzpriv.h`), where APPNOTE gives NTFS 10, which 7-Zip reads
+     as TOPS-20 and gives no attributes - and of one made by Unix the high 16 bits (`ZipItem.cpp`, `GetWinAttrib`,
+     331-369), and writes the body of an entry under 4 KiB as a link where the high 16 bits say a link
+     (`IsLinuxSymLink`) or where Windows' reparse-point attribute, 0x400, is set (`IsReparse`, the body read as reparse
+     data) (`ArchiveExtractCallback.cpp` 1589-1602, `SetLink` 2222-2240); links are on unless `-snl-` turns them off
+     (`ArchiveCommandLine.cpp` 1624-1626).
+   - **libarchive 3.7.2** takes the mode from the high 16 bits for an entry made by Unix (`slurp_central_directory`,
+     3866-3881), and from the external attributes an xl field (0x6c78, libarchive's own, which APPNOTE does not name)
+     gives after its bitmap, in the directory record or the local header (`process_extra`, 677-793); its writer makes
+     links, and devices and FIFOs where the mode says so (`archive_write_disk_posix.c` 2375-2385, 2426-2445, 2464-2466),
+     though its ZIP reader makes a FIFO a file (1047-1050).
+   - **Python 3.14.7's zipfile** writes files and folders alone (`_extract_member`, 1893-1950).
+
+   Each source is read now for every entry, whatever host made it (`specialTypeProblem`, `fieldMode`): the high 16 bits
+   of the external attributes as a Unix mode, the reparse-point bit in them, an ASi Unix field's mode, and an xl field's
+   external attributes, in either header. An entry any of them gives a type other than none, a file or a folder - a link,
+   a device, a FIFO, a socket - is `ZIP-SPECIAL-ENTRY`, "an entry that is not a regular file", as one made by Unix was.
+   A superset on purpose: the readings differ by extractor, by build and by switch, a package travels to extractors the
+   reader does not know, and none of these types has a place in a research artifact.
+2. **An extra block is walked once, within a limit of records** (R5-F2). The reader built an object for every record of
+   an entry's extra block before it asked for the field it reads, and walked a block once for each question: 5,000
+   entries of 16,383 empty records each, within every limit, were 82 million objects and held `openZip` about 34 s before
+   anything was refused, about 68 s with the local blocks packed too (the review's runs), and `fetch_corpus` validates on
+   the MCP server's own event loop. A block is walked once for the three fields this reader reads - the Unicode Path, the
+   ASi Unix and the xl - with nothing made for a record stepped over, and no further than `ZIP_LIMITS.maxExtraRecords`,
+   64 records (`readExtraBlock`): a block holding more is refused, a `ZIP-SIZE-LIMIT` of the kind "an extra block over the
+   record limit". APPNOTE 6.3.10 names 59 kinds of record (22 in 4.5.2, 37 in 4.6.1) and a writer puts one of each kind it
+   uses in a block, so no writer needs 64; and every extractor reads a block to its end (a block is a list of records,
+   each an id and a size, APPNOTE 4.5.1), so one read here in part could hold, past the part, a field naming another file
+   or another type. Counted in the test, never timed: `openZip` reads no more two-byte fields for an entry than four
+   walks of a block of 128 records make, however many records its blocks hold.
+3. **The names a Unicode Path field gives are judged as names are** (R5-F4, with ADR-0263's amendment of this date). The
+   refusal of a field naming another file named the entry and was all that judged the field, under one kind with every
+   name past ASCII not flagged UTF-8, so 101 such names, or 101 fields naming harmless files, hid a field naming
+   `project/.git/config`, `GATE_OFF` or a second brief (the review's verifier). The problem carries the names the entry's
+   fields give, and the checks that read names alone judge each of them, and each as Windows writes it, as they judge a
+   refused name's Windows readings ("project/docs/a.md, whose Unicode Path extra field names project/.git/config,
+   carries a .git segment"), each under the kind of what it finds. A field naming a path the kit reads, as the kit
+   spells it, is that path to an extractor that reads the field and another file to one that does not: a `ZIP-PATH` of
+   its own kind. A field's name longer than an entry name may be is not judged; its refusal names it.
+
+The kind "a name an extractor writes otherwise" is two now, one for each road (ADR-0263, amended 2026-11-15).
+
+**Freeze (ADR-0117).** One new refusal, an extra block over the record limit, and the limit it is, a key of the exported
+`ZIP_LIMITS`: the freeze is lifted for both by the owner's instruction of 2026-11-06 to do every fix the audits and the
+reviews found (the brief `fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words") and the owner's decisions of
+2026-11-08 (`fetchproof-audit-rest-owner-decisions.md`, D4: keep the freeze, record the lift per item). The type rule
+refuses with the code and kind it had, for more entries, as a bug fix: the rule refused a link, and read a type one way
+of four. A field's names draw the problems of the codes the name checks have. No code, flag or format is added.
+
+Rejected:
+
+- **Reading a type only as an extractor in use writes it** - FAT by its owner bits for UnZip, Windows' attributes for
+  7-Zip, the xl field only where it says Unix. One rule where each extractor has its own, and each build and switch
+  another (UnZip's SYMLINKS, 7-Zip's `-snl-`); a package travels.
+- **Refusing every entry made by a host but Unix, FAT or NTFS, or every entry carrying an ASi or xl field, or a mode in
+  the high bits of one made by FAT.** Writers mark files so: Python's zipfile on Windows writes a file's mode in the high
+  bits of an entry made by FAT (run 2026-11-15), as PKZIP for Unix did (UnZip's `mapattr` says so), and libarchive, given
+  its `experimental` option, an xl field in each local header (`archive_write_set_format_zip.c`, read 2026-11-15); a
+  package of files would be refused for a field that says "file".
+- **Refusing the reparse-point bit only with a body that parses as reparse data.** The extractor parses the body, not the
+  reader, and no research file carries Windows' reparse attribute.
+- **A cheaper walk with no limit.** A walk that makes nothing is still 16,383 steps for each block of each entry, about
+  164 million for the review's package with both blocks packed; and a block read in part leaves, past the part, a field
+  every extractor reads.
+- **A test timed by the clock.** On a loaded two-core machine a clock proves no bound; a count does.
+
+Consequences:
+
+- A package carrying an entry UnZip, 7-Zip or libarchive writes as a link, a device or a FIFO is FAIL on every machine and
+  authorizes nothing, however its host or its fields mark it; a package of files and folders, however marked, is
+  unchanged. A mode in the high bits of an entry made by FAT, an ASi field of a file, libarchive's xl field, 7-Zip's
+  Windows attributes and GitHub's artifact wrapper travel, by test: upload-artifact zips with archiver, whose
+  compress-commons marks an entry made by Unix with a file's mode and the DOS archive bit (`setUnixMode`, read
+  2026-11-15); the kit's producer marks each entry made by FAT, with no attributes. And by run, 2026-11-15: ZIPs written
+  on this machine by Python 3.14.7's zipfile, Windows' tar.exe (bsdtar 3.7.2) and `git archive` 2.55 open with no
+  problem, as they did on the parent.
+- What a legitimate package may lose: an entry a writer marked with Windows' reparse-point attribute, or with a link's,
+  a device's or a FIFO's mode in a field it never meant as a type; and an extra block of more than 64 records, which no
+  writer above makes.
+- A FAIL report lists what a Unicode Path field names - a `.git`, a repository, `GATE_OFF`, a second brief - however many
+  refusals come before it; no verdict moves by them.
+- Not covered: an entry 7-Zip or libarchive writes as a folder where the reader takes it for a file (the DOS folder bit,
+  or a folder's mode, on a name with no trailing slash; `ZipItem.cpp`, `IsDir`), which such an extractor writes as an
+  empty folder in the file's place; and a type read from a field none of these extractors reads.
+
+Trigger to revisit: an extractor in use is found to read an entry's type from another field or by another rule - read it
+there; a real package is refused for the record limit or for the reparse-point bit - decide, with the case in hand. The
+rest of this record stands.

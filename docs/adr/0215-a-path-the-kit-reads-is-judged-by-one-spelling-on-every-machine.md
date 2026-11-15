@@ -523,3 +523,53 @@ Trigger to revisit: a real name needs a run of more than 30 marks or an NFKC pas
 in hand; a filesystem the kit meets folds U+0345 another way that matters - revisit decision 2; a shell the kit names
 reads a character `printsInCommand` admits - the printers' rule moves, and these commands with it. The rest of this record
 stands.
+
+## Amendment, 2026-11-15 - the reader counts a run of marks as the key does, U+FF9E and U+FF9F with them, in one pass
+
+Prompted by the phase-2 review of the remote route, round 5, 2026-11-14: R5-F3 (a regression of round 4's bound) and
+R5-F5 (two code points past it).
+
+1. **A run is counted as the key counts it** (R5-F3). `checkEntryName` tested the bound on the name as written and
+   `pathKey` with its default-ignorable code points dropped, so `A`, 30 marks, a zero-width space, one more mark and `.md`
+   was admitted, and keyed as written - a run of 31 to the key - so its own upper case was a name of its own: such a pair
+   validated PASS with building authorized and was one file on NTFS, where tar.exe, UnZip and Python's zipfile each wrote
+   22 of 23 files, one twin holding the other's bytes (the review's verifier, seven variants of mark, splitter and
+   split). The round-4 amendment's "a package's names keep the keys they had" was untrue for such a name. The reader
+   drops the default-ignorable code points before it counts, as the key does, so every name it admits is folded whole and
+   keeps its key; the producer asks the same function, so it refuses such a name before it writes.
+2. **U+FF9E and U+FF9F are counted with the marks** (R5-F5). The round-4 amendment left them to the length bound; but each
+   decomposes to a mark of class 8, so a segment of 512 pairs of U+0316 and U+FF9E, 1,024 units, passed the bound and was
+   a run of 1,024 to put in order, and a recorded name of many such segments folded about a second a megabyte (the
+   review's runs: `pathKey` 2.8 s over 1,000 segments, `ledgerNamesSpelledAnotherWay` 3.5 s). They count now, in the key
+   and in the reader: a segment holding a run of more than 30 of them and the marks is keyed as written, and an entry name
+   holding one is refused.
+3. **The count is one pass** (found 2026-11-15 while fixing R5-F5). The pattern for 31 marks was tried again at each mark
+   of a run, about n*n/2 looks for a run of n, so a name of runs of 30 marks cost the test itself about as much as the fold
+   it guards; `longMarkRun` looks at each mark once.
+
+Counted in the tests, never timed: no run of more than 30 marks, U+FF9E and U+FF9F among them, reaches `normalize` for
+the review's name or a ledger of them, and the verifier's seven split runs are refused. Measured 2026-11-15 on this
+machine, loaded, by run, over 4 MB ledgers: the review's name keys at about 70 ms a megabyte, where it took 580 to 900,
+as an ASCII name does (56 to 120); a name of runs of 30 marks, the most the bound folds, at 160 to 370 ms a megabyte,
+where it took 1,000 to 1,900. The fold stays linear in what it is given: a ledger at the reader's 128 MB entry limit
+costs its names about 10 s in ASCII and at most about 45 s in runs of 30 marks (from those rates, not run), where the
+review's name cost about two minutes.
+
+**Freeze (ADR-0117).** Bug fixes: the refusal is round 4's, "a name holding a long run of combining marks", for the names
+it was meant to hold. No code, flag or format is added.
+
+Rejected:
+
+- **Keying a long-run segment with its case folded**, the review's other fix. The segment would still be keyed apart
+  from its NFKC spelling, and an entry name past the bound would still be admitted.
+- **Leaving U+FF9E and U+FF9F to the length bound.** The length bounds a segment at 1,024 units, a run of 1,024 to order.
+- **A cap on the units one `pathKey` call folds**, the review's second fix. With the two counted, each segment folds a
+  bounded run, so a name costs what its length does; a cap would key a long recorded name as written, a name of its own.
+
+Consequences:
+
+- An entry name holding a run of more than 30 marks once its default-ignorable code points are dropped, or one counting
+  U+FF9E and U+FF9F, is refused, where it was admitted and keyed as written; no word needs one.
+- A recorded name holding such a run keys as written and matches its own spelling alone, as one of 31 marks did.
+
+Trigger to revisit: as above. The rest of this record stands.

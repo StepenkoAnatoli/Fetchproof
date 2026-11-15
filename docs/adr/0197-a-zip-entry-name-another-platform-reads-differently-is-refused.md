@@ -105,3 +105,43 @@ inflated, and the audit's baseline package still PASSes.
   or a fold too wide: reconsider the shape list or narrow the key, with the case in hand.
 - A filesystem or extractor in use is found to alias a name these rules accept: add the shape, and
   the probe that shows it.
+
+## Amendment, 2026-11-15 - the device names are the one set the kit's writer refuses, CONIN$ and CONOUT$ among them
+
+Found 2026-11-14 by the writer of the fix to the phase-2 review of the tests and harness, round 3, finding 1, whose
+smallest fix said to mirror the writer's set here.
+
+Decision 1 refused a segment that is a Windows device name - CON, PRN, AUX, NUL, COM0 to COM9, LPT0 to LPT9, and COM or
+LPT with a superscript 1 to 3. Microsoft's documentation lists CONIN$ and CONOUT$ among the DOS device names too
+("RtlIsDosDeviceName_U function", 2023-08-30), and ADR-0267's amendment of 2026-11-14 added both to the set the kit's
+writer refuses (`WINDOWS_DEVICE_NAME`, `core.mjs`) and left this rule a set of its own, so an entry
+`project/docs/CONOUT$` validated, and an extractor on Windows may write it to the console and not a file.
+
+1. **The rule takes the writer's set** (`checkEntryName` asks `WINDOWS_DEVICE_NAME`, which `core.mjs` exports): CON, PRN,
+   AUX, NUL, CONIN$, CONOUT$, COM0 to COM9, LPT0 to LPT9, and COM or LPT with a superscript 1 to 3, alone or with an
+   extension, in any case. One set for both, so the two cannot drift. The colon after a device's name, which the set also
+   takes, is refused here before it: no entry name holds a colon (decision 1).
+2. **The words claim the documentation, no more**: the name is a device's in Microsoft's documentation, so an extractor
+   there may write to the device and not a file - where they said a write there reaches the device, which Windows 11
+   does not do for every such name (round 3's finding 6 found a name with an extension, COM0 and LPT0 written as files
+   there, for the writer's words).
+
+ADR-0267's amendment says this rule's set lacks CONIN$ and CONOUT$, and reads its decision 1, "the set ADR-0197 refuses
+for a ZIP entry", as that set and the two; that holds no longer - the set is one, and decision 1 reads as written.
+
+**Freeze (ADR-0117).** A bug fix: decision 1 refuses a Windows device's name, and the set lacked two. No code, flag or
+format is added; the producer asks the same function, so it refuses the two names before it writes
+(`UNPACKAGEABLE_NAME`).
+
+Rejected:
+
+- **Adding the two to a set of this rule's own**, as decision 1 had it. Two copies of one list is how the two drifted.
+
+Consequences:
+
+- A package holding an entry named CONIN$ or CONOUT$, in any case or with an extension, is FAIL, where it validated; a
+  project holding such a file cannot be packaged until it is renamed. None of the 1,919 files tracked in this repository
+  is so named (read 2026-11-15).
+
+Trigger to revisit: as above; and Microsoft's list of device names changes - the one set moves, and both rules with it.
+The rest of this record stands.

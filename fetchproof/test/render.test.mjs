@@ -316,7 +316,7 @@ const WORDS = 'a sentence that names a program: no command';
 const GUARD = { [IN_COMMAND]: 'printsInCommand(', [CAPTURE]: 'capturePath(', [ALPHABET]: 'NAME_ALPHABET' };
 const PRINTED = {
   'lib/artifact-validator.mjs': [
-    ["git takes for a repository though nothing there is named .git${respelled.length ? ` (as Windows writes ${respelled.join(', ')})` : ''}", WORDS],
+    ["git takes for a repository though nothing there is named .git${how}", WORDS],
   ],
   'lib/artifact.mjs': [
     ["${flag} \"${text}\"", IN_COMMAND],

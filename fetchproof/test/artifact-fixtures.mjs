@@ -49,6 +49,10 @@ import { tempDir, makePassingProject } from './harness.mjs';
  *                  a reader judges an unflagged name past ASCII by another rule (ADR-0271)
  *   `localExtra`, `centralExtra`  extra-field records appended to the local header's and the
  *                  directory record's extra field, as they are
+ *   `host`         the host byte of "version made by" (3 Unix by default with `unixMode`, else 0
+ *                  FAT), so an entry another host made can carry a mode too
+ *   `externalAttributes`  the directory record's four bytes of external attributes, as they are
+ *                  (by default the mode `unixMode` gives, in the high 16 bits)
  */
 export function rawZip(entries) {
   const locals = [];
@@ -100,9 +104,9 @@ export function rawZip(entries) {
 
     const head = Buffer.alloc(46);
     head.writeUInt32LE(0x02014b50, 0);
-    // The high byte of versionMadeBy is the source filesystem. 3 is Unix, and only a
-    // Unix-made entry carries a mode the reader will read.
-    head.writeUInt16LE(entry.unixMode === undefined ? 20 : (3 << 8) | 20, 4);
+    // The high byte of versionMadeBy is the source filesystem: 3 is Unix, 0 FAT. An extractor
+    // reads a mode in the external attributes whatever host made the entry (ADR-0271, amended).
+    head.writeUInt16LE(((entry.host ?? (entry.unixMode === undefined ? 0 : 3)) << 8) | 20, 4);
     head.writeUInt16LE(20, 6);
     head.writeUInt16LE(flags, 8);
     head.writeUInt16LE(method, 10);
@@ -116,7 +120,7 @@ export function rawZip(entries) {
     head.writeUInt16LE(0, 32);
     head.writeUInt16LE(0, 34);
     head.writeUInt16LE(0, 36);
-    head.writeUInt32LE(entry.unixMode === undefined ? 0 : (entry.unixMode << 16) >>> 0, 38);
+    head.writeUInt32LE(entry.externalAttributes ?? (entry.unixMode === undefined ? 0 : (entry.unixMode << 16) >>> 0), 38);
     head.writeUInt32LE(offset, 42);
     central.push(head, name, centralExtra);
 

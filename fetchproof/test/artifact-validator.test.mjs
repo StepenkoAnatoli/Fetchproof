@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 import zlib from 'node:zlib';
 import { test, describe, assert, fs, path, os, cleanup, tempDir, requirePython, makeProject, withinCost } from './harness.mjs';
 import { sha256, canonicalJson } from '../lib/core.mjs';
-import { validateArtifact, authorizationProblems, SUPPORTED_FORMAT_MAJOR } from '../lib/artifact-validator.mjs';
+import { validateArtifact, authorizationProblems, ledgerNamesSpelledAnotherWay, SUPPORTED_FORMAT_MAJOR } from '../lib/artifact-validator.mjs';
 import { legacyBriefInputsHash } from '../lib/artifact-state.mjs';
 import { renderBrief, briefSection, JUDGED_SECTIONS, TODO_MARK } from '../lib/brief.mjs';
 import { readCorpus } from '../lib/corpus.mjs';
@@ -2072,8 +2072,8 @@ test('the fold is never handed a run of more than 30 marks, folds a deep name in
   assert.equal(checkEntryName(`project/${cp(0xfdfa).repeat(57)}`).kind, 'a name over the length limit once folded');
 
   // The facts the bounds rest on, read again on this Node: the code points whose NFKC holds a slash, and the two outside
-  // the marks that decompose to marks alone (to one of class 8), and so join the runs on either side - within the
-  // 1,024 units a fold is handed at most, and never across a slash.
+  // the marks that decompose to marks alone (to one of class 8), and so join the runs on either side - which the bound
+  // counts with the marks since round 5's R5-F5 (below).
   const slashing = [];
   const joining = [];
   for (let point = 0x80; point <= 0x10ffff; point += 1) {
@@ -2208,6 +2208,243 @@ test('a ledger whose first line follows a byte-order mark is read by the name re
   assert.equal(result.status, 'FAIL');
   assert.ok(result.errors.some((e) => e.code === 'ZIP-PATH' && e.message.includes(`the package holds it only as ${capture.name}`)), JSON.stringify(result.errors.map((e) => e.code)));
   assert.ok(!result.errors.some((e) => e.code === 'LEDGER-INVALID'), 'the chain check ran over a copy that is never written after the refusal');
+});
+
+/** An Info-ZIP Unicode Path extra field (0x7075) on an entry named `header`, naming `named`: version 1, the header's CRC-32. */
+function unicodePathField(header, named) {
+  const name = Buffer.from(named, 'utf8');
+  const field = Buffer.alloc(9 + name.length);
+  field.writeUInt16LE(0x7075, 0);
+  field.writeUInt16LE(5 + name.length, 2);
+  field.writeUInt8(1, 4);
+  field.writeUInt32LE(crc32(Buffer.from(header, 'utf8')), 5);
+  name.copy(field, 9);
+  return field;
+}
+
+// The phase-2 review of the remote route, round 5, 2026-11-14, R5-F1: the reader took an entry's type from the external
+// attributes of an entry made by Unix alone, so an entry an extractor writes as a symbolic link passed as a file when
+// another host made it, or an extra field gave its type: Info-ZIP's UnZip wrote a link for one made by FAT whose owner
+// bits agree with its DOS bits, by VMS, Atari, BeOS or AtheOS, or carrying an ASi Unix field (0x756e) with a link's mode
+// (the verifier's run); 7-Zip reads the external attributes of one made by FAT or NTFS too, and takes Windows'
+// reparse-point bit for a link's data; libarchive reads the xl field (0x6c78) of either header. Each source is read now,
+// whatever host made the entry, and any type but a file's or a folder's is refused; the shapes writers give a file -
+// a mode in the high bits of an entry made by FAT (Python's zipfile on Windows), an ASi field, libarchive's own xl field,
+// 7-Zip's Windows attributes, GitHub's artifact wrapper - still travel (ADR-0271, amended).
+test('an entry an extractor writes as a link, a device or a FIFO is refused whatever host made it or field gives its type, and a file as each writer marks one travels (the phase-2 review of the remote route, round 5, 2026-11-14, R5-F1)', () => {
+  const NL = String.fromCharCode(10);
+  const high = (mode, low = 0) => ((mode << 16) | low) >>> 0;
+  // ASi: tag, size, the CRC-32 of the rest, the mode, a size or device, a uid, a gid (Info-ZIP's extrafld.txt).
+  const asi = (mode) => {
+    const field = Buffer.alloc(18);
+    field.writeUInt16LE(0x756e, 0);
+    field.writeUInt16LE(14, 2);
+    field.writeUInt16LE(mode, 8);
+    field.writeUInt32LE(crc32(field.subarray(8)), 4);
+    return field;
+  };
+  // xl, as libarchive writes it: a bitmap of 7, then the version made by, the internal and the external attributes.
+  const xl = (external, system = 3) => {
+    const field = Buffer.alloc(13);
+    field.writeUInt16LE(0x6c78, 0);
+    field.writeUInt16LE(9, 2);
+    field.writeUInt8(7, 4);
+    field.writeUInt16LE((system << 8) | 20, 5);
+    field.writeUInt32LE(external, 9);
+    return field;
+  };
+  const note = (shape) => ({ name: 'project/docs/note.md', data: text(`../research/BRIEF.md${NL}`), ...shape });
+  const refused = {
+    'a link made by FAT, its owner bits agreeing with its DOS bits (UnZip)': note({ host: 0, externalAttributes: high(0o120644) }),
+    'a read-only link made by FAT (UnZip)': note({ host: 0, externalAttributes: high(0o120444, 0x1) }),
+    'a link made by BeOS (UnZip)': note({ host: 16, externalAttributes: high(0o120777) }),
+    'a link made by VMS (UnZip)': note({ host: 2, externalAttributes: high(0o120777) }),
+    'a link made by Atari (UnZip)': note({ host: 5, externalAttributes: high(0o120777) }),
+    'a link made by AtheOS (UnZip)': note({ host: 30, externalAttributes: high(0o120777) }),
+    'a link made by FAT, its owner bits not its DOS bits (7-Zip)': note({ host: 0, externalAttributes: high(0o120777) }),
+    // 7-Zip and Info-ZIP number NTFS 11 (`ZipHeader.h`, `unzpriv.h`), APPNOTE 10 (4.4.2.2); each is read alike.
+    'a link made by NTFS, 11 as 7-Zip numbers it (7-Zip)': note({ host: 11, externalAttributes: high(0o120777) }),
+    'a link made by NTFS, 10 as APPNOTE numbers it': note({ host: 10, externalAttributes: high(0o120777) }),
+    'a reparse point made by FAT (7-Zip)': note({ host: 0, externalAttributes: 0x420 }),
+    'a link in an ASi field, the external attributes empty (UnZip)': note({ host: 3, externalAttributes: 0, centralExtra: asi(0o120777) }),
+    'a link in an xl field of the local header (libarchive)': note({ host: 0, localExtra: xl(high(0o120777)) }),
+    'a device in an xl field of the directory record (libarchive)': note({ host: 3, externalAttributes: high(0o100644), centralExtra: xl(high(0o020644)) }),
+    'a FIFO made by Atari': note({ host: 5, externalAttributes: high(0o010644) }),
+  };
+  for (const [label, entry] of Object.entries(refused)) {
+    const result = validateArtifact({ file: writeFixture(scratch, `type-${label.replace(/[^A-Za-z0-9]+/g, '-')}`, seal([...copyPayload(approved.payload), entry], clone(approved.manifest))), tempRoot: scratch });
+    assert.equal(result.status, 'FAIL', `${label}: ${JSON.stringify(result.errors.slice(0, 2))}`);
+    assert.equal(result.buildAuthorized, false, label);
+    assert.ok(result.errors.some((e) => e.code === 'ZIP-SPECIAL-ENTRY' && e.path === entry.name), `${label}: ${JSON.stringify(result.errors.slice(0, 2))}`);
+  }
+  const travels = {
+    "a read-only file made by FAT, its mode in the high bits (Python's zipfile on Windows, PKZIP for Unix)": note({ host: 0, externalAttributes: high(0o100444, 0x21) }),
+    'a file made by Unix with an ASi field of a file': note({ host: 3, externalAttributes: high(0o100644), centralExtra: asi(0o100644) }),
+    'a file as libarchive writes one with its experimental option, an xl field in its local header': note({ host: 3, externalAttributes: high(0o100644), localExtra: xl(high(0o100644)) }),
+    'a file made by FAT with Windows attributes (7-Zip on Windows)': note({ host: 0, externalAttributes: 0x20 }),
+    // GitHub's artifact wrapper: upload-artifact zips with archiver, whose compress-commons marks a file made by Unix,
+    // its mode a regular file's in the high bits and the DOS archive bit in the low (`setUnixMode`).
+    "a file as GitHub's artifact wrapper marks one (archiver, compress-commons)": note({ host: 3, externalAttributes: high(0o100644, 0x20) }),
+  };
+  for (const [label, entry] of Object.entries(travels)) {
+    const result = validateArtifact({ file: writeFixture(scratch, `type-${label.replace(/[^A-Za-z0-9]+/g, '-')}`, seal([...copyPayload(approved.payload), entry], clone(approved.manifest))), tempRoot: scratch });
+    assert.equal(result.status, 'PASS', `${label}: ${JSON.stringify(result.errors.slice(0, 2))}`);
+    assert.equal(result.buildAuthorized, true, label);
+  }
+});
+
+// The phase-2 review of the remote route, round 5, 2026-11-14, R5-F2: the reader built an object for every record of
+// every entry's extra block before it looked for a Unicode Path field, so 5,000 entries each holding 16,383 empty records
+// - 82 million objects - held openZip 34 s before anything was refused, and fetch_corpus validates on the MCP server's
+// own event loop. A block is read now without anything made for a record it steps over, and no further than
+// ZIP_LIMITS.maxExtraRecords records; one holding more is refused, since every extractor reads a block to its end
+// (ADR-0271, amended). Counted, not timed: openZip reads no more two-byte fields for an entry than four walks of a block
+// of 128 records make, however many records its blocks hold.
+test('an extra block is read at a cost bounded for each entry, and one of more records than the limit is refused (the phase-2 review of the remote route, round 5, 2026-11-14, R5-F2)', () => {
+  const empty = (count) => Buffer.alloc(4 * count);   // records of id 0 and size 0, the review's
+  const entries = Array.from({ length: 200 }, (_, i) => ({ name: `project/docs/n${String(i).padStart(3, '0')}.md`, data: text('x'), centralExtra: empty(16383), localExtra: empty(16383) }));
+  const bytes = rawZip(entries);
+  const read = Buffer.prototype.readUInt16LE;
+  const bound = entries.length * 4 * 2 * 128;
+  let reads = 0;
+  Buffer.prototype.readUInt16LE = function counting(...args) {
+    reads += 1;
+    // Stopped here, so a reader that walks every record fails in a moment rather than after all of them.
+    if (reads > bound) throw new Error(`openZip read more than ${bound} two-byte fields for ${entries.length} entries`);
+    return read.apply(this, args);
+  };
+  let zip;
+  try { zip = openZip(bytes); } finally { Buffer.prototype.readUInt16LE = read; }
+  // The limit: past the 59 kinds of record APPNOTE names (6.3.10, 4.5.2 and 4.6.1), within the bound above.
+  const limit = ZIP_LIMITS.maxExtraRecords;
+  assert.ok(Number.isInteger(limit) && limit >= 59 && limit < 128, `the record limit is ${limit}`);
+  const overLimit = zip.problems.filter((p) => p.code === 'ZIP-SIZE-LIMIT' && p.kind === 'an extra block over the record limit');
+  assert.equal(overLimit.length, entries.length, 'one problem for each entry, its two blocks saying one thing');
+  assert.ok(overLimit.every((p) => p.detail.includes(`of more than ${limit} records`)), overLimit[0]?.detail);
+  // A field within the limit is read wherever it sits; one past it is never needed, its block refused.
+  const field = unicodePathField('a.md', 'project/.git/config');
+  assert.deepEqual(openZip(rawZip([{ name: 'a.md', data: text('a'), centralExtra: empty(limit) }])).problems, []);
+  assert.deepEqual(openZip(rawZip([{ name: 'a.md', data: text('a'), centralExtra: Buffer.concat([empty(limit - 1), field]) }])).problems.map((p) => p.kind), [artifactZip.UNICODE_PATH_KIND]);
+  assert.deepEqual(openZip(rawZip([{ name: 'a.md', data: text('a'), localExtra: Buffer.concat([empty(limit), field]) }])).problems.map((p) => p.kind), ['an extra block over the record limit']);
+  // And the validator says so, listing the first hundred of the kind.
+  const result = validateArtifact({ file: writeFixture(scratch, 'extra-records', bytes), tempRoot: scratch });
+  assert.equal(result.status, 'FAIL');
+  assert.equal(result.errors.filter((e) => e.code === 'ZIP-SIZE-LIMIT' && e.path !== null).length, 100);
+});
+
+// The phase-2 review of the remote route, round 5, 2026-11-14, R5-F3: checkEntryName counted a run of marks on the name as
+// written and pathKey with its default-ignorable code points dropped, so A, 30 marks, a zero-width space, one more mark and
+// .md was admitted, and keyed as written - its own upper case a name of its own - and a pair of such names one letter case
+// apart validated PASS with building authorized and was one file on NTFS. The reader counts a run as the key does now, so
+// a package's names keep the keys they had (ADR-0215, amended).
+test('a run of marks split by a default-ignorable code point is one run to the reader as to the key (the phase-2 review of the remote route, round 5, 2026-11-14, R5-F3)', () => {
+  const NL = String.fromCharCode(10);
+  const cp = (...points) => String.fromCodePoint(...points);
+  // The verifier's seven: two marks; a zero-width space, a non-joiner, a word joiner, a soft hyphen, a byte-order mark.
+  const variants = [[0x301, 0x200b, 30, 1], [0x300, 0x200b, 30, 1], [0x301, 0x200c, 30, 1], [0x301, 0x2060, 30, 1], [0x301, 0xad, 30, 1], [0x301, 0xfeff, 30, 1], [0x301, 0x200b, 16, 16]];
+  for (const [mark, splitter, before, after] of variants) {
+    const run = `${cp(mark).repeat(before)}${cp(splitter)}${cp(mark).repeat(after)}`;
+    const pair = ['A', 'a'].map((letter) => ({ name: `project/docs/${letter}${run}.md`, data: text(`${letter}${NL}`) }));
+    for (const { name } of pair) assert.equal(checkEntryName(name).kind, 'a name holding a long run of combining marks', JSON.stringify(name));
+    const result = validateArtifact({ file: writeFixture(scratch, `split-run-${mark}-${splitter}-${before}`, seal([...copyPayload(approved.payload), ...pair], clone(approved.manifest))), tempRoot: scratch });
+    assert.equal(result.status, 'FAIL', `${mark} ${splitter}: ${JSON.stringify(result.errors.slice(0, 2))}`);
+    assert.equal(result.buildAuthorized, false);
+    assert.ok(result.errors.some((e) => e.code === 'ZIP-PATH' && /a run of more than 30 combining marks/.test(e.message)), JSON.stringify(result.errors.slice(0, 2)));
+  }
+  // An unsplit run of 30 is admitted, and the key joins it with its upper case.
+  const thirty = cp(0x301).repeat(30);
+  assert.equal(checkEntryName(`project/docs/A${thirty}.md`).ok, true);
+  assert.equal(pathKey(`project/docs/A${thirty}.md`), pathKey(`project/docs/a${thirty}.md`));
+});
+
+// The phase-2 review of the remote route, round 5, 2026-11-14, R5-F4: a name past ASCII not flagged UTF-8 and a Unicode
+// Path field naming another file were refusals of one kind, so 101 such names hid a field naming project/.git/config, and
+// 101 harmless fields hid it as well: what the field named was judged by nothing but its refusal, the hundred-and-second.
+// Each road is a kind of its own now, and the names a field gives are judged as an extractor writes them, as a name is as
+// Windows writes it (ADR-0263, amended): the .git, GATE_OFF or second brief it names is a problem of that kind, listed
+// however many refusals come before it.
+test('a hundred refusals of names an extractor writes otherwise hide no Unicode Path field naming a .git, GATE_OFF or a second brief (the phase-2 review of the remote route, round 5, 2026-11-14, R5-F4)', () => {
+  const NL = String.fromCharCode(10);
+  const padded = (i) => String(i).padStart(3, '0');
+  const unflagged = Array.from({ length: 101 }, (_, i) => {
+    const raw = Buffer.concat([Buffer.from('project/docs/caf', 'utf8'), Buffer.from([0xe9]), Buffer.from(`-${padded(i)}.md`, 'utf8')]);
+    return { name: raw.toString('utf8'), nameBytes: raw, utf8Flag: false, data: text(`a${NL}`) };
+  });
+  const harmless = Array.from({ length: 101 }, (_, i) => {
+    const name = `project/docs/h${padded(i)}.md`;
+    return { name, data: text(`a${NL}`), centralExtra: unicodePathField(name, `project/docs/other-${padded(i)}.md`) };
+  });
+  const dangers = [
+    ['project/.git/config', /^project[/]docs[/]zz-note[.]md, whose Unicode Path extra field names project[/][.]git[/]config, carries a [.]git segment/],
+    ['project/research/GATE_OFF', /^project[/]docs[/]zz-note[.]md, whose Unicode Path extra field names project[/]research[/]GATE_OFF, must never be packaged/],
+    ['project/research/BRIEF.md', /^project[/]docs[/]zz-note[.]md, whose Unicode Path extra field names project[/]research[/]BRIEF[.]md, is project[/]research[/]BRIEF[.]md to an extractor that reads the field/],
+    ['project/.git./config', /names project[/][.]git[.][/]config, which Windows writes as project[/][.]git[/]config, carries a [.]git segment/],
+  ];
+  for (const [decoys, these] of [['101 unflagged names', unflagged], ['101 harmless fields', harmless]]) {
+    for (const [target, says] of dangers) {
+      const danger = { name: 'project/docs/zz-note.md', data: text(`[core]${NL}`), centralExtra: unicodePathField('project/docs/zz-note.md', target) };
+      const sealed = seal([...copyPayload(approved.payload), ...these, danger], clone(approved.manifest));
+      const result = validateArtifact({ file: writeFixture(scratch, `field-target-${decoys}-${target}`.replace(/[^A-Za-z0-9]+/g, '-'), sealed), tempRoot: scratch });
+      assert.equal(result.status, 'FAIL', `${target} behind ${decoys}`);
+      assert.equal(result.buildAuthorized, false);
+      assert.ok(result.errors.some((e) => e.path === danger.name && says.test(e.message)), `${target} behind ${decoys}: ${result.errors.at(-1)?.message}`);
+    }
+  }
+  // The two roads are two kinds: behind both hundreds, each closes a list of its own.
+  const both = validateArtifact({ file: writeFixture(scratch, 'field-target-both-roads', seal([...copyPayload(approved.payload), ...unflagged, ...harmless], clone(approved.manifest))), tempRoot: scratch });
+  const closing = both.errors.filter((e) => e.code === 'ZIP-PATH' && e.path === null).map((e) => e.message);
+  assert.deepEqual(closing, [artifactZip.ENCODING_KIND, artifactZip.UNICODE_PATH_KIND].map((kind) => `1 more ZIP-PATH problem (${kind}) was found and is not listed: a validation lists the first 100 problems of each kind`));
+});
+
+// The phase-2 review of the remote route, round 5, 2026-11-14, R5-F5: U+FF9E and U+FF9F are not marks, so the long-run bound
+// did not count them, but each decomposes to a mark of class 8: a segment of (U+0316 U+FF9E) x 512 passed the bound and
+// became a run of 1,024 marks to put in order, and a recorded name of many such segments folded about a second a megabyte.
+// They are counted with the marks now, in the key and in the reader (ADR-0215, amended). Counted, not timed: no run of more
+// than 30 of them and the marks reaches normalize, and an entry name holding one is refused.
+test('U+FF9E and U+FF9F count toward the long run of marks, in the key and in the reader (the phase-2 review of the remote route, round 5, 2026-11-14, R5-F5)', () => {
+  const NL = String.fromCharCode(10);
+  const cp = (...points) => String.fromCodePoint(...points);
+  const runs = new RegExp(String.raw`[\p{M}${cp(0xff9e, 0xff9f)}]+`, 'gu');
+  const longestRun = (value) => Math.max(0, ...[...String(value).matchAll(runs)].map((m) => [...m[0]].length));
+  const counted = (fn) => {
+    const normalize = String.prototype.normalize;
+    let longest = 0;
+    String.prototype.normalize = function counting(...args) {
+      longest = Math.max(longest, longestRun(this));
+      // Stopped here, so the old fold fails in a moment rather than after the whole name.
+      if (longest > 30) throw new Error(`normalize was handed a run of ${longest} marks, U+FF9E and U+FF9F among them`);
+      return normalize.apply(this, args);
+    };
+    try { fn(); } finally { String.prototype.normalize = normalize; }
+    return longest;
+  };
+  const bomb = cp(0x316, 0xff9e).repeat(512);
+  assert.ok(counted(() => pathKey(`project/research/raw/${Array(100).fill(bomb).join('/')}.md`)) <= 30);
+  const ledger = [1, 2].map((seq) => JSON.stringify({ seq, op: 'fetch', raw: `research/raw/${seq}/${Array(50).fill(bomb).join('/')}/x.md` })).join(NL);
+  assert.ok(counted(() => ledgerNamesSpelledAnotherWay(ledger, ['project/research/EVIDENCE.md'])) <= 30);
+  // The reader: 15 pairs are a run of 30, admitted; 16 are past the bound.
+  assert.equal(checkEntryName(`project/docs/a${cp(0x316, 0xff9e).repeat(15)}.md`).ok, true);
+  assert.equal(checkEntryName(`project/docs/a${cp(0x316, 0xff9e).repeat(16)}.md`).kind, 'a name holding a long run of combining marks');
+  assert.equal(checkEntryName(`project/docs/a${cp(0xff9f).repeat(31)}.md`).kind, 'a name holding a long run of combining marks');
+});
+
+// The phase-2 review of the tests and harness, round 3, 2026-11-14, finding 1: CONIN$ and CONOUT$ are device names in
+// Microsoft's documentation ("RtlIsDosDeviceName_U function"), and the kit's writer lacked them; its fix added them to the
+// writer's set and left the ZIP entry rule a set of its own, which still lacked them, though the finding said to mirror it,
+// so an entry project/docs/CONOUT$ validated. The rule takes the writer's set now: one set for both (ADR-0197, amended).
+test("a ZIP entry named for a Windows device is refused by the one set the kit's writer refuses, CONIN$ and CONOUT$ among them (the phase-2 review of the tests and harness, round 3, 2026-11-14, finding 1)", async () => {
+  for (const name of ['project/docs/CONIN$', 'project/docs/CONOUT$', 'project/docs/conout$.md', 'project/CoNiN$/a.md', 'project/docs/CONOUT$ .txt']) {
+    assert.equal(checkEntryName(name).kind, 'a name of a Windows device', name);
+  }
+  for (const name of ['project/docs/CONIN', 'project/docs/conout$x', 'project/docs/CONIN$$', 'project/docs/xCONOUT$']) {
+    assert.equal(checkEntryName(name).ok, true, `${name}: ${checkEntryName(name).detail}`);
+  }
+  // One set: a segment is the reader's device name exactly where it is the writer's.
+  const { WINDOWS_DEVICE_NAME } = await import('../lib/core.mjs');
+  assert.ok(WINDOWS_DEVICE_NAME instanceof RegExp, 'core.mjs exports the device set');
+  for (const segment of ['CON', 'nul.txt', 'COM0', `LPT${String.fromCodePoint(0xb9)}`, 'CONIN$', 'conout$.log', 'CONIN', 'console.md', 'COM10', 'aux.json']) {
+    assert.equal(checkEntryName(`project/docs/${segment}`).kind === 'a name of a Windows device', WINDOWS_DEVICE_NAME.test(segment), segment);
+  }
 });
 
 test('the fixture scratch directory is removed', () => {

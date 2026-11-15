@@ -804,8 +804,8 @@ export function removeRetrying(dir, { rm = fs.rmSync, sleep = sleepSync, platfor
 }
 
 // A name Windows reads as another is refused there before anything is written: a device's - CON, PRN, AUX, NUL,
-// COM0-9 or LPT0-9, or COM or LPT with a superscript 1 to 3, the names the kit refuses for a ZIP entry, and CONIN$ and
-// CONOUT$, the console's - alone or with an extension or a colon after it, or one that ends in a dot or a space,
+// COM0-9 or LPT0-9, or COM or LPT with a superscript 1 to 3, and CONIN$ and CONOUT$, the console's, the one set
+// the ZIP entry rule uses too - alone or with an extension or a colon after it, or one that ends in a dot or a space,
 // which Windows drops. Node opens every path through the long-path prefix, which turns both rules off, so
 // `export-warc --out NUL` - the Windows way to discard an output - wrote a real file named NUL and said "wrote", and
 // that file, `report.` and `report ` were ones cmd's del and PowerShell's Remove-Item could not remove (the phase-2
@@ -816,9 +816,10 @@ export function removeRetrying(dir, { rm = fs.rmSync, sleep = sleepSync, platfor
 // name only: the writers this reaches are the ones that write a name the operator gives - export-warc --out,
 // researcher-release fi-validate --report and artifact create --output - and, of the names the kit derives, a
 // request's plan and result files, named by its id, which REQUEST_ID lets be nul, con, aux, prn, com0 to com9 or
-// lpt0 to lpt9. `[$]` is a dollar sign, not the end of the name.
+// lpt0 to lpt9. `[$]` is a dollar sign, not the end of the name. Exported for the ZIP reader's `checkEntryName`, whose
+// set of its own lacked CONIN$ and CONOUT$ (round 3's finding 1 said to mirror the set there; ADR-0197, amended).
 const SUPERSCRIPT_DIGITS = String.fromCharCode(0xb9, 0xb2, 0xb3);
-const WINDOWS_DEVICE_NAME = new RegExp(`^(?:con|prn|aux|nul|conin[$]|conout[$]|com[0-9${SUPERSCRIPT_DIGITS}]|lpt[0-9${SUPERSCRIPT_DIGITS}])(?: *[.:].*)?$`, 'i');
+export const WINDOWS_DEVICE_NAME = new RegExp(`^(?:con|prn|aux|nul|conin[$]|conout[$]|com[0-9${SUPERSCRIPT_DIGITS}]|lpt[0-9${SUPERSCRIPT_DIGITS}])(?: *[.:].*)?$`, 'i');
 
 /** The code `writeFailure` names it by when Windows would read the last name of `p` as another; else null. */
 function nameWindowsReadsAsAnother(p, platform) {
