@@ -5,6 +5,38 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a merge and `git am` into a gated project are judged as `git commit` is, and `--no-verify` still bypasses
+  them; no fix the commit gate prints loses a ledger line or a capture paid for; the commit hook reads an escape, both
+  variables, a link and a config it cannot see as `lib/machine.mjs` does or stricter; a node that cannot start goes to
+  the posture; a repository git will not name is guarded; a `core.hooksPath` set for one worktree is named; and a
+  skip-worktree entry is judged from the index** (the phase-2 review of the gates and hooks, round 3, 2026-11-15,
+  findings 1 to 11; ADR-0277; ADR-0093, ADR-0112, ADR-0131, ADR-0214, ADR-0234 and ADR-0273 amended). A clean
+  `git merge`, a `git pull` that merges and `git am` ran `pre-merge-commit` and `pre-applypatch`, which the kit handed
+  on and judged nothing, so a branch that left a gated project failing merged in unjudged; both run the gate now, then
+  hand on, and `git merge --no-verify`, `git commit --no-verify` after a refused merge and `git am --no-verify` bypass
+  it. README names what stays unjudged - a cherry-pick, a revert, a rebase - since the one hook git runs for each is one
+  `--no-verify` does not skip. A capture staged by name with its ledger line left on disk was blocked as altered, and
+  each fix it printed - restore the capture or the ledger from git, or collect the page again - lost the line, the
+  capture or the fetch paid for; the block names the ledger on disk and prints `git add -f research/raw/.fetches.jsonl`,
+  and any other integrity block is put right in the index alone. A ledger taken out of the index was put back with
+  `git checkout HEAD --`, which wrote HEAD's over the entries collected since; it is staged as it is on disk where that
+  keeps every entry, checked out where nothing on disk is lost, and else HEAD's goes back into the index alone. The
+  hook's escape grep read a Windows path through a folder named like `u0045678` as an escape and failed closed where the
+  module read fail-open, a regression of round 2's change; it reads an escape alone now. The hook resolves
+  `FETCHPROOF_CONFIG` and the kit's folder as text, as the module does; in a Windows sh a config or a snapshot that is a
+  link is unreadable; and a config behind a folder this user may not search is unreadable to both readers, where both
+  read it absent, fail-open. A node on `PATH` that cannot start - a shim with no version set, a `NODE_OPTIONS` it
+  refuses - or a kit behind an MSYS link refused every commit on the machine, a fail-open one's too; the posture decides
+  it now, and a node that dies while it judges is a block as before. The edit gate read a repository git refuses
+  ("detected dubious ownership") as no repository and allowed a capture typed into its research/raw/; every project
+  above the file guards it now, and the rest is the posture's. A `core.hooksPath` set with `git config --worktree`
+  displaced the gate unnamed; preflight, doctor and install-hooks name it, and the unset the last two print names
+  `--worktree`. A research/ entry with the skip-worktree bit set blocked every commit as an index the gate could not
+  read; it is checked out with `--ignore-skip-worktree-bits` and judged. Preflight's verdicts move in two places only:
+  `--strict` in a repository whose worktree sets `core.hooksPath` (a warning the check could not see), and a machine
+  config the filesystem will not show (its snapshot answers, else fail-closed). Eighteen tests added, offline; three
+  changed.
+
 - **Fixed: a ZIP entry an extractor writes as a link, a device or a FIFO is refused whatever host made it or field gives
   its type; an extra block is read in one walk within a limit of records, where a crafted directory held a validation
   34 s; a case pair split inside a run of marks, and a run holding U+FF9E or U+FF9F, are refused; a hundred refusals no

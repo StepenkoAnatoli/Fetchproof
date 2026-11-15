@@ -103,9 +103,10 @@ try {
     // Said on stderr, after the install line, and the exit code stays 0: the machine-wide gate
     // IS installed, and this one repository is where it will not run (ADR-0131).
     if (result.ok && result.displaced) {
-      process.stderr.write(`commit gate: this repository sets core.hooksPath=${printableLine(result.displaced.local)}, which displaces the gate here `
+      const worktree = result.displaced.scope === 'worktree';
+      process.stderr.write(`commit gate: this repository sets core.hooksPath=${printableLine(result.displaced.local)}${worktree ? ' for this worktree' : ''}, which displaces the gate here `
         + '(husky, lefthook, simple-git-hooks and pre-commit all do this) - the gate runs in every other repository on this machine. '
-        + 'To gate this one too: git config --local --unset core.hooksPath\n');
+        + (worktree ? 'To gate this one too: git config --worktree --unset core.hooksPath\n' : 'To gate this one too: git config --local --unset core.hooksPath\n'));
     }
   }
 

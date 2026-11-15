@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { exists, readText, readTextOrAbsent, writeText, ensureDir, readJson, nowIso, parseJson, homeDir, shownPath } from './core.mjs';
+import { exists, presence, readText, readTextOrAbsent, writeText, ensureDir, readJson, nowIso, parseJson, homeDir, shownPath } from './core.mjs';
 
 import { kitCommand } from './core.mjs';
 // ---------------------------------------------------------------- anchors (ADR-0012)
@@ -249,8 +249,8 @@ function shape(raw) {
 /**
  * Returns `{ settings, state, source, error, retiredKeys, illTypedKeys }`, and on an unreadable
  * config `problem`, what is wrong with the file as a phrase ("does not parse (...)", "is a JSON
- * array, not an object"). The settings alone cannot say whether fail-closed was configured or
- * is the fallback this machine adopted.
+ * array, not an object", "cannot be looked at (...)"). The settings alone cannot say whether
+ * fail-closed was configured or is the fallback this machine adopted.
  */
 /** What `fs.statSync` says identifies this version of the file, or null when it cannot. */
 function fileVersion(file) {
@@ -293,12 +293,18 @@ function jsonKind(value) {
  */
 export function readMachineConfig(env = process.env, { refreshLastGood = true } = {}) {
   const file = configPath(env);
-  if (!exists(file)) {
+  // Absent is nothing at the name, or a file where a folder of the path should be (`presence`: ENOENT, ENOTDIR). A config
+  // the filesystem would not show - behind a folder this user may not search, a link that loops - was read as absent too,
+  // the fail-open default, where it is there and cannot be read (the phase-2 review of the gates and hooks, round 3,
+  // 2026-11-15, finding 8). It is unreadable: its snapshot answers, else fail-closed, as the hook reads it (ADR-0234).
+  const seen = presence(file);
+  if (seen.present === false) {
     return { settings: shape({}).settings, state: 'absent', source: file, error: null, retiredKeys: [], illTypedKeys: [] };
   }
-  const versionBeforeRead = fileVersion(file);
-  const text = readText(file);
+  const versionBeforeRead = seen.present ? fileVersion(file) : null;
+  const text = seen.present ? readText(file) : null;
   try {
+    if (!seen.present) throw Object.assign(new Error(seen.error.code ?? seen.error.message), { code: 'CONFIG-NOT-SEEN' });
     const raw = parseJson(text ?? '');
     // JSON that parses to something other than an object is no config the kit can read
     // (#310). It was shaped as `{}` and reported readable - `[1,2]` or `"hello"` was a
@@ -312,7 +318,8 @@ export function readMachineConfig(env = process.env, { refreshLastGood = true } 
   } catch (err) {
     // What is wrong with the file, in words that are true of it: JSON that parses is not
     // described as JSON that does not.
-    const problem = err.code === 'CONFIG-NOT-OBJECT' ? `is ${err.message}` : `does not parse (${err.message})`;
+    const problem = err.code === 'CONFIG-NOT-OBJECT' ? `is ${err.message}`
+      : err.code === 'CONFIG-NOT-SEEN' ? `cannot be looked at (${err.message})` : `does not parse (${err.message})`;
     const snapshot = readJson(lastGoodPath(file), null);
     if (snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot)) {
       const { settings, retired, illTyped } = shape(snapshot);
@@ -539,7 +546,7 @@ export function gitVersion(opts = {}) {
 
 /** Scope-aware readers: which hooksPath is set where. */
 export function hooksPath(scope = 'global', opts = {}) {
-  const flag = { global: '--global', local: '--local', system: '--system' }[scope] ?? '--global';
+  const flag = { global: '--global', local: '--local', system: '--system', worktree: '--worktree' }[scope] ?? '--global';
   return git(['config', flag, '--includes', '--get', 'core.hooksPath'], opts);
 }
 
@@ -593,10 +600,27 @@ export function isGitRepo(dir) {
  * happens to run install-hooks from - is governed by the same local `core.hooksPath` as the
  * root. The probe looked for `.git` beside `cwd` and said `null` anywhere below it (outside
  * audit, 2026-10-03). Outside any repository `git config --local` fails, and that is null.
+ *
+ * The repository's own is the worktree's too: with extensions.worktreeConfig, which `git sparse-checkout` turns on,
+ * `git config --worktree core.hooksPath` sets it for one worktree, where git runs that folder, and the local scope
+ * alone was read, so preflight, install-hooks and doctor said nothing of it (the phase-2 review of the gates and hooks,
+ * round 3, 2026-11-15, finding 10; ADR-0131). `--worktree` is `--local` where the extension is off (git-config(1)), and
+ * a git older than 2.20, which lacks it, fails it and answers null.
  */
 export function localHooksPathOverride(cwd = process.cwd(), opts = {}) {
+  return repositoryHooksPath(cwd, opts)?.value ?? null;
+}
+
+/**
+ * The repository's own core.hooksPath and the scope git holds it in, or null: `local`, else `worktree` - a value set for
+ * this worktree alone - so the unset a remedy prints is the one that removes it. Where both hold one, the local is named
+ * first, and the worktree's once that is unset.
+ */
+export function repositoryHooksPath(cwd = process.cwd(), opts = {}) {
   const local = hooksPath('local', { ...opts, cwd });
-  return local || null;
+  if (local) return { value: local, scope: 'local' };
+  const worktree = hooksPath('worktree', { ...opts, cwd });
+  return worktree ? { value: worktree, scope: 'worktree' } : null;
 }
 
 // ---------------------------------------------------------------- install state

@@ -1,6 +1,6 @@
 # ADR-0273 — A printed command names a value only where every shell the kit names reads it as written, and every such command is on one list
 
-- **Date:** 2026-11-14
+- **Date:** 2026-11-14 (amended 2026-11-15, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/render.mjs` (`printsInCommand` refuses a leading `~` and `+`), `fetchproof/lib/handoff.mjs`
   (`capturePath`; the altered and line-ending remedies restore a capture alone, `outsideNote`), `fetchproof/lib/gate.mjs`
@@ -165,3 +165,11 @@ naming `src/app.js` in handoff's remedies (handoff) and in the gate's restore (g
 project at `~/research/pricing`, `~` and `+1` and of a nested one (staged-scope), the look-up and the Windows delete with
 the platform set (concurrency), the bundle hint for a key `-rf` (cli) and the README's identity values (artifact CLI).
 Changed: the Fix line's pins in the staged-scope group, and LOCK_HELD's look-up in the auto-reservation group.
+
+## Amendment, 2026-11-15 - the gate's ledger steps are on the list
+
+The phase-2 review of the gates and hooks, round 3 (2026-11-15), findings 2 and 3 (ADR-0093, amended 2026-11-15): the
+commit gate prints two more commands that embed a value, the ledger's path, which is the kit's own - `git add -f
+<ledger>` (the ledger on disk staged as it is) and `git restore --staged <ledger>` (HEAD's put back in the index alone) in
+`fetchproof/lib/gate.mjs`. They join the kit's own on the list, and render.test's `PRINTED` holds them. The general
+integrity fix's `git restore --staged <file>` names a placeholder, no value. The decision is unchanged.

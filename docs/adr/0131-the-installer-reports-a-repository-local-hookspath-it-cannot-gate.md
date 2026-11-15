@@ -1,6 +1,6 @@
 # ADR-0131: The installer reports a repository-local hooksPath it cannot gate
 
-Date: 2026-10-03
+Date: 2026-10-03 (amended 2026-11-09 and 2026-11-15, below)
 Status: accepted. Lifts the freeze (ADR-0117) for this one check. Refines the override rule (ADR-0081).
 
 ## Context
@@ -56,3 +56,23 @@ ADR-0236 it records a value once, and again at each change of it, where it appen
 run. The decision stands. Found with the same claim in AGENTS.md, CONTEXT.md and the archived
 ADR-0007, which ADR-0236 corrects (independent audit 2026-11-04, FP-018 (E-4), and the correction
 of the override log's wording after FP-083 (H-2)).
+
+## Amendment, 2026-11-15 - a value set for one worktree is the repository's own too
+
+The phase-2 review of the gates and hooks, round 3 (2026-11-15), finding 10 (low, words). With `extensions.worktreeConfig` -
+which `git sparse-checkout` turns on - `git config --worktree core.hooksPath <dir>` sets the folder git runs in that
+worktree, and it displaces the machine-wide gate there as a local value does; `localHooksPathOverride` asked `--local`
+alone, so preflight's `gate-integrity/local-hooks-path`, this record's install-time report and doctor's warning and record
+said nothing of it. `repositoryHooksPath` asks `--local`, and where that holds none `--worktree` - which is `--local` where
+the extension is off (git-config(1)), and which a git older than 2.20, with no worktree scope, refuses, the answer then
+none as before - and returns the value with its scope; `localHooksPathOverride` returns its value. The unset doctor and
+install-hooks print names that scope, `git config --worktree --unset core.hooksPath` for a worktree's value, and their
+words say "for this worktree". Where both scopes hold one, the local is named first, and the worktree's once that is
+unset. No check, flag or file is added: the same warning and record, for the value git runs.
+
+Rejected: `git config --show-scope` (git 2.26; the kit names git 2.9 and later); asking `--worktree` first (the common
+husky case would print `--worktree` for a local value, which a git older than 2.20 refuses); one command that unsets
+both (none does).
+
+Tests: red on 62dda1b and green here: a value set for one worktree read as the repository's own, doctor's warning and fix
+naming `--worktree`, install-hooks' dry run reporting it, the local scope named first (machine).

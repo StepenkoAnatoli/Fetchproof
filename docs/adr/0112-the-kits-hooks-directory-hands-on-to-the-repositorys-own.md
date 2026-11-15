@@ -1,6 +1,6 @@
 # ADR-0112 — The kit's hooks directory hands every hook on to the repository's own
 
-- **Date:** 2026-10-01
+- **Date:** 2026-10-01 (amended 2026-11-15, below)
 - **Status:** accepted
 - **Area:** `githooks/` (`pre-commit` and one pass-on file per git hook name)
 
@@ -55,3 +55,22 @@ run, and a refusing `pre-commit` did not stop the commit).
 - **Only the hooks known to matter (`pre-commit`, `commit-msg`, `pre-push`).** Which hooks a
   repository relies on is the repository's business, and a missing name fails silently. That
   silence is the defect.
+
+## Amendment, 2026-11-15 - pre-merge-commit and pre-applypatch run the commit gate before they hand on
+
+The phase-2 review of the gates and hooks, round 3, 2026-11-15, finding 1 (medium, a false green): a merge git commits
+itself runs `pre-merge-commit` and no `pre-commit`, and `git am` runs `pre-applypatch`, and this record's pass-on files
+for both handed on alone, so neither commit was judged. ADR-0277 records the choice and what was rejected; here, what it
+changes in this folder:
+
+1. **Two pass-on files run the gate first.** `pre-merge-commit` sources the `pre-commit` beside it, always;
+   `pre-applypatch` sources it under `git am`, whose session git marks `rebase-apply/applying`, and hands on alone under
+   `git rebase --apply`, marked `rebasing`, whose `--no-verify` does not skip the hook. Each falls back to the hand-on
+   when `pre-commit` is not there.
+2. **`pre-commit` hands on by the name git ran.** `pass_on` calls `hand_on "${0##*/}"`, so a merge the gate allows still
+   runs the repository's own `pre-merge-commit`, and a patch it allows the repository's own `pre-applypatch`; a refused
+   one runs neither, as a refused commit runs no `pre-commit` of the repository's.
+3. **The other 25 files are unchanged and alike.** The pass-on test holds the three judging files apart and checks that
+   the two new ones run the gate beside them and hand on.
+
+The hand-on's word for a recorded folder that is not there (ADR-0225) stays the commit's `pre-commit`'s alone.

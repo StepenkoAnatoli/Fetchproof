@@ -27,7 +27,7 @@ import { verifyBundle, bundleSummary } from './bundle.mjs';
 import {
   posture, machineRole, collectionPolicy, readMachineConfig, retiredEnvNotes,
   hooksPath, hooksPathEffective, runtimePaths, skillLocations,
-  readInstallState, runGit, gitFailure, isGitRepo, localHooksPathOverride, previousHooksPath, repoTopLevel, RETIRED_CONFIG_KEYS, RETIRED_EDIT_GATE_HOOKS,
+  readInstallState, runGit, gitFailure, isGitRepo, repositoryHooksPath, previousHooksPath, repoTopLevel, RETIRED_CONFIG_KEYS, RETIRED_EDIT_GATE_HOOKS,
   EDIT_GATE_HOOK, KIT_HOME, INSTALL_STATE_PATH, namesHook,
 } from './machine.mjs';
 
@@ -455,12 +455,15 @@ export function gateHealth(root, { env = process.env, gitPaths = {}, record = tr
 
   {
     // Through the same probe the installer and preflight use, so a project that is a
-    // subdirectory of its repository is warned like the root (2026-10-03).
-    const local = localHooksPathOverride(root, gitPaths);
+    // subdirectory of its repository is warned like the root (2026-10-03). The unset names the
+    // scope git holds the value in: one set for this worktree alone is not the local scope's (the
+    // phase-2 review of the gates and hooks, round 3, 2026-11-15, finding 10; ADR-0131).
+    const own = repositoryHooksPath(root, gitPaths);
+    const local = own?.value ?? null;
     if (local) {
       out.push(f('warn', 'gate-local-override',
-        `this repository sets core.hooksPath=${local}, which displaces the machine-wide gate (husky, lefthook, simple-git-hooks and pre-commit all do this)`,
-        'git config --local --unset core.hooksPath'));
+        `this repository sets core.hooksPath=${local}${own.scope === 'worktree' ? ' for this worktree' : ''}, which displaces the machine-wide gate (husky, lefthook, simple-git-hooks and pre-commit all do this)`,
+        own.scope === 'worktree' ? 'git config --worktree --unset core.hooksPath' : 'git config --local --unset core.hooksPath'));
       // Recorded when the log's last local-hooks-path line names another value, or there is none: a
       // standing configuration once, and each change of it. Every run appended a line, so preflight's
       // count of overrides grew with each run of doctor (independent audit 2026-11-04, FP-018 (E-4);

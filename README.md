@@ -113,7 +113,17 @@ operator controls.
 leaves no trace beyond the commit itself. The other two are recorded in a local log that
 `doctor` counts, and the gate says so, or says that the log could not be written: a `research/GATE_OFF` file, and a repository-local `core.hooksPath`, which tools such as
 husky set and which displaces the machine-wide hook in that repository: `install-hooks.mjs`
-reports it when run inside such a repository, and `doctor` reports and records it.
+reports it when run inside such a repository, and `doctor` reports and records it - set for
+the repository or, with `extensions.worktreeConfig`, for one worktree.
+A merge git commits itself and the commit of `git am` are judged as `git commit`'s is: git runs
+`pre-merge-commit` (git 2.24 or newer) and `pre-applypatch` for them, and `git merge --no-verify`
+and `git am --no-verify` (git 2.40 or newer) skip those as `--no-verify` skips the commit hook; a
+merge the gate refuses is left for `git commit`. A cherry-pick, a revert and a rebase make
+commits the gate does not judge: the one hook git runs for each such commit that can refuse it
+(`prepare-commit-msg`, and `pre-applypatch` under `git rebase --apply`) is one `--no-verify` does
+not skip, and the kit keeps `--no-verify` the committer's bypass, so it hands them on unjudged; a
+fast-forward makes no commit at all. What they bring is read by preflight wherever CI runs it
+(ADR-0277).
 The ledger is self-attested: it proves nobody edited a capture by accident, and a chain
 recomputed consistently by someone with write access passes, which is why CI runs
 preflight on every commit and a forged chain has to survive review. The edit-time gate
@@ -122,7 +132,10 @@ exists for Claude Code only; every other agent gets the commit gate.
 **When the commit gate cannot judge.** The gate's default posture is fail-open: a gate that
 cannot start, fails before it has found a gated project, or is stopped by its watchdog lets a
 commit through with one line on stderr rather than locking you out of every repository on the
-machine. A gate that fails while it judges a gated project blocks the commit either way.
+machine. A gate that cannot start includes a node on `PATH` that does not run - a version
+manager's shim with no version set, a `NODE_OPTIONS` node refuses - and, in a Windows sh, a kit
+folder that is a link only that shell follows. A gate that fails while it judges a gated project
+blocks the commit either way.
 `install-hooks.mjs --fail-closed` writes `"failOpen": false` into the machine config, and the
 hook blocks those three cases too when it reads that file. It reads the posture when it runs,
 from the file the commands read: the one `FETCHPROOF_CONFIG` names when that is set, else
@@ -130,7 +143,9 @@ from the file the commands read: the one `FETCHPROOF_CONFIG` names when that is 
 `~/.agents/fetchproof.config.json`. There, as for the kit the hook runs, `~` is the folder node
 calls home: on Windows `USERPROFILE`, whatever `HOME` holds. A file that is not there leaves it
 fail-open, as a config
-that leaves `failOpen` out does. On a fail-closed machine, then, a committer's environment can
+that leaves `failOpen` out does. One that is there and cannot be read - behind a folder this
+user may not search, or, read by the hook in a Windows sh, a link - is held to the last config
+that parsed beside it, and with none fails closed (ADR-0234). On a fail-closed machine, then, a committer's environment can
 still let a commit through unjudged, with the same line on stderr and nothing recorded: either
 variable pointing the posture at a file that is not there, together with `FETCHPROOF_HOME`
 naming a folder that holds no kit, a `PATH` without node, or a `FETCHPROOF_GATE_TIMEOUT` shorter
@@ -161,8 +176,9 @@ Nothing is required beyond Node and Git to run the kit with the free keyless tra
 project on the machine runs it from there. `install.mjs` copies the `fetchproof/` folder it
 belongs to, as that folder is on disk - an edit or an untracked file in it included - and a
 later run, from any clone, replaces the copy; nothing checks it against a published release.
-`install-hooks.mjs` then installs that copy's two gates machine-wide, so every commit and every
-Claude Code edit on the machine runs the copy. Install from a clone you trust, and to deploy a
+`install-hooks.mjs` then installs that copy's two gates machine-wide, so every commit git lets a
+hook refuse - `git commit`'s, a merge's, `git am`'s; the gate's limits are under How it works -
+and every Claude Code edit on the machine runs the copy. Install from a clone you trust, and to deploy a
 release rather than the tip of `main`, check out its tag (`v<version>`) first.
 
 ```bash
@@ -716,7 +732,7 @@ every command. Every key is optional.
 | `serpapiKey` | a key | none | SerpAPI search; the environment variable `SERPAPI_API_KEY` works too |
 | `searxngUrl` | a URL | none | a SearXNG instance for search |
 | `browserPath` | a path | the usual install paths | the Chromium or Chrome the `browser` transport runs; read before `FETCHPROOF_BROWSER` (ADR-0088) |
-| `failOpen` | `true`, `false` | `true` | what a gate does when it cannot judge: the commit gate when it cannot start (node or the kit missing, a kit that cannot load), fails before it has found a gated project (a `research/` it cannot read, or a staged list git cannot give at a top level with no gate marker, included), or is stopped by its watchdog - an error while it judges a gated project blocks whatever this says; the edit gate when it cannot read the hook's payload (one that does not parse, or is not a JSON object), cannot tell which file a call edits (an edit tool's call that names none, or a payload that names no tool and no file, where the cwd's project allows it), cannot tell whether the project is gated, or its verdict fails (`false`: answered by `editGate.mode`, not allowed). With `false`, and `editGate.mode` not `off`, `install-hooks.mjs` registers the edit-time gate with `onFailure: "block"` and a 120 s timeout, so a hook that cannot start, crashes or runs past 120 s blocks the edit, where Claude Code otherwise lets it through - on Claude Code v2.1.295 or later; what an older one does with the field is unverified, and on Windows without Git Bash Claude Code blocks a failing hook whatever the posture (ADR-0245). `install-hooks.mjs --fail-closed` sets both; after `failOpen` or `editGate.mode` is changed another way, and once after updating the kit with `install.mjs`, which leaves the registration as it was, run `install-hooks.mjs --edit-only` again - `doctor` names a registration the posture does not match. The commit hook reads it at commit time, from the file the commands read - `FETCHPROOF_CONFIG` when that is set, else the one beside `FETCHPROOF_HOME`'s folder when that is set, else `~/.agents/fetchproof.config.json` - so a committer's environment can turn `false` back, as [How it works](#how-it-works) says |
+| `failOpen` | `true`, `false` | `true` | what a gate does when it cannot judge: the commit gate when it cannot start (node or the kit missing, a node on `PATH` that does not run, a kit that cannot load), fails before it has found a gated project (a `research/` it cannot read, or a staged list git cannot give at a top level with no gate marker, included), or is stopped by its watchdog - an error while it judges a gated project blocks whatever this says; the edit gate when it cannot read the hook's payload (one that does not parse, or is not a JSON object), cannot tell which file a call edits (an edit tool's call that names none, or a payload that names no tool and no file, where the cwd's project allows it), cannot tell whether the project is gated, or its verdict fails (`false`: answered by `editGate.mode`, not allowed). With `false`, and `editGate.mode` not `off`, `install-hooks.mjs` registers the edit-time gate with `onFailure: "block"` and a 120 s timeout, so a hook that cannot start, crashes or runs past 120 s blocks the edit, where Claude Code otherwise lets it through - on Claude Code v2.1.295 or later; what an older one does with the field is unverified, and on Windows without Git Bash Claude Code blocks a failing hook whatever the posture (ADR-0245). `install-hooks.mjs --fail-closed` sets both; after `failOpen` or `editGate.mode` is changed another way, and once after updating the kit with `install.mjs`, which leaves the registration as it was, run `install-hooks.mjs --edit-only` again - `doctor` names a registration the posture does not match. The commit hook reads it at commit time, from the file the commands read - `FETCHPROOF_CONFIG` when that is set, else the one beside `FETCHPROOF_HOME`'s folder when that is set, else `~/.agents/fetchproof.config.json` - so a committer's environment can turn `false` back, as [How it works](#how-it-works) says |
 | `editGate.mode` | `ask`, `hard-block`, `off` | `ask` | the Claude Code edit-time gate; `install-hooks.mjs --mode` sets it |
 | `editGate.settingsPath` | a path | `~/.claude/settings.json` | where the edit-time gate is registered |
 | `skillRoots` | a list of paths | `~/.claude/skills` | where the skill is installed |

@@ -15,7 +15,7 @@ import {
 } from './core.mjs';
 import {
   KIT_HOME, EDIT_GATE_HOOK, RETIRED_EDIT_GATE_HOOKS, RETIRED_KIT_FILES, SKILL_NAME,
-  hooksPath, setHooksPath, setPreviousHooksPath, previousHooksPath, localHooksPathOverride, runtimePaths, skillLocations, skillRoots, readInstallState, writeInstallState,
+  hooksPath, setHooksPath, setPreviousHooksPath, previousHooksPath, repositoryHooksPath, runtimePaths, skillLocations, skillRoots, readInstallState, writeInstallState,
   loadConfig, ROLES, namesHook, repoTopLevel, runGit, gitFailure, INSTALL_STATE_PATH,
 } from './machine.mjs';
 import { KIT_ROOT, HOOK_MODE, hookExecutability } from './scaffold.mjs';
@@ -72,8 +72,10 @@ export function installCommitGate({ kitHome = KIT_HOME, env = process.env, dryRu
   // is reported at install time now, and the install still goes through: the gate is machine
   // state, and every other repository gets it (ADR-0131). Not recorded in research/overrides.log
   // from here - the installer is not a check, and doctor records it when it judges the project.
-  const local = localHooksPathOverride(cwd, gitPaths);
-  const displaced = local ? { cwd, local } : null;
+  // With the scope git holds it in, so the unset install-hooks prints is the one that removes it: a value set for one
+  // worktree is not the local scope's (the phase-2 review of the gates and hooks, round 3, 2026-11-15, finding 10).
+  const own = repositoryHooksPath(cwd, gitPaths);
+  const displaced = own ? { cwd, local: own.value, scope: own.scope } : null;
   // The precondition is checked BEFORE the dry run answers. A dry run is the answer an
   // operator trusts INSTEAD of running the thing, so it has to report the refusal the real
   // run would give rather than preview a hooksPath that would never be set (found

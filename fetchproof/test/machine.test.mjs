@@ -7,9 +7,13 @@ import { test, describe, assert, tempDir, fs, path, os, KIT_ROOT, requireGit } f
 import { writeText, readText, homeDir } from '../lib/core.mjs';
 import {
   readMachineConfig, loadConfig, saveConfig, posture, machineRole, collectionPolicy, readInstallState, configPath,
-  collectionRefusal, evidencePolicy, runtimePaths, skillLocations, retiredEnvNotes,
+  collectionRefusal, evidencePolicy, runtimePaths, skillLocations, retiredEnvNotes, localHooksPathOverride,
   RUNTIME_ANCHORS, RETIRED_ENV_VARS, RETIRED_CONFIG_KEYS, DEFAULTS, ROLES,
 } from '../lib/machine.mjs';
+// Read off the namespace, so a helper the module lacks fails its own test, not the file.
+import * as machineLib from '../lib/machine.mjs';
+import { gateHealth } from '../lib/doctor.mjs';
+import { installCommitGate } from '../lib/installer.mjs';
 
 describe('machine');
 
@@ -784,4 +788,82 @@ test('homeDir survives an os.homedir() that throws, and still answers an absolut
   let home;
   try { home = homeDir(); } finally { os.homedir = real; }
   assert.ok(home && path.isAbsolute(home), `homeDir() gave ${JSON.stringify(home)}`);
+});
+
+// The phase-2 review of the gates and hooks, round 3 (2026-11-15), finding 8: a config the filesystem would not show -
+// behind a folder this user may not search (EACCES, EPERM), a link that loops - was read as absent, the fail-open
+// default, by `exists`, which reads every failure so. It is there and cannot be read: its snapshot answers, else
+// fail-closed, as for a config that does not parse. Nothing at the name, or a file where a folder of the path should be
+// (ENOENT, ENOTDIR), is absent still (ADR-0234, amended 2026-11-15).
+test('a config the filesystem will not show is unreadable, not absent: its snapshot answers, else fail-closed', () => {
+  const { env, file } = envWith('{"failOpen": true}');
+  const realAccess = fs.accessSync;
+  const refuse = (code) => {
+    fs.accessSync = function refused(p, ...rest) {
+      if (path.resolve(String(p)) === path.resolve(file)) throw Object.assign(new Error(`${code}: refused, access '${p}'`), { code });
+      return realAccess.call(this, p, ...rest);
+    };
+  };
+  try {
+    for (const code of ['EACCES', 'EPERM', 'ELOOP']) {
+      refuse(code);
+      const read = readMachineConfig(env, { refreshLastGood: false });
+      assert.equal(read.state, 'unreadable', `${code} read as ${read.state}`);
+      assert.equal(read.resolvedFrom, 'fallback-closed');
+      assert.equal(read.settings.failOpen, false);
+      assert.equal(read.problem, `cannot be looked at (${code})`);
+      assert.equal(posture(env).exitCode, 2);
+    }
+    writeText(`${file}.last-good`, '{"failOpen": true}');
+    const held = readMachineConfig(env, { refreshLastGood: false });
+    assert.equal(held.resolvedFrom, 'snapshot', 'a config that cannot be looked at did not hold its snapshot');
+    assert.equal(held.settings.failOpen, true);
+    for (const code of ['ENOENT', 'ENOTDIR']) {
+      refuse(code);
+      assert.equal(readMachineConfig(env, { refreshLastGood: false }).state, 'absent', `${code} is no config there`);
+    }
+  } finally {
+    fs.accessSync = realAccess;
+  }
+});
+
+// The phase-2 review of the gates and hooks, round 3 (2026-11-15), finding 10: with extensions.worktreeConfig - which `git
+// sparse-checkout` turns on - `git config --worktree core.hooksPath` displaces the commit gate in that worktree, and the
+// local scope alone was read, so preflight, install-hooks and doctor said nothing of it. The repository's own value is
+// read in both scopes, the local first, and the unset doctor and install-hooks print names the scope that holds it
+// (ADR-0131, amended 2026-11-15).
+test('a core.hooksPath set for this worktree alone is the repository\'s own, and its unset names --worktree', () => {
+  requireGit('a worktree-scoped core.hooksPath');
+  const dir = tempDir('fp-worktree-hookspath-');
+  const gitPaths = { env: { ...process.env, GIT_CONFIG_GLOBAL: path.join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' } };
+  const repo = path.join(dir, 'repo');
+  fs.mkdirSync(repo);
+  const git = (...args) => spawnSync('git', args, { cwd: repo, encoding: 'utf8', env: gitPaths.env, windowsHide: true });
+  assert.equal(git('-c', 'init.templateDir=', 'init', '-q').status, 0);
+  assert.equal(localHooksPathOverride(repo, gitPaths), null);
+  git('config', 'core.repositoryformatversion', '1');
+  git('config', 'extensions.worktreeConfig', 'true');
+  const set = git('config', '--worktree', 'core.hooksPath', '.no-hooks');
+  assert.equal(set.status, 0, `git could not set a value for this worktree: ${set.stderr}`);
+  assert.notEqual(git('config', '--local', '--get', 'core.hooksPath').status, 0, 'the fixture set the local scope, so this proves nothing');
+  assert.equal(localHooksPathOverride(repo, gitPaths), '.no-hooks', 'a value set for this worktree was not read as the repository\'s own');
+  assert.deepEqual(machineLib.repositoryHooksPath?.(repo, gitPaths), { value: '.no-hooks', scope: 'worktree' });
+  const home = path.join(dir, 'home');
+  const env = { ...process.env, HOME: home, USERPROFILE: home, FETCHPROOF_CONFIG: path.join(home, 'fetchproof.config.json'),
+    FETCHPROOF_INSTALL_STATE: path.join(home, 'install.json') };
+  const warned = gateHealth(repo, { env, gitPaths: { ...gitPaths, cwd: repo }, record: false }).find((f) => f.name === 'gate-local-override');
+  assert.ok(warned, 'doctor said nothing of a value that displaces the gate in this worktree');
+  assert.ok(warned.detail.includes('core.hooksPath=.no-hooks for this worktree'), warned.detail);
+  assert.equal(warned.fix, 'git config --worktree --unset core.hooksPath');
+  const preview = installCommitGate({ kitHome: KIT_ROOT, env, gitPaths, cwd: repo, dryRun: true });
+  assert.deepEqual(preview.displaced && { local: preview.displaced.local, scope: preview.displaced.scope }, { local: '.no-hooks', scope: 'worktree' },
+    `install-hooks' dry run did not report the displacement: ${JSON.stringify(preview)}`);
+  // The unset doctor names removes it; and the local scope, where both hold one, is named first, as before.
+  assert.equal(git('config', '--worktree', '--unset', 'core.hooksPath').status, 0);
+  assert.equal(localHooksPathOverride(repo, gitPaths), null);
+  git('config', '--worktree', 'core.hooksPath', '.no-hooks');
+  git('config', '--local', 'core.hooksPath', '.husky');
+  assert.deepEqual(machineLib.repositoryHooksPath?.(repo, gitPaths), { value: '.husky', scope: 'local' });
+  assert.equal(gateHealth(repo, { env, gitPaths: { ...gitPaths, cwd: repo }, record: false }).find((f) => f.name === 'gate-local-override')?.fix,
+    'git config --local --unset core.hooksPath');
 });

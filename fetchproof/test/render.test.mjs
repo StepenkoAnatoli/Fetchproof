@@ -366,6 +366,10 @@ const PRINTED = {
     ["--object-format=${format}", RUN],
     ["git --literal-pathspecs checkout HEAD --pathspec-from-file=${RESTORE_NAMES}", KIT],
     ["git add ${PATHS.architecture}", KIT],
+    // The ledger's own steps, which keep the copy on disk (the phase-2 review of the gates and hooks, round 3, 2026-11-15,
+    // findings 2 and 3; ADR-0093, amended 2026-11-15).
+    ["git add -f ${PATHS.ledger}", KIT],
+    ["git restore --staged ${PATHS.ledger}", KIT],
     ["git checkout HEAD -- ${safe.join(' ')}", CAPTURE],
     ["git clean -f -d -x -- ${RESEARCH}", KIT],
     ["git does not track${named}", WORDS],

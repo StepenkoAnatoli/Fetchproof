@@ -1,6 +1,6 @@
 # ADR-0093 — Altered evidence is never committable, whatever else is staged
 
-- **Date:** 2026-09-29
+- **Date:** 2026-09-29 (amended 2026-11-09 and 2026-11-15, below)
 - **Status:** accepted
 - **Area:** `lib/gate.mjs`, the commit gate
 - **Amends:** ADR-0048. The phase-1 allowance still holds, now for completeness findings only.
@@ -63,3 +63,44 @@ for each value it finds (ADR-0236), when it can write the log. `--no-verify` rec
 no line - so a commit of altered evidence taken that way is visible only in the commit and in its
 author's reply. The decision stands. Found with ADR-0120's amendment of this date (independent audit
 2026-11-04, FP-083 (H-2); ADR-0225).
+
+## Amendment, 2026-11-15 - a remedy the gate prints never loses what was paid for
+
+The phase-2 review of the gates and hooks, round 3 (2026-11-15), findings 2 and 3 (medium, data). What blocks is
+unchanged; the words of two blocks and the commands their fixes name change, under ADR-0117 and inside ADR-0273's rule.
+The class: no fix line the gate prints shortens the ledger on disk, deletes a capture, or sends the operator to pay
+again for bytes that are on disk.
+
+1. **A capture whose ledger line is on disk and not staged is named so** (finding 2). A page collected since HEAD, its
+   capture and its row staged by name and the ledger dotfile left out, was blocked as evidence "altered after it was
+   fetched" and "a hand-written capture", and every remedy the fix named lost what was paid for: the ledger restored
+   from git (`git restore --staged --worktree`) lost its line on disk, the capture restored was deleted from the index
+   and the disk, and collecting it again paid again. Where every integrity finding is a cited capture the staged ledger
+   has no entry for, and the ledger on disk parses, its chain is intact, it keeps every entry the staged one holds and it
+   records each such capture with the hash of the bytes staged, the block says so and its fix is `stage the ledger on
+   disk (git add -f research/raw/.fetches.jsonl), which keeps every entry the staged one holds`.
+2. **Every other integrity failure is put right in the index alone** (finding 2). The fix is `git restore --staged
+   <file>`, which puts HEAD's copy back in the index or takes a file HEAD lacks out of it and leaves the file on disk as
+   it is, and a page is collected again only where no copy of it as fetched is left.
+3. **The ledger the index no longer holds is put back as its copy on disk allows** (finding 3). `git rm --cached` of the
+   dotfiles, or `git rm -r --cached . && git add .` under a rule that hides them, printed `git checkout HEAD --` of the
+   ledger, which wrote HEAD's over one that held the entries collected since - which no commit held, so they were lost for
+   good. Now a ledger on disk that keeps every entry HEAD and the index record is staged as it is (`git add -f`); one that
+   is not there, or holds no line HEAD lacks, is checked out as before, with the captures; any other, or one that cannot
+   be read, is left as it is, and HEAD's goes back into the index alone (`git restore --staged`). The ledger that loses
+   an entry HEAD records takes the same step.
+
+The two new commands embed the ledger's path, the kit's own, and are on ADR-0273's list (amended 2026-11-15).
+
+Rejected: the review's smallest fix for finding 2 alone, the restore text kept for the other rules (it still restored
+the working tree); `git reset -- <file>` for the index alone (it works on every git, and agents are told not to run
+`git reset`); the prefix test the review named for finding 3 (the sanctioned migration, `rebuildLedger`, keeps each entry
+by seq and file and not by bytes, and the gate's own test of an entry kept is that one, #312).
+
+Consequences: an operator who staged a capture without its ledger line is told to stage the line, and nothing printed
+loses a capture or a ledger line; a ledger untracked by accident keeps the entries collected since.
+
+Tests: red on 62dda1b and green here, offline, each running the printed command and reading the files after it: the
+capture whose line is on disk (the ledger and the capture unchanged, and the next verdict allows), an altered capture
+put right in the index alone, and the ledger untracked with a newer one on disk, with a diverged one, and with none
+(gate).

@@ -1,6 +1,14 @@
 #!/bin/sh
-# fetchproof: hand this hook on to what git would have run without the kit (ADR-0112).
-# Every hook name git knows has a copy of this file; hand-on.sh beside it does the work.
+# fetchproof: a merge's commit is judged before git makes it, as `git commit`'s is (ADR-0277). git runs this
+# hook, and no pre-commit, for a merge it commits itself (git 2.24 or newer; an older git runs no hook there);
+# git's own default pre-merge-commit runs pre-commit (githooks(5)). `git merge --no-verify` skips it, and a merge
+# it refuses is left for `git commit`, whose --no-verify - the override the gate names - completes it. The commit
+# gate beside this file judges the merge's result, which the index holds, and then hands on to the repository's
+# own pre-merge-commit (ADR-0112). This hook had handed on alone, so a clean merge or a `git pull` brought code
+# into a gated project the gate would have refused, unjudged (the phase-2 review of the gates and hooks, round 3,
+# 2026-11-15, finding 1).
+gate="$(dirname "$0")/pre-commit"
+[ -f "$gate" ] && . "$gate"
 lib="$(dirname "$0")/hand-on.sh"
 [ -f "$lib" ] || exit 0
 . "$lib"

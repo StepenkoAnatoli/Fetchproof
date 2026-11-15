@@ -13,12 +13,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { PATHS, resolve, exists, isRegularFile, presence, readJson, readText, tempBase, foldLineEndings } from './core.mjs';
+import { PATHS, resolve, exists, isRegularFile, presence, readJson, readText, readTextOrAbsent, sha256File, tempBase, foldLineEndings } from './core.mjs';
 import { GATE_MARKERS, TEMPLATE_DIR } from './scaffold.mjs';
 import { runPreflight, verdictContext, readGateState, fixCommand } from './preflight.mjs';
-import { readCorpus } from './corpus.mjs';
+import { readCorpus, ledgerOf, traceOf, rawPath } from './corpus.mjs';
 import { isGitRepo } from './machine.mjs';
-import { recordOverride } from './provenance.mjs';
+import { recordOverride, chainProblems } from './provenance.mjs';
 import { CORPUS_ADD, safePathspec, capturePath } from './handoff.mjs';
 
 export const DEFAULT_CODE_PATHS = Object.freeze(['src', 'lib', 'bin', 'scripts', 'app']);
@@ -822,7 +822,14 @@ export function materializeIndex(root, { run = gitCapture, tmp = tempBase(), top
   let written = '';
   for (let at = 0; at < paths.length; at += CHUNK) {
     const batch = paths.slice(at, at + CHUNK);
-    const result = run(['checkout-index', '--prefix', prefix, '-f', '--', ...batch], { cwd });
+    let result = run(['checkout-index', '--prefix', prefix, '-f', '--', ...batch], { cwd });
+    // git refuses an entry named on the command line whose skip-worktree bit is set - a sparse checkout that keeps a
+    // marker on disk, a hand-set `git update-index --skip-worktree` - and the gate blocked every commit there as an index
+    // it could not read (the phase-2 review of the gates and hooks, round 3, 2026-11-15, finding 11). The refusal names
+    // --ignore-skip-worktree-bits, which checks such an entry out too (git-checkout-index(1)). So a batch that fails is
+    // asked once more with it, and one that fails again - a git too old to know the flag among them - is the block it was.
+    // In a partial clone git fetches a blob it does not hold, as any read of one does.
+    if (result === null) result = run(['checkout-index', '--ignore-skip-worktree-bits', '--prefix', prefix, '-f', '--', ...batch], { cwd });
     if (result === null) { written = null; break; }
     written += result;
   }
@@ -882,6 +889,9 @@ export function evaluate(root, { gate = 'commit', stagedPaths = undefined, corpu
   listDeleted = () => stagedRawDeletions(root, { top }),
   // HEAD's ledger text, or null when HEAD has none (#312): what the commit may not take away.
   headLedger = () => readHeadLedger(root, { top }),
+  // The working tree's ledger text, null when none is there, a throw when it is there and cannot be read: what a printed
+  // remedy may not shorten (ADR-0093, amended 2026-11-15).
+  diskLedger = () => readTextOrAbsent(resolve(root, PATHS.ledger), null),
   // The suite rule's runner (ADR-0120); null means the checkout's own selftest.mjs. The
   // announcement runs right before it, so a caller can break the minutes of silence.
   runSuite = null, announceSuite = null } = {}) {
@@ -890,7 +900,7 @@ export function evaluate(root, { gate = 'commit', stagedPaths = undefined, corpu
   // What the commit takes from the evidence HEAD holds, asked where research/ has left the disk
   // or the index (ADR-0184). Not of an injected corpus, and not by the edit gate.
   const headTaken = () => (gate === 'commit' && !corpus
-    ? headEvidenceRemoval(root, { top, stagedPaths, stagedText, listDeleted, headLedger }) : null);
+    ? headEvidenceRemoval(root, { top, stagedPaths, stagedText, listDeleted, headLedger, diskLedger }) : null);
   const removedWhole = (taken) => ({ ...base, verdict: 'not-gated', allow: true, reason: taken.movedTo ? movedReason(taken.movedTo) : REMOVED_WHOLE, findings: [] });
   const takenBlock = (taken) => ({ ...base, verdict: 'block', allow: false, judged: 'index', reason: taken.reason, fix: taken.fix, findings: [] });
 
@@ -1047,7 +1057,7 @@ export function evaluate(root, { gate = 'commit', stagedPaths = undefined, corpu
   // the same file was refused, and the builder's handoff then said "something did not travel".
   // ADR-0093's two committable raw-missing cases stay so: a capture never in HEAD is
   // mid-collection, and an unstaged one is part-staged.
-  const removal = gate === 'commit' && judged === 'index' ? evidenceRemoval(snapshot, stagedPaths, { listDeleted, headLedger }) : null;
+  const removal = gate === 'commit' && judged === 'index' ? evidenceRemoval(snapshot, stagedPaths, { listDeleted, headLedger, diskLedger }) : null;
   if (removal) return { ...base, verdict: 'block', allow: false, preflight, ...removal, findings: preflight.failures };
 
   if (preflight.pass) {
@@ -1085,14 +1095,37 @@ export function evaluate(root, { gate = 'commit', stagedPaths = undefined, corpu
   const altered = preflight.failures.filter((f) => f.check === 'provenance' && INTEGRITY_RULES.includes(f.rule));
 
   if (gate === 'commit' && altered.length) {
+    // A cited capture whose ledger line is on disk and not staged - a page collected since HEAD, its capture and its row
+    // staged by name and the ledger dotfile left out - was blocked as altered and hand-written, and each remedy the fix
+    // named lost what was paid for: the ledger restored from git lost its line on disk, the capture restored was deleted,
+    // and collecting the page again paid again (the phase-2 review of the gates and hooks, round 3, 2026-11-15, finding 2).
+    // It is named, and the ledger on disk staged; any other integrity failure is put right in the index alone, which
+    // leaves every file on disk as it is (ADR-0093, amended 2026-11-15).
+    const unstaged = judged === 'index' ? unstagedLedgerLines(snapshot, altered, diskLedger) : null;
+    if (unstaged) {
+      const one = unstaged.length === 1;
+      return {
+        ...base,
+        verdict: 'block',
+        allow: false,
+        preflight,
+        reason: `the ledger on disk records ${unstaged.slice(0, 3).map((c) => `${c.file} (${c.row})`).join(', ')}${unstaged.length > 3 ? ` and ${unstaged.length - 3} more` : ''} as fetched, and is not staged - the commit's ledger has no entry for ${one ? 'it' : 'them'}, and a capture the committed ledger does not record is never committable`,
+        fix: `stage the ledger on disk (git add -f ${PATHS.ledger}), which keeps every entry the staged one holds, then commit again`,
+        findings: preflight.failures.map((f) => {
+          const cited = unstaged.find((c) => c.finding === f);
+          return cited ? { ...f, detail: `${cited.row} cites ${cited.file}, whose ledger line is in ${PATHS.ledger} on disk and not staged` } : f;
+        }),
+        staged: outsideResearch,
+      };
+    }
     return {
       ...base,
       verdict: 'block',
       allow: false,
       preflight,
       reason: `the evidence was altered after it was fetched (${altered.slice(0, 3).map((f) => `${f.check}/${f.rule}`).join(', ')}) - an integrity failure is never committable, whatever else is staged`,
-      fix: 'restore the capture or the ledger from git (git restore --staged --worktree <file>), or re-collect the page; '
-        + 'a capture you typed is not evidence - cite a fetched one',
+      fix: `take what does not match its fetch out of the commit in the index alone (git restore --staged <file>), which puts HEAD's copy back or takes a file HEAD lacks out, and leaves the file on disk as it is; `
+        + 'collect a page again only where no copy of it as fetched is left; a capture you typed is not evidence - cite a fetched one',
       findings: preflight.failures,
       staged: outsideResearch,
     };
@@ -1148,6 +1181,37 @@ function gateOffUse(root, gate, record) {
 export const INTEGRITY_RULES = Object.freeze(['body-unmodified', 'chain-intact', 'ledger-unparsed', 'fetch-entry-exists']);
 
 /**
+ * The cited captures whose ledger lines are in the working tree's ledger and not staged, or null (the phase-2 review of
+ * the gates and hooks, round 3, 2026-11-15, finding 2; ADR-0093, amended 2026-11-15): every integrity finding is a cited
+ * capture the staged ledger has no entry for (fetch-entry-exists), and the ledger on disk parses, its chain is intact, it
+ * keeps every entry the staged one holds, and it records each such capture - and the source an entry names (ADR-0140) -
+ * with the hash of the bytes staged, where it records one. Staged, that ledger leaves none of these findings and drops no
+ * entry.
+ */
+function unstagedLedgerLines(snapshot, altered, diskLedger) {
+  if (!altered.every((f) => f.rule === 'fetch-entry-exists')) return null;
+  let text;
+  try { text = diskLedger(); } catch { return null; }
+  if (typeof text !== 'string') return null;
+  const disk = ledgerOf(text);
+  if (!disk.entries.length || disk.problems.length || chainProblems(disk.entries).length) return null;
+  const keys = new Set(disk.entries.map(ledgerKey));
+  if (!(snapshot.ledger?.entries ?? []).every((entry) => keys.has(ledgerKey(entry)))) return null;
+  const onDisk = { ...snapshot, ledger: { ...snapshot.ledger, present: true, entries: disk.entries } };
+  const asStaged = (file, hash) => typeof file === 'string' && file !== '' && sha256File(resolve(snapshot.root, rawPath(file))) === hash;
+  const cited = [];
+  for (const finding of altered) {
+    const row = (snapshot.evidence ?? []).find((r) => r.id === finding.row && r.line === finding.line);
+    const { capture, fetch } = row ? traceOf(onDisk, row) : {};
+    // As verifyLedger reads an entry: a capture of the first ledgers carries no hash, and a source always does (ADR-0140).
+    if (!capture || !fetch || (fetch.bodySha256 && !asStaged(capture.file, fetch.bodySha256))) return null;
+    if (fetch.source && (!fetch.sourceSha256 || !asStaged(fetch.source, fetch.sourceSha256))) return null;
+    cited.push({ finding, row: row.id, file: capture.file });
+  }
+  return cited;
+}
+
+/**
  * The staged deletions under a project's research/raw/ - in HEAD, gone from the index -
  * relative to the project, or null when git could not list them (#312). `top` as for
  * `materializeIndex`.
@@ -1195,7 +1259,7 @@ const RESTORE_NAMES = 'restore-names.txt';
  * staged ledger names. git is asked only when the staged list names a path under research/raw/,
  * or is unknown; deletions git cannot list block, since none can be assumed.
  */
-function evidenceRemoval(snapshot, stagedPaths, { listDeleted, headLedger }) {
+function evidenceRemoval(snapshot, stagedPaths, { listDeleted, headLedger, diskLedger = () => null }) {
   const posix = (p) => String(p).split('\\').join('/').replace(/^\.\//, '');
   if (Array.isArray(stagedPaths) && !stagedPaths.some((p) => posix(p).startsWith(`${PATHS.raw}/`))) return null;
   let headText;
@@ -1210,15 +1274,39 @@ function evidenceRemoval(snapshot, stagedPaths, { listDeleted, headLedger }) {
   // `unsafeNote` has it read one. And only the ledger and the captures are restored (`capturePath`): a ledger's entry can
   // name any file of the project, and the checkout printed for `src/app.js` discarded its uncommitted work (round 3,
   // 2026-11-14, finding 2; ADR-0273).
+  // The ledger is put back as its copy on disk allows, and never written over with a line HEAD lacks (the phase-2 review
+  // of the gates and hooks, round 3, 2026-11-15, finding 3): the checkout printed for a ledger the index no longer holds -
+  // `git rm --cached`, or `git rm -r --cached . && git add .` under a rule that hides dotfiles - wrote HEAD's over one that
+  // held the entries collected since, which no commit held, and they were lost for good. A ledger on disk that keeps every
+  // entry HEAD and the index record is staged as it is; one that is not there, or holds no line HEAD lacks, is checked
+  // out with the captures; any other, or one that cannot be read, stays on disk as it is, and HEAD's goes back into the
+  // index alone (ADR-0093, amended 2026-11-15).
+  const ledgerStep = () => {
+    let text;
+    try { text = diskLedger(); } catch { text = undefined; }
+    if (text === null) return null;
+    if (typeof text === 'string') {
+      const disk = ledgerOf(text);
+      const keys = new Set(disk.entries.map(ledgerKey));
+      if ([...head, ...staged].every((entry) => keys.has(ledgerKey(entry)))) {
+        return `stage the ledger on disk, which keeps every entry HEAD records (git add -f ${PATHS.ledger})`;
+      }
+      const headLines = new Set(ledgerOf(headText ?? '').lines);
+      if (disk.lines.every((line) => !line.trim() || headLines.has(line))) return null;
+    }
+    return `put HEAD's ledger back in the index alone (git restore --staged ${PATHS.ledger}), which leaves the one on disk as it is - it ${typeof text === 'string' ? 'does not keep every entry HEAD and the index record, and holds lines HEAD does not' : 'could not be read'}`;
+  };
   const restore = (files) => {
-    const named = files.slice(0, 5);
+    const step = files.includes(PATHS.ledger) ? ledgerStep() : null;
+    const rest = step ? files.filter((file) => file !== PATHS.ledger) : files;
+    const named = rest.slice(0, 5);
     const corpus = named.filter((file) => file === PATHS.ledger || capturePath(file));
     const outside = named.filter((file) => !corpus.includes(file));
     const safe = corpus.filter(safePathspec);
     const unsafe = corpus.filter((file) => !safePathspec(file));
     const them = (list) => (list.length === 1 ? 'it' : 'them');
     const byCommand = !safe.length ? []
-      : [`restore ${!unsafe.length && !outside.length ? them(files) : `the ${safe.length === 1 ? 'one' : 'ones'} a command can name`} (git checkout HEAD -- ${safe.join(' ')})`];
+      : [`restore ${!unsafe.length && !outside.length ? them(rest) : `the ${safe.length === 1 ? 'one' : 'ones'} a command can name`} (git checkout HEAD -- ${safe.join(' ')})`];
     const byFile = !unsafe.length ? []
       : [`restore ${unsafe.join(', ')} from a file, as no command can name ${them(unsafe)} - a shell or git would read part of `
         + `the name: put each name on a line of its own, exactly as listed, in a file named ${RESTORE_NAMES} at the project `
@@ -1226,7 +1314,7 @@ function evidenceRemoval(snapshot, stagedPaths, { listDeleted, headLedger }) {
     const left = !outside.length ? []
       : [`leave ${outside.join(', ')} as ${outside.length === 1 ? 'it is' : 'they are'}: ${outside.length === 1 ? 'it is' : 'they are'} no capture (each capture is one file `
         + `directly in ${PATHS.raw}/, its name not beginning with a dot), so no command restores ${them(outside)} - a checkout would discard uncommitted work there`];
-    return `${[...byCommand, ...byFile, ...left].join('; and ')}; `
+    return `${[...(step ? [step] : []), ...byCommand, ...byFile, ...left].join('; and ')}; `
       + 'collecting a page again adds a capture and a ledger line beside the old ones, and never replaces one';
   };
   const integrity = 'a capture is never removed, and an integrity failure is never committable, whatever else is staged';
@@ -1309,6 +1397,7 @@ export function headEvidenceRemoval(root, { top = null, stagedPaths = null,
   stagedText = (rel) => readStagedText(root, rel, { top }),
   listDeleted = () => stagedRawDeletions(root, { top }),
   headLedger = () => readHeadLedger(root, { top }),
+  diskLedger = () => readTextOrAbsent(resolve(root, PATHS.ledger), null),
   remains = () => projectRemains(root, { top }),
   movedTo = (headText) => evidenceMovedTo(root, stagedPaths, headText),
   keepsResearch = () => researchRemains(top ?? root) } = {}) {
@@ -1324,7 +1413,7 @@ export function headEvidenceRemoval(root, { top = null, stagedPaths = null,
     if (headText === undefined) { try { headText = headLedger() ?? null; } catch { headText = null; } }
     return headText;
   };
-  const removal = evidenceRemoval({ ledger }, stagedPaths, { listDeleted, headLedger: head });
+  const removal = evidenceRemoval({ ledger }, stagedPaths, { listDeleted, headLedger: head, diskLedger });
   if (!removal) return null;
   if (projectPrefix(top, root)) return remains() ? removal : { whole: true };
   // At the top level only the ledger's own deletion can be a move: a ledger kept in place stays

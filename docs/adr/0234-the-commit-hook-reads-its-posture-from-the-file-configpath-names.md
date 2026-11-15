@@ -1,6 +1,6 @@
 # ADR-0234 — The commit hook reads its posture from the file `configPath` names, the one beside `FETCHPROOF_HOME`'s folder included
 
-- **Date:** 2026-11-09 (amended 2026-11-10, twice on 2026-11-13 and on 2026-11-14, below)
+- **Date:** 2026-11-09 (amended 2026-11-10, twice on 2026-11-13, on 2026-11-14 and on 2026-11-15, below)
 - **Status:** accepted
 - **Area:** `fetchproof/githooks/pre-commit` (which file the posture reader reads: `agents_config`
   and the choice of `CONFIG`; its header); `README.md` ("When the commit gate cannot judge", the
@@ -346,3 +346,58 @@ Trigger to revisit, added: the owner deciding to narrow the grep.
 
 Tests: three rows, offline: two `POSTURE_ROWS` and one `NOT_MIRRORED` row. They pass on 6295664, whose reader is this
 one, and each fails against the reader changed as item 2 says.
+
+## Amendment, 2026-11-15 - the escape grep reads an escape, both variables resolve as text, and a link or a name the shell cannot see is no absent config
+
+The phase-2 review of the gates and hooks, round 3 (2026-11-15), findings 4, 5, 6 and 8. A bug fix under ADR-0117: no
+flag, check, code, exit or file format is added. In every item the two readers now agree, or the hook is the stricter,
+pinned by both codes.
+
+1. **Class 1 is an escape again** (finding 4, a regression of round 2's change, efd2da5). The grep read a backslash, `u`,
+   `00` and a hex pair anywhere, so a Windows path through a profile folder named `u0071234` or `u0045678`, its
+   backslashes doubled as JSON writes them, read fail-closed in the hook where the module read it fail-open; the
+   amendment of 2026-11-14 named that reading and left narrowing the grep to the owner. The owner's stopping rule of
+   2026-11-14 has a regression of the last fix fixed in the round that finds it, and this round found it one. The grep
+   reads the text with each pair of backslashes taken out first, as JSON pairs them from the left, so only the backslash
+   that ends an odd run escapes. The reviewer's two configs and the row that amendment pinned apart are `POSTURE_ROWS`
+   rows (both 0); an escaped backslash and then the escape of a letter is a `NOT_MIRRORED` row (the module 0, the hook 1).
+   Class 1 is "a file that escapes a character from U+0040 to U+007F anywhere", as the first amendment of 2026-11-13
+   named it, and the header and the map say so.
+2. **`FETCHPROOF_CONFIG` and `FETCHPROOF_HOME` resolve as text** (finding 5). The decision resolved `FETCHPROOF_HOME` for
+   the config beside its folder alone; the kit's folder and `FETCHPROOF_CONFIG` were taken as typed, so a `..` after a
+   name that is not a folder, or a trailing `/.`, named no file in the hook while `configPath` and `kitHome` named one.
+   One function, `resolve_text`, resolves all three as path.resolve does, `FETCHPROOF_CONFIG` after #367's loop.
+3. **In a Windows sh a config or a snapshot that is a link is unreadable** (finding 6). That shell follows the links the
+   MSYS and Cygwin runtimes make - a `sys` link, a `.lnk` shortcut, Cygwin's WSL-style reparse point - which node reads
+   as a file holding the link, as no file, or not at all, and a link to a fail-open file read fail-open there where the
+   module failed closed. `[ -h ]` reads a link Windows makes, which node follows, as it reads those, so every link is
+   unreadable there: a snapshot that is one is not held, and a config that is one holds a snapshot that is a file - the
+   one the module writes beside a config it reads. Not mirrored, the hook the stricter, pinned: a `.lnk` (no file to
+   node, absent, 0; the hook 2), and a link Windows makes with no snapshot beside it (the module reads the target; the
+   hook 2).
+4. **A path the shell does not see is absent only where its folder shows it is not there** (finding 8). Both readers read
+   a config behind a folder this user may not search as absent, the fail-open default. `lib/machine.mjs` reads it with
+   `presence`: ENOENT and ENOTDIR are absent, and EACCES, EPERM, ELOOP and the rest unreadable, "cannot be looked at".
+   The hook walks up to the nearest folder of the path that it sees, and reads the config as absent only where this user
+   may search that folder (`-x`) and list it (`ls -1a`) and it does not list the next name - a Windows sh reports every
+   folder searchable, and the listing is what tells there. Not mirrored, the hook the stricter, pinned: a link at the
+   config's name that names nothing on POSIX (access(2) follows it to ENOENT, absent; on Windows access answers for the
+   link and the module reads no file there, unreadable, as the hook does), and a folder this user may search and not
+   list.
+
+Rejected: asking node (the reader exists for when node or the kit cannot answer, as before); telling the MSYS links from
+the ones Windows makes by their bytes (one more reader of a format the runtime owns); `readlink` to tell a link to nothing
+from one that loops (not POSIX, and the module reads both as unreadable on one platform or another); listing the folder
+in a Windows sh alone (a link that loops would read absent on POSIX, looser than the module).
+
+Consequences: a config holding a hand-set Windows path through such a folder is read as the module reads it where the
+hook decides alone; a config behind a folder this user may not search, or one that is a link in a Windows sh, is held to
+its snapshot or fails closed; a kit named through `..` is found. The 2026-11-14 amendment's trigger, the owner deciding to
+narrow the grep, is spent: the stopping rule decided it.
+
+Trigger to revisit, added: a link or a folder state the hook reads looser than the module.
+
+Tests: red on 62dda1b and green here, offline: three `POSTURE_ROWS` rows (item 1); FETCHPROOF_CONFIG and FETCHPROOF_HOME
+spelled with `..` and `.`, and the kit through `..` (item 2); a config and a snapshot that are links, by both codes, with
+the POSIX branch one both follow (item 3); a config behind a folder of mode 0 and with the refusal stood in for the module,
+and a name its folder lists and the hook cannot see (item 4). One `NOT_MIRRORED` row added, green on both.

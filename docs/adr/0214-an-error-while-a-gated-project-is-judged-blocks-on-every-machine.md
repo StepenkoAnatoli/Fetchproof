@@ -1,6 +1,6 @@
 # ADR-0214 — An error while the commit gate judges a gated project blocks on every machine; a gate marker it cannot look at is not "not gated"
 
-- **Date:** 2026-11-08 (amended 2026-11-09, 2026-11-10 and 2026-11-13, below)
+- **Date:** 2026-11-08 (amended 2026-11-09, 2026-11-10, 2026-11-13 and 2026-11-15, below)
 - **Status:** accepted
 - **Area:** `fetchproof/bin/gate.mjs` (how it loads the kit, what it judges, its exit codes),
   `fetchproof/lib/gate.mjs` (`isGated`, `gatedState`, `unreadableMarker`, `evaluate`,
@@ -361,3 +361,49 @@ Consequences:
 
 Trigger to revisit, added: git found running a hook in a work tree kept apart from its repository without GIT_DIR in the
 hook's environment; Claude Code sending the tool's name under another key (the hook reads it there).
+
+## Amendment, 2026-11-15 - a node that cannot start and a kit node cannot find go to the posture; a repository git will not name; an entry git keeps out of the working tree
+
+The phase-2 review of the gates and hooks, round 3 (2026-11-15), findings 6 (its kit half), 7, 9 and 11. A bug fix under
+ADR-0117: no flag, check, code, exit or file format is added.
+
+1. **The hook asks node, before the gate, whether it runs and finds the gate** (findings 9 and 6). A node on `PATH` that
+   cannot start - a version manager's shim with no version set (asdf exits 126), a `NODE_OPTIONS` this node refuses
+   (exit 9) - and, in a Windows sh, a kit folder that is a link the MSYS or Cygwin runtime made, which that shell follows
+   and node does not (node finds no `bin/gate.mjs` and exits 1), each stopped before the gate ran, and the hook passed
+   the exit on: every commit on the machine refused, a fail-open one's too, against decisions 2 and 5 ("fail-open
+   covers a gate that cannot start"). The hook now runs `node -e` under the watchdog first; it prints a word only a node
+   that ran prints, and says whether node found `bin/gate.mjs` where the shell did. Anything else goes to the posture,
+   with node's exit named. Asked before the gate and never after it: a node that dies while it judges a gated project is
+   a block (decision 1), and the gate's own exit is read as before. It costs one node start a commit: a median of 255 ms
+   in nine runs here, with a run of the suite beside it.
+2. **A repository git will not name is not "outside every repository" to the edit gate** (finding 7). `repositoryTop`
+   read every git failure as no repository, so a file in a repository git refuses - "detected dubious ownership" on a
+   share, a configuration git cannot parse - outside the cwd's project belonged to no project and was allowed as "not a
+   gated project", a capture typed into its research/raw/ among them. git is asked in the C locale, and a failure that
+   does not say "not a git repository" is a refusal: every project above the file guards it, so research/raw/ and
+   GATE_OFF are denied, and what the file would be is the posture's, as for a bound that cannot be looked at (decision
+   4), in words of its own. A file the cwd's project bounds is judged by it, as before; no git on `PATH`, and a git
+   that times out, are "no repository" as before.
+3. **`checkout-index` is asked again with `--ignore-skip-worktree-bits`** (finding 11; `materializeIndex`, in this
+   record's Area). git refuses an entry named on its command line whose skip-worktree bit is set, and a checkout that
+   keeps a project's marker on disk beside such an entry - a non-cone sparse pattern, a hand-set bit - was blocked on
+   every commit as an index the gate could not read. A batch that fails is asked once more with the flag, which checks
+   out "all files, including those with the skip-worktree bit set" (git-checkout-index(1)), and one that fails again - a
+   git too old to know the flag among them - is the block it was. In a partial clone git fetches a blob it does not
+   hold, as any read of one does.
+
+Rejected: asking node after the gate, for a death the gate's exit cannot tell from a verdict (the review's caution: a
+gated project's error would reach the posture); `command -v node` alone (it finds the shim); reading git's words in the
+operator's language (translated); `safe.directory=*` for the edit gate's one question (it lifts git's guard for a
+repository git refuses to trust); the flag on every `checkout-index` (an older git refuses an option it does not know,
+and every commit there would block).
+
+Consequences: a shim with no version set, or a `NODE_OPTIONS` node refuses, is decided by the posture with one line on
+stderr; in a Windows sh a kit behind an MSYS link is too; a write into a repository git will not name is guarded and then
+the posture's; a sparse checkout that keeps a skip-worktree entry under research/ is judged from its index.
+
+Tests: red on 62dda1b and green here, offline: a `NODE_OPTIONS` node refuses and a shim that exits 126, fail-open and
+fail-closed (hook); a kit folder that is an MSYS link, with the POSIX branch a link node follows (hook); a file in a
+repository git will not name - research/raw/ and GATE_OFF denied under every posture, code decided by it (hook); a
+research/ entry with the skip-worktree bit set judged from the index (gate).

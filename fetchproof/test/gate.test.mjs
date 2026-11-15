@@ -4,7 +4,7 @@
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { test, describe, assert, makePassingProject, makeProject, corrupt, tempDir, fs, path, KIT_ROOT, requireGit, fixtureInitArgs, fixtureCommitArgs } from './harness.mjs';
-import { PATHS, resolve, writeText, readText, writeJson } from '../lib/core.mjs';
+import { PATHS, resolve, writeText, readText, writeJson, sha256File, today } from '../lib/core.mjs';
 import { writeRaw } from '../lib/collect.mjs';
 import { appendFetch, rebuildLedger } from '../lib/provenance.mjs';
 import { evaluate, isGated, splitPathList, architectureMapBreach, loadGateConfig, DEFAULT_CODE_PATHS, suiteBreach, suiteOwed, runSuiteHere, isKitCheckout, SUITE_RULE, SUITE_TIMEOUT_MS } from '../lib/gate.mjs';
@@ -385,6 +385,133 @@ test('diff-scope: removing the ledger, or a ledger entry with its capture, block
     const verdict = judgeIndex(dir);
     assert.equal(verdict.allow, true, `the sanctioned ledger migration was refused: ${verdict.reason}`);
   }
+});
+
+// A second page collected since HEAD, on disk as the collector leaves it: its capture, its ledger line with the capture's
+// hash, and a row citing it.
+function collectSecond(dir) {
+  const LF = String.fromCharCode(10);
+  const entry = writeRaw(dir, {
+    url: 'https://example.invalid/docs/pricing', title: 'Pricing', markdown: `# Pricing${LF}${LF}${'Pricing words. '.repeat(40)}`,
+    cmd: 'firecrawl scrape https://example.invalid/docs/pricing', statusCode: 200, transport: 'firecrawl-cli', completeness: 'full',
+  });
+  appendFetch(dir, { op: 'scrape', url: entry.url, type: 'P', raw: entry.file, bodySha256: sha256File(resolve(dir, entry.file)),
+    transport: 'firecrawl-cli', completeness: 'full', cmd: entry.command });
+  fs.appendFileSync(resolve(dir, PATHS.evidence), `| E-02 | ${today()} | P | ${entry.url} | Pricing words. | ${entry.file} |${LF}`);
+  return entry;
+}
+/** The command a fix prints between `(` and the `)` that closes it, beginning at `start`, as argv. */
+function printedCommand(fix, start) {
+  const at = fix.indexOf(`(${start}`);
+  assert.ok(at >= 0, `the fix prints no ${start}: ${fix}`);
+  return fix.slice(at + 1, fix.indexOf(')', at)).split(' ');
+}
+
+// The phase-2 review of the gates and hooks, round 3 (2026-11-15), finding 2: a page collected since HEAD, its capture and
+// its row staged by name and the ledger dotfile left out, was blocked as evidence "altered after it was fetched" and "a
+// hand-written capture", and every remedy the fix named lost what was paid for: the ledger restored from git lost its line
+// on disk, the capture restored was deleted, and collecting it again paid again. The block names the ledger line on disk,
+// and its fix, run as printed, keeps every entry and capture and clears it (ADR-0093, amended 2026-11-15).
+test('integrity: a capture whose ledger line is on disk and not staged names git add -f, and the printed fix loses nothing', () => {
+  const { dir, run } = committedProject();
+  const entry = collectSecond(dir);
+  run(['add', '-f', PATHS.evidence, entry.file]);
+  const ledger = resolve(dir, PATHS.ledger);
+  const before = readText(ledger);
+  const verdict = judgeIndex(dir);
+  assert.equal(verdict.allow, false, `a capture the staged ledger does not record was committable: ${verdict.reason}`);
+  assert.ok(verdict.reason.includes(entry.file) && verdict.reason.includes('is not staged'), verdict.reason);
+  for (const said of [verdict.reason, verdict.fix, ...verdict.findings.filter((f) => f.check === 'provenance').map((f) => f.detail)]) {
+    for (const word of ['altered', 'hand-written', 're-collect', 'collect a page again', 'restore']) {
+      assert.ok(!said.includes(word), `the block says "${word}" of a capture whose ledger line is on disk: ${said}`);
+    }
+  }
+  const command = printedCommand(verdict.fix, 'git add -f ');
+  assert.deepEqual(command, ['git', 'add', '-f', PATHS.ledger]);
+  run(command.slice(1));
+  assert.equal(readText(ledger), before, 'the printed fix changed the ledger on disk');
+  assert.ok(fs.existsSync(resolve(dir, entry.file)), 'the printed fix removed the capture');
+  const after = judgeIndex(dir);
+  assert.equal(after.allow, true, `the printed fix did not clear the block: ${after.reason}`);
+});
+
+// The same finding: any other integrity failure is put right in the index alone. The fix had restored the file from git
+// in the working tree too (`git restore --staged --worktree`), which shortened a ledger holding lines since HEAD and
+// deleted a capture HEAD lacks, or had the page collected again.
+test('integrity: an altered capture is put right in the index alone, and the printed fix leaves every file on disk', () => {
+  const { dir, run } = committedProject();
+  const entry = collectSecond(dir);
+  fs.appendFileSync(resolve(dir, entry.file), `an edit after the fetch${String.fromCharCode(10)}`);
+  run(['add', '-f', PATHS.evidence, PATHS.ledger, entry.file]);
+  const ledger = resolve(dir, PATHS.ledger);
+  const before = readText(ledger);
+  const edited = readText(resolve(dir, entry.file));
+  const verdict = judgeIndex(dir);
+  assert.equal(verdict.allow, false, `an edited capture was committable: ${verdict.reason}`);
+  assert.ok(verdict.reason.includes('altered after it was fetched'), verdict.reason);
+  assert.deepEqual(printedCommand(verdict.fix, 'git restore '), ['git', 'restore', '--staged', '<file>']);
+  assert.ok(!verdict.fix.includes('--worktree') && !verdict.fix.includes('re-collect'), `the fix writes over a file on disk, or pays again: ${verdict.fix}`);
+  for (const file of [entry.file, PATHS.ledger]) run(['restore', '--staged', file]);
+  assert.equal(readText(ledger), before, 'the printed fix changed the ledger on disk');
+  assert.equal(readText(resolve(dir, entry.file)), edited, 'the printed fix changed or removed the capture on disk');
+});
+
+// The phase-2 review of the gates and hooks, round 3 (2026-11-15), finding 3: the ledger taken out of the index while the
+// one on disk holds entries collected since - `git rm --cached`, or `git rm -r --cached . && git add .` under a rule
+// that hides dotfiles - printed `git checkout HEAD --` of it, which wrote HEAD's over the one on disk, and the entries
+// since were lost for good. The ledger on disk decides the step now, and no step shortens it (ADR-0093, amended
+// 2026-11-15).
+test('diff-scope: the ledger taken out of the index is put back as the one on disk allows, and the printed step loses nothing', () => {
+  {
+    // The one on disk keeps every entry HEAD records, and one more: it is staged as it is.
+    const { dir, run } = committedProject();
+    collectSecond(dir);
+    run(['rm', '-q', '--cached', PATHS.ledger]);
+    const ledger = resolve(dir, PATHS.ledger);
+    const before = readText(ledger);
+    const verdict = judgeIndex(dir);
+    assert.equal(verdict.allow, false, `the ledger left the index unremarked: ${verdict.reason}`);
+    assert.ok(verdict.reason.includes(`${PATHS.ledger} is in HEAD and is being deleted`), verdict.reason);
+    assert.deepEqual(printedCommand(verdict.fix, 'git add -f '), ['git', 'add', '-f', PATHS.ledger]);
+    assert.ok(!verdict.fix.includes('git checkout HEAD'), `the fix writes HEAD's ledger over the one on disk: ${verdict.fix}`);
+    run(['add', '-f', PATHS.ledger]);
+    assert.equal(readText(ledger), before, 'the printed step changed the ledger on disk');
+    assert.ok(!judgeIndex(dir).reason.includes('being deleted'), 'the printed step did not put the ledger back');
+  }
+  {
+    // The one on disk holds a line HEAD lacks and lacks the entry HEAD records: HEAD's goes back into the index alone.
+    const { dir, run } = committedProject();
+    collectSecond(dir);
+    const ledger = resolve(dir, PATHS.ledger);
+    const LF = String.fromCharCode(10);
+    fs.writeFileSync(ledger, `${readText(ledger).split(LF).filter(Boolean).slice(1).join(LF)}${LF}`);
+    run(['rm', '-q', '--cached', PATHS.ledger]);
+    const before = readText(ledger);
+    const verdict = judgeIndex(dir);
+    assert.deepEqual(printedCommand(verdict.fix, 'git restore '), ['git', 'restore', '--staged', PATHS.ledger]);
+    assert.ok(!verdict.fix.includes('git checkout HEAD'), verdict.fix);
+    run(['restore', '--staged', PATHS.ledger]);
+    assert.equal(readText(ledger), before, 'the printed step changed the ledger on disk');
+  }
+  {
+    // None on disk: HEAD's is checked out, as before - there is nothing on disk to lose.
+    const { dir, run } = committedProject();
+    run(['rm', '-q', PATHS.ledger]);
+    assert.ok(judgeIndex(dir).fix.includes(`restore it (git checkout HEAD -- ${PATHS.ledger})`));
+  }
+});
+
+// The phase-2 review of the gates and hooks, round 3 (2026-11-15), finding 11: git checkout-index refuses an entry named on
+// the command line whose skip-worktree bit is set, and in a checkout that keeps a project's marker on disk with such an
+// entry - a non-cone sparse pattern, a hand-set bit - the commit gate blocked every commit as an index it could not read.
+test('index: a research/ entry with the skip-worktree bit set is judged from the index, not refused as unreadable', () => {
+  const { dir, run } = committedProject();
+  run(['update-index', '--skip-worktree', PATHS.evidence]);
+  writeText(resolve(dir, 'notes.md'), `a note${String.fromCharCode(10)}`);
+  run(['add', 'notes.md']);
+  const verdict = judgeIndex(dir);
+  assert.equal(verdict.judged, 'index', `${verdict.reason}`);
+  assert.equal(verdict.allow, true, `a passing project with a skip-worktree entry was blocked: ${verdict.reason}`);
 });
 
 // Found 2026-09-27, on a fresh collector and on a builder that unpacked a remote package: after

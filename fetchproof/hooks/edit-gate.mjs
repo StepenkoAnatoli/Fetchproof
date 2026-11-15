@@ -124,9 +124,16 @@ function discoveryEnv() {
 // where the cwd may carry an 8.3 one, C:\Users\RUNNER~1). Walk up from `dir` to the same
 // directory instead, so the root keeps the spelling the targets use. The native realpath is
 // the one that expands 8.3 names, and Windows compares without case.
+//
+// A git that answers and will not name the repository - one it refuses to work in, such as one another account owns
+// ("detected dubious ownership": a WSL or network share, an admin share), or one it cannot read - is kept apart from
+// "not a git repository", in `refused`, with the first line it said: such a folder had read as outside every
+// repository, and a file there outside the cwd's project as no project's (the phase-2 review of the gates and hooks,
+// round 3, 2026-11-15, finding 7). Asked in the C locale, so git says it in its own words in any language.
+const refused = new Map();
 function repositoryTop(dir) {
   try {
-    const top = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: dir, env: discoveryEnv(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).trim();
+    const top = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: dir, env: { ...discoveryEnv(), LC_ALL: 'C' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 5000 }).trim();
     const real = (p) => {
       try { return fs.realpathSync.native(p); } catch { /* fall through */ }
       try { return fs.realpathSync(p); } catch { return path.resolve(p); }
@@ -137,7 +144,12 @@ function repositoryTop(dir) {
       if (same(real(d), target)) return d;
       if (path.dirname(d) === d) break;
     }
-  } catch { /* not a repository, or no git */ }
+  } catch (error) {
+    const said = String(error?.stderr ?? '').trim();
+    if (typeof error?.status === 'number' && !said.includes('not a git repository')) {
+      refused.set(dir, said.split('\n')[0].trim() || `an exit of ${error.status} from git`);
+    }
+  }
   return null;
 }
 const within = (dir, file) => {
@@ -156,8 +168,8 @@ function gated(dir) {
   const state = gatedState(dir);
   return state.gated !== null ? state.gated : cannotTell(dir, state);
 }
-function cannotTell(dir, state) {
-  const why = printableLine(`the edit gate could not tell whether ${dir} is a gated project (${unreadableMarker(state)})`);
+function cannotTell(dir, state, said = null) {
+  const why = printableLine(said ?? `the edit gate could not tell whether ${dir} is a gated project (${unreadableMarker(state)})`);
   if (failOpen()) {
     process.stderr.write(`edit gate: ${why} - allowing\n`);
     emit('allow', `${why}, so it could not judge this call`);
@@ -221,7 +233,16 @@ function projectsOf(file) {
   while (!fs.existsSync(existing) && path.dirname(existing) !== existing) existing = path.dirname(existing);
   const bound = repositoryTop(existing) ?? cwdBound(file);
   if (bound === false) return { unsure: { dir: cwd, state: gatedState(cwd) } };
-  if (!bound) return null;
+  if (!bound) {
+    // In a repository git would not name (`refused`), outside the cwd's project, the file had belonged to no project and
+    // was allowed as "not a gated project", a capture typed into research/raw/ among them. Every project above it guards
+    // it, and what it would be is the posture's, as for a bound that cannot be looked at (ADR-0214, amended 2026-11-15).
+    const why = refused.get(existing);
+    if (!why) return null;
+    const guards = ancestors.filter((d) => isGated(d) !== false || projectBelowTopState(d).project);
+    return { guards, unsure: { dir: guards[0] ?? existing, state: null,
+      why: `the repository ${existing} is in is one git would not name - ${why} - so the edit gate could not tell which project judges this file` } };
+  }
   const top = gatedState(bound);
   const below = [];
   let unsure = null;
@@ -285,7 +306,7 @@ function cannotName(reason) {
   process.stderr.write(`edit gate: ${why} - not allowing (failOpen: false)\n`);
   return failClosed(why);
 }
-const allow = (reason) => (unsure ? cannotTell(unsure.dir, unsure.state) : unnamed ? cannotName(reason) : emit('allow', reason));
+const allow = (reason) => (unsure ? cannotTell(unsure.dir, unsure.state, unsure.why) : unnamed ? cannotName(reason) : emit('allow', reason));
 
 // research/raw/ is written by the collector and nothing else: captures and the ledger are
 // fetched, never typed (AGENTS.md), and a ledger line forged with a correct hash and chain

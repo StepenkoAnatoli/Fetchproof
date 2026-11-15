@@ -6,7 +6,7 @@
 
 import { spawnSync, execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { test, describe, assert, makePassingProject, corrupt, tempDir, fs, path, KIT_ROOT, requireCapability, requireGit, fixtureCommitArgs, fixtureInitArgs } from './harness.mjs';
+import { test, describe, assert, makePassingProject, corrupt, tempDir, fs, path, KIT_ROOT, requireCapability, requireGit, requireSymlink, fixtureCommitArgs, fixtureInitArgs } from './harness.mjs';
 import { PATHS, resolve, writeText, readText } from '../lib/core.mjs';
 import { posture, saveConfig } from '../lib/machine.mjs';
 import { hookExecutability, scaffoldProject } from '../lib/scaffold.mjs';
@@ -483,6 +483,62 @@ test('a kit that cannot load is decided by the posture: allowed with a line when
   assert.match(closed.stderr, /BLOCKING \(fail-closed\)/);
 });
 
+// The phase-2 review of the gates and hooks, round 3 (2026-11-15), finding 9: a node on PATH that cannot start - a version
+// manager's shim with no version set (asdf exits 126), a NODE_OPTIONS this node refuses (exit 9) - stopped before the
+// gate ran, and the hook passed its exit on: every commit in every repository on the machine refused, a fail-open one's
+// too, against ADR-0214's "fail-open covers a gate that cannot start". node is asked first, under the watchdog,
+// whether it runs, and one that does not goes to the posture. A node that dies while it judges a gated project is a block
+// still (the first test above): nothing is asked after the gate (ADR-0214, amended 2026-11-15).
+test('a node on PATH that cannot start is decided by the posture: allowed with a line when fail-open, blocked when fail-closed', () => {
+  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
+  const dir = plainRepo();
+  const absent = path.join(tempDir(), 'absent.json');
+  const refused = { NODE_OPTIONS: '--fetchproof-no-such-option' };
+  const open = runHook(dir, { env: { ...refused, FETCHPROOF_CONFIG: absent } });
+  assert.equal(open.status, 0, `a node that cannot start blocked a repository that does not use the kit:${CH(10)}${open.stdout}${open.stderr}`);
+  assert.ok(open.stderr.includes('node is on PATH and could not run here (exit ') && open.stderr.includes('allowing this commit (fail-open)'), open.stderr);
+  const closed = runHook(dir, { env: { ...refused, FETCHPROOF_CONFIG: isolatedConfig({ failOpen: false }) } });
+  assert.equal(closed.status, 1, `${closed.stdout}${closed.stderr}`);
+  assert.ok(closed.stderr.includes('could not run here') && closed.stderr.includes('BLOCKING (fail-closed)'), closed.stderr);
+  // A version manager's shim first on PATH, with no version set. PATH is set once, whatever its case on Windows.
+  const bin = tempDir('fp-hook-shim-');
+  writeText(path.join(bin, 'node'), `#!/bin/sh${CH(10)}echo "No version is set for command node" >&2${CH(10)}exit 126${CH(10)}`);
+  fs.chmodSync(path.join(bin, 'node'), 0o755);
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'PATH'));
+  Object.assign(env, {
+    PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}`, FETCHPROOF_HOME: KIT_ROOT, FETCHPROOF_CONFIG: absent,
+    FETCHPROOF_INSTALL_STATE: path.join(tempDir('fetchproof-hookstate-'), 'install.json'),
+  });
+  const shimmed = spawnSync(SH, [HOOK], { cwd: dir, encoding: 'utf8', timeout: 60_000, env });
+  assert.equal(shimmed.status, 0, `${shimmed.stdout}${shimmed.stderr}`);
+  assert.ok(shimmed.stderr.includes('node is on PATH and could not run here (exit 126)'), shimmed.stderr);
+});
+
+// The same finding's kit half, and finding 6's: in a Windows sh a kit folder that is a link the MSYS or Cygwin runtime
+// made is one this shell follows and node does not - the hook found bin/gate.mjs, node did not, and node's exit 1 blocked
+// every commit. node is asked whether it finds the gate where this shell does, and a kit it does not find goes to the
+// posture. Elsewhere such a link is one node follows, and the gate runs through it.
+test('a kit folder that is a link node does not follow is decided by the posture, not by node\'s exit 1', () => {
+  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
+  const dir = plainRepo();
+  const kit = path.join(tempDir('fp-hook-kit-link-'), 'fetchproof');
+  if (!windowsSh()) {
+    fs.symlinkSync(KIT_ROOT, kit, 'dir');
+    const through = runHook(dir, { env: { FETCHPROOF_HOME: kit } });
+    assert.equal(through.status, 0, `${through.stdout}${through.stderr}`);
+    assert.ok(!through.stderr.includes('does not find bin/gate.mjs') && !through.stderr.includes('not deployed'), through.stderr);
+    return;
+  }
+  const made = spawnSync(SH, ['-c', 'ln -s "$1" "$2"', 'sh', KIT_ROOT, kit], { encoding: 'utf8', env: { ...process.env, MSYS: 'winsymlinks:sys' } });
+  assert.equal(made.status, 0, made.stderr);
+  const open = runHook(dir, { env: { FETCHPROOF_HOME: kit, FETCHPROOF_CONFIG: path.join(tempDir(), 'absent.json') } });
+  assert.equal(open.status, 0, `a kit link node does not follow blocked a repository that does not use the kit:${CH(10)}${open.stdout}${open.stderr}`);
+  assert.ok(open.stderr.includes('node does not find bin/gate.mjs at') && open.stderr.includes('allowing this commit (fail-open)'), open.stderr);
+  const closed = runHook(dir, { env: { FETCHPROOF_HOME: kit, FETCHPROOF_CONFIG: isolatedConfig({ failOpen: false }) } });
+  assert.equal(closed.status, 1, `${closed.stdout}${closed.stderr}`);
+  assert.ok(closed.stderr.includes('BLOCKING (fail-closed)'), closed.stderr);
+});
+
 // The phase-2 review of the gates and hooks (2026-11-10), F2: an install cut short between bin/ and lib/ - deploy
 // copies the kit file by file, bin/ before lib/ - leaves this bin/gate.mjs beside an older lib/gate.mjs that loads
 // and links but has no gatedState. The name read undefined, the first call to it threw outside every try, and
@@ -678,6 +734,14 @@ const POSTURE_ROWS = [
   { name: 'pretty-printed as the kit writes it, fail-open', config: `${JSON.stringify({ failOpen: true, role: 'builder', editGate: { mode: 'ask' }, transport: ['http-keyless'] }, null, 2)}${CH(10)}`, snapshot: null, exit: 0 },
   { name: 'CRLF line ends and TAB indents, fail-closed', config: `{${CH(13)}${CH(10)}${CH(9)}"role": "builder",${CH(13)}${CH(10)}${CH(9)}"failOpen": false${CH(13)}${CH(10)}}${CH(13)}${CH(10)}`, snapshot: null, exit: 1 },
   { name: 'strings holding JSON marks, a URL, escapes and the word failOpen', config: `{"note": "a, } [ ] // failOpen", "url": "https://example.invalid/a,b", "s": "${CH(92)}u00e9 ${CH(92)}${CH(92)} ${CH(92)}"", "n": -1.5e+10, "failOpen": true}`, snapshot: null, exit: 0 },
+  // The phase-2 review of the gates and hooks, round 3 (2026-11-15), finding 4, a regression of round 2's escape grep: a
+  // Windows path through a profile folder whose name begins u004 to u007 and a hex digit, its backslashes doubled as JSON
+  // writes them, escapes a backslash and no letter, and the hook read it fail-closed where the module read it fail-open.
+  // Each escaped backslash is taken out before the grep now, as JSON reads them: the reviewer's two configs, and the one
+  // NOT_MIRRORED had pinned apart.
+  { name: 'an escaped backslash before u0071 text, a Windows path, fail-open', config: `{"failOpen": true, "browserPath": "C:${CH(92)}${CH(92)}Users${CH(92)}${CH(92)}u0071234${CH(92)}${CH(92)}chrome.exe"}`, snapshot: null, exit: 0 },
+  { name: 'an escaped backslash before u0045 text, a Windows path, no failOpen', config: `{"skillRoots": ["C:${CH(92)}${CH(92)}Users${CH(92)}${CH(92)}u0045678${CH(92)}${CH(92)}skills"]}`, snapshot: null, exit: 0 },
+  { name: 'an escaped backslash before u0045 text, a Windows path through a folder named so, fail-open', config: `{"failOpen": true, "skillRoots": ["C:${CH(92)}${CH(92)}Users${CH(92)}${CH(92)}u0045678${CH(92)}${CH(92)}skills"]}`, snapshot: null, exit: 0 },
 ];
 
 // Each reader reads the files as the row wrote them. lib/machine.mjs refreshes `<config>.last-good` from a config that
@@ -718,11 +782,13 @@ for (const row of POSTURE_ROWS) {
 // here is fail-open to the module and fail-closed to the hook, the stricter reader; making them agree loosens the
 // hook, which is the owner's to decide. Both codes are pinned, so a change in either reader is seen. The shapes are
 // two classes, not a list (the phase-2 review of the CLI output and escaping, round 2, 2026-11-13, finding 9): a file
-// whose text holds a backslash, u, 00 and a hex pair from 40 to 7f anywhere, and a "failOpen" anywhere that is not
-// followed on its own line by a colon, true and a comma, a brace or the line end. A row of each class beyond the first
-// five pins the class. The first class is the grep's text, not an escape's: a Windows path through a folder named
-// u0045678 escapes its backslash and nothing else, and the hook read it fail-closed where the words named only a file
-// that escapes a character (round 3, 2026-11-14, finding 9).
+// that escapes a character from U+0040 to U+007F anywhere - a backslash no backslash escapes, then u, 00 and a hex pair
+// from 40 to 7f - and a "failOpen" anywhere that is not followed on its own line by a colon, true and a comma, a brace
+// or the line end. A row of each class beyond the first five pins the class. The first class had been the grep's text,
+// not an escape's: a Windows path through a folder named u0045678 escapes its backslash and nothing else, and the hook
+// read it fail-closed (round 3 of that review, 2026-11-14, finding 9, and a regression the phase-2 review of the gates
+// and hooks, round 3, 2026-11-15, finding 4 found); it reads as the module reads it now, a row of POSTURE_ROWS. What the
+// two read apart in the file's place - a link, a name a folder lists and does not show - is pinned below these rows.
 const NOT_MIRRORED = [
   { name: 'failOpen false nested, none at the top', config: '{"editGate": {"failOpen": false}}', module: 0, sh: 1 },
   { name: 'failOpen and its true on two lines', config: `{"failOpen":${CH(10)}  true}`, module: 0, sh: 1 },
@@ -731,7 +797,9 @@ const NOT_MIRRORED = [
   { name: 'failOpen spelled with an escape, true', config: `{"fail${CH(92)}u004fpen": true}`, module: 0, sh: 1 },
   { name: 'a value that escapes a letter, and no failOpen', config: `{"role": "${CH(92)}u0062uilder"}`, module: 0, sh: 1 },
   { name: 'failOpen null nested, true at the top', config: '{"editGate": {"failOpen": null}, "failOpen": true}', module: 0, sh: 1 },
-  { name: 'an escaped backslash before u0045 text, a Windows path through a folder named so', config: `{"failOpen": true, "skillRoots": ["C:${CH(92)}${CH(92)}Users${CH(92)}${CH(92)}u0045678${CH(92)}${CH(92)}skills"]}`, module: 0, sh: 1 },
+  // An escaped backslash and then the escape of a letter: the backslash that ends an odd run of them escapes, and the hook
+  // reads the file fail-closed whatever it says of failOpen (round 3, 2026-11-15, finding 4).
+  { name: 'an escaped backslash, then an escaped letter', config: `{"failOpen": true, "note": "a${CH(92)}${CH(92)}${CH(92)}u0041"}`, module: 0, sh: 1 },
 ];
 
 for (const row of NOT_MIRRORED) {
@@ -762,6 +830,152 @@ test('a folder where the config should be is decided as an unreadable config whe
   assert.equal(result.status, 1, `${result.stdout}${result.stderr}`);
   assert.ok(result.stderr.includes('is not a file and there is no last-good snapshot that parses - failing CLOSED'), result.stderr);
   assert.ok(result.stderr.includes('the kit is not deployed at') && result.stderr.includes('BLOCKING (fail-closed)'), result.stderr);
+});
+
+// The hook's posture reader alone, as the rows above run it: the hook's text before "can we run the gate", then the reader.
+function postureScript(dir) {
+  const file = path.join(dir, 'posture.sh');
+  writeText(file, `${readText(HOOK).split('# --- can we run the gate')[0]}${CH(10)}posture_without_kit "$1"${CH(10)}exit $?${CH(10)}`);
+  return (config, env = process.env) => spawnSync(SH, [file, config], { encoding: 'utf8', timeout: 30_000, env });
+}
+/** Whether SH is a Windows sh - Git for Windows, MSYS2, Cygwin - as the hook asks it: `uname -s` says *_NT*. */
+const windowsSh = () => SH !== null && String(spawnSync(SH, ['-c', 'uname -s'], { encoding: 'utf8' }).stdout).includes('_NT');
+
+// The phase-2 review of the gates and hooks, round 3 (2026-11-15), finding 8: a config behind a folder this user may not
+// search is there and cannot be read, and both readers had read it as absent, the fail-open default. lib/core.mjs's
+// presence tells EACCES and EPERM from ENOENT and ENOTDIR, and the hook asks the nearest folder of the path it sees
+// whether this user may search and list it (ADR-0234, amended 2026-11-15).
+test('posture agreement (a config behind a folder this user may not search): unreadable to both readers, not absent', () => {
+  const dir = tempDir('fetchproof-posture-unsearchable-');
+  const folder = path.join(dir, 'locked');
+  const config = path.join(folder, 'fetchproof.config.json');
+  writeText(config, '{"failOpen": true}');
+  // The module, with access(2)'s refusal stood in for: what it is told behind a folder of mode 0, on any host.
+  const realAccess = fs.accessSync;
+  for (const code of ['EACCES', 'EPERM']) {
+    fs.accessSync = function refused(p, ...rest) {
+      if (path.resolve(String(p)) === path.resolve(config)) throw Object.assign(new Error(`${code}: refused, access '${p}'`), { code });
+      return realAccess.call(this, p, ...rest);
+    };
+    let read;
+    try { read = posture({ ...process.env, FETCHPROOF_CONFIG: config }); } finally { fs.accessSync = realAccess; }
+    assert.equal(read.exitCode, 2, `${code}: lib/machine.mjs read a config it could not look at as ${read.configState}`);
+  }
+  // Both readers behind a real folder of mode 0, where this host refuses this user there (not on Windows, nor as root).
+  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
+  const shell = postureScript(dir);
+  fs.chmodSync(folder, 0o000);
+  try {
+    let refusedHere = false;
+    try { fs.accessSync(config); } catch (error) { refusedHere = error.code === 'EACCES' || error.code === 'EPERM'; }
+    const fromHook = shell(config);
+    const fromModule = posture({ ...process.env, FETCHPROOF_CONFIG: config }).exitCode;
+    assert.equal(fromHook.status, fromModule, `the two readers disagree behind a folder of mode 0: ${fromHook.stderr}`);
+    if (refusedHere) {
+      assert.equal(fromModule, 2, 'a config this user may not look at read as absent');
+      assert.ok(fromHook.stderr.includes('is a folder this user may not search'), fromHook.stderr);
+    }
+  } finally {
+    fs.chmodSync(folder, 0o755);
+  }
+});
+
+// The same finding, a name its folder lists and the hook cannot see: a link at the config's name that names nothing, or
+// that loops. The hook reads both as there and not to be seen, unreadable; lib/machine.mjs reads the second as
+// unreadable (ELOOP), and the first, on POSIX, as absent - access(2) follows the link to nothing. A link that names
+// nothing is pinned apart there, the hook the stricter reader (ADR-0234, amended 2026-11-15), and so is a folder this
+// user may search and not list, which the module reads through to a name that is not there and the hook cannot list.
+test('posture not mirrored (a name its folder lists and the hook cannot see): the hook is the stricter reader, by both codes', () => {
+  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
+  const dir = tempDir('fetchproof-posture-unseen-');
+  const shell = postureScript(dir);
+  // A folder this user may search and not list, holding no config: the module reads it as absent.
+  const unlisted = path.join(dir, 'unlisted');
+  fs.mkdirSync(unlisted);
+  const none = path.join(unlisted, 'fetchproof.config.json');
+  fs.chmodSync(unlisted, 0o311);
+  try {
+    let listRefused = false;
+    try { fs.readdirSync(unlisted); } catch (error) { listRefused = error.code === 'EACCES' || error.code === 'EPERM'; }
+    assert.equal(shell(none).status, listRefused ? 2 : 0, `the hook's reader for a folder ${listRefused ? 'it may not list' : 'it lists'}`);
+    assert.equal(posture({ ...process.env, FETCHPROOF_CONFIG: none }).exitCode, 0, 'lib/machine.mjs for a folder it may search');
+  } finally {
+    fs.chmodSync(unlisted, 0o755);
+  }
+  // A link to nothing at the config's name.
+  const dangling = path.join(dir, 'dangling', 'fetchproof.config.json');
+  fs.mkdirSync(path.dirname(dangling));
+  requireSymlink(path.join(dir, 'dangling', 'nowhere.json'), dangling, 'a config that is a link to nothing');
+  const unseen = shell(dangling);
+  assert.equal(unseen.status, 2, `the hook's reader for a link to nothing: ${unseen.stderr}`);
+  assert.ok(unseen.stderr.includes('its folder lists it, and it is not to be seen'), unseen.stderr);
+  // access(2) follows it to ENOENT on POSIX, absent; on Windows access answers for the link itself, and the module reads
+  // no file there, unreadable - the two agree there.
+  assert.equal(posture({ ...process.env, FETCHPROOF_CONFIG: dangling }).exitCode, process.platform === 'win32' ? 2 : 0, 'lib/machine.mjs for a link to nothing');
+  // Two links that name each other: unreadable to both.
+  const loop = path.join(dir, 'loop');
+  fs.mkdirSync(loop);
+  const looped = path.join(loop, 'fetchproof.config.json');
+  requireSymlink(path.join(loop, 'other.json'), looped, 'a config that is a link in a loop');
+  fs.symlinkSync(looped, path.join(loop, 'other.json'), 'file');
+  assert.equal(shell(looped).status, 2, 'the hook\'s reader for a link in a loop');
+  assert.equal(posture({ ...process.env, FETCHPROOF_CONFIG: looped }).exitCode, 2, 'lib/machine.mjs for a link in a loop');
+});
+
+// The phase-2 review of the gates and hooks, round 3 (2026-11-15), finding 6: in a Windows sh the hook followed the links
+// the MSYS and Cygwin runtimes make - a `sys` link, a `.lnk` shortcut - which node reads as a file holding the link, or as
+// no file, so a link to a fail-open config read fail-open here where lib/machine.mjs failed closed. In a Windows sh a
+// config or a snapshot that is a link is unreadable to the hook; where node reads such a name through - a link Windows
+// makes - or reads no file there - a `.lnk` - the hook is the stricter reader, pinned by both codes (ADR-0234, amended
+// 2026-11-15). Elsewhere a link is one both follow. The hook is asked before the module, which writes a snapshot of a
+// config it reads.
+test('posture agreement (a config or a snapshot that is a link): no link reads looser in the hook than in lib/machine.mjs', () => {
+  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
+  const dir = tempDir('fetchproof-posture-links-');
+  const shell = postureScript(dir);
+  const CONFIG = 'fetchproof.config.json';
+  const both = (at) => {
+    const sh = shell(path.join(at, CONFIG)).status;
+    return { module: posture({ ...process.env, FETCHPROOF_CONFIG: path.join(at, CONFIG) }).exitCode, sh };
+  };
+  const folder = (name) => {
+    const at = path.join(dir, name);
+    fs.mkdirSync(at);
+    writeText(path.join(at, 'open.json'), '{"failOpen": true}');
+    return at;
+  };
+  if (!windowsSh()) {
+    const at = folder('posix');
+    writeText(path.join(at, 'closed.json'), '{"failOpen": false}');
+    fs.symlinkSync('closed.json', path.join(at, CONFIG));
+    assert.deepEqual(both(at), { module: 1, sh: 1 }, 'a link both readers follow');
+    return;
+  }
+  // ln -s as the MSYS runtime makes it, by MSYS=winsymlinks:<kind>, inside the test's own folder.
+  const link = (kind, at, target, name) => {
+    const made = spawnSync(SH, ['-c', 'ln -s "$1" "$2"', 'sh', target, name], { cwd: at, encoding: 'utf8', env: { ...process.env, MSYS: `winsymlinks:${kind}` } });
+    assert.equal(made.status, 0, `ln -s (${kind}): ${made.stderr}`);
+  };
+  let at = folder('sys');
+  link('sys', at, 'open.json', CONFIG);
+  assert.deepEqual(both(at), { module: 2, sh: 2 }, 'a config that is a sys link to a fail-open file, and no snapshot');
+  at = folder('sys-snapshot');
+  link('sys', at, 'open.json', CONFIG);
+  writeText(path.join(at, `${CONFIG}.last-good`), '{"failOpen": false}');
+  assert.deepEqual(both(at), { module: 1, sh: 1 }, 'a config that is a sys link, and a snapshot that is a file');
+  at = folder('snapshot-sys');
+  writeText(path.join(at, CONFIG), '{"failOpen": fal');
+  link('sys', at, 'open.json', `${CONFIG}.last-good`);
+  assert.deepEqual(both(at), { module: 2, sh: 2 }, 'a config cut short, and a snapshot that is a sys link to a fail-open file');
+  // Not mirrored, the hook the stricter reader.
+  at = folder('lnk');
+  link('lnk', at, 'open.json', CONFIG);
+  assert.deepEqual(both(at), { module: 0, sh: 2 }, 'a config that is a .lnk shortcut: no file to node, a link to this shell');
+  at = folder('native');
+  requireSymlink('open.json', path.join(at, CONFIG), 'a config that is a link Windows makes');
+  assert.deepEqual(both(at), { module: 0, sh: 2 }, 'a config that is a link Windows makes, and no snapshot');
+  // The module refreshes the snapshot from a config it reads, and the hook holds that.
+  assert.deepEqual(both(at), { module: 0, sh: 0 }, 'a config that is a link Windows makes, beside the snapshot the module wrote');
 });
 
 // #367: lib/machine.mjs resolves FETCHPROOF_CONFIG, which drops a trailing slash; the hook
@@ -806,6 +1020,41 @@ test('posture agreement (relative FETCHPROOF_CONFIG): the module from a subdirec
   writeText(scriptFile, `${readText(HOOK).split('# --- can we run the gate')[0]}\nposture_without_kit "$CONFIG"\nexit $?\n`);
   const shell = spawnSync(SH, [scriptFile], { cwd: top, encoding: 'utf8', timeout: 30_000, env: { ...process.env, FETCHPROOF_CONFIG: 'fp.json' } });
   assert.equal(shell.status, 1, `the hook's reader, run from the top level as git runs it, disagreed: ${shell.stderr}`);
+});
+
+// The phase-2 review of the gates and hooks, round 3 (2026-11-15), finding 5: lib/machine.mjs resolves FETCHPROOF_CONFIG
+// and FETCHPROOF_HOME as text - path.resolve - and the hook took them as typed, so a `..` after a name that is not a
+// folder (`none/..`, `afile/..`) or a trailing `/.` named no file here while the module read one: the posture decided by
+// the default where doctor and `gate.mjs --posture` read the file, and the kit was "not deployed" where the gate ran.
+test('posture agreement (FETCHPROOF_CONFIG and FETCHPROOF_HOME spelled with .. and .): the hook reads the file the module names', () => {
+  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
+  const dir = tempDir('fetchproof-posture-spelled-');
+  writeText(path.join(dir, 'afile'), `a file, not a folder${CH(10)}`);
+  writeText(path.join(dir, 'fp.json'), '{"failOpen": false}');
+  const scriptFile = path.join(dir, 'posture.sh');
+  writeText(scriptFile, `${readText(HOOK).split('# --- can we run the gate')[0]}${CH(10)}posture_without_kit "$CONFIG"${CH(10)}exit $?${CH(10)}`);
+  const sh = (env) => spawnSync(SH, [scriptFile], { encoding: 'utf8', timeout: 30_000, env });
+  for (const rest of ['none/../fp.json', 'afile/../fp.json', 'fp.json/.', './/fp.json']) {
+    const env = { ...process.env, FETCHPROOF_CONFIG: `${dir}/${rest}` };
+    assert.equal(posture(env).exitCode, 1, `lib/machine.mjs for FETCHPROOF_CONFIG=<dir>/${rest}`);
+    const shell = sh(env);
+    assert.equal(shell.status, 1, `the hook's reader for FETCHPROOF_CONFIG=<dir>/${rest}: ${shell.stderr}`);
+  }
+  const kits = path.join(dir, 'kits');
+  writeText(path.join(kits, 'fetchproof.config.json'), '{"failOpen": false}');
+  for (const rest of ['none/../fetchproof', 'fetchproof/.', '/fetchproof']) {
+    const env = { ...process.env, FETCHPROOF_HOME: `${kits}/${rest}` };
+    delete env.FETCHPROOF_CONFIG;
+    assert.equal(posture(env).exitCode, 1, `lib/machine.mjs for FETCHPROOF_HOME=<kits>/${rest}`);
+    const shell = sh(env);
+    assert.equal(shell.status, 1, `the hook's reader for FETCHPROOF_HOME=<kits>/${rest}: ${shell.stderr}`);
+  }
+  // The kit itself, named through the same text: the gate runs, where it had been "not deployed".
+  const repo = plainRepo();
+  const spelled = `${path.dirname(KIT_ROOT)}/none/../${path.basename(KIT_ROOT)}`;
+  const ran = runHook(repo, { env: { FETCHPROOF_HOME: spelled } });
+  assert.equal(ran.status, 0, `${ran.stdout}${ran.stderr}`);
+  assert.ok(!ran.stderr.includes('not deployed'), `the hook found no kit where kitHome names one: ${ran.stderr}`);
 });
 
 // Found 2026-11-09, writing the README's "When the commit gate cannot judge" (ADR-0234): with
@@ -1223,14 +1472,136 @@ test('the repository\'s own pre-commit can still refuse a commit, and is not ask
   assert.equal(fs.existsSync(log), false, 'the repository\'s pre-commit ran for a commit the gate had refused');
 });
 
+// The phase-2 review of the gates and hooks, round 3 (2026-11-15), finding 1: a merge git commits itself runs
+// pre-merge-commit and no pre-commit, and git am runs pre-applypatch, and the kit's two had handed on alone: a clean merge
+// or a `git pull` brought code into a failing gated project unjudged, on every machine. They run the commit gate now, and
+// the bypass stays git's own and the operator's: `git merge --no-verify` (githooks(5)), `git commit --no-verify` for a
+// merge the gate refused, which git leaves for git commit, and `git am --no-verify` (git-am(1), git 2.40 or newer).
+// `git rebase --apply` runs pre-applypatch too and its --no-verify skips pre-rebase alone, so a rebase's commits are
+// handed on unjudged, as the other rebase's are (ADR-0277). An older git runs no pre-merge-commit (git 2.24 added it), and
+// there the merge is not judged, as README's "What the gate does not stop" says.
+function gitAtLeast(major, minor) {
+  const said = /([0-9]+)[.]([0-9]+)/.exec(spawnSync('git', ['--version'], { encoding: 'utf8' }).stdout ?? '');
+  return Boolean(said) && (Number(said[1]) > major || (Number(said[1]) === major && Number(said[2]) >= minor));
+}
+
+test('a merge or a git am into a failing gated project is judged as git commit is, and --no-verify still bypasses it', () => {
+  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
+  const LF = CH(10);
+  const dir = makeRepo();
+  const log = path.join(tempDir('fp-own-hooks-'), 'ran.log');
+  for (const name of ['pre-merge-commit', 'pre-applypatch']) ownHook(dir, name, log);
+  const ran = () => (fs.existsSync(log) ? readText(log) : '');
+  // The kit's judging files and the hand-on, run from a folder of their own: the 25 pass-on files - a rebase's
+  // reference-transaction three times a ref, each a shell and git - are ADR-0112's, and had taken the rebase past the bound.
+  const hooks = tempDir('fp-hook-judging-');
+  for (const name of [...JUDGING_HOOKS, 'hand-on.sh']) {
+    fs.copyFileSync(path.join(KIT_ROOT, 'githooks', name), path.join(hooks, name));
+    fs.chmodSync(path.join(hooks, name), 0o755);
+  }
+  const withHooks = (args) => spawnSync('git', ['-c', `core.hooksPath=${hooks}`, '-c', 'commit.gpgsign=false', ...args], {
+    cwd: dir, encoding: 'utf8', timeout: 60_000,
+    env: { ...process.env, FETCHPROOF_HOME: KIT_ROOT, FETCHPROOF_CONFIG: isolatedConfig(), FETCHPROOF_INSTALL_STATE: path.join(tempDir('fetchproof-hookstate-'), 'install.json') },
+  });
+  const main = git(dir, ['rev-parse', '--abbrev-ref', 'HEAD']).trim();
+  // A side branch that leaves the project failing and brings code, committed past the gate as a teammate's may be.
+  git(dir, ['checkout', '-q', '-b', 'side']);
+  corrupt(dir, PATHS.discovery, (text) => text.replace('CLOSED', 'OPEN'));
+  writeText(resolve(dir, 'src/app.js'), `export const app = 1;${LF}`);
+  git(dir, ['add', PATHS.discovery, 'src/app.js']);
+  git(dir, fixtureCommitArgs('code before research'));
+  const patch = path.join(tempDir('fp-hook-am-'), 'side.patch');
+  fs.writeFileSync(patch, git(dir, ['format-patch', '-1', '--stdout', 'side']));
+  git(dir, ['checkout', '-q', main]);
+  writeText(resolve(dir, 'notes.md'), `a change on ${main}${LF}`);
+  git(dir, ['add', 'notes.md']);
+  git(dir, fixtureCommitArgs('a change on the main line'));
+  const tip = git(dir, ['rev-parse', 'HEAD']).trim();
+  const parents = () => git(dir, ['rev-list', '--parents', '-n', '1', 'HEAD']).trim().split(' ').length - 1;
+
+  const merged = withHooks(['merge', '--no-ff', '-q', '-m', 'merge side', 'side']);
+  if (!gitAtLeast(2, 24)) {
+    assert.equal(merged.status, 0, `${merged.stdout}${merged.stderr}`);
+    return;
+  }
+  assert.notEqual(merged.status, 0, `a merge brought code into a failing gated project unjudged:${LF}${merged.stdout}${merged.stderr}`);
+  assert.ok(merged.stderr.includes('research gate: BLOCKED'), merged.stderr);
+  assert.ok(fs.existsSync(path.join(dir, '.git', 'MERGE_HEAD')), 'git did not leave the refused merge for git commit');
+  assert.ok(!ran().includes('pre-merge-commit'), 'the repository\'s own pre-merge-commit ran for a merge the gate refused');
+  // The gate's own override, which git takes for a merge it left: the merge commit is made.
+  const completed = withHooks(['commit', '-q', '--no-verify', '-m', 'merge side']);
+  assert.equal(completed.status, 0, completed.stderr);
+  assert.equal(parents(), 2, 'git commit --no-verify did not make the merge commit');
+  git(dir, ['reset', '-q', '--hard', tip]);
+  const bypassed = withHooks(['merge', '--no-ff', '--no-verify', '-q', '-m', 'merge side', 'side']);
+  assert.equal(bypassed.status, 0, `git merge --no-verify did not bypass the gate:${LF}${bypassed.stderr}`);
+  assert.equal(parents(), 2);
+  git(dir, ['reset', '-q', '--hard', tip]);
+
+  // git am of the same commit.
+  const applied = withHooks(['am', '-q', patch]);
+  assert.notEqual(applied.status, 0, `git am brought code into a failing gated project unjudged:${LF}${applied.stdout}${applied.stderr}`);
+  assert.ok(applied.stderr.includes('research gate: BLOCKED'), applied.stderr);
+  assert.ok(applied.stderr.includes('this is git am\'s commit - git am --abort takes the patch back out'), applied.stderr);
+  assert.ok(!ran().includes('pre-applypatch'), 'the repository\'s own pre-applypatch ran for a patch the gate refused');
+  assert.equal(withHooks(['am', '--abort']).status, 0);
+  assert.equal(git(dir, ['rev-parse', 'HEAD']).trim(), tip, 'git am --abort did not take the patch back out');
+  if (gitAtLeast(2, 40)) {
+    const forced = withHooks(['am', '-q', '--no-verify', patch]);
+    assert.equal(forced.status, 0, `git am --no-verify did not bypass the gate:${LF}${forced.stderr}`);
+    git(dir, ['reset', '-q', '--hard', tip]);
+  }
+
+  // git rebase --apply runs pre-applypatch, which its --no-verify does not skip: handed on, not judged.
+  const rebased = withHooks(['rebase', '-q', '--apply', main, 'side']);
+  assert.equal(rebased.status, 0, `git rebase --apply was judged, and its --no-verify cannot bypass that:${LF}${rebased.stderr}`);
+  assert.ok(ran().includes('pre-applypatch'), 'the repository\'s own pre-applypatch did not run for the rebase');
+  git(dir, ['checkout', '-q', main]);
+
+  // A merge the gate allows still hands on to the repository's own pre-merge-commit.
+  git(dir, ['checkout', '-q', '-b', 'docs', tip]);
+  writeText(resolve(dir, 'README.md'), `# fixture${LF}`);
+  git(dir, ['add', 'README.md']);
+  git(dir, fixtureCommitArgs('docs'));
+  git(dir, ['checkout', '-q', main]);
+  fs.rmSync(log, { force: true });
+  const allowed = withHooks(['merge', '--no-ff', '-q', '-m', 'merge docs', 'docs']);
+  assert.equal(allowed.status, 0, `${allowed.stdout}${allowed.stderr}`);
+  assert.ok(ran().includes('pre-merge-commit'), `the repository's own pre-merge-commit did not run for a merge the gate allowed:${LF}${ran()}`);
+}, { periods: 3 });
+
+// The words the same finding asked for: README says which commits the gate judges and which it hands on unjudged, and
+// its install step no longer says every commit (ADR-0277).
+test('README names the commits the gate judges - git commit, a merge, git am - and those it does not', () => {
+  const readme = readText(path.join(KIT_ROOT, '..', 'README.md')).split(CH(10)).map((line) => line.trim()).join(' ');
+  for (const said of [
+    'git runs `pre-merge-commit` (git 2.24 or newer) and `pre-applypatch` for them',
+    '`git merge --no-verify` and `git am --no-verify` (git 2.40 or newer) skip those',
+    'A cherry-pick, a revert and a rebase make commits the gate does not judge',
+    'every commit git lets a hook refuse',
+  ]) assert.ok(readme.includes(said), `README.md does not say: ${said}`);
+  assert.ok(!readme.includes('so every commit and every Claude Code edit'), 'README.md still says the gate judges every commit');
+});
+
+// The hooks of a commit git makes without pre-commit, which the kit's run the commit gate in before they hand on (the
+// phase-2 review of the gates and hooks, round 3, 2026-11-15, finding 1; ADR-0277): pre-commit itself, pre-merge-commit
+// for a merge git commits, and pre-applypatch for git am's.
+const JUDGING_HOOKS = ['pre-commit', 'pre-merge-commit', 'pre-applypatch'];
+
 test('every hook git knows has a file in githooks/, tracked executable, that hands on to the repository\'s own', () => {
   const dir = path.join(KIT_ROOT, 'githooks');
   assert.deepEqual(fs.readdirSync(dir).sort(), [...GIT_HOOK_NAMES, 'hand-on.sh'].sort(), 'githooks/ and the hooks git knows disagree');
-  const passOn = GIT_HOOK_NAMES.filter((name) => name !== 'pre-commit').map((name) => readText(path.join(dir, name)));
+  const passOn = GIT_HOOK_NAMES.filter((name) => !JUDGING_HOOKS.includes(name)).map((name) => readText(path.join(dir, name)));
   assert.equal(new Set(passOn).size, 1, 'the pass-on files have drifted apart');
   assert.match(passOn[0], /^#!\/bin\/sh/);
   assert.match(passOn[0], /hand-on\.sh/);
   assert.match(readText(path.join(dir, 'pre-commit')), /hand-on\.sh/, 'pre-commit hands on through the same file');
+  for (const name of ['pre-merge-commit', 'pre-applypatch']) {
+    const text = readText(path.join(dir, name));
+    assert.ok(text.startsWith('#!/bin/sh'), `${name} is no sh script`);
+    assert.ok(text.includes('/pre-commit"') && text.includes('. "$gate"'), `${name} does not run the commit gate beside it`);
+    assert.ok(text.includes('hand-on.sh') && text.includes('hand_on "${0##*/}" "$@"'), `${name} does not hand on to the repository's own`);
+  }
   assert.match(readText(path.join(dir, 'hand-on.sh')), /--git-common-dir/, 'the repository\'s hooks must be found past core.hooksPath, not through it');
   // The modes are the index's, and a checkout - a .git beside fetchproof/ - has one, which git must read: this half was
   // skipped whenever git failed, so a checkout git refused under the run's scratch home ("dubious ownership") printed ok
@@ -1407,6 +1778,44 @@ test('the edit gate judges the file it edits by its project, not by where the ag
   assert.equal(editHook(project, { file_path: '../../tools/build.js' }).permissionDecision, 'allow');
   assert.equal(editHook(project, { file_path: path.join(tempDir('fp-elsewhere-'), 'app.js') }).permissionDecision, 'allow');
   assert.equal(editHook(project, {}).permissionDecision, 'ask', 'a call naming no file is judged by the cwd, as before');
+});
+
+// The phase-2 review of the gates and hooks, round 3 (2026-11-15), finding 7: a file in a repository git refuses to name -
+// "detected dubious ownership" on a WSL or network share, a git config git cannot parse - outside the cwd's project was
+// no project's to the edit gate: repositoryTop read every git failure as "not a repository", and a capture typed into
+// the project's research/raw/ was allowed as "not a gated project", under hard-block too. A git that answers and names no
+// repository is told apart from "not a git repository" now: every project above the file guards it, and what it would
+// be is the posture's (ADR-0214, amended 2026-11-15). git's refusal is stood in for by a global config it cannot parse.
+test('a file in a repository git will not name is guarded by every project above it, and the rest is the posture\'s', () => {
+  const { top, project } = nestedRepo();
+  const outside = tempDir('fp-hook-refused-cwd-');
+  const broken = path.join(tempDir('fp-hook-refused-git-'), 'gitconfig');
+  writeText(broken, `[core${CH(10)}`);
+  const refused = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: top, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: broken } });
+  assert.notEqual(refused.status, 0, 'git named the repository through a config it cannot parse, so this test proves nothing');
+  const edit = (file, config, env = { GIT_CONFIG_GLOBAL: broken }) => {
+    const r = spawnSync(process.execPath, [path.join(KIT_ROOT, 'hooks', 'edit-gate.mjs')], {
+      input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Write', cwd: outside, tool_input: { file_path: file, content: 'x' } }),
+      encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: isolatedConfig(config), ...env },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout).hookSpecificOutput;
+  };
+  const app = path.join(project, 'src', 'app.js');
+  // Control: git names the repository, and the project judges the file.
+  assert.equal(edit(app, {}, {}).permissionDecision, 'ask', 'the failing project did not judge its own code from outside the repository');
+  for (const config of [{}, { failOpen: false }, { failOpen: false, editGate: { mode: 'hard-block' } }]) {
+    for (const rel of ['research/raw/typed.md', 'research/GATE_OFF']) {
+      const out = edit(path.join(project, ...rel.split('/')), config);
+      assert.equal(out.permissionDecision, 'deny', `${rel} under ${JSON.stringify(config)}: ${out.permissionDecisionReason}`);
+    }
+  }
+  const open = edit(app, {});
+  assert.equal(open.permissionDecision, 'allow', open.permissionDecisionReason);
+  assert.ok(open.permissionDecisionReason.includes('is one git would not name') && !open.permissionDecisionReason.includes('not a gated project'),
+    `a file no project could be told for was allowed as one outside every project: ${open.permissionDecisionReason}`);
+  assert.equal(edit(app, { failOpen: false }).permissionDecision, 'ask');
+  assert.equal(edit(app, { failOpen: false, editGate: { mode: 'hard-block' } }).permissionDecision, 'deny');
 });
 
 // Independent audit 2026-11-04, FP-020 (F-1): in the default `editGate.mode: ask` the hook's
