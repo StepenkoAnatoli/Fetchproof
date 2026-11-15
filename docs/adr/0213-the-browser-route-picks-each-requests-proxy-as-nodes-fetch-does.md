@@ -173,3 +173,51 @@ F1 and F3; ADR-0246 records the fixes and what they set aside.
    no longer holds (ADR-0246, decision 5).
 
 No decision here is reversed: the reading of the variables, the per-kind upstreams and the refusals stand.
+
+## Amendment, 2026-11-14 - a value Node refuses is read as one, the remedy names its cause and its variable, and the fallback asks the guard
+
+The phase-2 review of the transports, round 2 (2026-11-14, read at `83db928`), F1, F2, F10 (a regression of
+`83db928`) and F14, each checked again at `6295664` before it was fixed.
+
+1. **The kit's reading of a proxy value refuses what Node's readers refuse** (F1, F2). Decision 1 reads the
+   variables as Node's fetch does, and `usableProxyUrl` - ADR-0047's decision 5, which leaves a value Node
+   cannot use off - parsed a value with WHATWG's URL. That parser drops a carriage return and a line feed,
+   and never decodes the credential, while under the startup flag both of Node's readers, undici's
+   `EnvHttpProxyAgent` and the global agent `node:http` builds when it loads, refuse a value holding CR or
+   LF anywhere and decode the user name and password, throwing "URI malformed" on a `%` that begins no
+   escape. Such a value passed doctor and turned the switch on, and every keyless fetch died - the first
+   quoting the value, password and all, into the ledger (ADR-0274). `proxyProblem` reads a value as those
+   readers do - 'line-end', 'percent', or 'shape' for one that is not an origin - and a value with any of
+   them is left off, named, the cause said: "HTTP_PROXY is not a proxy URL Node can use (it holds a carriage
+   return or a line feed, which Node refuses in a proxy URL), so requests go direct. Remove the carriage
+   return or line feed from HTTP_PROXY - a file with Windows line endings, or a pasted line, leaves one."
+   Doctor's `proxy` finding warns in the same words (`proxyRemedy`), and the http:// spelling is the remedy
+   only for a value that is not an origin.
+2. **Doctor's warning for the browser route gives the refusal's own remedy, in its variable** (F10). ADR-0246's
+   decision 5 attached "name the proxy's http:// address in that variable if it has one" to every refusal
+   the guard reads; the guard also refuses a `%` in the credential that begins no escape - a URIError, which
+   Node's readers throw too - and that value was already an http:// address. The remedy is now the cause's:
+   for that one, "write each % in the user name or password of HTTPS_PROXY as %25"; for a scheme the guard
+   cannot speak to, "name the proxy's http:// address in HTTPS_PROXY if it has one" - the variable named, as
+   the guard read it (https first, then http, as decision 2 reads them), not "that variable".
+3. **`--fallback` asks the guard before it names the browser** (F14). The fallback for a run whose credits
+   ran out was the browser whenever one was found - on Windows, Edge's stock path always is - and behind an
+   https:// or SOCKS proxy the guard refuses every render at its start (decision 3), so a run asked to finish
+   on a free route failed every page left. The browser is the fallback only when `upstreamRefusal(env)` is
+   '', the guard's own reading; otherwise `http-keyless`, which Node's fetch sends through an https:// proxy.
+   The review's verifier showed the keyless route collecting through a TLS proxy; Node cannot use a SOCKS
+   URL, so behind one the keyless fallback goes direct, as the `proxy` finding already says.
+
+Rejected:
+
+- **Strip a trailing line end from the value.** Node refuses a CR or LF anywhere in it, and one in the host
+  was quoted the same way; a value the kit rewrote would no longer be the one the operator set, nor the one
+  Node reads.
+- **Decode the credential for the operator** (read `50%off` as `50%25off`). The value is the operator's, and
+  Node reads it as written; the remedy says what to write.
+- **Name the variable as "that variable"** with the table above the fixes. A fix is read on its own, in
+  doctor's fixes list and in the commands' line.
+- **Fall back to nothing behind a proxy the guard refuses.** The keyless route collects through an https://
+  proxy, and the run was asked to finish.
+- **Choose the fallback at the moment the credits run out.** The fallback is announced before the run, and
+  the operator reads it there; the proxy the guard reads does not change during a run.

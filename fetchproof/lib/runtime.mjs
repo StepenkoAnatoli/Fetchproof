@@ -26,11 +26,16 @@ export const REQUIRED_NODE_MAJOR = 22;
 const STATED_NODE_FLOOR = 'Node 22.22.1+ or 24+';
 /**
  * What to install to meet that floor, in the words of every Node finding that names one: doctor's
- * for a 22 below it, and `checkNode`'s for a Node a command refuses. `checkNode` had said "install
- * Node 22+", which takes in the builds doctor fails since ADR-0230 (the fresh-eyes review of the
- * transport fixes, 2026-11-09, F4).
+ * for a Node below it and for one that cannot use a proxy, `checkNode`'s for a Node a command
+ * refuses, and `honourEnvProxy`'s line. `checkNode` had said "install Node 22+", which takes in the
+ * builds doctor fails since ADR-0230 (the fresh-eyes review of the transport fixes, 2026-11-09, F4),
+ * and the proxy advice "Node 22.21 or later", the same builds (the phase-2 review of the
+ * transports, round 2, 2026-11-14, F12). It names no LTS phase: a phase changes on the release
+ * schedule's dates, and "Node 24 (Active LTS)" was false from 2026-10-20, when 24 entered
+ * maintenance; 26 has been the Active LTS since 2026-10-28 (nodejs/Release, schedule.json, read
+ * 2026-11-14; the same review, F11).
  */
-const INSTALL_STATED_FLOOR = 'install Node 22.22.1 or newer on the 22 line, or Node 24 (Active LTS) from nodejs.org';
+export const INSTALL_STATED_FLOOR = 'install Node 22.22.1 or newer on the 22 line, or Node 24 or 26, from nodejs.org';
 /**
  * The oldest Python the conformance runners are promised to work on, and the one CI pins
  * (ADR-0078). Measured 2026-09-28: all three runners agree with Node on 3.10 through 3.13;
@@ -161,15 +166,52 @@ export function proxyFor(protocol, env = process.env) {
   return protocol === 'https:' ? (pair('https_proxy', 'HTTPS_PROXY') ?? http) : http;
 }
 
-// Node takes an http(s) origin: Undici's parseOrigin refuses paths, queries and fragments.
-function usableProxyUrl(value) {
-  try {
-    const url = new URL(String(value));
-    return (url.protocol === 'http:' || url.protocol === 'https:') && Boolean(url.hostname)
-      && url.pathname === '/' && !url.search && !url.hash;
-  } catch {
-    return false;
+const LINE_ENDS = [String.fromCharCode(13), String.fromCharCode(10)];
+
+/**
+ * Why Node cannot use `value` as a proxy - 'shape', 'line-end' or 'percent' - or '' when it can. Under the
+ * startup flag Node builds every configured proxy before the first request, with two readers: undici's
+ * EnvHttpProxyAgent, for fetch, and the global agent `node:http` builds from the environment when it is
+ * loaded (Node 24.20.0's own source). A value either refuses throws inside Node, and the child dies before it
+ * fetches anything:
+ *  - 'shape': not an http:// or https:// origin - Undici's parseOrigin refuses a path, a query or a fragment;
+ *  - 'line-end': a carriage return or a line feed anywhere in it. WHATWG's URL parser drops both, so the URL
+ *    passed, and `node:http`'s reader refuses the value as written, quoting it whole - the password with it - in
+ *    an error the keyless child printed and the ledger recorded (the phase-2 review of the transports, round 2,
+ *    2026-11-14, F1: a CRLF env file, PowerShell's `Get-Content -Raw`, a pasted value);
+ *  - 'percent': a `%` in the user name or the password that does not begin a percent-escape. Both readers decode
+ *    them, and "URI malformed" ended every keyless fetch while doctor said pass (the same review, F2).
+ */
+function proxyProblem(value) {
+  const text = String(value);
+  if (LINE_ENDS.some((end) => text.includes(end))) return 'line-end';
+  let url;
+  try { url = new URL(text); } catch { return 'shape'; }
+  if (!(url.protocol === 'http:' || url.protocol === 'https:') || !url.hostname || url.pathname !== '/' || url.search || url.hash) return 'shape';
+  try { decodeURIComponent(url.username); decodeURIComponent(url.password); } catch { return 'percent'; }
+  return '';
+}
+
+const usableProxyUrl = (value) => proxyProblem(value) === '';
+
+/**
+ * What is wrong with the proxy value of the variable `name`, when Node cannot use it, and what to do, in words:
+ * `{ why, fix }`, or null when Node can use it. For doctor's warnings and the commands' line; neither echoes the value,
+ * which can hold a password (ADR-0047). The http:// spelling is the remedy only for a value that is not an origin: the
+ * others are an http:// URL already (the phase-2 review of the transports, round 2, 2026-11-14, F10).
+ */
+export function proxyRemedy(value, name) {
+  const problem = proxyProblem(value);
+  if (problem === 'line-end') {
+    return { why: 'it holds a carriage return or a line feed, which Node refuses in a proxy URL',
+      fix: `remove the carriage return or line feed from ${name} - a file with Windows line endings, or a pasted line, leaves one` };
   }
+  if (problem === 'percent') {
+    return { why: 'its user name or password holds a % that begins no percent-escape, which Node cannot decode',
+      fix: `write each % in the user name or password of ${name} as %25` };
+  }
+  if (problem === 'shape') return { why: 'it takes an http:// or https:// URL', fix: `write ${name} as ${proxySpelling(value)}` };
+  return null;
 }
 
 /**
@@ -278,7 +320,13 @@ const utf8Reading = (fallback = '') => ({ decoder: new TextDecoder('utf-8'), cha
 
 export function decoderFor(contentType, bytes, who = 'the body') {
   const b = bytes ?? [];
-  if (b[0] === 0xEF && b[1] === 0xBB && b[2] === 0xBF) return utf8Reading();
+  // The mark outranks the label, as a browser reads it; bytes after it that are not UTF-8 are named as the UTF-8
+  // branch names them. They had been read as U+FFFD with no fallback, graded full - a windows-1252 page carrying a
+  // stray mark (the phase-2 review of the transports, round 2, 2026-11-14, F16).
+  if (b[0] === 0xEF && b[1] === 0xBB && b[2] === 0xBF) {
+    return utf8Reading(validUtf8(b) ? ''
+      : `${who} begins with a UTF-8 byte-order mark but holds bytes that are not valid UTF-8 - decoded as UTF-8, so those read as U+FFFD`);
+  }
   if (b[0] === 0xFF && b[1] === 0xFE) return { decoder: new TextDecoder('utf-16le'), charset: 'utf-16le', fallback: '' };
   if (b[0] === 0xFE && b[1] === 0xFF) return { decoder: new TextDecoder('utf-16be'), charset: 'utf-16be', fallback: '' };
   const declared = charsetOf(contentType);
@@ -314,7 +362,8 @@ export function decoderFor(contentType, bytes, who = 'the body') {
 export async function boundedBody(response, who) {
   const bytes = await boundedBytes(response, who);
   const { decoder, charset, fallback } = decoderFor(response.headers.get('content-type'), bytes, who);
-  return { text: decoder.decode(bytes), charset, fallback };
+  // `bytes`: how many arrived, after fetch's own decoding - what a 206's range is held to (`partialContentReason`).
+  return { text: decoder.decode(bytes), charset, fallback, bytes: bytes.length };
 }
 
 async function boundedBytes(response, who) {
@@ -331,6 +380,34 @@ async function boundedBytes(response, who) {
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
+}
+
+/** A byte range as RFC 9110 (14.4) writes it in Content-Range: first-last/total, the total `*` when unknown. */
+const BYTE_RANGE = /^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i;
+
+/**
+ * Why a body the server answered `206 Partial Content` is not known to be the page, or '' when the status is not 206,
+ * or the body is shown to be every byte of the page: a Content-Range of a known total from its first byte to its last
+ * AND `bodyBytes`, the bytes the route read, that total (the fresh-eyes review of the transport fixes, 2026-11-09, F2;
+ * ADR-0246). The range alone had decided: `bytes 0-11872/11873` over 3,957 bytes was graded full (the phase-2 review of
+ * the transports, round 2, 2026-11-14, F7). `contentRange` null is a route that does not report the header - the
+ * Firecrawl CLI's payload carries the status alone (the same review, F17). No route asks for a range, and `response.ok`
+ * is true for any 2xx. A range is named only as RFC 9110 writes one, so a server's own text never reaches the grade.
+ * One rule for every route: the keyless child counts the bytes it read, the browser route the bytes Chromium's net log
+ * says it read, and the Firecrawl route has no count. Here, not in http-transport.mjs, so firecrawl.mjs shares it with
+ * no import cycle.
+ */
+export function partialContentReason(statusCode, contentRange, bodyBytes = null) {
+  if (Number(statusCode) !== 206) return '';
+  const said = (named) => `the server answered 206 Partial Content${named} - the body is part of the page, not known to be the whole`;
+  if (contentRange === null) return said(' (its Content-Range is not reported)');
+  const range = String(contentRange ?? '').trim();
+  const bytes = BYTE_RANGE.exec(range);
+  if (bytes && Number(bytes[1]) === 0 && bytes[3] !== '*' && Number(bytes[2]) + 1 === Number(bytes[3])) {
+    if (Number.isFinite(bodyBytes) && bodyBytes === Number(bytes[3])) return '';
+    return said(Number.isFinite(bodyBytes) ? ` (Content-Range: ${range}, but ${bodyBytes} bytes arrived)` : ` (Content-Range: ${range}, and the bytes that arrived were not counted)`);
+  }
+  return said(bytes ? ` (Content-Range: ${range})` : range ? ' with a Content-Range that does not parse' : ' with no Content-Range');
 }
 
 /**
@@ -452,12 +529,12 @@ export function honourEnvProxy({
   if (plan === 'set') setGlobal(env);
   if (plan === 'invalid') {
     const name = unusableProxy(env);
-    stderr.write(`${name} is not a proxy URL Node can use, so requests go direct. `
-      + `Write it as ${proxySpelling(env[name])}.\n`);
+    const { why, fix } = proxyRemedy(env[name], name);
+    stderr.write(`${name} is not a proxy URL Node can use (${why}), so requests go direct. ${fix[0].toUpperCase()}${fix.slice(1)}.\n`);
   }
   if (plan === 'unsupported') {
     stderr.write(`${proxyVariable(env)} is set, but node ${version} cannot send its requests through a proxy, `
-      + 'so they go direct. Upgrade to Node 22.21 or later on the 22 line, or to 24 or 26.\n');
+      + `so they go direct. ${INSTALL_STATED_FLOOR[0].toUpperCase()}${INSTALL_STATED_FLOOR.slice(1)}.\n`);
   }
   if (plan !== 'reexec') return Promise.resolve(plan);
 
@@ -492,7 +569,7 @@ export function nodeLine(version = process.versions.node) {
   // The floor the READMEs state, not "22 or newer": a reader who installed 22.0 on those words
   // would be failed by the next run of doctor (ADR-0230).
   if (major < REQUIRED_NODE_MAJOR) {
-    return { level: 'fail', detail: `node ${version} is below the floor this kit states, ${STATED_NODE_FLOOR}`, fix: 'install Node 24 (Active LTS) from nodejs.org' };
+    return { level: 'fail', detail: `node ${version} is below the floor this kit states, ${STATED_NODE_FLOOR}`, fix: INSTALL_STATED_FLOOR };
   }
   // A 22 that cannot keep a euro sign is not a 22 the kit can collect on (ADR-0159).
   if (!nodeDecodesWindows1252(version)) {
@@ -518,7 +595,7 @@ export function nodeLine(version = process.versions.node) {
     return {
       level: 'warn',
       detail: `node ${version} is an odd-numbered line: never LTS, and end-of-life six months after release`,
-      fix: 'move to Node 24 (Active LTS) or 26',
+      fix: 'move to Node 24 or 26',
     };
   }
   return { level: 'pass', detail: `node ${version}`, fix: '' };
@@ -639,6 +716,89 @@ export function fetchFailure(err) {
   const detail = cause ? String(cause.message || cause.code || first?.message || first?.code || '').trim() : '';
   if (!detail || message.includes(detail)) return hostOnly(message);
   return `${hostOnly(message)} (${hostOnly(detail)})`;
+}
+
+// ---------------------------------------------------------------- another program's words, recorded
+//
+// What a child process, a vendor CLI, a browser or a server says becomes the kit's own text - a ledger entry's
+// `error`, the timeline, research/witnesses.jsonl, a line of output - at the boundary where the kit reads it. That
+// boundary is where a secret is taken out, by one rule: Node quotes a proxy value it refuses whole, password and
+// all, and the keyless child's stderr was recorded raw (the phase-2 review of the transports, round 2, 2026-11-14,
+// F1). Each route's reader of another program's words calls `withoutSecrets` with the environment it gave that
+// program; a page's own bytes, the capture, are never rewritten.
+
+/** A variable whose name says it holds a secret: a key, a token, a password. */
+const SECRET_NAME = /(?:^|_)(?:API_?KEY|KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|CREDENTIALS?|AUTH)(?:_|$)/i;
+/** Shorter than this, a value is not replaced on its own, as `serpapi.redact` refuses a short key: replacing two
+ * characters everywhere hides more than it protects. A credential inside a URL is taken out at any length. */
+const SECRET_MIN = 8;
+
+/** The credential a URL-shaped value carries, as written and decoded: the user and password, and the password. */
+function credentialsIn(value) {
+  const text = String(value);
+  const authority = text.replace(/^[a-z][a-z\d+.-]*:\/\//i, '').split(/[/?#]/)[0];
+  const at = authority.lastIndexOf('@');
+  if (at <= 0) return [];
+  const userinfo = authority.slice(0, at);
+  const colon = userinfo.indexOf(':');
+  const decode = (part) => { try { return decodeURIComponent(part); } catch { return part; } };
+  const secret = colon === -1 ? userinfo : userinfo.slice(colon + 1);
+  return [userinfo, decode(userinfo), secret, decode(secret)];
+}
+
+/**
+ * Every secret value `env` holds, longest first: a proxy variable's credential, a credential in any value that is a
+ * URL, and the value of a variable whose name says it is a secret (`SECRET_NAME`). Each at least SECRET_MIN long.
+ * A value carrying a credential is a secret whole as well, as written: Node quotes a proxy value it cannot parse as
+ * it stands, and a password holding a `/` or a space is no URL credential the rule above can find in it.
+ */
+function secretsIn(env) {
+  const found = new Set();
+  for (const [name, raw] of Object.entries(env ?? {})) {
+    if (typeof raw !== 'string' || !raw) continue;
+    const proxy = PROXY_VARIABLES.some((v) => v.toLowerCase() === name.toLowerCase());
+    if ((proxy || raw.includes('://')) && raw.includes('@')) {
+      found.add(raw);
+      found.add(raw.trim());
+      for (const part of credentialsIn(raw.trim())) found.add(part);
+    }
+    if (SECRET_NAME.test(name)) found.add(raw.trim());
+  }
+  return [...found].filter((part) => part.length >= SECRET_MIN).sort((a, b) => b.length - a.length);
+}
+
+/**
+ * `text` with the secrets of `env` taken out: a URL's credential removed - `//user:password@host` reads `//host`, up to
+ * the last `@` before the host - and then every secret value the environment holds (`secretsIn`) replaced by
+ * `<redacted>`, wherever it stands. For another program's words, never for a page's bytes.
+ */
+export function withoutSecrets(text, env = process.env) {
+  let out = String(text ?? '').replace(/\/\/[^\s/?#]*@/g, '//');
+  for (const secret of secretsIn(env)) out = out.split(secret).join('<redacted>');
+  return out;
+}
+
+/**
+ * The line of a dead Node process's stderr that says why it ended: Node's `TypeError [CODE]: ...` line, else its last
+ * line but the version banner and the braces of a printed error - '' when it printed nothing. One line of at most 300
+ * characters, read after `withoutSecrets`: the guard child's rule (ADR-0246), now every fetch child's.
+ */
+export function stderrReason(stderr, env = process.env) {
+  const lines = withoutSecrets(stderr, env).split(String.fromCharCode(13)).join('\n').split('\n').map((line) => line.trim()).filter(Boolean);
+  const named = lines.find((line) => /^\[?[\w$.]*(?:Error|Exception|Rejection)\b[^:]*:/.test(line))
+    ?? lines.filter((line) => !/^Node\.js v\d/.test(line) && !/^[{}]$/.test(line)).at(-1) ?? '';
+  return named.slice(0, 300);
+}
+
+/**
+ * A fetch child that printed no answer, in words: `who` - "the keyless fetch child" - how it ended, and why
+ * (`stderrReason`). Its whole stderr had been the fetch's error: a Node stack of twenty lines, the proxy URL Node
+ * refused quoted in it with its password (the phase-2 review of the transports, round 2, 2026-11-14, F1).
+ */
+export function childEnded(result, who, env = process.env) {
+  const how = result?.signal ? `was killed by ${result.signal}` : `exited ${result?.status}`;
+  const why = stderrReason(result?.stderr, env);
+  return `${who} ${how} without an answer${why ? `: ${why}` : ''}`;
 }
 
 /**

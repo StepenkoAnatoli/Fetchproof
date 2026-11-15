@@ -11,7 +11,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { test, describe, assert, assertEqual, fs, path, KIT_ROOT, tempDir } from './harness.mjs';
-import { REQUIRED_PYTHON, nodeLine, checkNode } from '../lib/runtime.mjs';
+import { REQUIRED_PYTHON, nodeLine, checkNode, honourEnvProxy } from '../lib/runtime.mjs';
 
 describe('support-policy');
 
@@ -480,8 +480,9 @@ test('below the Node floor selftest refuses before any test runs, exit 2, naming
   assert.equal(old.status, 2, `an old Node was not refused:\n${old.stdout.slice(-300)}\n${old.stderr.slice(-300)}`);
   assert.match(old.stderr, /selftest runs on Node 22 or newer: node 20\.11\.0; this kit needs 22 or newer/);
   // The advice names the floor doctor holds a Node to, not "Node 22+" (the fresh-eyes review of
-  // the transport fixes, 2026-11-09, F4).
-  assert.match(old.stderr, /install Node 22\.22\.1 or newer on the 22 line, or Node 24 \(Active LTS\) from nodejs\.org, then reopen the terminal/);
+  // the transport fixes, 2026-11-09, F4), and no LTS phase (the phase-2 review of the transports,
+  // round 2, 2026-11-14, F11).
+  assert.match(old.stderr, /install Node 22\.22\.1 or newer on the 22 line, or Node 24 or 26, from nodejs\.org, then reopen the terminal/);
   assert.doesNotMatch(old.stdout, /passed, /, 'tests ran under a refused Node');
   const floor = spawnSync(process.execPath, [selftest, 'canonical-float-policy'], {
     cwd: path.resolve(KIT_ROOT, '..'), encoding: 'utf8', timeout: 120_000, env: { ...base, FETCHPROOF_TEST_NODE_VERSION: '22.0.0' },
@@ -502,6 +503,28 @@ test('the advice given to a Node below 22 names only builds doctor passes, and t
   for (const named of ['22.22.1', '24.0.0']) assert.equal(nodeLine(named).level, 'pass', `${named}, which the advice names, fails doctor`);
   assert.equal(checkNode('22.0.0').ok, true, 'the floor checkNode enforces moved');
   assert.equal(checkNode('21.7.3').ok, false);
+});
+
+// The phase-2 review of the transports, round 2 (2026-11-14), F11 and F12: the advice called Node 24
+// "Active LTS" - false since 2026-10-20, when 24 entered maintenance, and silent on 26, the Active LTS
+// since 2026-10-28, which CI runs (nodejs/Release, schedule.json, read 2026-11-14) - and the proxy
+// advice said "Node 22.21 or later on the 22 line", which takes in 22.21.0 to 22.22.0, builds doctor
+// fails. Every version a kit message advises passes doctor, and none is given a phase the schedule
+// moves on its own dates.
+test('every Node version a kit message advises passes doctor, and no advice names an LTS phase', async () => {
+  const written = [];
+  await honourEnvProxy({ env: { https_proxy: 'http://p:1' }, version: '22.20.0', setGlobal: null, execArgv: [],
+    spawn: () => assert.fail('no restart can help this Node'), stderr: { write: (text) => written.push(text) } });
+  const advice = [checkNode('20.11.0').fix, nodeLine('20.11.0').fix, nodeLine('22.12.0').fix, nodeLine('22.13.0').fix, nodeLine('23.11.1').fix, written.join('')];
+  for (const said of advice) {
+    assert.doesNotMatch(said, /\b(?:Active|Maintenance|Current) LTS\b|\(LTS\)/, `the advice names a release phase: ${said}`);
+    const named = [...said.matchAll(/Node (\d+(?:\.\d+){0,2})|\bor (\d+)\b/g)].map((m) => m[1] ?? m[2]);
+    assert.ok(named.length, `the advice names no version to move to: ${said}`);
+    for (const version of named) {
+      const full = [...version.split('.'), '0', '0'].slice(0, 3).join('.');
+      assert.equal(nodeLine(full).level, 'pass', `"${said}" advises ${version}, which doctor fails`);
+    }
+  }
 });
 
 // A result file that was asked for and could not be written: the cause is printed and the

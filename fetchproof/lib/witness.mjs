@@ -17,7 +17,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { fetchEnv, CHILD_OUTPUT_LIMIT, boundedText, outputOverflow, fetchFailureWithin } from './runtime.mjs';
+import { fetchEnv, CHILD_OUTPUT_LIMIT, boundedText, outputOverflow, fetchFailureWithin, withoutSecrets, childEnded } from './runtime.mjs';
 
 export const ENDPOINT = 'https://archive.org/wayback/available';
 export const DEFAULT_TIMEOUT = 15_000;
@@ -77,10 +77,15 @@ export function runJob(job, { timeout = DEFAULT_TIMEOUT, spawn = spawnSync, node
   if (result.error?.code === 'ETIMEDOUT') return { ok: false, error: `the Wayback Machine did not answer within ${timeout / 1000}s` };
   const overflow = outputOverflow(result, 'the Wayback lookup');
   if (overflow) return { ok: false, error: overflow };
-  if (result.error) return { ok: false, error: result.error.message };
+  // Another program's words, recorded without the environment's secrets - research/witnesses.jsonl travels with git - and
+  // a child that printed nothing is one line of its stderr, never the stack whole (the phase-2 review of the transports,
+  // round 2, 2026-11-14, F1).
+  if (result.error) return { ok: false, error: withoutSecrets(result.error.message, env) };
   const out = String(result.stdout ?? '').trim();
-  if (!out) return { ok: false, error: String(result.stderr || 'the Wayback lookup produced no output').trim() };
-  try { return JSON.parse(out); } catch (err) { return { ok: false, error: `unparseable lookup output: ${err.message}` }; }
+  if (!out) return { ok: false, error: childEnded(result, 'the Wayback lookup child', env) };
+  let answer;
+  try { answer = JSON.parse(out); } catch (err) { return { ok: false, error: withoutSecrets(`unparseable lookup output: ${err.message}`, env) }; }
+  return typeof answer?.error === 'string' && answer.error ? { ...answer, error: withoutSecrets(answer.error, env) } : answer;
 }
 
 // ---------------------------------------------------------------- the child half

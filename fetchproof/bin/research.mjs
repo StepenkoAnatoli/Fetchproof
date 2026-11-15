@@ -10,6 +10,7 @@
 import { parseFlags, flagList, refuseUnknownFlags, checkFlagValues, resolve, readText, readFileState, parseJson, operatorPath, kitCommand, writeFailure, NAMED_RUN_REFUSALS, isInside, leadsOut, leadsOutRefusal } from '../lib/core.mjs';
 import { collectionPolicy, collectionRefusal, loadConfig } from '../lib/machine.mjs';
 import { findBrowser } from '../lib/browser-transport.mjs';
+import { upstreamRefusal } from '../lib/browser-guard.mjs';
 import { internalRedirectsSetting } from '../lib/runtime.mjs';
 import { selectTransport, TRANSPORTS, TRANSPORT_NAMES, SEARCH_PROVIDER_NAMES, unusedKeyNote } from '../lib/transport.mjs';
 import { runResearch, searchSummaryLine, readPlan, planFrom, planProblems, planWarnings, contractUnknownIds, usageSummary, topicMatch, DEPTHS, DEPTH_SCRAPES } from '../lib/research-run.mjs';
@@ -234,10 +235,13 @@ if (!chosen.search.sameAsFetch) {
 // exhaustion looks like gets one, and only when asked (`--fallback`, ADR-0129): on a local
 // run the default is to STOP and let the operator decide between topping up and the free
 // transports; the unattended GitHub collector passes the flag, since nobody is there to.
-// The browser renders what keyless cannot, so it is preferred when one is installed (ADR-0088).
+// The browser renders what keyless cannot, so it is preferred when one is installed (ADR-0088) - and when its guard
+// would start a render behind this machine's proxy: behind an https:// or SOCKS proxy it refuses every render at its
+// start (ADR-0198), and a run asked to finish on a free route failed every page it had left (the phase-2 review of the
+// transports, round 2, 2026-11-14, F14). The keyless route goes through an https:// proxy on Node's fetch.
 const canExhaust = typeof chosen.adapter?.creditsExhausted === 'function';
 const fallbackAdapter = flags.fallback && !flags['no-fallback'] && canExhaust
-  ? (findBrowser({ config: loadConfig(process.env) }) ? TRANSPORTS.browser : TRANSPORTS['http-keyless'])
+  ? (findBrowser({ config: loadConfig(process.env) }) && !upstreamRefusal(process.env) ? TRANSPORTS.browser : TRANSPORTS['http-keyless'])
   : null;
 if (fallbackAdapter) process.stdout.write(`fallback:  ${fallbackAdapter.name} if credits run out (--fallback)\n`);
 else if (canExhaust) process.stdout.write('fallback:  none - if credits run out the run stops and says what is left (--fallback to switch to browser or http-keyless instead)\n');

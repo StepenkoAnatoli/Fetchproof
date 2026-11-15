@@ -134,3 +134,34 @@ newer on the 22 line, or Node 24 (Active LTS) from nodejs.org, then reopen the t
 "this kit needs 22 or newer", still names the floor the command enforces. Decision 3 and the owner's open
 question stand: the words changed, not the floor. A support-policy test holds the advice to the floor
 doctor passes.
+
+## Amendment, 2026-11-14 - the advice names no release phase, and the proxy advice names the stated floor
+
+The phase-2 review of the transports, round 2 (2026-11-14, read at `83db928`), F11 (a regression of
+`83db928`, words) and F12 (words), each checked again at `6295664`.
+
+1. **No phase in the advice** (F11). The amendment above put "Node 24 (Active LTS)" into `checkNode`'s
+   advice, beside the copies `nodeLine` already had. Node 24 entered maintenance on 2026-10-20 and Node 26
+   has been the Active LTS since 2026-10-28 (nodejs/Release, `schedule.json`, read 2026-11-14), so the
+   advice stated a false phase and left out the line CI runs beside 24. `INSTALL_STATED_FLOOR` is now
+   "install Node 22.22.1 or newer on the 22 line, or Node 24 or 26, from nodejs.org", and an odd line is told
+   to "move to Node 24 or 26". A phase changes on the schedule's dates, and a message the kit prints for
+   years would be wrong again on the next one.
+2. **The proxy advice names the stated floor** (F12). Doctor's warning for a Node that cannot use the
+   configured proxy, and `honourEnvProxy`'s line in `collect-remote`, `disclosure` and `mcp-server`, said
+   "upgrade to Node 22.21 or later on the 22 line, or to 24 or 26" - the floor of the proxy switch, which
+   takes in 22.21.0 to 22.22.0, builds decision 1 fails and that capture windows-1252 pages as control
+   characters (ADR-0159). Both now give `INSTALL_STATED_FLOOR`. `nodeHonoursEnvProxy` still judges the
+   switch from 22.21: a fact about Node, not advice.
+
+A support-policy test holds every version a kit message advises to `nodeLine`, and refuses a phase in any
+of them.
+
+Rejected:
+
+- **"Node 24 or 26 (LTS)".** Both are LTS lines today; "LTS" alone is a phase as well, and a line ends its
+  LTS on the schedule's dates too.
+- **The phase read from the schedule at run time.** The kit does not reach the network to print advice, and
+  a copy of the schedule would go stale the same way.
+- **Keep "22.21" for the proxy line, as the switch's floor.** The reader is told what to install; a build
+  that honours the proxy and fails doctor is not one to install.

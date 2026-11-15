@@ -12,7 +12,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { CHILD_OUTPUT_LIMIT, outputOverflow, noAnswerWithin } from './runtime.mjs';
+import { CHILD_OUTPUT_LIMIT, outputOverflow, noAnswerWithin, withoutSecrets, partialContentReason } from './runtime.mjs';
 import { isRateLimited } from './fetch-failure.mjs';
 
 export const name = 'firecrawl-cli';
@@ -144,13 +144,16 @@ export function exec(argv, { env = process.env, platform = process.platform, spa
   // Past the limit the output is cut, and a cut JSON answer must not be parsed as one.
   const overflow = outputOverflow(result, 'the Firecrawl CLI');
   if (overflow) return { ok: false, status: result.status, stdout: '', stderr: overflow, invocation };
-  const stopped = stoppedRun(argv, result, timeout);
-  if (stopped) return { ok: false, status: null, stdout: '', stderr: stopped, invocation };
+  // `stopped`: the CLI gave no exit status, so nothing it printed is its answer (`stoppedRun`).
+  const stopped = stoppedRun(argv, result, timeout, invocation, env);
+  if (stopped) return { ok: false, status: null, stdout: '', stderr: stopped, invocation, stopped: true };
   return {
     ok: result.status === 0,
     status: result.status,
     stdout: stripAnsi(result.stdout ?? ''),
-    stderr: stripAnsi(result.stderr ?? ''),
+    // The CLI's own words become a failure's recorded text, without the environment's secrets (the phase-2 review of
+    // the transports, round 2, 2026-11-14, F1); stdout is the page, never rewritten.
+    stderr: withoutSecrets(stripAnsi(result.stderr ?? ''), env),
     invocation,
   };
 }
@@ -166,16 +169,26 @@ const PAID_CALLS = new Set(['scrape', 'search', 'map']);
  * printed. The deadline is said as the fetch children say theirs (`noAnswerWithin`, FP-053); and
  * as stopping the CLI does not recall a request it had sent, a paid call says it may have been
  * charged, so that the run that fetches the page again is not taken for a free retry.
+ *
+ * Only a run with no exit status is stopped: spawnSync reports ETIMEDOUT beside status 0 when the
+ * CLI printed its answer and exited, and something it started still held its pipes past the
+ * deadline - a page that had been paid for was recorded as no answer and thrown away (the phase-2
+ * review of the transports, round 2, 2026-11-14, F9). On the `.cmd` shim route the deadline ends
+ * cmd.exe and not the CLI it started, which runs on and may still finish the call (the same
+ * review, F13): said so, not that the CLI was stopped.
  */
-function stoppedRun(argv, result, timeout) {
-  const charged = PAID_CALLS.has(argv[0])
-    ? ` Stopping the CLI does not recall a request it had sent: Firecrawl may still have run the ${argv[0]} and charged its credits, so a retry may pay for it twice.`
-    : '';
-  const lines = stripAnsi(String(result.stderr ?? '')).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+function stoppedRun(argv, result, timeout, invocation = null, env = process.env) {
+  if (result.status !== null && result.status !== undefined) return '';
+  const shim = invocation?.route === 'cmd-shim';
+  const charged = !PAID_CALLS.has(argv[0]) ? ''
+    : shim
+      ? ` On Windows the CLI runs under cmd.exe, and the deadline ended cmd.exe, not the CLI: it may still be running, and may still finish the ${argv[0]} and be charged its credits, so a retry may pay for it twice.`
+      : ` Stopping the CLI does not recall a request it had sent: Firecrawl may still have run the ${argv[0]} and charged its credits, so a retry may pay for it twice.`;
+  const lines = withoutSecrets(stripAnsi(String(result.stderr ?? '')), env).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   const said = lines.length ? ` The CLI had printed: ${JSON.stringify(lines.at(-1).slice(0, 200))}` : '';
   if (result.error?.code === 'ETIMEDOUT') return `the Firecrawl CLI gave ${noAnswerWithin(timeout)}.${charged}${said}`;
-  if (result.error) return `the Firecrawl CLI could not be run: ${result.error.message}`;
-  if ((result.status === null || result.status === undefined) && result.signal) return `the Firecrawl CLI was stopped by ${result.signal}.${charged}${said}`;
+  if (result.error) return `the Firecrawl CLI could not be run: ${withoutSecrets(result.error.message, env)}`;
+  if (result.signal) return `the Firecrawl CLI was stopped by ${result.signal}.${charged}${said}`;
   return '';
 }
 
@@ -286,18 +299,24 @@ export function normalizeScrape(stdout, url, label = name) {
   // A status may be a number or a string; nothing else is one the error-page rule can judge.
   const status = (value) => (typeof value === 'string' || Number.isFinite(value) ? value : '');
   const markdown = text(data.markdown) || text(data.content) || text(data.text) || text(payload);
+  const statusCode = status(data.metadata?.statusCode) || status(data.statusCode);
+  // A 206 the vendor reports is part of the page, graded as the other routes grade one (ADR-0246, amended 2026-11-14):
+  // it had been graded by length alone, full (the phase-2 review of the transports, round 2, 2026-11-14, F17). The
+  // payload carries the status and no Content-Range, so no 206 is shown to be every byte.
+  const graded = gradeCompleteness(markdown);
+  const part = partialContentReason(Number(statusCode), null);
   return {
     url: text(data.metadata?.sourceURL) || text(data.url) || text(url),
     title: text(data.metadata?.title) || text(data.title),
     markdown,
-    statusCode: status(data.metadata?.statusCode) || status(data.statusCode),
+    statusCode,
     transport: label,
     // The vendor's own account of where the bytes came from, kept when it sends one (ADR-0139).
     cacheState: text(data.metadata?.cacheState),
     cachedAt: text(data.metadata?.cachedAt),
     // The text the Markdown was converted from, kept beside the capture (ADR-0140).
     source: text(data.rawHtml) || text(data.html),
-    ...gradeCompleteness(markdown),
+    ...(part ? { completeness: 'partial', omitted: [graded.omitted, part].filter(Boolean).join('; ') } : graded),
   };
 }
 
@@ -420,15 +439,18 @@ export function scrape(url, { execFn = exec, ...opts } = {}) {
     return { ok: false, url, error: 'firecrawl exited 0 and printed nothing - no page was returned', cmd: command(argv), transport: name };
   }
   const payload = parsePayload(stdout);
+  // What the CLI printed, quoted into a failure, is its words, not a page: without the environment's secrets (the
+  // phase-2 review of the transports, round 2, 2026-11-14, F1).
+  const env = opts.env ?? process.env;
   if (payload === null) {
     return { ok: false, url, cmd: command(argv), transport: name,
-      error: `firecrawl exited 0 but printed no JSON payload that could be read - its output began: ${JSON.stringify(stdout.trim().slice(0, 100))}` };
+      error: `firecrawl exited 0 but printed no JSON payload that could be read - its output began: ${JSON.stringify(withoutSecrets(stdout.trim(), env).slice(0, 100))}` };
   }
   // The vendor said the scrape failed, and why: that is the failure, not "no page text"
   // (#316 - `{"success": false, "error": "Page could not be fetched: timeout"}` was recorded
   // as an empty page). One line, bounded, as a server's own reason is.
   if (payload?.success === false) {
-    const said = typeof payload.error === 'string' ? payload.error.replace(/\s+/g, ' ').trim().slice(0, 300) : '';
+    const said = typeof payload.error === 'string' ? withoutSecrets(payload.error, env).replace(/\s+/g, ' ').trim().slice(0, 300) : '';
     return { ok: false, url, cmd: command(argv), transport: name,
       error: `firecrawl reported the scrape of ${url} failed${said ? `: ${said}` : ', and gave no reason'}` };
   }
@@ -474,7 +496,10 @@ export function status({ execFn = exec, ...opts } = {}) {
   const argv = ['--status'];
   const result = execFn(argv, opts);
   if (!result.ok) {
-    return { ok: false, authenticated: false, credits: null, transport: name, error: result.stderr || 'firecrawl status failed' };
+    // `stopped`: the CLI was stopped, or never ran, before it said whether it is logged in - which is not "logged out"
+    // (the phase-2 review of the transports, round 2, 2026-11-14, F4).
+    return { ok: false, authenticated: false, credits: null, transport: name, error: result.stderr || 'firecrawl status failed',
+      ...(result.stopped ? { stopped: true } : {}) };
   }
   return { ok: true, transport: name, ...parseStatus(result.stdout) };
 }

@@ -17,6 +17,11 @@ import net from 'node:net';
 import { EventEmitter } from 'node:events';
 import { test, describe, assert, tempDir, fs, path, KIT_ROOT } from './harness.mjs';
 import * as serpapi from '../lib/serpapi.mjs';
+import * as searxng from '../lib/searxng.mjs';
+import * as witness from '../lib/witness.mjs';
+import * as firecrawl from '../lib/firecrawl.mjs';
+import httpKeyless from '../lib/http-transport.mjs';
+import browser, { renderGuarded } from '../lib/browser-transport.mjs';
 import { nodeHonoursEnvProxy, envProxyPlan, envProxyChoice, honourEnvProxy, fetchEnv, PROXY_VARIABLES } from '../lib/runtime.mjs';
 import * as runtime from '../lib/runtime.mjs';
 
@@ -339,7 +344,9 @@ test('unsupported: the command says its requests go direct, and names the versio
   const text = written.join('');
   assert.match(text, /https_proxy/);
   assert.match(text, /22\.20\.0/);
-  assert.match(text, /22\.21/, 'the operator is not told which version fixes it');
+  // The floor doctor holds a Node to, not the proxy switch's: 22.21.0 to 22.22.0 honour the proxy and fail
+  // doctor (the phase-2 review of the transports, round 2, 2026-11-14, F12).
+  assert.match(text, /Install Node 22\.22\.1 or newer on the 22 line, or Node 24 or 26, from nodejs\.org\./, `the operator is not told which version fixes it: ${text}`);
 });
 
 test('none: with no proxy, nothing is turned on and nothing restarts', async () => {
@@ -512,5 +519,120 @@ test('LIVE: a fetching child sends each request to the proxy proxyFor names for 
   } finally {
     a.close();
     b.close();
+  }
+});
+
+// ---------------------------------------------------------------- a proxy value Node refuses, and its password
+
+const CR = String.fromCharCode(13);
+const LF = String.fromCharCode(10);
+// A fake password, not shaped like any key.
+const FAKE_PASSWORD = 'plain-fake-pass';
+
+// The phase-2 review of the transports, round 2 (2026-11-14), F1 and F2: the check that leaves an
+// unusable proxy value off (ADR-0047, decision 5) parsed it with WHATWG's URL, which drops a carriage
+// return or a line feed, and never decoded the credential. So the kit turned Node's proxy switch on
+// for a value Node then refused: `node:http` quoted it whole - password and all - and the keyless
+// child died with that as the fetch's error (a CRLF env file, PowerShell's Get-Content -Raw, a pasted
+// value); a raw % in the user name or password ended every keyless fetch in "URI malformed". Doctor
+// said pass to both. Now each is a value Node cannot use: named, left off, and the cause said.
+test('a proxy value holding a line end, or a % that begins no escape, is left off, and the command says why without the password', async () => {
+  const at = `fpuser:${FAKE_PASSWORD}@proxy.corp:3128`;
+  const lineEnd = /carriage return or a line feed/;
+  const percent = /% that begins no percent-escape/;
+  for (const [name, value, why] of [
+    ['HTTP_PROXY', `http://${at}${CR}`, lineEnd],
+    ['HTTP_PROXY', `http://${at}${LF}`, lineEnd],
+    ['http_proxy', `http://${at}${CR}${LF}`, lineEnd],
+    ['HTTP_PROXY', `http://fpuser:${FAKE_PASSWORD}@proxy.co${CR}rp:3128`, lineEnd],
+    ['HTTPS_PROXY', `http://${at}${CR}${LF}`, lineEnd],
+    ['HTTPS_PROXY', 'http://fpuser:50%off@proxy.corp:3128', percent],
+    ['HTTP_PROXY', 'http://a%zz@proxy.corp:3128', percent],
+  ]) {
+    const env = { [name]: value };
+    const label = JSON.stringify(value);
+    assert.equal(runtime.unusableProxy(env), name, `${label}: Node refuses it, and the kit took it for a proxy`);
+    assert.equal(fetchEnv(env).NODE_USE_ENV_PROXY, undefined, `${label}: the switch was turned on for a value Node refuses`);
+    assert.equal(planFor(env, { version: '24.21.0', setGlobal: SWITCH }), 'invalid', label);
+    const written = [];
+    const got = await honourEnvProxy({
+      env, version: '24.21.0', execArgv: [],
+      setGlobal: () => assert.fail(`${label}: turned on a proxy Node refuses`), spawn: () => assert.fail(`${label}: restarted into a crash`),
+      stderr: { write: (text) => written.push(text) },
+    });
+    assert.equal(got, 'invalid', label);
+    const said = written.join('');
+    assert.ok(said.startsWith(`${name} is not a proxy URL Node can use (`), `${label}: ${said}`);
+    assert.match(said, why, `${label}: the cause is not named: ${said}`);
+    assert.ok(!said.includes(FAKE_PASSWORD), `${label}: the command printed the password`);
+  }
+  // Written as Node reads it, the same credential is a proxy like any other.
+  assert.equal(fetchEnv({ HTTPS_PROXY: 'http://fpuser:50%25off@proxy.corp:3128' }).NODE_USE_ENV_PROXY, '1');
+  assert.equal(runtime.unusableProxy({ HTTPS_PROXY: 'http://fpuser:50%25off@proxy.corp:3128' }), null);
+});
+
+// The same review, F1, end to end on the keyless route: a CR after a credentialed HTTP_PROXY, and the
+// fetch's error - which the collector writes into the ledger and the timeline copies - held Node's
+// stack with the password in it. The kit now leaves the switch off for that value, and where the
+// operator turned it on themselves the child's death is one line of its stderr, the password out.
+test('LIVE: a keyless fetch behind a proxy value Node refuses fails in one line that holds no password', async () => {
+  const port = await closedPort();
+  const value = `http://fpuser:${FAKE_PASSWORD}@127.0.0.1:${port}${CR}`;
+  for (const [label, chosen] of [['the kit chooses', {}], ['the operator turned the switch on', { NODE_USE_ENV_PROXY: '1' }]]) {
+    const env = { ...hostEnv(tempDir('fp-proxy-cr-')), HTTP_PROXY: value, ...chosen };
+    const page = httpKeyless.scrape(`http://127.0.0.1:${port}/page`, { env, timeout: 30_000 });
+    assert.equal(page.ok, false, label);
+    assert.ok(!JSON.stringify(page).includes(FAKE_PASSWORD), `${label}: the password reached the fetch's answer: ${page.error}`);
+    assert.ok(![CR, LF].some((end) => page.error.includes(end)), `${label}: the error is not one line: ${JSON.stringify(page.error)}`);
+  }
+});
+
+// The same review, F1, as a class: Node, a child, the browser or the Firecrawl CLI can quote a secret
+// of the environment it was given, and what it says becomes the kit's recorded text - a ledger entry's
+// error, the timeline, research/witnesses.jsonl, a line of output. The one rule is applied where those
+// words are read (`withoutSecrets`): each fetch child's reader, the guard child's, the browser's and the
+// CLI's. Pinned here over every field each route answers.
+test('what a fetch child, the browser or the Firecrawl CLI says is recorded without its environment\'s secrets, in every field', () => {
+  const proxy = `http://fpuser:${FAKE_PASSWORD}@proxy.corp:3128`;
+  const env = { PATH: process.env.PATH ?? '', HTTP_PROXY: `${proxy}${CR}`, HTTPS_PROXY: proxy };
+  const nodeSaid = ['node:internal/http:206', '    throw new ERR_PROXY_INVALID_CONFIG(`Invalid proxy URL: ${proxyUrl}`);', '    ^', '',
+    `Error [ERR_PROXY_INVALID_CONFIG]: Invalid proxy URL: ${proxy}${CR}`, '    at parseProxyUrl (node:internal/http:206:11)', '',
+    'Node.js v24.20.0', ''].join(LF);
+  const died = () => ({ status: 1, signal: null, stdout: '', stderr: nodeSaid });
+  const answered = (answer) => () => ({ status: 0, signal: null, stdout: JSON.stringify(answer), stderr: '' });
+  const failed = answered({ ok: false, error: `fetch failed (connect ECONNREFUSED through ${proxy})` });
+  // A server's own reason, which the keyless route quotes beside the status.
+  const refused = answered({ ok: false, error: 'HTTP 407', statusCode: 407, contentType: 'text/plain', body: `proxy credentials fpuser:${FAKE_PASSWORD} refused` });
+  const results = [];
+  for (const spawn of [died, failed, refused]) {
+    results.push(['keyless scrape', httpKeyless.scrape('https://x.invalid/page', { env, spawn })]);
+    results.push(['keyless search', httpKeyless.search('request limits', { env, spawn })]);
+    results.push(['keyless map', httpKeyless.map('https://x.invalid/', { env, spawn })]);
+  }
+  for (const spawn of [died, failed]) {
+    results.push(['SerpAPI child', serpapi.runJob({ kind: 'serpapi-search' }, { env, spawn })]);
+    results.push(['SearXNG child', searxng.runJob({ kind: 'search' }, { env, spawn })]);
+    results.push(['Wayback lookup child', witness.runJob({ url: 'https://x.invalid/page' }, { env, spawn })]);
+  }
+  const guard = (answer) => renderGuarded('/opt/chrome', [], { url: 'https://x.invalid/page', env, nodePath: '/opt/node', spawn: () => ({ status: 0, signal: null, stdout: '', stderr: '', ...answer }) });
+  results.push(['guard child, dead', guard({ status: 1, stderr: nodeSaid })]);
+  results.push(['guard child, unparseable', guard({ stdout: 'not a report', stderr: nodeSaid })]);
+  results.push(['guard child, its own error', guard({ stdout: JSON.stringify({ status: null, errorCode: 'SPAWN', errorMessage: `spawn failed behind ${proxy}` }) })]);
+  results.push(['the browser', browser.scrape('https://x.invalid/page', { browserPath: '/opt/chrome', env,
+    render: () => ({ status: 1, signal: null, stdout: '', stderr: `[1:1:ERROR:proxy_config.cc(9)] bad proxy ${proxy}`, refused: [] }) })]);
+  const bin = path.join(tempDir('fp-fc-secret-'), process.platform === 'win32' ? 'firecrawl.exe' : 'firecrawl');
+  fs.writeFileSync(bin, '');
+  fs.chmodSync(bin, 0o755);
+  const cli = (answer) => (argv, opts) => firecrawl.exec(argv, { ...opts, env: { ...env, PATH: path.dirname(bin) }, spawn: () => ({ signal: null, stdout: '', stderr: '', ...answer }) });
+  results.push(['the Firecrawl CLI, failed', firecrawl.scrape('https://x.invalid/page', { execFn: cli({ status: 1, stderr: `Error: the proxy ${proxy} refused` }) })]);
+  results.push(['the Firecrawl CLI, stopped', firecrawl.scrape('https://x.invalid/page', { execFn: cli({ status: null, signal: 'SIGTERM', error: Object.assign(new Error('spawnSync firecrawl ETIMEDOUT'), { code: 'ETIMEDOUT' }), stderr: `Scraping through ${proxy}` }) })]);
+  results.push(['the Firecrawl CLI, no payload', firecrawl.scrape('https://x.invalid/page', { execFn: cli({ status: 0, stdout: `proxy ${proxy} said no` }), env })]);
+  results.push(['the Firecrawl CLI, a failed scrape', firecrawl.scrape('https://x.invalid/page', { execFn: cli({ status: 0, stdout: JSON.stringify({ success: false, error: `blocked at ${proxy}` }) }), env })]);
+  for (const [who, result] of results) {
+    assert.notEqual(result.ok, true, who);
+    // The guard child's answer is spawnSync's shape, its error an Error, whose message no JSON holds.
+    const said = result.error?.message ?? result.error;
+    assert.ok(!JSON.stringify(result).includes(FAKE_PASSWORD) && !String(said).includes(FAKE_PASSWORD), `${who}: a field holds the password: ${JSON.stringify({ ...result, said })}`);
+    assert.ok(typeof said === 'string' && said && ![CR, LF].some((end) => said.includes(end)), `${who}: not one line: ${JSON.stringify(said)}`);
   }
 });

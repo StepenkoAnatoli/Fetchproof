@@ -5,6 +5,37 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a proxy password no longer reaches the ledger, the timeline or a witness file; a capture is graded full only
+  when the kit can show its body is the whole page asked for; a Firecrawl status check past its deadline is no longer
+  "not authenticated"; a CLI that answered is not thrown away; the guard tries each address a name resolves to and keeps
+  WebRTC to the proxy; and the proxy and Node advice names its cause, its variable and builds doctor passes** (the
+  phase-2 review of the transports, round 2, 2026-11-14, F1 to F17; ADR-0274; ADR-0246, ADR-0213 and ADR-0230 amended).
+  A carriage return or a line feed after a credentialed `HTTP_PROXY` - a CRLF env file, PowerShell's `Get-Content -Raw`
+  - passed the kit's reading, which WHATWG's URL makes drop it; Node's proxy switch was turned on, Node refused the
+  value quoting it whole, and the keyless child's stack, password in it, was recorded as the fetch's error in
+  `research/raw/.fetches.jsonl`, which is never edited, the timeline and `research/witnesses.jsonl`, while doctor said
+  the proxy was fine; a raw `%` in the user name or password ended every keyless fetch in "URI malformed". Such a value
+  is now one Node cannot use: left off, named, the cause and its remedy said. And wherever the kit reads another
+  program's words - the four fetch children, the guard child, Chromium, the Firecrawl CLI, a server's reason - one rule
+  takes out a URL's credential and every secret value of that program's environment, and a dead child is one bounded
+  line; a page's bytes are never rewritten. Graded full and not shown to be the page: a 206 whose Content-Range claims
+  the whole page over a third of it (held to the bytes read now, on every route), a body framed by its connection's
+  close and cut short (partial on the keyless route, and on the browser route for a plain-http page, which the guard
+  sees), a page that navigated itself after it loaded to a 404 page, kept as the page asked for with status 200 (its
+  error refused now, a page it moved to kept partial), bytes with NULs under `text/plain; charset=ISO-8859-1` (refused as
+  not text, a standing refusal), a byte-order mark before windows-1252 bytes (a named fallback), and a 206 the Firecrawl
+  CLI reports (partial). A `firecrawl --status` stopped at its 120 s deadline read as "not authenticated", with
+  `firecrawl login` as the fix, and a run with no transport chosen stamped the paid pages `firecrawl-cli-anonymous`:
+  doctor names the stop now, and selection refuses before spending. A CLI that printed its answer and exited 0 while
+  something held its pipes past the deadline was recorded as no answer and bought again: it is kept. On the `.cmd` shim
+  route the deadline ends cmd.exe and not the CLI, and the words say so. The guard connected to the first address a
+  name resolved to - `localhost`'s ::1 before 127.0.0.1 - and now tries each; Chromium runs with
+  `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`, so a page's STUN no longer goes around the guard;
+  `--fallback` names `http-keyless`, not the browser, behind a proxy the guard refuses. Doctor's warning for the browser
+  route gives the remedy for the refusal's cause in the variable it was read from; the advice names Node 24 or 26 with
+  no "Active LTS", and the proxy advice the stated floor, 22.22.1, not 22.21. Preflight's verdicts do not move.
+  Twenty-three tests added, offline; five changed.
+
 - **Fixed: no command the kit prints names a value a shell would read otherwise or restores a file outside the captures;
   hidden text in a folder's name is named escaped; two spellings a line shows as one name are said to be two; the lock
   refusals' commands run in Git Bash and on Linux; and the commit hook's words and posture rows say what it reads** (the

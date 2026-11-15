@@ -106,6 +106,10 @@ export function probeFirecrawl({ cliVersion = null, status = firecrawl.status, r
   const result = {
     installed: true,
     authenticated: Boolean(state.authenticated),
+    // A status check stopped at its deadline, or never run, said nothing about the login: carried, with its words, so
+    // doctor and the run say that, not "not authenticated" (the phase-2 review of the transports, round 2, 2026-11-14,
+    // F4). Only `authenticated` had been kept, and a CLI past its deadline was taken for an anonymous one.
+    ...(state.stopped ? { stopped: true, error: String(state.error ?? '') } : {}),
     // `--status` prints the version, so the separate `--version` spawn bought nothing.
     // When a caller injects `cliVersion` (the tests do), that answer wins.
     version: (cliVersion ? present : null) ?? state.version ?? null,
@@ -293,6 +297,16 @@ function selectFetch({ explicit = '', env = process.env, probe = probeFirecrawl,
   }
 
   const state = probe();
+  // A CLI whose status check was stopped, or could not run, did not say whether it is logged in. Labelled anonymous,
+  // every page it then scraped on its stored key - and charged for - was stamped `firecrawl-cli-anonymous` in the
+  // ledger, which a strict policy refuses, so each was bought twice (the phase-2 review of the transports, round 2,
+  // 2026-11-14, F4). Refused before anything is spent, by name; `--transport` chooses a route without asking it.
+  if (state.installed && state.stopped) {
+    const err = new Error(`the Firecrawl CLI did not say whether it is logged in: ${state.error || 'its status check was stopped'}. `
+      + 'Run `firecrawl --status` to see why, or choose a route with --transport or FETCHPROOF_TRANSPORT.');
+    err.code = 'FIRECRAWL_STATUS_UNKNOWN';
+    throw err;
+  }
   if (state.installed) {
     // An ANONYMOUS CLI is not the metered transport, and must not be recorded as one.
     //

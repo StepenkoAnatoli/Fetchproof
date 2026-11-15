@@ -388,6 +388,58 @@ test('research names its credit fallback, and --fallback and --no-fallback are a
   assert.match(help.out, /--fallback/, 'the help does not name --fallback');
 });
 
+// The phase-2 review of the transports, round 2 (2026-11-14), F14: `--fallback` chose the browser
+// whenever one was installed - on Windows, Edge's stock path always is - even behind an https:// or
+// SOCKS proxy, which the browser route's guard refuses at the start of every render (ADR-0198). A run
+// asked to finish on a free route when the credits ran out failed every page it had left, where the
+// keyless route would have collected them through the proxy. The fallback is the browser only when
+// its guard would start. No CLI runs: the PATH holds none, and a dry run spends nothing.
+test('--fallback names http-keyless, not the browser, behind a proxy the browser route refuses', () => {
+  const root = project('fallback behind a proxy');
+  fs.writeFileSync(path.join(root, 'research', 'plan.json'), JSON.stringify({
+    topic: 'fallback behind a proxy', depth: 'quick', maxScrapes: 10, refreshDays: 30, limit: 8, perQuery: 3, prefer: [], queries: [],
+    urls: [{ url: 'https://x.invalid/page', type: 'P', why: 'page' }],
+  }));
+  const browserFile = path.join(tempDir('fp-fallback-browser-'), 'chrome');
+  fs.writeFileSync(browserFile, '');
+  const env = { PATH: tempDir('fp-fallback-path-'), FETCHPROOF_BROWSER: browserFile };
+  const fallback = (extra) => {
+    const r = run('research.mjs', ['--plan', 'research/plan.json', '--dry-run', '--transport', 'firecrawl-cli', '--fallback'], { root, env: { ...env, ...extra } });
+    return /^fallback: +(\S+) if credits run out/m.exec(r.out)?.[1] ?? `none said:\n${r.all}`;
+  };
+  assert.equal(fallback({}), 'browser', 'the premise: with a browser found and no proxy, the browser is the fallback');
+  assert.equal(fallback({ HTTPS_PROXY: 'https://proxy.corp:8443' }), 'http-keyless', 'the fallback is a route that refuses every render here');
+  assert.equal(fallback({ HTTP_PROXY: 'socks5://proxy.corp:1080' }), 'http-keyless');
+  assert.equal(fallback({ HTTPS_PROXY: 'https://proxy.corp:8443', NO_PROXY: '*' }), 'browser', 'under NO_PROXY=* the guard reads no proxy');
+});
+
+// The same review, F1, end to end: a carriage return after a credentialed HTTP_PROXY - a CRLF env
+// file, PowerShell's Get-Content -Raw - and `research` recorded Node's refusal of it, the password
+// quoted whole, as the fetch's error in the ledger, which is never edited and travels with git; the
+// timeline copies it. The kit leaves Node's proxy switch off for a value Node refuses, and nothing the
+// run writes or prints holds the password (a fake, not shaped like any key).
+test('a run behind a proxy value Node refuses writes its password nowhere: not the ledger, not research/, not its output', async () => {
+  const root = project('proxy password');
+  const port = await new Promise((resolve) => { const s = http.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
+  fs.writeFileSync(path.join(root, 'research', 'plan.json'), JSON.stringify({
+    topic: 'proxy password', depth: 'quick', maxScrapes: 1, refreshDays: 30, limit: 8, perQuery: 1, prefer: [], queries: [],
+    urls: [{ url: `http://127.0.0.1:${port}/page`, type: 'P', why: 'page' }],
+  }));
+  const home = tempDir('fp-proxy-password-home-');
+  const config = path.join(home, 'c.json');
+  fs.writeFileSync(config, JSON.stringify({ role: 'collector' }));
+  const password = 'plain-fake-pass';
+  const r = run('research.mjs', ['--plan', 'research/plan.json', '--transport', 'http-keyless'], { root, env: {
+    HOME: home, USERPROFILE: home, FETCHPROOF_CONFIG: config, HTTP_PROXY: `http://fpuser:${password}@127.0.0.1:${port}${String.fromCharCode(13)}` } });
+  assert.ok(!r.all.includes(password), `the run printed the password:\n${r.all}`);
+  const ledger = fs.readFileSync(path.join(root, 'research', 'raw', '.fetches.jsonl'), 'utf8');
+  assert.match(ledger, /"op":"fail"/, `the premise: the page was asked for and failed:\n${r.all}`);
+  const files = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(path.join(dir, e.name)) : [path.join(dir, e.name)]));
+  for (const file of files(path.join(root, 'research'))) {
+    assert.ok(!fs.readFileSync(file, 'utf8').includes(password), `${path.relative(root, file)} holds the password`);
+  }
+});
+
 // Found 2026-09-28 collecting one page into the root corpus with a one-off plan in a scratch
 // folder: `--plan /tmp/.../plan.json` was joined onto the project folder and reported "does not
 // exist". `prior --file` had the same join. An absolute path is where the file is.

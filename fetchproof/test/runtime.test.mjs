@@ -11,6 +11,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { test, describe, assert, tempDir, fs, path, KIT_ROOT } from './harness.mjs';
 import { boundedText, boundedBody, charsetOf, decoderFor, nodeLine } from '../lib/runtime.mjs';
+import * as runtime from '../lib/runtime.mjs';
 import * as httpKeyless from '../lib/http-transport.mjs';
 
 describe('runtime');
@@ -312,4 +313,61 @@ test('nodeLine fails a Node below 22.22.1, naming the floor the READMEs state; 2
   assert.ok(older.detail.includes(floor), `below 22 the finding names a floor doctor itself fails: ${older.detail}`);
   for (const ok of ['22.22.1', '22.23.3', '24.0.0', '26.0.0']) assert.equal(nodeLine(ok).level, 'pass', `${ok} is at or above the stated floor`);
   for (const odd of ['23.0.0', '23.11.1']) assert.equal(nodeLine(odd).level, 'warn', `${odd} is an odd line, never LTS`);
+});
+
+// The phase-2 review of the transports, round 2 (2026-11-14), F1: what another program says - Node's
+// refusal of a proxy value, quoted whole - became a ledger entry's error with the password in it. One
+// rule takes the environment's secrets out of such words, wherever they stand: a URL's credential,
+// the whole value of a credential-bearing proxy variable as written (Node quotes it so, a `/` or a
+// space in the password and all), its decoded password, and the value of a variable whose name says
+// it is a secret. The passwords and keys here are fakes, not shaped like any key.
+test('withoutSecrets takes a URL credential and every secret value of the environment out of another program\'s words', () => {
+  const { withoutSecrets, stderrReason } = runtime;
+  const CR = String.fromCharCode(13);
+  const LF = String.fromCharCode(10);
+  assert.equal(withoutSecrets('Invalid proxy URL: http://fpuser:plain-fake-pass@proxy.corp:3128', {}), 'Invalid proxy URL: http://proxy.corp:3128',
+    'a URL keeps its host, never its credential, whatever the environment holds');
+  assert.equal(withoutSecrets('to https://a@b:c@d.example/x and back', {}), 'to https://d.example/x and back', 'the credential runs to the last @ before the host');
+  const env = {
+    HTTP_PROXY: `http://fpuser:fake pass/with@odd@proxy.corp:3128${CR}`,
+    HTTPS_PROXY: 'http://fpuser:fake%20encoded@proxy.corp:3128',
+    SERPAPI_API_KEY: 'not-a-real-key-value',
+    MY_SERVICE_TOKEN: 'fake-token-words',
+    SHORT_KEY: 'abc',
+    PATH: '/usr/bin',
+  };
+  for (const [said, secret] of [
+    [`Error [ERR_PROXY_INVALID_CONFIG]: Invalid proxy URL: ${env.HTTP_PROXY}`, 'fake pass/with@odd'],
+    ['the decoded password: fake encoded, as a reader that decodes it quotes it', 'fake encoded'],
+    ['refused for fpuser:fake%20encoded', 'fake%20encoded'],
+    ['key=not-a-real-key-value&q=x', 'not-a-real-key-value'],
+    ['Authorization: Bearer fake-token-words', 'fake-token-words'],
+  ]) {
+    const out = withoutSecrets(said, env);
+    assert.ok(!out.includes(secret), `${JSON.stringify(said)} kept ${JSON.stringify(secret)}: ${out}`);
+  }
+  assert.equal(withoutSecrets('abc is three letters on /usr/bin', env), 'abc is three letters on /usr/bin', 'a short value, or one whose name says nothing, is not taken out');
+  // One line of a dead Node's stderr: its error line, the credential out, at most 300 characters.
+  const stack = ['node:internal/http:206', '    throw new ERR_PROXY_INVALID_CONFIG(...);', '', `Error [ERR_PROXY_INVALID_CONFIG]: Invalid proxy URL: ${env.HTTP_PROXY}`,
+    '    at parseProxyUrl (node:internal/http:206:11)', '', 'Node.js v24.20.0', ''].join(LF);
+  const line = stderrReason(stack, env);
+  assert.ok(line.startsWith('Error [ERR_PROXY_INVALID_CONFIG]: Invalid proxy URL: '), line);
+  assert.ok(![CR, LF].some((end) => line.includes(end)) && !line.includes('fake pass'), JSON.stringify(line));
+  assert.equal(stderrReason(`${'x'.repeat(400)}${LF}Node.js v24.20.0`, {}).length, 300);
+  assert.equal(stderrReason('', {}), '');
+});
+
+// The same review, F16: a UTF-8 byte-order mark outranks the label, and the bytes after it that are
+// not UTF-8 - a windows-1252 page with a stray mark - read as U+FFFD with no fallback named, so the
+// capture was graded full. They are named now, as the UTF-8 branch names such bytes.
+test('a byte-order mark before bytes that are not UTF-8 is a named fallback, and the keyless capture is partial', async () => {
+  const bom = [0xEF, 0xBB, 0xBF];
+  const latin = [...utf8('<html><head><title>Caf'), 0xE9, ...utf8('</title></head><body><p>Caf'), 0xE9, ...utf8(' au lait.</p></body></html>')];
+  const mixed = decoderFor('text/html; charset=windows-1252', Uint8Array.from([...bom, ...latin]), 'the page');
+  assert.equal(mixed.charset, 'utf-8');
+  assert.match(mixed.fallback, /^the page begins with a UTF-8 byte-order mark but holds bytes that are not valid UTF-8 - decoded as UTF-8, so those read as U\+FFFD$/, mixed.fallback);
+  const sound = decoderFor('text/html; charset=windows-1252', Uint8Array.from([...bom, ...utf8('<p>Café</p>')]), 'the page');
+  assert.equal(sound.fallback, '', 'a mark before valid UTF-8 is an exact reading');
+  const page = await boundedBody(served([...bom, ...latin], 'text/html; charset=windows-1252'), 'the page');
+  assert.ok(page.fallback, 'boundedBody carries the fallback the keyless grade reads');
 });

@@ -151,6 +151,56 @@ test('a name is judged by the addresses it resolves to, and the connection goes 
   assert.deepEqual(await judge('nowhere.example', 80, { lookup, upstream: { host: 'proxy.corp', port: 3128 } }), {}, 'behind a proxy an unresolvable name is the proxy\'s to resolve');
 });
 
+// The phase-2 review of the transports, round 2 (2026-11-14), F6: the guard connected to the first
+// address a name resolved to, and only to it. `localhost` answers ::1 before 127.0.0.1, so a page
+// served on 127.0.0.1 alone was a 502 through the guard - a plain request and a tunnel - while the
+// keyless route, on Node's own connect, which tries each address, collected it. Each judged address is
+// tried in turn now, through a lookup that answers the judged list and nothing else.
+test('a name that resolves to several addresses is connected to each in turn, plain request and tunnel', async () => {
+  const pages = await site({ '/page': '<p>ON-IPV4-ONLY</p>' });
+  const lookup = fakeLookup({ 'dual.example': ['::1', '127.0.0.1'] });
+  const guard = await startGuard({ allowInternal: true, lookup });
+  const crlf = String.fromCharCode(13, 10);
+  try {
+    const r = await viaProxy(guard.port, `http://dual.example:${pages.port}/page`);
+    assert.equal(r.status, 200, `the second address was never tried: ${r.status} ${r.body}`);
+    assert.match(r.body, /ON-IPV4-ONLY/);
+    const tunnel = await connectVia(guard.port, `dual.example:${pages.port}`);
+    assert.match(tunnel.line, /^HTTP\/1\.1 200/, `the tunnel stopped at the first address: ${tunnel.line} ${tunnel.rest}`);
+    const answer = await new Promise((resolve) => {
+      let got = tunnel.rest;
+      tunnel.socket.on('data', (d) => { got += d; if (/ON-IPV4-ONLY/.test(got)) resolve(got); });
+      tunnel.socket.write(`GET /page HTTP/1.1${crlf}Host: dual.example:${pages.port}${crlf}Connection: close${crlf}${crlf}`);
+    });
+    assert.match(answer, /HTTP\/1\.1 200/);
+    tunnel.socket.destroy();
+    // What was judged is what is tried: the resolver's list, in its order.
+    assert.deepEqual(await judge('dual.example', pages.port, { allowInternal: true, lookup }),
+      { address: '::1', addresses: [{ address: '::1', family: 6 }, { address: '127.0.0.1', family: 4 }] });
+  } finally { await guard.close(); await pages.close(); }
+});
+
+// The same review, F8: an origin that declares no length and ends its body by closing the connection,
+// as a cut does, reached the browser framed afresh by the guard - a whole chunked answer - and the
+// render was graded full. The guard is where the origin's framing is seen, so it records it.
+test('the guard records whether a plain-http origin declared where its body ends', async () => {
+  const crlf = String.fromCharCode(13, 10);
+  const origin = net.createServer((socket) => socket.once('data', (d) => {
+    const lines = String(d).startsWith('GET /close ')
+      ? ['HTTP/1.1 200 OK', 'Content-Type: text/html', 'Connection: close', '', '<p>half of a page']
+      : ['HTTP/1.1 200 OK', 'Content-Type: text/html', 'Content-Length: 7', 'Connection: close', '', '<p>all.'];
+    socket.end(lines.join(crlf));
+  }));
+  await new Promise((resolve) => origin.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${origin.address().port}`;
+  const guard = await startGuard({ allowInternal: true });
+  try {
+    assert.equal((await viaProxy(guard.port, `${base}/close`)).status, 200);
+    assert.equal((await viaProxy(guard.port, `${base}/length`)).status, 200);
+    assert.deepEqual(guard.seen.map((e) => [e.target, e.framed]), [[`${base}/close`, false], [`${base}/length`, true]]);
+  } finally { await guard.close(); await new Promise((resolve) => origin.close(resolve)); }
+});
+
 test('behind a configured proxy every request is forwarded to it, CONNECT included, and the proxy\'s own host is never judged', async () => {
   const seen = [];
   const upstream = http.createServer((req, res) => { seen.push(['http', req.url, req.headers['proxy-authorization'] ?? null]); res.writeHead(200, { 'content-type': 'text/plain' }); res.end('VIA-UPSTREAM'); });
@@ -1300,6 +1350,9 @@ test('through the child, a page that navigates inward by script lands on the ref
     ], JSON.stringify(jumped.seen));
     for (const e of jumped.seen) { assert.ok(e.startedMs >= 0 && e.ms >= 0, JSON.stringify(e)); }
     assert.ok(jumped.elapsedMs > 0 && jumped.seen[0].startedMs <= jumped.elapsedMs);
+    // And how the origin framed what it answered, which the transport grades by (the phase-2 review of the transports,
+    // round 2, 2026-11-14, F8); a refused request was answered by no origin.
+    assert.deepEqual(jumped.seen.map((e) => e.framed), [true, undefined], JSON.stringify(jumped.seen));
 
     // The same, as the transport reports it: the render goes through the real child process.
     const refused = browser.scrape(`${pages.outer}/jump`, { render, browserPath: process.execPath, env: {}, allowInternalRedirects: false, timeout: 20_000 });

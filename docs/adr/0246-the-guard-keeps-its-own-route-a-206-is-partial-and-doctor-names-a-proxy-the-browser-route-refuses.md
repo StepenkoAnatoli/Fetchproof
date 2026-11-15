@@ -207,3 +207,83 @@ through `exec` (no CLI ran).
 - The guard speaks TLS to an `https:` proxy (ADR-0198's first trigger): decision 5 stops warning for
   `https:`.
 - Firecrawl documents whether a request whose client went away is charged: say so instead of "may".
+
+## Amendment, 2026-11-14 - every child's words by one rule, a 206 held to its bytes, a stopped status is not "logged out", and the guard tries each address
+
+The phase-2 review of the transports, round 2 (2026-11-14, read at `83db928`), found three of these
+decisions narrower than the class they belong to, and two of them wrong as built - F9 and F10 are
+regressions of `83db928` - each checked again at `6295664` before it was fixed. The class rules are
+ADR-0274's; this section records what changed here.
+
+1. **Decision 3's line is every child's rule** (F1). The guard child's rule - one line of its stderr,
+   bounded, a URL's credential out - is `stderrReason` in `runtime.mjs` now, read after `withoutSecrets`,
+   which also takes out every secret value of the child's environment, and the four fetch children's
+   `runJob` answer a child that printed nothing by it (`childEnded`). A credential is taken out up to the
+   last `@` before the host: decision 3's pattern stopped at the first, and a password holding an `@` kept
+   its tail (ADR-0274, rule 2).
+2. **Decision 4's whole range is shown by the bytes** (F7). A 206 whose range is `bytes 0-(N-1)/N` is the
+   page only when the route read N bytes; the range alone had decided, and a server that contradicted
+   itself - 3,957 bytes under `bytes 0-11872/11873` - was graded full. `partialContentReason` moved to
+   `runtime.mjs`, where `firecrawl.mjs` grades a vendor's 206 with it (F17): the consequence "Firecrawl's
+   handling of a 206 is the vendor's" no longer holds (ADR-0274, rule 1).
+3. **Decision 6 stops only a CLI with no exit status** (F9, a regression of `83db928`). spawnSync reports
+   ETIMEDOUT beside status 0 when the CLI printed its whole answer and exited and something it started
+   still held its pipes past the deadline; `stoppedRun` read the error first, so a scrape that had
+   succeeded, and been charged, was recorded as no answer and bought again by the next run. A run with an
+   exit status is read by its status and its output, as decision 6 says of a CLI that exited.
+4. **Decision 6's words on the `.cmd` shim route** (F13). An npm install on Windows is `firecrawl.cmd`, run
+   as `cmd.exe /d /s /c firecrawl.cmd ...`, and spawnSync's deadline ends cmd.exe alone: the CLI's node
+   process ran on, finished the paid call, and was charged. On that route the words say so: "On Windows the
+   CLI runs under cmd.exe, and the deadline ended cmd.exe, not the CLI: it may still be running, and may
+   still finish the scrape and be charged its credits, so a retry may pay for it twice." The direct route's
+   words stand. The behaviour is unchanged.
+5. **A Firecrawl status check that was stopped is not "not authenticated"** (F4). `firecrawl --status` waits
+   on two API calls with no timeout of their own (the published CLI 1.25.3, read by the review), so an API
+   that accepts and stalls stops it at the deadline; `status()` said `authenticated: false` and
+   `probeFirecrawl` kept nothing else, so doctor told a logged-in collector "not authenticated" with
+   `firecrawl login`, and a run with no transport chosen labelled the CLI `firecrawl-cli-anonymous` -
+   every page it then scraped on its stored key, and paid for, stamped so in the ledger, which a strict
+   policy refuses. `exec` marks a run that gave no exit status `stopped`, `status()` and the probe carry it
+   with its words, doctor's `firecrawl-auth` finding names it ("the CLI did not say whether it is logged
+   in: <words>", fix `firecrawl --status`), and automatic selection refuses before anything is spent,
+   `FIRECRAWL_STATUS_UNKNOWN`: "the Firecrawl CLI did not say whether it is logged in: ... Run
+   `firecrawl --status` to see why, or choose a route with --transport or FETCHPROOF_TRANSPORT." A route the
+   operator names is not asked. On a builder, which does not collect, the transport line is information.
+   The refusal is new: the freeze is lifted for it by the owner's instruction of 2026-11-06
+   (`fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words") and decisions of 2026-11-08
+   (`fetchproof-audit-rest-owner-decisions.md`, D4).
+6. **The guard tries each address a name resolved to** (F6). `judge` pinned a direct connection to the
+   first address it judged; `localhost` answers ::1 before 127.0.0.1, and a page served on 127.0.0.1 alone
+   was a 502 through the guard, plain request and tunnel, while the keyless route, on Node's connect,
+   which tries each address, collected it. `judge` now returns every address it judged, and the plain
+   request and the CONNECT connect through a lookup that answers that list and nothing else
+   (`pinnedTo`), with `autoSelectFamily`, so Node's connect tries them in turn as it tries a resolver's
+   answer (Node 24.20.0's `net.js`) and never resolves the name again.
+7. **WebRTC is kept to the proxy** (F5). `--proxy-server` covers HTTP(S) and WebSocket; with no WebRTC policy
+   Chromium gathers ICE candidates over UDP to any address a page names, around the guard. `browserArgs`
+   adds `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`: UDP only through a proxy that carries
+   it, which the guard does not, and TCP candidates through the proxy, as a CONNECT the guard judges
+   (Chromium's WebRtcIPHandling policy and port allocator, as the review's verifier read them on
+   2026-11-14). Not run on a real Chromium.
+
+Decision 5's remedy is ADR-0213's amendment of the same day (F10).
+
+Rejected:
+
+- **For a stopped status: label the CLI anonymous and warn.** The label is what the ledger records for
+  every page, and the pages were paid for on the CLI's key; a warning above them does not change it.
+- **Label it authenticated.** Nothing said it was; a logged-out CLI would be recorded as the metered route.
+- **Ask `--status` again.** Another 120 s against the same stalled API, before every run.
+- **For F9: keep the stop's words, and parse the output too.** A page the CLI returned and exited 0 on is its
+  answer; words saying it gave none would contradict the capture beside them.
+- **For F13: run the shim's target with `process.execPath`, so the deadline reaches the CLI** (the review's
+  behaviour fix). The kit would read npm's shim to find the CLI's entry; a shim another tool or another
+  npm writes may not read the same, and an entry guessed wrong is a CLI that does not run.
+- **End the CLI's process tree at the deadline** (`taskkill /T`). spawnSync gives no process id until it
+  returns, when cmd.exe is already gone; an `exec` that is not synchronous is a change to every caller.
+- **For F6: connect to the first IPv4 address.** It reorders the resolver's answer, and an origin on ::1
+  alone would fail instead.
+- **Resolve the name again at connect.** The address connected to would no longer be the one judged
+  (ADR-0114, ADR-0118): a rebinding resolver could point it inward after the judgement.
+- **For F5: turn WebRTC off.** Not looked for: the policy flag is the one Chromium's source names for keeping
+  WebRTC to a proxy (the verifier's reading), and a page that uses WebRTC still renders under it.

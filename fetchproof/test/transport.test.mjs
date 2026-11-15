@@ -1893,3 +1893,169 @@ test('a Firecrawl CLI stopped at its deadline is named with the deadline and wha
   assert.equal(said.error, 'Error: Insufficient credits to perform this request.');
   for (const result of [refused, killed, said]) assert.doesNotMatch(result.error, /exited null/);
 });
+
+/** A `firecrawl` program on a PATH of its own - an empty file, never run: `spawn` stands in for it. */
+function fakeFirecrawl(ext = process.platform === 'win32' ? '.exe' : '') {
+  const bin = path.join(tempDir('fp-fc-bin-'), `firecrawl${ext}`);
+  fs.writeFileSync(bin, '');
+  fs.chmodSync(bin, 0o755);
+  return { PATH: path.dirname(bin), PATHEXT: '.EXE;.CMD' };
+}
+const SCRAPED = JSON.stringify({ success: true, data: { markdown: `# Limits\n\n${'The free plan allows 10 requests per minute. '.repeat(40)}`, metadata: { title: 'Limits', statusCode: 200, sourceURL: 'https://x.invalid/p' } } });
+
+// The phase-2 review of the transports, round 2 (2026-11-14), F9, a regression of the fix for F5 of
+// the fresh-eyes review: spawnSync reports ETIMEDOUT beside status 0 when the CLI printed its whole
+// answer and exited, and something it started still held its pipes past the deadline. The stopped-run
+// reader took the error first, so a scrape that had succeeded - and been charged - was recorded as no
+// answer, its receipt quoted, and bought again by the next run. Only a run with no exit status stopped.
+test('a Firecrawl CLI that answered and exited 0 is kept, though its pipes were held past the deadline', () => {
+  const env = fakeFirecrawl();
+  const held = (argv, opts) => firecrawl.exec(argv, { ...opts, env, spawn: () => ({ status: 0, signal: null,
+    error: Object.assign(new Error('spawnSync firecrawl ETIMEDOUT'), { code: 'ETIMEDOUT' }), stdout: SCRAPED, stderr: 'Scrape ID: x' }) });
+  const page = firecrawl.scrape('https://x.invalid/p', { execFn: held });
+  assert.equal(page.ok, true, `a page the CLI returned and exited 0 on was thrown away: ${page.error}`);
+  assert.equal(page.title, 'Limits');
+  assert.doesNotMatch(JSON.stringify(page), /no answer within/);
+});
+
+// The same review, F13: an npm install on Windows is `firecrawl.cmd`, run as `cmd.exe /d /s /c
+// firecrawl.cmd ...`, and spawnSync's deadline kills cmd.exe alone; the CLI's node process ran on,
+// finished the paid call and was charged. The words said the CLI was stopped. On that route they say
+// what happened: cmd.exe ended, and the CLI may still finish - and pay for - the call.
+test('on the .cmd shim route a stopped CLI is said to be maybe still running, not stopped', () => {
+  const env = { ...fakeFirecrawl('.cmd'), ComSpec: 'C:/Windows/System32/cmd.exe' };
+  const stopped = (argv, opts) => firecrawl.exec(argv, { ...opts, env, platform: 'win32', spawn: (file, args) => {
+    assert.equal(path.basename(String(file)).toLowerCase(), 'cmd.exe', 'the premise: the shim route runs cmd.exe');
+    assert.deepEqual(args.slice(0, 3), ['/d', '/s', '/c']);
+    return { status: null, signal: 'SIGTERM', error: Object.assign(new Error('spawnSync cmd.exe ETIMEDOUT'), { code: 'ETIMEDOUT' }), stdout: '', stderr: '' };
+  } });
+  const page = firecrawl.scrape('https://x.invalid/p', { execFn: stopped });
+  assert.equal(page.ok, false);
+  assert.match(page.error, /^the Firecrawl CLI gave no answer within 120s/, page.error);
+  assert.match(page.error, /the deadline ended cmd\.exe, not the CLI: it may still be running, and may still finish the scrape and be charged its credits/, page.error);
+  assert.doesNotMatch(page.error, /Stopping the CLI does not recall/, 'the words say the CLI was stopped, on a route where it was not');
+});
+
+// The same review, F17: the CLI's payload carries the origin's status, and the kit grades it by the
+// 400-and-over rule, but a 206 was graded by length alone - full - while the keyless and browser
+// routes grade the same answer partial. The payload carries no Content-Range, so no 206 is shown to
+// be every byte of the page (ADR-0246, amended 2026-11-14).
+test('a Firecrawl scrape the vendor reports as 206 is graded partial, the reason named', () => {
+  const answer = (statusCode) => () => ({ ok: true, status: 0, stdout: JSON.stringify({ success: true, data: { markdown: 'x'.repeat(4000), metadata: { statusCode, sourceURL: 'https://x.invalid/p' } } }), stderr: '' });
+  const part = firecrawl.scrape('https://x.invalid/p', { execFn: answer(206) });
+  assert.equal(part.ok, true, part.error);
+  assert.equal(part.completeness, 'partial', 'a 206 the vendor reported was graded full');
+  assert.equal(part.omitted, 'the server answered 206 Partial Content (its Content-Range is not reported) - the body is part of the page, not known to be the whole');
+  assert.equal(firecrawl.scrape('https://x.invalid/p', { execFn: answer(200) }).completeness, 'full');
+  assert.equal(firecrawl.scrape('https://x.invalid/p', { execFn: answer('206') }).completeness, 'partial', 'a status sent as a string is the same status');
+});
+
+// The same review, F4: a `firecrawl --status` past its 120 s deadline - an API that accepts and stalls
+// - came back `authenticated: false`, and the probe kept nothing else. With no transport chosen, the
+// run labelled the logged-in CLI anonymous: every page it then scraped, and paid for, was stamped
+// `firecrawl-cli-anonymous` in the ledger, which a strict policy refuses. The probe carries the stop,
+// and selection refuses before anything is spent; a route named by the operator is not asked.
+test('a Firecrawl status check stopped at its deadline refuses auto-selection, never labels the CLI anonymous', async () => {
+  const { forgetProbe } = await import('../lib/transport.mjs');
+  forgetProbe();
+  const env = fakeFirecrawl();
+  const status = () => firecrawl.status({ execFn: (argv, opts) => firecrawl.exec(argv, { ...opts, env,
+    spawn: () => ({ status: null, signal: 'SIGTERM', error: Object.assign(new Error('spawnSync firecrawl ETIMEDOUT'), { code: 'ETIMEDOUT' }), stdout: '', stderr: '' }) }) });
+  const probe = () => probeFirecrawl({ cache: false, cliVersion: () => '1.25.3', status });
+  const state = probe();
+  assert.equal(state.installed, true);
+  assert.equal(state.stopped, true, 'the probe dropped the stop');
+  assert.match(state.error, /^the Firecrawl CLI gave no answer within 120s/);
+  let chosen = null;
+  assert.throws(() => { chosen = selectTransport({ env: {}, probe, config: {} }); }, (err) => {
+    assert.equal(err.code, 'FIRECRAWL_STATUS_UNKNOWN');
+    assert.match(err.message, /^the Firecrawl CLI did not say whether it is logged in: the Firecrawl CLI gave no answer within 120s/, err.message);
+    return true;
+  }, `a CLI that did not answer was selected as ${chosen?.name}`);
+  // The operator's choice is theirs: no probe is asked.
+  assert.equal(selectTransport({ explicit: 'firecrawl-cli', env: {}, probe: () => assert.fail('an explicit route probed the CLI'), config: {} }).name, 'firecrawl-cli');
+  // A CLI that answered, logged out, is still the anonymous route it was.
+  assert.equal(selectTransport({ env: {}, probe: () => ({ installed: true, authenticated: false, version: '1.25.3', credits: null }), config: {} }).name, firecrawl.ANONYMOUS_NAME);
+  forgetProbe();
+});
+
+// The same review, F7, F8, F15 and F16, on the keyless route: four answers graded full that the kit
+// could not show to be the whole page. A 206 whose Content-Range claims every byte of the page over a
+// third of them; a body the server ended by closing the connection, with no length declared, cut
+// short; a PDF or random bytes labelled text in a single-byte charset, which every byte decodes in; a
+// byte-order mark before windows-1252 bytes. A raw socket plays the server, so the framing is exact.
+test('the keyless route grades full only a body it can show to be the whole page', async () => {
+  const { port, proc } = await serverProcess('fetchproof-whole-server-', `
+import net from 'node:net';
+const CRLF = String.fromCharCode(13, 10);
+const HTML = Buffer.from('<html><head><title>Whole</title></head><body><main>'
+  + Array.from({ length: 300 }, (_, i) => '<p>Paragraph ' + i + ' documents a limit of ' + i + ' requests.</p>').join('') + '</main></body></html>');
+const head = (lines) => Buffer.from(lines.join(CRLF) + CRLF + CRLF);
+const PDF = Buffer.concat([Buffer.from('%PDF-1.7' + CRLF), Buffer.from(Array.from({ length: 4000 }, (_, i) => (i * 37) % 256))]);
+const LATIN = Buffer.concat([Buffer.from([0xEF, 0xBB, 0xBF]), Buffer.from(HTML.toString('latin1').replace('<title>Whole', '<title>Caf' + String.fromCharCode(0xE9)), 'latin1')]);
+const answers = {
+  '/lie-206': () => Buffer.concat([head(['HTTP/1.1 206 Partial Content', 'Content-Type: text/html', 'Content-Range: bytes 0-' + (HTML.length - 1) + '/' + HTML.length,
+    'Content-Length: ' + Math.floor(HTML.length / 3), 'Connection: close']), HTML.subarray(0, Math.floor(HTML.length / 3))]),
+  '/whole-206': () => Buffer.concat([head(['HTTP/1.1 206 Partial Content', 'Content-Type: text/html', 'Content-Range: bytes 0-' + (HTML.length - 1) + '/' + HTML.length,
+    'Content-Length: ' + HTML.length, 'Connection: close']), HTML]),
+  '/close-cut': () => Buffer.concat([head(['HTTP/1.1 200 OK', 'Content-Type: text/html', 'Connection: close']), HTML.subarray(0, Math.floor(HTML.length / 2))]),
+  '/length': () => Buffer.concat([head(['HTTP/1.1 200 OK', 'Content-Type: text/html', 'Content-Length: ' + HTML.length, 'Connection: close']), HTML]),
+  '/pdf-latin1': () => Buffer.concat([head(['HTTP/1.1 200 OK', 'Content-Type: text/plain; charset=ISO-8859-1', 'Content-Length: ' + PDF.length, 'Connection: close']), PDF]),
+  '/bom-1252': () => Buffer.concat([head(['HTTP/1.1 200 OK', 'Content-Type: text/html; charset=windows-1252', 'Content-Length: ' + LATIN.length, 'Connection: close']), LATIN]),
+};
+const server = net.createServer((socket) => {
+  let got = '';
+  socket.on('error', () => {});
+  socket.on('data', (chunk) => {
+    got += chunk.toString('latin1');
+    if (!got.includes(CRLF + CRLF)) return;
+    const answer = answers[got.split(' ')[1]];
+    socket.end(answer ? answer() : head(['HTTP/1.1 404 Not Found', 'Content-Length: 0', 'Connection: close']));
+  });
+});
+server.listen(0, '127.0.0.1', () => process.stdout.write('PORT ' + server.address().port + CRLF));
+`);
+  const env = { PATH: process.env.PATH ?? '', SystemRoot: process.env.SystemRoot ?? '' };
+  const get = (route) => httpKeyless.scrape(`http://127.0.0.1:${port}${route}`, { env, timeout: 20_000 });
+  // Every answer is judged, and every one judged wrong is named, so a run names each defect, not the first.
+  const wrong = [];
+  const expect = (what, holds, seen) => { if (!holds) wrong.push(`${what}: ${JSON.stringify(seen)}`); };
+  try {
+    const lied = get('/lie-206');
+    expect('F7: a 206 whose range claims the whole page, over a third of it, is partial, the bytes named',
+      lied.ok && lied.completeness === 'partial' && /the server answered 206 Partial Content \(Content-Range: bytes 0-\d+\/\d+, but \d+ bytes arrived\) - the body is part of the page/.test(lied.omitted),
+      { completeness: lied.completeness, omitted: lied.omitted, error: lied.error });
+    const whole = get('/whole-206');
+    expect('a 206 that is every byte of the page, shown by the bytes, is the page', whole.completeness === 'full', whole.omitted);
+    const cut = get('/close-cut');
+    expect('F8: a body ended by a closed connection, with no length declared, is partial, the framing named',
+      cut.ok && cut.completeness === 'partial' && /the server declared no length and ended the body by closing the connection, as a cut does - it is not known to be the whole page/.test(cut.omitted),
+      { completeness: cut.completeness, omitted: cut.omitted, error: cut.error });
+    const length = get('/length');
+    expect('a declared length that arrived whole is the page', length.completeness === 'full', length.omitted);
+    const pdf = get('/pdf-latin1');
+    expect('F15: binary bytes labelled text in a single-byte charset are refused as not text',
+      pdf.ok === false && pdf.markdown === undefined && /^the response is labelled text\/plain and holds NUL bytes, which is not text - the keyless transport cannot keep a faithful copy of it\. /.test(pdf.error),
+      { ok: pdf.ok, completeness: pdf.completeness, error: pdf.error });
+    const mixed = get('/bom-1252');
+    expect('F16: a byte-order mark before windows-1252 bytes is partial, the fallback named',
+      mixed.ok && mixed.completeness === 'partial' && /begins with a UTF-8 byte-order mark but holds bytes that are not valid UTF-8/.test(mixed.omitted),
+      { completeness: mixed.completeness, omitted: mixed.omitted, error: mixed.error });
+  } finally {
+    proc.kill();
+  }
+  assert.deepEqual(wrong, [], `graded as the page, and not shown to be it:\n  ${wrong.join('\n  ')}`);
+});
+
+// The same review, F15: the refusal is the standing one for what a page is (ADR-0174), so the page is
+// not fetched again on every run to be refused again.
+test('a body refused for its NUL bytes is a standing refusal, as a binary type is', async () => {
+  const { standingFailure } = await import('../lib/fetch-failure.mjs');
+  const refused = scrapeServed('text/plain; charset=ISO-8859-1', `%PDF-1.7${String.fromCharCode(0)}binary`);
+  assert.equal(refused.ok, false);
+  assert.deepEqual(standingFailure(refused.error), { status: 'refused', why: 'the response is not text' });
+  const unlabelled = scrapeServed('', `GIF89a${String.fromCharCode(0)}`);
+  assert.match(unlabelled.error, /^the response is unlabelled and holds NUL bytes, which is not text/, unlabelled.error);
+  // A NUL past the bytes git's test reads, in a page whose start is text, is a page.
+  assert.equal(scrapeServed('text/plain', `${'a'.repeat(9000)}${String.fromCharCode(0)}`).ok, true);
+});

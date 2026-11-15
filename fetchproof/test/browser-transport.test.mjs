@@ -6,6 +6,7 @@ import { test, describe, assert, fs, path, KIT_ROOT, requireCapability, tempDir 
 import browser, { browserArgs, chromeErrorOf, findBrowser, renderGuarded, TIMEOUT_MS, documentStatusFromNetLog } from '../lib/browser-transport.mjs';
 import { REFUSAL_MARKER } from '../lib/browser-guard.mjs';
 import { TRANSPORTS, satisfies, FETCH_SHAPE, selectTransport } from '../lib/transport.mjs';
+import { standingFailure } from '../lib/fetch-failure.mjs';
 
 describe('browser-transport');
 
@@ -34,25 +35,33 @@ const renderWith = (result) => {
  */
 const NETLOG_CONSTANTS = {
   logEventPhase: { PHASE_NONE: 0, PHASE_BEGIN: 1, PHASE_END: 2 },
-  logEventTypes: { REQUEST_ALIVE: 901, URL_REQUEST_START_JOB: 902, HTTP_TRANSACTION_READ_RESPONSE_HEADERS: 903, URL_REQUEST_REDIRECTED: 904 },
+  logEventTypes: { REQUEST_ALIVE: 901, URL_REQUEST_START_JOB: 902, HTTP_TRANSACTION_READ_RESPONSE_HEADERS: 903, URL_REQUEST_REDIRECTED: 904,
+    URL_REQUEST_JOB_FILTERED_BYTES_READ: 905 },
   logSourceType: { NONE: 0, SOCKET: 31, URL_REQUEST: 32 },
 };
-function netLog(hops, { id = 76, before = [], constants = NETLOG_CONSTANTS } = {}) {
+/** The events of one document request's jobs, on source `id` (see `netLog`). */
+function hopEvents(hops, id) {
   const T = NETLOG_CONSTANTS.logEventTypes;
   const at = (type, phase, params, source = { id, type: 32 }) => ({ time: '1', type, source, phase, ...(params ? { params } : {}) });
-  const events = [...before];
-  // A hop's third member, when given, is its response headers after the status line and the
-  // net_error its request ended in (#315); the default is an HTML page that ended cleanly.
-  hops.forEach(([url, status, { headers = ['content-type: text/html'], netError = null } = {}], i) => {
+  const events = [];
+  // A hop's third member, when given, is its response headers after the status line, the
+  // net_error its request ended in (#315) and the body's reads, each a URL_REQUEST_JOB_FILTERED_BYTES_READ
+  // byte count as Chrome 154 writes them; the default is an HTML page that ended cleanly, its body not
+  // counted.
+  hops.forEach(([url, status, { headers = ['content-type: text/html'], netError = null, reads = [] } = {}], i) => {
     events.push(at(T.URL_REQUEST_START_JOB, 1, { method: 'GET', request_type: 'main frame', url }));
     // The same event type on a socket source, with another status: only URL_REQUEST sources count.
     events.push(at(T.HTTP_TRANSACTION_READ_RESPONSE_HEADERS, 0, { headers: ['HTTP/1.1 418 I am a socket'] }, { id: 999, type: 31 }));
     events.push(at(T.HTTP_TRANSACTION_READ_RESPONSE_HEADERS, 0, { headers: [`HTTP/1.1 ${status} Whatever`, ...headers] }));
+    for (const count of reads) events.push(at(T.URL_REQUEST_JOB_FILTERED_BYTES_READ, 0, { byte_count: count }));
     if (i < hops.length - 1) events.push(at(T.URL_REQUEST_REDIRECTED, 0, { location: hops[i + 1][0] }));
     events.push(at(T.URL_REQUEST_START_JOB, 2));
     if (netError !== null) events.push(at(T.REQUEST_ALIVE, 2, { net_error: netError }));
   });
-  return JSON.stringify({ constants, events });
+  return events;
+}
+function netLog(hops, { id = 76, before = [], after = [], constants = NETLOG_CONSTANTS } = {}) {
+  return JSON.stringify({ constants, events: [...before, ...hopEvents(hops, id), ...after] });
 }
 /** The status and final URL alone, as ADR-0137's tests read them. */
 const statusOf = (log, asked) => {
@@ -235,7 +244,8 @@ test('a body the browser could not decode, or one cut off, is a failure naming t
 // route grades it: partial, the range named, unless it holds every byte of a known total (ADR-0246).
 test('a document the net log answers 206 Partial Content is graded partial, its range named, page or text', () => {
   const asked = 'https://x.example/page';
-  const ranged = (type, range) => netLog([[asked, 206, { headers: [`content-type: ${type}`, ...(range ? [`Content-Range: ${range}`] : [])] }]]);
+  // The body's reads: every byte of a whole range arrives (the phase-2 review of the transports, round 2, 2026-11-14, F7).
+  const ranged = (type, range, reads = [1000, 2000]) => netLog([[asked, 206, { headers: [`content-type: ${type}`, ...(range ? [`Content-Range: ${range}`] : [])], reads }]]);
   assert.equal(documentStatusFromNetLog(ranged('text/html', 'bytes 0-999/3000'), asked).contentRange, 'bytes 0-999/3000');
   const page = scrapeWith(asked, PAGE, ranged('text/html', 'bytes 0-999/3000'));
   assert.equal(page.ok, true, page.error);
@@ -251,6 +261,87 @@ test('a document the net log answers 206 Partial Content is graded partial, its 
   // A redirect's headers are not the page's: only the last job's range counts.
   const hopped = documentStatusFromNetLog(netLog([[asked, 302, { headers: ['content-range: bytes 0-1/9'] }], ['https://x.example/final', 200]]), asked);
   assert.equal(hopped.contentRange, '');
+});
+
+// The phase-2 review of the transports, round 2 (2026-11-14), F7: a 206 whose Content-Range claims
+// every byte of the page - `bytes 0-11872/11873` - over a third of them was graded full, on real
+// Chrome 154 as on the keyless route: the range alone decided. The bytes Chromium read for the
+// document, which its net log counts in URL_REQUEST_JOB_FILTERED_BYTES_READ, are held to the range's
+// total; a log that names no such event counted none, and the range is then not shown to be whole.
+test('a 206 whose range claims the whole page is graded full only when the bytes the browser read are that page', () => {
+  const asked = 'https://x.example/page';
+  const whole = (reads, constants) => netLog([[asked, 206, { headers: ['content-type: text/html', 'Content-Range: bytes 0-11872/11873'], reads }]], constants ? { constants } : {});
+  const third = scrapeWith(asked, PAGE, whole([3000, 957]));
+  assert.equal(third.ok, true, third.error);
+  assert.equal(third.completeness, 'partial', 'a third of the page under a whole range was graded full');
+  assert.match(third.omitted, /the server answered 206 Partial Content \(Content-Range: bytes 0-11872\/11873, but 3957 bytes arrived\)/, third.omitted);
+  assert.equal(documentStatusFromNetLog(whole([3000, 957]), asked).bytes, 3957, 'the reads of the document are summed');
+  assert.equal(scrapeWith(asked, PAGE, whole([11000, 873])).completeness, 'full', 'every byte of the page, read, is the page');
+  const { URL_REQUEST_JOB_FILTERED_BYTES_READ: _unnamed, ...types } = NETLOG_CONSTANTS.logEventTypes;
+  const uncounted = scrapeWith(asked, PAGE, whole([11000, 873], { ...NETLOG_CONSTANTS, logEventTypes: types }));
+  assert.equal(uncounted.completeness, 'partial');
+  assert.match(uncounted.omitted, /\(Content-Range: bytes 0-11872\/11873, and the bytes that arrived were not counted\)/, uncounted.omitted);
+});
+
+// The same review, F3: a page that answered 200 and then sent the browser on - a meta refresh, a
+// script - to a page that answered 404 was kept as a full capture of the page asked for, status 200,
+// the 404 page as its body, on real Chrome 154 through the guard: the document was picked by its
+// first URL, and the navigation is a main-frame request of its own. Its answer is judged now. An
+// error page is a failed fetch that names the navigation - not "HTTP 404" first, which reads as the
+// page asked for being gone; a page it moved to that answered is a capture graded partial.
+test('a page that navigates itself after it loads is judged by where it went: an error refused, a page partial', () => {
+  const asked = 'https://docs.example/start';
+  const moved = (status, extra = {}) => netLog([[asked, 200]], { after: hopEvents([['https://other.example/landing', status, extra]], 91) });
+  const notFound = `<html><head><title>Page not found</title></head><body><main><h1>Page not found</h1>${'<p>Nothing lives at this address any more.</p>'.repeat(40)}</main></body></html>`;
+  const gone = scrapeWith(asked, notFound, moved(404));
+  assert.equal(gone.ok, false, `an error page the page moved to was kept as a capture of the page asked for, graded ${gone.completeness}`);
+  assert.deepEqual(statusOf(moved(404), asked), { statusCode: 200, finalUrl: asked }, 'the document is still the page asked for');
+  assert.equal(documentStatusFromNetLog(moved(404), asked).navigated?.statusCode, 404);
+  assert.equal(gone.error, 'the page navigated itself to other.example after it loaded (a script or a meta refresh), and that page answered HTTP 404 - the server said: "Page not found" - an error page is not evidence');
+  assert.equal(standingFailure(gone.error), null, 'the page asked for answered 200: it is not gone, and another run may ask again');
+  const cut = scrapeWith(asked, PAGE, moved(200, { netError: -354 }));
+  assert.equal(cut.ok, false);
+  assert.match(cut.error, /^the page navigated itself to other\.example after it loaded \(a script or a meta refresh\), and the response for https:\/\/other\.example\/landing ended in /, cut.error);
+  const landed = scrapeWith(asked, PAGE, moved(200));
+  assert.equal(landed.ok, true, landed.error);
+  assert.equal(landed.url, asked, 'filed under the page asked for');
+  assert.equal(landed.completeness, 'partial', 'a capture of another page was graded full');
+  assert.match(landed.omitted, /the page navigated itself to other\.example after it loaded \(a script or a meta refresh\), so the capture may be that page, not the one asked for/, landed.omitted);
+  const part = scrapeWith(asked, PAGE, moved(206, { headers: ['content-type: text/html', 'Content-Range: bytes 0-999/3000'], reads: [1000] }));
+  assert.match(part.omitted, /Content-Range: bytes 0-999\/3000/, 'the range of the page it moved to was not read');
+  // A page that reloads its own URL is the page; its new answer is judged as the document's is.
+  const reload = (status) => netLog([[asked, 200]], { after: hopEvents([[asked, status]], 92) });
+  assert.equal(scrapeWith(asked, PAGE, reload(200)).completeness, 'full', 'a reload of the page asked for was graded as another page');
+  assert.match(scrapeWith(asked, FORBIDDEN, reload(503)).error, /^the page reloaded itself after it loaded, and that page answered HTTP 503/);
+  // The page asked for answers first: a 404 is gone wherever its script then went.
+  const missing = scrapeWith(asked, PAGE, netLog([[asked, 404]], { after: hopEvents([['https://other.example/home', 200]], 93) }));
+  assert.match(missing.error, /^HTTP 404$/, missing.error);
+});
+
+// The same review, F8, on this route: a plain-http page whose server declared no length and closed
+// the connection mid-body reached Chromium re-framed by the guard as a whole chunked answer, and was
+// graded full. The guard records how the origin framed it; a body ended by a closed connection is not
+// known to be the page.
+test('a plain-http page the guard saw ended by a closed connection is graded partial', () => {
+  const asked = 'http://x.example/page';
+  const seen = (framed) => [{ kind: 'http', target: asked, outcome: '200', framed }, { kind: 'http', target: 'http://x.example/style.css', outcome: '200', framed: true }];
+  const cut = browser.scrape(asked, { ...renderWith({ stdout: PAGE, netLog: netLog([[asked, 200]]), seen: seen(false) }), browserPath: '/opt/chrome', env: {} });
+  assert.equal(cut.ok, true, cut.error);
+  assert.equal(cut.completeness, 'partial', 'a body the origin ended by closing the connection was graded full');
+  assert.match(cut.omitted, /the server declared no length and ended the body by closing the connection, as a cut does - it is not known to be the whole page/, cut.omitted);
+  assert.equal(browser.scrape(asked, { ...renderWith({ stdout: PAGE, netLog: netLog([[asked, 200]]), seen: seen(true) }), browserPath: '/opt/chrome', env: {} }).completeness, 'full');
+  // An https:// page travels inside a tunnel: the guard does not see its framing, and says nothing of it.
+  const tls = 'https://x.example/page';
+  const tunnelled = browser.scrape(tls, { ...renderWith({ stdout: PAGE, netLog: netLog([[tls, 200]]), seen: [{ kind: 'connect', target: 'x.example:443', outcome: 'tunnel' }] }), browserPath: '/opt/chrome', env: {} });
+  assert.equal(tunnelled.completeness, 'full', tunnelled.omitted);
+});
+
+// The same review, F5: with no WebRTC policy, a page's RTCPeerConnection sent STUN over UDP to any
+// address it named, around the guard, which judges TCP. Chromium's disable_non_proxied_udp policy
+// keeps WebRTC to the proxy: TCP the guard judges, or nothing.
+test('the browser runs with WebRTC kept to the proxy', () => {
+  assert.ok(browserArgs('https://x.example/', { uid: 1000 }).includes('--force-webrtc-ip-handling-policy=disable_non_proxied_udp'),
+    'WebRTC may send UDP around the guard');
 });
 
 // #313: the browser route's 429 hands the server's Retry-After over as the keyless route's does.

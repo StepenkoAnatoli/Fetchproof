@@ -4,6 +4,8 @@
 import { spawnSync } from 'node:child_process';
 import { test, describe, assert, makePassingProject, makeProject, corrupt, tempDir, fs, path, KIT_ROOT, requireCapability, requireGit, fixtureInitArgs } from './harness.mjs';
 import { TESTED_CLI_VERSION, resolveProgramPath } from '../lib/firecrawl.mjs';
+import * as firecrawlLib from '../lib/firecrawl.mjs';
+import { probeFirecrawl } from '../lib/transport.mjs';
 import { PATHS, resolve, readText, writeText, readJson } from '../lib/core.mjs';
 import { runDoctor, machineHealth, gateHealth, editGateState, scanForSecrets } from '../lib/doctor.mjs';
 import * as doctorLib from '../lib/doctor.mjs';
@@ -1746,7 +1748,11 @@ test('behind a proxy, a Node that cannot use it is named, with the version to mo
   assert.ok(old, 'a proxy is configured and doctor says nothing about whether Node can use it');
   assert.equal(old.severity, 'warn', 'the Firecrawl CLI has its own proxy handling; this is the fallback');
   assert.match(old.detail, /22\.20\.0/);
-  assert.match(`${old.detail} ${old.fix}`, /22\.21/, 'the operator is not told which version fixes it');
+  // The floor the node finding beside it states: "Node 22.21 or later on the 22 line" took in 22.21.0
+  // to 22.22.0, which send through a proxy and fail that finding (the phase-2 review of the
+  // transports, round 2, 2026-11-14, F12).
+  assert.match(old.fix, /22\.22\.1 or newer on the 22 line, or Node 24 or 26/, `the operator is not told the version that fixes it: ${old.fix}`);
+  assert.doesNotMatch(old.fix, /22\.21/, old.fix);
   assert.match(old.detail, /search requests/, 'the finding must name every path the proxy carries, not only the keyless one');
   assert.match(old.detail, /remote collection/);
   assert.equal(find(nodeFindings('23.11.1', { https_proxy: 'http://p:1' }), 'proxy').severity, 'warn', '23 never had the flag');
@@ -1827,6 +1833,72 @@ test('with the browser route chosen, doctor warns of a proxy its guard refuses, 
     const said = proxyFindings(env);
     assert.ok(said.length && said.every((x) => !x.detail.startsWith('the browser transport')), `${JSON.stringify(env)}: ${JSON.stringify(said)}`);
   }
+});
+
+// The phase-2 review of the transports, round 2 (2026-11-14), F1 and F2: a proxy value with a carriage
+// return or a line feed in it, or a % in its user name or password that begins no escape, passed -
+// "node sends the kit's requests through it" - while Node refused it and every keyless fetch died, the
+// first quoting the password into the ledger. Each warns now, by its cause, with the remedy for that
+// cause and never the password.
+test('doctor warns of a proxy value Node refuses, by its cause, with that cause\'s remedy and never the password', () => {
+  const password = 'plain-fake-pass';
+  const CR = String.fromCharCode(13);
+  for (const [value, why, fix] of [
+    [`http://fpuser:${password}@proxy.corp:3128${CR}`, /\(it holds a carriage return or a line feed, which Node refuses in a proxy URL\)/,
+      /^remove the carriage return or line feed from HTTPS_PROXY/],
+    ['http://fpuser:50%off@proxy.corp:3128', /\(its user name or password holds a % that begins no percent-escape, which Node cannot decode\)/,
+      /^write each % in the user name or password of HTTPS_PROXY as %25$/],
+  ]) {
+    const finding = find(nodeFindings('24.21.0', { HTTPS_PROXY: value }), 'proxy');
+    assert.equal(finding.severity, 'warn', `${JSON.stringify(value)} was reported as working: ${finding.detail}`);
+    assert.match(finding.detail, /^HTTPS_PROXY is set to a value Node cannot use as a proxy /, finding.detail);
+    assert.match(finding.detail, why, finding.detail);
+    assert.match(finding.fix, fix, finding.fix);
+    assert.ok(!`${finding.detail} ${finding.fix}`.includes(password), 'doctor printed the proxy password');
+  }
+});
+
+// The same review, F10, a regression of the fix for F3 of the fresh-eyes review: with the browser
+// route chosen, the guard's refusal of a % that begins no escape was given the remedy for a scheme -
+// "name the proxy's http:// address in that variable", an address it already was - and named no
+// variable. The remedy is for the refusal's own cause, in the variable the guard read.
+test('the browser route\'s proxy warning gives the remedy for the refusal\'s cause, in the variable it was read from', () => {
+  const browserWarning = (env) => nodeFindings('24.21.0', { FETCHPROOF_TRANSPORT: 'browser', no_proxy: undefined, NO_PROXY: undefined, ...env })
+    .filter((x) => x.name === 'proxy').find((x) => x.detail.startsWith('the browser transport'));
+  const percent = browserWarning({ HTTPS_PROXY: 'http://u:50%off@proxy.corp:3128' });
+  assert.ok(percent, 'the browser route\'s refusal went unsaid');
+  assert.match(percent.fix, /^write each % in the user name or password of HTTPS_PROXY as %25, or collect with another transport/, percent.fix);
+  assert.doesNotMatch(percent.fix, /http:\/\/ address|that variable/, percent.fix);
+  // The scheme the guard cannot speak to keeps the http:// remedy, named with its variable.
+  const tls = browserWarning({ HTTPS_PROXY: 'https://proxy.corp:8443' });
+  assert.match(tls.fix, /^name the proxy's http:\/\/ address in HTTPS_PROXY if it has one, or collect with another transport/, tls.fix);
+});
+
+// The same review, F4: a `firecrawl --status` stopped at its 120 s deadline - an API that accepts and
+// stalls - read as "not authenticated", with `firecrawl login` as the fix, for a CLI that was logged
+// in; and the run then labelled it anonymous. The stop reaches doctor now, named in its own words,
+// and the transport line fails as the run refuses.
+test('a Firecrawl status check stopped at its deadline is named so, never "not authenticated" with firecrawl login', () => {
+  const bin = path.join(tempDir('fp-doctor-fc-'), process.platform === 'win32' ? 'firecrawl.exe' : 'firecrawl');
+  fs.writeFileSync(bin, '');
+  fs.chmodSync(bin, 0o755);
+  const stalled = () => ({ status: null, signal: 'SIGTERM', error: Object.assign(new Error('spawnSync firecrawl ETIMEDOUT'), { code: 'ETIMEDOUT' }), stdout: '', stderr: '' });
+  const status = () => firecrawlLib.status({ execFn: (argv, opts) => firecrawlLib.exec(argv, { ...opts, env: { PATH: path.dirname(bin) }, spawn: stalled }) });
+  const probe = () => probeFirecrawl({ cache: false, cliVersion: () => TESTED_CLI_VERSION, status });
+  const collector = machineHealth({ env: machine({ config: { role: 'collector' } }).env, probe });
+  const auth = find(collector, 'firecrawl-auth');
+  assert.equal(auth.severity, 'fail');
+  assert.match(auth.detail, /^the CLI did not say whether it is logged in: the Firecrawl CLI gave no answer within 120s/, auth.detail);
+  assert.doesNotMatch(`${auth.detail} ${auth.fix}`, /not authenticated|firecrawl login/, `${auth.detail} | ${auth.fix}`);
+  assert.match(auth.fix, /firecrawl --status/, auth.fix);
+  const transport = find(collector, 'transport');
+  assert.equal(transport.severity, 'fail');
+  assert.match(transport.detail, /did not say whether it is logged in/, transport.detail);
+  assert.doesNotMatch(transport.detail, /anonymous/, transport.detail);
+  // A builder does not collect: told, not failed.
+  const builder = machineHealth({ env: machine({ config: { role: 'builder' } }).env, probe });
+  assert.equal(find(builder, 'firecrawl-auth').severity, 'pass');
+  assert.equal(find(builder, 'transport').severity, 'info');
 });
 
 test('doctor reports the Node line: supported, odd and short-lived, or below the floor', () => {

@@ -191,7 +191,8 @@ export function noProxyOf(env = process.env) {
  * Whether `host` may be connected to, and at which address.
  *
  *   { refused }  why not: an internal address, or a name that resolves to one
- *   { address }  the address to connect to - the one judged, so the connection is pinned to it
+ *   { address }  the address to connect to - the one judged, so the connection is pinned to it;
+ *                with `addresses`, every address a name resolved to, each judged, to try in turn (`pinnedTo`)
  *   { }          not judged: behind an upstream proxy a name is resolved there, not here
  *
  * `exempt` holds `host:port` of the URL the operator asked for - that one, not every port on
@@ -219,7 +220,30 @@ export async function judge(host, port, { allowInternal = false, exempt = new Se
   const list = Array.isArray(found) ? found : [{ address: found }];
   const inside = list.find((a) => isInternal(a.address));
   if (!allowInternal && inside) return { refused: `${name} resolves to ${inside.address}, an internal address` };
-  return upstream ? {} : { address: list[0]?.address };
+  // Every address the name resolved to, each judged above, in the resolver's order: a connection tries them in turn
+  // (`pinnedTo`). The first alone had been connected to - `localhost` answers ::1 before 127.0.0.1, and an origin
+  // listening on 127.0.0.1 only was a 502 here while the keyless route, which tries each, collected it (the phase-2
+  // review of the transports, round 2, 2026-11-14, F6).
+  const addresses = list.map((a) => ({ address: a.address, family: net.isIP(a.address) || a.family }));
+  if (upstream) return {};
+  return addresses.length > 1 ? { address: addresses[0].address, addresses } : { address: addresses[0]?.address };
+}
+
+/**
+ * The options that connect to a judged host - `net.connect`'s, and a plain request's - and to nothing else: its one
+ * judged address, or, for a name that resolved to several, each of them in turn, through a lookup that answers the
+ * judged list. Node's connect then tries them as it tries a resolver's answer, the families alternating
+ * (`autoSelectFamily`, Node 24.20.0's net.js), and the name is never resolved again, so the connection stays on
+ * what was judged (ADR-0118).
+ */
+function pinnedTo(verdict, host) {
+  const addresses = Array.isArray(verdict.addresses) ? verdict.addresses : [];
+  if (addresses.length < 2) return { host: verdict.address };
+  return {
+    host: normalizeHost(host),
+    autoSelectFamily: true,
+    lookup: (_name, options, callback) => (options?.all ? callback(null, addresses) : callback(null, addresses[0].address, addresses[0].family)),
+  };
 }
 
 /**
@@ -360,7 +384,7 @@ export async function startGuard({ allowInternal = false, exempt = [], upstream 
     delete headers['proxy-connection'];
     const options = up
       ? { host: up.host, port: up.port, path: req.url, method: req.method, agent, headers: up.auth ? { ...headers, 'proxy-authorization': up.auth } : headers }
-      : { host: verdict.address, port: Number(target.port) || 80, path: `${target.pathname}${target.search}`, method: req.method, agent, headers: { ...headers, host: target.host } };
+      : { ...pinnedTo(verdict, target.hostname), port: Number(target.port) || 80, path: `${target.pathname}${target.search}`, method: req.method, agent, headers: { ...headers, host: target.host } };
     // A forwarding that failed is this request's 502, never the guard's end: an error from the
     // upstream or the origin, a call Node refuses as it is made, an answer Node will not pass on
     // (a status below 100). A throw had ended the child, and with it every request of the page,
@@ -381,6 +405,11 @@ export async function startGuard({ allowInternal = false, exempt = [], upstream 
       upstreamRequest = http.request(options, (answer) => {
         try { res.writeHead(answer.statusCode, answer.headers); } catch (err) { answer.destroy(); fail(err); return; }
         done(entry, String(answer.statusCode));
+        // How the origin said where its body ends: a Content-Length or a chunked coding, or neither - the close of
+        // the connection, which a cut reads as too. The browser cannot tell: what is passed on is framed afresh here.
+        // A HEAD, a 204 or a 304 has no body to end (the phase-2 review of the transports, round 2, 2026-11-14, F8).
+        entry.framed = req.method === 'HEAD' || answer.statusCode === 204 || answer.statusCode === 304
+          || answer.headers['content-length'] !== undefined || /\bchunked\b/i.test(String(answer.headers['transfer-encoding'] ?? ''));
         answer.pipe(res);
         // A body the origin cut off is cut off for the browser too (#315): piped, the answer that
         // never completed left the browser's response open, and the browser rendered what had
@@ -420,7 +449,7 @@ export async function startGuard({ allowInternal = false, exempt = [], upstream 
         tunnel.pipe(client);
         client.pipe(tunnel);
       })
-      : net.connect(at.port, verdict.address, () => {
+      : net.connect({ port: at.port, ...pinnedTo(verdict, at.host) }, () => {
         done(entry, 'tunnel');
         client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
         if (head.length) tunnel.write(head);
@@ -562,8 +591,10 @@ export async function renderThroughGuard({ binary, args, url, timeout = 60_000, 
           errorCode: timedOut ? 'ETIMEDOUT' : null, errorMessage: timedOut ? `the browser did not finish within ${timeout}ms` : null,
           refused: guard.refused, truncated, requests: guard.seen.length, pending: guard.pending(), elapsedMs: Date.now() - started, startedAt: new Date(started).toISOString(),
           startupMs: clock.firstRequestAt === null ? null : clock.firstRequestAt - started,
-          // The whole record as a timeline from the launch: where a slow render's time went.
-          seen: guard.seen.map((e) => ({ kind: e.kind, target: e.target, outcome: e.outcome, startedMs: Math.max(0, e.started - started), ms: (e.ended ?? Date.now()) - e.started })),
+          // The whole record as a timeline from the launch: where a slow render's time went. And, for a plain-http
+          // answer, how the origin framed its body, which the transport grades by (ADR-0246, amended 2026-11-14).
+          seen: guard.seen.map((e) => ({ kind: e.kind, target: e.target, outcome: e.outcome, startedMs: Math.max(0, e.started - started), ms: (e.ended ?? Date.now()) - e.started,
+            ...(typeof e.framed === 'boolean' ? { framed: e.framed } : {}) })),
         });
       };
       child.stdout.on('data', (chunk) => {

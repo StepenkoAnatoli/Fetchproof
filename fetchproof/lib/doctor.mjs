@@ -21,8 +21,8 @@ import { readOverrides, malformedOverridesDetail } from './corpus.mjs';
 import { probeFirecrawl, selectTransport, TRANSPORT_NAMES, SEARCH_PROVIDER_NAMES } from './transport.mjs';
 import { loadConfig, configPath, CONFIG_KEY_HOLDS } from './machine.mjs';
 import { cliInstallSpec, cliCompatibility } from './firecrawl.mjs';
-import { nodeLine, nodeHonoursEnvProxy, proxyFor, unusableProxy, proxySpelling, envProxyChoice, internalRedirectsSetting, INTERNAL_REDIRECTS_VARIABLE } from './runtime.mjs';
-import { upstreamRefusal } from './browser-guard.mjs';
+import { nodeLine, nodeHonoursEnvProxy, proxyFor, unusableProxy, proxyRemedy, envProxyChoice, internalRedirectsSetting, INTERNAL_REDIRECTS_VARIABLE, INSTALL_STATED_FLOOR } from './runtime.mjs';
+import { upstreamRefusal, parseUpstream } from './browser-guard.mjs';
 import { verifyBundle, bundleSummary } from './bundle.mjs';
 import {
   posture, machineRole, collectionPolicy, readMachineConfig, retiredEnvNotes,
@@ -137,9 +137,10 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
   const viaHttp = proxyFor('http:', env);
   const unusable = unusableProxy(env);
   if (unusable) {
-    out.push(f('warn', 'proxy',
-      `${unusable} is set to a value Node cannot use as a proxy (it takes an http:// or https:// URL) - the kit's requests go direct`,
-      `write it as ${proxySpelling(env[unusable])}`));
+    // Why Node cannot use it, and what to do about that cause: a line end, a raw % in the credential (the phase-2
+    // review of the transports, round 2, 2026-11-14, F1 and F2), or a value that is not an origin.
+    const { why, fix } = proxyRemedy(env[unusable], unusable);
+    out.push(f('warn', 'proxy', `${unusable} is set to a value Node cannot use as a proxy (${why}) - the kit's requests go direct`, fix));
   } else if (viaHttps && envProxyChoice({ env, execArgv }) === false) {
     out.push(f('warn', 'proxy',
       'NODE_USE_ENV_PROXY is set to a value other than 1, or --no-use-env-proxy was selected; the kit leaves the proxy off and requests go direct',
@@ -149,7 +150,9 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
       ? f('pass', 'proxy', proxyRoutes(viaHttps, viaHttp, nodeVersion))
       : f('warn', 'proxy',
         `${viaHttps.name} is set, but node ${nodeVersion} cannot send requests through it - keyless pages, search requests and remote collection go around the proxy, and fail with an error that names no proxy`,
-        'upgrade to Node 22.21 or later on the 22 line, or to 24 or 26'));
+        // The floor the node finding beside it states: 22.21.0 to 22.22.0 send through a proxy and fail that finding
+        // (the phase-2 review of the transports, round 2, 2026-11-14, F12).
+        INSTALL_STATED_FLOOR));
   }
   // The browser route reads the same variables, and its guard speaks only plain HTTP to a proxy:
   // an https:// or SOCKS one refuses every render at its start (ADR-0198). With that route chosen,
@@ -159,9 +162,23 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
   const route = env.FETCHPROOF_TRANSPORT || loadConfig(env).transport || '';
   const refusal = route === 'browser' ? upstreamRefusal(env) : '';
   if (refusal) {
+    // The remedy for the refusal's own cause, in the variable it was read from: the http:// address is the remedy for a
+    // proxy the guard cannot speak to, not for one Node cannot read either - a % that begins no escape was told to name
+    // the http:// address it already was (the phase-2 review of the transports, round 2, 2026-11-14, F10).
+    // The guard refuses a proxy for its scheme, or for a % in its credential that begins no escape (a URIError, which
+    // Node's readers throw too); the variable is the first the guard reads that it refuses.
+    let cause = null;
+    const refused = [proxyFor('https:', env), proxyFor('http:', env)].find((r) => {
+      if (!r) return false;
+      try { parseUpstream(r.value); return false; } catch (err) { cause = err; return true; }
+    });
+    const where = refused?.name ?? 'the proxy variable';
+    const remedy = cause instanceof URIError
+      ? (proxyRemedy(refused.value, where)?.fix ?? `write each % in the user name or password of ${where} as %25`)
+      : `name the proxy's http:// address in ${where} if it has one`;
     out.push(f('warn', 'proxy',
       `the browser transport (${env.FETCHPROOF_TRANSPORT ? 'FETCHPROOF_TRANSPORT' : 'machine config'}) refuses every render behind this proxy: ${refusal}`,
-      `name the proxy's http:// address in that variable if it has one, or collect with another transport: FETCHPROOF_TRANSPORT, or "transport" in ${configPath(env)}`));
+      `${remedy}, or collect with another transport: FETCHPROOF_TRANSPORT, or "transport" in ${configPath(env)}`));
   }
 
   // "Not on PATH" only when git could not be started (#363): a git that ran and refused - a
@@ -201,7 +218,19 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
     } else {
       out.push(f('pass', 'firecrawl-cli', compat.detail));
     }
-    if (!state.authenticated) {
+    if (state.stopped) {
+      // A status check stopped at its deadline, or one that could not run, said nothing about the login: named so, in
+      // its own words, never "not authenticated" with `firecrawl login` (the phase-2 review of the transports, round 2,
+      // 2026-11-14, F4). The run refuses such a CLI before spending (`selectTransport`).
+      const unknown = `the CLI did not say whether it is logged in: ${state.error || 'its status check was stopped'}`;
+      out.push(f(firecrawlSeverity, 'firecrawl-auth',
+        role === 'builder'
+          ? `${unknown} - which does not matter on a builder, as this machine does not collect`
+          : keylessByChoice
+            ? `${unknown} - and ${chosen} was chosen, so this collector does not need it`
+            : unknown,
+        role === 'builder' || keylessByChoice ? '' : `run firecrawl --status to see why   (${keylessRoute})`));
+    } else if (!state.authenticated) {
       out.push(f(firecrawlSeverity, 'firecrawl-auth',
         role === 'builder'
           ? 'not authenticated, which is expected on a builder - this machine does not collect'
@@ -226,7 +255,9 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
       out.push(f('pass', 'search-transport', `${side.name} (${side.why})`));
     }
   } catch (err) {
-    out.push(f('fail', 'transport', err.message));
+    // A CLI that did not say whether it is logged in is refused by the run, as the firecrawl-auth finding above says; a
+    // builder does not collect, and is told, as that finding tells it.
+    out.push(f(err?.code === 'FIRECRAWL_STATUS_UNKNOWN' && role === 'builder' ? 'info' : 'fail', 'transport', err.message));
   }
 
   return out;

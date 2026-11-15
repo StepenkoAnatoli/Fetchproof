@@ -15,7 +15,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import net from 'node:net';
 import dns from 'node:dns';
-import { fetchEnv, CHILD_OUTPUT_LIMIT, boundedBody, outputOverflow, fetchFailureWithin, noAnswerWithin, internalRedirectsSetting } from './runtime.mjs';
+import { fetchEnv, CHILD_OUTPUT_LIMIT, boundedBody, outputOverflow, fetchFailureWithin, noAnswerWithin, internalRedirectsSetting, withoutSecrets, childEnded, partialContentReason } from './runtime.mjs';
 import { MAX_RATE_LIMIT_WAIT_MS } from './firecrawl.mjs';
 
 export const name = 'http-keyless';
@@ -51,14 +51,19 @@ function runJob(job, { timeout = 60_000, spawn = spawnSync, nodePath = process.e
   if (result.error?.code === 'ETIMEDOUT') return { ok: false, error: noAnswerWithin(timeout) };
   const overflow = outputOverflow(result, 'the keyless fetch');
   if (overflow) return { ok: false, error: overflow };
-  if (result.error) return { ok: false, error: result.error.message };
+  // What the child or Node said is another program's words, and is recorded without the environment's secrets
+  // (`withoutSecrets`); a child that printed nothing is one line of its stderr (`childEnded`), not the stack whole
+  // (the phase-2 review of the transports, round 2, 2026-11-14, F1). The page's own bytes are never rewritten.
+  if (result.error) return { ok: false, error: withoutSecrets(result.error.message, env) };
   const text = String(result.stdout ?? '').trim();
-  if (!text) return { ok: false, error: String(result.stderr || 'keyless transport produced no output').trim() };
+  if (!text) return { ok: false, error: childEnded(result, 'the keyless fetch child', env) };
+  let answer;
   try {
-    return JSON.parse(text);
+    answer = JSON.parse(text);
   } catch (err) {
-    return { ok: false, error: `keyless transport emitted unparseable output: ${err.message}` };
+    return { ok: false, error: withoutSecrets(`keyless transport emitted unparseable output: ${err.message}`, env) };
   }
+  return typeof answer?.error === 'string' && answer.error ? { ...answer, error: withoutSecrets(answer.error, env) } : answer;
 }
 
 // ---------------------------------------------------------------- tag pairs, in linear time
@@ -685,25 +690,41 @@ function compressedReason(job) {
     + 'and a compressed body cut short reads without an error - it is not known to be the whole page';
 }
 
-/** A byte range as RFC 9110 (14.4) writes it in Content-Range: first-last/total, the total `*` when unknown. */
-const BYTE_RANGE = /^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i;
+/**
+ * Why a body the server ended by closing its connection is not known to be whole, or '' when its length was declared -
+ * a Content-Length, or a chunked Transfer-Encoding (`framed` true) - or the route did not see (undefined). RFC 9112 (6.3,
+ * rule 8) reads such a body as "the number of octets received prior to the server closing the connection", so a server
+ * that crashed or a proxy that timed out mid-body gave half a page with no error, graded full (the phase-2 review of
+ * the transports, round 2, 2026-11-14, F8). ADR-0216's "a cut in transit is refused" holds for the two framings that
+ * declare a length. The keyless child reports `framed`; on the browser route the guard does, for a plain-http page.
+ */
+export function unframedReason(framed) {
+  return framed === false
+    ? 'the server declared no length and ended the body by closing the connection, as a cut does - it is not known to be the whole page'
+    : '';
+}
 
 /**
- * Why a body the server answered `206 Partial Content` is not known to be the page, or '' when the
- * status is not 206, or its Content-Range holds every byte of a known total (the fresh-eyes review
- * of the transport fixes, 2026-11-09, F2; ADR-0246). No route asks for a range, and a 206 had been
- * kept as the page, graded full: `response.ok` is true for any 2xx. A range is named only as RFC
- * 9110 writes one, so a server's own text is never echoed into the grade. Shared with the browser
- * route, which reads the status and the header from Chromium's net log.
+ * Why the body is not known to be the page, from how it travelled: sent compressed, a 206 not shown to be every byte,
+ * ended by a closed connection. The verbatim and the page grades both add these; the rule, said once for every route,
+ * is that a capture is graded full only when the kit can show its body is the whole page asked for (ADR-0246, amended
+ * 2026-11-14).
  */
-export function partialContentReason(statusCode, contentRange) {
-  if (Number(statusCode) !== 206) return '';
-  const range = String(contentRange ?? '').trim();
-  const bytes = BYTE_RANGE.exec(range);
-  if (bytes && Number(bytes[1]) === 0 && bytes[3] !== '*' && Number(bytes[2]) + 1 === Number(bytes[3])) return '';
-  const named = bytes ? ` (Content-Range: ${range})` : range ? ' with a Content-Range that does not parse' : ' with no Content-Range';
-  return `the server answered 206 Partial Content${named} - the body is part of the page, not known to be the whole`;
+function transitReasons(job) {
+  const bodyBytes = Number.isFinite(job.bodyBytes) ? job.bodyBytes : null;
+  return [compressedReason(job), partialContentReason(job.statusCode, job.contentRange, bodyBytes), unframedReason(job.framed)].filter(Boolean);
 }
+
+/**
+ * A body that holds a NUL byte, as the child read it - not UTF-16, whose code units carry one for every ASCII
+ * character and which the decoder reads away - is no text, whatever its Content-Type says: git's test, and the kit's
+ * own for a file (`looksBinary`, ADR-0128, the first 8000 bytes). A single-byte decoder takes every byte, so a PDF or
+ * random bytes served as `text/plain; charset=ISO-8859-1` - an old Apache default for a file of unknown type - were
+ * kept, graded full (the phase-2 review of the transports, round 2, 2026-11-14, F15). Refused in ADR-0105's words, so
+ * the refusal is the standing one (`fetch-failure.mjs`).
+ */
+const BINARY_PROBE = 8000;
+const holdsNul = (text) => String(text ?? '').slice(0, BINARY_PROBE).includes(String.fromCharCode(0));
 
 // ---------------------------------------------------------------- the adapter
 
@@ -738,10 +759,7 @@ function verbatim(url, job, argv) {
   const reasons = [];
   if (!body.length) reasons.push('the response body was empty');
   if (job.decodeFallback) reasons.push(job.decodeFallback);
-  const compressed = compressedReason(job);
-  if (compressed) reasons.push(compressed);
-  const part = partialContentReason(job.statusCode, job.contentRange);
-  if (part) reasons.push(part);
+  reasons.push(...transitReasons(job));
   return {
     ok: true,
     url: job.url ?? url,
@@ -782,9 +800,12 @@ export function serverReason({ contentType = '', body = '' } = {}) {
   return reason.length > REASON_MAX ? `${reason.slice(0, REASON_MAX)}...` : reason;
 }
 
-/** The job's failure, with the server's own reason beside the status when it gave one. */
-function refusal(job) {
-  const said = serverReason(job);
+/**
+ * The job's failure, with the server's own reason beside the status when it gave one - another program's words, so
+ * without the secrets of `env`, the environment the child fetched with (`withoutSecrets`).
+ */
+function refusal(job, env = process.env) {
+  const said = withoutSecrets(serverReason(job), env);
   return said ? `${job.error} - the server said: "${said}"` : job.error;
 }
 
@@ -850,9 +871,9 @@ export function retryAfter(statusCode, header, { now = Date.now() } = {}) {
 }
 
 /** A failed job as the adapter answers it: the error, and the wait the server asked for. */
-function failedJob(job) {
+function failedJob(job, env) {
   return {
-    error: refusal(job),
+    error: refusal(job, env),
     ...(Number.isFinite(job.retryAfterMs) ? { retryAfterMs: job.retryAfterMs } : {}),
     ...(job.retryAfterCapped ? { retryAfterCapped: true } : {}),
   };
@@ -866,14 +887,15 @@ export function scrape(url, opts = {}) {
   // compressed anyway is graded partial below. `search` and `map` keep no capture and ask as
   // fetch does.
   const job = runJob({ kind: 'fetch', url: String(url), uncompressed: true }, opts);
-  if (!job.ok) return { ok: false, url, ...failedJob(job), cmd: command(argv), transport: name };
+  if (!job.ok) return { ok: false, url, ...failedJob(job, opts.env), cmd: command(argv), transport: name };
   const kind = bodyKind(job.contentType);
   // A binary body is refused, not kept (ADR-0105). Read as text it loses every byte UTF-8
-  // cannot hold, so the capture could neither be reopened as the file nor hold a quote.
-  if (kind === 'binary') {
-    const type = String(job.contentType ?? '').split(';')[0].trim();
+  // cannot hold, so the capture could neither be reopened as the file nor hold a quote. A body
+  // holding a NUL byte is binary whatever its label says (`holdsNul`).
+  const type = String(job.contentType ?? '').split(';')[0].trim();
+  if (kind === 'binary' || holdsNul(job.body)) {
     return { ok: false, url, cmd: command(argv), transport: name,
-      error: `the response is ${type}, which is not text - the keyless transport cannot keep a faithful copy of it. `
+      error: `the response is ${kind === 'binary' ? type : `${type ? `labelled ${type}` : 'unlabelled'} and holds NUL bytes`}, which is not text - the keyless transport cannot keep a faithful copy of it. `
         + 'Fetch it with --transport firecrawl-cli, which converts documents such as PDFs to text, or cite an HTML page that carries the same text.' };
   }
   if (kind !== 'html') return verbatim(url, job, argv);
@@ -881,10 +903,8 @@ export function scrape(url, opts = {}) {
   const extraction = mainContent(html);
   const markdown = htmlToMarkdown(extraction.html);
   let grade = withDecodeFallback(gradeCompleteness(markdown, extraction), job);
-  const compressed = compressedReason(job);
-  if (compressed) grade = { completeness: 'partial', omitted: [grade.omitted, compressed].filter(Boolean).join('; ') };
-  const part = partialContentReason(job.statusCode, job.contentRange);
-  if (part) grade = { completeness: 'partial', omitted: [grade.omitted, part].filter(Boolean).join('; ') };
+  const transit = transitReasons(job);
+  if (transit.length) grade = { completeness: 'partial', omitted: [grade.omitted, ...transit].filter(Boolean).join('; ') };
   return {
     ok: true,
     url: job.url ?? url,
@@ -903,7 +923,7 @@ export function search(query, { limit = 8, ...opts } = {}) {
   const argv = ['search', String(query)];
   const endpoint = `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(query)}`;
   const job = runJob({ kind: 'fetch', url: endpoint }, opts);
-  if (!job.ok) return { ok: false, query, ...failedJob(job), cmd: command(argv), results: [] };
+  if (!job.ok) return { ok: false, query, ...failedJob(job, opts.env), cmd: command(argv), results: [] };
   // DuckDuckGo answers an automated-looking request with a bot check, not an error: HTTP 200,
   // an anomaly modal, no result links. Parsed as a page, that was "no results" and ok: true,
   // so a refused search looked like a quiet topic (found 2026-09-27). It is a failed search,
@@ -957,7 +977,7 @@ function unwrapRedirect(href) {
 export function map(url, { limit = 50, ...opts } = {}) {
   const argv = ['map', String(url)];
   const job = runJob({ kind: 'fetch', url: String(url) }, opts);
-  if (!job.ok) return { ok: false, url, error: refusal(job), cmd: command(argv), links: [] };
+  if (!job.ok) return { ok: false, url, error: refusal(job, opts.env), cmd: command(argv), links: [] };
   let origin;
   try { origin = new URL(job.url ?? url); } catch { return { ok: false, url, error: 'unparseable url', cmd: command(argv), links: [] }; }
   const links = new Set();
@@ -1196,7 +1216,12 @@ async function child() {
     }
     // Read in the charset the server declared, and a charset the decoder did not know is
     // named on the answer, so the parent can grade the capture by it (G7, 2026-10-03).
-    const { text: body, fallback: decodeFallback } = await boundedBody(response, 'the page');
+    const { text: body, fallback: decodeFallback, bytes: bodyBytes } = await boundedBody(response, 'the page');
+    // How the body's end was known (ADR-0246, amended 2026-11-14): a declared length or a chunked coding, or neither -
+    // a connection's close, which a cut reads as too; a 204 or a 304 has no body to end. And how many bytes arrived,
+    // which a 206's range is held to.
+    const framed = response.status === 204 || response.status === 304 || response.headers.get('content-length') !== null
+      || /\bchunked\b/i.test(response.headers.get('transfer-encoding') ?? '');
     // A 429, or a 503 with Retry-After, carries the server's wait to the parent's loop (#313).
     const retry = response.ok ? null : retryAfter(response.status, response.headers.get('retry-after'));
     const asks = !retry ? ''
@@ -1212,6 +1237,8 @@ async function child() {
       // Which part of the page a 206 holds (ADR-0246): `ok` is true for it, as for any 2xx.
       contentRange: response.headers.get('content-range') ?? '',
       body,
+      bodyBytes,
+      framed,
       decodeFallback,
       error: response.ok ? '' : `HTTP ${response.status}${asks}`,
       ...(retry ? { retryAfterMs: retry.ms, ...(retry.capped ? { retryAfterCapped: true } : {}) } : {}),

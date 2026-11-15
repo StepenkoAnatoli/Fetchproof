@@ -231,7 +231,7 @@ jobs:
   # every pull request would wait forever for a job that cannot run. This job keeps that
   # name attached to one thing that either passes or does not.
   # The other Node lines the kit promises. The platform matrix above runs Node 22 on Linux and
-  # Windows; this runs 24 (Active LTS) and 26 (Current) on Linux, so every supported line is
+  # Windows; this runs 24 and 26 on Linux, so every supported line is
   # tested on every commit (docs/decisions/2026-09-27-node-support, ADR-0046). Linux only:
   # the platform-specific checks above are about the OS, not the Node line.
   node-lines:

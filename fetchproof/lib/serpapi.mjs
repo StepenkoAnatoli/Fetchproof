@@ -28,7 +28,7 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './machine.mjs';
-import { fetchEnv, CHILD_OUTPUT_LIMIT, boundedText, outputOverflow, fetchFailureWithin } from './runtime.mjs';
+import { fetchEnv, CHILD_OUTPUT_LIMIT, boundedText, outputOverflow, fetchFailureWithin, withoutSecrets, childEnded } from './runtime.mjs';
 
 export const name = 'serpapi';
 
@@ -115,14 +115,18 @@ export function runJob(job, { timeout = DEFAULT_TIMEOUT, spawn = spawnSync, node
   if (result.error?.code === 'ETIMEDOUT') return { ok: false, error: `SerpAPI did not answer within ${timeout / 1000}s - the request was abandoned; a retry may succeed` };
   const overflow = outputOverflow(result, 'SerpAPI');
   if (overflow) return { ok: false, error: overflow };
-  if (result.error) return { ok: false, error: result.error.message };
+  // Another program's words, recorded without the environment's secrets; a child that printed nothing is one line of
+  // its stderr, never the stack whole (the phase-2 review of the transports, round 2, 2026-11-14, F1).
+  if (result.error) return { ok: false, error: withoutSecrets(result.error.message, env) };
   const text = String(result.stdout ?? '').trim();
-  if (!text) return { ok: false, error: String(result.stderr || 'serpapi transport produced no output').trim() };
+  if (!text) return { ok: false, error: childEnded(result, 'the SerpAPI child', env) };
+  let answer;
   try {
-    return JSON.parse(text);
+    answer = JSON.parse(text);
   } catch (err) {
-    return { ok: false, error: `serpapi transport emitted unparseable output: ${err.message}` };
+    return { ok: false, error: withoutSecrets(`serpapi transport emitted unparseable output: ${err.message}`, env) };
   }
+  return typeof answer?.error === 'string' && answer.error ? { ...answer, error: withoutSecrets(answer.error, env) } : answer;
 }
 
 // ---------------------------------------------------------------- payload
