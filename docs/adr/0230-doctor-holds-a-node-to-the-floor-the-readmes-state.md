@@ -165,3 +165,33 @@ Rejected:
   a copy of the schedule would go stale the same way.
 - **Keep "22.21" for the proxy line, as the switch's floor.** The reader is told what to install; a build
   that honours the proxy and fails doctor is not one to install.
+
+## Amendment, 2026-11-15 - the floor's second half is 24.13.1, not 24
+
+The phase-2 review of the transports, round 3 (2026-11-15, read at `ca9b960`), F2 (medium): doctor passed Node
+24.0.0 to 24.13.0, whose `TextDecoder` reads windows-1252 as Latin-1 - the defect ADR-0159 names on the 22 line -
+and the floor every document states, "Node 22.22.1+ or 24+", took them in. This ADR's second trigger fired: a
+defect on builds at or above the stated floor.
+
+Node's changelogs: the Latin-1 fast path (#55275) landed in 23.4.0 (2024-12-10) and 22.13.0 (2025-01-07), so the
+24 line had it from 24.0.0; the windows-1252 decoder that replaced it (#60893) landed in 25.4.0 (2026-01-19),
+24.13.1 (2026-02-10) and 22.22.1 (2026-03-05). `lib/internal/encoding.js` holds the fast path at v24.0.0, v24.6.0
+and v24.13.0 and not at v24.13.1 or v24.20.0 (read 2026-11-15), and Node's issue #59515 measured the wrong
+decoding on 24.0.0 to 24.6.0. So:
+
+- the floor is "Node 22.22.1+ or 24.13.1+" (`STATED_NODE_FLOOR`), in both READMEs, CONTRIBUTING and doctor's
+  finding, and the support-policy test reads its second half as a build, the build below each half failing;
+- `nodeDecodesWindows1252` is wrong for 22.13.0 to 22.22.0, 23.4.0 on, 24.0.0 to 24.13.0 and 25.0 to 25.3, and
+  `nodeLine` fails those builds for the defect (ADR-0159, amended the same day);
+- `INSTALL_STATED_FLOOR` reads "install Node 22.22.1 or newer on the 22 line, Node 24.13.1 or newer on the 24
+  line, or Node 26, from nodejs.org", and an odd line is told "move to Node 24.13.1 or newer on the 24 line, or
+  Node 26": "Node 24" in the advice took in the builds doctor now fails.
+
+Decision 3 and the owner's open question stand: `checkNode` refuses below major 22 only.
+
+Rejected:
+
+- **State 24.13.1 in doctor alone, and keep "24+" in the documents.** The rule of this ADR is one floor, stated
+  where it is read and held by doctor.
+- **Name the 24 line's floor without a patch number ("24.14+").** 24.13.1 is the first good build, and a floor
+  that leaves it out fails a Node the kit can use.

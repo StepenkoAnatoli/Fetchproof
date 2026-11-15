@@ -79,3 +79,17 @@ item 30) found two gaps in this decision as written. ADR-0230 closes the first a
    not refuse doctor, the gate, the handoff or the builder commands, since none of them calls it. It
    would refuse those four commands and selftest. Whether to raise it is the owner's question
    (ADR-0230); `checkNode` stays at major 22 until it is answered.
+
+## Amendment, 2026-11-15 - the defect is on the 24 line too, 24.0.0 to 24.13.0, and on the odd lines
+
+This ADR's second reopening fired: Node shipped the same defect on another line. The phase-2 review of the
+transports, round 3 (2026-11-15), F2 (medium), found doctor passing Node 24.0.0 to 24.13.0, whose `TextDecoder`
+reads windows-1252 as Latin-1. The defect is one change, not a regression of the 22 line alone: the Latin-1 fast
+path (#55275) landed in 23.4.0 and 22.13.0, so every 24.x had it, and the decoder that replaced it (#60893, the fix
+the Context names) landed in 25.4.0, 24.13.1 and 22.22.1 (Node's CHANGELOG_V22 to CHANGELOG_V25, and
+`lib/internal/encoding.js` at those tags, read 2026-11-15). The Context's measurement of 24.21.0 was of a build
+after the fix. `nodeDecodesWindows1252` is wrong for 22.13.0 to 22.22.0, 23.4.0 on, 24.0.0 to 24.13.0 and 25.0.0 to
+25.3.x, and `nodeLine` fails each by the defect, its fix naming the builds that keep a euro sign
+(`INSTALL_STATED_FLOOR`); the README requirement reads "Node 22.22.1+ or 24.13.1+" (ADR-0230, amended the same
+day). The first reopening - a capture taken on an
+affected build - is not met, and the transport still does not refuse to fetch on one.

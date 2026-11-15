@@ -1751,6 +1751,25 @@ test('a coding named on the answer makes the capture partial, identity or none d
   assert.deepEqual(jobs.map((job) => job.uncompressed), [true, undefined, undefined]);
 });
 
+// The phase-2 review of the transports, round 3 (2026-11-15), F4, on this route: the child counts a body after fetch
+// decoded it, and a range counts the bytes as sent (RFC 9110, 14.4), so a gzip 206 holding all 218 bytes of its range
+// read "but 5259 bytes arrived". A coded body's count is not quoted: it is partial for its coding, its range not counted.
+test('a compressed 206 does not quote its decoded size as the bytes that arrived', () => {
+  const answer = (extra) => () => ({ status: 0, stderr: '', stdout: JSON.stringify({ ok: true, url: 'https://x.invalid/p', statusCode: 206,
+    contentType: 'text/plain', contentRange: 'bytes 0-217/218', body: 'x'.repeat(5259), bodyBytes: 5259, framed: true, ...extra }) });
+  const coded = httpKeyless.scrape('https://x.invalid/p', { spawn: answer({ contentEncoding: 'gzip' }) });
+  assert.equal(coded.ok, true, coded.error);
+  assert.equal(coded.completeness, 'partial');
+  assert.doesNotMatch(coded.omitted, /but 5259 bytes arrived/, coded.omitted);
+  assert.match(coded.omitted, /\(Content-Range: bytes 0-217\/218, and the bytes that arrived were not counted\)/, coded.omitted);
+  assert.match(coded.omitted, /\(Content-Encoding: gzip\)/, coded.omitted);
+  // Sent as it is, the count is the bytes that arrived: a short one is named, a whole range is the page.
+  const short = httpKeyless.scrape('https://x.invalid/p', { spawn: answer({ bodyBytes: 100 }) });
+  assert.match(short.omitted, /\(Content-Range: bytes 0-217\/218, but 100 bytes arrived\)/, short.omitted);
+  const whole = httpKeyless.scrape('https://x.invalid/p', { spawn: answer({ contentRange: 'bytes 0-5258/5259' }) });
+  assert.equal(whole.completeness, 'full', whole.omitted);
+});
+
 // The fresh-eyes review of the transport fixes (2026-11-09), F2: a server that answers a request
 // asking for no range with 206 Partial Content and a Content-Range for part of the page - a cache
 // or CDN that breaks the rule, or a hostile server - had that part kept as the page, graded full:
@@ -1916,6 +1935,53 @@ test('a Firecrawl CLI that answered and exited 0 is kept, though its pipes were 
   assert.equal(page.ok, true, `a page the CLI returned and exited 0 on was thrown away: ${page.error}`);
   assert.equal(page.title, 'Limits');
   assert.doesNotMatch(JSON.stringify(page), /no answer within/);
+});
+
+// The phase-2 review of the transports, round 3 (2026-11-15), F10: a CLI that printed its whole answer and then did not
+// exit - a wrapper, a later CLI, a handle left open - was stopped at its deadline and read as "gave no answer": the page
+// it had been charged for was thrown away, and the next run bought it again. A paid call whose stdout is one JSON value,
+// whole, answered; one cut short, or a status check, is the stop as before.
+test('a Firecrawl CLI that printed its whole answer and was then stopped is kept; a cut answer is still the stop', () => {
+  const env = fakeFirecrawl();
+  const stoppedWith = (stdout) => (argv, opts) => firecrawl.exec(argv, { ...opts, env, spawn: () => ({ status: null, signal: 'SIGTERM',
+    error: Object.assign(new Error('spawnSync firecrawl ETIMEDOUT'), { code: 'ETIMEDOUT' }), stdout, stderr: 'Scrape ID: x' }) });
+  const page = firecrawl.scrape('https://x.invalid/p', { execFn: stoppedWith(SCRAPED) });
+  assert.equal(page.ok, true, `a page the CLI had printed whole was thrown away: ${page.error}`);
+  assert.equal(page.title, 'Limits');
+  assert.equal(page.completeness, 'full', page.omitted);
+  const found = firecrawl.search('request limits', { execFn: stoppedWith(JSON.stringify({ success: true, data: { web: [{ url: 'https://a.invalid/1', title: 'A' }] } })) });
+  assert.equal(found.ok, true, found.error);
+  assert.deepEqual(found.results.map((r) => r.url), ['https://a.invalid/1']);
+  // Cut short, or nothing whole printed: the stop, with what a retry may cost.
+  for (const stdout of [SCRAPED.slice(0, -40), '', 'Scraping https://x.invalid/p', '42']) {
+    const cut = firecrawl.scrape('https://x.invalid/p', { execFn: stoppedWith(stdout) });
+    assert.equal(cut.ok, false, JSON.stringify(stdout.slice(0, 30)));
+    assert.match(cut.error, /^the Firecrawl CLI gave no answer within 120s - .*a retry may pay for it twice/, cut.error);
+  }
+  // A status check that was stopped did not say whether it is logged in, whatever it printed.
+  const status = firecrawl.status({ execFn: stoppedWith('{}') });
+  assert.equal(status.ok, false);
+  assert.equal(status.stopped, true);
+});
+
+// The same review, F9: the payload's `metadata.url` is where Firecrawl's engine landed - after a redirect, or a navigation
+// the page made itself - and it was never read: a page that moved itself on to a 404 page, its status still the page
+// asked for's, was kept as the page asked for, graded full, where the browser route grades the move partial. Filed
+// under the URL asked for still (ADR-0193), and graded partial, where it ended named.
+test('a Firecrawl page whose payload says it ended at another URL is graded partial, where it ended named', () => {
+  const payload = (metadata) => JSON.stringify({ success: true, data: { markdown: 'x'.repeat(4000), metadata: { statusCode: 200, sourceURL: 'https://x.invalid/p', ...metadata } } });
+  const moved = firecrawl.normalizeScrape(payload({ url: 'https://other.invalid/404?session=abc#top' }), 'https://x.invalid/p');
+  assert.equal(moved.url, 'https://x.invalid/p', 'filed under the URL asked for');
+  assert.equal(moved.completeness, 'partial', 'a capture of another page was graded full');
+  assert.equal(moved.omitted, 'Firecrawl reports the page ended at https://other.invalid/404, so the capture may be that page, not the one asked for');
+  // Where it landed is the URL asked for - as written, canonical, or but for a fragment - or is not an http(s) URL: nothing to say.
+  for (const url of ['https://x.invalid/p', 'HTTPS://X.invalid/p', 'https://x.invalid/p#part', '', 'about:blank', 'not a url', 42]) {
+    const page = firecrawl.normalizeScrape(payload({ url }), 'https://x.invalid/p');
+    assert.equal(page.completeness, 'full', `${JSON.stringify(url)}: ${page.omitted}`);
+  }
+  // Beside a 206, both are named.
+  const both = firecrawl.normalizeScrape(payload({ url: 'https://x.invalid/q', statusCode: 206 }), 'https://x.invalid/p');
+  assert.match(both.omitted, /206 Partial Content.*; Firecrawl reports the page ended at https:\/\/x\.invalid\/q/, both.omitted);
 });
 
 // The same review, F13: an npm install on Windows is `firecrawl.cmd`, run as `cmd.exe /d /s /c

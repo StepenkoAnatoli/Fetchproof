@@ -11,6 +11,7 @@ import { readCorpus, tableHidden } from '../lib/corpus.mjs';
 import { writeRaw } from '../lib/collect.mjs';
 import { searchUsage } from '../lib/research-run.mjs';
 import { runCheck } from '../lib/checks.mjs';
+import * as searxng from '../lib/searxng.mjs';
 
 describe('decompose');
 
@@ -511,6 +512,25 @@ test('a failure written into the map never carries a credential', () => {
   const map = readText(resolve(dir, PATHS.map));
   assert.ok(!map.includes(key), 'a credential-shaped string reached the committed map');
   assert.ok(!/second line/.test(map), 'the map carries a multi-line error instead of its first line');
+});
+
+// The phase-2 review of the transports, round 3 (2026-11-15), F1: the SearXNG refusal of an instance that answered 403 -
+// the first-setup answer of one without json in its formats - named the instance with a credential that is a user name
+// alone, a token sent as the Basic user, whole; decompose wrote it into the map, and the pattern above replaces only runs
+// of 32 token characters. As auto-collect runs decompose, the instance from the machine config.
+test('a SearXNG refusal written into the map carries no credential of the instance, a user name alone included', () => {
+  const token = 'plain-fake-searx-user';
+  for (const instance of [`http://${token}@127.0.0.1:8888/`, `http://${token}:@127.0.0.1:8888/`]) {
+    const dir = makeProject();
+    const searchAdapter = { name: 'searxng', search: (query) => searxng.search(query, { env: {}, config: { searxngUrl: instance },
+      job: () => ({ ok: false, statusCode: 403, error: 'searxng returned HTTP 403' }) }) };
+    const lines = [];
+    decompose(dir, { topic: 'Example', adapter: stubAdapter([]), searchAdapter, maxScrapes: 0, log: (line) => lines.push(line) });
+    const map = readText(resolve(dir, PATHS.map));
+    assert.match(map, /answered HTTP 403/, `the map does not carry the refusal:\n${map}`);
+    assert.ok(!map.includes(token), `the committed map holds the credential:\n${map}`);
+    assert.ok(!lines.join('\n').includes(token), `the run printed the credential:\n${lines.join('\n')}`);
+  }
 });
 
 test('the CLI summary counts the searches that failed, and says when nothing was gathered', () => {

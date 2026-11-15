@@ -53,20 +53,32 @@ function instanceUrl(value) {
 }
 
 /**
- * The instance as it may be shown: a password in it is replaced by `***`. An instance behind
- * basic auth is written http://user:pass@host (found 2026-09-30), and every message that
- * names the instance would otherwise print the password.
+ * The instance as it may be shown: the credential in it - the whole of what stands before the
+ * host's `@`, whatever its shape - replaced by `***`. An instance behind basic auth is written
+ * http://user:pass@host (found 2026-09-30), and every message that names the instance would
+ * otherwise print the password. Only a password had been masked, so a credential that is a
+ * user name alone - a token sent as the Basic user, or a user with an empty password - was
+ * printed whole in the 403 refusal, and decompose wrote that refusal into research/MAP.md,
+ * which is committed (the phase-2 review of the transports, round 3, 2026-11-15, F1). The
+ * user name goes with the password now, as `withoutSecrets` takes a URL's credential out
+ * (ADR-0274).
  */
 export function shownInstance(instance) {
   const text = String(instance);
   try {
     const url = new URL(text);
-    if (url.password) { url.password = '***'; return url.href; }
-    if (url.protocol === 'http:' || url.protocol === 'https:') return text;
+    if (url.protocol === 'http:' || url.protocol === 'https:') {
+      if (!url.username && !url.password) return text;
+      url.username = '';
+      url.password = '';
+      return url.href.replace('//', '//***@');
+    }
   } catch { /* fall through to pattern redaction */ }
-  // What no parser accepts is redacted by pattern, up to the LAST @: a password holding an
-  // unencoded / ? # or @ is exactly what makes a URL unparseable (found 2026-09-30).
-  return text.replace(/^((?:[a-z][a-z0-9+.-]*:\/\/)?[^/?#@:\s]+):\S*@/i, '$1:***@');
+  // What no parser accepts, or what is not http(s), is redacted by pattern, up to the LAST @: a
+  // password holding an unencoded / ? # or @ is exactly what makes a URL unparseable (found
+  // 2026-09-30), and a value written with no scheme holds its credential from its first
+  // character on.
+  return text.replace(/^((?:[a-z][a-z0-9+.-]*:\/\/)?)[^]*@/i, '$1***@');
 }
 
 /** The `Authorization` header for credentials in the instance URL, or null. */

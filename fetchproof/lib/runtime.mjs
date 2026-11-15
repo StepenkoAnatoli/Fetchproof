@@ -1,6 +1,6 @@
 // What this host must provide before a command can do its job.
 //
-// The README promises Node 22.22.1+ or 24+, Git, and Python 3.11+. A promise in a README is
+// The README promises Node 22.22.1+ or 24.13.1+, Git, and Python 3.11+. A promise in a README is
 // not a check: entrypoints began executing and the missing prerequisite surfaced as a syntax
 // error, a missing built-in, or a subprocess failure three layers down - none of which
 // says "your Node is too old".
@@ -21,9 +21,11 @@ import { spawn as spawnChild, spawnSync } from 'node:child_process';
 export const REQUIRED_NODE_MAJOR = 22;
 /**
  * The Node the READMEs state the kit needs (ADR-0159): 22.22.1 or newer on the 22 line, or
- * 24 or newer. Doctor fails a Node below it and names it in these words (ADR-0230).
+ * 24.13.1 or newer. Doctor fails a Node below it and names it in these words (ADR-0230). It
+ * read "24+", and 24.0.0 to 24.13.0 lose windows-1252 as 22.13.0 to 22.22.0 do (the phase-2
+ * review of the transports, round 3, 2026-11-15, F2; `nodeDecodesWindows1252`).
  */
-const STATED_NODE_FLOOR = 'Node 22.22.1+ or 24+';
+const STATED_NODE_FLOOR = 'Node 22.22.1+ or 24.13.1+';
 /**
  * What to install to meet that floor, in the words of every Node finding that names one: doctor's
  * for a Node below it and for one that cannot use a proxy, `checkNode`'s for a Node a command
@@ -33,9 +35,10 @@ const STATED_NODE_FLOOR = 'Node 22.22.1+ or 24+';
  * transports, round 2, 2026-11-14, F12). It names no LTS phase: a phase changes on the release
  * schedule's dates, and "Node 24 (Active LTS)" was false from 2026-10-20, when 24 entered
  * maintenance; 26 has been the Active LTS since 2026-10-28 (nodejs/Release, schedule.json, read
- * 2026-11-14; the same review, F11).
+ * 2026-11-14; the same review, F11). "Node 24" took in 24.0.0 to 24.13.0, which lose windows-1252
+ * (the phase-2 review of the transports, round 3, 2026-11-15, F2).
  */
-export const INSTALL_STATED_FLOOR = 'install Node 22.22.1 or newer on the 22 line, or Node 24 or 26, from nodejs.org';
+export const INSTALL_STATED_FLOOR = 'install Node 22.22.1 or newer on the 22 line, Node 24.13.1 or newer on the 24 line, or Node 26, from nodejs.org';
 /**
  * The oldest Python the conformance runners are promised to work on, and the one CI pins
  * (ADR-0078). Measured 2026-09-28: all three runners agree with Node on 3.10 through 3.13;
@@ -66,19 +69,29 @@ function nodeParts(version) {
  * page captured on such a build lost them with no warning (ADR-0159). Measured 2026-10-11:
  * 22.12.0 right; 22.13.0, 22.21.0 and 22.22.0 wrong; 22.22.1, 22.22.3, 22.23.0, 22.23.3 and
  * 24.21.0 right. The 20 line regressed the same way at 20.18.3 and is below the floor anyway.
+ *
+ * The other lines carry it too, which the one 24 build measured did not show, and doctor
+ * passed 24.0.0 to 24.13.0 (the phase-2 review of the transports, round 3, 2026-11-15, F2).
+ * Node's changelogs: the Latin-1 fast path (nodejs/node#55275) shipped in 23.4.0 and 22.13.0,
+ * so every 24 and 25 began with it; the windows-1252 decoder (nodejs/node#60893) shipped in
+ * 25.4.0, 24.13.1 and 22.22.1. Its lib/internal/encoding.js holds the fast path at v23.4.0,
+ * v23.11.1, v24.0.0, v24.6.0, v24.13.0, v25.0.0 and v25.3.0, and not at v23.3.0, v24.13.1 or
+ * v25.4.0 (read 2026-11-15). So: wrong on 23.4.0 and later, 24.0.0 to 24.13.0, 25.0 to 25.3.
  */
 export function nodeDecodesWindows1252(version = process.versions.node) {
   const { major, minor, patch } = nodeParts(version);
-  if (major !== 22) return true;
-  if (minor < 13) return true;
-  if (minor > 22) return true;
-  return minor === 22 && patch >= 1;
+  if (major === 22) return minor < 13 || minor > 22 || (minor === 22 && patch >= 1);
+  if (major === 23) return minor < 4;
+  if (major === 24) return minor > 13 || (minor === 13 && patch >= 1);
+  if (major === 25) return minor >= 4;
+  return true;
 }
 
 /**
  * Whether this Node is older than the floor the READMEs state (`STATED_NODE_FLOOR`): below 22,
  * or a 22 before 22.22.1. 23 is not below it, though the README's words skip it: an odd line is
- * ADR-0046's to report, as short-lived (ADR-0230).
+ * ADR-0046's to report, as short-lived (ADR-0230). A 24 before 24.13.1 is below it as well, and
+ * `nodeLine` fails it first, for the windows-1252 defect every such build carries.
  */
 function belowStatedFloor(version) {
   const { major, minor, patch } = nodeParts(version);
@@ -178,7 +191,8 @@ const LINE_ENDS = [String.fromCharCode(13), String.fromCharCode(10)];
  *  - 'line-end': a carriage return or a line feed anywhere in it. WHATWG's URL parser drops both, so the URL
  *    passed, and `node:http`'s reader refuses the value as written, quoting it whole - the password with it - in
  *    an error the keyless child printed and the ledger recorded (the phase-2 review of the transports, round 2,
- *    2026-11-14, F1: a CRLF env file, PowerShell's `Get-Content -Raw`, a pasted value);
+ *    2026-11-14, F1: a CRLF env file, PowerShell's `Get-Content -Raw`, a pasted value). That reader reads the http
+ *    pair alone: in the https pair a fetching child reads past one (`unusableForFetch`, round 3, 2026-11-15, F8);
  *  - 'percent': a `%` in the user name or the password that does not begin a percent-escape. Both readers decode
  *    them, and "URI malformed" ended every keyless fetch while doctor said pass (the same review, F2).
  */
@@ -196,21 +210,22 @@ const usableProxyUrl = (value) => proxyProblem(value) === '';
 
 /**
  * What is wrong with the proxy value of the variable `name`, when Node cannot use it, and what to do, in words:
- * `{ why, fix }`, or null when Node can use it. For doctor's warnings and the commands' line; neither echoes the value,
- * which can hold a password (ADR-0047). The http:// spelling is the remedy only for a value that is not an origin: the
- * others are an http:// URL already (the phase-2 review of the transports, round 2, 2026-11-14, F10).
+ * `{ why, fix, problem }` (`problem` as `proxyProblem` names it), or null when Node can use it. For doctor's warnings and
+ * the commands' line; neither echoes the value, which can hold a password (ADR-0047). The http:// spelling is the remedy
+ * only for a value that is not an origin: the others are an http:// URL already (the phase-2 review of the transports,
+ * round 2, 2026-11-14, F10).
  */
 export function proxyRemedy(value, name) {
   const problem = proxyProblem(value);
   if (problem === 'line-end') {
-    return { why: 'it holds a carriage return or a line feed, which Node refuses in a proxy URL',
+    return { problem, why: 'it holds a carriage return or a line feed, which Node refuses in a proxy URL',
       fix: `remove the carriage return or line feed from ${name} - a file with Windows line endings, or a pasted line, leaves one` };
   }
   if (problem === 'percent') {
-    return { why: 'its user name or password holds a % that begins no percent-escape, which Node cannot decode',
+    return { problem, why: 'its user name or password holds a % that begins no percent-escape, which Node cannot decode',
       fix: `write each % in the user name or password of ${name} as %25` };
   }
-  if (problem === 'shape') return { why: 'it takes an http:// or https:// URL', fix: `write ${name} as ${proxySpelling(value)}` };
+  if (problem === 'shape') return { problem, why: 'it takes an http:// or https:// URL', fix: `write ${name} as ${proxySpelling(value)}` };
   return null;
 }
 
@@ -232,6 +247,26 @@ export function unusableProxy(env = process.env) {
   for (const [lower, upper] of [['https_proxy', 'HTTPS_PROXY'], ['http_proxy', 'HTTP_PROXY']]) {
     const name = env[lower] ? lower : env[upper] ? upper : null;
     if (name && !usableProxyUrl(env[name])) return spelledAs(env, name);
+  }
+  return null;
+}
+
+/**
+ * The proxy variable whose value a child the kit starts to fetch cannot use, or null: `fetchEnv`'s judge. Such a child
+ * reads the https pair through undici's EnvHttpProxyAgent alone, which parses it with WHATWG's URL parser, and that
+ * drops a carriage return or a line feed; the global agent `node:http` builds when the child loads it (this module
+ * imports it) reads the http pair alone, as written, and refuses one there - as `unusableProxy` does for all four. Read
+ * so for all four, an HTTPS_PROXY ending in a carriage return (a CRLF env file, PowerShell's `Get-Content -Raw`) that
+ * Node's fetch used was left off, and the keyless route went direct around a proxy that worked (the phase-2 review of
+ * the transports, round 3, 2026-11-15, F8). `node:https`, which reads the https pair as written, no such child loads; a
+ * command that fetches in its own process is judged by `unusableProxy` (`envProxyPlan`).
+ */
+export function unusableForFetch(env = process.env) {
+  for (const [lower, upper] of [['https_proxy', 'HTTPS_PROXY'], ['http_proxy', 'HTTP_PROXY']]) {
+    const name = env[lower] ? lower : env[upper] ? upper : null;
+    if (!name) continue;
+    const read = upper === 'HTTPS_PROXY' ? LINE_ENDS.reduce((text, end) => text.split(end).join(''), String(env[name])) : env[name];
+    if (!usableProxyUrl(read)) return spelledAs(env, name);
   }
   return null;
 }
@@ -362,7 +397,8 @@ export function decoderFor(contentType, bytes, who = 'the body') {
 export async function boundedBody(response, who) {
   const bytes = await boundedBytes(response, who);
   const { decoder, charset, fallback } = decoderFor(response.headers.get('content-type'), bytes, who);
-  // `bytes`: how many arrived, after fetch's own decoding - what a 206's range is held to (`partialContentReason`).
+  // `bytes`: how many arrived, after fetch's own decoding - what a 206's range is held to (`partialContentReason`) when
+  // the body came with no content coding; a coded one has no count the range's bytes can be held to (`transitReasons`).
   return { text: decoder.decode(bytes), charset, fallback, bytes: bytes.length };
 }
 
@@ -394,8 +430,10 @@ const BYTE_RANGE = /^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i;
  * Firecrawl CLI's payload carries the status alone (the same review, F17). No route asks for a range, and `response.ok`
  * is true for any 2xx. A range is named only as RFC 9110 writes one, so a server's own text never reaches the grade.
  * One rule for every route: the keyless child counts the bytes it read, the browser route the bytes Chromium's net log
- * says it read, and the Firecrawl route has no count. Here, not in http-transport.mjs, so firecrawl.mjs shares it with
- * no import cycle.
+ * says it read, and the Firecrawl route has no count. The count is of the bytes as they arrived, the side a range counts
+ * (RFC 9110, 14.4): for a body sent with a content coding the browser route counts them before its decoder, and the
+ * keyless route, which reads them after fetch decoded them, gives none (the phase-2 review of the transports, round 3,
+ * 2026-11-15, F4). Here, not in http-transport.mjs, so firecrawl.mjs shares it with no import cycle.
  */
 export function partialContentReason(statusCode, contentRange, bodyBytes = null) {
   if (Number(statusCode) !== 206) return '';
@@ -438,11 +476,12 @@ export function outputOverflow(result, who) {
  * around the proxy lost the authentication the proxy adds. On a network that allows traffic
  * only through the proxy, the same bypass fails earlier, at the connection. Either way the
  * error names no proxy. An operator who set NODE_USE_ENV_PROXY themselves - even to 0 -
- * decided, and is not overruled.
+ * decided, and is not overruled. A value the child's Node would refuse leaves the flag off,
+ * judged as that child reads it (`unusableForFetch`).
  */
 export function fetchEnv(env = process.env) {
   if (env.NODE_USE_ENV_PROXY !== undefined) return env;
-  if (!proxyVariable(env) || unusableProxy(env)) return env;
+  if (!proxyVariable(env) || unusableForFetch(env)) return env;
   return { ...env, NODE_USE_ENV_PROXY: '1' };
 }
 
@@ -557,8 +596,9 @@ export function honourEnvProxy({
 
 /**
  * The Node line as doctor reports it: `pass`, `warn` or `fail`, with the reason.
- * Below the floor the READMEs state (`STATED_NODE_FLOOR`) it fails: a build from 22.13.0 to
- * 22.22.0 for the defect it carries (ADR-0159), any other for being below that floor, which
+ * Below the floor the READMEs state (`STATED_NODE_FLOOR`) it fails: a build that loses
+ * windows-1252 - 22.13.0 to 22.22.0, 24.0.0 to 24.13.0, and on the odd lines 23.4.0 on and 25.0
+ * to 25.3 - for the defect it carries (ADR-0159), any other for being below that floor, which
  * it names (ADR-0230). `checkNode`'s major 22 is the lower floor a command refuses to start
  * below. An odd line below 27 is never LTS and ends six months after it starts (E-01) - 23 and
  * 25 are already end-of-life. From 27 every line goes LTS, so the rule stops there.
@@ -571,7 +611,7 @@ export function nodeLine(version = process.versions.node) {
   if (major < REQUIRED_NODE_MAJOR) {
     return { level: 'fail', detail: `node ${version} is below the floor this kit states, ${STATED_NODE_FLOOR}`, fix: INSTALL_STATED_FLOOR };
   }
-  // A 22 that cannot keep a euro sign is not a 22 the kit can collect on (ADR-0159).
+  // A Node that cannot keep a euro sign is not one the kit can collect on, on any line (ADR-0159).
   if (!nodeDecodesWindows1252(version)) {
     return {
       level: 'fail',
@@ -595,7 +635,7 @@ export function nodeLine(version = process.versions.node) {
     return {
       level: 'warn',
       detail: `node ${version} is an odd-numbered line: never LTS, and end-of-life six months after release`,
-      fix: 'move to Node 24 or 26',
+      fix: 'move to Node 24.13.1 or newer on the 24 line, or Node 26',
     };
   }
   return { level: 'pass', detail: `node ${version}`, fix: '' };
@@ -733,7 +773,11 @@ const SECRET_NAME = /(?:^|_)(?:API_?KEY|KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|CR
  * characters everywhere hides more than it protects. A credential inside a URL is taken out at any length. */
 const SECRET_MIN = 8;
 
-/** The credential a URL-shaped value carries, as written and decoded: the user and password, and the password. */
+/**
+ * The credential a URL-shaped value carries, as written and decoded: the user and password, and the password - or,
+ * where there is none, the user name, which is then the secret: a token sent as the Basic user, `token:` as much as
+ * `token` (the phase-2 review of the transports, round 3, 2026-11-15, F1).
+ */
 function credentialsIn(value) {
   const text = String(value);
   const authority = text.replace(/^[a-z][a-z\d+.-]*:\/\//i, '').split(/[/?#]/)[0];
@@ -742,7 +786,7 @@ function credentialsIn(value) {
   const userinfo = authority.slice(0, at);
   const colon = userinfo.indexOf(':');
   const decode = (part) => { try { return decodeURIComponent(part); } catch { return part; } };
-  const secret = colon === -1 ? userinfo : userinfo.slice(colon + 1);
+  const secret = colon === -1 ? userinfo : userinfo.slice(colon + 1) || userinfo.slice(0, colon);
   return [userinfo, decode(userinfo), secret, decode(secret)];
 }
 

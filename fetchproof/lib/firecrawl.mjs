@@ -144,11 +144,15 @@ export function exec(argv, { env = process.env, platform = process.platform, spa
   // Past the limit the output is cut, and a cut JSON answer must not be parsed as one.
   const overflow = outputOverflow(result, 'the Firecrawl CLI');
   if (overflow) return { ok: false, status: result.status, stdout: '', stderr: overflow, invocation };
-  // `stopped`: the CLI gave no exit status, so nothing it printed is its answer (`stoppedRun`).
+  // `stopped`: the CLI gave no exit status, so nothing it printed is its answer (`stoppedRun`) - unless a paid call had
+  // printed the whole of it, stdout one JSON value, before it was stopped: a wrapper, a later CLI or a handle it left
+  // open held it past the deadline, and the page it had been charged for was thrown away as "no answer", and bought
+  // again by the next run (the phase-2 review of the transports, round 3, 2026-11-15, F10).
   const stopped = stoppedRun(argv, result, timeout, invocation, env);
-  if (stopped) return { ok: false, status: null, stdout: '', stderr: stopped, invocation, stopped: true };
+  const answered = Boolean(stopped) && PAID_CALLS.has(argv[0]) && wholeJsonValue(result.stdout);
+  if (stopped && !answered) return { ok: false, status: null, stdout: '', stderr: stopped, invocation, stopped: true };
   return {
-    ok: result.status === 0,
+    ok: result.status === 0 || answered,
     status: result.status,
     stdout: stripAnsi(result.stdout ?? ''),
     // The CLI's own words become a failure's recorded text, without the environment's secrets (the phase-2 review of
@@ -160,6 +164,17 @@ export function exec(argv, { env = process.env, platform = process.platform, spa
 
 /** The CLI's calls that spend credits: a stopped one may have been charged all the same. */
 const PAID_CALLS = new Set(['scrape', 'search', 'map']);
+
+/**
+ * Whether stdout is one JSON object or array and nothing else - what a CLI that finished printing its `--json` answer
+ * leaves. A run cut short leaves a value that does not close, and one with words around it is not judged here: only
+ * a stopped run asks, and it keeps nothing it cannot read whole.
+ */
+function wholeJsonValue(stdout) {
+  const text = stripAnsi(String(stdout ?? '')).trim();
+  if (!text) return false;
+  try { const value = JSON.parse(text); return value !== null && typeof value === 'object'; } catch { return false; }
+}
 
 /**
  * A CLI run that ended without an exit status, in words, or '' (the fresh-eyes review of the
@@ -175,7 +190,8 @@ const PAID_CALLS = new Set(['scrape', 'search', 'map']);
  * deadline - a page that had been paid for was recorded as no answer and thrown away (the phase-2
  * review of the transports, round 2, 2026-11-14, F9). On the `.cmd` shim route the deadline ends
  * cmd.exe and not the CLI it started, which runs on and may still finish the call (the same
- * review, F13): said so, not that the CLI was stopped.
+ * review, F13): said so, not that the CLI was stopped. A stopped paid call whose stdout is its
+ * whole answer is not one: `exec` keeps it (round 3 of that review, 2026-11-15, F10).
  */
 function stoppedRun(argv, result, timeout, invocation = null, env = process.env) {
   if (result.status !== null && result.status !== undefined) return '';
@@ -290,6 +306,24 @@ export function gradeCompleteness(markdown) {
 /** A vendor field as text: anything that is not a string reads as empty. */
 const text = (value) => (typeof value === 'string' ? value : '');
 
+/**
+ * Why the capture may be another page than the one it is filed under, from where Firecrawl says the page ended, or ''.
+ * `metadata.url` is where the engine landed - after a server redirect or a navigation the page made itself - beside
+ * `sourceURL`, the URL asked for (Firecrawl's scrapeURL: `url: engineResult.url`; github.com/firecrawl/firecrawl, main,
+ * read 2026-11-15), and the capture is filed under `sourceURL` (ADR-0193). It was never read: a page that moved itself
+ * on to a 404 page, its status still the page asked for's, was kept as the page asked for, graded full, where the
+ * browser route grades the move partial (the phase-2 review of the transports, round 3, 2026-11-15, F9). The payload
+ * does not tell a redirect from a move, so either is named; by its origin and path, not a query a redirect may fill.
+ */
+function landedElsewhere(landed, filed) {
+  let at;
+  try { at = new URL(landed); } catch { return ''; }
+  if (at.protocol !== 'http:' && at.protocol !== 'https:') return '';
+  const canonical = (value) => { try { const u = new URL(value); u.hash = ''; return u.href; } catch { return ''; } };
+  if (canonical(landed) === canonical(filed)) return '';
+  return `Firecrawl reports the page ended at ${at.origin}${at.pathname}, so the capture may be that page, not the one asked for`;
+}
+
 export function normalizeScrape(stdout, url, label = name) {
   const payload = parsePayload(stdout);
   const data = payload?.data ?? payload ?? {};
@@ -305,8 +339,10 @@ export function normalizeScrape(stdout, url, label = name) {
   // payload carries the status and no Content-Range, so no 206 is shown to be every byte.
   const graded = gradeCompleteness(markdown);
   const part = partialContentReason(Number(statusCode), null);
+  const filed = text(data.metadata?.sourceURL) || text(data.url) || text(url);
+  const reasons = [part, landedElsewhere(text(data.metadata?.url), filed)].filter(Boolean);
   return {
-    url: text(data.metadata?.sourceURL) || text(data.url) || text(url),
+    url: filed,
     title: text(data.metadata?.title) || text(data.title),
     markdown,
     statusCode,
@@ -316,7 +352,7 @@ export function normalizeScrape(stdout, url, label = name) {
     cachedAt: text(data.metadata?.cachedAt),
     // The text the Markdown was converted from, kept beside the capture (ADR-0140).
     source: text(data.rawHtml) || text(data.html),
-    ...(part ? { completeness: 'partial', omitted: [graded.omitted, part].filter(Boolean).join('; ') } : graded),
+    ...(reasons.length ? { completeness: 'partial', omitted: [graded.omitted, ...reasons].filter(Boolean).join('; ') } : graded),
   };
 }
 

@@ -16,7 +16,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
-import { mainContent, htmlToMarkdown, titleOf, gradeCompleteness, isInternal, serverReason, bodyKind, decodeEntities, retryAfter, unframedReason } from './http-transport.mjs';
+import { mainContent, htmlToMarkdown, titleOf, gradeCompleteness, isInternal, serverReason, bodyKind, decodeEntities, retryAfter, unframedReason, BINARY_PROBE } from './http-transport.mjs';
 import httpKeyless from './http-transport.mjs';
 import { REFUSAL_MARKER, makeRenderFolder } from './browser-guard.mjs';
 import { CHILD_OUTPUT_LIMIT, MAX_PAGE_BYTES, outputOverflow, internalRedirectsSetting, partialContentReason, withoutSecrets, stderrReason } from './runtime.mjs';
@@ -80,10 +80,16 @@ export function browserArgs(url, { uid = typeof process.getuid === 'function' ? 
   // named - 10.0.0.1 among them - around the guard, which judges TCP alone (the phase-2 review of the transports, round 2,
   // 2026-11-14, F5). Under `disable_non_proxied_udp` Chromium uses UDP only through a proxy that carries it, which the
   // guard does not, and opens its TCP candidates through the proxy, as a CONNECT the guard judges (Chromium's
-  // WebRtcIPHandling policy and port allocator, as the review's verifier read them on 2026-11-14).
+  // WebRtcIPHandling policy and port allocator, as the review's verifier read them on 2026-11-14). Chrome and Edge read
+  // the policy from `--webrtc-ip-handling-policy` (chrome/common/chrome_switches.h), which ChromeCommandLinePrefStore
+  // makes the profile's webrtc.ip_handling_policy and renderer_preferences_util.cc the renderer's; the `force-` switch,
+  // the only one passed until 2026-11-15, is read by content_shell and chrome-headless-shell alone
+  // (content/shell/browser/shell.cc, headless/lib/browser/headless_web_contents_impl.cc), and its name is in neither
+  // chrome.dll nor msedge.dll 154 - so WebRTC still went around the guard (the phase-2 review of the transports, round 3,
+  // 2026-11-15, F7; Chromium main, read 2026-11-15). Each build ignores the switch it does not know: both are passed.
   const args = ['--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
-    '--disable-component-update', '--disable-sync', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
-    `--virtual-time-budget=${VIRTUAL_TIME_MS}`, `--timeout=${deadline}`];
+    '--disable-component-update', '--disable-sync', '--webrtc-ip-handling-policy=disable_non_proxied_udp',
+    '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', `--virtual-time-budget=${VIRTUAL_TIME_MS}`, `--timeout=${deadline}`];
   if (uid === 0) args.push('--no-sandbox');
   args.push('--dump-dom', String(url));
   return args;
@@ -252,7 +258,12 @@ function canonicalUrl(url) {
  * already grades. And `bytes`: the body bytes Chromium read for the last job, the sum of its
  * URL_REQUEST_JOB_FILTERED_BYTES_READ events' `byte_count` (Chrome 154 writes them in the default
  * capture mode), null when the log's constants name no such event - what a 206's range is held to
- * (the phase-2 review of the transports, round 2, 2026-11-14, F7).
+ * (the phase-2 review of the transports, round 2, 2026-11-14, F7). A body with a content coding is
+ * counted as it arrived, by its URL_REQUEST_JOB_BYTES_READ events, which Chromium logs only when a
+ * decoder is in the stream, before it (net/url_request/url_request_job.cc): the filtered count is
+ * after decoding, and a range counts the coded bytes (RFC 9110, 14.4 and 8.4), so a gzip 206 holding
+ * the whole page read "but 5259 bytes arrived" when all 218 had (the phase-2 review of the
+ * transports, round 3, 2026-11-15, F4).
  *
  * `navigated`: a main-frame request that began after the document's and answered - a navigation
  * the page made itself, by a meta refresh or a script, which Chromium logs as a request of its own
@@ -284,10 +295,11 @@ export function documentStatusFromNetLog(log, requested) {
     const line = lines.slice(1).map(String).find((l) => l.slice(0, l.indexOf(':')).trim().toLowerCase() === wanted);
     return line ? line.slice(line.indexOf(':') + 1).trim() : '';
   };
-  // The bytes a job's body brought, when the log names the event that counts them.
+  // The bytes a job's body brought, when the log names the event that counts them; and, for a coded body, as they came.
   const BYTES = Number.isInteger(types.URL_REQUEST_JOB_FILTERED_BYTES_READ) ? types.URL_REQUEST_JOB_FILTERED_BYTES_READ : null;
-  const fresh = { statusCode: null, contentType: '', retryAfter: '', contentRange: '', netError: '', bytes: null };
-  const requests = new Map();   // source id -> { order, first, mainFrame, url, statusCode, contentType, retryAfter, contentRange, netError, bytes }
+  const RAW = Number.isInteger(types.URL_REQUEST_JOB_BYTES_READ) ? types.URL_REQUEST_JOB_BYTES_READ : null;
+  const fresh = { statusCode: null, contentType: '', retryAfter: '', contentRange: '', netError: '', bytes: null, raw: null };
+  const requests = new Map();   // source id -> { order, first, mainFrame, url, statusCode, contentType, retryAfter, contentRange, netError, bytes, raw }
   for (const event of events) {
     if (event?.source?.type !== URL_REQUEST) continue;
     const id = event.source.id;
@@ -298,9 +310,11 @@ export function documentStatusFromNetLog(log, requested) {
     } else if (event.type === HEADERS) {
       const lines = Array.isArray(event.params?.headers) ? event.params.headers : [];
       const status = /^HTTP\/[\d.]+\s+(\d{3})(?:\s|$)/.exec(String(lines[0] ?? ''))?.[1];
-      if (seen && status) Object.assign(seen, { statusCode: Number(status), contentType: header(lines, 'content-type'), retryAfter: header(lines, 'retry-after'), contentRange: header(lines, 'content-range'), netError: '', bytes: BYTES === null ? null : 0 });
+      if (seen && status) Object.assign(seen, { statusCode: Number(status), contentType: header(lines, 'content-type'), retryAfter: header(lines, 'retry-after'), contentRange: header(lines, 'content-range'), netError: '', bytes: BYTES === null ? null : 0, raw: null });
     } else if (BYTES !== null && event.type === BYTES) {
       if (seen && seen.statusCode !== null && Number.isInteger(event.params?.byte_count)) seen.bytes += event.params.byte_count;
+    } else if (RAW !== null && event.type === RAW) {
+      if (seen && seen.statusCode !== null && Number.isInteger(event.params?.byte_count)) seen.raw = (seen.raw ?? 0) + event.params.byte_count;
     } else if (seen && seen.statusCode !== null && !seen.netError) {
       const code = event.params?.net_error;
       if (Number.isInteger(code) && code < 0 && code !== aborted) seen.netError = errorName(code);
@@ -309,7 +323,7 @@ export function documentStatusFromNetLog(log, requested) {
   const asked = [...requests.values()].filter((r) => canonicalUrl(r.first) === want);
   const doc = asked.find((r) => r.mainFrame) ?? asked[0];
   if (!doc || doc.statusCode === null) return null;
-  const answer = (r) => ({ statusCode: r.statusCode, finalUrl: r.url, contentType: r.contentType, retryAfter: r.retryAfter, contentRange: r.contentRange, netError: r.netError, bytes: r.bytes });
+  const answer = (r) => ({ statusCode: r.statusCode, finalUrl: r.url, contentType: r.contentType, retryAfter: r.retryAfter, contentRange: r.contentRange, netError: r.netError, bytes: r.raw ?? r.bytes });
   const later = doc.mainFrame ? [...requests.values()].filter((r) => r.mainFrame && r.order > doc.order && r.statusCode !== null) : [];
   return { ...answer(doc), navigated: later.length ? answer(later.at(-1)) : null };
 }
@@ -357,6 +371,45 @@ function shownReasons(observed, seen) {
     reasons.add(unframedReason(framingSeen(seen, response.finalUrl)));
   }
   return [...reasons].filter(Boolean);
+}
+
+/**
+ * A "binary data byte" of the WHATWG MIME Sniffing standard (section 3; its rule for a resource mislabelled as text,
+ * 7.2, reads one as binary): 0x00 to 0x08, 0x0B, 0x0E to 0x1A and 0x1C to 0x1F - control codes no text holds. Tab, the
+ * line ends, form feed and ESC are not among them.
+ */
+const binaryDataByte = (code) => code <= 0x08 || code === 0x0B || (code >= 0x0E && code <= 0x1A) || (code >= 0x1C && code <= 0x1F);
+const REPLACEMENT = String.fromCharCode(0xFFFD);
+
+/**
+ * Why the text the browser rendered is not known to be the page's, read from the text kept and its title; none, an
+ * empty list. Chromium does not sniff a response labelled text/html: it renders whatever bytes come under the label, so
+ * on Chrome 154 8 KB of random bytes served as `text/html; charset=windows-1252` were kept as 7,339 characters of
+ * control codes, graded full, where the keyless route refuses them for their NUL bytes; and a UTF-8 byte-order mark
+ * before windows-1252 bytes was decoded as UTF-8, a U+FFFD for each accented letter, graded full, where the keyless
+ * route names the fallback (the phase-2 review of the transports, round 3, 2026-11-15, F6). The HTML parser drops a NUL
+ * from a page's text and keeps every other control code (the HTML standard, 13.2.6.4.7 and 13.2.3.5), so here the
+ * evidence is a binary data byte in the first 8,000 characters - the window the keyless route reads for a NUL - and a
+ * U+FFFD anywhere; a text response the browser showed is read the same way. Each grades the capture partial, named;
+ * neither refuses it: a stray control code or a U+FFFD a page holds is still the page, and this route never sees the
+ * bytes to tell.
+ */
+function renderedTextReasons(text, title = '') {
+  const kept = title ? `${title} ${text}` : String(text ?? '');
+  const window = kept.slice(0, BINARY_PROBE);
+  const reasons = [];
+  for (let i = 0; i < window.length; i += 1) {
+    if (binaryDataByte(window.charCodeAt(i))) {
+      reasons.push('the text the browser rendered holds control codes no text holds (binary data bytes, as WHATWG MIME Sniffing names them) - '
+        + 'the body may be a file served as text, not a page');
+      break;
+    }
+  }
+  if (kept.includes(REPLACEMENT)) {
+    reasons.push('the text the browser rendered holds U+FFFD, which a decoder writes for bytes it could not read - '
+      + 'the page may not have been decoded in the charset it was written in');
+  }
+  return reasons;
 }
 
 /**
@@ -564,6 +617,14 @@ export function scrape(url, { render = renderGuarded, browserPath = null, env = 
     const kind = bodyKind(shown.contentType);
     if (kind === 'binary') {
       const type = shown.contentType.split(';')[0].trim();
+      // A file the page moved to by itself is not what the page asked for IS: the refusal names the navigation, in
+      // words the collector does not remember (fetch-failure.mjs), so no route is kept from the page for 30 days. The
+      // dump may be the page asked for (a download never shows) or a viewer's shell (an inline PDF), and the net log
+      // does not say which (the phase-2 review of the transports, round 3, 2026-11-15, F3).
+      if (moved) {
+        return { ok: false, url: target, transport: name, cmd, statusCode: shown.statusCode,
+          error: `${movedWords(observed)}, and that page answered with ${type}, which is not text - nothing is kept` };
+      }
       return { ok: false, url: target, transport: name, cmd, statusCode: shown.statusCode,
         error: `the response is ${type}, which is not text - the browser transport cannot keep a faithful copy of it. `
           + 'Fetch it with --transport firecrawl-cli, which converts documents such as PDFs to text, or cite an HTML page that carries the same text.' };
@@ -580,7 +641,7 @@ export function scrape(url, { render = renderGuarded, browserPath = null, env = 
       const waited = cutAtDeadline(result, timeout);
       const omitted = [
         !verbatim && `the browser rendered the ${type} response as a document; its text was read from that document, not kept verbatim`,
-        waited, ...shownReasons(observed, result.seen)].filter(Boolean).join('; ');
+        waited, ...shownReasons(observed, result.seen), ...renderedTextReasons(text)].filter(Boolean).join('; ');
       return {
         ok: true,
         url: canonicalUrl(observed.finalUrl) !== canonicalUrl(target) ? observed.finalUrl : target,
@@ -608,13 +669,20 @@ export function scrape(url, { render = renderGuarded, browserPath = null, env = 
   // A page that moved, a 206 not shown to be every byte, a body ended by a closed connection: as on the keyless route
   // (ADR-0246, amended 2026-11-14).
   const transit = observed ? shownReasons(observed, result.seen) : [];
-  if (waited || unobserved || transit.length) { graded.completeness = 'partial'; graded.omitted = [graded.omitted, waited, unobserved, ...transit].filter(Boolean).join('; '); }
+  // Control codes no text holds, or a decoder's U+FFFD, in what is kept (the phase-2 review of the transports, round 3,
+  // 2026-11-15, F6).
+  const title = titleOf(html);
+  const unreadable = renderedTextReasons(markdown, title);
+  if (waited || unobserved || transit.length || unreadable.length) {
+    graded.completeness = 'partial';
+    graded.omitted = [graded.omitted, waited, unobserved, ...transit, ...unreadable].filter(Boolean).join('; ');
+  }
   return {
     ok: true,
     // Filed under the page it ended on, as the keyless transport files a redirect; the URL as
     // asked when Chromium only canonicalised it.
     url: observed && canonicalUrl(observed.finalUrl) !== canonicalUrl(target) ? observed.finalUrl : target,
-    title: titleOf(html),
+    title,
     markdown,
     source: html,          // the rendered DOM this Markdown was converted from (ADR-0140)
     statusCode: shown ? shown.statusCode : '',

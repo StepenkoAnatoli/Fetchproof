@@ -90,3 +90,33 @@ A second gap was found on the way. The keyless and browser transports word a sta
 - the ledger gains a structured failure field, so the matcher can read a code instead of
   words; or
 - a proxy is seen answering a status other than 405 or 407 for pages it will not carry.
+
+## Amendment, 2026-11-15 - a body refused as not text is remembered for the routes that cannot keep it
+
+The phase-2 review of the transports, round 3 (2026-11-15, read at `ca9b960`), F5: the binary refusal's own words
+end "Fetch it with --transport firecrawl-cli, which converts documents such as PDFs to text", and the decision
+remembered it "whichever route fetched the page". So the next run on that route was answered "refused on <date>:
+the response is not text - not fetched again for 30 days; --force retries it" and fetched nothing; `--force`, the
+only way past, asks again for every page of the plan, on the paid route. The rejected alternative "key all of the
+memory on the transport" gave the reason: the other route would pay "for the same answer". For this refusal the
+premise is false - the Firecrawl route converts the body the keyless and browser routes cannot keep, and gives
+another answer. `ca9b960` widened the case: a body that holds NUL bytes is refused in the same words (ADR-0274).
+
+The binary refusal is remembered for the routes that cannot keep such a body, and not told to a Firecrawl route
+(`firecrawl-cli`, `firecrawl-cli-anonymous`) about to fetch: `standingFailure` takes the route, which `recentlyGone`
+passes. The size refusal, and a 404 or 410, stay remembered on every route; a standing 4xx stays the route's own.
+A refusal the Firecrawl route itself recorded stands for it, as any route's own does. Checked again at `ca9b960`
+before it was fixed: three refusals, two keyless and one browser, each turned the next firecrawl-cli run away.
+
+Rejected:
+
+- **Drop the remedy from the refusal's words** (the review's other fix). The advice is right; the memory was
+  wider than the refusal.
+- **Remember it per route, for every route.** The keyless and browser routes give the same answer for such a
+  body, which is what this decision keeps them from paying for twice.
+
+Consequences: a page refused as not text on the keyless or browser route is fetched, and paid for, on the
+Firecrawl route the refusal names; recorded refusals are unchanged, and preflight's verdicts do not move (the gate
+reads a 404 or 410 alone). Not covered: a page over the size the keyless or browser route reads (ADR-0082) is still
+remembered on every route, the Firecrawl route included, whose Markdown of it may be smaller - not seen, and not
+part of the finding. Revisit when another route that converts documents is added: it joins the list.

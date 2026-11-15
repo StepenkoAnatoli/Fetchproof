@@ -229,3 +229,116 @@ said (`proxyRemedy`, ADR-0213's amendment of 2026-11-14).
 - A prerender or a popup is seen to fail a render: tell a navigation from the request the page did not make
   as the page.
 - A secret is seen in recorded text that rule 2 did not take out: the rule, not the place, is widened.
+
+## Amendment, 2026-11-15 - a credential of any shape, each route graded by its own evidence, and a refusal remembered for the routes it is about
+
+The phase-2 review of the transports, round 3 (2026-11-15, read at `ca9b960`), found both rules applied short of
+their class: F1 (medium), a credential the kit did not see as one; F3 and F4 (regressions of `ca9b960`), F5, F6
+and F9, captures graded or refusals remembered by evidence that was not the route's own. Each was checked again
+at `ca9b960` before it was fixed. The same review's F10 is ADR-0246's amendment of this day, F7 is too, F8's
+premise is corrected in ADR-0213's and F11 is there, and F2 is ADR-0230's and ADR-0159's.
+
+1. **A credential of any shape is a credential** (rule 2; F1). SearXNG's `shownInstance` hid a password only, so
+   an instance URL whose credential is a user name alone - a token given as the user, `http://<token>@searx.local/`
+   - was printed whole in the 403 refusal ("enable json in search.formats"), and decompose writes that refusal
+   into the committed `research/MAP.md` (its `scrubError` keeps a first line of 160 characters, and takes out only
+   runs of 32 or more token characters). `shownInstance` now shows any userinfo as `***@` - a user name alone, a
+   user with an empty password, a password alone - whether the URL parses or not, with a scheme or without, as
+   rule 2's first part reads a URL's credential. Rule 2's second part takes the user name as the secret where the
+   password is empty (`token:@`): it had held the user name with its colon, which a program quoting the user name
+   alone does not print. The pin over every recorded field covers these shapes, and the map.
+2. **The bytes a range is held to are counted on the side the range counts** (rule 1, point 1; F4, a regression of
+   `ca9b960`). A range counts the bytes of the representation as sent, its content coding applied (RFC 9110, 8.4
+   and 14.4), and point 1 counted the decoded body: Chromium logs URL_REQUEST_JOB_FILTERED_BYTES_READ after its
+   decoder, and the keyless child counts what fetch handed it decoded. A gzip 206 holding all 218 bytes of
+   `bytes 0-217/218` read "but 5259 bytes arrived", partial, on real Chrome 154. The browser route sums the job's
+   URL_REQUEST_JOB_BYTES_READ when it logged any - the bytes as read, which Chromium logs only when a decoder is in
+   the stream (`GatherRawReadStats`, net/url_request/url_request_job.cc) - and the filtered count otherwise, where
+   the two are one. The keyless route, which cannot count the coded bytes, quotes no count for a body sent with a
+   content coding: "... and the bytes that arrived were not counted"; it is partial for its coding already
+   (ADR-0216).
+3. **A page that moved itself to a file is refused by the move** (rule 1, point 3; F3, a regression of `ca9b960`).
+   Point 3 let the destination's Content-Type say what the body is, so a page that answered 200 text/html and then
+   sent the browser to a file - a meta refresh to an attachment, a script to an octet-stream - was refused in
+   ADR-0105's words, which `fetch-failure.mjs` reads as a standing refusal of the page, on every route, for 30
+   days; on real Chrome 154 the dump was the whole page asked for, the download never shown. The refusal names the
+   move now - "the page navigated itself to files.example after it loaded (a script or a meta refresh), and that
+   page answered with application/zip, which is not text - nothing is kept" - in words the collector does not
+   remember, so another route, or a later run, asks again. A page asked for that is a file keeps ADR-0105's words.
+4. **The browser route reads the text it kept** (rule 1, point 4; F6). Chromium does not sniff a response labelled
+   text/html, and point 4's NUL test reached the keyless route alone: on real Chrome 154, 8 KB of random bytes
+   served as `text/html; charset=windows-1252` were kept as 7,339 characters of control codes, graded full, and a
+   UTF-8 byte-order mark before windows-1252 bytes as text with a U+FFFD for each accented letter, full, where the
+   keyless route refuses the first and names the second's fallback. The HTML parser drops a NUL from a page's text
+   and keeps every other control code (the HTML standard, 13.2.6.4.7 and 13.2.3.5), so this route's evidence is a
+   binary data byte of WHATWG MIME Sniffing (its section 3: 0x00 to 0x08, 0x0B, 0x0E to 0x1A, 0x1C to 0x1F) in the
+   first 8,000 characters of the kept text and its title, and a U+FFFD anywhere in them. Either grades the capture
+   partial, named: "the text the browser rendered holds control codes no text holds (binary data bytes, as WHATWG
+   MIME Sniffing names them) - the body may be a file served as text, not a page", and "... holds U+FFFD, which a
+   decoder writes for bytes it could not read - the page may not have been decoded in the charset it was written
+   in". A text response the browser showed is read the same way.
+5. **On the Firecrawl route, where the page ended** (rule 1; F9). The payload's `metadata.url` is where Firecrawl's
+   engine landed - after a server redirect, or a navigation the page made itself - beside `metadata.sourceURL`,
+   the URL asked for (Firecrawl's scrapeURL: `url: engineResult.url`; github.com/firecrawl/firecrawl, main, read
+   2026-11-15), and nothing read it: a page that moved itself on to a 404 page, its status still the page asked
+   for's, was kept as the page asked for, graded full. A capture whose `metadata.url` is an http(s) URL other than
+   the one it is filed under, fragments aside, is graded partial: "Firecrawl reports the page ended at
+   https://other.example/404, so the capture may be that page, not the one asked for" - its origin and path, not a
+   query a redirect may fill. It is filed under `sourceURL` still (ADR-0193).
+6. **A refusal is remembered for the routes it is about** (ADR-0174; F5). The not-text refusal's own words send the
+   operator to `--transport firecrawl-cli`, "which converts documents such as PDFs to text", and the collector then
+   answered that route "refused ... not fetched again for 30 days": only `--force`, which asks again for every page
+   of a plan, reached the page. `standingFailure` takes the route about to fetch, which `recentlyGone` passes, and a
+   not-text refusal another route recorded does not stand for `firecrawl-cli` or `firecrawl-cli-anonymous`. It
+   stands for the keyless and browser routes, which cannot keep such a body; a size refusal, and a 404 or 410,
+   stand for every route, as before (ADR-0174, amended the same day).
+
+Rejected:
+
+- **For F6: refuse, in ADR-0105's words, a dump that holds a control code** (the review's smallest fix). One stray
+  control code in a page's text - a vertical tab pasted from a word processor - would refuse the page, as a
+  standing refusal, on every route that cannot convert it, for 30 days; the keyless route, reading the same page's
+  bytes, keeps it unless it holds a NUL. This route cannot see the bytes to tell a file from a page with a stray
+  code, and partial, named, is what it can show.
+- **For F6: ask the guard for the body's bytes.** The guard sees no https:// body, which is most of the web.
+- **For F3: keep the dump, judged by the document's own type and graded partial** (the review's other fix). For an
+  inline PDF the dump is the viewer's empty shell, which `ca9b960` rightly refuses, and the net log does not say
+  whether the navigation committed.
+- **For F4: count the coded bytes on the keyless route.** Node's fetch has no option to leave a body coded
+  (ADR-0216); a second request, or a socket of the kit's own, is a change beyond the fix, and the coding is named
+  already.
+- **For F5: drop "Fetch it with --transport firecrawl-cli" from the refusal** (the review's other fix). The advice
+  is right; the memory was wider than the refusal.
+- **For F9: file the capture under `metadata.url`, as the keyless route files a redirect.** The payload does not
+  tell a redirect from a page's own move, ADR-0193 keeps the URL asked for, and a capture filed under an address
+  the kit never asked for would change every such Firecrawl capture.
+- **For F9: name only the host** (the review's words). A redirect from `/docs` to `/docs/` would read "ended at
+  example.com", the host asked for.
+
+Consequences:
+
+- Graded partial where they were full: a browser capture whose kept text holds a binary data byte in its first
+  8,000 characters, or a U+FFFD - a page with one stray control code, or one that holds U+FFFD as text, among
+  them; a Firecrawl capture whose engine landed at another URL - a server redirect among them, `/docs` to `/docs/`
+  or http to https, which the other routes file under the final URL and grade full. Graded full where it was
+  partial: a compressed 206 whose coded bytes are its whole range, on the browser route.
+- Refused and not remembered: a page that moved itself to a file of a binary type, on the browser route.
+- No longer remembered for a Firecrawl route: a not-text refusal another route recorded. The ledger keeps the
+  refusal, and the keyless and browser routes still honour it.
+- Captures already collected keep their grade, and no recorded refusal changes. Preflight's verdicts do not move:
+  the gate reads a recorded 404 or 410 alone (`goneStatus`).
+- Not covered: a body Chromium decoded with a shared dictionary, for which it logs no URL_REQUEST_JOB_BYTES_READ,
+  so its decoded count is held to the range as before; a coded 206 on the keyless route, which is "not counted",
+  never full; C1 control codes (U+0080 to U+009F), which windows-1252 maps to letters and Latin-1 to controls, are
+  not read as binary; what hosted Firecrawl (fire-engine, which is closed source) puts in `metadata.url`.
+- Not checked: a real Chromium for points 2 to 4 - the review's Chrome 154 runs are the evidence, and the tests
+  stand in its net log and dump; a real Firecrawl payload after a redirect.
+
+Trigger to revisit:
+
+- Chromium logs URL_REQUEST_JOB_BYTES_READ for every body, or stops logging it for a decoded one: point 2 reads
+  the filtered count again for a coded body.
+- A real page's capture is seen graded partial for a stray control code or a U+FFFD it holds as text: read the
+  bytes the guard sees for a plain-http page, or weigh the share of such characters.
+- Firecrawl documents `metadata.url` for its hosted engine, or reports the redirect chain: grade a server redirect
+  there as the other routes do.

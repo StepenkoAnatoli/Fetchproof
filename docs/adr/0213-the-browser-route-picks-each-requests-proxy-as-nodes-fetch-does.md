@@ -221,3 +221,63 @@ Rejected:
   proxy, and the run was asked to finish.
 - **Choose the fallback at the moment the credits run out.** The fallback is announced before the run, and
   the operator reads it there; the proxy the guard reads does not change during a run.
+
+## Amendment, 2026-11-15 - a line end is refused where Node refuses it, and the %25 remedy whatever the value's shape
+
+The phase-2 review of the transports, round 3 (2026-11-15, read at `ca9b960`), F8 (a regression of `ca9b960`) and
+F11, each checked again at `ca9b960` before it was fixed.
+
+1. **A line end is refused where Node refuses it** (F8). The amendment of 2026-11-14, and ADR-0274's account of
+   F1, left off a value holding a carriage return or a line feed in any of the four variables, on the reading of
+   `node:http`, which refuses one and quotes the value whole. That reader serves the http pair alone:
+   `parseProxyUrl` reads `https_proxy` or `HTTPS_PROXY` for an https agent and `http_proxy` or `HTTP_PROXY` for an
+   http one, and throws on a line end (Node 24.20.0's lib/internal/http.js), and `node:http`'s global agent is an
+   http one. In a child the kit starts to fetch, the https pair is read by undici's EnvHttpProxyAgent alone, which
+   parses it with WHATWG's URL parser and so drops the line end; `node:https`, whose agent would refuse it, no such
+   child loads. So an `HTTPS_PROXY` ending in a carriage return - a CRLF env file, `Get-Content -Raw` - was a proxy
+   Node's fetch used at `62dda1b` and one the kit left off at `ca9b960`: the keyless route went around a proxy that
+   worked, and on a network that lets traffic out only through it every fetch failed; beside a clean `HTTP_PROXY`,
+   http:// requests lost the proxy too, `fetchEnv` being one switch for both. `fetchEnv` asks `unusableForFetch`
+   now, which reads the https pair past a line end and the http pair as `node:http` reads it. `unusableProxy`
+   stays the reading for a command that fetches in its own process (`envProxyPlan`, `honourEnvProxy`), where
+   `http.setGlobalProxyFromEnv` refuses a line end in either pair. Doctor reads both: a value the fetching
+   children cannot use sends "keyless pages, search requests and remote collection" direct; a line end only the
+   second reading refuses is "HTTPS_PROXY holds a carriage return or a line feed - keyless pages and search
+   requests are not affected, Node's fetch reading the value without it, but Node refuses it where a command sets
+   up its own proxy, so remote collection goes direct". It had said "the kit's requests go direct" of both, which
+   the browser route's guard, reading the value as WHATWG does, did not do.
+2. **The guard's %25 remedy whatever the value's shape** (F11). With the browser route chosen and
+   `HTTPS_PROXY=fpuser:50%off@proxy.corp:3128`, the guard refuses "URI malformed" - it reads a value with no scheme
+   as `http://` - and the remedy came from `proxyRemedy`, which reads the value as Node does, as no origin: "write
+   HTTPS_PROXY as http://host:port". Written so with the credential kept, the value was refused again, and only
+   then was %25 named; written as the template, the credential was gone. For a URIError the remedy is the
+   cause's, always - "write each % in the user name or password of HTTPS_PROXY as %25" - and for a value Node
+   reads as no origin it adds ", and write HTTPS_PROXY as http://user:password@host:port", the credential's place
+   kept. `proxyRemedy` returns the `problem` it found, which doctor reads.
+
+Rejected:
+
+- **For F8: keep the strict reading and say the kit leaves the value off** (the review's other fix). The value
+  is one Node's fetch uses; leaving it off is the false red, whatever the words say.
+- **For F8: read the http pair past a line end too.** `node:http`, which the keyless child loads (`runtime.mjs`
+  imports it), builds its agent under the switch and throws on the value, quoting the password - round 2's F1.
+- **For F8: read the value past a line end where `envProxyPlan` restarts the command under the switch** (Node
+  22.21 to 24.13, where undici alone reads the https pair). A command's reading would then turn on the Node
+  version, where `http.setGlobalProxyFromEnv`, from 24.14 and 25.4, refuses the value; the review judged the
+  strict reading right there.
+
+Consequences:
+
+- An `HTTPS_PROXY` holding a line end carries keyless pages, SearXNG and SerpAPI searches and Wayback lookups,
+  as at `62dda1b`; remote collection goes direct with its line, as before; doctor warns, naming both.
+- Not covered: a raw `%` in a user name with no password - undici decodes the credential only beside a password,
+  so Node's fetch would use the value, sending no credential (the review's verifier); `proxyProblem` still refuses
+  it, and the request goes direct.
+- Not checked: Node's readers other than 24.20.0's (the review's reading of its source and its runs), Linux and
+  macOS.
+
+Trigger to revisit:
+
+- A child the kit starts to fetch loads `node:https`: its agent reads the https pair as written and refuses a line
+  end, and `unusableForFetch` must read it so.
+- Node's http agent reads the https pair, or undici refuses a line end.

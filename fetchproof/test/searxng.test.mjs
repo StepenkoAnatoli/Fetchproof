@@ -209,3 +209,32 @@ test('a password holding / ? # or @ is never shown, whatever the scheme', () => 
   // Nothing to hide is shown as typed: a path holding @ is not a password.
   assert.equal(searxng.shownInstance('http://searx.local:8080/a@b'), 'http://searx.local:8080/a@b');
 });
+
+// The phase-2 review of the transports, round 3 (2026-11-15), F1: shownInstance masked only a password, so a credential
+// that is a user name alone - a token sent as the Basic user, or a user with an empty password - was printed whole in the
+// 403 refusal an instance without json in its formats answers, the refusal a run prints twice, logs to
+// research/raw/.failures.jsonl and decompose writes into research/MAP.md. Through the real child, against a 403 stand-in
+// in its own process, from the environment and from the machine config.
+test('a credential in the instance URL is never shown, a user name alone included, from the environment or the config', async () => {
+  const token = 'plain-fake-searx-user';
+  const refused = await standIn({ status: 403, body: 'Forbidden' });
+  const withoutUrl = Object.fromEntries(Object.entries(LOCAL).filter(([name]) => name !== 'SEARXNG_URL'));
+  try {
+    for (const userinfo of [token, `${token}:`, `:${token}`, `${token}:x-basic`]) {
+      const instance = refused.base.replace('http://', `http://${userinfo}@`);
+      for (const [where, env, config] of [['SEARXNG_URL', { ...withoutUrl, SEARXNG_URL: instance }, noConfig], ['searxngUrl', withoutUrl, { searxngUrl: instance }]]) {
+        const r = searxng.search('q', { env, config, timeout: 20_000 });
+        assert.equal(r.ok, false, `${where}: the stand-in answers 403`);
+        assert.match(r.error, /answered HTTP 403/, r.error);
+        assert.ok(!r.error.includes(token), `${userinfo} in ${where}: the refusal shows the credential: ${r.error}`);
+        assert.ok(!searxng.status({ env, config }).raw.includes(token), `${userinfo} in ${where}: status shows the credential`);
+      }
+    }
+  } finally { refused.close(); }
+  // A value no parser reads as http(s) - no scheme at all among them - is refused before anything is sent, and hidden too.
+  for (const typo of [`${token}@searx.local:8888`, `htp://${token}@searx.local`, `ftp://${token}:@searx.local`]) {
+    const r = searxng.search('q', { env: { SEARXNG_URL: typo }, config: noConfig, job: () => assert.fail('sent') });
+    assert.ok(!r.error.includes(token), `${typo}: ${r.error}`);
+    assert.ok(!searxng.shownInstance(typo).includes(token), typo);
+  }
+});

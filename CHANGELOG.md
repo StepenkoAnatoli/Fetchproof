@@ -5,6 +5,38 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a SearXNG credential that is a user name alone is no longer printed, nor written into the research map;
+  doctor fails Node 24.0.0 to 24.13.0, which read windows-1252 as Latin-1; each route grades a capture by its own
+  evidence - a page that moved itself to a file, a compressed 206, a page of control codes, a Firecrawl page that
+  ended elsewhere; a not-text refusal no longer turns away the Firecrawl route it recommends; Chrome and Edge get the
+  WebRTC switch they read; an HTTPS_PROXY holding a line end is used as Node's fetch uses it; and a Firecrawl CLI that
+  printed its whole answer is kept** (the phase-2 review of the transports, round 3, 2026-11-15, F1 to F11; ADR-0274,
+  ADR-0246, ADR-0230, ADR-0213, ADR-0174 and ADR-0159 amended). SearXNG's refusals and status hid a password only, so
+  an instance URL whose credential is a user name alone - a token given as the user - was printed whole in the 403
+  refusal, which decompose writes into the committed `research/MAP.md`; any userinfo is now shown as `***@`, and the
+  pin over every recorded field covers a user name alone, an empty password and a password alone, the map among
+  them. Node 24.0.0 to 24.13.0 - like 22.13.0 to 22.22.0, 23.4.0 on and 25.0 to 25.3 - decode windows-1252 as
+  Latin-1, so a page's euro signs and curly quotes come back as control characters, and doctor passed them: the
+  floor is "Node 22.22.1+ or 24.13.1+" (the fix, #60893, landed in 22.22.1, 24.13.1 and 25.4.0), doctor fails the
+  builds below it by the defect, and every README and piece of advice names it. On the browser route a page that
+  answered and then sent the browser to a file was refused in the words of a page that is a file, which the
+  collector remembers for 30 days on every route: the refusal names the move now, and is not remembered. A gzip 206
+  whose range held the whole page read "but 5259 bytes arrived" - the decoded count - and was graded partial: the
+  browser route counts the bytes as they arrived, as a range does, and the keyless route quotes no decoded count. A
+  page of control codes under a text/html label, or one holding U+FFFD, is graded partial and says why, where it was
+  kept full. A body refused as not text, whose refusal recommends `--transport firecrawl-cli`, kept that route away
+  from the page for 30 days: the refusal stands for the keyless and browser routes alone. The WebRTC switch the entry
+  below names is read only by content_shell and chrome-headless-shell; Chrome and Edge read
+  `--webrtc-ip-handling-policy`, passed now beside it (not run on a real browser). An `HTTPS_PROXY` holding a carriage
+  return or a line feed, which Node's fetch reads past, was left off, so the keyless route went around a proxy that
+  worked: the fetching children use it, and doctor says that remote collection, whose own proxy setup Node refuses
+  it in, goes direct; its warnings name the requests that go direct, not "the kit's requests", which the browser
+  route's guard did not. On the Firecrawl route a page whose payload says it ended at another URL is graded partial,
+  where it ended named, and a CLI that printed its whole answer and then did not exit is kept, where the page it was
+  charged for was thrown away and bought again. Doctor's browser-route warning for a proxy with no scheme and a raw
+  `%` in its credential names `%25`, and the `http://` form with the credential's place kept. Preflight's verdicts do
+  not move. Fourteen tests added, offline; eleven changed.
+
 - **Fixed: a merge and `git am` into a gated project are judged as `git commit` is, and `--no-verify` still bypasses
   them; no fix the commit gate prints loses a ledger line or a capture paid for; the commit hook reads an escape, both
   variables, a link and a config it cannot see as `lib/machine.mjs` does or stricter; a node that cannot start goes to

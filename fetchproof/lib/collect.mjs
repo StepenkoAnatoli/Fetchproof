@@ -264,7 +264,8 @@ export const DEFAULT_SOURCE_TYPE = 'S';
  * for, again ten minutes later; 2026-10-11: an 11 MB page, a 403 and a PDF were paid for again
  * on every run). A 5xx, a timeout, a rate limit or a transport error is transient and gets no
  * such memory. `transport` names the route about to fetch: a standing 4xx is remembered only
- * when the ledger's failure was that route's. `entries` is the ledger as the caller read it: `collectOne`
+ * when the ledger's failure was that route's, and a body refused as not text is not remembered
+ * for a Firecrawl route, which converts it (fetch-failure.mjs). `entries` is the ledger as the caller read it: `collectOne`
  * reads it once under its lock, and a second reading refused for a moment read as no failure at all.
  */
 export function recentlyGone(root, url, { refreshDays = 30, force = false, now = new Date(), transport = '', entries = null } = {}) {
@@ -272,7 +273,7 @@ export function recentlyGone(root, url, { refreshDays = 30, force = false, now =
   const key = urlKey(url);
   const last = (entries ?? readLedger(root).entries).filter((e) => (e.op === 'fail' || e.op === 'scrape') && e.url && urlKey(e.url) === key).pop();
   if (!last || last.op !== 'fail') return null;
-  const standing = standingFailure(last.error, { sameRoute: Boolean(transport) && last.transport === transport });
+  const standing = standingFailure(last.error, { sameRoute: Boolean(transport) && last.transport === transport, route: transport });
   if (!standing) return null;
   const age = ageInDays(last.at, now);
   if (age === null || (refreshDays >= 0 && age > refreshDays)) return null;

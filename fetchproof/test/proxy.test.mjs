@@ -346,7 +346,7 @@ test('unsupported: the command says its requests go direct, and names the versio
   assert.match(text, /22\.20\.0/);
   // The floor doctor holds a Node to, not the proxy switch's: 22.21.0 to 22.22.0 honour the proxy and fail
   // doctor (the phase-2 review of the transports, round 2, 2026-11-14, F12).
-  assert.match(text, /Install Node 22\.22\.1 or newer on the 22 line, or Node 24 or 26, from nodejs\.org\./, `the operator is not told which version fixes it: ${text}`);
+  assert.match(text, /Install Node 22\.22\.1 or newer on the 22 line, Node 24\.13\.1 or newer on the 24 line, or Node 26, from nodejs\.org\./, `the operator is not told which version fixes it: ${text}`);
 });
 
 test('none: with no proxy, nothing is turned on and nothing restarts', async () => {
@@ -540,19 +540,23 @@ test('a proxy value holding a line end, or a % that begins no escape, is left of
   const at = `fpuser:${FAKE_PASSWORD}@proxy.corp:3128`;
   const lineEnd = /carriage return or a line feed/;
   const percent = /% that begins no percent-escape/;
-  for (const [name, value, why] of [
+  // The fourth member: a fetching child's Node reads the value - the https pair, whose line end its fetch reads past
+  // (the phase-2 review of the transports, round 3, 2026-11-15, F8) - so `fetchEnv` turns the switch on for it, and a
+  // command's own proxy setup still refuses it.
+  for (const [name, value, why, fetchReads = false] of [
     ['HTTP_PROXY', `http://${at}${CR}`, lineEnd],
     ['HTTP_PROXY', `http://${at}${LF}`, lineEnd],
     ['http_proxy', `http://${at}${CR}${LF}`, lineEnd],
     ['HTTP_PROXY', `http://fpuser:${FAKE_PASSWORD}@proxy.co${CR}rp:3128`, lineEnd],
-    ['HTTPS_PROXY', `http://${at}${CR}${LF}`, lineEnd],
+    ['HTTPS_PROXY', `http://${at}${CR}${LF}`, lineEnd, true],
     ['HTTPS_PROXY', 'http://fpuser:50%off@proxy.corp:3128', percent],
     ['HTTP_PROXY', 'http://a%zz@proxy.corp:3128', percent],
   ]) {
     const env = { [name]: value };
     const label = JSON.stringify(value);
     assert.equal(runtime.unusableProxy(env), name, `${label}: Node refuses it, and the kit took it for a proxy`);
-    assert.equal(fetchEnv(env).NODE_USE_ENV_PROXY, undefined, `${label}: the switch was turned on for a value Node refuses`);
+    assert.equal(fetchEnv(env).NODE_USE_ENV_PROXY, fetchReads ? '1' : undefined,
+      fetchReads ? `${label}: a value Node's fetch uses was left off` : `${label}: the switch was turned on for a value Node refuses`);
     assert.equal(planFor(env, { version: '24.21.0', setGlobal: SWITCH }), 'invalid', label);
     const written = [];
     const got = await honourEnvProxy({
@@ -584,6 +588,30 @@ test('LIVE: a keyless fetch behind a proxy value Node refuses fails in one line 
     assert.equal(page.ok, false, label);
     assert.ok(!JSON.stringify(page).includes(FAKE_PASSWORD), `${label}: the password reached the fetch's answer: ${page.error}`);
     assert.ok(![CR, LF].some((end) => page.error.includes(end)), `${label}: the error is not one line: ${JSON.stringify(page.error)}`);
+  }
+});
+
+// The phase-2 review of the transports, round 3 (2026-11-15), F8: ca9b960 left off an HTTPS_PROXY that holds a carriage
+// return or a line feed, as it leaves off an HTTP_PROXY that does, on a premise true of the http pair alone - Node's fetch
+// reads the https pair through WHATWG's URL parser, which drops the line end, and `node:http`, which the keyless child
+// loads, reads only the http pair. The keyless route went direct around a proxy that worked; on a network that lets
+// traffic out only through it, every fetch failed. Its https request reaches the proxy now, and nothing holds the password.
+test('LIVE: a keyless fetch goes through an HTTPS_PROXY that holds a line end, as Node\'s fetch reads it', async () => {
+  if (!CAPABLE) { onlyWarns(); return; }
+  const proxy = await standInProxy();
+  try {
+    for (const end of [CR, LF, `${CR}${LF}`]) {
+      const port = await closedPort();
+      const before = proxy.seen().length;
+      const env = { ...hostEnv(tempDir('fp-proxy-https-cr-')), HTTPS_PROXY: `${proxy.url.replace('//', `//fpuser:${FAKE_PASSWORD}@`)}${end}` };
+      const page = httpKeyless.scrape(`https://127.0.0.1:${port}/page`, { env, timeout: 30_000 });
+      const label = JSON.stringify(end);
+      assert.ok(proxy.seen().slice(before).some((e) => e.kind === 'connect' && e.authority === `127.0.0.1:${port}`),
+        `${label}: the https request went around the proxy: ${page.error}`);
+      assert.ok(!JSON.stringify(page).includes(FAKE_PASSWORD), `${label}: the password reached the fetch's answer: ${page.error}`);
+    }
+  } finally {
+    proxy.close();
   }
 });
 
@@ -634,5 +662,36 @@ test('what a fetch child, the browser or the Firecrawl CLI says is recorded with
     const said = result.error?.message ?? result.error;
     assert.ok(!JSON.stringify(result).includes(FAKE_PASSWORD) && !String(said).includes(FAKE_PASSWORD), `${who}: a field holds the password: ${JSON.stringify({ ...result, said })}`);
     assert.ok(typeof said === 'string' && said && ![CR, LF].some((end) => said.includes(end)), `${who}: not one line: ${JSON.stringify(said)}`);
+  }
+});
+
+// The phase-2 review of the transports, round 3 (2026-11-15), F1, as a class: a credential that is a user name alone was
+// shown whole - the SearXNG module's own refusals and status masked a password only - and `withoutSecrets` read a user with
+// an empty password, `token:@`, as no secret. Pinned over the shapes the kit is given: a user name alone, a user name with
+// an empty password, a password alone, and a token as the user beside a password, from the environment and the config.
+test('a URL credential of any shape, a user name alone among them, is in no field the kit records', () => {
+  const token = 'plain-fake-searx-user';
+  const refused = () => ({ ok: false, statusCode: 403, error: 'searxng returned HTTP 403' });
+  for (const userinfo of [token, `${token}:`, `:${token}`, `${token}:x-basic`]) {
+    const instance = `http://${userinfo}@searx.local:8888/`;
+    const env = { PATH: process.env.PATH ?? '', SEARXNG_URL: instance, HTTP_PROXY: `http://${userinfo}@proxy.corp:3128` };
+    const results = [
+      ['SearXNG, a 403 from the environment\'s instance', searxng.search('q', { env, config: null, job: refused })],
+      ['SearXNG, a 403 from the config\'s instance', searxng.search('q', { env: { PATH: env.PATH }, config: { searxngUrl: instance }, job: refused })],
+      ['SearXNG, a scheme it does not fetch', searxng.search('q', { env: { SEARXNG_URL: `htp://${userinfo}@searx.local` }, config: null, job: () => assert.fail('sent') })],
+      ['SearXNG, no scheme at all', searxng.search('q', { env: { SEARXNG_URL: `${userinfo}@searx.local:8888` }, config: null, job: () => assert.fail('sent') })],
+      ['SearXNG status, from the environment', searxng.status({ env })],
+      ['SearXNG status, from the config', searxng.status({ env: {}, config: { searxngUrl: instance } })],
+      ['the request URL\'s refusal', (() => { try { searxng.requestUrl(`htp://${userinfo}@searx.local`, 'q'); return {}; } catch (err) { return { error: err.message }; } })()],
+      ['a URL in another program\'s words', { error: runtime.withoutSecrets(`GET ${instance}search refused, and ${env.HTTP_PROXY} too`, env) }],
+    ];
+    // A program that quotes the secret outside a URL: the user name is the secret where there is no password.
+    if (!userinfo.includes(':') || userinfo.endsWith(':') || userinfo.startsWith(':')) {
+      results.push(['the SearXNG child, dead', searxng.runJob({ kind: 'searxng-search' }, { env, spawn: () => ({ status: 1, signal: null, stdout: '', stderr: `Error: the instance refused ${token}` }) })]);
+      results.push(['a fetch child, dead', httpKeyless.scrape('https://x.invalid/page', { env, spawn: () => ({ status: 1, signal: null, stdout: '', stderr: `Error: the proxy refused ${token}` }) })]);
+    }
+    for (const [who, result] of results) {
+      assert.ok(!JSON.stringify(result).includes(token), `${JSON.stringify(userinfo)}, ${who}: a field holds the credential: ${JSON.stringify(result)}`);
+    }
   }
 });

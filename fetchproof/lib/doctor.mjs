@@ -21,7 +21,7 @@ import { readOverrides, malformedOverridesDetail } from './corpus.mjs';
 import { probeFirecrawl, selectTransport, TRANSPORT_NAMES, SEARCH_PROVIDER_NAMES } from './transport.mjs';
 import { loadConfig, configPath, CONFIG_KEY_HOLDS } from './machine.mjs';
 import { cliInstallSpec, cliCompatibility } from './firecrawl.mjs';
-import { nodeLine, nodeHonoursEnvProxy, proxyFor, unusableProxy, proxyRemedy, envProxyChoice, internalRedirectsSetting, INTERNAL_REDIRECTS_VARIABLE, INSTALL_STATED_FLOOR } from './runtime.mjs';
+import { nodeLine, nodeHonoursEnvProxy, proxyFor, unusableProxy, unusableForFetch, proxyRemedy, envProxyChoice, internalRedirectsSetting, INTERNAL_REDIRECTS_VARIABLE, INSTALL_STATED_FLOOR } from './runtime.mjs';
 import { upstreamRefusal, parseUpstream } from './browser-guard.mjs';
 import { verifyBundle, bundleSummary } from './bundle.mjs';
 import {
@@ -135,24 +135,33 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
   // (independent audit 2026-11-04, U02).
   const viaHttps = proxyFor('https:', env);
   const viaHttp = proxyFor('http:', env);
-  const unusable = unusableProxy(env);
+  // A value the fetching children cannot use either, and one only a command's own proxy setup refuses - a line end in
+  // the https pair, which Node's fetch reads past (`unusableForFetch`). Both had been "the kit's requests go direct",
+  // which the browser route's guard and, for the second, every fetching child did not (the phase-2 review of the
+  // transports, round 3, 2026-11-15, F8).
+  const unusable = unusableForFetch(env);
+  const setupRefuses = unusable ? null : unusableProxy(env);
   if (unusable) {
     // Why Node cannot use it, and what to do about that cause: a line end, a raw % in the credential (the phase-2
     // review of the transports, round 2, 2026-11-14, F1 and F2), or a value that is not an origin.
     const { why, fix } = proxyRemedy(env[unusable], unusable);
-    out.push(f('warn', 'proxy', `${unusable} is set to a value Node cannot use as a proxy (${why}) - the kit's requests go direct`, fix));
+    out.push(f('warn', 'proxy', `${unusable} is set to a value Node cannot use as a proxy (${why}) - keyless pages, search requests and remote collection go direct`, fix));
   } else if (viaHttps && envProxyChoice({ env, execArgv }) === false) {
     out.push(f('warn', 'proxy',
       'NODE_USE_ENV_PROXY is set to a value other than 1, or --no-use-env-proxy was selected; the kit leaves the proxy off and requests go direct',
       'unset NODE_USE_ENV_PROXY or set it to 1, and remove --no-use-env-proxy from Node startup options'));
+  } else if (viaHttps && !nodeHonoursEnvProxy(nodeVersion)) {
+    out.push(f('warn', 'proxy',
+      `${viaHttps.name} is set, but node ${nodeVersion} cannot send requests through it - keyless pages, search requests and remote collection go around the proxy, and fail with an error that names no proxy`,
+      // The floor the node finding beside it states: 22.21.0 to 22.22.0 send through a proxy and fail that finding
+      // (the phase-2 review of the transports, round 2, 2026-11-14, F12).
+      INSTALL_STATED_FLOOR));
+  } else if (setupRefuses) {
+    out.push(f('warn', 'proxy', `${setupRefuses} holds a carriage return or a line feed - keyless pages and search requests are not affected, Node's fetch `
+      + 'reading the value without it, but Node refuses it where a command sets up its own proxy, so remote collection goes direct',
+    proxyRemedy(env[setupRefuses], setupRefuses).fix));
   } else if (viaHttps) {
-    out.push(nodeHonoursEnvProxy(nodeVersion)
-      ? f('pass', 'proxy', proxyRoutes(viaHttps, viaHttp, nodeVersion))
-      : f('warn', 'proxy',
-        `${viaHttps.name} is set, but node ${nodeVersion} cannot send requests through it - keyless pages, search requests and remote collection go around the proxy, and fail with an error that names no proxy`,
-        // The floor the node finding beside it states: 22.21.0 to 22.22.0 send through a proxy and fail that finding
-        // (the phase-2 review of the transports, round 2, 2026-11-14, F12).
-        INSTALL_STATED_FLOOR));
+    out.push(f('pass', 'proxy', proxyRoutes(viaHttps, viaHttp, nodeVersion)));
   }
   // The browser route reads the same variables, and its guard speaks only plain HTTP to a proxy:
   // an https:// or SOCKS one refuses every render at its start (ADR-0198). With that route chosen,
@@ -173,8 +182,14 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
       try { parseUpstream(r.value); return false; } catch (err) { cause = err; return true; }
     });
     const where = refused?.name ?? 'the proxy variable';
+    // A % that begins no escape is the refusal's cause whatever else Node finds in the value: the %25 remedy always, and
+    // the http:// spelling beside it only for a value Node reads as no origin, its credential kept in its place. Node's
+    // remedy alone had told a scheme-less value to take the http:// form: written with its credential, the guard refused
+    // it again and only then named %25; written as the bare template, the credential was gone (the phase-2 review of the
+    // transports, round 3, 2026-11-15, F11).
+    const percent = `write each % in the user name or password of ${where} as %25`;
     const remedy = cause instanceof URIError
-      ? (proxyRemedy(refused.value, where)?.fix ?? `write each % in the user name or password of ${where} as %25`)
+      ? `${percent}${proxyRemedy(refused.value, where)?.problem === 'shape' ? `, and write ${where} as http://user:password@host:port` : ''}`
       : `name the proxy's http:// address in ${where} if it has one`;
     out.push(f('warn', 'proxy',
       `the browser transport (${env.FETCHPROOF_TRANSPORT ? 'FETCHPROOF_TRANSPORT' : 'machine config'}) refuses every render behind this proxy: ${refusal}`,

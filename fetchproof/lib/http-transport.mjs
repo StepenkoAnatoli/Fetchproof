@@ -711,8 +711,12 @@ export function unframedReason(framed) {
  * 2026-11-14).
  */
 function transitReasons(job) {
-  const bodyBytes = Number.isFinite(job.bodyBytes) ? job.bodyBytes : null;
-  return [compressedReason(job), partialContentReason(job.statusCode, job.contentRange, bodyBytes), unframedReason(job.framed)].filter(Boolean);
+  // The child counts the bytes after fetch decoded them, and a range counts the coded ones (RFC 9110, 14.4 and 8.4): a body
+  // sent with a content coding has no count to hold its range to, and the decoded one had been quoted as what arrived (the
+  // phase-2 review of the transports, round 3, 2026-11-15, F4).
+  const coded = compressedReason(job);
+  const bodyBytes = Number.isFinite(job.bodyBytes) && !coded ? job.bodyBytes : null;
+  return [coded, partialContentReason(job.statusCode, job.contentRange, bodyBytes), unframedReason(job.framed)].filter(Boolean);
 }
 
 /**
@@ -723,7 +727,7 @@ function transitReasons(job) {
  * kept, graded full (the phase-2 review of the transports, round 2, 2026-11-14, F15). Refused in ADR-0105's words, so
  * the refusal is the standing one (`fetch-failure.mjs`).
  */
-const BINARY_PROBE = 8000;
+export const BINARY_PROBE = 8000;
 const holdsNul = (text) => String(text ?? '').slice(0, BINARY_PROBE).includes(String.fromCharCode(0));
 
 // ---------------------------------------------------------------- the adapter

@@ -180,25 +180,30 @@ test('the Python floor is one number: the code, both READMEs and every CI pin ag
 // and doctor passed 22.0.0 to 22.12.0 - `nodeLine` failed a 22 only for the windows-1252 defect
 // (ADR-0159) - so it said READY below the floor the kit states. The floor is one statement now:
 // every document states the same one, doctor fails a Node below it and passes one at it, and its
-// finding names it in the documents' words (ADR-0230).
+// finding names it in the documents' words (ADR-0230). Its second half is a build, not a line, since
+// the phase-2 review of the transports, round 3 (2026-11-15), F2: "24+" took in 24.0.0 to 24.13.0,
+// which lose windows-1252; the build below each half fails, and each half passes.
 test('the Node floor every README states is the one doctor holds a Node to, in the same words', () => {
   const stated = new Set();
   for (const file of [ROOT_README, KIT_README, path.join(REPO, 'CONTRIBUTING.md')]) {
     const text = fs.readFileSync(file, 'utf8').replaceAll('**', '').split(String.fromCharCode(10)).map((line) => line.trim()).join(' ');
-    const floors = [...text.matchAll(/Node[ ]+(22[.][0-9]+[.][0-9]+)[+][ ]+or[ ]+([0-9]+)[+]/g)].map((m) => `Node ${m[1]}+ or ${m[2]}+`);
+    const floors = [...text.matchAll(/Node[ ]+(22[.][0-9]+[.][0-9]+)[+][ ]+or[ ]+([0-9]+(?:[.][0-9]+[.][0-9]+)?)[+]/g)].map((m) => `Node ${m[1]}+ or ${m[2]}+`);
     assert(floors.length, `${file} states no Node floor`);
     for (const floor of floors) stated.add(floor);
   }
   assertEqual(stated.size, 1, `the documents state more than one Node floor (${[...stated].join(', ')})`);
   const [floor] = stated;
-  const [, line22, next] = floor.match(/Node (22[.][0-9]+[.][0-9]+)[+] or ([0-9]+)[+]/);
-  const [major, minor, patch] = line22.split('.').map(Number);
-  const below = patch > 0 ? `${major}.${minor}.${patch - 1}` : `${major}.${minor - 1}.0`;
-  for (const version of ['22.0.0', below]) {
+  const [, line22, next] = floor.match(/Node (22[.][0-9]+[.][0-9]+)[+] or ([0-9]+(?:[.][0-9]+[.][0-9]+)?)[+]/);
+  const full = (version) => [...version.split('.'), '0', '0'].slice(0, 3).join('.');
+  const before = (version) => {
+    const [major, minor, patch] = full(version).split('.').map(Number);
+    return patch > 0 ? `${major}.${minor}.${patch - 1}` : minor > 0 ? `${major}.${minor - 1}.0` : null;
+  };
+  for (const version of ['22.0.0', before(line22), before(next)].filter(Boolean)) {
     assertEqual(nodeLine(version).level, 'fail', `the documents state ${floor}, and doctor's node line for ${version}`);
   }
   assert(nodeLine('22.0.0').detail.includes(floor), `doctor's finding below the floor does not name ${floor}: ${nodeLine('22.0.0').detail}`);
-  for (const version of [line22, `${next}.0.0`]) {
+  for (const version of [line22, full(next)]) {
     assertEqual(nodeLine(version).level, 'pass', `the documents state ${floor}, and doctor's node line for ${version}`);
   }
 });
@@ -482,7 +487,7 @@ test('below the Node floor selftest refuses before any test runs, exit 2, naming
   // The advice names the floor doctor holds a Node to, not "Node 22+" (the fresh-eyes review of
   // the transport fixes, 2026-11-09, F4), and no LTS phase (the phase-2 review of the transports,
   // round 2, 2026-11-14, F11).
-  assert.match(old.stderr, /install Node 22\.22\.1 or newer on the 22 line, or Node 24 or 26, from nodejs\.org, then reopen the terminal/);
+  assert.match(old.stderr, /install Node 22\.22\.1 or newer on the 22 line, Node 24\.13\.1 or newer on the 24 line, or Node 26, from nodejs\.org, then reopen the terminal/);
   assert.doesNotMatch(old.stdout, /passed, /, 'tests ran under a refused Node');
   const floor = spawnSync(process.execPath, [selftest, 'canonical-float-policy'], {
     cwd: path.resolve(KIT_ROOT, '..'), encoding: 'utf8', timeout: 120_000, env: { ...base, FETCHPROOF_TEST_NODE_VERSION: '22.0.0' },
@@ -498,9 +503,9 @@ test('below the Node floor selftest refuses before any test runs, exit 2, naming
 test('the advice given to a Node below 22 names only builds doctor passes, and the enforced floor stays', () => {
   const advice = checkNode('20.11.0').fix;
   assert.equal(advice, `${nodeLine('22.0.0').fix}, then reopen the terminal`, 'the two messages for one floor say different things');
-  assert.match(advice, /22\.22\.1 or newer on the 22 line, or Node 24/, advice);
+  assert.match(advice, /22\.22\.1 or newer on the 22 line, Node 24\.13\.1 or newer on the 24 line/, advice);
   assert.doesNotMatch(advice, /22\+/, advice);
-  for (const named of ['22.22.1', '24.0.0']) assert.equal(nodeLine(named).level, 'pass', `${named}, which the advice names, fails doctor`);
+  for (const named of ['22.22.1', '24.13.1']) assert.equal(nodeLine(named).level, 'pass', `${named}, which the advice names, fails doctor`);
   assert.equal(checkNode('22.0.0').ok, true, 'the floor checkNode enforces moved');
   assert.equal(checkNode('21.7.3').ok, false);
 });
@@ -515,7 +520,10 @@ test('every Node version a kit message advises passes doctor, and no advice name
   const written = [];
   await honourEnvProxy({ env: { https_proxy: 'http://p:1' }, version: '22.20.0', setGlobal: null, execArgv: [],
     spawn: () => assert.fail('no restart can help this Node'), stderr: { write: (text) => written.push(text) } });
-  const advice = [checkNode('20.11.0').fix, nodeLine('20.11.0').fix, nodeLine('22.12.0').fix, nodeLine('22.13.0').fix, nodeLine('23.11.1').fix, written.join('')];
+  // The odd line's advice (25.4.0) and the 24 line's defect (24.6.0) since the phase-2 review of the transports, round 3
+  // (2026-11-15), F2: "Node 24" in the advice took in 24.0.0 to 24.13.0, which lose windows-1252.
+  const advice = [checkNode('20.11.0').fix, nodeLine('20.11.0').fix, nodeLine('22.12.0').fix, nodeLine('22.13.0').fix, nodeLine('23.11.1').fix,
+    nodeLine('24.6.0').fix, nodeLine('25.4.0').fix, written.join('')];
   for (const said of advice) {
     assert.doesNotMatch(said, /\b(?:Active|Maintenance|Current) LTS\b|\(LTS\)/, `the advice names a release phase: ${said}`);
     const named = [...said.matchAll(/Node (\d+(?:\.\d+){0,2})|\bor (\d+)\b/g)].map((m) => m[1] ?? m[2]);

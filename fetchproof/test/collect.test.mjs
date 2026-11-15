@@ -1544,6 +1544,41 @@ test('a page the kit refused for what it is, is not fetched again within the ref
   assert.ok(lines.some((l) => /^ {2}refused {3}https:\/\/x\.invalid\/report\.pdf - refused on /.test(l)), lines.join('\n'));
 });
 
+// The phase-2 review of the transports, round 3 (2026-11-15), F5: a body refused as not text sends the operator to the
+// Firecrawl route ("Fetch it with --transport firecrawl-cli, which converts documents such as PDFs to text"), and the
+// collector then turned that route away from the page for 30 days: only --force got it, which asks again for every
+// page of a plan. The refusal stands for the routes that keep a body as text, and is not told to a Firecrawl route.
+test('a body refused as not text is not remembered for the Firecrawl routes its refusal sends the operator to', async () => {
+  const { recentlyGone } = await import('../lib/collect.mjs');
+  const { standingFailure } = await import('../lib/fetch-failure.mjs');
+  const dir = makeProject();
+  const tail = 'Fetch it with --transport firecrawl-cli, which converts documents such as PDFs to text, or cite an HTML page that carries the same text.';
+  const refusals = {
+    'https://x.invalid/report.pdf': ['http-keyless', `the response is application/pdf, which is not text - the keyless transport cannot keep a faithful copy of it. ${tail}`],
+    'https://x.invalid/blob': ['http-keyless', `the response is labelled text/plain and holds NUL bytes, which is not text - the keyless transport cannot keep a faithful copy of it. ${tail}`],
+    'https://x.invalid/viewer': ['browser', `the response is application/pdf, which is not text - the browser transport cannot keep a faithful copy of it. ${tail}`],
+  };
+  for (const [url, [route, error]] of Object.entries(refusals)) {
+    collectOne(dir, url, { runScrape: (u) => ({ ok: false, url: u, error, transport: route, cmd: 'stub' }), corpus: readCorpus(dir), transportName: route });
+  }
+  for (const url of Object.keys(refusals)) {
+    for (const route of ['http-keyless', 'browser']) {
+      assert.match(recentlyGone(dir, url, { transport: route })?.reason ?? 'not remembered', /^refused on \d{4}-\d{2}-\d{2}: the response is not text - not fetched again/, `${url}, asked as ${route}`);
+    }
+    for (const route of ['firecrawl-cli', 'firecrawl-cli-anonymous']) {
+      assert.equal(recentlyGone(dir, url, { transport: route }), null, `${url}: the ${route} route was turned away from a page it converts`);
+    }
+  }
+  let calls = 0;
+  const converted = collectOne(dir, 'https://x.invalid/report.pdf', { corpus: readCorpus(dir), transportName: 'firecrawl-cli',
+    runScrape: (url) => { calls += 1; return { ok: true, url, title: 'Report', markdown: PAGE, statusCode: 200, transport: 'firecrawl-cli', completeness: 'full', omitted: '', cmd: 'stub' }; } });
+  assert.equal(converted.status, 'collected', JSON.stringify(converted));
+  assert.equal(calls, 1);
+  // What a page is on every route still stands for a Firecrawl route: a 404, a capture over the size one may hold.
+  assert.deepEqual(standingFailure('HTTP 404', { route: 'firecrawl-cli' }), { status: 'gone', why: 'answered HTTP 404' });
+  assert.deepEqual(standingFailure('the rendered page is larger than 8 MiB - not kept (ADR-0082)', { route: 'firecrawl-cli' }), { status: 'refused', why: 'over the size a capture may hold' });
+});
+
 // Review of ADR-0174 (2026-10-18): GitHub answers a keyless client `403 ... API rate limit
 // exceeded`, which the wait loop treats as a rate limit; remembered as a standing 403 it would
 // have kept every route away from the page for 30 days. And a proxy's own 405 or 407 is its

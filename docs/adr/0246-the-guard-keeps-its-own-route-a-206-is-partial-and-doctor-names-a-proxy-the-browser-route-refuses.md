@@ -287,3 +287,57 @@ Rejected:
   (ADR-0114, ADR-0118): a rebinding resolver could point it inward after the judgement.
 - **For F5: turn WebRTC off.** Not looked for: the policy flag is the one Chromium's source names for keeping
   WebRTC to a proxy (the verifier's reading), and a page that uses WebRTC still renders under it.
+
+## Amendment, 2026-11-15 - the WebRTC switch Chrome and Edge read, and a CLI that printed its whole answer
+
+The phase-2 review of the transports, round 3 (2026-11-15, read at `ca9b960`), found point 7 of the amendment of
+2026-11-14 wrong as built (F7, a regression of `ca9b960`) and decision 6 narrower than its own reason (F10), each
+checked again at `ca9b960` before it was fixed.
+
+1. **Point 7's switch is not the one Chrome and Edge read** (F7). `--force-webrtc-ip-handling-policy` is read by
+   content_shell (content/shell/browser/shell.cc) and by chrome-headless-shell
+   (headless/lib/browser/headless_web_contents_impl.cc); Chrome 154.0.8037.98 and Edge 154.0.4258.62 do not
+   hold its name - a scan of chrome.dll and msedge.dll and of every program file beside them, in ASCII and
+   UTF-16, by the review and its verifier - and so ignored it, and a page's STUN still went to any address it
+   named, around the guard. Chrome's own switch is `--webrtc-ip-handling-policy` (`kWebRtcIPHandlingPolicy`,
+   chrome/common/chrome_switches.h), which ChromeCommandLinePrefStore turns into the `webrtc.ip_handling_policy`
+   preference the renderer is given (chrome/browser/renderer_preferences_util.cc); its name is in both binaries. `browserArgs`
+   passes both switches with `disable_non_proxied_udp`: each build reads the one it knows and ignores the other.
+   Point 7's words, the index row and the map row said the escape was closed; they are corrected. Not run on a
+   real browser: a WebRTC render announces itself on the LAN, and the review's live test - a loopback page
+   opening an RTCPeerConnection to a STUN listener on a loopback UDP port, which must receive nothing - is the
+   check still to run.
+2. **Decision 6 keeps a CLI that printed its whole answer** (F10). A CLI that printed a complete scrape payload
+   and its receipt and then kept a handle open past the deadline - a wrapper, a later CLI, a child it left
+   running - was stopped, and `exec` kept nothing a run with no exit status had printed: `scrape` failed "gave no
+   answer within 120s", the ledger recorded a failure, and the next run bought the page again (the published
+   1.25.3 returns after printing; the review ran a stand-in behind a real `.cmd` shim). A stopped `scrape`,
+   `search` or `map` whose stdout is one JSON object or array, whole, is the CLI's answer, read as one; a stdout
+   that is not - cut short, a banner, nothing - keeps the stop's words, and a stopped `--status` is the stop, as
+   the amendment of 2026-11-14 says (point 5).
+
+Rejected:
+
+- **For F7: pass Chrome's switch alone.** A `FETCHPROOF_BROWSER` naming a chrome-headless-shell build reads only
+  the other (the review's verifier); the switch a build does not know costs nothing.
+- **For F7: the `WebRtcIPHandling` enterprise policy instead of a switch.** A policy is the machine's own
+  configuration, read from outside the render's throwaway profile, and would reach the operator's own browser.
+- **For F10: take the first JSON value in stdout, as `parsePayload` does for a CLI that exited.** A run stopped
+  while it printed leaves a value that does not close, and an inner object that does - a `metadata` block - would
+  be read as the payload; a stopped run is judged by its output alone, so the whole of it must be the answer.
+- **For F10: keep a stopped `--status` that printed something.** Its output is lines, not JSON, and a stopped
+  status did not say whether the CLI is logged in.
+
+Consequences:
+
+- A Chrome or Edge render keeps WebRTC to the proxy as point 7 meant: UDP only through a proxy that carries it,
+  which the guard does not, and TCP through the guard, judged.
+- A stopped paid call that printed its whole answer is a capture or a set of results, as any answered call is,
+  and not a failure the next run pays for again.
+- Not covered: a Chromium build that reads neither switch; a stopped CLI that printed something after its JSON on
+  stdout, which keeps the stop's words.
+
+Trigger to revisit:
+
+- Chrome or Edge renames or drops `--webrtc-ip-handling-policy`: a strings scan of the new build is the check.
+- The review's live STUN test is run on a real browser: its result is recorded here.

@@ -1751,7 +1751,7 @@ test('behind a proxy, a Node that cannot use it is named, with the version to mo
   // The floor the node finding beside it states: "Node 22.21 or later on the 22 line" took in 22.21.0
   // to 22.22.0, which send through a proxy and fail that finding (the phase-2 review of the
   // transports, round 2, 2026-11-14, F12).
-  assert.match(old.fix, /22\.22\.1 or newer on the 22 line, or Node 24 or 26/, `the operator is not told the version that fixes it: ${old.fix}`);
+  assert.match(old.fix, /22\.22\.1 or newer on the 22 line, Node 24\.13\.1 or newer on the 24 line, or Node 26/, `the operator is not told the version that fixes it: ${old.fix}`);
   assert.doesNotMatch(old.fix, /22\.21/, old.fix);
   assert.match(old.detail, /search requests/, 'the finding must name every path the proxy carries, not only the keyless one');
   assert.match(old.detail, /remote collection/);
@@ -1840,22 +1840,45 @@ test('with the browser route chosen, doctor warns of a proxy its guard refuses, 
 // "node sends the kit's requests through it" - while Node refused it and every keyless fetch died, the
 // first quoting the password into the ledger. Each warns now, by its cause, with the remedy for that
 // cause and never the password.
+// A line end is the http pair's here: the https pair's is the next test's (round 3, F8). And the requests that go direct
+// are named: the browser route's guard reads past a line end, and used the proxy "the kit's requests" went around.
 test('doctor warns of a proxy value Node refuses, by its cause, with that cause\'s remedy and never the password', () => {
   const password = 'plain-fake-pass';
   const CR = String.fromCharCode(13);
-  for (const [value, why, fix] of [
-    [`http://fpuser:${password}@proxy.corp:3128${CR}`, /\(it holds a carriage return or a line feed, which Node refuses in a proxy URL\)/,
-      /^remove the carriage return or line feed from HTTPS_PROXY/],
-    ['http://fpuser:50%off@proxy.corp:3128', /\(its user name or password holds a % that begins no percent-escape, which Node cannot decode\)/,
+  for (const [name, value, why, fix] of [
+    ['HTTP_PROXY', `http://fpuser:${password}@proxy.corp:3128${CR}`, /\(it holds a carriage return or a line feed, which Node refuses in a proxy URL\)/,
+      /^remove the carriage return or line feed from HTTP_PROXY/],
+    ['HTTPS_PROXY', 'http://fpuser:50%off@proxy.corp:3128', /\(its user name or password holds a % that begins no percent-escape, which Node cannot decode\)/,
       /^write each % in the user name or password of HTTPS_PROXY as %25$/],
   ]) {
-    const finding = find(nodeFindings('24.21.0', { HTTPS_PROXY: value }), 'proxy');
+    const finding = find(nodeFindings('24.21.0', { [name]: value }), 'proxy');
     assert.equal(finding.severity, 'warn', `${JSON.stringify(value)} was reported as working: ${finding.detail}`);
-    assert.match(finding.detail, /^HTTPS_PROXY is set to a value Node cannot use as a proxy /, finding.detail);
+    assert.ok(finding.detail.startsWith(`${name} is set to a value Node cannot use as a proxy `), finding.detail);
     assert.match(finding.detail, why, finding.detail);
+    assert.ok(finding.detail.endsWith(' - keyless pages, search requests and remote collection go direct'), finding.detail);
     assert.match(finding.fix, fix, finding.fix);
     assert.ok(!`${finding.detail} ${finding.fix}`.includes(password), 'doctor printed the proxy password');
   }
+});
+
+// The phase-2 review of the transports, round 3 (2026-11-15), F8: a line end in HTTPS_PROXY was "a value Node cannot use as
+// a proxy - the kit's requests go direct", and the kit left the proxy off, while Node's fetch reads the https pair past
+// one and used it: the keyless route went direct around a proxy that worked. The fetching children use it now; only a
+// command that sets up its own proxy - remote collection - is refused it by Node, and doctor says that.
+test('a line end in HTTPS_PROXY is named as sending remote collection direct, and pages and searches as not affected', () => {
+  const password = 'plain-fake-pass';
+  const [CR, LF] = [String.fromCharCode(13), String.fromCharCode(10)];
+  for (const [name, end] of [['HTTPS_PROXY', CR], ['https_proxy', LF], ['HTTPS_PROXY', `${CR}${LF}`]]) {
+    const finding = find(nodeFindings('24.21.0', { [name]: `http://fpuser:${password}@proxy.corp:3128${end}` }), 'proxy');
+    assert.equal(finding.severity, 'warn', finding.detail);
+    assert.equal(finding.detail, `${name} holds a carriage return or a line feed - keyless pages and search requests are not affected, Node's fetch `
+      + 'reading the value without it, but Node refuses it where a command sets up its own proxy, so remote collection goes direct');
+    assert.match(finding.fix, new RegExp(`^remove the carriage return or line feed from ${name} `), finding.fix);
+    assert.ok(!`${finding.detail} ${finding.fix}`.includes(password), 'doctor printed the proxy password');
+  }
+  // A Node that cannot use a proxy at all, or a startup choice that leaves it off, is said first, as before.
+  assert.match(find(nodeFindings('22.20.0', { HTTPS_PROXY: `http://proxy.corp:3128${CR}` }), 'proxy').detail, /^HTTPS_PROXY is set, but node 22\.20\.0 cannot send requests through it/);
+  assert.match(find(nodeFindings('24.21.0', { HTTPS_PROXY: `http://proxy.corp:3128${CR}`, NODE_USE_ENV_PROXY: '0' }), 'proxy').detail, /^NODE_USE_ENV_PROXY is set to a value other than 1/);
 });
 
 // The same review, F10, a regression of the fix for F3 of the fresh-eyes review: with the browser
@@ -1872,6 +1895,20 @@ test('the browser route\'s proxy warning gives the remedy for the refusal\'s cau
   // The scheme the guard cannot speak to keeps the http:// remedy, named with its variable.
   const tls = browserWarning({ HTTPS_PROXY: 'https://proxy.corp:8443' });
   assert.match(tls.fix, /^name the proxy's http:\/\/ address in HTTPS_PROXY if it has one, or collect with another transport/, tls.fix);
+});
+
+// The phase-2 review of the transports, round 3 (2026-11-15), F11: a scheme-less proxy whose password holds a raw % -
+// `fpuser:50%off@proxy.corp:3128` - was told only "write HTTPS_PROXY as http://host:port", Node's remedy for the value's
+// shape and not the guard's cause: written with its credential the guard refused it again, and only then named %25;
+// written as the template, the credential was gone. The %25 remedy is given always, the http:// form beside it with the
+// credential's place kept.
+test('the browser route\'s warning for a scheme-less proxy with a raw % in its credential names %25, and keeps the credential\'s place', () => {
+  const browserWarning = (env) => nodeFindings('24.21.0', { FETCHPROOF_TRANSPORT: 'browser', no_proxy: undefined, NO_PROXY: undefined, ...env })
+    .filter((x) => x.name === 'proxy').find((x) => x.detail.startsWith('the browser transport'));
+  const bare = browserWarning({ HTTPS_PROXY: 'fpuser:50%off@proxy.corp:3128' });
+  assert.ok(bare, 'the browser route\'s refusal went unsaid');
+  assert.match(bare.fix, /^write each % in the user name or password of HTTPS_PROXY as %25, and write HTTPS_PROXY as http:\/\/user:password@host:port, or collect with another transport/, bare.fix);
+  assert.ok(!`${bare.detail} ${bare.fix}`.includes('50%off'), 'doctor printed the password');
 });
 
 // The same review, F4: a `firecrawl --status` stopped at its 120 s deadline - an API that accepts and
@@ -1921,14 +1958,23 @@ test('doctor reports the Node line: supported, odd and short-lived, or below the
   for (const ok of ['22.22.1', '22.23.3']) {
     assert.equal(find(nodeFindings(ok), 'node').severity, 'pass', `${ok} decodes windows-1252 correctly`);
   }
+  // The phase-2 review of the transports, round 3 (2026-11-15), F2: 24.0.0 to 24.13.0 carry the same defect (Node's
+  // changelogs: nodejs/node#55275 in 23.4.0, nodejs/node#60893 in 24.13.1), and doctor said pass.
+  for (const bad of ['24.0.0', '24.6.0', '24.13.0']) {
+    const line = find(nodeFindings(bad), 'node');
+    assert.equal(line.severity, 'fail', `${bad} decodes windows-1252 as Latin-1 and was reported as ${line.severity}`);
+    assert.match(line.detail, /windows-1252/, `${bad}: the finding must name the defect`);
+    assert.match(line.fix, /24\.13\.1/, `${bad}: the fix must name the first good 24.x`);
+  }
+  assert.equal(find(nodeFindings('24.13.1'), 'node').severity, 'pass', '24.13.1 decodes windows-1252 correctly');
   // The review of #442, finding 1: a 22 before 22.13.0 passed, so doctor said READY on 22.0.0 to
-  // 22.12.0, below the "Node 22.22.1+ or 24+" the READMEs state - 22.0 and 22.1 among them, which
+  // 22.12.0, below the "Node 22.22.1+ or 24+" the READMEs stated - 22.0 and 22.1 among them, which
   // lack zlib.crc32. Each fails now and names that floor, and so does 21, which was told "22 or
-  // newer" (ADR-0230).
+  // newer" (ADR-0230); the floor is "Node 22.22.1+ or 24.13.1+" since the same review, F2.
   for (const old of ['22.0.0', '22.1.0', '22.12.0', '21.7.3']) {
     const line = find(nodeFindings(old), 'node');
     assert.equal(line.severity, 'fail', `${old} is below the floor the READMEs state and was reported as ${line.severity}`);
-    assert.ok(line.detail.includes('Node 22.22.1+ or 24+'), `${old}: the finding does not name the floor the READMEs state: ${line.detail}`);
+    assert.ok(line.detail.includes('Node 22.22.1+ or 24.13.1+'), `${old}: the finding does not name the floor the READMEs state: ${line.detail}`);
   }
 });
 

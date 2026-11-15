@@ -36,11 +36,16 @@ const NOT_STANDING = new Set([405, 407, 408, 429]);
 const STANDING = (status) => status >= 400 && status < 500 && !NOT_STANDING.has(status);
 /**
  * The kit's own refusals of what a page IS, which the same page earns again on every fetch
- * (ADR-0174): over the size a capture may hold (ADR-0082), a binary body (ADR-0105).
+ * (ADR-0174): over the size a capture may hold (ADR-0082), a binary body (ADR-0105). The third
+ * member names the routes a refusal is not about: a body that is not text is refused by the routes
+ * that keep a body as text (keyless, browser), and its own words send the operator to the Firecrawl
+ * routes, which convert documents such as PDFs - and which the collector then turned away for 30
+ * days (the phase-2 review of the transports, round 3, 2026-11-15, F5).
  */
+const CONVERTS_DOCUMENTS = ['firecrawl-cli', 'firecrawl-cli-anonymous'];
 const DETERMINISTIC = [
-  [/a capture may hold - not kept|is larger than \d+ MiB - not (?:read|kept) \(ADR-0082\)/, 'over the size a capture may hold'],
-  [/which is not text - the [\w-]+ transport cannot keep a faithful copy of it/, 'the response is not text'],
+  [/a capture may hold - not kept|is larger than \d+ MiB - not (?:read|kept) \(ADR-0082\)/, 'over the size a capture may hold', []],
+  [/which is not text - the [\w-]+ transport cannot keep a faithful copy of it/, 'the response is not text', CONVERTS_DOCUMENTS],
 ];
 
 /**
@@ -51,16 +56,19 @@ const DETERMINISTIC = [
  * now". A standing 4xx is the server's answer to the ROUTE that asked (`sameRoute`): a page
  * that refuses the keyless client is exactly what the browser transport is for (ADR-0088), so
  * another transport is not told the answer one got. A size or binary refusal is about the page
- * whichever route fetched it, and so is a 404 or 410 (ADR-0100).
+ * whichever route fetched it, and so is a 404 or 410 (ADR-0100) - but a binary refusal is not
+ * told to `route`, the route about to fetch, when that is a Firecrawl route, which converts the
+ * body the others cannot keep (ADR-0174, amended 2026-11-15).
  */
-export function standingFailure(error, { sameRoute = false } = {}) {
+export function standingFailure(error, { sameRoute = false, route = '' } = {}) {
   const text = String(error ?? '');
   if (isRateLimited(text)) return null;
   const status = Number(FAILED_STATUS.exec(text)?.[1]);
   if (GONE.has(status)) return { status: 'gone', why: `answered HTTP ${status}` };
   if (STANDING(status)) return sameRoute ? { status: 'refused', why: `the page answered HTTP ${status}` } : null;
   const kit = DETERMINISTIC.find(([pattern]) => pattern.test(text));
-  return kit ? { status: 'refused', why: kit[1] } : null;
+  if (!kit || (!sameRoute && kit[2].includes(route))) return null;
+  return { status: 'refused', why: kit[1] };
 }
 
 /**

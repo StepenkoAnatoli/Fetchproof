@@ -36,7 +36,7 @@ const renderWith = (result) => {
 const NETLOG_CONSTANTS = {
   logEventPhase: { PHASE_NONE: 0, PHASE_BEGIN: 1, PHASE_END: 2 },
   logEventTypes: { REQUEST_ALIVE: 901, URL_REQUEST_START_JOB: 902, HTTP_TRANSACTION_READ_RESPONSE_HEADERS: 903, URL_REQUEST_REDIRECTED: 904,
-    URL_REQUEST_JOB_FILTERED_BYTES_READ: 905 },
+    URL_REQUEST_JOB_FILTERED_BYTES_READ: 905, URL_REQUEST_JOB_BYTES_READ: 906 },
   logSourceType: { NONE: 0, SOCKET: 31, URL_REQUEST: 32 },
 };
 /** The events of one document request's jobs, on source `id` (see `netLog`). */
@@ -47,12 +47,14 @@ function hopEvents(hops, id) {
   // A hop's third member, when given, is its response headers after the status line, the
   // net_error its request ended in (#315) and the body's reads, each a URL_REQUEST_JOB_FILTERED_BYTES_READ
   // byte count as Chrome 154 writes them; the default is an HTML page that ended cleanly, its body not
-  // counted.
-  hops.forEach(([url, status, { headers = ['content-type: text/html'], netError = null, reads = [] } = {}], i) => {
+  // counted. `raw` is a coded body's reads as they arrived, before the decoder - URL_REQUEST_JOB_BYTES_READ,
+  // which Chromium logs only when a decoder is in the stream (net/url_request/url_request_job.cc).
+  hops.forEach(([url, status, { headers = ['content-type: text/html'], netError = null, reads = [], raw = [] } = {}], i) => {
     events.push(at(T.URL_REQUEST_START_JOB, 1, { method: 'GET', request_type: 'main frame', url }));
     // The same event type on a socket source, with another status: only URL_REQUEST sources count.
     events.push(at(T.HTTP_TRANSACTION_READ_RESPONSE_HEADERS, 0, { headers: ['HTTP/1.1 418 I am a socket'] }, { id: 999, type: 31 }));
     events.push(at(T.HTTP_TRANSACTION_READ_RESPONSE_HEADERS, 0, { headers: [`HTTP/1.1 ${status} Whatever`, ...headers] }));
+    for (const count of raw) events.push(at(T.URL_REQUEST_JOB_BYTES_READ, 0, { byte_count: count }));
     for (const count of reads) events.push(at(T.URL_REQUEST_JOB_FILTERED_BYTES_READ, 0, { byte_count: count }));
     if (i < hops.length - 1) events.push(at(T.URL_REQUEST_REDIRECTED, 0, { location: hops[i + 1][0] }));
     events.push(at(T.URL_REQUEST_START_JOB, 2));
@@ -283,6 +285,22 @@ test('a 206 whose range claims the whole page is graded full only when the bytes
   assert.match(uncounted.omitted, /\(Content-Range: bytes 0-11872\/11873, and the bytes that arrived were not counted\)/, uncounted.omitted);
 });
 
+// The phase-2 review of the transports, round 3 (2026-11-15), F4: a gzip 206 whose range held every byte of the page,
+// `bytes 0-217/218`, was graded partial, "but 5259 bytes arrived", on real Chrome 154: the count held to the range was
+// the decoded body's, and a range counts the bytes as sent, coded (RFC 9110, 14.4 and 8.4). Chromium counts those too,
+// in URL_REQUEST_JOB_BYTES_READ, for a body it decodes.
+test('a compressed 206 is held to the bytes as they arrived, not as they were decoded', () => {
+  const asked = 'https://x.example/page';
+  const gzip = (raw, reads) => netLog([[asked, 206, { headers: ['content-type: text/html', 'content-encoding: gzip', 'Content-Range: bytes 0-217/218'], raw, reads }]]);
+  const whole = scrapeWith(asked, PAGE, gzip([218], [5259]));
+  assert.equal(whole.ok, true, whole.error);
+  assert.equal(whole.completeness, 'full', `a gzip 206 holding every byte of its range was graded partial: ${whole.omitted}`);
+  assert.equal(documentStatusFromNetLog(gzip([200, 18], [4000, 1259]), asked).bytes, 218, 'the coded reads are summed');
+  const short = scrapeWith(asked, PAGE, gzip([100], [2400]));
+  assert.equal(short.completeness, 'partial', 'a gzip 206 short of its range was graded full');
+  assert.match(short.omitted, /\(Content-Range: bytes 0-217\/218, but 100 bytes arrived\)/, short.omitted);
+});
+
 // The same review, F3: a page that answered 200 and then sent the browser on - a meta refresh, a
 // script - to a page that answered 404 was kept as a full capture of the page asked for, status 200,
 // the 404 page as its body, on real Chrome 154 through the guard: the document was picked by its
@@ -318,6 +336,63 @@ test('a page that navigates itself after it loads is judged by where it went: an
   assert.match(missing.error, /^HTTP 404$/, missing.error);
 });
 
+// The phase-2 review of the transports, round 3 (2026-11-15), F3: a page that answered 200 text/html and then sent the
+// browser on to a file - a meta refresh to an attachment, a script to an octet-stream - was refused in the words for a
+// page that IS a file, which the collector remembers for 30 days on every route; on real Chrome 154 the dump was the
+// whole page asked for. The refusal names the navigation now, and is not remembered.
+test('a page that moves itself to a file is refused by the navigation, and the refusal does not stand', () => {
+  const asked = 'https://docs.example/start';
+  for (const type of ['application/zip', 'application/octet-stream', 'application/pdf']) {
+    const headers = [`content-type: ${type}`, 'content-disposition: attachment; filename="report"'];
+    const r = scrapeWith(asked, PAGE, netLog([[asked, 200]], { after: hopEvents([['https://files.example/report', 200, { headers }]], 94) }));
+    assert.equal(r.ok, false, `${type}: ${JSON.stringify(r).slice(0, 200)}`);
+    assert.equal(r.error, `the page navigated itself to files.example after it loaded (a script or a meta refresh), and that page answered with ${type}, which is not text - nothing is kept`);
+    assert.equal(r.markdown, undefined, 'nothing is kept');
+    assert.equal(standingFailure(r.error), null, `${type}: where the page went was remembered as what the page is`);
+  }
+  // The page asked for answering with a file is refused in ADR-0105's words, which stand, as before.
+  const file = scrapeWith(asked, '<html><head></head><body></body></html>', netLog([[asked, 200, { headers: ['content-type: application/zip'] }]]));
+  assert.match(file.error, /^the response is application\/zip, which is not text - the browser transport cannot keep a faithful copy of it/, file.error);
+  assert.deepEqual(standingFailure(file.error), { status: 'refused', why: 'the response is not text' });
+});
+
+// The same review, F6: Chromium renders whatever bytes come under a text/html label, so on real Chrome 154 random bytes
+// served as text/html were kept as control codes, graded full, and a page decoded in the wrong charset was kept with a
+// U+FFFD for each accented letter, graded full - where the keyless route refuses the first for its NUL bytes and names
+// the second's fallback. What is kept is read for both now, and the capture graded partial, each named; never refused.
+test('a rendered page holding control codes no text holds, or U+FFFD, is graded partial, and says why', () => {
+  const asked = 'https://x.example/page';
+  const ch = (...codes) => String.fromCharCode(...codes);
+  const log = (type = 'text/html') => netLog([[asked, 200, { headers: [`content-type: ${type}`] }]]);
+  assert.equal(scrapeWith(asked, PAGE, log()).completeness, 'full', 'the page itself');
+  // A file's bytes as the parser leaves them (the NULs dropped): a binary data byte of WHATWG MIME Sniffing among them.
+  for (const code of [0x01, 0x08, 0x0B, 0x0E, 0x1A, 0x1C, 0x1F]) {
+    const r = scrapeWith(asked, PAGE.replace('renames a file', `renames${ch(code, 0x50, 0x4B, code)} a file`), log());
+    assert.equal(r.ok, true, r.error);
+    assert.equal(r.completeness, 'partial', `U+${code.toString(16).padStart(4, '0')} in the text was graded full`);
+    assert.match(r.omitted, /the text the browser rendered holds control codes no text holds \(binary data bytes, as WHATWG MIME Sniffing names them\) - the body may be a file served as text, not a page/, r.omitted);
+  }
+  // Tab, the line ends, form feed and ESC are text; so is a control code past the first 8,000 characters, as on the keyless route.
+  for (const code of [0x09, 0x0A, 0x0C, 0x0D, 0x1B]) {
+    const r = scrapeWith(asked, PAGE.replace('renames a file', `renames${ch(code)} a file`), log());
+    assert.equal(r.completeness, 'full', `U+${code.toString(16).padStart(4, '0')}: ${r.omitted}`);
+  }
+  const late = PAGE.replace('</main>', `<p>${'Long enough to push the end of the page past the window. '.repeat(160)}${ch(0x01)}</p></main>`);
+  assert.equal(scrapeWith(asked, late, log()).completeness, 'full', 'a control code past the window was read');
+  // A decoder's replacement character, in the text or the title.
+  const mark = 'the text the browser rendered holds U+FFFD, which a decoder writes for bytes it could not read - the page may not have been decoded in the charset it was written in';
+  for (const page of [PAGE.replace('renames a file', `renames a fil${ch(0xFFFD)}`), PAGE.replace('File system |', `Caf${ch(0xFFFD)} |`), late.replace('</p></main>', `${ch(0xFFFD)}</p></main>`)]) {
+    const r = scrapeWith(asked, page, log());
+    assert.equal(r.completeness, 'partial', 'a U+FFFD in what is kept was graded full');
+    assert.ok(r.omitted.includes(mark), r.omitted);
+  }
+  // A text response the browser showed is read the same way.
+  const json = scrapeWith(asked, RENDERED_TEXT(`{&quot;a&quot;: &quot;${ch(0x02)}PK${ch(0x03, 0x04)}&quot;}`), log('application/json'));
+  assert.equal(json.ok, true, json.error);
+  assert.equal(json.completeness, 'partial');
+  assert.match(json.omitted, /holds control codes no text holds/, json.omitted);
+});
+
 // The same review, F8, on this route: a plain-http page whose server declared no length and closed
 // the connection mid-body reached Chromium re-framed by the guard as a whole chunked answer, and was
 // graded full. The guard records how the origin framed it; a body ended by a closed connection is not
@@ -338,10 +413,16 @@ test('a plain-http page the guard saw ended by a closed connection is graded par
 
 // The same review, F5: with no WebRTC policy, a page's RTCPeerConnection sent STUN over UDP to any
 // address it named, around the guard, which judges TCP. Chromium's disable_non_proxied_udp policy
-// keeps WebRTC to the proxy: TCP the guard judges, or nothing.
-test('the browser runs with WebRTC kept to the proxy', () => {
-  assert.ok(browserArgs('https://x.example/', { uid: 1000 }).includes('--force-webrtc-ip-handling-policy=disable_non_proxied_udp'),
-    'WebRTC may send UDP around the guard');
+// keeps WebRTC to the proxy: TCP the guard judges, or nothing. The phase-2 review of the transports,
+// round 3 (2026-11-15), F7: the switch passed was content_shell's and chrome-headless-shell's; Chrome
+// and Edge read `--webrtc-ip-handling-policy` (chrome/common/chrome_switches.h), and ignored the other.
+test('the browser runs with WebRTC kept to the proxy, by the switch Chrome and Edge read and the one the shells read', () => {
+  const args = browserArgs('https://x.example/', { uid: 1000 });
+  assert.ok(args.includes('--webrtc-ip-handling-policy=disable_non_proxied_udp'),
+    'Chrome and Edge are given no WebRTC policy they read: a page may send UDP around the guard');
+  assert.ok(args.includes('--force-webrtc-ip-handling-policy=disable_non_proxied_udp'),
+    'content_shell and chrome-headless-shell are given no WebRTC policy they read');
+  assert.equal(args.at(-1), 'https://x.example/', 'the URL is the last word');
 });
 
 // #313: the browser route's 429 hands the server's Retry-After over as the keyless route's does.

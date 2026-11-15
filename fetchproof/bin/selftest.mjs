@@ -36,7 +36,7 @@ Every test runs offline: no key, no credits, no network - and none of this machi
   process.exit(0);
 }
 
-// The README states Node 22.22.1+ or 24+ (ADR-0159). Below major 22 (`checkNode`) these
+// The README states Node 22.22.1+ or 24.13.1+ (ADR-0159). Below major 22 (`checkNode`) these
 // commands refuse by name, exit 3 (`requireRuntime`): artifact, collect-remote, disclosure and
 // mcp-server; doctor fails any Node below the stated floor (`nodeLine`), and the other commands
 // do not check. This comment said every command refused (independent audit 2026-11-04,

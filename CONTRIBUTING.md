@@ -27,7 +27,7 @@ reproduction. Use disposable fixtures and remove credentials from the report.
 
 ## Set up a checkout
 
-Use Node **22.22.1+ or 24+**, Git, and Python **3.11+** for the cross-language
+Use Node **22.22.1+ or 24.13.1+**, Git, and Python **3.11+** for the cross-language
 conformance tests. See [requirements](README.md#requirements) and
 [supported platforms](README.md#supported-platforms) for the maintained scope.
 The kit uses plain Node with no package install step.

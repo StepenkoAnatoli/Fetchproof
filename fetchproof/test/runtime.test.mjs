@@ -10,7 +10,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { test, describe, assert, tempDir, fs, path, KIT_ROOT } from './harness.mjs';
-import { boundedText, boundedBody, charsetOf, decoderFor, nodeLine } from '../lib/runtime.mjs';
+import { boundedText, boundedBody, charsetOf, decoderFor, nodeLine, nodeDecodesWindows1252 } from '../lib/runtime.mjs';
 import * as runtime from '../lib/runtime.mjs';
 import * as httpKeyless from '../lib/http-transport.mjs';
 
@@ -294,9 +294,10 @@ test('every fetch child that runs out of its own budget says so, with the budget
 // that lose windows-1252 (ADR-0159), so doctor passed 22.0.0 to 22.12.0, below the "Node 22.22.1+
 // or 24+" the READMEs state - 22.0 and 22.1 among them, which lack zlib.crc32. A Node below that
 // floor fails now and the finding names it; an odd line keeps ADR-0046's warning, and
-// `checkNode`'s major 22 does not move (ADR-0230).
-test('nodeLine fails a Node below 22.22.1, naming the floor the READMEs state; 22.22.1 and 24 pass, 23 warns', () => {
-  const floor = 'Node 22.22.1+ or 24+';
+// `checkNode`'s major 22 does not move (ADR-0230). The floor on the 24 line is 24.13.1 since the
+// phase-2 review of the transports, round 3 (2026-11-15), F2: the test below.
+test('nodeLine fails a Node below 22.22.1, naming the floor the READMEs state; 22.22.1 and 24.13.1 pass, 23.0 warns', () => {
+  const floor = 'Node 22.22.1+ or 24.13.1+';
   for (const old of ['22.0.0', '22.1.0', '22.12.0']) {
     const line = nodeLine(old);
     assert.equal(line.level, 'fail', `${old} is below the stated floor and was reported as ${line.level}`);
@@ -311,8 +312,30 @@ test('nodeLine fails a Node below 22.22.1, naming the floor the READMEs state; 2
   const older = nodeLine('20.11.0');
   assert.equal(older.level, 'fail');
   assert.ok(older.detail.includes(floor), `below 22 the finding names a floor doctor itself fails: ${older.detail}`);
-  for (const ok of ['22.22.1', '22.23.3', '24.0.0', '26.0.0']) assert.equal(nodeLine(ok).level, 'pass', `${ok} is at or above the stated floor`);
-  for (const odd of ['23.0.0', '23.11.1']) assert.equal(nodeLine(odd).level, 'warn', `${odd} is an odd line, never LTS`);
+  for (const ok of ['22.22.1', '22.23.3', '24.13.1', '26.0.0']) assert.equal(nodeLine(ok).level, 'pass', `${ok} is at or above the stated floor`);
+  for (const odd of ['23.0.0', '23.3.0', '25.4.0']) assert.equal(nodeLine(odd).level, 'warn', `${odd} is an odd line, never LTS`);
+});
+
+// The phase-2 review of the transports, round 3 (2026-11-15), F2: `nodeDecodesWindows1252` judged the 22 line alone, from
+// one measured 24 build (24.21.0), and doctor passed 24.0.0 to 24.13.0. Node's changelogs: the Latin-1 fast path that reads
+// windows-1252 as Latin-1 (nodejs/node#55275) shipped in 23.4.0 and 22.13.0, so every 24 and 25 began with it, and the
+// windows-1252 decoder that ended it (nodejs/node#60893) shipped in 25.4.0, 24.13.1 and 22.22.1; lib/internal/encoding.js
+// holds the fast path at each tag between (read 2026-11-15). Each such build fails for the defect, and the advice names
+// 24.13.1.
+test('nodeLine fails 24.0.0 to 24.13.0, 23.4.0 on and 25.0 to 25.3 for the windows-1252 defect; 24.13.1 passes', () => {
+  for (const lost of ['22.13.0', '22.22.0', '23.4.0', '23.11.1', '24.0.0', '24.6.0', '24.11.1', '24.13.0', '25.0.0', '25.3.0', '25.3.9']) {
+    assert.equal(nodeDecodesWindows1252(lost), false, `${lost} reads windows-1252 as Latin-1`);
+    const line = nodeLine(lost);
+    assert.equal(line.level, 'fail', `${lost} loses windows-1252 and was reported as ${line.level}`);
+    assert.match(line.detail, /windows-1252.*nodejs\/node#60888/, `${lost}: the defect is not the reason given: ${line.detail}`);
+    assert.match(line.fix, /Node 24\.13\.1 or newer on the 24 line/, `${lost}: the fix does not name the first good 24: ${line.fix}`);
+  }
+  for (const right of ['22.12.0', '22.22.1', '23.3.0', '24.13.1', '24.14.0', '24.21.0', '25.4.0', '26.0.0', '27.0.0']) {
+    assert.equal(nodeDecodesWindows1252(right), true, `${right} decodes windows-1252`);
+  }
+  assert.equal(nodeLine('24.13.1').level, 'pass');
+  assert.equal(nodeLine('25.4.0').level, 'warn', 'an odd line that decodes keeps its warning');
+  assert.match(nodeLine('25.4.0').fix, /^move to Node 24\.13\.1 or newer on the 24 line, or Node 26$/, nodeLine('25.4.0').fix);
 });
 
 // The phase-2 review of the transports, round 2 (2026-11-14), F1: what another program says - Node's
