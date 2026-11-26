@@ -12,7 +12,7 @@ import path from 'node:path';
 import {
   PATHS, resolve, relative, isInside, realInside, exists, readJson, writeJson, writeText, readText, today,
   readFileState, readTextOrAbsent, fileUnreadable, isRegularFile,
-  makeSlug, sha256, canonicalJson, compareText, leadsOut, leadsOutWords, leadsOutRefusal, realPath, plainPath, parseJson,
+  makeSlug, sha256, canonicalJson, compareText, leadsOut, leadsOutWords, leadsOutRefusal, realPair, plainPath, parseJson,
 } from './core.mjs';
 import { readCorpus, claimOf, captureOf, traceOf, unescapeMarkdown } from './corpus.mjs';
 import { runPreflight } from './preflight.mjs';
@@ -219,12 +219,21 @@ function recordOf(manifest, slug) {
   return topics && Object.hasOwn(topics, slug) ? topics[slug] : undefined;
 }
 
+/**
+ * The version `version` of `versions`, its own key, or undefined - looked up as a property, a version named "toString" or
+ * "__proto__" found Object.prototype's member, and `--show <key> --version toString` said the manifest recorded no audit
+ * file for "vtoString", where no such version is recorded (the peer's re-review of 4b2f412, 2026-11-15, C75-F7).
+ */
+function versionOf(versions, version) {
+  return isObject(versions) && Object.hasOwn(versions, version) ? versions[version] : undefined;
+}
+
 /** `resolveVersion` in a manifest already read. */
 function versionIn(manifest, slug, version = null) {
   const record = recordOf(manifest, slug);
   if (!record) return null;
   const want = version ?? record.latest;
-  const held = record.versions?.[want];
+  const held = versionOf(record.versions, want);
   if (!held) return null;
   // The 2026-09-14 writer named a version's audit `file` - a basename in research/audits -
   // and held subtopics under the TOPIC, each with versions of its own. The current writer
@@ -237,7 +246,7 @@ function versionIn(manifest, slug, version = null) {
   const subtopics = Array.isArray(held.subtopics)
     ? held.subtopics
     : Object.values(record.subtopics ?? {})
-        .map((sub) => fromAudits(sub?.versions?.[want]?.file))
+        .map((sub) => fromAudits(versionOf(sub?.versions, want)?.file))
         .filter(Boolean);
   return { slug, topic: record.topic ?? slug, version: want, date: held.date, main, subtopics };
 }
@@ -257,7 +266,7 @@ export function nextVersion(root, slug, fingerprint) {
 function nextVersionIn(manifest, slug, fingerprint) {
   const record = recordOf(manifest, slug);
   if (!record) return { version: '0.1', fresh: true };
-  const latest = record.versions?.[record.latest];
+  const latest = versionOf(record.versions, record.latest);
   if (latest?.fingerprint === fingerprint) return { version: record.latest, fresh: false };
   const highest = Object.keys(record.versions ?? {}).sort(compareVersions).pop() ?? '0.0';
   const parts = String(highest).split('.').map(Number);
@@ -348,7 +357,14 @@ function auditTarget(root, file) {
   const foreign = [...name].find((c) => !NAME_ALPHABET.includes(c));
   if (foreign) return { abs, problem: 'alphabet', character: foreign };
   let link = false;
-  try { link = fs.lstatSync(abs).isSymbolicLink(); } catch { /* nothing there yet */ }
+  try {
+    const stat = fs.lstatSync(abs);
+    // A junction Node reads as a folder - its target spelled in the volume-GUID form - is a link at the name too, as the
+    // kit's one rule finds it (`leadsOut`): read as a folder, an audit there was refused as "a directory" and a bundle there
+    // failed its rename, EPERM, named a read-only folder (the peer's re-review of 4b2f412, 2026-11-15, C75-F8).
+    const named = stat.isDirectory() ? leadsOut(root, abs)?.link : null;
+    link = stat.isSymbolicLink() || (Boolean(named) && plainPath(path.resolve(named)) === plainPath(abs));
+  } catch { /* nothing there yet */ }
   if (link) return { abs, problem: 'link' };
   return { abs, problem: leadsOut(root, dir) ? 'folder' : null };
 }
@@ -400,9 +416,12 @@ function targetRefusal(root, { problem, abs, character, bytes }, { file, made, w
     };
   }
   // The folder the words name is the link the path leads out through: with research/ linked out of the project and
-  // research/audits a folder in it, the remedy named research/audits, which already is a folder (C50-F3).
-  const link = linkOut(root, dir);
-  const named = link ? relative(path.resolve(root), link) : PATHS.audits;
+  // research/audits a folder in it, the remedy named research/audits, which already is a folder (C50-F3). The link is the
+  // one the kit's one rule finds (`leadsOut`), a junction Node reads as a folder among them, and `linkOut`'s where the rule
+  // names none: by `linkOut` alone, research a junction to a volume-GUID target was refused naming research/audits (the
+  // peer's re-review of 4b2f412, 2026-11-15, C75-F3). Named as the project names it, the long-path prefix dropped.
+  const link = leadsOut(root, dir)?.link ?? linkOut(root, dir);
+  const named = link ? relative(plainPath(path.resolve(root)), plainPath(path.resolve(link))) : PATHS.audits;
   return { reason: `${named}/ leads out of the project through a link - refusing to write the ${what} there`, fix: `make ${named} a folder of the project, then run again` };
 }
 
@@ -412,10 +431,13 @@ function targetRefusal(root, { problem, abs, character, bytes }, { file, made, w
  * else the link names is no history of this project's to keep: the machine config, another project's manifest (the
  * peer's re-review of 8657276, 2026-11-13, C54-F1). Its reading is tried again as a held rename is, and one that is
  * there and cannot be read is refused, FILE_UNREADABLE (ADR-0252): read as no manifest, the words would remove the link
- * and lose the versions it holds.
+ * and lose the versions it holds. The file the link names is judged by the kit's one rule before anything of it is looked
+ * at (`leadsOut`, ADR-0270), and named by the pair that rule resolves by (`realPair`): judged by Node's real path first, a
+ * manifest reached through a junction to a volume-GUID target was read whole, though the rule called it outside, and
+ * offered as the one to put in the link's place (the peer's re-review of 4b2f412, 2026-11-15, C75-F1).
  */
 function linkedManifest(root, abs) {
-  if (!isRegularFile(abs) || !realInside(root, abs)) return '';
+  if (leadsOut(root, abs) || !isRegularFile(abs)) return '';
   const text = readTextOrAbsent(abs, null);
   if (text === null) return '';
   let parsed;
@@ -426,9 +448,10 @@ function linkedManifest(root, abs) {
   try { parsed = parseJson(text); } catch { return ''; }
   const object = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
   if (!object(parsed) || !Object.hasOwn(parsed, 'topics') || !object(parsed.topics)) return '';
-  // Resolved as `realInside` resolves them (`realPath`): from a working folder spelled with the long-path prefix the root
-  // threw EISDIR, and a link at index.json to this project's own manifest was told "remove the link" (C64-F7).
-  try { return relative(realPath(root), realPath(abs)); } catch { return ''; }
+  // Resolved as `realInside` resolves them (`realPair`), the long-path prefix dropped: from a working folder spelled with it
+  // the root threw EISDIR, and a link at index.json to this project's own manifest was told "remove the link" (C64-F7).
+  const pair = realPair(root, abs);
+  return pair && isInside(pair.root, pair.file) ? relative(pair.root, pair.file) : '';
 }
 
 /** How `targetRefusal` names a character Windows does not allow in a file name. */
@@ -472,9 +495,16 @@ function linkOut(root, dir) {
  * it (C61-F3, measured with git 2.55 on Windows). That restore is a committed audit's: for one staged and not yet
  * committed, `git rm --cached` took it out of the index and the checkout of HEAD then failed, HEAD holding no such path, the audit
  * left untracked with its CRLF bytes; such an audit is restored from the index - the file deleted, then checked out with
- * the conversion off (the peer's re-review of 5e8af0b, 2026-11-13, C64-F5). Both restore from a copy git holds, which
- * `git ls-files --error-unmatch` names: for an audit git never held, the staged case's steps, followed, deleted the only
- * copy, and the checkout then failed (the peer's re-review of 063a9f6, 2026-11-14, C70-F4).
+ * the conversion off (the peer's re-review of 5e8af0b, 2026-11-13, C64-F5). Both restore from a copy git holds: for an
+ * audit git never held, the staged case's steps, followed, deleted the only copy, and the checkout then failed (the peer's
+ * re-review of 063a9f6, 2026-11-14, C70-F4). Each case is named by the check that finds its copy: HEAD's by
+ * `git ls-tree HEAD -- <file>`, the index's alone by `git ls-files --error-unmatch <file>`, which reads the index only -
+ * named as the check that git holds any copy, it said "no copy to restore" of a committed audit once the committed case's
+ * own first step had taken it out of the index, and named a staged audit as it named a committed one (the phase-2 review
+ * of the locks, round 9, 2026-11-15, F10; the peer's re-review of 4b2f412, 2026-11-15, C75-F2). That first step is
+ * `git rm --cached --ignore-unmatch`, so run again over a half-done restore it ends at 0 and the checkout restores the
+ * audit; and a name `git add -N` recorded is in the index with no content, so the staged case's steps, followed over one,
+ * left an empty file (git 2.55, measured).
  */
 function judgeAudit(root, rel, body, { recorded = null, own = null } = {}) {
   const there = readTextOrAbsent(resolve(root, rel), null);
@@ -491,11 +521,12 @@ function judgeAudit(root, rel, body, { recorded = null, own = null } = {}) {
           + `audit takes the same name: change the topic line of ${PATHS.map}, or render on another day, then run again`
         : recorded
           ? `${PATHS.audits}/${MANIFEST} records ${rel}, so it stays as it is: render without --force, which keeps it - and if it `
-            + `was changed since it was written and git holds it (git ls-files --error-unmatch ${rel} names it; where it does not, git `
-            + `has no copy to restore), restore it as git holds it, line ends included: committed, git rm --cached ${rel}, then `
-            + `git -c core.autocrlf=false -c core.eol=lf checkout HEAD -- ${rel}; staged and not yet committed, delete ${rel}, then `
+            + 'was changed since it was written, restore it as git holds it, line ends included: committed, where '
+            + `git ls-tree HEAD -- ${rel} names it, git rm --cached --ignore-unmatch ${rel}, then `
+            + `git -c core.autocrlf=false -c core.eol=lf checkout HEAD -- ${rel}; staged and not yet committed, where only `
+            + `git ls-files --error-unmatch ${rel} names it (a name git add -N recorded holds no copy), delete ${rel}, then `
             + `git -c core.autocrlf=false -c core.eol=lf checkout -- ${rel} (git checkout -- ${rel} alone leaves line ends a `
-            + 'checkout rewrote as they are) - then run again'
+            + 'checkout rewrote as they are); where neither names it, git has no copy to restore - then run again'
           : `${PATHS.audits}/${MANIFEST} does not record ${rel}: restore the manifest that records it, or move that file out of `
             + `${PATHS.audits}, then run again`,
     },
@@ -721,7 +752,9 @@ export function writeAudit(root, { date = today(), force = false, env = process.
   const fingerprint = fingerprintOf(corpus, verdict);
   // Choosing the version, writing the immutable files and updating the manifest are one
   // exclusive section: unlocked, two audits at once could interleave, lose a version or
-  // collide on an immutable file (found 2026-09-28). withLock is re-entrant.
+  // collide on an immutable file (found 2026-09-28). withLock is re-entrant. Refused for a held lock, it says what did not
+  // happen in the render's words: the collector's speak of what a run collected (the phase-2 review of the locks, round 9,
+  // 2026-11-15, F9).
   return withLock(root, () => {
     // The manifest is read once here, under the lock, and the version, the slug it continues and the manifest written
     // back all come from that one reading (ADR-0252): it was read four times, and a later reading another program
@@ -800,7 +833,7 @@ export function writeAudit(root, { date = today(), force = false, env = process.
     writeJson(manifestPath(root), manifest);
 
     return { written: true, slug, topic, version, date, main: mainFile, subtopics, verdict, ...(slug !== made ? { continued: { from: made, as: slug } } : {}) };
-  });
+  }, { outcome: 'No audit was written.' });
 }
 
 /**
@@ -906,9 +939,10 @@ export function readAuditFile(root, file, { strict = false } = {}) {
   // a Linux /home -> /mnt/home. Found by the macOS CI leg on its first run.
   //
   // Both comparisons are kept: plain against plain still catches a manifest naming ../..
-  // when the target does not exist and realpath cannot say anything.
-  let auditsReal = auditsDir;
-  try { auditsReal = realPath(auditsDir); } catch { /* not created yet; plain check still applies */ }
+  // when the target does not exist and realpath cannot say anything. The real one is made by the pair the kit's one rule
+  // resolves by (`realInside`): by Node's real path first, under a working folder spelled through a link above it, an
+  // in-project link at an audit that the rule called the project's own was refused as outside research/audits, and an old
+  // record's audit was not continued (the peer's re-review of 4b2f412, 2026-11-15, C75-F8).
   const abs = resolve(root, file);
   const outside = { text: null, outside: true, reason: `the manifest names ${file}, which resolves outside ${PATHS.audits}/` };
   if (!isInside(auditsDir, abs)) return outside;
@@ -918,9 +952,7 @@ export function readAuditFile(root, file, { strict = false } = {}) {
     const { what, fix } = leadsOutWords(root, abs, judged);
     return { text: null, outside: judged.problem === 'outside', reason: `the manifest names ${file}, which ${what}`, fix };
   }
-  let real = abs;
-  try { real = realPath(abs); } catch { /* checked as a plain path below */ }
-  if (exists(abs) && !isInside(auditsReal, real)) return outside;
+  if (exists(abs) && !realInside(auditsDir, abs)) return outside;
   const text = strict ? readTextOrAbsent(abs, null) : readText(abs);
   return text === null ? { text: null, outside: false, reason: `the manifest names ${file}, which is not on disk` } : { text };
 }
@@ -962,7 +994,9 @@ export function zipAudit(root, { topic = '', date = today() } = {}) {
 
   const record = topics.find((t) => t.slug === slug);
   const resolved = resolveVersion(root, slug, record.latest);
-  if (!resolved) return { ok: false, exit: 1, reason: `the manifest holds no latest version for "${slug}"` };
+  // With its step: a `latest` naming no version of the record's own - "toString" among them, once found on Object.prototype
+  // (`versionOf`) - is repaired in the manifest, as a version naming no file is.
+  if (!resolved) return { ok: false, exit: 1, reason: `the manifest holds no latest version for "${slug}"`, fix: `repair ${PATHS.audits}/index.json` };
   if (!resolved.main) {
     return { ok: false, exit: 1, reason: `the manifest records no audit file for "${slug}" v${resolved.version}`, fix: `repair ${PATHS.audits}/index.json` };
   }

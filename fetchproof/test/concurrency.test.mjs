@@ -238,6 +238,66 @@ test('a lock whose folder leads out of the project is refused before it is made,
   assert.deepEqual(opened, [], 'a lock was made');
   assert.deepEqual(fs.readdirSync(away), [], 'something was left in the folder the link names');
 });
+// The phase-2 review of the locks, round 9, 2026-11-15, F5: withLock judged its lock's name by resolving it, and another
+// collector's lock released the moment it was resolved was read as a link that names nothing - or, the system naming
+// where NTFS parks a deleted file a handle still holds, as a file outside the project - and the run was refused LINK_OUT,
+// with nothing to remove. A lock file at the name is another collector's, a plain file of the project: the lock's folder
+// is judged, and the name only where something else stands at it. Here the system's resolution of the lock removes it
+// first, then answers as each of those moments did.
+test('a lock another collector releases while it is judged is a lock gone, not a link: the section is entered', () => {
+  for (const answer of ['nothing there', 'a parked file']) {
+    const dir = makeProject();
+    const lock = deadHolder(dir);
+    const native = fs.realpathSync.native;
+    fs.realpathSync.native = function released(p, ...rest) {
+      if (path.resolve(String(p)) !== path.resolve(lock)) return native.call(this, p, ...rest);
+      fs.rmSync(lock, { force: true });
+      if (answer === 'a parked file') return path.join(path.parse(native(dir)).root, '$Extend', '$Deleted', '0001000000000001');
+      return native.call(this, p, ...rest);
+    };
+    let entered = false;
+    let error = null;
+    try { withLock(dir, () => { entered = true; }); } catch (err) { error = err; } finally { fs.realpathSync.native = native; }
+    assert.equal(error, null, `${answer}: ${error?.code}: ${error?.message}`);
+    assert.equal(entered, true, `${answer}: the section was not entered`);
+    assert.deepEqual(lockLeftovers(dir), [], `${answer}: a lock was left`);
+  }
+});
+
+// The same review, F6: Windows refuses a create at a name whose file is being deleted that moment - another collector's
+// release, between its delete and its handle's close - with EPERM, and the collector threw it as a folder "read-only or
+// locked". On Windows the create is tried again, waits of 20 ms doubling, and a refusal that lasts is still thrown, after
+// about 0.6 s; elsewhere EPERM is a real refusal, thrown at once.
+test('a lock create Windows refuses for a moment is tried again and the section entered; a refusal that lasts is still thrown', () => {
+  const windows = process.platform === 'win32';
+  for (const lasting of [false, true]) {
+    const dir = makeProject();
+    const lock = resolve(dir, PATHS.lock);
+    let tries = 0;
+    const open = fs.openSync;
+    fs.openSync = function deleting(p, flags, ...rest) {
+      if (path.resolve(String(p)) === path.resolve(lock) && flags === 'wx' && ((tries += 1) === 1 || lasting)) {
+        throw Object.assign(new Error(`EPERM: operation not permitted, open '${p}'`), { code: 'EPERM' });
+      }
+      return open.call(this, p, flags, ...rest);
+    };
+    let entered = false;
+    let error = null;
+    try { withLock(dir, () => { entered = true; }); } catch (err) { error = err; } finally { fs.openSync = open; }
+    const label = lasting ? 'a refusal that lasts' : 'a refusal for a moment';
+    if (windows && !lasting) {
+      assert.equal(error, null, `${label}: ${error?.message}`);
+      assert.equal(entered, true, `${label}: the section was not entered`);
+      assert.equal(tries, 2, `${label}: tried ${tries} times`);
+    } else {
+      assert.equal(error?.code, 'EPERM', `${label}: ${error?.message ?? 'not refused'}`);
+      assert.equal(entered, false, `${label}: the section was entered`);
+      assert.equal(tries, windows ? 6 : 1, `${label}: tried ${tries} times`);
+    }
+    assert.deepEqual(lockLeftovers(dir), [], `${label}: a lock was left`);
+  }
+});
+
 
 // --- F12 residual: never append onto a damaged chain -------------------------------
 
@@ -576,6 +636,57 @@ test('a lock held by a live process names itself when the wait runs out', () => 
   assert.match(error.message, /still held/, 'the message is the diagnosis');
   assert.match(error.message, /delete the lock file/, 'and it says the way out');
 });
+// The phase-2 review of the locks, round 9, 2026-11-15, F9: a run that gave up waiting on another collector's lock once it
+// had collected pages said "Nothing was collected." beside the pages it had printed as collected. The collector's words
+// are true at any page - what this run collected before is kept - and a caller of its lock that is no collection run says
+// what did not happen in its own words: the render, the ledger's repair, the prior's registration.
+test('a held lock met after a page was collected says nothing more was collected, and the page is kept', () => {
+  const dir = makeProject();
+  assert.equal(collectOne(dir, 'https://x.invalid/a', { corpus: readCorpus(dir), runScrape: adapter }).status, 'collected');
+  const lock = resolve(dir, PATHS.lock);
+  writeText(lock, JSON.stringify({ pid: process.pid, host: os.hostname(), nonce: 'another collector', at: new Date().toISOString() }));
+  let error = null;
+  try { withLock(dir, () => {}, { waitMs: 100 }); } catch (err) { error = err; } finally { fs.rmSync(lock, { force: true }); }
+  assert.equal(error?.code, 'LOCK_HELD', error?.message ?? 'not refused');
+  const first = error.message.split('\n')[0];
+  assert.ok(first.endsWith('Nothing more was collected; what this run collected before is kept.'), first);
+  assert.doesNotMatch(error.message, /Nothing was collected/);
+  assert.deepEqual(readCorpus(dir).evidence.map((row) => row.id), ['E-01'], 'the page collected before was not kept');
+});
+
+test('the collector\'s lock refuses the render, the ledger\'s repair and a prior in their own words, and a collection in the collector\'s', async () => {
+  const { writeAudit } = await import('../lib/audit.mjs');
+  const { registerPrior, PRIOR_PATH } = await import('../lib/prior.mjs');
+  const dir = makePassingProject();
+  const lock = resolve(dir, PATHS.lock);
+  fs.mkdirSync(lock);
+  // A prior is registered only before the first page, so it meets the lock in a project that has collected none.
+  const fresh = makeProject(tempDir(), { content: true });
+  const freshLock = resolve(fresh, PATHS.lock);
+  fs.mkdirSync(freshLock, { recursive: true });
+  const refusal = (fn) => { try { fn(); } catch (err) { return err; } return null; };
+  const said = {
+    render: refusal(() => writeAudit(dir, { date: '2026-11-15', env: {} })),
+    repair: refusal(() => repairLedgerTail(dir)),
+    prior: refusal(() => registerPrior(fresh, 'I expect the free tier to cap at 10 requests a minute, as its pricing page says; '
+      + 'I do not know whether the cap is per key or per account.')),
+    collection: refusal(() => collectOne(dir, 'https://x.invalid/b', { corpus: readCorpus(dir), runScrape: adapter })),
+  };
+  const outcome = {
+    render: 'No audit was written.', repair: 'The ledger was not changed.', prior: 'No prior was registered.',
+    collection: 'Nothing more was collected; what this run collected before is kept.',
+  };
+  for (const [who, err] of Object.entries(said)) {
+    assert.equal(err?.code, 'LOCK_STUCK', `${who}: ${err?.message ?? 'not refused'}`);
+    const first = err.message.split('\n')[0];
+    assert.ok(first.endsWith(`is a directory, not a lock file: ${who === 'prior' ? freshLock : lock}. ${outcome[who]}`), `${who}: ${first}`);
+  }
+  assert.equal(fs.existsSync(resolve(dir, PATHS.audits)) && fs.readdirSync(resolve(dir, PATHS.audits)).some((n) => n.endsWith('.md')), false, 'an audit was written');
+  assert.equal(fs.existsSync(resolve(fresh, PRIOR_PATH)), false, 'a prior was written');
+  fs.rmdirSync(lock);
+  fs.rmdirSync(freshLock);
+});
+
 
 // --- two contenders recovering one stale lock ----------------------------------------
 //

@@ -348,8 +348,9 @@ const PRINTED = {
   'lib/audit.mjs': [
     ["git -c core.autocrlf=false -c core.eol=lf checkout -- ${rel} (git checkout -- ${rel}", ALPHABET],
     ["git -c core.autocrlf=false -c core.eol=lf checkout HEAD -- ${rel}", ALPHABET],
-    ["git holds it (git ls-files --error-unmatch ${rel}", ALPHABET],
-    ["git rm --cached ${rel}", ALPHABET],
+    ["git ls-files --error-unmatch ${rel}", ALPHABET],
+    ["git ls-tree HEAD -- ${rel}", ALPHABET],
+    ["git rm --cached --ignore-unmatch ${rel}", ALPHABET],
   ],
   'lib/auto-collect.mjs': [
     ["--topic=${request.topic}", RUN],

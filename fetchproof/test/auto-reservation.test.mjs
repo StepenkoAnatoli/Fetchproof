@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
-import { test, describe, assert, assertEqual, tempDir, fs, path, os, KIT_ROOT, makeProject, requireSymlink } from './harness.mjs';
+import { test, describe, assert, assertEqual, tempDir, fs, path, os, KIT_ROOT, makeProject, requireSymlink, requireCapability } from './harness.mjs';
 import { readAutoCollect, saveAutoCollect, reserveCollection, settleCollection, autoCollectPath, recordSpend, setPaused, isTrustedResult, contractUnknownStatus } from '../lib/requests.mjs';
 import { createAutoCollect, execFile } from '../lib/auto-collect.mjs';
 import { appendFetch } from '../lib/provenance.mjs';
@@ -1081,7 +1081,9 @@ test('a research child refused once it paid for a page pauses the queue in its w
 // not read or write through links", or a project with no contract), though ADR-0270 decision 7 says such a request
 // waits: once the link was replaced each stayed refused, and the builder had to ask again. They wait now, named, with
 // the step that ends it, and nothing is written or read through the link; once it is replaced, the next check collects
-// them. requireSymlink names a host that refuses a file link, UNSUP.
+// them. requireSymlink names a host that refuses a file link, UNSUP. Round 9 of that review (2026-11-15), F8: the step
+// for a link that names nothing said to replace it "with the file it names", and every such row ended "until a check
+// can read it", which no wait brings. The step is worded by what the link is, and the row ends "until then".
 test('a link at the contract leaves every queued request waiting, named, and once it is replaced the next check collects them', async () => {
   for (const how of ['out', 'nothing']) {
     const { env, projects } = fixture();
@@ -1108,8 +1110,11 @@ test('a link at the contract leaves every queued request waiting, named, and onc
     for (const id of ['attempt', 'next']) {
       const row = status.requests.find((r) => r.id === id);
       assertEqual(row?.status, 'waiting', `${how}: ${id}: ${JSON.stringify(row)}`);
-      assert(row.detail.startsWith('research/DISCOVERY.md is a symbolic link - the collector does not read or write through links - replace the link '
-        + 'research/DISCOVERY.md with the file it names'), `${how}: ${row.detail}`);
+      const step = how === 'out'
+        ? 'is a symbolic link - the collector does not read or write through links - replace the link research/DISCOVERY.md with the file it names'
+        : 'is a symbolic link that names nothing - the collector does not read or write through links - remove the link research/DISCOVERY.md, '
+          + 'or put the file of the project in its place';
+      assertEqual(row.detail, `research/DISCOVERY.md ${step}; nothing is collected or written for this request until then`, `${how}: ${id}`);
       assert(!fs.existsSync(path.join(dir, `research/requests/${id}.result.json`)), `${how}: ${id}: a result was written`);
     }
     if (how === 'out') assertEqual(fs.readFileSync(away, 'utf8'), text, 'written through the link');
@@ -1124,6 +1129,87 @@ test('a link at the contract leaves every queued request waiting, named, and onc
     }
   }
 });
+// The phase-2 review of the locks, round 9, 2026-11-15, F3: research/requests a junction the system resolves outside the
+// project - its target spelled in the GLOBALROOT form, which Node reads as a plain folder, so the requests are listed. A
+// topic request's result was judged only as it was written, once the request's page was paid for: the cycle threw, nothing
+// was recorded, and the request was paid for again on each later day. The result's path is judged for every request
+// before anything is reserved, spent or written (`refuseResultLink`): the request waits, the folder named, nothing paid,
+// and once research/requests is a folder of the project the next check collects it. The device form is Windows's;
+// elsewhere the system's resolution is made to answer for research/requests as it answers for such a junction.
+test('a topic request whose result would lead out of the project waits before anything is reserved: no new project, no child, nothing paid', async () => {
+  const { env, projects } = fixture();
+  const dir = projects[0];
+  saveAutoCollect({ topicsFolder: 'topics', dailyPages: 5 }, env);
+  fs.mkdirSync(path.join(dir, 'topics'));
+  const requests = path.join(dir, 'research', 'requests');
+  const request = JSON.stringify({
+    fact: 'Offline topic fact', blocks: 'a topic behind research/requests', queries: ['offline synthetic query'], maxPages: 1, topic: 'an offline topic',
+  });
+  const away = tempDir('fp-requests-away-');
+  fs.writeFileSync(path.join(away, 'attempt.json'), request);
+  fs.rmSync(requests, { recursive: true, force: true });
+  const BS = String.fromCharCode(92);
+  const native = fs.realpathSync.native;
+  let planted = false;
+  if (process.platform === 'win32') {
+    const device = (p, n) => [`${BS}${BS}?`, 'GLOBALROOT', 'Device', `HarddiskVolume${n}`, path.resolve(p).slice(3)].join(BS);
+    let volume = null;
+    for (let n = 1; n <= 64 && volume === null; n += 1) {
+      try { if (fs.readFileSync(device(path.join(away, 'attempt.json'), n), 'utf8') === request) volume = n; } catch { /* not this one */ }
+    }
+    requireCapability(volume, 'DEVICE-PATH-NOT-FOUND', `${away} is reached through no HarddiskVolume device, so no path can be spelled in the device form`);
+    fs.symlinkSync(device(away, volume), requests, 'junction');
+    planted = true;
+  } else {
+    fs.mkdirSync(requests);
+    fs.writeFileSync(path.join(requests, 'attempt.json'), request);
+    const realAway = native(away);
+    fs.realpathSync.native = (p, ...rest) => {
+      const rel = path.relative(requests, path.resolve(String(p)));
+      return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel)) ? path.join(realAway, rel) : native(p, ...rest);
+    };
+  }
+  let scaffolds = 0;
+  let runs = 0;
+  const queue = createAutoCollect({ project: () => dir, kitRoot: KIT_ROOT, env, exec(command, args) {
+    if (command === 'git') {
+      if (args[0] === 'rev-parse' && args[1] === '--show-toplevel') return Promise.resolve({ code: 0, output: dir });
+      if (args[0] === 'rev-parse' && args[1] === '--absolute-git-dir') return Promise.resolve({ code: 0, output: path.join(dir, '.git') });
+      if (args[0] === 'rev-parse') return Promise.resolve({ code: 1, output: 'offline fixture has no upstream' });
+      return Promise.resolve({ code: 0, output: '' });
+    }
+    const script = path.basename(args[0]);
+    if (script === 'new-project.mjs') { scaffolds += 1; makeProject(args[1], { content: true, topic: 'an offline topic' }); return Promise.resolve({ code: 0, output: 'scaffolded' }); }
+    if (script === 'research.mjs') { runs += 1; return Promise.resolve(ONE_PAGE); }
+    return Promise.resolve({ code: 0, output: 'PASS (offline stand-in)' });
+  } });
+  try {
+    for (const check of [1, 2]) {
+      const status = await queue.cycle();
+      const row = status.requests.find((r) => r.id === 'attempt');
+      assertEqual(row?.status, 'waiting', `check ${check}: ${JSON.stringify(status.requests)}`);
+      assertEqual(row.detail, 'research/requests/attempt.result.json leads out of the project through the link research/requests - make '
+        + 'research/requests a folder of the project; nothing is collected or written for this request until then', `check ${check}`);
+      assertEqual(scaffolds, 0, `check ${check}: a new project was made for the topic`);
+      assertEqual(runs, 0, `check ${check}: a research child started`);
+      assertEqual(readAutoCollect(env).spent.pages, 0, `check ${check}: a page was reserved or paid for`);
+      assertEqual(fs.readdirSync(path.join(dir, 'topics')).join(), '', `check ${check}: a topic folder was made`);
+      assertEqual(fs.readdirSync(away).join(), 'attempt.json', `check ${check}: a file was written beside the request, outside the project`);
+    }
+  } finally {
+    fs.realpathSync.native = native;
+    // Removed here: Node reads a junction to a device-form target as a plain folder, and a recursive removal walks into it.
+    if (planted) { try { fs.rmdirSync(requests); } catch { /* gone */ } }
+  }
+  // research/requests a folder of the project again: the next check collects the request.
+  fs.rmSync(requests, { recursive: true, force: true });
+  fs.mkdirSync(requests);
+  fs.writeFileSync(path.join(requests, 'attempt.json'), request);
+  const status = await queue.cycle();
+  assertEqual(status.requests.find((r) => r.id === 'attempt')?.status, 'collected', JSON.stringify(status.requests));
+  assertEqual(runs, 1, 'the request was not collected once research/requests was a folder of the project');
+});
+
 
 // Round 7 of the phase-2 review of the locks (2026-11-13), F4: research.mjs prints a refusal of the kit's own as
 // "research: " and its message, whose lines end in the remedy - the collector's lock a live run holds ends "If that holder

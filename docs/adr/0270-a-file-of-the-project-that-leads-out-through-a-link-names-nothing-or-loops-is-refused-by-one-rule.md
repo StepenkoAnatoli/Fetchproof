@@ -122,8 +122,9 @@ for another program (C64-F2).
 - **Refusing hard links** (a file whose link count is above one). git stores no hard link, so no clone carries one; a
   hard link to a file outside the project is made on the operator's own machine. The kit's rewrites replace a file by
   rename (ADR-0079), which ends a hard link rather than writing through it, so only an append - the ledger, the logs -
-  reaches the other name; and a file's other names cannot be found from it to judge where they lie. A link count above
-  one would refuse files that backup and deduplicating tools link inside the project.
+  reaches the other name (corrected in place, 2026-11-15, by the amendment below: a deploy's copy into a skill folder
+  writes over a file in place, and reaches it too); and a file's other names cannot be found from it to judge where they
+  lie. A link count above one would refuse files that backup and deduplicating tools link inside the project.
 - **Judging a dangling link by the name it holds.** A link to a file of the project not yet made would be kept; but the
   name would be resolved by a second resolver beside the system's - a junction's target and a symbolic link's relative
   name resolve differently - and a mistake there writes outside the project. A dangling link is refused, and the step
@@ -222,15 +223,19 @@ Decided:
    found). A refusal of the look itself - EACCES, EPERM, EBUSY - by either engine is still left to the reading or the
    writing that follows (decision 1).
 3. **Every writer of a file of a project asks the rule before its first byte, and the list of writers is pinned.** A
-   test (`corpus.test.mjs`) names every call in the kit that writes or removes a file - an fs call of that kind, or a call
-   of a function that writes or removes the path its caller hands it - by module, the function it stands in and the call,
-   with how many, and what keeps each to the project's own files, or whose file it is (the machine's, a temporary
-   folder's, the operator's, the suite's); a new one fails it until it is named. Asked now:
+   test (`corpus.test.mjs`) names every call it sees in the kit that writes or removes a file - an fs call of that kind
+   spelled `fs.<call>(`, a call of a function that writes or removes the path its caller hands it, or a call of a name
+   such a function is bound to - by module, the function it stands in and the call, with how many, and what keeps each
+   to the project's own files, or whose file it is (the machine's, a temporary folder's, the operator's, the suite's); a
+   new one fails it until it is named (corrected in place, 2026-11-15, by the amendment below: this said it names every
+   call, and a writer handed on as a value was seen by no count). Asked now:
    - by export-warc and artifact create, for an output named inside the project; one named outside it is the
      operator's, written where it is;
    - by a deploy, for each file it would write into a project and each a mirror would remove (`projectTreeRefusal`):
      this run's `--into` project so linked refuses the deploy and its preview with nothing written, as a typo in `--into`
-     does; a project bound earlier is not written, is reported failed with the rule's words, and stays bound;
+     does; a project bound earlier is not written, is reported failed with the rule's words, and stays bound - judged
+     with the skill folder as the root too, so a link that leaves it is refused inside the project or out of it
+     (corrected in place, 2026-11-15, by the amendment below: a link that stayed in the project passed);
    - by the scaffold, for each template file it would merge, replace or write, before reading it, and each .gitkeep;
    - by the collector's lock (`withLock`), before the lock is made;
    - by research.mjs's checks before spending, for the contract too (F3);
@@ -287,7 +292,8 @@ Consequences:
   project; the project opened by its drive path reads it as its own.
 - `realInside` (ADR-0076: the captures' reading, packaging) still resolves Node's first; a junction to a volume-GUID
   target under research/raw reads as inside there. Left for a change of that ADR, whose resolution ADR-0220's test
-  counts.
+  counts. (Closed 2026-11-15 by the amendment below: `realInside` asks the rule's pair, and that test counts both
+  engines.)
 - The cost: the system's resolution of the root is one call each time a file is judged - about 0.6 ms measured on a
   loaded Windows machine, beside 1.9 ms for Node's walk; a scaffold's time with its judgements was within the noise.
 - Tests: offline. New: in `corpus.test.mjs`, a working folder in the device form, a junction or a link whose target is
@@ -305,3 +311,133 @@ Consequences:
 Trigger to revisit, added: a working folder people use that the system's resolution cannot resolve - then the root is
 judged by an open handle; `realInside` judged by this rule (ADR-0076's trigger); a writer that must keep a file of a
 project behind a link.
+
+## Amendment, 2026-11-15 - a folder the kit owns is judged as its own root, the readers ask the rule's pair, a name the system cannot place is not known, the lock's folder is judged, a request's result before the spend, and the pin says what it sees
+
+Round 9 of the phase-2 review of the locks (2026-11-15, fresh eyes on `4b2f412`, the amendment above as built) and the
+peer's re-review of `4b2f412` (2026-11-15) found these gaps, each measured with their probes on Windows 11, Node 24.20.0,
+and driven again on this change - links, junctions, share and device spellings made only inside scratch folders:
+
+- **F1 (medium, data; older than this ADR).** A deploy's judgement (decision 3 of the amendment above) kept a link that
+  stays in the project (decision 6), so a link inside a bound skill folder that named another file or folder of the same
+  project was written and removed through: `install --into` over a research-first SKILL.md linked to the ledger wrote
+  the kit's SKILL.md over it; a plain install over a set skill whose references/notes.md links to the ledger wrote the
+  kit's notes over it; and one whose `refs` named research/, or the project itself, had the mirror remove every file
+  there the kit does not ship, code not yet committed too. The machine's folders the kit writes - its home, the personal
+  skill folders - took the same through a link out of them. The amendment above said a deploy's writes and a mirror's
+  removals were kept to the project's own files.
+- **F2 (money; a regression of the amendment above).** From a working folder spelled as the share of its own drive, an
+  in-project junction on the captures' path passed the rule, while `realInside` - Node's walk of each side alone, the
+  limit that amendment kept - put the capture at the drive's spelling: every capture was outside to the readers, each
+  run paid for its page again, and the gate refused the captures. **C75-F5:** with research/raw a junction to the
+  volume-GUID form of a folder outside, the corpus read the captures there, evidence-context printed an excerpt of one
+  into an agent's context, and the package walk took them in. **C75-F8:** `readAuditFile`'s second check was the same.
+- **F3 (money; a regression).** A topic request's result was judged only when it was written, after its page was paid
+  for: with research/requests a junction the system resolves outside, the cycle threw, nothing was recorded, and the
+  request was paid for again on each later day.
+- **F5 (stuck; a regression).** `withLock` judged its lock's name by resolving it, and another collector's lock released
+  at that moment was read as a link that names nothing - or, the system naming where NTFS parks a deleted file a handle
+  still holds, as a file outside: the run was refused `LINK_OUT`, with nothing to remove.
+- **F7 (words; a regression).** Decision 3's pin could not see a writer handed on as a value - browser-transport's
+  `remove = removeRetrying` - so "names every call in the kit that writes or removes a file" was untrue.
+- **F8 (words; a regression).** A request waiting on a link that names nothing was told to replace it "with the file it
+  names", and every such row ended "until a check can read it".
+- **C75-F6 (tests).** No test reached `unresolved`, nor a branch that turns on which engine answers. **C75-F8.** Where the
+  system resolves the root and fails at the name with EISDIR, ENOTSUP or EINVAL, the code handed the pair to Node's,
+  which reads a junction to a volume-GUID target as a folder of the project, where decision 1 of the amendment above
+  hands it on only for a refused look.
+
+Decided:
+
+1. **A folder the kit owns is judged as its own root** (F1, `treeRefusal`). Each name a deploy writes, or a mirror
+   removes, in a bound skill folder, the kit's home or a personal skill folder is judged by the rule with that folder as
+   the root: a link at the name, or on its path below the folder, that leads out of it, names nothing or loops is
+   refused, in the project or out of it - "<file> leads out of <folder> through the link <link>. A deploy writes and
+   removes only the kit's own files in <folder>, so nothing was written or removed: remove the link <link>, or put a
+   folder in its place, then run again." A name of a project that leads out of the project keeps the rule's own words
+   first. This run's `--into` project so linked refuses the deploy and its preview; a project bound earlier is not
+   written and is named failed, as before; a link in the kit's home or a personal skill folder refuses the deploy before
+   anything is written, the preview too, as a kit home that is no deployment does. And the mirror removes only a file
+   of its folder reached through no link (`copyTree`): a link that stays inside the folder is left, with what it names.
+2. **The readers ask by the rule's pair** (F2, C75-F5, C75-F8). `realInside` resolves the root and the file by one
+   engine - the system's, and Node's where the system cannot resolve the root (`realPair`) - so the captures' reading,
+   the cache, `verifyLedger`, evidence-context, the package walk and `readAuditFile` judge as the rule does. ADR-0220's
+   test counts both engines: each file is resolved once, Node walks the root once, and the system's resolution of the
+   root - one call, no walk - is made once a file, never once an entry.
+3. **A name the system cannot place under a root it resolved is not known** (C75-F8): there, any failure but a refused
+   look (EACCES, EPERM, EBUSY) is `unresolved`, and Node's pair is asked only for a refused look, as decision 1 of the
+   amendment above says.
+4. **The lock's folder is judged, and its name only where something other than a lock file stands** (F5): a plain file
+   there is another collector's lock, the project's own; a link or a folder there is judged, so a link at the name that
+   names nothing is never written through.
+5. **A request's result is judged before anything is reserved or spent** (F3, `refuseResultLink`), every request's, a
+   topic request's too; `LINK_OUT` there waits, named, as decision 4 above says. The waiting row's step is worded by what
+   the link is - for one that names nothing, "remove the link <file>, or put the file of the project in its place" - and
+   a row waiting on a link ends "until then" (F8).
+6. **The pin says what it sees** (F7). It reads the kit's lib, bin and hooks modules a line at a time, and counts each
+   call spelled `fs.<call>(` of a function that writes, each call of a function that writes the path its caller hands
+   it, by its own name, and each call of a name such a function is bound to - a default parameter, a const - in the
+   function that binds it; such a function handed on any other way, outside a function of that kind, fails it, as an
+   fs writer does. browser-transport's two removals of the render's folder are pinned, the temporary folder's. A write
+   spelled otherwise - fs reached by brackets, a program the kit runs - is not seen.
+7. **A test reaches each branch** (C75-F6): `corpus.test.mjs` answers for both engines and restores them - both failing
+   at the name, the system alone failing there (EISDIR, ENOTSUP, EINVAL), the system failing at the root, a refused
+   look, neither resolving the root - and checks the rule's answer, `ownPath`'s refusal and the bundle's words.
+
+**Freeze (ADR-0117).** No command, flag, configuration key, error code or file format is added: `LINK_OUT` met at more
+names and before a request's spend, `unresolved` for more, a deploy's refusal in the words of one. The freeze is lifted
+for these by the owner's instruction of 2026-11-06 to do every fix the audits and the reviews found (the brief
+`fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words") and the owner's decisions of 2026-11-08
+(`fetchproof-audit-rest-owner-decisions.md`, D4: keep the freeze, record the lift per item).
+
+Rejected alternatives:
+
+- **Listing a mirrored folder without following links, and refusing a link at any name written** (the reviewer's other
+  fix for F1). A link at a folder on the path is written through all the same, and a link that stays inside the skill
+  folder, harming nothing, would be refused; the rule with the folder as its root answers both, and the mirror's own
+  check keeps a removal off a link.
+- **Refusing a bound skill folder that is itself a link inside the project.** It is judged by its real path, as a project
+  under a link is (decision 6): a folder bound earlier is written only where its SKILL.md is the kit's, and research-first's
+  copy is never mirrored.
+- **Refusing research/raw wherever `realInside` calls it outside** (the reviewer's other fix for F2). Two answers for one
+  path would stay; the readers ask the rule's pair instead.
+- **Judging the lock's name again when it names nothing and no link is found** (the reviewer's fix for F5). A release
+  landing between the system's open and its final-path query answers "outside" (the verifier's second form); a plain
+  file of the project needs no resolving.
+- **Node's pair for any failure of the system at the name** (the code as `4b2f412` built it). Node reads a junction to
+  a volume-GUID target as a folder of the project.
+- **Naming browser-transport's functions in SEAMS** (F7). Each call of them in their callers would count as a write;
+  the calls of the name they bind the writer to are the writes.
+
+Consequences:
+
+- **Preflight verdicts move.** Captures behind a junction to a volume-GUID or GLOBALROOT target, the project's own to the
+  readers before, are outside - `capture-outside`, `raw-outside` - and evidence-context reads none; from a working folder
+  spelled as the share of its drive, captures behind an in-project junction, outside to the readers before, are the
+  project's own, and the gate passes them; a name the system gives no real path for under a root it resolves fails
+  `unresolved`, where Node's walk read it.
+- A plain install over a bound project with a link in a skill folder that leaves it names the project failed, in the
+  words of decision 1, and writes nothing there; `--into` such a project, and a deploy over a kit home or a personal skill
+  folder with a link out of it, are refused, exit 2, nothing written.
+- A collector beside another releasing its lock enters the section; a topic request whose result would lead out waits
+  before its reservation, nothing paid.
+- The cost: the readers' system resolution of the root, one call a file (21 calls for ADR-0220's 20 captures, beside one
+  walk by Node); a deploy lists each folder it writes once more.
+- Limits kept: a hard link is not judged (this ADR's rejected alternative, refusing hard links), and a deploy's copy
+  writes over a file in place, so a hard link the operator made in a skill folder the kit owns is written through; a
+  project folder that is a junction naming nothing gets `unresolved`'s words, that the system gives no real path for it,
+  where it names nothing (C75-F6's note).
+- Tests: offline. New: in `installer-project-guard.test.mjs`, `--into` a project whose research-first SKILL.md links to
+  its ledger, bound projects whose set skill or research-first holds a link to research/ or to the project itself, a set
+  skill's notes linked to the ledger, a link out of the kit's home and the personal skill folders, and a mirror removing
+  nothing through a link inside its folder; in `collect.test.mjs`, a page behind an in-project junction from the share of
+  the drive fetched once and read as the project's own; in `auto-reservation.test.mjs`, a topic request whose result
+  would lead out waiting before anything is reserved; in `concurrency.test.mjs`, a lock released while it is judged; in
+  `corpus.test.mjs`, the engines' answers to each branch, and captures behind a junction to a device-form target outside
+  read by none of the corpus, evidence-context and packaging; in `audit.test.mjs`, the audits' readings of the same.
+  Changed: the pin sees a writer bound to a name and pins browser-transport's two; ADR-0220's test counts both engines;
+  the contract-link test expects the step for a link that names nothing and "until then". Junctions need no privilege; a
+  file link reports UNSUP where the account may not make one.
+
+Trigger to revisit, added: a write the pin cannot see found in the kit - then the pin reads the modules' syntax, not
+their lines; a bound skill folder that is itself a link inside the project found written over a file of the project.

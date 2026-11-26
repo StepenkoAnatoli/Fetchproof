@@ -27,7 +27,7 @@ import { collectionPolicy } from './machine.mjs';
 import { assertTablesWritable, readLedger } from './corpus.mjs';
 import { assertHeadersWritable } from './collect.mjs';
 import {
-  REQUESTS_DIR, REQUEST_LIMITS, listRequests, requestProblemsResolved, requestPages, contractUnknownStatus, applyRequest, refuseRequestLinks, writeResult,
+  REQUESTS_DIR, REQUEST_LIMITS, listRequests, requestProblemsResolved, requestPages, contractUnknownStatus, applyRequest, refuseRequestLinks, refuseResultLink, writeResult,
   readAutoCollect, reserveCollection, settleCollection, setPaused, recordTrustedResult, isTrustedResult, resultState, resultTrust,
 } from './requests.mjs';
 
@@ -208,22 +208,24 @@ export function createAutoCollect({
    * for a moment was an answer - a request that does not parse, a contract with no rows, a plan that is
    * missing - and the request was collected again, refused for good or written over (round 3 of the phase-2
    * review of the locks, 2026-11-10, F1, for the request and its result; round 4 of that review, F1 to F3, for
-   * every file the collector reads and then writes or acts on; ADR-0252).
+   * every file the collector reads and then writes or acts on; ADR-0252). `until` ends the row: what ends the wait.
    */
-  const waitOn = (dir, item, unreadable) => {
-    runs.set(cacheKey(dir, item.id), { status: 'waiting', detail: `${unreadable}; nothing is collected or written for this request until a check can read it` });
+  const waitOn = (dir, item, unreadable, until = 'until a check can read it') => {
+    runs.set(cacheKey(dir, item.id), { status: 'waiting', detail: `${unreadable}; nothing is collected or written for this request ${until}` });
     note(`${item.id}: ${unreadable}; the request waits for the next check`);
   };
   /**
    * A `FILE_UNREADABLE` refusal in the words of a waiting row: the file as the repository names it, and why. A `LINK_OUT` one
    * - a file of the corpus leading out of the project through a link, or whose link names nothing or loops (ADR-0270), or a
    * link at a file of a builder's request (`refuseRequestLinks`) - waits the same way: it is the collector's corpus, and
-   * refused for good, every queued request was refused on it. Its row names the step that ends it (`waitingOn`): it said
-   * nothing is collected "until a check can read it", which no wait brings (the phase-2 review of the locks, round 8,
-   * 2026-11-15, F9).
+   * refused for good, every queued request was refused on it. Its row names the step that ends it (`waitingOn`), and ends
+   * "until then" (`untilOf`): it ended "until a check can read it", which no wait brings, under a step that a run is no
+   * part of - the kit's "then run again" (the phase-2 review of the locks, round 8, 2026-11-15, F9; round 9, F8).
    */
   const unreadableOf = (top, err) => `${relTo(top, err.file)} ${err.unreadable}`;
-  const waitingOn = (top, err) => (err?.code === 'LINK_OUT' && err.fix ? `${unreadableOf(top, err)} - ${err.fix}` : unreadableOf(top, err));
+  const waitingOn = (top, err) => (err?.code === 'LINK_OUT' && err.fix
+    ? `${unreadableOf(top, err)} - ${String(err.fix).replace(/, then run again$/, '')}` : unreadableOf(top, err));
+  const untilOf = (err) => (err?.code === 'LINK_OUT' && err.fix ? 'until then' : undefined);
   const waits = (err) => err?.code === 'FILE_UNREADABLE' || err?.code === 'LINK_OUT';
   const firstLine = (err) => String(err?.message ?? err).split('\n')[0];
   const kit = (script, args, cwd, commandEnv = env, accountingPages = null) => exec(nodePath, [path.join(kitRoot, 'bin', script), ...args],
@@ -673,7 +675,7 @@ export function createAutoCollect({
           if (!resumePlan || typeof resumePlan !== 'object' || Array.isArray(resumePlan)) throw new Error('partial request plan is invalid');
         }
       } catch (err) {
-        if (waits(err)) return waitOn(dir, item, waitingOn(top, err));
+        if (waits(err)) return waitOn(dir, item, waitingOn(top, err), untilOf(err));
         return refuse(top, dir, item, [err.message]);
       }
     }
@@ -725,7 +727,7 @@ export function createAutoCollect({
       // wait once its folder is scaffolded above: the next check would find the folder and refuse the request
       // as one that "already exists", so it is refused now, in words that name the file.
       if (waits(err)) {
-        if (!topic) return waitOn(dir, item, waitingOn(top, err));
+        if (!topic) return waitOn(dir, item, waitingOn(top, err), untilOf(err));
         // A link out of the project, or one that names nothing or loops (`LINK_OUT`, ADR-0270), is no program's hold.
         const held = err.code === 'LINK_OUT' ? '' : ' - another program may have been holding it';
         return refuse(top, dir, item, [`${unreadableOf(top, err)} just after this request's new topic was scaffolded, so nothing was collected for it${held}`]);
@@ -1115,6 +1117,16 @@ export function createAutoCollect({
           }
           continue;
         }
+        // The result beside the request, judged before anything is written there or spent for it (`refuseResultLink`,
+        // ADR-0270): every way on writes it. A topic request's result was judged only as it was written, once the request's
+        // pages were paid for - research/requests a junction Node reads as a folder, the system as one outside - so the
+        // cycle threw there, nothing was recorded, and the request was paid for again each later day (the phase-2 review of
+        // the locks, round 9, 2026-11-15, F3). It waits, named, as a link at the request's other files waits.
+        try { refuseResultLink(dir, item.id); } catch (err) {
+          if (!waits(err)) throw err;
+          waitOn(dir, item, waitingOn(top, err), untilOf(err));
+          continue;
+        }
         if (item.parseError) { await refuse(top, dir, item, [item.parseError]); continue; }
         const problems = await requestProblemsResolved(item.request, current.settings);
         if (problems.length) { await refuse(top, dir, item, problems); continue; }
@@ -1129,7 +1141,7 @@ export function createAutoCollect({
         let resume;
         try { resume = await resumeInfo(top, dir, item, current.settings); } catch (err) {
           // A contract that cannot be read says nothing of the row a partial request resumes (ADR-0252).
-          if (waits(err)) { waitOn(dir, item, waitingOn(top, err)); continue; }
+          if (waits(err)) { waitOn(dir, item, waitingOn(top, err), untilOf(err)); continue; }
           await refuse(top, dir, item, [err.message]);
           continue;
         }

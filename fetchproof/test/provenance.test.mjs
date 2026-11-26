@@ -544,7 +544,11 @@ test('a ledger entry naming a link under research/raw that leads out is a raw-ou
 // default machine allowed every commit. Counted, never timed (a time bound is FP-042's flake
 // class): each file is read once and the root resolved once. The memo must not stand in for the
 // comparison: an entry naming a file already verified is judged against its own hash, by its name.
-test('a 5,000-entry chain over 20 files reads each file once and resolves the root once, and still judges every entry', () => {
+// The phase-2 review of the locks, round 9, 2026-11-15, F2: the captures are resolved by the kit's one rule's pair, the
+// system's first (`realInside`, ADR-0270, amended), so both engines are counted: each file is resolved once by one of
+// them, the root walked by Node once, and the root's system resolution - one call, no walk - made once for the ledger
+// and once a file, never once an entry (21 here, measured).
+test('a 5,000-entry chain over 20 files reads each file once, resolves each once and the root once a file, not once an entry, and still judges every entry', () => {
   const dir = makeProject();
   const files = [];
   for (let i = 0; i < 20; i += 1) {
@@ -565,11 +569,13 @@ test('a 5,000-entry chain over 20 files reads each file once and resolves the ro
   writeText(resolve(dir, PATHS.ledger), `${lines.join('\n')}\n`);
 
   const reads = new Map();
-  const resolved = new Map();
+  const byNode = new Map();
+  const bySystem = new Map();
   const count = (seen, p) => seen.set(String(p), (seen.get(String(p)) ?? 0) + 1);
   const { readFileSync, realpathSync } = fs;
   fs.readFileSync = (p, ...rest) => { count(reads, p); return readFileSync(p, ...rest); };
-  fs.realpathSync = Object.assign((p, ...rest) => { count(resolved, p); return realpathSync(p, ...rest); }, { native: realpathSync.native });
+  fs.realpathSync = Object.assign((p, ...rest) => { count(byNode, p); return realpathSync(p, ...rest); },
+    { native: (p, ...rest) => { count(bySystem, p); return realpathSync.native(p, ...rest); } });
   let chain;
   try { chain = verifyLedger(dir); } finally { fs.readFileSync = readFileSync; fs.realpathSync = realpathSync; }
 
@@ -578,9 +584,11 @@ test('a 5,000-entry chain over 20 files reads each file once and resolves the ro
   for (const { raw } of files) {
     const abs = resolve(dir, raw);
     assert.equal(reads.get(abs) ?? 0, 1, `${raw}, named by 250 entries, was read ${reads.get(abs) ?? 0} times`);
-    assert.equal(resolved.get(abs) ?? 0, 1, `${raw}'s real path was resolved ${resolved.get(abs) ?? 0} times`);
+    const resolved = (byNode.get(abs) ?? 0) + (bySystem.get(abs) ?? 0);
+    assert.equal(resolved, 1, `${raw}'s real path was resolved ${resolved} times (Node ${byNode.get(abs) ?? 0}, the system ${bySystem.get(abs) ?? 0})`);
   }
-  assert.equal(resolved.get(dir) ?? 0, 1, `the project's real path was resolved ${resolved.get(dir) ?? 0} times`);
+  assert.equal(byNode.get(dir) ?? 0, 1, `the project's real path was walked by Node ${byNode.get(dir) ?? 0} times`);
+  assert.ok((bySystem.get(dir) ?? 0) <= files.length + 1, `the system resolved the project's real path ${bySystem.get(dir)} times, for the ledger and ${files.length} files`);
 
   // A capture verified by 250 entries, named again with a hash of its own; another named a
   // second way: each entry is judged against the hash it recorded, under the name it spells.

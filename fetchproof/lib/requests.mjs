@@ -151,23 +151,43 @@ function isSymlink(file) {
  * decision 7 says, until the link is replaced. The collector writes no file of a builder's request through a link that
  * stays in the project either, which the kit's other writers keep: one a pull brings in can name the repository's own
  * hooks. Refused with a plain error, every queued request was refused for good on it, and stayed refused once the link was
- * replaced (the phase-2 review of the locks, round 8, 2026-11-15, F9).
+ * replaced (the phase-2 review of the locks, round 8, 2026-11-15, F9). The step is worded by what the link is: one that
+ * names nothing was told to be replaced "with the file it names", which is not there (round 9, 2026-11-15, F8).
  */
 function refuseLinkedPath(project, relative) {
   let current = path.resolve(project);
   const root = current;
-  for (const part of relative.split(/[\\/]+/).filter(Boolean)) {
+  const parts = relative.split(/[\\/]+/).filter(Boolean);
+  for (const [index, part] of parts.entries()) {
     current = path.join(current, part);
     if (!isSymlink(current)) continue;
     const named = path.relative(root, current).split(path.sep).join('/');
-    const err = new Error(`${named} is a symbolic link - the collector does not read or write through links`);
+    const own = index === parts.length - 1 ? 'the file' : 'a folder';
+    let names = '';
+    let failed = '';
+    try { names = fs.statSync(current).isDirectory() ? 'folder' : 'file'; } catch (err) { failed = err?.code ?? ''; }
+    const what = failed === 'ENOENT' || failed === 'ENOTDIR' ? 'is a symbolic link that names nothing'
+      : failed === 'ELOOP' ? 'is a symbolic link that leads back to itself' : 'is a symbolic link';
+    const err = new Error(`${named} ${what} - the collector does not read or write through links`);
     err.code = 'LINK_OUT';
     err.file = current;
-    err.unreadable = 'is a symbolic link - the collector does not read or write through links';
-    err.fix = `replace the link ${named} with the file it names`;
+    err.unreadable = `${what} - the collector does not read or write through links`;
+    err.fix = names ? `replace the link ${named} with the ${names} it names`
+      : what === 'is a symbolic link' ? `replace the link ${named} with what it names, or remove it`
+        : `remove the link ${named}, or put ${own} of the project in its place`;
     throw err;
   }
-  ownPath(root, path.join(root, ...relative.split(/[\\/]+/).filter(Boolean)));
+  ownPath(root, path.join(root, ...parts));
+}
+
+/**
+ * The result file of request `id` in `project`, judged on the whole way before anything is spent for the request
+ * (`refuseLinkedPath`): a topic request's result was judged only when it was written, once its pages were paid for, so
+ * the cycle threw there, no result was written, and the request was collected and paid for again each later day (the
+ * phase-2 review of the locks, round 9, 2026-11-15, F3).
+ */
+export function refuseResultLink(project, id) {
+  refuseLinkedPath(project, `${REQUESTS_DIR}/${id}.result.json`);
 }
 
 /**

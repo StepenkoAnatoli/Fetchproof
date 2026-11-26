@@ -2905,3 +2905,74 @@ test('the waits between a page\'s fetch and its ledger entry share one budget of
     assert.equal(waited, 0, `off Windows a held file was waited for: ${waited} ms`);
   }
 });
+
+// The phase-2 review of the locks, round 9, 2026-11-15, F2: from a working folder spelled as the share of its own drive
+// (\localhost\E$\...), an in-project junction on the captures' path passed the kit's link rule, which resolves the root
+// and the file by the system, while the captures' readers asked Node's walk of each side alone - the share's spelling for
+// the root, the drive's for the capture behind the junction - so every capture was outside to them: each run paid for its
+// page again, and the gate refused the captures. The readers ask by the rule's pair (`realInside`, ADR-0270, amended): two
+// runs fetch the page once, and the corpus read from the share holds its capture. On Windows where the share answers;
+// elsewhere, and where it does not, the project's own spelling, of which the same is asked.
+test('a page behind an in-project junction on the captures\' path, from a working folder spelled as the share of its drive, is fetched once and read as the project\'s own', () => {
+  const dir = makePassingProject();
+  const raw = resolve(dir, PATHS.raw);
+  const store = resolve(dir, 'research/raw-store');
+  fs.renameSync(raw, store);
+  fs.symlinkSync(store, raw, process.platform === 'win32' ? 'junction' : 'dir');
+  const BS = String.fromCharCode(92);
+  const share = process.platform === 'win32'
+    ? [`${BS}${BS}localhost`, `${path.resolve(dir)[0]}${String.fromCharCode(36)}`, path.resolve(dir).slice(3)].join(BS) : '';
+  const root = share && fs.existsSync(share) ? share : dir;
+  const url = 'https://example.invalid/docs/behind-a-junction';
+  writeJson(resolve(root, PATHS.plan), { topic: 'Fixture topic', depth: 'quick', refreshDays: 30, limit: 8, perQuery: 1, maxScrapes: 10, prefer: [],
+    queries: [], urls: [url] });
+  let fetched = 0;
+  const adapter = { ...stubAdapter(), runScrape: (asked) => { fetched += 1; return stubAdapter().runScrape(asked); } };
+  const runs = [runResearch(root, { adapter, sleep: () => {} }), runResearch(root, { adapter, sleep: () => {} })];
+  const said = runs.map((run) => run.results.map((r) => `${r.url}=${r.status}`).join(', ')).join(' / ');
+  assert.equal(fetched, 1, `${root === dir ? 'from the project\'s own spelling' : 'from the share'}, the page was paid for ${fetched} times in two runs: ${said}`);
+  const corpus = readCorpus(root);
+  assert.ok(corpus.captures.byUrl.get(url), `the corpus read from ${root} does not hold the capture`);
+  const outside = [...corpus.problems.map((p) => p.kind), ...verifyLedger(root).problems.map((p) => p.rule)].filter((what) => /outside/.test(String(what)));
+  assert.deepEqual(outside, [], `the capture is outside to a reader: ${outside.join(', ')}`);
+});
+
+// The same review, F4: a ledger an operator made append-only - on Windows an entry denying this account "write data"
+// while the append stays allowed, on Linux chattr +a - was refused before every run and at every append, as "read-only
+// or locked": the check before the spend opened it for reading and writing, which asks for more than the append does. It
+// opens it as the append opens it (`assertWritable`, ADR-0252, amended): the page is fetched and its entry appended. The
+// system's answer to such a ledger is made here as libuv's open meets it - an open that writes without appending refused,
+// EPERM - since the protection is the operator's to set; the review measured it with a real ACL entry.
+test('a ledger that may be appended to and not otherwise written is collected into: the page is fetched and its entry appended', () => {
+  const dir = makePassingProject();
+  const url = 'https://example.invalid/docs/appended';
+  writeJson(resolve(dir, PATHS.plan), { topic: 'Fixture topic', depth: 'quick', refreshDays: 30, limit: 8, perQuery: 1, maxScrapes: 10, prefer: [],
+    queries: [], urls: [url] });
+  const ledger = path.resolve(resolve(dir, PATHS.ledger));
+  const before = readCorpus(dir).ledger.entries.length;
+  const { O_WRONLY, O_RDWR, O_APPEND } = fs.constants;
+  const writesOver = (flags) => (typeof flags === 'number'
+    ? (flags & (O_WRONLY | O_RDWR)) !== 0 && (flags & O_APPEND) === 0
+    : typeof flags === 'string' && !flags.startsWith('a') && /[w+]/.test(flags));
+  let refused = 0;
+  const open = fs.openSync;
+  fs.openSync = function appendOnly(p, flags = 'r', ...rest) {
+    if (path.resolve(String(p)) === ledger && writesOver(flags)) {
+      refused += 1;
+      throw Object.assign(new Error(`EPERM: operation not permitted, open '${p}'`), { code: 'EPERM', syscall: 'open', path: String(p) });
+    }
+    return open.call(this, p, flags, ...rest);
+  };
+  let fetched = 0;
+  const adapter = { ...stubAdapter(), runScrape: (asked) => { fetched += 1; return stubAdapter().runScrape(asked); } };
+  let run = null;
+  let refusal = null;
+  try { run = runResearch(dir, { adapter, sleep: () => {} }); } catch (err) { refusal = err; } finally { fs.openSync = open; }
+  assert.equal(refusal, null, `an append-only ledger was refused: ${refusal?.code} ${refusal?.message}`);
+  assert.equal(refused, 0, `the ledger was opened to be written over ${refused} times`);
+  assert.equal([fetched, run.spent].join(), '1,1', `the page was not collected: ${run.results.map((r) => `${r.url}=${r.status}`).join(', ')}`);
+  const entries = readCorpus(dir).ledger.entries;
+  assert.equal(entries.length, before + 1, 'the page\'s entry was not appended');
+  assert.equal(entries.at(-1).url, url);
+  assert.equal(verifyLedger(dir).ok, true, 'the chain does not hold');
+});

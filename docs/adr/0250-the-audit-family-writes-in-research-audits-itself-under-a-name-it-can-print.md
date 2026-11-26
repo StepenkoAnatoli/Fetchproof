@@ -542,7 +542,9 @@ Decided:
 6. **The restore is for a copy git holds** (C70-F4): the recorded audit's words say "was changed since it was written
    and git holds it (git ls-files --error-unmatch <file> names it; where it does not, git has no copy to restore),
    restore it as git holds it, line ends included: ..." - a check the operator runs as they read, as item 6 above has
-   them read `git status`, not a script in the words.
+   them read `git status`, not a script in the words. (Corrected 2026-11-15 by the amendment below: that check reads the
+   index alone, so it named no copy of a committed audit the committed case's first step had taken out of the index, and
+   named a staged audit as it named a committed one; each case is now named by the check that finds its copy.)
 
 **Freeze (ADR-0117).** No command, flag, configuration key, error code, check or file format is added: items 1 to 4 are
 readings, item 5 is ADR-0270's refusal, whose amendment records its lift, item 6 words. The freeze is lifted for these
@@ -558,7 +560,9 @@ Rejected alternatives:
 - **Refusing a name spelled other than the kit spells it** (`./`, `..`, another letter case). A manifest another
   machine or an older kit wrote may spell names so; read once by the file it reaches, it costs its reading and no more.
 - **Dropping the restore's staged case.** A staged audit's restore is the one C64-F5 asked for; the check says which
-  copy git holds, and where it holds none the words say there is nothing to restore.
+  copy git holds, and where it holds none the words say there is nothing to restore. (Corrected 2026-11-15 by the
+  amendment below: `git ls-files` says whether the index holds the audit, not which copy git holds; a check for each case
+  now says it.)
 
 Consequences:
 
@@ -570,5 +574,83 @@ Consequences:
   however each spells its name; a loop at the main audit an untitled record names refused as a loop by the render, the
   bundle and `--show`; the restore a recorded audit's remedy names checked against `git ls-files`. Changed: the
   committed and staged restores' tests, here and in `cli.test.mjs`, expect the check's words.
+
+Trigger to revisit: unchanged.
+
+## Amendment, 2026-11-15 - each restore named by the check that finds its copy, a linked manifest judged before it is read, the link at research named, a version its record's own, and the family's last checks the rule's
+
+Round 9 of the phase-2 review of the locks (2026-11-15, fresh eyes on `4b2f412`, the amendment above as built) and the
+peer's re-review of `4b2f412` (2026-11-15) found these gaps; each was driven on this change, the git ones with git 2.55
+in scratch repositories and the device forms in scratch folders:
+
+- **F10 and C75-F2 (words; a regression of the amendment above).** The check item 6 above names, `git ls-files
+  --error-unmatch`, reads the index only. With a committed audit changed on disk and the committed case's own first step,
+  `git rm --cached`, already run, the check named none and the words said git had no copy to restore, while HEAD held
+  one; and it named an audit only staged as it named a committed one, so it could not say which case to take. Run again
+  over that half-done restore, `git rm --cached` itself exits 128. A name `git add -N` recorded is in the index with no
+  content: the staged case's steps, followed over it, left an empty file (measured).
+- **C75-F1 (an outside read; a remedy).** `linkedManifest` judged the file a link at index.json names by Node's real path
+  first: a manifest reached through a junction to a volume-GUID target - outside, by the rule - was read whole and
+  offered as the file to put in the link's place; followed, its topics came in.
+- **C75-F3 (stuck; a remedy).** With research itself a junction to the volume-GUID form of a copy outside, the render and
+  the bundle were refused naming research/audits, already a folder: `targetRefusal`'s folder branch named the link by
+  `lstat` alone. Followed literally, the step removed the copy's audits.
+- **C75-F7 (words).** A version was looked up as a property: `--show <key> --version toString` found Object.prototype's
+  member and said the manifest recorded no audit file for "vtoString", where no such version is recorded.
+- **C75-F8 (words; by reading, then measured).** `readAuditFile`'s second check was Node's real path first: from the
+  share of the drive an audit behind an in-project junction was refused as outside research/audits, by `--show` and the
+  bundle. `auditTarget`'s link test was `lstat` alone: a junction to a device-form target at the bundle's name was no
+  link, and the bundle's rename onto it failed, EPERM.
+
+Decided:
+
+1. **Each case is named by the check that finds its copy** (F10, C75-F2): "restore it as git holds it, line ends
+   included: committed, where git ls-tree HEAD -- <file> names it, git rm --cached --ignore-unmatch <file>, then git -c
+   core.autocrlf=false -c core.eol=lf checkout HEAD -- <file>; staged and not yet committed, where only git ls-files
+   --error-unmatch <file> names it (a name git add -N recorded holds no copy), delete <file>, then git -c
+   core.autocrlf=false -c core.eol=lf checkout -- <file> (...); where neither names it, git has no copy to restore".
+   `--ignore-unmatch` makes the committed case's first step end at 0 over a restore half done, and the checkout then
+   writes the audit back (measured). ADR-0273's list holds the two new commands. Item 6 above and its rejected
+   alternative are corrected in place.
+2. **The file a link at index.json names is judged by the rule before it is read** (C75-F1): one that leads out, names
+   nothing or loops is no manifest of this project, and the link is removed; the one kept is named by the rule's pair
+   (`realPair`).
+3. **The folder refusal names the link the rule finds** (C75-F3): `leadsOut`'s link, a junction Node reads as a folder
+   among them, and `lstat`'s where the rule names none, as the project names it.
+4. **A version is its record's own key** (C75-F7, `versionOf`): in `resolveVersion`, an old record's subtopics and the
+   next version's reading of the latest; `--show` says "no such version", and the bundle's "holds no latest version"
+   names its repair, "repair research/audits/index.json".
+5. **The family's last two checks are the rule's** (C75-F8): `readAuditFile` asks whether an audit is inside
+   research/audits by the rule's pair (`realInside`, ADR-0270, amended 2026-11-15), and `auditTarget` calls a name a link
+   where the rule finds the name itself is one - a junction Node reads as a folder among them.
+6. **The render's refusal for a held lock is its own**: "No audit was written." (ADR-0252, amended 2026-11-15).
+
+**Freeze (ADR-0117).** No command, flag, configuration key, error code, check or file format is added: item 1 is words
+(two more commands in them, for the operator to run), items 2, 3 and 5 the rule's existing refusals, item 4 a reading,
+item 6 words. The freeze is lifted for these by the owner's instruction of 2026-11-06 to do every fix the audits found
+(the brief `fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words") and the owner's decisions of 2026-11-08
+(`fetchproof-audit-rest-owner-decisions.md`, D4: keep the freeze, record the lift per item).
+
+Rejected alternatives:
+
+- **Words alone, no new command** (the peer's fix for C75-F2): saying that an audit git lists as deleted in the index
+  takes the committed case's second step. It keeps one check for two cases, and a staged audit is still named as a
+  committed one (F10's second part).
+- **`git ls-files --with-tree=HEAD`** as the one check. It names a committed and a staged audit alike again.
+- **Manifests read into objects with no prototype.** Every reader would change; one look-up by the record's own key
+  answers each.
+
+Consequences:
+
+- The remedy's words name two checks a reader runs before a step, one for each case; a restore half done is finished
+  by running the committed case's steps again.
+- A link at index.json to a manifest outside, reached through a junction, is told "remove the link", and the manifest
+  is not read; a refusal for research linked out names research; a version named as a member of every object is no
+  version.
+- Tests: offline. New, in `audit.test.mjs`: the committed case's copy found after its first step was run, and a name
+  `git add -N` recorded (real git); a version named as a member of every object; a junction Node reads as a folder at
+  research and at the bundle's name; a link at index.json to a manifest reached through such a junction, never read; an
+  audit behind an in-project junction from the share of the drive, bundled. Changed: the committed, staged and
+  never-held restores' tests, here and in `cli.test.mjs`, expect each case's check.
 
 Trigger to revisit: unchanged.

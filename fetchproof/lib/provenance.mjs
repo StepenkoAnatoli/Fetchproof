@@ -21,7 +21,7 @@ import crypto from 'node:crypto';
 import { threadId } from 'node:worker_threads';
 import {
   PATHS, GENESIS, resolve, exists, projectFile, readText, readTextOrAbsent, ensureDir, appendLine,
-  canonicalJson, sha256, nowIso, writeText, ownPath, realPath, assertWritable,
+  canonicalJson, sha256, nowIso, writeText, ownPath, leadsOut, leadsOutRefusal, realPath, assertWritable, RENAME_RETRIES,
 } from './core.mjs';
 import { readLedger, ledgerOf } from './corpus.mjs';
 import { rawPath, spelledOnDisk, TWO_SPELLINGS, misspellingFix } from './corpus.mjs';
@@ -80,12 +80,17 @@ const LEFTOVER_MOST_MS = 5_000;
 
 /**
  * What a lock's refusals say: whose lock it is, what did not happen, who writes it, and why a live
- * holder is waited on. The collector's by default; another lock passes its own to `withLockFile`.
+ * holder is waited on. The collector's by default; another lock passes its own to `withLockFile`, and a
+ * caller of the collector's lock that is no collection run its own outcome to `withLock`.
+ * The outcome is true at any page: a run that gave up waiting on another collector's lock once it had
+ * collected pages said "Nothing was collected." beside the pages it had printed as collected, and the
+ * queue's pause quoted it beside the pages charged (the phase-2 review of the locks, round 9,
+ * 2026-11-15, F9). Each page a run collects is written whole under its own section, so it is kept.
  */
 const COLLECTOR_WORDS = Object.freeze({
   lock: "the collector's lock",
   section: "the collector's exclusive section",
-  outcome: 'Nothing was collected.',
+  outcome: 'Nothing more was collected; what this run collected before is kept.',
   holder: 'collector',
   slow: 'a long collection',
 });
@@ -547,6 +552,8 @@ function acquire(file, { waitMs = LOCK_WAIT_MS, words = COLLECTOR_WORDS } = {}) 
   // test can afford to pin. Nothing outside the suite passes it to `withLock`; the meter's
   // lock passes its own, shorter wait to `withLockFile` (ADR-0237).
   const deadline = Date.now() + waitMs;
+  // The creates Windows refused in a row (below).
+  let refused = 0;
   for (;;) {
     try {
       createExclusive(file, token);
@@ -554,8 +561,19 @@ function acquire(file, { waitMs = LOCK_WAIT_MS, words = COLLECTOR_WORDS } = {}) 
       leftBehind.delete(path.resolve(file));
       return token;
     } catch (err) {
+      // Windows refuses a create at a name whose file is being deleted that moment - another collector's release, between
+      // its delete and its handle's close - with EPERM, where a moment later the name is free: thrown, a run beside
+      // another was refused as a folder "read-only or locked" (the phase-2 review of the locks, round 9, 2026-11-15, F6).
+      // Tried again as a held rename is, waits of 20 ms doubling, within the wait; a folder that refuses the create for
+      // good is still refused, after about 0.6 s. Anywhere else those codes are a real refusal.
+      if (process.platform === 'win32' && (err.code === 'EPERM' || err.code === 'EACCES') && refused < RENAME_RETRIES && Date.now() <= deadline) {
+        sleep(20 * 2 ** refused);
+        refused += 1;
+        continue;
+      }
       if (err.code !== 'EEXIST') throw err;
     }
+    refused = 0;
 
     // What stands at the path is looked at before what it says (independent audit 2026-11-04,
     // FP-051 (E-8)). A directory there read as a holder naming no pid - `readText` reads only a
@@ -749,10 +767,24 @@ function exclusive(file, fn, options) {
  * The lock is a file the kit writes in the project, judged by the kit's one rule before it is made (`ownPath`, ADR-0270):
  * with research/raw leading out of the project the collector made its lock in the folder the link named, and removed it,
  * before its own judgement of research/raw refused the page (the phase-2 review of the locks, round 8, 2026-11-15: the
- * class of the two writers it found outside its task).
+ * class of the two writers it found outside its task). Judged where it is made: its folder, and the name itself where
+ * something other than a lock file stands at it - a link, a folder - which no collector makes there. A lock file at the
+ * name is another collector's, which it removes the moment it releases it: resolved then, the release was read as a link
+ * that names nothing, or as a file outside the project where the system named the place it parks a deleted file, and the
+ * run was refused LINK_OUT, with nothing to remove (the phase-2 review of the locks, round 9, 2026-11-15, F5). A plain file
+ * in a folder of the project is the project's own; nothing about it needs resolving.
+ *
+ * `outcome` is what did not happen, for a caller that is no collection run - the render, the ledger's repair and
+ * rebuild, the prior's registration - in place of the collector's words, which speak of what the run collected (round 9,
+ * F9).
  */
-export function withLock(root, fn, { waitMs } = {}) {
-  return exclusive(ownPath(root, lockFile(root)), fn, { waitMs });
+export function withLock(root, fn, { waitMs, outcome } = {}) {
+  const file = lockFile(root);
+  const kind = lockKind(file);
+  if (kind !== null && kind !== 'file') ownPath(root, file);
+  const judged = leadsOut(root, path.dirname(file));
+  if (judged) throw leadsOutRefusal(root, file, judged);
+  return exclusive(file, fn, { waitMs, words: outcome ? { ...COLLECTOR_WORDS, outcome } : COLLECTOR_WORDS });
 }
 
 /**
@@ -1142,7 +1174,7 @@ export function repairLedgerTail(root) {
       return { repaired: false, reason: 'chain-broken-before-tail', problems: broken };
     }
     return { repaired: true, reason: torn ? 'tail-dropped' : 'newline-added', line: lines.length, remaining: verifyLedger(root, { corpus: { ledger } }).problems };
-  });
+  }, { outcome: 'The ledger was not changed.' });
 }
 
 /**
@@ -1195,7 +1227,7 @@ export function rebuildLedger(root, migrate, { note = 'metadata migration' } = {
     out.push(boundary);
     writeText(file, `${out.map((e) => JSON.stringify(e)).join('\n')}\n`);
     return { rebuilt: true, entries: out.length, changed };
-  });
+  }, { outcome: 'The ledger was not changed.' });
 }
 
 export { GENESIS, os };

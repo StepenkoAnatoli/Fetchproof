@@ -203,19 +203,40 @@ export function tempFreeSpace() {
  *
  * `realRoot` is `fs.realpathSync(root)`, for a caller that asks about many files under one root
  * and has resolved it once: `verifyLedger` resolved the root again for every entry, each time a
- * walk of every folder above it (independent audit 2026-11-04, FP-016 (E-2); ADR-0220). Without
- * it the root is resolved here, as before.
+ * walk of every folder above it (independent audit 2026-11-04, FP-016 (E-2); ADR-0220). It is
+ * Node's pair's root; the system's resolution of the root is one call, made each time, as
+ * `leadsOut` makes it.
  *
- * Both are resolved as `realPath` resolves them, the long-path prefix dropped: with `audit` started in a working folder
- * spelled with it, `fs.realpathSync` threw EISDIR for the root and every file, so every index.json was outside -
- * `--list` listed nothing, and a link at index.json to a file of the project was told "remove the link" (the peer's
- * re-review of 5e8af0b, 2026-11-13, C64-F7; ADR-0270).
+ * Both are resolved as a pair, by one engine, as the kit's one rule resolves them (`realPair`, `leadsOut`, ADR-0270), the
+ * long-path prefix dropped: with `audit` started in a working folder spelled with it, `fs.realpathSync` threw EISDIR for
+ * the root and every file, so every index.json was outside - `--list` listed nothing, and a link at index.json to a file
+ * of the project was told "remove the link" (the peer's re-review of 5e8af0b, 2026-11-13, C64-F7). Resolved by Node's
+ * walk first, each side alone, a junction to a volume-GUID target at research/raw read as a folder of the project, so the
+ * captures outside were read and evidence-context printed one (the peer's re-review of 4b2f412, 2026-11-15, C75-F5); and
+ * from a working folder spelled as a share of this machine's own drive an in-project junction on the captures' path led
+ * to the drive's spelling, outside the share's, so the captures the collector judged its own were outside to their
+ * readers, and every run paid for each page again (the phase-2 review of the locks, round 9, 2026-11-15, F2).
  */
 export function realInside(root, abs, { realRoot = null } = {}) {
+  const pair = realPair(root, abs, { realRoot });
+  return pair !== null && isInside(pair.root, pair.file);
+}
+
+/**
+ * The real paths of the project at `root` and of `abs`, `{ root, file }`, by one engine: the system's
+ * (`fs.realpathSync.native`), and Node's (`realPath`) where the system cannot resolve the root - or null where that
+ * engine cannot resolve `abs`. The pair `leadsOut` judges by where the system resolves both; `realRoot` is Node's root.
+ */
+export function realPair(root, abs, { realRoot = null } = {}) {
+  const rootNative = resolvedBy(fs.realpathSync.native, plainPath(path.resolve(String(root))));
+  if (rootNative.real !== undefined) {
+    const atNative = resolvedBy(fs.realpathSync.native, plainPath(path.resolve(String(abs))));
+    return atNative.real === undefined ? null : { root: rootNative.real, file: atNative.real };
+  }
   try {
-    return isInside(realRoot ?? realPath(root), realPath(abs));
+    return { root: realRoot ?? realPath(root), file: realPath(abs) };
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -281,7 +302,8 @@ const REFUSED_LOOK = Object.freeze(['EACCES', 'EPERM', 'EBUSY']);
  *                wherever that is, and read through, it holds nothing of the project's
  *   'loop'     - a link at the name or on the path leads back to itself: nothing is behind it, and waiting never ends it
  *   'unresolved' - neither Node's resolution nor the system's gives a real path for the project's folder, or for the
- *                nearest thing on disk at the name, though it is there: where it leads is not known
+ *                nearest thing on disk at the name, though it is there - or the system's gives none for it under a
+ *                root it resolved, and did not refuse the look: where it leads is not known
  * `link` is the nearest link on the path from the name up to the root - the name itself where the name is one - or null.
  * The name itself is judged by its spelling first: one that climbs out of the project is `outside`.
  *
@@ -293,8 +315,12 @@ const REFUSED_LOOK = Object.freeze(['EACCES', 'EPERM', 'EBUSY']);
  * as a plain folder of the project (the peer's re-review of 063a9f6, 2026-11-14, C70-F1). A symbolic link with such a
  * target was called one that names nothing (C70-F3), and with the root spelled as a share of this machine's own drive an
  * in-project junction was outside (C70-F2). A link names nothing only where the system says nothing is there. The
- * system's resolves a subst drive, a mapped drive and a short 8.3 name for the root and the name alike, so they read as
- * before.
+ * system's names the root and the name alike - by the volume's name and the long names, as GetFinalPathNameByHandle
+ * gives a final path - so a subst drive, a mapped drive or a short 8.3 name in a working folder's spelling is the same on
+ * both sides; the readers that ask whether a file is inside the project by its real path ask by the same pair
+ * (`realInside`). And where the system resolves the root and fails at the name with any code but a refusal of the look,
+ * the name is `unresolved`: Node's pair there read a junction to a volume-GUID target as a folder of the project (the
+ * peer's re-review of 4b2f412, 2026-11-15, C75-F8).
  *
  * One rule for every such file - the tables, the ledger and the logs beside it, the plan, kit.json, the contract, the
  * map, the brief, the override log, research/raw, the audits - shared by the collector, the readers, `doctor
@@ -332,6 +358,10 @@ export function leadsOut(root, abs, { realRoot = null } = {}) {
   if (atNative?.real !== undefined) return within(rootNative.real, atNative.real) ? null : found('outside');
   if (atNative?.code === 'ELOOP') return found('loop');
   if (atNative?.code === 'ENOENT' || atNative?.code === 'ENOTDIR') return found('dangling');
+  // A name under a root the system resolved, which it cannot place for any other reason than a refused look - a
+  // filesystem behind a link that gives no final path - is not known: Node's walk there would read a junction to a
+  // volume-GUID target as a folder of the project.
+  if (atNative && !REFUSED_LOOK.includes(atNative.code)) return found('unresolved');
   // Node's pair, where the system's cannot resolve the root, or refused to look at the name.
   const rootJs = realRoot !== null ? { real: realRoot } : resolvedBy(fs.realpathSync, top);
   if (rootJs.real === undefined && rootNative.real === undefined) return found('unresolved');   // it is there: no "own"
@@ -723,18 +753,22 @@ export function readTextOrAbsent(p, absent = null, { waitMs = 0, sleep = sleepSy
 const WRITE_DENIED = new Set(['EPERM', 'EACCES', 'EROFS']);
 
 /**
- * Throws the system's refusal where the file at `p` is there and this account may not write it - opened for writing and
- * closed again, nothing written (`r+`), a refusal tried again as a held reading is (`heldWait`): EPERM, EACCES or EROFS,
- * which `writeFailure` names. Nothing there, or a file another program holds (EBUSY) past the retries, is no refusal
- * here: the write makes the one, and waits out or names the other. For a check made before anything is spent, of a file a step
- * after the spend appends to - a read-only ledger was met only once the page was paid for (the phase-2 review of the
- * locks, round 8, 2026-11-15, F4).
+ * Throws the system's refusal where the file at `p` is there and this account may not append to it - opened as the
+ * append opens it and closed again, nothing written, a refusal tried again as a held reading is (`heldWait`): EPERM,
+ * EACCES or EROFS, which `writeFailure` names. Nothing there, or a file another program holds (EBUSY) past the retries, is
+ * no refusal here: the append makes the one, and waits out or names the other. For a check made before anything is spent,
+ * of a file a step after the spend appends to - a read-only ledger was met only once the page was paid for (the phase-2
+ * review of the locks, round 8, 2026-11-15, F4). Opened for appending and writing alone, as `fs.appendFileSync` opens it
+ * (`O_WRONLY | O_APPEND`, and no `O_CREAT`, so nothing is made): opened for reading and writing (`r+`), it asked for the
+ * right to write over the file, which an operator protecting the evidence denies while leaving the append - an
+ * append-only ledger, an ACL entry denying "write data" on Windows or `chattr +a` on Linux - and such a ledger was refused
+ * before every run and at every append (the phase-2 review of the locks, round 9, 2026-11-15, F4).
  */
 export function assertWritable(p, { sleep = sleepSync, platform = process.platform } = {}) {
   for (let attempt = 0; ; attempt += 1) {
     let fd;
     try {
-      fd = fs.openSync(p, 'r+');
+      fd = fs.openSync(p, fs.constants.O_WRONLY | fs.constants.O_APPEND);
     } catch (err) {
       const wait = heldWait(err?.code, attempt, 0, { platform });
       if (wait !== null) { sleep(wait); continue; }

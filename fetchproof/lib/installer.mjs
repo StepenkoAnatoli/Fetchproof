@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   exists, readText, writeText, ensureDir, readJson, today, sha256, sha256File, parseJson, isDirectory, readFileState, fileUnreadable,
-  leadsOut, leadsOutRefusal,
+  leadsOut, leadsOutRefusal, relative,
 } from './core.mjs';
 import {
   KIT_HOME, EDIT_GATE_HOOK, RETIRED_EDIT_GATE_HOOKS, RETIRED_KIT_FILES, SKILL_NAME,
@@ -567,10 +567,27 @@ function listTree(root, { limit = Infinity } = {}) {
  * The deployed tree is meant to BE the kit. So anything the source does not ship is
  * removed, and the list is reported rather than silent - a stale deployed copy silently
  * defeats an update, which is the whole reason ADR-0012 asked for pruning at all.
+ *
+ * Removed only where it is a file of `to` itself, reached through no link on the way (`reachedPlainly`): a link to a
+ * folder inside a bound skill folder had a plain install's mirror remove every file in the folder it named that the kit
+ * does not ship - research/'s files, up to the whole working tree (the phase-2 review of the locks, round 9, 2026-11-15,
+ * F1). A file found through a link is left, with the link; a link at a name the kit does not ship is removed as a link,
+ * never what it names. `deploy` refuses a tree holding a link that leads out of the folder before anything is written
+ * (`treeRefusal`); this keeps a link that stays inside it from being gone through either.
  */
 function copyTree(from, to, { prune = [], mirror = false } = {}) {
   const written = [];
   const before = mirror ? new Set(listTree(to)) : new Set();
+  let realTo = null;
+  const reachedPlainly = (rel) => {
+    try {
+      realTo ??= fs.realpathSync.native(to);
+      const parent = fs.realpathSync.native(path.dirname(path.join(to, ...rel.split('/'))));
+      return path.relative(parent, path.join(realTo, ...rel.split('/').slice(0, -1))) === '';
+    } catch {
+      return false;
+    }
+  };
 
   const walk = (dir) => {
     for (const name of fs.readdirSync(dir)) {
@@ -605,7 +622,7 @@ function copyTree(from, to, { prune = [], mirror = false } = {}) {
   const pruned = [];
   for (const rel of prune) {
     const target = path.join(to, ...rel.split('/'));
-    if (!exists(target)) continue;
+    if (!exists(target) || !reachedPlainly(rel)) continue;
     fs.rmSync(target, { force: true });
     pruned.push(rel);
   }
@@ -613,7 +630,7 @@ function copyTree(from, to, { prune = [], mirror = false } = {}) {
   if (mirror) {
     const shipped = new Set(written);
     for (const rel of before) {
-      if (shipped.has(rel) || pruned.includes(rel)) continue;
+      if (shipped.has(rel) || pruned.includes(rel) || !reachedPlainly(rel)) continue;
       fs.rmSync(path.join(to, ...rel.split('/')), { force: true });
       pruned.push(rel);
     }
@@ -630,16 +647,57 @@ function copyTree(from, to, { prune = [], mirror = false } = {}) {
 /**
  * The refusal (`leadsOutRefusal`, `LINK_OUT`) of the first name `copyTree(from, to)` would write into the project at
  * `root` - the folder `to`, then each file - that is no file of that project by the kit's one rule (`leadsOut`, ADR-0270),
- * or null. `copyTree` writes, and makes writable, through whatever link stands at a name: a link at a bound project's
- * .claude/skills/research-first/SKILL.md had the kit's SKILL.md written over the file it named outside the project (the
- * phase-2 review of the locks, round 8, 2026-11-15, outside its task, (b)). A `mirror` copy also removes each file it
- * finds in `to` that the kit does not ship, found through links as `listTree` finds them, so those names are judged too.
+ * or that leaves the folder `to` (`treeRefusal`), or null. `copyTree` writes, and makes writable, through whatever link
+ * stands at a name: a link at a bound project's .claude/skills/research-first/SKILL.md had the kit's SKILL.md written over
+ * the file it named outside the project (the phase-2 review of the locks, round 8, 2026-11-15, outside its task, (b)). A
+ * `mirror` copy also removes each file it finds in `to` that the kit does not ship, found through links as `listTree`
+ * finds them, so those names are judged too.
  */
 function projectTreeRefusal(root, from, to, { mirror = false } = {}) {
+  const judged = leadsOut(root, to);
+  if (judged) return leadsOutRefusal(root, to, judged);
+  return treeRefusal(from, to, { mirror, project: root });
+}
+
+/**
+ * The refusal (`LINK_OUT`) of the first name `copyTree(from, to)` would write, or a `mirror` copy remove, that is not a file
+ * of the folder `to` itself by the kit's one rule (`leadsOut(to, name)`), or null - a link at the name, or on its path below
+ * `to`, that leads out of the folder, names nothing or loops. The kit's own files go in a folder the kit owns, so the rule's
+ * root there is that folder, not the project around it: a link that stayed in the project passed, and a deploy wrote the
+ * kit's SKILL.md over the project's ledger through a link at research-first/SKILL.md, and a plain install's mirror removed
+ * every file of research/ through a link at a bound set skill's refs (the phase-2 review of the locks, round 9, 2026-11-15,
+ * F1). Of a folder in `project`, a name that leads out of the project is refused in the rule's own words first, and every
+ * name is shown as the project names it; of the machine's own folders - the kit's home, the personal skill folders - as it
+ * is. A folder that is itself a link is judged by its real path, as a project that lives under a link is.
+ */
+function treeRefusal(from, to, { mirror = false, project = null } = {}) {
+  const shown = (p) => (project === null ? path.resolve(p) : relative(path.resolve(project), path.resolve(p)));
   const named = (rels) => rels.map((rel) => path.join(to, ...rel.split('/')));
-  for (const target of [to, ...named(listTree(from)), ...(mirror ? named(listTree(to)) : [])]) {
-    const judged = leadsOut(root, target);
-    if (judged) return leadsOutRefusal(root, target, judged);
+  for (const target of [...named(listTree(from)), ...(mirror ? named(listTree(to)) : [])]) {
+    const out = project === null ? null : leadsOut(project, target);
+    if (out) return leadsOutRefusal(project, target, out);
+    const judged = leadsOut(to, target);
+    if (!judged) continue;
+    const folder = shown(to);
+    const link = judged.link ? shown(judged.link) : '';
+    const self = Boolean(link) && link === shown(target);
+    const which = {
+      dangling: 'names nothing', loop: 'leads back to itself', unresolved: 'the system gives no real path for',
+    }[judged.problem];
+    const what = !which
+      ? (self ? `is a link that leads out of ${folder}` : link ? `leads out of ${folder} through the link ${link}` : `is not a file of ${folder} by its real path`)
+      : judged.problem === 'unresolved'
+        ? (self ? `is a link ${which}` : `lies through ${link ? `the link ${link}` : 'a link on its path'}, which ${which}`)
+        : (self ? `is a link that ${which}` : `lies through ${link ? `the link ${link}` : 'a link on its path'}, which ${which}`);
+    const fix = self ? 'remove the link, or put a file in its place'
+      : link ? `remove the link ${link}, or put a folder in its place` : `make each folder on its path a folder of ${folder}`;
+    const err = new Error(`${shown(target)} ${what}. A deploy writes and removes only the kit's own files in ${folder}, so `
+      + `nothing was written or removed: ${fix}, then run again.`);
+    err.code = 'LINK_OUT';
+    err.file = path.resolve(target);
+    err.link = judged.link ?? null;
+    err.problem = judged.problem;
+    return err;
   }
   return null;
 }
@@ -925,7 +983,8 @@ function mirrorRefusal(kitHome, env, state) {
  * Copy the kit to `~/.agents/fetchproof` and the skill to the personal root(s), and to every
  * project bound with `--into`, this run's and earlier ones (`boundProjects`). Overwrites by default - a stale deployed copy silently defeats an update - and prunes
  * kit files a past version shipped, because a copy-over deploy never removes anything.
- * Refuses, touching nothing, a folder that is not a kit deployment (`mirrorRefusal`).
+ * Refuses, touching nothing, a folder that is not a kit deployment (`mirrorRefusal`), and a folder of the machine's it
+ * writes - the kit's home, a personal skill folder - holding a link that leads out of it (`treeRefusal`).
  */
 export function deploy({ from = KIT_ROOT, kitHome = KIT_HOME, env = process.env, dryRun = false, into = '' } = {}) {
   // ADR-0006: a typo in --into must refuse before the kit mirror, personal skills or
@@ -965,6 +1024,15 @@ export function deploy({ from = KIT_ROOT, kitHome = KIT_HOME, env = process.env,
   const writable = projectDirs.filter((d) => !judged.get(path.join(d, SKILL_NAME))?.error);
   const { set, write, conflicts: setConflicts } = setSkillTargets({ from, env, projectDirs: writable, state });
   const conflicts = [...edited, ...setConflicts];
+  // And what it writes into the machine's own folders - the kit's home, the personal research-first copies and set skills -
+  // by the folder each is (`treeRefusal`): a link inside one that leads out of it refuses the deploy before anything is
+  // written, its preview too, as a kit home that is no deployment does (the phase-2 review of the locks, round 9,
+  // 2026-11-15, F1's class: the personal set skills are mirrored as a bound project's are).
+  const machineTrees = [[from, kitHome, true],
+    ...(exists(skillSource) ? skillLocations(env).map((target) => [skillSource, target, false]) : []),
+    ...write.filter((w) => !w.bound).map((w) => [path.join(from, SKILL_SET_DIR, w.name), w.target, true])];
+  const machineLinked = machineTrees.map(([src, to, mirror]) => treeRefusal(src, to, { mirror })).find(Boolean);
+  if (machineLinked) return { ok: false, dryRun, from, to: kitHome, refused: machineLinked.message };
   // What a deploy writes into a project is judged before anything is written (`projectTreeRefusal`, ADR-0270): this
   // run's --into project so refused refuses the deploy, nothing written, as a typo in --into does; a project bound
   // earlier is not written, and is reported as one that cannot be written is - it stays bound.

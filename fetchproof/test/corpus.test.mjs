@@ -6193,6 +6193,103 @@ test('the rule resolves the project and its links as the system does: a working 
     for (const at of made.reverse()) { try { const s = fs.lstatSync(at); if (s.isDirectory() && !s.isSymbolicLink()) fs.rmdirSync(at); else fs.unlinkSync(at); } catch { /* gone */ } }
   }
 });
+// The peer's re-review of 4b2f412 (2026-11-15), C75-F6 and C75-F8: no test reached the rule's `unresolved`, nor any branch
+// that turns on which engine resolves what, so a port that answered null there - C70-F1 back - passed every test. Each is
+// reached here by answering for the system's resolution (`fs.realpathSync.native`) and Node's (`fs.realpathSync`) as the
+// case answers, restored after. And where the system resolves the root and fails at the name with any code but a refused
+// look - EISDIR, ENOTSUP, EINVAL: a filesystem that gives no final path and serves reads - Node's pair read a junction to
+// a volume-GUID target as a folder of the project; such a name is `unresolved` now (ADR-0270, amended 2026-11-15).
+test('each way the two engines answer is judged as the rule says: unresolved where neither places a name that is there, Node\'s pair where the system cannot resolve the root, a refused look left to the reading', async () => {
+  const { leadsOut, ownPath } = await import('../lib/core.mjs');
+  const { zipAudit } = await import('../lib/audit.mjs');
+  const root = makePassingProject();
+  const file = resolve(root, PATHS.evidence);
+  const away = tempDir('fp-engines-away-');
+  writeText(path.join(away, 'x.md'), 'outside');
+  const js = fs.realpathSync;
+  const native = js.native;
+  const failing = (code) => Object.assign(new Error(`${code}: as the case answers`), { code });
+  const is = (p, which) => path.resolve(String(p)) === path.resolve(which);
+  // `system` and `node` answer for a path: an error to throw, a path to give, or undefined for the engine's own answer.
+  const answering = ({ system = () => undefined, node = () => undefined }, fn) => {
+    const as = (own, says) => (p, ...rest) => {
+      const said = says(p);
+      if (said === undefined) return own(p, ...rest);
+      if (said instanceof Error) throw said;
+      return said;
+    };
+    fs.realpathSync = Object.assign(as(js, node), { native: as(native, system) });
+    try { return fn(); } finally { fs.realpathSync = js; }
+  };
+  const at = (which, answer) => (p) => (is(p, which) ? answer : undefined);
+  const judge = (engines) => answering(engines, () => leadsOut(root, file));
+  // Both fail at the name, neither a refused look: not known.
+  assert.deepEqual(judge({ system: at(file, failing('EINVAL')), node: at(file, failing('EINVAL')) }), { problem: 'unresolved', link: null });
+  // The system resolves the root and fails at the name, Node's walk placing it in the project: not known either (C75-F8).
+  for (const code of ['EISDIR', 'ENOTSUP', 'EINVAL']) assert.deepEqual(judge({ system: at(file, failing(code)) }), { problem: 'unresolved', link: null }, code);
+  // The system cannot resolve the root and Node can: Node's pair - the project's own file is its own, one Node places outside is not.
+  assert.equal(judge({ system: at(root, failing('EISDIR')) }), null, 'Node\'s pair, the project\'s own file');
+  assert.deepEqual(judge({ system: at(root, failing('EISDIR')), node: at(file, native(path.join(away, 'x.md'))) }), { problem: 'outside', link: null });
+  // The system refuses the look at the name, and Node fails there too: left to the reading that follows.
+  assert.equal(judge({ system: at(file, failing('EACCES')), node: at(file, failing('EINVAL')) }), null);
+  // Neither resolves the root: not known; a writer is refused, LINK_OUT, and the bundle says the manifest cannot be judged.
+  const neither = { system: at(root, failing('EINVAL')), node: at(root, failing('EINVAL')) };
+  assert.deepEqual(judge(neither), { problem: 'unresolved', link: null });
+  const refused = answering(neither, () => { try { ownPath(root, file); return null; } catch (err) { return err; } });
+  assert.equal(refused?.code, 'LINK_OUT', refused?.message ?? 'not refused');
+  assert.equal(refused.message, `${PATHS.evidence} cannot be judged - the system gives no real path for it or for the project's folder, so where it leads `
+    + 'is not known. The kit reads and writes only the project\'s own files, so nothing was read from it or written to it: open the project by '
+    + 'its drive path, then run again.');
+  const bundle = answering(neither, () => zipAudit(root));
+  assert.equal(bundle.ok, false);
+  assert.ok(String(bundle.reason).startsWith(`${PATHS.audits}/index.json cannot be judged`), bundle.reason);
+});
+
+// The same review, C75-F5: the captures were judged by Node's real path first (`realInside`), so with research/raw a
+// junction to the volume-GUID or GLOBALROOT form of a folder outside the project - which Node reads as a plain folder -
+// the corpus read the captures there, evidence-context printed an excerpt of one into an agent's context, and the
+// package walk took them in. They are asked by the rule's pair now (ADR-0270, amended 2026-11-15): outside, none read.
+// The device forms are Windows's; elsewhere the target is spelled as it is, a junction is a directory link, and the same
+// is asked of it.
+test('captures behind a junction Node reads as a folder are outside: the corpus indexes none, evidence-context reads none, and packaging refuses them', async () => {
+  const { evidenceContext } = await import('../lib/evidence-context.mjs');
+  const { collectProjectFiles } = await import('../lib/artifact.mjs');
+  const BS = String.fromCharCode(92);
+  const root = makePassingProject();
+  const away = tempDir('fp-captures-device-away-');
+  writeText(path.join(away, 'probe.txt'), 'outside');
+  let spell = (p) => path.resolve(p);
+  if (process.platform === 'win32') {
+    const device = (p, n) => [`${BS}${BS}?`, 'GLOBALROOT', 'Device', `HarddiskVolume${n}`, path.resolve(p).slice(3)].join(BS);
+    let volume = null;
+    for (let n = 1; n <= 64 && volume === null; n += 1) {
+      try { if (fs.readFileSync(device(path.join(away, 'probe.txt'), n), 'utf8') === 'outside') volume = n; } catch { /* not this one */ }
+    }
+    requireCapability(volume, 'DEVICE-PATH-NOT-FOUND', `${away} is reached through no HarddiskVolume device, so no path can be spelled in the device form`);
+    spell = (p) => device(p, volume);
+  }
+  const raw = resolve(root, PATHS.raw);
+  const captures = path.join(away, 'raw');
+  fs.cpSync(raw, captures, { recursive: true });
+  fs.rmSync(raw, { recursive: true, force: true });
+  fs.symlinkSync(spell(captures), raw, 'junction');
+  try {
+    const corpus = readCorpus(root);
+    assert.equal(corpus.captures.byUrl.size, 0, 'a capture outside the project was indexed');
+    const cited = evidenceContext(corpus, 'U-1').cited ?? [];
+    assert.ok(cited.length > 0, 'the premise: U-1 cites no evidence');
+    for (const row of cited) {
+      assert.equal(row.excerpt ?? '', '', `${row.id}: an excerpt of a capture outside the project was printed`);
+      assert.match(String(row.excerptProblem), /is outside the project, so it is not read/, row.id);
+    }
+    assert.throws(() => collectProjectFiles(root), (err) => err.code === 'OUTSIDE_PROJECT' && err.message.startsWith(`${PATHS.raw} is a link to somewhere outside the project`),
+      'packaging took in the captures outside the project');
+  } finally {
+    // Removed here: a junction Node reads as a plain folder would be walked into by a recursive removal.
+    try { const s = fs.lstatSync(raw); if (s.isDirectory() && !s.isSymbolicLink()) fs.rmdirSync(raw); else fs.unlinkSync(raw); } catch { /* gone */ }
+  }
+});
+
 
 // The phase-2 review of the locks, round 8, 2026-11-15, outside its task, (a) and (b), and their class: export-warc's
 // default output and deploy's SKILL.md in a bound project were written through a link, over the file it named outside the
@@ -6221,6 +6318,7 @@ test('every call that writes or removes a file is pinned, and each that can reac
     refuseLinkedPath: ['lib/requests.mjs refuseLinkedPath', 'ownPath'],
     refuseRequestLinks: ['lib/requests.mjs refuseRequestLinks', 'refuseLinkedPath'],
     projectTreeRefusal: ['lib/installer.mjs projectTreeRefusal', 'leadsOut'],
+    treeRefusal: ['lib/installer.mjs treeRefusal', 'leadsOut'],
   };
   // `isSymbolicLink` stands for the stricter rule of a name the kit makes in a folder the operator names: a link at the
   // name is refused outright (the corpus package collect-remote saves).
@@ -6250,6 +6348,8 @@ test('every call that writes or removes a file is pinned, and each that can reac
     'lib/browser-guard.mjs makeRenderFolder mkdtempSync': [1, TEMPORARY],
     'lib/browser-guard.mjs renderThroughGuard mkdirSync': [1, TEMPORARY],
     'lib/browser-guard.mjs renderThroughGuard removeRetrying': [1, TEMPORARY],
+    'lib/browser-transport.mjs renderGuarded remove': [1, TEMPORARY],
+    'lib/browser-transport.mjs retryLeftBehind remove': [1, TEMPORARY],
     'lib/collect.mjs writeRaw writeText': [1, judged('assertCapturePath')],
     'lib/collect.mjs writeSource rmSync': [1, judged('assertCapturePath')],
     'lib/collect.mjs writeSource writeText': [1, judged('assertCapturePath')],
@@ -6370,6 +6470,10 @@ test('every call that writes or removes a file is pinned, and each that can reac
       }
       if (/\bimport\(/.test(text)) for (const fn of handed.keys()) callable.add(fn);
       let fn = '(top)';
+      let importing = false;
+      // The names a function binds a writer of the path it is handed to - a default parameter's, a const's - in it.
+      let bound = new Set();
+      let boundIn = null;
       for (const line of text.split('\n')) {
         const head = HEAD.map((re) => re.exec(line)).find(Boolean);
         if (head) fn = head[1];
@@ -6381,8 +6485,30 @@ test('every call that writes or removes a file is pinned, and each that can reac
         for (const [, call] of line.matchAll(/\bfs\.(?:promises\.)?([A-Za-z]+)(?![\w(])/g)) {
           assert.ok(!FS_WRITE.test(call) || handed.has(fn), `${at} hands fs.${call} on as a value: name it in SEAMS, so each call of it is pinned`);
         }
+        // A function that writes the path it is handed, named as a value, writes wherever the value is called: bound to a
+        // name - a default parameter, a const - each call of that name in the function is counted and pinned as the
+        // function's own; handed on any other way it fails here, as an fs writer does, outside a SEAMS or HANDS function
+        // (the phase-2 review of the locks, round 9, 2026-11-15, F7: browser-transport's `remove = removeRetrying` was
+        // seen by no count). An import or an export list, which names the function and calls nothing, is no value: a
+        // module that takes it from another than its own fails the import check above.
+        const imported = importing || /^import\s/.test(line) || /^export\s*\{/.test(line);
+        if (/^import\s/.test(line)) importing = !/\sfrom\s+'[^']+';/.test(line);
+        else if (importing && /\sfrom\s+'[^']+';/.test(line)) importing = false;
+        if (boundIn !== at) { bound = new Set(); boundIn = at; }
+        if (!imported) {
+          // The code of the line: its strings and a comment after it are no value.
+          const code = line.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`/g, "''").replace(/\/\/.*$/, '');
+          for (const name of callable) {
+            for (const use of code.matchAll(new RegExp(`(?<![.\\w$])${name}(?![\\w$(])`, 'g'))) {
+              if (handed.has(fn)) continue;
+              const to = /([A-Za-z_$][\w$]*)\s*=\s*$/.exec(code.slice(0, use.index));
+              assert.ok(to, `${at} hands ${name} on as a value: bind it to a name, whose calls are pinned, or name the function in SEAMS`);
+              bound.add(to[1]);
+            }
+          }
+        }
         const calls = [...line.matchAll(/\bfs\.(?:promises\.)?([A-Za-z]+)\(/g)].map((m) => m[1]).filter((call) => FS_WRITE.test(call))
-          .concat([...line.matchAll(/(?<![.\w$])([A-Za-z_$][\w$]*)\(/g)].map((m) => m[1]).filter((call) => callable.has(call) && !line.includes(`function ${call}(`)));
+          .concat([...line.matchAll(/(?<![.\w$])([A-Za-z_$][\w$]*)\(/g)].map((m) => m[1]).filter((call) => (callable.has(call) || bound.has(call)) && !line.includes(`function ${call}(`)));
         for (const call of calls) found.set(`${at} ${call}`, (found.get(`${at} ${call}`) ?? 0) + 1);
       }
     }

@@ -248,6 +248,8 @@ export function registerPrior(root, text, { at = null } = {}) {
   // ADR-0252, the sweep of its class, 2026-11-10).
   const early = textRefusal(text) ?? collectionRefusal(root, readLedger(root, { strict: true }).entries);
   if (early) throw refused(early);
+  // Refused for a held lock, it says what did not happen in its own words: the collector's speak of what a run collected
+  // (the phase-2 review of the locks, round 9, 2026-11-15, F9).
   return withLock(root, () => {
     const entries = readLedger(root, { strict: true }).entries;
     // The disk is asked only where the ledger records no scrape, as `collectionRefusal` and `readPrior` ask it.
@@ -275,5 +277,5 @@ export function registerPrior(root, text, { at = null } = {}) {
       try { fs.rmSync(abs, { force: true }); } catch { /* the thrown refusal is the report */ }
       throw err;
     }
-  });
+  }, { outcome: 'No prior was registered.' });
 }

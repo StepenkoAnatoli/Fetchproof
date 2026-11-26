@@ -731,7 +731,9 @@ Decided:
    so under auto-collect the request settles at what it measured and no queue pauses; the next run reads the capture as
    the cache hit it is. The pause of item 1 above stays for a refusal that is the collector's.
 2. **A ledger this account may not write is refused before anything is spent** (F4). `assertAppendable` opens a ledger
-   that is there for writing and closes it, nothing written (`assertWritable`), and the system's refusal - EPERM,
+   that is there as the append opens it, for appending, and closes it, nothing written (`assertWritable`; corrected in
+   place, 2026-11-15, by the amendment below: it opened it for reading and writing, which asks for more than the
+   append, and refused an append-only ledger), and the system's refusal - EPERM,
    EACCES, EROFS - stops the run before its first search, a dry run too, in `writeFailure`'s words: "could not write
    research/raw/.fetches.jsonl: ...". A ledger another program holds (EBUSY) past the retries is not refused there: the
    append waits it out (item 4 above).
@@ -754,7 +756,9 @@ Rejected alternatives:
 - **Waiting longer for the capture.** The run holds the collector's lock while it waits, and every other page waits
   behind it; past the retries the page is left, named, for the next run.
 - **Asking `fs.accessSync` whether the ledger may be written.** On Windows it reads the read-only attribute alone, not
-  the file's permissions; an open for writing asks the system what the append will ask.
+  the file's permissions; an open for appending asks the system what the append will ask (corrected in place,
+  2026-11-15, by the amendment below: this said an open for writing, and the open made, for reading and writing, asked
+  for the right to write over the file, which the append does not ask).
 
 Consequences:
 
@@ -770,3 +774,67 @@ Consequences:
 
 Trigger to revisit, added: a page skipped for a capture on record seen paid for again - then the skip is recorded where
 the cache decision reads it.
+
+## Amendment, 2026-11-15 - an append-only ledger is appended to, a lock create Windows refuses for a moment is tried again, and a lock's refusal says what is kept
+
+Round 9 of the phase-2 review of the locks (2026-11-15, fresh eyes on `4b2f412`, the amendment above as built) found, in
+this record's area, these gaps, each measured with their probes and driven again on this change:
+
+- **F4 (stuck; a regression of the amendment above).** A ledger an operator made append-only - on Windows an entry
+  denying this account "write data" while the append stays allowed, on Linux `chattr +a` - was refused before every run
+  and at every append, "could not write ... EPERM (not permitted - the folder or the file is read-only or locked)": the
+  check opened it for reading and writing (`r+`), which asks for the right to write over the file; the append asks only
+  to append. Under auto-collect each Resume failed another request for good. That amendment's sentence on the open was
+  untrue, and is corrected in place.
+- **F6 (stuck; older).** The lock's exclusive create met another collector's lock in the moment its release was deleting
+  it - between the delete and its handle's close - and Windows answered EPERM, which `acquire` threw: the run was
+  refused as a folder "read-only or locked", and under auto-collect the request failed for good.
+- **F9 (words; older).** A collector that gave up waiting on another's lock after it had collected pages said "Nothing
+  was collected." beside the pages it had printed as collected, and the queue's pause quoted it beside the pages charged.
+
+Decided:
+
+1. **The check before the spend opens the ledger as the append does** (F4): `assertWritable` opens it for writing and
+   appending alone - `O_WRONLY | O_APPEND`, no `O_CREAT`, so nothing is made - and closes it. On Windows libuv asks for an
+   append without the right to write data, as the append's `a` does (its `fs__open`); `chattr +a` refuses an open for
+   writing without `O_APPEND` (chattr(1), by reading, not run here). The read-only attribute, an entry denying the
+   append and a read-only filesystem still refuse it before the spend.
+2. **A create Windows refuses while a lock is deleted is tried again** (F6): on Windows, EPERM or EACCES from the lock's
+   `wx` create is tried again after waits of 20 ms doubling, five times in a row at most (`RENAME_RETRIES`, about 0.6 s,
+   as a held rename is), within the lock's wait; a folder that refuses the create for good is still refused, after
+   them. Elsewhere those codes are a real refusal, thrown at once.
+3. **A lock's refusal says what is kept** (F9): the collector's words end "Nothing more was collected; what this run
+   collected before is kept." - true at any page, each page being written whole under its own section. A caller of the
+   collector's lock that is no collection run says what did not happen in its own words (`withLock`'s `outcome`): the
+   render "No audit was written." (ADR-0250), the ledger's repair and rebuild "The ledger was not changed.", the prior's
+   registration "No prior was registered."
+
+**Freeze (ADR-0117).** No command, flag, configuration key, error code, check or file format is added: item 1 is the
+existing check's open, item 2 a retry inside the existing wait, item 3 words. The freeze is lifted for these by the
+owner's instruction of 2026-11-06 to do every fix the audits found (the brief `fetchproof-audit-rest-brief-2026-11-06.md`,
+"The owner's words") and the owner's decisions of 2026-11-08 (`fetchproof-audit-rest-owner-decisions.md`, D4: keep the
+freeze, record the lift per item).
+
+Rejected alternatives:
+
+- **Opening the ledger with `a`.** Its `O_CREAT` would make a ledger where none is; the check makes nothing.
+- **Trying the create again for the whole of the lock's wait.** A folder that refuses it for good would be waited on two
+  minutes before its refusal; the moment of a delete passes in the retries a held rename is given.
+- **Adding the pages measured to a refusal research-run passes on** (the reviewer's other fix for F9). The refusal is
+  printed by every caller of the lock; one sentence true at any page keeps them true alike.
+
+Consequences:
+
+- An append-only ledger is collected into as before `4b2f412`, and its entries are appended; a read-only one is still
+  refused before the first search.
+- A run whose lock create meets another collector's release waits the moment out and enters; research.mjs's refusal, the
+  queue's pause and a failed request's result say what the run kept.
+- Tests: offline. New, in `collect.test.mjs`: a ledger that may be appended to and not otherwise written collected into,
+  the system's answer made as libuv's open meets such a ledger (the review measured a real ACL entry; the suite sets
+  none); in `concurrency.test.mjs`: a create refused for a moment tried again and entered, one refused for good thrown
+  after the retries on Windows and at once elsewhere, a held lock met after a page was collected saying nothing more was
+  collected and the page kept, and the render's, the ledger's repair's and a prior's own words. Changed:
+  `cli.test.mjs`'s lock that is a directory expects the new words.
+
+Trigger to revisit, added: EPERM at the lock's create seen past the retries where nothing is read-only - then the retry
+follows the lock's wait.

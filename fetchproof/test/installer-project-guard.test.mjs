@@ -328,3 +328,155 @@ test('a project bound earlier whose skill folder links out of it, or holds a lin
   const state = JSON.parse(fs.readFileSync(f.state, 'utf8'));
   for (const project of [linked, mirrored]) assert.ok(state.boundProjects.includes(bound(project)), `${project} was dropped from the record`);
 });
+
+// The phase-2 review of the locks, round 9, 2026-11-15, F1 (medium): what a deploy writes into a project was judged by the
+// project's rule alone, which keeps a link that stays in the project, so a link inside a bound skill folder that named
+// another file or folder of the same project was written and removed through - the kit's SKILL.md over the ledger, and
+// a plain install's mirror removing research/'s files, up to the whole working tree. The kit's files go in a folder the
+// kit owns, and each name a deploy writes or removes there is judged by that folder (`treeRefusal`, ADR-0270, amended).
+// A project's own files beside its skills: the ledger, the evidence, code not yet committed.
+function projectFiles(project) {
+  writeText(path.join(project, 'research', 'raw', '.fetches.jsonl'), '{"seq":1}\n');
+  writeText(path.join(project, 'research', 'EVIDENCE.md'), '# the project\'s evidence\n');
+  writeText(path.join(project, 'src', 'app.js'), '// the project\'s code, not yet committed\n');
+  return () => ({ research: tree(path.join(project, 'research')), src: tree(path.join(project, 'src')) });
+}
+const folderWords = (shown, what, folder, fix) => `${shown} ${what}. A deploy writes and removes only the kit's own files in `
+  + `${folder}, so nothing was written or removed: ${fix}, then run again.`;
+
+// `install --into` a project whose research-first SKILL.md is a relative link to its own ledger passed its preview and
+// wrote the kit's SKILL.md over the ledger. Made only where the account may make a file link.
+test('deploy --into a project whose research-first SKILL.md links to the project\'s ledger is refused, its preview too, and the ledger is as it was', () => {
+  const f = fixture();
+  const [project] = projectsIn(f, ['ledger-linked']);
+  const filesOf = projectFiles(project);
+  fs.mkdirSync(bound(project), { recursive: true });
+  requireSymlink(path.join('..', '..', '..', 'research', 'raw', '.fetches.jsonl'), path.join(bound(project), 'SKILL.md'), 'a research-first SKILL.md linked to the project\'s ledger');
+  const now = () => ({ ...deploymentState(f), files: filesOf() });
+  const before = now();
+  for (const dryRun of [true, false]) {
+    const result = deploy({ ...f, into: project, dryRun });
+    assert.equal(result.ok, false, `dryRun=${dryRun}: --into a project whose SKILL.md links to its ledger was not refused`);
+    assert.equal(result.refused, folderWords('.claude/skills/research-first/SKILL.md', 'is a link that leads out of .claude/skills/research-first',
+      '.claude/skills/research-first', 'remove the link, or put a file in its place'));
+    assert.deepEqual(now(), before, `dryRun=${dryRun}: the refusal wrote something`);
+  }
+});
+
+// A project bound earlier whose skill folder holds a link to another folder of the same project: a set skill's `refs`
+// naming research/, or the project itself, had a plain install's mirror remove each file there the kit does not ship -
+// the ledger and the evidence, and with the project itself every file but .git and the skill's SKILL.md, code not yet
+// committed too; research-first's `references` naming research/ had the kit's guide written there. Such a project is not
+// written, and is named as failed, as one that cannot be written is; its files are as they were. Junctions on Windows,
+// which need no privilege; directory links elsewhere.
+test('a project bound earlier whose skill folder holds a link to another folder of the project is not written, is named as failed, and its files are as they were', () => {
+  const f = fixture();
+  writeText(path.join(f.from, 'skills', 'demo', 'SKILL.md'), '# demo v1\n');
+  writeText(path.join(f.from, 'skill', 'references', 'guide.md'), '# guide v1\n');
+  const [kept, research, whole, written] = projectsIn(f, ['kept', 'research', 'whole', 'written']);
+  for (const into of [kept, research, whole, written]) assert.equal(deploy({ ...f, into }).ok, true);
+  const kind = process.platform === 'win32' ? 'junction' : 'dir';
+  const filesOf = [research, whole, written].map((project) => projectFiles(project));
+  fs.symlinkSync(path.join(research, 'research'), path.join(bound(research, 'demo'), 'refs'), kind);
+  fs.symlinkSync(whole, path.join(bound(whole, 'demo'), 'refs'), kind);
+  fs.rmSync(path.join(bound(written), 'references'), { recursive: true, force: true });
+  fs.symlinkSync(path.join(written, 'research'), path.join(bound(written), 'references'), kind);
+  writeText(path.join(f.from, 'skill', 'SKILL.md'), '# research-first v2\n');
+  writeText(path.join(f.from, 'skill', 'references', 'guide.md'), '# guide v2\n');
+  writeText(path.join(f.from, 'skills', 'demo', 'SKILL.md'), '# demo v2\n');
+  const now = () => ({ files: filesOf.map((of) => of()), agents: fs.readFileSync(path.join(whole, 'AGENTS.md'), 'utf8') });
+  const before = now();
+  const through = (folder, link) => (why) => folderWords(why.slice(0, why.indexOf(' ')), `leads out of ${folder} through the link ${link}`,
+    folder, `remove the link ${link}, or put a folder in its place`);
+  const refs = through('.claude/skills/demo', '.claude/skills/demo/refs');
+  const references = through('.claude/skills/research-first', '.claude/skills/research-first/references');
+  for (const dryRun of [true, false]) {
+    const result = deploy({ ...f, into: '', dryRun });
+    assert.deepEqual(result.failed.map((x) => x.dir), [bound(research), bound(whole), bound(written)], `dryRun=${dryRun}`);
+    const [one, two, three] = result.failed.map((x) => x.why);
+    assert.ok(one.startsWith('.claude/skills/demo/refs/') && two.startsWith('.claude/skills/demo/refs/'), `dryRun=${dryRun}: ${one} / ${two}`);
+    assert.deepEqual([one, two, three], [refs(one), refs(two), references(three)], `dryRun=${dryRun}`);
+    assert.equal(three.slice(0, three.indexOf(' ')), '.claude/skills/research-first/references/guide.md');
+    assert.deepEqual(now(), before, `dryRun=${dryRun}: a file of a project was written or removed`);
+  }
+  assert.equal(readSkill(kept, 'demo'), '# demo v2\n', 'the project beside them was not refreshed');
+  assert.equal(readSkill(kept, 'research-first'), '# research-first v2\n', 'the project beside them was not refreshed');
+  for (const project of [research, whole]) assert.equal(readSkill(project, 'demo'), '# demo v1\n', 'a project not written had a part written');
+  assert.equal(readSkill(written, 'research-first'), '# new research-first\n', 'a project not written had a part written');
+  const state = JSON.parse(fs.readFileSync(f.state, 'utf8'));
+  for (const project of [research, whole, written]) assert.ok(state.boundProjects.includes(bound(project)), `${project} was dropped from the record`);
+});
+
+// And a bound set skill's references/notes.md, a relative link to the project's ledger: the skill's SKILL.md still the
+// kit's, the folder was mirrored, and the next plain install returned ok, failed [] and no conflict, the kit's notes
+// written over the ledger. Made only where the account may make a file link.
+test('a project bound earlier whose set skill holds a file link to the project\'s ledger is not written, and the ledger is as it was', () => {
+  const f = fixture();
+  writeText(path.join(f.from, 'skills', 'demo', 'SKILL.md'), '# demo v1\n');
+  writeText(path.join(f.from, 'skills', 'demo', 'references', 'notes.md'), '# the kit\'s notes v1\n');
+  const [project] = projectsIn(f, ['notes-linked']);
+  assert.equal(deploy({ ...f, into: project }).ok, true);
+  const filesOf = projectFiles(project);
+  const notes = path.join(bound(project, 'demo'), 'references', 'notes.md');
+  fs.rmSync(notes);
+  requireSymlink(path.join('..', '..', '..', '..', 'research', 'raw', '.fetches.jsonl'), notes, 'a set skill\'s notes linked to the project\'s ledger');
+  writeText(path.join(f.from, 'skills', 'demo', 'references', 'notes.md'), '# the kit\'s notes v2\n');
+  const before = filesOf();
+  for (const dryRun of [true, false]) {
+    const result = deploy({ ...f, into: '', dryRun });
+    assert.deepEqual(result.failed, [{ dir: bound(project), why: folderWords('.claude/skills/demo/references/notes.md',
+      'is a link that leads out of .claude/skills/demo', '.claude/skills/demo', 'remove the link, or put a file in its place') }], `dryRun=${dryRun}`);
+    assert.deepEqual(filesOf(), before, `dryRun=${dryRun}: the ledger was written`);
+  }
+});
+
+// The same finding's class in the machine's own folders a deploy writes: the kit's home, mirrored; a personal
+// research-first copy, written; a personal set skill, mirrored. A link inside one that led out of it had a plain install
+// remove the operator's files in the folder it named, or write the kit's there. It refuses the deploy before anything is
+// written, the preview too, as a kit home that is no deployment does; the operator's files are as they were.
+test('a link inside the kit\'s home or a personal skill folder that leads out of it refuses the deploy before anything is written, its preview too', () => {
+  for (const place of ['kit home', 'research-first', 'set skill']) {
+    const f = fixture();
+    writeText(path.join(f.from, 'skills', 'demo', 'SKILL.md'), '# demo v1\n');
+    writeText(path.join(f.from, 'skill', 'references', 'guide.md'), '# guide v1\n');
+    assert.equal(deploy({ ...f, into: '' }).ok, true);
+    const mine = path.join(f.home, 'operator-notes');
+    writeText(path.join(mine, 'my-notes.md'), '# the operator\'s own notes\n');
+    const folder = { 'kit home': f.kitHome, 'research-first': path.join(f.personal, 'research-first'), 'set skill': path.join(f.personal, 'demo') }[place];
+    const link = path.join(folder, place === 'research-first' ? 'references' : 'notes');
+    fs.rmSync(link, { recursive: true, force: true });
+    fs.symlinkSync(mine, link, process.platform === 'win32' ? 'junction' : 'dir');
+    writeText(path.join(f.from, 'README.md'), '# new kit v2\n');
+    writeText(path.join(f.from, 'skill', 'references', 'guide.md'), '# guide v2\n');
+    writeText(path.join(f.from, 'skills', 'demo', 'SKILL.md'), '# demo v2\n');
+    const now = () => ({ ...deploymentState(f), mine: tree(mine) });
+    const before = now();
+    const file = path.join(link, place === 'research-first' ? 'guide.md' : 'my-notes.md');
+    const [shownFile, shownFolder, shownLink] = [file, folder, link].map((p) => path.resolve(p));
+    for (const dryRun of [true, false]) {
+      const result = deploy({ ...f, into: '', dryRun });
+      assert.equal(result.ok, false, `${place}, dryRun=${dryRun}: a folder holding a link out of it was written`);
+      assert.equal(result.refused, folderWords(shownFile, `leads out of ${shownFolder} through the link ${shownLink}`, shownFolder,
+        `remove the link ${shownLink}, or put a folder in its place`), `${place}, dryRun=${dryRun}`);
+      assert.deepEqual(now(), before, `${place}, dryRun=${dryRun}: the refusal wrote or removed something`);
+    }
+  }
+});
+
+// And a mirror removes nothing through a link that stays inside the folder it mirrors, which the judgement lets stand:
+// such a link named another folder of the skill, and the mirror removed the kit's own file there, found through the link
+// first, right after writing it. A file of the folder found through a link is left, with the link.
+test('a mirror removes no file through a link that stays inside the folder it mirrors', () => {
+  const f = fixture();
+  writeText(path.join(f.from, 'skills', 'demo', 'SKILL.md'), '# demo v1\n');
+  writeText(path.join(f.from, 'skills', 'demo', 'v2', 'x.md'), '# the kit\'s x\n');
+  assert.equal(deploy({ ...f, into: '' }).ok, true);
+  const v2 = path.join(f.personal, 'demo', 'v2');
+  const latest = path.join(f.personal, 'demo', 'a-latest');
+  fs.symlinkSync(v2, latest, process.platform === 'win32' ? 'junction' : 'dir');
+  const result = deploy({ ...f, into: '' });
+  assert.equal(result.ok, true, result.refused);
+  assert.ok(fs.existsSync(path.join(v2, 'x.md')), 'the mirror removed the kit\'s own file through a link inside the folder');
+  assert.equal(fs.readFileSync(path.join(v2, 'x.md'), 'utf8'), '# the kit\'s x\n');
+  assert.ok(fs.lstatSync(latest).isSymbolicLink(), 'the link inside the folder was removed');
+});

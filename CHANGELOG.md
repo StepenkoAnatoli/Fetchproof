@@ -5,6 +5,41 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a deploy writes nothing through a link that leaves a folder it owns, and removes nothing through a link; the
+  captures' readers judge a path as the kit's one rule does; a request's result is judged before its page is paid for;
+  an append-only ledger is appended to; a lock another collector is releasing is a lock gone or held, not a link or a
+  read-only folder; a lock's refusal says what the run kept; the pin of the kit's writers sees a writer handed on; and
+  the audit family names each restore by the check that finds its copy, its last checks the rule's** (the phase-2 review
+  of the locks, round 9, 2026-11-15, F1 to F10, and the peer's re-review of 4b2f412, C75-F1 to C75-F3 and C75-F5 to
+  C75-F8; ADR-0270, ADR-0252, ADR-0250 and ADR-0273 amended). A link inside a bound skill folder that named another file
+  or folder of the same project passed the deploy's judgement, which kept a link that stays in the project:
+  `install --into` wrote the kit's SKILL.md over the project's ledger through a link at research-first/SKILL.md, a plain
+  install wrote a set skill's notes over it, and a set skill's `refs` naming research/ - or the project - had the mirror
+  remove every file there the kit does not ship, code not yet committed too; the kit's home and the personal skill
+  folders took the same through a link out of them. Each name a deploy writes or removes is judged with its folder as
+  the root too, a link that leaves it refused, the machine's folders before anything is written, and the mirror removes
+  nothing through a link. The captures' readers resolved each side by Node's walk alone: from a working folder spelled
+  as the share of its drive, captures behind an in-project junction were outside to them, and each run paid for its page
+  again; with research/raw a junction to a volume-GUID target, the captures outside were read and evidence-context
+  printed one. They ask the rule's pair now, the system's first, and a name the system cannot place under a root it
+  resolves is not known. A topic request whose result would lead out was paid for, then threw, each day again; every
+  request's result is judged before its reservation, and it waits. An append-only ledger was refused before every run,
+  opened for reading and writing; it is opened as the append opens it. Another collector's lock released as it was
+  judged was "a link that names nothing", and one being deleted as it was created an EPERM "read-only" folder; the
+  lock's folder is judged, and its name only where something other than a lock file stands at it, and on Windows that
+  create is tried again for about 0.6 s. A collector that gave up on a held lock after its pages said "Nothing was
+  collected."; it says nothing more was, and what it collected is kept, and the render, the ledger's repair and a
+  prior's registration say their own. The pin of every writer counted no writer handed on as a value; it counts the
+  calls of the name one is bound to, and fails one handed on otherwise. The restore's `git ls-files --error-unmatch`
+  reads the index only, and said "no copy" of an audit HEAD held once the committed case's first step had run;
+  `git ls-tree HEAD --` names the committed copy, the first step is `git rm --cached --ignore-unmatch`, and a name
+  `git add -N` recorded holds none. A link at index.json to a manifest reached through a junction Node reads as a folder
+  was read and offered; research linked so was refused naming research/audits; a version named `toString` was
+  Object.prototype's; such a junction at the bundle's name failed the rename, EPERM. Each is the rule's now. Preflight's
+  verdicts move: captures behind a junction to a volume-GUID or GLOBALROOT target fail as outside, captures behind an
+  in-project junction from the share of the drive read as the project's own, and a name the system gives no real path
+  for fails `unresolved`. Nineteen tests added, offline; nine changed.
+
 - **Fixed: a kit path research/kit.json records is named in the commands BRIEF.md and the timeline carry only where
   every shell reads it as written; the registered prior is restored as a capture is; every restore the commit gate
   prints ends its block; a remedy for a file of the project says only what holds for it; a folder's delete says what

@@ -1,6 +1,6 @@
 # ADR-0273 — A printed command names a value only where every shell the kit names reads it as written, and every such command is on one list
 
-- **Date:** 2026-11-14 (amended twice 2026-11-15, below)
+- **Date:** 2026-11-14 (amended three times 2026-11-15, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/render.mjs` (`printsInCommand` refuses a leading `~` and `+`), `fetchproof/lib/handoff.mjs`
   (`capturePath`; the altered and line-ending remedies restore a capture alone, `outsideNote`), `fetchproof/lib/gate.mjs`
@@ -97,8 +97,8 @@ What makes every shell the kit names read the value as written, by file (the seg
 - **A capture (`capturePath`) `safePathspec` passes, else the names file; any other path named, with no command:**
   `git status --porcelain`, `git checkout HEAD`, `git log --oneline` and `git rm --cached --quiet` of a capture in
   `fetchproof/lib/handoff.mjs`; the restore's `git checkout HEAD -- <ledger> <captures>` in `fetchproof/lib/gate.mjs`.
-- **The audit family's alphabet:** `IMMUTABLE_AUDIT`'s `git ls-files --error-unmatch`, `git rm --cached` and `git checkout`
-  of `research/audits/<name>` in `fetchproof/lib/audit.mjs`.
+- **The audit family's alphabet:** `IMMUTABLE_AUDIT`'s `git ls-tree HEAD --`, `git ls-files --error-unmatch`, `git rm
+  --cached --ignore-unmatch` and `git checkout` of `research/audits/<name>` in `fetchproof/lib/audit.mjs`.
 - **A whole number the kit checked:** the look-up's pid in `fetchproof/lib/provenance.mjs`; `--run-id` and
   `--run-attempt` in `fetchproof/lib/artifact.mjs`, `fetchproof/lib/dispatch.mjs` and `fetchproof/bin/collect-remote.mjs`.
 - **The operator's own, checked:** collect-remote's way back, `--repository <owner/name> --run-id <n>`, in
@@ -320,3 +320,11 @@ restore in handoff's remedies (handoff) and the gate's (gate), a deleted file th
 on disk (gate), the line-ending remedy for a file of the project alone (handoff), the BLOCKED line of a nested project
 (staged-scope), the README step for a value Git Bash rewrites (artifact CLI), and the scan over each shape (render).
 Changed: the list (render), and the words "it is no capture" in the handoff and gate groups.
+
+## Amendment, 2026-11-15 - the audit family's restore names each case's check
+
+The phase-2 review of the locks, round 9 (2026-11-15), F10, and the peer's re-review of 4b2f412, C75-F2 (ADR-0250,
+amended 2026-11-15): `IMMUTABLE_AUDIT`'s remedy names the check that finds each case's copy - `git ls-tree HEAD -- <name>`
+for a committed audit, beside `git ls-files --error-unmatch <name>` for one only staged - and the committed case's first
+step is `git rm --cached --ignore-unmatch <name>`, which ends at 0 over a restore half done. Each embeds a name of the
+audit family's alphabet, as the commands beside it do, and render.test's `PRINTED` holds them. The decision is unchanged.
