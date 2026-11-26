@@ -234,3 +234,33 @@ Consequences:
   where it named "a name an extractor writes otherwise"; nothing in the kit reads those words.
 
 Trigger to revisit: as above. The rest of this record stands.
+
+## Amendment, 2026-11-26 - a refusal of an extra block ends no other refusal of its entry, and a field's name is listed however it is spelled
+
+Prompted by the phase-2 review of the remote route, round 6, 2026-11-15, R6-F2 and R6-F4, which found the amendment
+above untrue in two places.
+
+1. **"An entry that draws more than one draws each"** (decision 1 above) did not hold for the refusal of an extra block
+   over the record limit (ADR-0271's amendment of 2026-11-15, decision 2): it ended the entry's judging, so a Unicode
+   Path field read before the limit and naming project/.git/config, a local header naming project/.git/config under
+   another directory name, and a second brief were named nowhere (R6-F2). Each is drawn beside it now (ADR-0271,
+   amended 2026-11-26, decision 3).
+2. **A field naming a `.git`, `GATE_OFF` or a second brief "is listed however many refusals of either kind come before
+   it"** (decision 2 above) did not hold for a field naming one with a NUL or backslashes in it, nor for one longer than
+   an entry name may be after its block's first (R6-F4). Each is judged now as the extractors write it (ADR-0271,
+   amended 2026-11-26, decision 2), within the bound on the names a validation judges (decision 1 there), past which one
+   problem says how many it did not judge.
+
+Two kinds join the reader's and the validator's: "a file an extractor writes as a folder" (`ZIP-SPECIAL-ENTRY`, the
+reader's) and "names past what a validation judges" (`ZIP-PATH`, the validator's, which draws at most one problem).
+
+**Freeze (ADR-0117).** Bug fixes to the limit this record lifted the freeze for; the refusals behind the two kinds are
+lifted in ADR-0271's amendment of this date. No code, field or format is added.
+
+Rejected: **a refusal of the field for each danger it names**, as the amendment above rejected it - the checks judge
+the names.
+
+Consequences: a FAIL report lists those dangers, each under the kind of what it finds, where it listed the limit's
+refusal alone or nothing; no verdict moves.
+
+Trigger to revisit: as above. The rest of this record stands.

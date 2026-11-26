@@ -7,8 +7,8 @@
 
 import { execFileSync } from 'node:child_process';
 import zlib from 'node:zlib';
-import { test, describe, assert, fs, path, os, cleanup, tempDir, requirePython, makeProject, withinCost } from './harness.mjs';
-import { sha256, canonicalJson } from '../lib/core.mjs';
+import { test, describe, assert, fs, path, os, cleanup, tempDir, requirePython, makeProject, withinCost, KIT_ROOT } from './harness.mjs';
+import { sha256, canonicalJson, writeBytes, writeFailure } from '../lib/core.mjs';
 import { validateArtifact, authorizationProblems, ledgerNamesSpelledAnotherWay, SUPPORTED_FORMAT_MAJOR } from '../lib/artifact-validator.mjs';
 import { legacyBriefInputsHash } from '../lib/artifact-state.mjs';
 import { renderBrief, briefSection, JUDGED_SECTIONS, TODO_MARK } from '../lib/brief.mjs';
@@ -2445,6 +2445,303 @@ test("a ZIP entry named for a Windows device is refused by the one set the kit's
   for (const segment of ['CON', 'nul.txt', 'COM0', `LPT${String.fromCodePoint(0xb9)}`, 'CONIN$', 'conout$.log', 'CONIN', 'console.md', 'COM10', 'aux.json']) {
     assert.equal(checkEntryName(`project/docs/${segment}`).kind === 'a name of a Windows device', WINDOWS_DEVICE_NAME.test(segment), segment);
   }
+});
+
+/** Unicode Path fields on an entry named `header`, one naming each of `names`. */
+const unicodePathFields = (header, names) => Buffer.concat(names.map((named) => unicodePathField(header, named)));
+
+/** A ZIP whose every directory record names the first entry's local header, as the round-6 review's ZIP had them. */
+function sharingFirstLocalHeader(bytes) {
+  const out = Buffer.from(bytes);
+  const end = out.length - 22;
+  let at = out.readUInt32LE(end + 16);
+  for (let i = 0; i < out.readUInt16LE(end + 10); i += 1) {
+    out.writeUInt32LE(0, at + 42);
+    at += 46 + out.readUInt16LE(at + 28) + out.readUInt16LE(at + 30) + out.readUInt16LE(at + 32);
+  }
+  return out;
+}
+
+// The phase-2 review of the remote route, round 6, 2026-11-15, R6-F1: the names a Unicode Path field gives were gathered
+// under the entry's name, and each copy of a name was judged again with all of them, so N directory records of one name
+// sharing a local header of 64 fields cost about 64*N*N readings - 800 held the validator 156 s - and N records of one name
+// whose fields each named 64 other files made a list of 64*N*N readings, which ran a 48 MB heap out at 150 (the review's
+// verifier). Each name is judged once now, however many entries carry it, and each name a field gives once (ADR-0271,
+// amended). Counted first - a copy of a name adds one fold, its entry's own, never its fields' readings again (the parent's
+// copy added 325), and a local header many records name is decoded once (found while fixing this) - then timed against
+// itself (withinCost): N records of one name cost what N records of N names cost, in the reviewer's shape and the
+// verifier's.
+test('a package\'s names are judged once however many entries repeat them, and what their Unicode Path fields name once, so a name repeated N times costs what N names cost (the phase-2 review of the remote route, round 6, 2026-11-15, R6-F1)', () => {
+  const others = (record) => Array.from({ length: 64 }, (_, j) => `project/docs/r${String(record).padStart(4, '0')}-f${String(j).padStart(2, '0')}.md`);
+  const named = (i) => `project/e${String(i).padStart(4, '0')}.md`;
+  const shapes = {
+    // The reviewer's: every record names one local header of 64 fields.
+    'sharing a local header': (n, one) => sharingFirstLocalHeader(rawZip(Array.from({ length: n }, (_, i) => {
+      const name = one ? 'project/a.md' : named(i);
+      return { name, data: text(''), ...(i === 0 ? { localExtra: unicodePathFields(name, others(0)) } : {}) };
+    }))),
+    // The verifier's heap shape: each directory record's 64 fields name 64 files of its own.
+    'naming 64 files of its own in each record': (n, one) => rawZip(Array.from({ length: n }, (_, i) => {
+      const name = one ? 'project/a.md' : named(i);
+      return { name, data: text(''), centralExtra: unicodePathFields(name, others(i)) };
+    })),
+  };
+  let written = 0;
+  const validated = (bytes) => {
+    const result = validateArtifact({ file: writeFixture(scratch, `r6-f1-${written += 1}`, bytes), tempRoot: scratch });
+    assert.equal(result.status, 'FAIL', JSON.stringify(result.errors.slice(0, 2)));
+    return result;
+  };
+  const counting = (target, method, fn) => {
+    const original = target[method];
+    let calls = 0;
+    target[method] = function counted(...args) { calls += 1; return original.apply(this, args); };
+    try { fn(); } finally { target[method] = original; }
+    return calls;
+  };
+  // A copy of a name adds what its entry's own checks fold - one fold, measured - and none of its fields' readings again.
+  const share = shapes['sharing a local header'];
+  const folds = (n) => {
+    const bytes = share(n, true);
+    return counting(String.prototype, 'normalize', () => validated(bytes));
+  };
+  const perCopy = (folds(100) - folds(50)) / 50;
+  assert.ok(perCopy <= 8, `each copy of a name made the validation fold ${perCopy.toFixed(1)} more names: its fields were judged again with it`);
+  // And the local header 200 records name is decoded once: 200 names in the directory, the header's 64 fields once.
+  const bytes = share(200, true);
+  const decoded = counting(Buffer.prototype, 'toString', () => openZip(bytes));
+  assert.ok(decoded <= 200 + 64 + 8, `openZip decoded ${decoded} names for 200 records naming one header of 64 fields`);
+  // Timed against itself: N records of one name against N records of N names, which the judging never repeated.
+  for (const [label, make] of Object.entries(shapes)) {
+    const n = label === 'sharing a local header' ? 80 : 40;
+    const heavy = writeFixture(scratch, `r6-f1-one-${n}-${label.replace(/[^a-z0-9]+/g, '-')}`, make(n, true));
+    const light = writeFixture(scratch, `r6-f1-many-${n}-${label.replace(/[^a-z0-9]+/g, '-')}`, make(n, false));
+    const { over, result } = withinCost(() => validateArtifact({ file: heavy, tempRoot: scratch }), () => validateArtifact({ file: light, tempRoot: scratch }), {
+      say: (ratio, lightMs, heavyMs) => `${label}: ${n} records of one name took ${ratio}x as long as ${n} records of ${n} names (${lightMs} ms -> ${heavyMs} ms)`,
+    });
+    assert.equal(over, null, over);
+    assert.equal(result.status, 'FAIL', label);
+    assert.ok(result.errors.some((e) => e.code === 'ZIP-PATH' && e.path === 'project/a.md'), `${label}: ${JSON.stringify(result.errors.slice(0, 2))}`);
+  }
+});
+
+// R6-F1's bound, above: no more names are judged than a package within the reader's limits holds - as many names fields
+// give as it may hold entries, and of names longer than an entry name may be as many characters as those entries' names
+// may hold - and one problem says how many were not; a name it judges, it names as before (ADR-0271, amended). Driven with
+// small limits, as the reader's own refusals are.
+test('a validation judges as many names as a package within the limits holds, and one problem says how many more it did not judge (the phase-2 review of the remote route, round 6, 2026-11-15, R6-F1)', () => {
+  const others = (record, count) => Array.from({ length: count }, (_, j) => `project/docs/r${record}-f${String(j).padStart(2, '0')}.md`);
+  const name = 'project/a.md';
+  // Three records of one name naming 64 files each, the first record's first field project/.git/config: 192 names fields
+  // give, of which 64 are judged where a package may hold 64 entries.
+  const records = [0, 1, 2].map((i) => ({ name, data: text(''), centralExtra: unicodePathFields(name, i === 0 ? ['project/.git/config', ...others(i, 63)] : others(i, 64)) }));
+  const result = validateArtifact({ file: writeFixture(scratch, 'r6-f1-bound', rawZip(records)), tempRoot: scratch, limits: { ...ZIP_LIMITS, maxEntries: 64 } });
+  assert.equal(result.status, 'FAIL');
+  assert.ok(result.errors.some((e) => e.path === name && /whose Unicode Path extra field names project[/][.]git[/]config, carries a [.]git segment/.test(e.message)), JSON.stringify(result.errors.map((e) => e.message.slice(0, 90))));
+  const unjudged = result.errors.filter((e) => e.code === 'ZIP-PATH' && /not judged as names are/.test(e.message));
+  assert.equal(unjudged.length, 1, JSON.stringify(result.errors.map((e) => e.message.slice(0, 90))));
+  assert.match(unjudged[0].message, /^128 more names /);
+  assert.equal(unjudged[0].remedy, 'this package is not safe to extract; regenerate it from the original corpus');
+  // Names longer than an entry name may be: as many characters as two entries' names may hold, 2,048 - one of three
+  // fields of 1,130 characters is judged, whole, and names the GATE_OFF folder it makes.
+  const long = (stem) => `project/research/${stem}/${'aaaaaaaaaa/'.repeat(100)}x.md`;
+  const fields = unicodePathFields(name, [long('GATE_OFF'), long('b'), long('c')]);
+  assert.ok(long('GATE_OFF').length > ZIP_LIMITS.maxNameLength);
+  const longResult = validateArtifact({ file: writeFixture(scratch, 'r6-f1-bound-long', rawZip([{ name, data: text(''), centralExtra: fields }])), tempRoot: scratch, limits: { ...ZIP_LIMITS, maxEntries: 2 } });
+  assert.equal(longResult.status, 'FAIL');
+  assert.ok(longResult.errors.some((e) => e.path === name && /makes a folder project[/]research[/]GATE_OFF, and project[/]research[/]GATE_OFF must never be packaged/.test(e.message)), JSON.stringify(longResult.errors.map((e) => e.message.slice(0, 90))));
+  assert.ok(longResult.errors.some((e) => e.code === 'ZIP-PATH' && /^2 more names .* not judged as names are/.test(e.message)), JSON.stringify(longResult.errors.map((e) => e.message.slice(0, 90))));
+  // A package whose names the reader admits reaches neither bound.
+  const plain = validateArtifact({ file: writeFixture(scratch, 'r6-f1-bound-approved', seal(copyPayload(approved.payload), clone(approved.manifest))), tempRoot: scratch });
+  assert.equal(plain.status, 'PASS', JSON.stringify(plain.errors.slice(0, 2)));
+});
+
+/** The local header's offset of the entry `name`, read from the directory of `bytes`, a ZIP rawZip wrote. */
+function localOffsetOf(bytes, name) {
+  const end = bytes.length - 22;
+  let at = bytes.readUInt32LE(end + 16);
+  for (let i = 0; i < bytes.readUInt16LE(end + 10); i += 1) {
+    const length = bytes.readUInt16LE(at + 28);
+    if (bytes.toString('utf8', at + 46, at + 46 + length) === name) return bytes.readUInt32LE(at + 42);
+    at += 46 + length + bytes.readUInt16LE(at + 30) + bytes.readUInt16LE(at + 32);
+  }
+  throw new Error(`no entry ${name}`);
+}
+
+// The phase-2 review of the remote route, round 6, 2026-11-15, R6-F2: an extra block over the record limit drew its
+// refusal and ended the entry's judging, so what the reader had named before it had the limit was named nowhere: a
+// Unicode Path field naming project/.git/config read before the limit, in either header; a local header naming
+// project/.git/config under another directory name; a second brief (the review's three packages - Python's zipfile,
+// UnZip and libarchive write the field's name, tar.exe the local one). The limit's refusal is one more refusal now
+// (ADR-0263, amended).
+test('an extra block over the record limit is one more refusal: a field read before the limit, a local header naming another file and a second brief are still named (the phase-2 review of the remote route, round 6, 2026-11-15, R6-F2)', () => {
+  const NL = String.fromCharCode(10);
+  const empty = (count) => Buffer.alloc(4 * count);   // records of id 0 and size 0
+  const withEntries = (...entries) => seal([...copyPayload(approved.payload), ...entries], clone(approved.manifest));
+  const validated = (label, bytes) => {
+    const result = validateArtifact({ file: writeFixture(scratch, `r6-f2-${label}`, bytes), tempRoot: scratch });
+    assert.equal(result.status, 'FAIL', label);
+    assert.equal(result.buildAuthorized, false, label);
+    assert.ok(result.errors.some((e) => e.code === 'ZIP-SIZE-LIMIT' && e.path !== null), `${label}: the block over the limit is not refused`);
+    return result;
+  };
+  const listing = (result) => JSON.stringify(result.errors.map((e) => e.message.slice(0, 100)));
+  const note = 'project/docs/zz-note.md';
+  for (const where of ['centralExtra', 'localExtra']) {
+    const result = validated(`field-${where}`, withEntries({ name: note, data: text(`[core]${NL}`), [where]: Buffer.concat([unicodePathField(note, 'project/.git/config'), empty(64)]) }));
+    assert.ok(result.errors.some((e) => e.path === note && /whose Unicode Path extra field names project[/][.]git[/]config, carries a [.]git segment/.test(e.message)), `${where}: ${listing(result)}`);
+  }
+  const listed = 'project/docs/zz.txt';
+  const local = withEntries({ name: listed, data: text('x'), localExtra: empty(65) });
+  Buffer.from('project/.git/config', 'utf8').copy(local, localOffsetOf(local, listed) + 30);
+  const renamed = validated('local-name', local);
+  assert.ok(renamed.errors.some((e) => e.path === listed && e.message.includes('its local header disagrees with the central directory on the name ("project/.git/config" there)')), listing(renamed));
+  const second = validated('second-brief', withEntries({ name: 'project/research/BRIEF.md', data: text(`a second brief${NL}`), centralExtra: empty(65) }));
+  assert.ok(second.errors.some((e) => e.code === 'ZIP-DUPLICATE' && e.path === 'project/research/BRIEF.md'), listing(second));
+});
+
+// Found 2026-11-15 while fixing R6-F2, above: the refusals of an entry's two extra blocks were compared by their names
+// joined with "/", so a directory record whose fields named project/research and GATE_OFF made the same refusal as a local
+// header whose field named project/research/GATE_OFF - the name libarchive's tar writes - and that name was judged
+// nowhere. The two lists are compared as lists.
+test('a local header whose Unicode Path field names in one name what the directory record names in two is judged as its own (found while fixing the phase-2 review of the remote route, round 6, 2026-11-15, R6-F2)', () => {
+  const name = 'project/docs/zz-note.md';
+  const entry = { name, data: text('x'), centralExtra: unicodePathFields(name, ['project/research', 'GATE_OFF']), localExtra: unicodePathField(name, 'project/research/GATE_OFF') };
+  const result = validateArtifact({ file: writeFixture(scratch, 'r6-f2-joined', seal([...copyPayload(approved.payload), entry], clone(approved.manifest))), tempRoot: scratch });
+  assert.equal(result.status, 'FAIL');
+  assert.ok(result.errors.some((e) => e.path === name && /whose Unicode Path extra field names project[/]research[/]GATE_OFF, must never be packaged/.test(e.message)), JSON.stringify(result.errors.map((e) => e.message.slice(0, 100))));
+});
+
+// The phase-2 review of the remote route, round 6, 2026-11-15, R6-F3: the device refusal said Microsoft's documentation
+// gives CONIN$ and CONOUT$ with an extension to a device, and the kit's writer said so too: it does not - "RtlIsDosDeviceName_U
+// function" lists each name alone, a colon after it ignored, and "Naming Files, Paths, and Namespaces" gives an extension
+// to CON, PRN, AUX, NUL, COM1 to COM9 and LPT1 to LPT9 alone - and Windows 11 makes CONIN$.md, conout$.md, COM0.md and
+// LPT0.md files (the review's run, and one on this Windows 11, 2026-11-26). Both claim the documentation now, and call
+// the rest a precaution (ADR-0197, amended again).
+test("the device refusals claim of Microsoft's documentation what it says, and call CONIN$, CONOUT$, COM0 and LPT0 with an extension a precaution (the phase-2 review of the remote route, round 6, 2026-11-15, R6-F3)", () => {
+  const reader = checkEntryName('project/docs/conout$.md').detail;
+  assert.equal(reader, `entry "project/docs/conout$.md" is named for a Windows device ("conout$.md"): Microsoft's documentation gives CON, PRN, AUX, NUL, CONIN$, CONOUT$, and COM or LPT with a digit, to a device, and each of them but CONIN$, CONOUT$, COM0 and LPT0 with an extension too, so an extractor on Windows may write to the device and not a file; the kit refuses those four with an extension, and each of them with spaces before its extension, as a precaution`);
+  let refused = null;
+  try { writeBytes(path.join(tempDir('fp-device-words-'), 'conout$.md'), 'x', 'utf8', { platform: 'win32' }); } catch (err) { refused = err; }
+  assert.equal(refused?.code, 'WINDOWS_DEVICE_NAME', 'the writer wrote conout$.md');
+  const writer = writeFailure(refused, '/elsewhere');
+  assert.ok(writer.includes("Microsoft's documentation - CON, PRN, AUX, NUL, CONIN$, CONOUT$, or COM or LPT with a digit, alone or with a colon after it, and each of them but CONIN$, CONOUT$, COM0 and LPT0 with an extension too - and the kit writes none of them, nor, as a precaution, those four with an extension"), writer);
+  for (const said of [reader, writer]) assert.ok(!/CONOUT[$], or COM or LPT with a digit - alone or with an extension/.test(said), said);
+});
+
+// The phase-2 review of the remote route, round 6, 2026-11-15, R6-F4: a name was judged as Windows writes it but not as
+// extractors end it at a NUL or split it at a backslash, so behind 101 harmless Unicode Path fields a field naming
+// project/research/GATE_OFF, a NUL and .md, or project, a backslash, .git, a backslash and config - which Python's zipfile,
+// Windows' tar.exe and UnZip write as GATE_OFF and project/.git/config - was named nowhere, nor a 102nd header name holding
+// a backslash or a NUL; and a field's name longer than an entry name may be was left out of the judging, named by the
+// refusal only when it was its block's first (the review's runs). Each name is read to its first NUL and with a backslash
+// for a separator too, and a long name is judged whole (ADR-0263 and ADR-0271, amended).
+test('a name is judged as extractors end it at a NUL and split it at a backslash, and a long name a field gives is judged whole, however many refusals come before it (the phase-2 review of the remote route, round 6, 2026-11-15, R6-F4)', () => {
+  const NL = String.fromCharCode(10);
+  const NUL = String.fromCharCode(0);
+  const BS = String.fromCharCode(92);
+  const padded = (i) => String(i).padStart(3, '0');
+  const listing = (result) => JSON.stringify(result.errors.map((e) => e.message.slice(0, 100)));
+  const harmless = Array.from({ length: 101 }, (_, i) => {
+    const name = `project/docs/h${padded(i)}.md`;
+    return { name, data: text(`a${NL}`), centralExtra: unicodePathField(name, `project/docs/other-${padded(i)}.md`) };
+  });
+  const note = 'project/docs/zz-note.md';
+  const fields = {
+    'GATE_OFF ended at a NUL': [[`project/research/GATE_OFF${NUL}.md`], /which Windows writes as project[/]research[/]GATE_OFF, must never be packaged/],
+    '.git split at backslashes': [[['project', '.git', 'config'].join(BS)], /which Windows writes as project[/][.]git[/]config, carries a [.]git segment/],
+    'a second brief split at backslashes': [[['project', 'research', 'BRIEF.md'].join(BS)], /which Windows writes as project[/]research[/]BRIEF[.]md, is project[/]research[/]BRIEF[.]md to an extractor that reads the field/],
+    'a GATE_OFF folder past 1,024 characters, the second field': [['project/docs/other.md', `project/research/GATE_OFF/${'aaaaaaaaaa/'.repeat(100)}x.md`], /makes a folder project[/]research[/]GATE_OFF, and project[/]research[/]GATE_OFF must never be packaged/],
+  };
+  for (const [label, [targets, says]] of Object.entries(fields)) {
+    const danger = { name: note, data: text(`[core]${NL}`), centralExtra: unicodePathFields(note, targets) };
+    const result = validateArtifact({ file: writeFixture(scratch, `r6-f4-${label.replace(/[^A-Za-z0-9]+/g, '-')}`, seal([...copyPayload(approved.payload), ...harmless, danger], clone(approved.manifest))), tempRoot: scratch });
+    assert.equal(result.status, 'FAIL', label);
+    assert.equal(result.buildAuthorized, false, label);
+    assert.ok(result.errors.some((e) => e.path === note && says.test(e.message)), `${label}: ${listing(result)}`);
+  }
+  // A header name, behind 101 of its own rule.
+  const headers = {
+    backslash: [(i) => `project/docs/b${padded(i)}${BS}x.md`, ['project', 'research', 'GATE_OFF'].join(BS)],
+    NUL: [(i) => `project/docs/n${padded(i)}${NUL}.md`, `project/research/GATE_OFF${NUL}.md`],
+  };
+  for (const [label, [decoy, danger]] of Object.entries(headers)) {
+    const entries = [...Array.from({ length: 101 }, (_, i) => ({ name: decoy(i), data: 'x' })), { name: danger, data: 'x' }];
+    const result = validateArtifact({ file: writeFixture(scratch, `r6-f4-header-${label}`, rawZip(entries)), tempRoot: scratch });
+    assert.equal(result.status, 'FAIL', label);
+    assert.ok(result.errors.some((e) => e.path === danger && /which Windows writes as project[/]research[/]GATE_OFF, must never be packaged/.test(e.message)), `${label}: ${listing(result)}`);
+  }
+});
+
+// The phase-2 review of the remote route, round 6, 2026-11-15, R6-F5: the reader took an entry for a folder by its
+// trailing slash alone, so a declared file marked as a folder - the MS-DOS directory bit, a folder's mode in the high bits,
+// an xl field saying either - validated APPROVED_BRIEF with building authorized, and Windows' own tar.exe wrote the brief
+// as an empty folder, exit 0, as 7-Zip does by its source (`CItem::IsDir`); Python's zipfile and UnZip wrote the file (the
+// review's verifier). ADR-0271's amendment had left it uncovered; it is refused now, one more refusal, and a file as each
+// writer marks one still travels (ADR-0271, amended again).
+test('a file an extractor writes as a folder - marked so by its attributes or an xl field, its name ending in no slash - is refused, and a file as each writer marks one travels (the phase-2 review of the remote route, round 6, 2026-11-15, R6-F5)', () => {
+  const high = (mode, low = 0) => ((mode << 16) | low) >>> 0;
+  // xl, as libarchive writes it: a bitmap of 7, then the version made by, the internal and the external attributes.
+  const xl = (external, system = 3) => {
+    const field = Buffer.alloc(13);
+    field.writeUInt16LE(0x6c78, 0);
+    field.writeUInt16LE(9, 2);
+    field.writeUInt8(7, 4);
+    field.writeUInt16LE((system << 8) | 20, 5);
+    field.writeUInt32LE(external, 9);
+    return field;
+  };
+  const brief = 'project/research/BRIEF.md';
+  const withBrief = (shape) => seal(copyPayload(approved.payload).map((e) => (e.name === brief ? { ...e, ...shape } : e)), clone(approved.manifest));
+  const validated = (label, shape) => validateArtifact({ file: writeFixture(scratch, `r6-f5-${label.replace(/[^A-Za-z0-9]+/g, '-')}`, withBrief(shape)), tempRoot: scratch });
+  const refused = {
+    'the MS-DOS directory bit, made by FAT (libarchive, 7-Zip)': { host: 0, externalAttributes: 0x10 },
+    'the bit beside the archive bit, made by FAT (libarchive, 7-Zip)': { host: 0, externalAttributes: 0x30 },
+    'the bit, made by NTFS as 7-Zip numbers it (7-Zip)': { host: 11, externalAttributes: 0x10 },
+    "a folder's mode, made by Unix (libarchive, 7-Zip)": { host: 3, externalAttributes: high(0o040755) },
+    "an Amiga folder's type (7-Zip)": { host: 1, externalAttributes: high(0o4000) },
+    'the bit in an xl field of the local header (libarchive)': { host: 0, localExtra: xl(0x10, 0) },
+    "a folder's mode in an xl field of the directory record (libarchive)": { host: 3, externalAttributes: high(0o100644), centralExtra: xl(high(0o040755)) },
+  };
+  for (const [label, shape] of Object.entries(refused)) {
+    const result = validated(label, shape);
+    assert.equal(result.status, 'FAIL', `${label}: ${JSON.stringify(result.errors.slice(0, 2))}`);
+    assert.equal(result.buildAuthorized, false, label);
+    assert.ok(result.errors.some((e) => e.code === 'ZIP-SPECIAL-ENTRY' && e.path === brief && /is named as a file and marked as a folder/.test(e.message)), `${label}: ${JSON.stringify(result.errors.slice(0, 2))}`);
+  }
+  const travels = {
+    "a file made by FAT with Windows' archive bit (7-Zip, Explorer)": { host: 0, externalAttributes: 0x20 },
+    "a file made by FAT, its mode in the high bits (Python's zipfile on Windows)": { host: 0, externalAttributes: high(0o100666) },
+    "a file as GitHub's artifact wrapper marks one (archiver, compress-commons)": { host: 3, externalAttributes: high(0o100644, 0x20) },
+    "an Amiga file's type": { host: 1, externalAttributes: high(0o2000) },
+    "a file in libarchive's xl field": { host: 3, externalAttributes: high(0o100644), localExtra: xl(high(0o100644)) },
+  };
+  for (const [label, shape] of Object.entries(travels)) {
+    const result = validated(label, shape);
+    assert.equal(result.status, 'PASS', `${label}: ${JSON.stringify(result.errors.slice(0, 2))}`);
+    assert.equal(result.buildAuthorized, true, label);
+  }
+});
+
+// The phase-2 review of the remote route, round 6, 2026-11-15, R6-F6: Windows' own ZIP writers - Explorer's compressed
+// folder and tar.exe - zip a name past ASCII in the OEM code page with bit 11 clear, so a reviewed package zipped again by
+// hand on Windows is FAIL - rightly, since on that machine Windows PowerShell 5.1's .NET read the bytes as another name
+// than Python's zipfile and Explorer did (the review's runs) - while ADR-0271 named only 7-Zip and an older writer among
+// those such a package came from, and the refusal's remedy said only to regenerate it. The remedy names the kit's
+// re-package line now (ADR-0052), and ADR-0271 names Windows' own writers.
+test("a name past ASCII that Windows' own writers zip in the OEM code page is refused, with a remedy that names the kit's re-package line (the phase-2 review of the remote route, round 6, 2026-11-15, R6-F6)", () => {
+  const raw = Buffer.concat([Buffer.from('project/docs/caf', 'utf8'), Buffer.from([0x82]), Buffer.from('-notes.md', 'utf8')]);
+  const rezipped = seal([...copyPayload(approved.payload), { name: raw.toString('utf8'), nameBytes: raw, utf8Flag: false, data: text('A note.') }], clone(approved.manifest));
+  const result = validateArtifact({ file: writeFixture(scratch, 'r6-f6-rezipped', rezipped), tempRoot: scratch });
+  assert.equal(result.status, 'FAIL');
+  assert.equal(result.buildAuthorized, false);
+  const refusal = result.errors.find((e) => e.code === 'ZIP-PATH' && /no UTF-8 flag [(]bit 11[)]/.test(e.message));
+  assert.ok(refusal, JSON.stringify(result.errors.slice(0, 2)));
+  assert.match(refusal.remedy, /Explorer's compressed folder and Windows' tar[.]exe/);
+  assert.match(refusal.remedy, /README-FIRST's re-package line does [(]artifact[.]mjs create --root project[)]/);
+  const folder = path.join(KIT_ROOT, '..', 'docs', 'adr');
+  const record = fs.readFileSync(path.join(folder, fs.readdirSync(folder).find((name) => name.startsWith('0271-'))), 'utf8');
+  for (const writer of ['Compressed (zipped) folder', 'tar.exe -a']) assert.ok(record.includes(writer), `ADR-0271 does not name ${writer} among the writers whose re-zip it refuses`);
 });
 
 test('the fixture scratch directory is removed', () => {

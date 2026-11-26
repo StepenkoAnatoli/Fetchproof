@@ -145,3 +145,46 @@ Consequences:
 
 Trigger to revisit: as above; and Microsoft's list of device names changes - the one set moves, and both rules with it.
 The rest of this record stands.
+
+## Amendment, 2026-11-26 - the device words claim what Microsoft's documentation says, and call the rest a precaution
+
+Prompted by the phase-2 review of the remote route, round 6, 2026-11-15, R6-F3, a regression of the amendment above in
+its words.
+
+Decision 2 of the amendment above said "The words claim the documentation, no more", and the words said the
+documentation gives CON, PRN, AUX, NUL, CONIN$, CONOUT$ and COM or LPT with a digit to a device "alone or with an
+extension". It does not. "RtlIsDosDeviceName_U function" (Microsoft Learn, 2023-08-30) lists LPTn, COMn, PRN, AUX, NUL,
+CON, CONIN$ and CONOUT$, n a digit, each alone, and says a trailing colon is ignored; "Naming Files, Paths, and
+Namespaces" (updated 2025-04-11) reserves CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9 and COM and LPT with a
+superscript 1 to 3, and says to avoid them "followed immediately by an extension" - CONIN$, CONOUT$, COM0 and LPT0 are
+not on it. And on this Windows 11 (build 22621), `RtlIsDosDeviceName_U` answers 0 and `GetFullPathNameW` a file's path
+for CONIN$.md, conout$.md, COM0, COM0.md, LPT0 and LPT0.md, a device for CONIN$, conout$, CONIN$: and NUL: - and, as
+.NET's "File path formats" says of Windows 11, for no name with an extension at all (the review's verifier, 2026-11-15,
+and a run in the fix's probes, 2026-11-26).
+
+1. **The reader's words** (`checkEntryName`) say what the documentation gives and call the rest a precaution: the
+   documentation gives CON, PRN, AUX, NUL, CONIN$, CONOUT$, and COM or LPT with a digit, to a device, "and each of them
+   but CONIN$, CONOUT$, COM0 and LPT0 with an extension too", so an extractor on Windows may write to the device and not
+   a file; the kit refuses those four with an extension, and each of them with spaces before its extension, as a
+   precaution.
+2. **The writer's words** (`WRITE_REFUSALS.WINDOWS_DEVICE_NAME`, `core.mjs`, from ADR-0267's amendment of 2026-11-14)
+   made the same claim, and say alike now: the name is a device's in the documentation alone or with a colon after it,
+   and each but the four with an extension too, "and the kit writes none of them, nor, as a precaution, those four with
+   an extension or any of them with spaces before its extension or colon".
+
+The set is unchanged: what decision 1 of the amendment above refuses stays refused, and only what the words claim
+moves.
+
+**Freeze (ADR-0117).** Words. No code, flag or format is added.
+
+Rejected:
+
+- **The review's rewording**, that the documentation gives CON, PRN, AUX, NUL and COM or LPT with a digit to a device
+  alone or with an extension: it still gives COM0 and LPT0 an extension the naming page does not (the review's
+  verifier).
+- **Dropping the four with an extension from the set.** A precaution that costs four names nobody is known to need, as
+  ADR-0267's amendment keeps COM0 and LPT0.
+
+Consequences: the two refusals read longer, and claim no more than the two pages say; the tests pin both sentences.
+
+Trigger to revisit: as above. The rest of this record stands.

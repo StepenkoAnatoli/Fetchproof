@@ -174,7 +174,7 @@ export function checkEntryName(name) {
       return { ok: false, code: 'ZIP-PATH', kind: 'a segment ending in a dot or a space', detail: `entry "${name}" has a segment ending in a dot or a space, which Windows drops: "${segment}" is "${segment.replace(/[. ]+$/, '')}" there` };
     }
     if (WINDOWS_DEVICE_NAME.test(segment)) {
-      return { ok: false, code: 'ZIP-PATH', kind: 'a name of a Windows device', detail: `entry "${name}" is named for a Windows device ("${segment}"): Microsoft's documentation gives the name to a device - CON, PRN, AUX, NUL, CONIN$, CONOUT$, or COM or LPT with a digit - alone or with an extension, so an extractor there may write to the device and not a file` };
+      return { ok: false, code: 'ZIP-PATH', kind: 'a name of a Windows device', detail: `entry "${name}" is named for a Windows device ("${segment}"): Microsoft's documentation gives CON, PRN, AUX, NUL, CONIN$, CONOUT$, and COM or LPT with a digit, to a device, and each of them but CONIN$, CONOUT$, COM0 and LPT0 with an extension too, so an extractor on Windows may write to the device and not a file; the kit refuses those four with an extension, and each of them with spaces before its extension, as a precaution` };
     }
     if (SHORT_NAME.test(segment)) {
       return { ok: false, code: 'ZIP-PATH', kind: 'a name shaped like a Windows short name', detail: `entry "${name}" is shaped like a Windows short name ("${segment}"), which on a volume that makes them opens the file already holding that short name` };
@@ -192,13 +192,22 @@ export function checkEntryName(name) {
  * writes as `.git`, `GATE_OFF` or a second brief (the phase-2 review of the remote route, round 4, 2026-11-13, R4-F7):
  * the validator judges what each is written as too (ADR-0271). An empty list for a name the reader admits. A name
  * shaped like a short name (`GIT~1`) opens whichever file already holds that alias, which no reading here can say.
+ *
+ * Each is read, first, as a path is read there: to its first NUL, and with a backslash for a separator. Python's zipfile
+ * ends a name at its first NUL and on Windows writes a backslash as `/` (`_sanitize_filename`, `Lib/zipfile/__init__.py`
+ * 404-420, 3.14.7), libarchive's Windows writer splits a path at a backslash (`cleanup_pathname`,
+ * `archive_write_disk_windows.c` 2249-2400, 3.7.2), and so, for an entry made by FAT whose name holds no `/`, do
+ * libarchive's reader (`archive_read_support_format_zip.c` 1057-1073) and Info-ZIP's unzip (`extract.c` 1481-1502, 6.0)
+ * on every system: read as written, 101 names or fields holding a NUL or a backslash hid one these write as `GATE_OFF`,
+ * `.git` or a second brief (the phase-2 review of the remote route, round 6, 2026-11-15, R6-F4).
  */
 export function windowsReadings(name) {
   const text = String(name);
+  const nul = text.indexOf(NUL);
+  const read = (nul === -1 ? text : text.slice(0, nul)).split(BACKSLASH).join('/');
   const trim = (segments) => segments.map((segment) => segment.replace(/[. ]+$/, '')).filter((segment) => segment !== '').join('/');
-  const underscored = trim(text.split('/').map((segment) => segment.replace(WINDOWS_REFUSES, '_')));
-  const out = new Set([underscored]);
-  const segments = text.split('/');
+  const segments = read.split('/');
+  const out = new Set([trim(segments.map((segment) => segment.replace(WINDOWS_REFUSES, '_')))]);
   const last = segments.at(-1);
   if (last.includes(':')) out.add(trim([...segments.slice(0, -1), last.slice(0, last.indexOf(':'))]));
   out.delete(text);
@@ -210,16 +219,26 @@ export function windowsReadings(name) {
 /**
  * The characters Windows refuses in a name - `<>:"|?*` and the controls U+0001 to U+001F, the set `checkEntryName`
  * refuses - which `windowsReadings` writes as `_`, as Python's zipfile (`_sanitize_windows_name`) and libarchive's
- * Windows writer (`cleanup_pathname_win`, 3.7.2) write the first seven; an extractor writes `_` for a control there or
- * fails.
+ * Windows writer (`cleanup_pathname`, `archive_write_disk_windows.c`, 3.7.2; `cleanup_pathname_win`, named here before,
+ * is the Cygwin build's, in `archive_write_disk_posix.c`) write the first seven; an extractor writes `_` for a control
+ * there or fails.
  */
 const WINDOWS_REFUSES = /[<>:"|?*\x01-\x1f]/g;
+/** U+0000 and U+005C, by number, so neither is typed here (the reason `checkEntryName` gives for its NUL). */
+const NUL = String.fromCharCode(0);
+const BACKSLASH = String.fromCharCode(92);
 
 // A segment named for a Windows device is judged by the one set the kit's writer refuses too (`WINDOWS_DEVICE_NAME`,
 // `core.mjs`): CON, PRN, AUX, NUL, COM0-9 and LPT0-9, COM and LPT with a superscript 1-3, and CONIN$ and CONOUT$, which
 // this rule lacked (Microsoft's "RtlIsDosDeviceName_U function" lists them; found 2026-11-14 by the phase-2 review of the
 // tests and harness, round 3, finding 1, which added them to the writer's set; ADR-0197, amended), alone or with an
-// extension. The colon after one, which that set also takes, is refused here before it: no name holds a colon.
+// extension. The colon after one, which that set also takes, is refused here before it: no name holds a colon. The
+// words claim what Microsoft's documentation says and call the rest a precaution: the RtlIsDosDeviceName_U page lists
+// each name alone, and a colon after it ignored, and "Naming Files, Paths, and Namespaces" (updated 2025-04-11) says
+// CON, PRN, AUX, NUL, COM1-9, LPT1-9 and those with a superscript are the device with an extension too ("NUL.txt and
+// NUL.tar.gz are both equivalent to NUL"); neither page says so of CONIN$, CONOUT$, COM0 or LPT0 with an extension, and
+// Windows 11 makes each such name a file. Said otherwise, the refusal claimed more than the documentation (the phase-2
+// review of the remote route, round 6, 2026-11-15, R6-F3; ADR-0197, amended again).
 /** An 8.3 alias as Windows generates one: `DISCOV~1.MD`, `PROGRA~1`, `DI8A3F~1`. */
 const SHORT_NAME = /^[^.~]{1,6}~[0-9]+(?:\.[^.]{1,3})?$/;
 
@@ -744,8 +763,9 @@ const READ_RECORDS = new Set([UNICODE_PATH, ASI_UNIX, XL]);
 const NO_EXTRA = Buffer.alloc(0);
 
 /**
- * The records of an extra block this reader reads - the Unicode Path, ASi Unix and xl fields, each `{ id, data }` - and
- * whether the block holds more records than `limits.maxExtraRecords`, `over`. A record is a two-byte id, a two-byte size
+ * The records of an extra block this reader reads - the Unicode Path, ASi Unix and xl fields, each `{ id, data }`, a
+ * Unicode Path field's name kept in `named` once decoded (`unicodePathProblem`) - and whether the block holds more
+ * records than `limits.maxExtraRecords`, `over`. A record is a two-byte id, a two-byte size
  * and that many bytes (APPNOTE 4.5.1), and the block is walked as every extractor named in `nameEncodingProblem` walks
  * one: from the start, each record after the one before, and no further than the first record that runs past the block
  * (Python's zipfile refuses the archive there, libarchive the entry, and 7-Zip and Info-ZIP's unzip stop reading the
@@ -754,7 +774,8 @@ const NO_EXTRA = Buffer.alloc(0);
  * Nothing is made for a record stepped over, and no more records than the limit are stepped over: an object for every
  * record of every entry made 82 million of them for a central directory of 5,000 entries, each holding 16,383 empty
  * records, and 34 s passed before anything was refused (the phase-2 review of the remote route, round 5, 2026-11-14,
- * R5-F2; ADR-0271, amended). A block past the limit is refused (`extraBlockProblem`), so no field past it is needed.
+ * R5-F2; ADR-0271, amended). A block past the limit is refused (`extraBlockProblems`), so no field past it is needed;
+ * the fields read before the limit are still judged (round 6, 2026-11-15, R6-F2).
  */
 function readExtraBlock(block, { limits = ZIP_LIMITS } = {}) {
   const fields = [];
@@ -818,20 +839,30 @@ export function nameEncodingProblem({ name, nameBytes, flags }) {
 export const ENCODING_KIND = 'a name past ASCII not flagged as UTF-8, or not UTF-8';
 /** The kind of the refusal of a Unicode Path field naming another file than its header (`unicodePathProblem`). */
 export const UNICODE_PATH_KIND = 'a Unicode Path field naming another file';
-/** The kind of the refusal of an extra block holding more records than the limit (`extraBlockProblem`). */
+/** The kind of the refusal of an extra block holding more records than the limit (`extraBlockProblems`). */
 const EXTRA_LIMIT_KIND = 'an extra block over the record limit';
 
 /**
  * The refusal of an entry's Unicode Path fields among `fields` - an extra block's, as `readExtraBlock` gives them - where
  * one names another file than its header, or null: `{ detail, written }`, `written` every name those fields give, which
  * the validator judges as an extractor writes it, so a hundred such fields hide none naming a `.git`, `GATE_OFF` or a
- * second brief (the phase-2 review of the remote route, round 5, 2026-11-14, R5-F4; ADR-0263, amended).
+ * second brief (the phase-2 review of the remote route, round 5, 2026-11-14, R5-F4; ADR-0263, amended) - one read to its
+ * first NUL or with a backslash for a separator among them (`windowsReadings`), and one longer than an entry name may
+ * be, which the detail names only when it is the block's first (round 6, 2026-11-15, R6-F4) - within the bound the
+ * validator keeps on the names it judges, past which it says how many it did not (R6-F1).
+ *
+ * A field's name is decoded once for the block it was walked from, and a name two fields give is kept once, by a set:
+ * `inspectLocalHeaders` walks a local header once however many directory records name it, so a header of 64 fields
+ * named by 5,000 records costs its names once, where each record decoded all 64 again and compared each with those
+ * before it (found 2026-11-26 while fixing R6-F1).
  */
 export function unicodePathProblem({ name, nameBytes }, fields, where) {
   const own = nameBytes ?? Buffer.from(String(name), 'utf8');
   let detail = null;
   const written = [];
-  for (const { id, data } of fields) {
+  const kept = new Set();
+  for (const field of fields) {
+    const { id, data } = field;
     if (id !== UNICODE_PATH) continue;
     if (data.length < 5) {
       detail ??= `entry "${name}" carries a Unicode Path extra field (0x7075) in its ${where} too short to hold a name: Info-ZIP's unzip reads a name past the field's end`;
@@ -839,33 +870,51 @@ export function unicodePathProblem({ name, nameBytes }, fields, where) {
     }
     const restated = data.subarray(5);
     if (restated.equals(own)) continue;
-    const named = restated.toString('utf8');
-    if (!written.includes(named)) written.push(named);
+    field.named ??= restated.toString('utf8');
+    const { named } = field;
+    if (!kept.has(named)) {
+      kept.add(named);
+      written.push(named);
+    }
     detail ??= `entry "${name}" carries a Unicode Path extra field (0x7075) in its ${where} naming ${JSON.stringify(named)}: Info-ZIP's unzip, Python's zipfile, 7-Zip and libarchive's tar write that name in the entry's place, not the one listed`;
   }
   return detail === null ? null : { detail, written };
 }
 
 /**
- * The refusal an entry's extra block draws for its records, `walked` as `readExtraBlock` gives it, in `inspectEntries`'s
- * shape, or null: a block of more records than the limit - which every extractor reads to its end, and this reader does
- * not read in part (R5-F2) - or else a Unicode Path field naming another file, with the names its fields give.
+ * The refusals an entry's extra block draws for its records, `walked` as `readExtraBlock` gives it, in `inspectEntries`'s
+ * shape: a block of more records than the limit - which every extractor reads to its end, and this reader does not read
+ * in part (R5-F2) - and a Unicode Path field naming another file among the records read before the limit, with the names
+ * its fields give. Each is one more refusal, not an end: the limit's alone ended the entry's judging, so a field read
+ * before it naming `project/.git/config`, a local header's other name and a second brief were named nowhere, where the
+ * reader named each before it had a limit (the phase-2 review of the remote route, round 6, 2026-11-15, R6-F2; ADR-0263,
+ * amended).
  */
-function extraBlockProblem(entry, walked, where, limits) {
+function extraBlockProblems(entry, walked, where, limits) {
+  const problems = [];
   if (walked.over) {
-    return {
+    problems.push({
       code: 'ZIP-SIZE-LIMIT',
       kind: EXTRA_LIMIT_KIND,
       detail: `entry "${entry.name}" carries an extra block in its ${where} of more than ${limits.maxExtraRecords} records, over the limit: no writer needs as many, and every extractor reads a block to its end, so a field past the limit could name another file or another type than this reader judges`,
-    };
+    });
   }
   const renamed = unicodePathProblem(entry, walked.fields, where);
-  return renamed && { code: 'ZIP-PATH', kind: UNICODE_PATH_KIND, detail: renamed.detail, written: renamed.written };
+  if (renamed) problems.push({ code: 'ZIP-PATH', kind: UNICODE_PATH_KIND, detail: renamed.detail, written: renamed.written });
+  return problems;
 }
 
-/** Whether two refusals of one entry's two extra blocks are one: of one code and kind, naming the same files. */
+/**
+ * Whether two refusals of one entry's two extra blocks are one: of one code and kind, naming the same files. The lists
+ * are compared as lists: joined with `/`, fields naming `project/research` and `GATE_OFF` in one block were the same as
+ * one naming `project/research/GATE_OFF` in the other, whose name was then judged nowhere (found 2026-11-15 while fixing
+ * R6-F2, above). Name by name, lengths first: written out as JSON, the 64 names of a local header that 5,000 records
+ * name were made into one text again for each record (found 2026-11-26 while fixing R6-F1).
+ */
 function sameRefusal(a, b) {
-  return b !== null && a.code === b.code && a.kind === b.kind && (a.written ?? []).join('/') === (b.written ?? []).join('/');
+  if (a.code !== b.code || a.kind !== b.kind) return false;
+  const [x, y] = [a.written ?? [], b.written ?? []];
+  return x.length === y.length && x.every((name, i) => name === y[i]);
 }
 
 // ---------------------------------------------------------------- the type an extractor writes
@@ -883,24 +932,75 @@ function specialMode(mode) {
 }
 
 /**
+ * The external attributes an xl field's data gives, or null: they follow its bitmap - a byte with bit 0x80 set followed by
+ * another of the bitmap - and the version made by and the internal attributes where the bitmap names them, and are read
+ * only where the field holds them whole, as libarchive reads them (`process_extra`, 677-793).
+ */
+function xlExternal(data) {
+  if (data.length < 1 || (data[0] & 4) === 0) return null;
+  const bitmap = data[0];
+  let at = 1;
+  for (let last = bitmap; (last & 0x80) !== 0 && at < data.length;) last = data[at++];
+  at += (bitmap & 1 ? 2 : 0) + (bitmap & 2 ? 2 : 0);
+  return at + 4 <= data.length ? data.readUInt32LE(at) : null;
+}
+
+/**
  * The mode an ASi Unix or an xl field among `fields` gives that is not a file's or a folder's, `{ mode, field }`, or null:
  * the ASi field's mode follows its CRC-32, and the xl field's external attributes, whose high 16 bits are a mode, follow
- * its bitmap and the fields the bitmap names before them, each read only where the field holds it whole, as libarchive
- * reads it (`process_extra`, 677-793).
+ * its bitmap and the fields the bitmap names before them (`xlExternal`).
  */
 function fieldMode(fields) {
   for (const { id, data } of fields) {
     if (id === ASI_UNIX && data.length >= 6 && specialMode(data.readUInt16LE(4))) {
       return { mode: data.readUInt16LE(4), field: 'an ASi Unix extra field (0x756e)' };
     }
-    if (id !== XL || data.length < 1 || (data[0] & 4) === 0) continue;
-    const bitmap = data[0];
-    let at = 1;
-    for (let last = bitmap; (last & 0x80) !== 0 && at < data.length;) last = data[at++];
-    at += (bitmap & 1 ? 2 : 0) + (bitmap & 2 ? 2 : 0);
-    if (at + 4 <= data.length && specialMode(data.readUInt32LE(at) >>> 16)) {
-      return { mode: data.readUInt32LE(at) >>> 16, field: 'an xl extra field (0x6c78)' };
-    }
+    const external = id === XL ? xlExternal(data) : null;
+    if (external !== null && specialMode(external >>> 16)) return { mode: external >>> 16, field: 'an xl extra field (0x6c78)' };
+  }
+  return null;
+}
+
+/** Windows' FILE_ATTRIBUTE_DIRECTORY: the MS-DOS directory bit of the external attributes' low byte (APPNOTE 4.4.15). */
+const DOS_DIRECTORY = 0x10;
+/** Amiga, the host whose high 16 bits 7-Zip reads as Amiga attributes: a folder where they hold 0o4000 of 0o6000 (`NAmigaAttrib`). */
+const AMIGA_HOST = 1;
+
+/** The kind of the refusal of an entry named as a file and marked as a folder (`folderTypeProblem`). */
+const FOLDER_TYPE_KIND = 'a file an extractor writes as a folder';
+
+/**
+ * Why an extractor may write an entry the reader takes for a file - its name ends in no slash - as a folder, or null: its
+ * marks read as each extractor reads them, from `fields`, its extra block from the header `where` names, and, in the
+ * directory record, its external attributes. 7-Zip 26.06 takes an entry for a folder by its directory record whatever its
+ * name ends in - one made by FAT, HPFS, NTFS or VFAT whose external attributes hold the MS-DOS directory bit, 0x10, one
+ * made by Unix whose high 16 bits are a folder's mode, one made by Amiga whose high 16 bits are an Amiga folder's
+ * (`ZipItem.cpp`, `CItem::IsDir`, 274-329) - and makes the folder without reading the body; libarchive 3.7.2, Windows'
+ * own tar.exe, does the same for one made by FAT with the bit or by Unix with the mode (`slurp_central_directory`,
+ * 3866-3881) and for an xl field's external attributes saying so in either header (`process_extra`, 744-770), and adds
+ * the slash (`zip_read_local_file_header`, 1100-1124); Python's zipfile and Info-ZIP's unzip take a folder by the slash
+ * alone and write the file. The reader took the slash alone too, so a package whose brief carried the bit validated
+ * APPROVED_BRIEF with building authorized, and tar.exe wrote the brief as an empty folder, exit 0 (the phase-2 review of
+ * the remote route, round 6, 2026-11-15, R6-F5, its verifier's run; ADR-0271, amended, where it was left uncovered).
+ * The bit and the mode are read for every host, as one superset, and the Amiga type for Amiga alone: no writer marks a
+ * file so, and a folder entry ends in a slash.
+ */
+function folderTypeProblem(entry, fields, where) {
+  if (entry.isDirectory) return null;
+  const folder = (what, who) => `entry "${entry.name}" is named as a file and marked as a folder (${what}): ${who} an empty folder in its place, and Python's zipfile and Info-ZIP's unzip write the file, so the package holds that file for one extractor and not for another`;
+  if (where === 'directory record') {
+    const both = "7-Zip and libarchive's tar, Windows' own tar.exe among them, write";
+    const mode = Number.isInteger(entry.unixMode) ? entry.unixMode : 0;
+    if ((entry.externalAttributes ?? 0) & DOS_DIRECTORY) return folder('the MS-DOS directory bit, 0x10, in its external attributes', both);
+    if ((mode & S_IFMT) === S_IFDIR) return folder(`unix mode 0o${S_IFDIR.toString(8)} in its external attributes`, both);
+    if (((entry.versionMadeBy ?? 0) >> 8) === AMIGA_HOST && (mode & 0o6000) === 0o4000) return folder("an Amiga folder's type in its external attributes", '7-Zip writes');
+  }
+  for (const { id, data } of fields) {
+    const external = id === XL ? xlExternal(data) : null;
+    if (external === null) continue;
+    const xl = (what) => folder(`${what} in an xl extra field (0x6c78) in its ${where}`, "libarchive's tar, Windows' own tar.exe among them, writes");
+    if (external & DOS_DIRECTORY) return xl('the MS-DOS directory bit, 0x10,');
+    if (((external >>> 16) & S_IFMT) === S_IFDIR) return xl(`unix mode 0o${S_IFDIR.toString(8)}`);
   }
   return null;
 }
@@ -924,7 +1024,8 @@ function fieldMode(fields) {
  * - An xl field's external attributes, which libarchive reads from either header (`process_extra`).
  *
  * Any type but none, a file's or a folder's is refused, a FIFO and a socket with the link and the devices, as the reader
- * refused them for an entry made by Unix: no research artifact needs one.
+ * refused them for an entry made by Unix: no research artifact needs one. A folder's, on a name that ends in no slash, is
+ * `folderTypeProblem`'s.
  */
 function specialTypeProblem(entry, fields, where) {
   const notFile = (what) => `entry "${entry.name}" is not a regular file (${what}) - symlinks and device nodes have no place in a research artifact`;
@@ -955,13 +1056,15 @@ export function inspectEntries(entries, { limits = ZIP_LIMITS } = {}) {
   for (const entry of entries) {
     // The name judged below must be the name an extractor writes (ADR-0271): read alike in every encoding, and named
     // by no Unicode Path field otherwise - each road a refusal of its own kind (R5-F4) - from an extra block read whole
-    // or refused (R5-F2; ADR-0271, amended).
+    // or refused (R5-F2; ADR-0271, amended). A block refused for the limit alone leaves the name the one an extractor
+    // writes as far as this reader can tell, so it is judged below too: a second brief so marked drew no duplicate (the
+    // phase-2 review of the remote route, round 6, 2026-11-15, R6-F2).
     const central = readExtraBlock(entry.extra ?? NO_EXTRA, { limits });
     const encoding = nameEncodingProblem(entry);
-    const block = extraBlockProblem(entry, central, 'directory record', limits);
+    const blocks = extraBlockProblems(entry, central, 'directory record', limits);
     if (encoding) problems.push({ code: 'ZIP-PATH', kind: ENCODING_KIND, detail: encoding, path: entry.name });
-    if (block) problems.push({ ...block, path: entry.name });
-    if (encoding || block) continue;
+    for (const block of blocks) problems.push({ ...block, path: entry.name });
+    if (encoding || blocks.some((block) => block.kind === UNICODE_PATH_KIND)) continue;
     const named = checkEntryName(entry.name.replace(/\/$/, '') || entry.name);
     if (!named.ok) {
       problems.push({ code: named.code, kind: named.kind, detail: named.detail, path: entry.name });
@@ -979,6 +1082,9 @@ export function inspectEntries(entries, { limits = ZIP_LIMITS } = {}) {
       problems.push({ code: 'ZIP-SPECIAL-ENTRY', kind: 'an entry that is not a regular file', detail: special, path: entry.name });
       continue;
     }
+    // A file to some extractors and a folder to others (R6-F5): one more refusal, so it is still judged as a file below.
+    const folder = folderTypeProblem(entry, central.fields, 'directory record');
+    if (folder) problems.push({ code: 'ZIP-SPECIAL-ENTRY', kind: FOLDER_TYPE_KIND, detail: folder, path: entry.name });
     if (entry.method !== 0 && entry.method !== 8) {
       problems.push({ code: 'ZIP-READ', kind: 'an entry compressed by a method this reader does not read', detail: `entry "${entry.name}" uses compression method ${entry.method}; only store and deflate are supported`, path: entry.name });
       continue;
@@ -1107,6 +1213,11 @@ const hex = (n) => `0x${n.toString(16).padStart(8, '0')}`;
  */
 export function inspectLocalHeaders(buf, entries, { limits = ZIP_LIMITS } = {}) {
   const problems = [];
+  // Each local header's extra block is walked once, however many directory records name the header, and its names are
+  // decoded once (`unicodePathProblem`): 500 records naming one header of 64 Unicode Path fields of 1,000 characters
+  // each decoded 32,000 names, 0.45 s of CPU, and held 32 MB of them (found 2026-11-26 while fixing the phase-2 review of
+  // the remote route, round 6, R6-F1; ADR-0271, amended).
+  const walked = new Map();   // a local header's offset -> its extra block, walked
   for (const entry of entries) {
     const at = entry.localOffset;
     if (at + 30 > buf.length || buf.readUInt32LE(at) !== SIG_LOCAL) {
@@ -1127,18 +1238,25 @@ export function inspectLocalHeaders(buf, entries, { limits = ZIP_LIMITS } = {}) 
     // The local header's extra block, read as the directory record's is: a Unicode Path field there names the file
     // libarchive's tar writes, and an xl field the type it writes (ADR-0271, amended). Each refusal is made only where the
     // directory record's block did not already draw the same - of one kind, naming the same files - so an entry draws
-    // one problem for each thing its two blocks say.
-    const local = readExtraBlock(buf.subarray(nameEnd, start), { limits });
+    // one problem for each thing its two blocks say; and a block over the limit ends nothing, so the header is still
+    // compared below - a local name of project/.git/config behind 65 empty records was named nowhere (the phase-2 review
+    // of the remote route, round 6, 2026-11-15, R6-F2).
+    if (!walked.has(at)) walked.set(at, readExtraBlock(buf.subarray(nameEnd, start), { limits }));
+    const local = walked.get(at);
     const central = readExtraBlock(entry.extra ?? NO_EXTRA, { limits });
-    const block = extraBlockProblem(entry, local, 'local header', limits);
-    if (block && !sameRefusal(block, extraBlockProblem(entry, central, 'directory record', limits))) {
-      problems.push({ ...block, path: entry.name });
-      continue;
-    }
+    const own = extraBlockProblems(entry, local, 'local header', limits);
+    const drawn = own.length ? extraBlockProblems(entry, central, 'directory record', limits) : [];
+    const blocks = own.filter((block) => !drawn.some((other) => sameRefusal(block, other)));
+    for (const block of blocks) problems.push({ ...block, path: entry.name });
+    if (blocks.some((block) => block.kind === UNICODE_PATH_KIND)) continue;
     const special = specialTypeProblem(entry, local.fields, 'local header');
     if (special && !specialTypeProblem(entry, central.fields, 'directory record')) {
       problems.push({ code: 'ZIP-SPECIAL-ENTRY', kind: 'an entry that is not a regular file', detail: special, path: entry.name });
       continue;
+    }
+    const folder = folderTypeProblem(entry, local.fields, 'local header');
+    if (folder && !folderTypeProblem(entry, central.fields, 'directory record')) {
+      problems.push({ code: 'ZIP-SPECIAL-ENTRY', kind: FOLDER_TYPE_KIND, detail: folder, path: entry.name });
     }
     if (!(flags & DATA_DESCRIPTOR) && (buf.readUInt32LE(at + 18) === U32_MAX || buf.readUInt32LE(at + 22) === U32_MAX)) {
       problems.push({ code: 'ZIP-READ', kind: 'an entry with ZIP64 sizes in its local header', detail: `entry "${entry.name}" uses ZIP64 size fields in its local header, which this reader does not implement`, path: entry.name });

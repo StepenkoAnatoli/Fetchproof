@@ -5,6 +5,35 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a package whose names repeat, or whose Unicode Path fields name many files, is judged in time linear in its
+  names; the refusal of an extra block over the limit hides nothing read before it; a name is judged as extractors end
+  it at a NUL and split it at a backslash, and a long field's name wherever it comes; a file 7-Zip and tar.exe write as
+  a folder is refused; the device refusals claim what Microsoft's documentation says; and the refusal of a name
+  Windows' own re-zip writes in a code page names the kit's re-package line** (the phase-2 review of the remote route,
+  round 6, 2026-11-15, R6-F1 to R6-F6; ADR-0271, ADR-0263 and ADR-0197 amended). N directory records of one name,
+  naming one local header of 64 Unicode Path fields, cost N + 64*N*N Windows readings - 800 held the validator 156 s,
+  and 5,000 would hold it about 1.7 hours - and N such records whose fields named files of their own ran a 48 MB heap
+  out at 150: a name is judged once now however many entries carry it, and no more names than a package within the
+  reader's limits holds (5,000 that fields give, and 5,000 times 1,024 characters of long names), one more `ZIP-PATH`
+  saying how many it did not judge; a local header is walked, and a field's name decoded, once. The review's shape
+  validates in under 0.2 s of CPU at 200 records, where the parent took 3.5 s at 100, and a test timed against itself
+  pins it. A block of more than 64 extra records was refused and the refusal ended its entry's judging, so a field read
+  before the limit naming `project/.git/config`, a local header naming it under another directory name and a second
+  brief were named nowhere: each is named beside it, and two blocks whose names join alike - `project/research` and
+  `GATE_OFF` against `project/research/GATE_OFF` - no longer make one refusal that judges neither. A field naming
+  `GATE_OFF` with a NUL and `.md` after it, `project/.git/config` spelled with backslashes, or a 1,130-character
+  `GATE_OFF` folder after its block's first field hid behind 101 harmless fields, and Python's zipfile, tar.exe or
+  UnZip wrote the danger: the readings end a name at its first NUL and split it at a backslash, as those write it, and
+  a long name is judged whole. An approved package whose brief carried the MS-DOS directory bit, a folder's Unix mode
+  or an xl field saying either validated with building authorized, and Windows' own tar.exe wrote the brief as an
+  empty folder (7-Zip does too, by its source): such an entry is `ZIP-SPECIAL-ENTRY`, "a file an extractor writes as a
+  folder", in either header. The device refusals, the reader's and the writer's, said Microsoft's documentation gives
+  CONIN$, CONOUT$, COM0 and LPT0 with an extension to a device; it does not, and Windows 11 makes a file of each: the
+  words say what it gives and call the refusal of those four a precaution, the set unchanged. A package zipped again
+  with Explorer's compressed folder or `tar.exe -a`, which write an accented name in the OEM code page, stays refused -
+  .NET read another name on the same machine - and the refusal says to package the project again with the kit, where
+  it said only to regenerate the package. Preflight's verdicts do not move. Eight tests added, offline; one changed.
+
 - **Fixed: a deploy writes nothing through a link that leaves a folder it owns, and removes nothing through a link; the
   captures' readers judge a path as the kit's one rule does; a request's result is judged before its page is paid for;
   an append-only ledger is appended to; a lock another collector is releasing is a lock gone or held, not a link or a

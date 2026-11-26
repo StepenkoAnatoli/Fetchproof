@@ -29,7 +29,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sha256, tempBase, looksBinary, HEADERS, PATHS } from './core.mjs';
-import { openZip, pathKey, forbiddenSegment, gitDirectories, windowsReadings, ZipError, ZIP_LIMITS } from './artifact-zip.mjs';
+import { openZip, pathKey, forbiddenSegment, gitDirectories, windowsReadings, ZipError, ZIP_LIMITS, ENCODING_KIND } from './artifact-zip.mjs';
 import { recoveryClaimPrefix } from './provenance.mjs';
 import { parseJsonNoDuplicates } from './release/json.mjs';
 import { validateJsonSchema } from './release/schema.mjs';
@@ -72,6 +72,16 @@ const FORBIDDEN_PREFIX = Object.freeze([`project/${recoveryClaimPrefix(PATHS.loc
 
 /** Secret-bearing filenames, refused by NAME as well as by content. */
 const FORBIDDEN_NAME = /(^|\/)\.env(\.|$)|\.pem$|\.key$/i;
+
+/**
+ * The remedy of the refusal of a name past ASCII not flagged as UTF-8 (`ENCODING_KIND`). Windows' own writers zip such a
+ * name so: a kit package holding an accented name, extracted and zipped again with Explorer's "Send to > Compressed
+ * (zipped) folder" or with `tar.exe -a`, stored it in the OEM code page with bit 11 clear, and on that machine Windows
+ * PowerShell 5.1's .NET read the bytes as another name than Python's zipfile and Explorer did (the phase-2 review of the
+ * remote route, round 6, 2026-11-15, R6-F6, its runs). The name is refused for that (ADR-0271, decision 1); the way on
+ * is the kit's own packaging, which flags it (ADR-0052's re-package line), where the remedy said only to regenerate.
+ */
+const REZIPPED = "if the package was zipped again by hand - Explorer's compressed folder and Windows' tar.exe write a name past ASCII in the OEM code page with no UTF-8 flag - package the project again with the kit instead, as README-FIRST's re-package line does (artifact.mjs create --root project), which flags such a name UTF-8; otherwise it is not safe to extract: regenerate it from the original corpus";
 
 /**
  * The paths the kit reads by name, as ZIP paths: `project/` and `project/research/`, and the
@@ -276,12 +286,13 @@ export function validateArtifact({
   // a space, or a manifest whose digest does not match, ended the validation before them, and the FAIL report named no
   // `.git`, repository or credential the package held, where ADR-0263's amendment said it named every kind (the phase-2
   // review of the remote route, round 4, 2026-11-13, R4-F6; ADR-0263, amended again). Each name is judged as it is
-  // written and, where Windows writes another (`windowsReadings`: a name the reader refuses for a trailing dot or space or
-  // a character Windows does not allow), as that one too, so a hundred names of one rule hide none Windows writes as
-  // `.git`, `GATE_OFF` or a brief (R4-F7; ADR-0271). And an entry the reader refused for a Unicode Path field naming
-  // another file is judged as each name its fields give, and as Windows writes those, which an extractor writes in its
-  // place: the refusals were one kind, and a hundred hid a field naming `project/.git/config`, `GATE_OFF` or a second
-  // brief (round 5, 2026-11-14, R5-F4; ADR-0263, amended). Run once, where the validation stops or after the inventory.
+  // written and, where Windows writes another (`windowsReadings`: a name the reader refuses for a trailing dot or space,
+  // a character Windows does not allow, a NUL or a backslash - round 6, 2026-11-15, R6-F4), as that one too, so a
+  // hundred names of one rule hide none Windows writes as `.git`, `GATE_OFF` or a brief (R4-F7; ADR-0271). And an entry
+  // the reader refused for a Unicode Path field naming another file is judged as each name its fields give, and as
+  // Windows writes those, which an extractor writes in its place: the refusals were one kind, and a hundred hid a field
+  // naming `project/.git/config`, `GATE_OFF` or a second brief (round 5, 2026-11-14, R5-F4; ADR-0263, amended). Run
+  // once, where the validation stops or after the inventory.
   let zip = null;
   let carriesRepository = false;
   let spelledOtherwise = false;
@@ -289,12 +300,58 @@ export function validateArtifact({
   const judgeNames = () => {
     if (namesJudged || !zip) return;
     namesJudged = true;
-    // A field's name longer than an entry name may be is not judged: the reader refuses such a name before it reaches path
-    // logic, and the field's refusal names it.
-    const byField = new Map();   // an entry's name -> the names its Unicode Path fields give
+    // What judging the names costs is bounded before it is paid (the phase-2 review of the remote route, round 6,
+    // 2026-11-15, R6-F1; ADR-0271, amended). Each name is judged once however many entries carry it, and each name a
+    // Unicode Path field gives once - once as a file's and once as a folder's - under the first entry whose field gives
+    // it so: gathered under every copy of an entry's name and judged again for each copy, 800 entries of one name sharing
+    // a local header of 64 fields held the validator 156 s, and 150 whose records each named 64 other files ran its heap
+    // out. And no more is judged than a package within the reader's limits holds: as many names fields give as it may
+    // hold entries, and of names longer than an entry name may be - each refused for that, or a field's - as many
+    // characters as those entries' names may hold. A name past either is counted and not judged, and one problem says
+    // how many: a package that holds one is refused already, for the name or for the field that gives it, and a package
+    // whose names the reader admits reaches neither bound. A long name is judged whole, as a long entry name was: left out,
+    // a field's name longer than an entry name may be was named only by its refusal, which names a block's first field
+    // alone (R6-F4).
+    const longRoom = limits.maxEntries * limits.maxNameLength;
+    let longUsed = 0;
+    const affordable = (text) => {
+      if (text.length <= limits.maxNameLength) return true;
+      if (longUsed + text.length > longRoom) return false;
+      longUsed += text.length;
+      return true;
+    };
+    const missed = new Set();   // the entries' names not judged
+    const entryNames = { files: [], folders: [] };
+    for (const [names, into] of [[zip.names, entryNames.files], [zip.directories, entryNames.folders]]) {
+      for (const name of new Set(names)) {
+        if (affordable(name)) into.push(name);
+        else missed.add(name);
+      }
+    }
+    const judgedEntries = new Set([...entryNames.files, ...entryNames.folders]);
+    const byField = new Map();   // an entry's name -> the names its Unicode Path fields give that no entry of its kind gave before
+    const givenAs = { file: new Set(), folder: new Set() };    // the names fields give judged, as a file's and as a folder's
+    const passedAs = { file: new Set(), folder: new Set() };   // and those passed over
+    let given = 0;
     for (const p of zip.problems) {
-      const judged = (p.written ?? []).filter((field) => field.length <= limits.maxNameLength);
-      if (judged.length) byField.set(p.path, [...(byField.get(p.path) ?? []), ...judged]);
+      if (!p.written) continue;
+      const as = String(p.path).endsWith('/') ? 'folder' : 'file';
+      for (const field of p.written) {
+        if (givenAs[as].has(field)) continue;
+        if (!judgedEntries.has(p.path) || given === limits.maxEntries || !affordable(field)) { passedAs[as].add(field); continue; }
+        givenAs[as].add(field);
+        given += 1;
+        if (!byField.has(p.path)) byField.set(p.path, []);
+        byField.get(p.path).push(field);
+      }
+    }
+    // Each name counted once: an entry's not judged, or one a field gives that no field of an entry of its kind had judged
+    // - an entry's own name judged does not judge it, for a field naming a file the package holds writes over that file.
+    const unjudged = new Set([...missed, ...['file', 'folder'].flatMap((as) => [...passedAs[as]].filter((name) => !givenAs[as].has(name)))]).size;
+    if (unjudged) {
+      const one = unjudged === 1;
+      reject('FAIL', 'ZIP-PATH', `${unjudged} more ${one ? 'name - an entry\'s, or one a Unicode Path extra field gives - was' : 'names - entries\', or ones Unicode Path extra fields give - were'} not judged as names are: a validation judges as many names fields give as a package may hold entries, ${limits.maxEntries}, and of names longer than ${limits.maxNameLength} characters as many characters as those entries' names may hold, ${longRoom}; an extractor may write ${one ? 'it' : 'each'} all the same`,
+        { kind: 'names past what a validation judges', remedy: 'this package is not safe to extract; regenerate it from the original corpus' });
     }
     // Each reading `{ name, as, field }`: `as` the name written, `field` the field's name it comes from, or null.
     const asWritten = (name) => {
@@ -307,8 +364,8 @@ export function validateArtifact({
       if (field === null) return as === name ? name : `${name}, which Windows writes as ${as},`;
       return `${name}, whose Unicode Path extra field names ${field},${as === field ? '' : ` which Windows writes as ${as},`}`;
     };
-    const files = zip.names.flatMap((name) => asWritten(name).map((reading) => ({ ...reading, folder: false })));
-    const folders = zip.directories.flatMap((name) => asWritten(name).map((reading) => ({ ...reading, folder: true })));
+    const files = entryNames.files.flatMap((name) => asWritten(name).map((reading) => ({ ...reading, folder: false })));
+    const folders = entryNames.folders.flatMap((name) => asWritten(name).map((reading) => ({ ...reading, folder: true })));
 
     // By pathKey, and as a folder as well as a file (independent audit 2026-11-04, F03): an
     // extractor on Windows or macOS writes `research/gate_off` onto GATE_OFF, a folder of that
@@ -430,9 +487,12 @@ export function validateArtifact({
     }
     if (zip.problems.length) {
       // Structural faults stop everything: nothing below may inflate an entry from a
-      // container that has already been shown to lie about its own shape.
+      // container that has already been shown to lie about its own shape. A name past ASCII with no UTF-8 flag is how
+      // Windows' own writers - Explorer's compressed folder and tar.exe - zip a reviewed package again by hand, so its
+      // remedy names the kit's re-package line too (ADR-0052; the phase-2 review of the remote route, round 6,
+      // 2026-11-15, R6-F6; ADR-0271, amended).
       for (const p of zip.problems) {
-        reject('FAIL', p.code, p.detail, { kind: p.kind ?? null, path: p.path ?? null, remedy: 'this package is not safe to extract; regenerate it from the original corpus' });
+        reject('FAIL', p.code, p.detail, { kind: p.kind ?? null, path: p.path ?? null, remedy: p.kind === ENCODING_KIND ? REZIPPED : 'this package is not safe to extract; regenerate it from the original corpus' });
       }
       return judged();
     }

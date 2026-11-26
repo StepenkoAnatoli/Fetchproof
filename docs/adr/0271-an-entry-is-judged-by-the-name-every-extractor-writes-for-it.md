@@ -254,3 +254,149 @@ Consequences:
 Trigger to revisit: an extractor in use is found to read an entry's type from another field or by another rule - read it
 there; a real package is refused for the record limit or for the reparse-point bit - decide, with the case in hand. The
 rest of this record stands.
+
+## Amendment, 2026-11-26 - each name is judged once and within a bound, a NUL and a backslash are read as extractors read them, a block over the limit ends nothing, a file marked as a folder is refused, and Windows' own re-zip is named
+
+Prompted by the phase-2 review of the remote route, round 6, 2026-11-15: R6-F1 (medium, a regression of the amendment
+above), R6-F2 (a regression of it too), R6-F4, R6-F5 (the amendment's "Not covered", decided) and R6-F6.
+
+1. **Each name is judged once, and no more of them than a package within the reader's limits holds** (R6-F1). The
+   amendment above gathered the names a Unicode Path field gives under its entry's name, kept every copy of a repeated
+   name, and judged each copy with all of them, so N directory records of one name naming one local header of 64 fields
+   cost N + 64*N*N Windows readings: N = 800 held the validator 156 s, and 5,000 would hold it about 1.7 hours by count;
+   and N records of one name whose fields each named 64 other files made a list of 64*N*N readings, which ran a 48 MB
+   heap out at N = 150 (the review's verifier, by count and by run). The Rejected alternatives' "A name has at most two
+   readings, so the work stays linear in the names" was untrue from then. Now:
+   - a name a package lists is judged once however many entries carry it, and a name a field gives is judged once as a
+     file's and once as a folder's, under the first entry whose field gives it so (`judgeNames`);
+   - no more is judged than a package within the reader's limits holds: as many names fields give as it may hold
+     entries (`ZIP_LIMITS.maxEntries`, 5,000), and of names longer than an entry name may be - each refused for that,
+     or a field's - as many characters as those entries' names may hold (5,000 times 1,024). A name past either bound is
+     counted and not judged, and one `ZIP-PATH` problem, of the kind "names past what a validation judges", says how
+     many and that an extractor may write each all the same, with the remedy "not safe to extract". Each such name is a
+     refused entry's or a refused field's, so a package that reaches a bound is FAIL already, and one whose names the
+     reader admits reaches neither;
+   - the reader walks a local header once however many directory records name it, decodes each field's name once, and
+     keeps a block's names in a set (`inspectLocalHeaders`, `unicodePathProblem`): 500 records naming one header of 64
+     fields of 1,000 characters each decoded 32,000 names, about 0.45 s of CPU, and held 32 MB of them, and 5,000 would
+     have decoded about 320 MB from a ZIP of under 1 MB (found while fixing R6-F1; measured 2026-11-26, the 5,000
+     extrapolated).
+
+   Measured on this machine, 2026-11-26, in CPU time, the most of two runs where two were made: the review's shape, N
+   records of one name naming one local header of 64 fields, took 3.5 s to validate at N = 100 at the parent and 0.16 s
+   at N = 200 now; with each field's name 1,000 characters long, at N = 500, the parent's run was stopped unfinished
+   after 300 s of the clock, and it validates in 0.08 s now, a heap of 22 MB; the verifier's, N records of one name each
+   with 64 fields naming files of its own, took 15.9 s and a 200 MB heap at N = 100 at the parent and 0.41 s and a
+   22 MB heap now, 5,000 of its 6,400 field names judged and 1,400 counted; and 1,000 entries of their own names, each
+   with 64 fields in each header, 128,000 names, took 3.3 s at the parent and 1.2 s now, 123,000 of them counted.
+
+   The work is bounded by the names a package holds - its entries' and, up to the bound, its fields' - never by entries
+   times fields. Pinned by count and by time in the test: a copy of a name adds one fold, its entry's own, and never its
+   fields' readings (the parent's copy added 325); a local header 200 records name is decoded once (264 names, where the
+   parent decoded 13,000); and N records of one name cost no more than N records of N names, timed against itself
+   (`withinCost`) in the reviewer's shape and the verifier's: against itself, never against a clock's number, the flake
+   the independent audit 2026-11-04 named (FP-042 (C-6)) and the amendment above's reason for a count alone.
+
+2. **A long name is judged whole, and a name is read to its first NUL and with a backslash for a separator** (R6-F4).
+   The amendment above, decision 3, said "A field's name longer than an entry name may be is not judged; its refusal
+   names it", and the refusal names its block's first field alone: a field naming project/docs/other.md, then one
+   naming a GATE_OFF folder 1,130 characters long, drew one problem naming other.md, and Python's zipfile, which takes
+   the last field, made the folder (the review's run). A long name is judged whole now, within the bound above, as a
+   long entry name was. And decision 3's readings (`windowsReadings`) read each name, first, as extractors end and split
+   a path: Python's zipfile ends a name at its first NUL and on Windows writes a backslash as `/` (`_sanitize_filename`,
+   `Lib/zipfile/__init__.py` 404-420, 3.14.7); libarchive's Windows writer splits a path at a backslash
+   (`cleanup_pathname`, `archive_write_disk_windows.c` 2249-2400, 3.7.2); and, for an entry made by FAT whose name holds
+   no `/`, so do libarchive's reader (`archive_read_support_format_zip.c` 1057-1073) and UnZip (`extract.c` 1481-1502,
+   6.0). Read as written, 101 harmless fields hid one naming project/research/GATE_OFF, a NUL and .md, or project, a
+   backslash, .git, a backslash and config, which Python's zipfile, tar.exe and UnZip wrote as GATE_OFF and
+   project/.git/config, and 101 header names holding a backslash or a NUL hid a 102nd (the review's runs). The Context's
+   "`archive_write_disk_windows.c`, `cleanup_pathname_win`" named the Cygwin build's function, which is in
+   `archive_write_disk_posix.c`; the Windows writer's is `cleanup_pathname`, which writes `_` for the same seven
+   characters.
+
+3. **A block over the record limit is one more refusal, not an end** (R6-F2). The amendment above, decision 2, refused
+   such a block, and the refusal ended the entry's judging: a Unicode Path field read before the limit and naming
+   project/.git/config, a local header naming project/.git/config under another directory name, and a second brief were
+   named nowhere, where the parent named each (the review's three packages; Python's zipfile, UnZip and libarchive write
+   the field's name, tar.exe the local one). The block's refusal comes with the refusal of the fields read before the
+   limit now, and the entry's name, its copies, its type and its local header are judged as any entry's are. A field
+   past the limit is still not read: the block is refused for it. And the two blocks' refusals were compared by the
+   names each gives joined with `/`, so fields naming project/research and GATE_OFF in the directory record made the
+   same refusal as a local field naming project/research/GATE_OFF - the name libarchive's tar writes - which was then
+   judged nowhere; the lists are compared as lists (found while fixing R6-F2).
+
+4. **A file an extractor writes as a folder is refused** (R6-F5). The reader took an entry for a folder by its trailing
+   slash alone. 7-Zip 26.06 takes one for a folder by its directory record whatever its name ends in - one made by FAT,
+   HPFS, NTFS or VFAT with the MS-DOS directory bit, 0x10, in its external attributes ("For MS-DOS, the low order byte is
+   the MS-DOS directory attribute byte", APPNOTE 6.3.10, 4.4.15), one made by Unix with a folder's mode in their high 16
+   bits, one made by Amiga with an Amiga folder's type there (`ZipItem.cpp`, `CItem::IsDir`, 274-329) - and makes the
+   folder without reading the body; libarchive 3.7.2 does the same for one made by FAT with the bit or by Unix with the
+   mode (`slurp_central_directory`, 3866-3881) and for an xl field's external attributes saying so, in either header
+   (`process_extra`, 744-770), and adds the slash (`zip_read_local_file_header`, 1100-1124); Python's zipfile and UnZip
+   take a folder by the slash alone and write the file. So an approved package whose brief carried the bit, the mode or
+   an xl field saying either validated APPROVED_BRIEF with building authorized, and Windows' own tar.exe wrote the brief
+   as an empty folder, exit 0 and no word, where Python's zipfile, UnZip and Expand-Archive wrote the file (the review's
+   verifier, by run; 7-Zip by its source). Such an entry is `ZIP-SPECIAL-ENTRY` now, of the kind "a file an extractor
+   writes as a folder" (`folderTypeProblem`), in either header: the bit and the mode read for every host, as one
+   superset, and the Amiga type for Amiga alone. It is one more refusal, not an end: the entry is judged as the file it
+   is to the others. A file as each writer marks one travels - Windows' archive bit, a file's mode in the high bits,
+   GitHub's artifact wrapper, an Amiga file, libarchive's xl field of a file - and a folder entry ends in a slash.
+
+5. **Windows' own writers are named among those whose re-zip decision 1 refuses** (R6-F6). The Consequences' "What a
+   legitimate package may lose" named 7-Zip's defaults and "an older writer". Windows 11's own writers do the same: a kit
+   package holding an accented name, extracted and zipped again with Explorer's "Send to > Compressed (zipped) folder"
+   or with `tar.exe -a`, stores the name in the OEM code page with bit 11 clear, and is FAIL (the review's run; such a
+   re-zip of ASCII names passes). The refusal stands for decision 1's own reason: on that machine Windows PowerShell
+   5.1's .NET read the re-zip's name as caf, U+201A and -notes.md, where Python's zipfile and Explorer read an e acute,
+   so the bytes were two names on one machine (the review's verifier). Its remedy names the way on now - package the
+   project again with the kit, as README-FIRST's re-package line does (ADR-0052), which flags every such name UTF-8 -
+   where it said only to regenerate the package. This record's trigger for a code page has not fired: these are probes,
+   not a real package someone needed.
+
+**Freeze (ADR-0117).** Two new refusals - "a file an extractor writes as a folder", a kind of `ZIP-SPECIAL-ENTRY`, and
+the problem that counts the names past the bound, a kind of `ZIP-PATH`, which decides no verdict - and the freeze is
+lifted for both by the owner's instruction of 2026-11-06 to do every fix the audits and the reviews found (the brief
+`fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words") and the owner's decisions of 2026-11-08
+(`fetchproof-audit-rest-owner-decisions.md`, D4: keep the freeze, record the lift per item). The rest are bug fixes and
+words. No code, flag, field or format is added: the kinds stay inside the validator.
+
+Rejected:
+
+- **Judging each distinct name once and every name its fields give.** No bound on the rest: 5,000 entries each with 128
+  fields naming files of their own are 640,000 names to judge, seconds to tens of seconds by the verifier's estimate;
+  the bound costs words only, on a package refused already.
+- **Cutting a long name to its first 1,024 characters**, the review's first smallest fix. A `.git` at the end of a name
+  600 folders deep is cut away; judged whole within the bound, it is named.
+- **Naming every field in the refusal's detail**, the review's other. Up to 64 names in one sentence, where the checks
+  name what each field's name makes, under the kind of what it makes.
+- **Two more readings, one cut at the NUL and one split at the backslash**, as the review worded it. No extractor
+  writes a name holding a NUL, so a reading that keeps one names nothing; one reading does both, as the extractors do.
+- **Refusing a local header two directory records name.** Python's zipfile warns of such "Overlapped entries", and no
+  writer makes them; but walking a header once removes the cost, and a new refusal would lift the freeze for nothing
+  more.
+- **Taking a file marked as a folder for a folder**, so the file-folder checks fire. It is a file to Python's zipfile and
+  UnZip: two packages in one, refused rather than read one way (ADR-0032). And **reading the bit only for the hosts
+  each extractor reads it for**: one rule where each extractor has its own, which the amendment above rejected for a
+  link.
+- **Reading the OEM code page for an entry made by FAT**, to let Windows' re-zip pass. Decision 1 rejected reading code
+  pages, and the verifier's run shows why on one machine.
+
+Consequences:
+
+- A package whose names repeat, or whose fields name many files, is judged in time linear in the names it holds and,
+  past the bound, in its input alone; no verdict moves by the bound, and a package whose names the reader admits is
+  judged as before.
+- A FAIL report lists a field's `.git`, `GATE_OFF` or second brief read before a block's limit, a local header's other
+  name and a second brief behind such a block, a name ended at a NUL or split at a backslash, and a long field's danger
+  wherever it comes in its block - each within the bound, past which one problem says how many names it did not judge.
+- A package carrying a file marked as a folder is FAIL on every machine and authorizes nothing, where it validated
+  APPROVED_BRIEF; a package of files and folders, as the writers above mark them, is unchanged. An entry made by Unix
+  whose low byte holds the bit and whose mode is a file's - a folder to no extractor here - is refused too, by the
+  superset: no writer marks a file so.
+- What a legitimate package may lose, beside the Consequences above: one zipped again by hand on Windows with Explorer's
+  "Compressed (zipped) folder" or `tar.exe -a` where a name is past ASCII; the refusal's remedy says to re-package with
+  the kit.
+
+Trigger to revisit: a real package is refused by the bound on the names judged - raise it, with the case in hand; an
+extractor in use is found to take an entry for a folder by another mark - read it there; and the code page as this
+record's second trigger says. The rest of this record stands.

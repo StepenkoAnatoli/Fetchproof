@@ -2844,10 +2844,12 @@ test('on Windows an ENOENT for a path holding a name with a character Windows re
 // the DOS device names and says a colon after one is ignored, and neither was refused - `--out CONOUT$` was written
 // and said "wrote", and `--out NUL:` went as far as the rename, which Windows answered EINVAL, a Node stack. Finding 6:
 // the words said "another program opens the device", which Windows 11 does not do for a name with an extension or for
-// COM0 and LPT0 (ADR-0267, amended 2026-11-14).
+// COM0 and LPT0 (ADR-0267, amended 2026-11-14). The phase-2 review of the remote route, round 6 (2026-11-15), R6-F3: the
+// words then gave CONIN$, CONOUT$, COM0 and LPT0 with an extension to the documentation, which gives them none; those the
+// kit refuses as a precaution, and says so (ADR-0197, amended again).
 test('on Windows a write to a device name, or to a name ending in a dot or a space, is refused by name before anything is written', () => {
   const dir = path.join(tempDir('fp-windows-names-'), 'out');
-  const device = "the name is a Windows device's in Microsoft's documentation - CON, PRN, AUX, NUL, CONIN$, CONOUT$, or COM or LPT with a digit - alone or with an extension or a colon after it, and the kit does not write it";
+  const device = "the name is a Windows device's in Microsoft's documentation - CON, PRN, AUX, NUL, CONIN$, CONOUT$, or COM or LPT with a digit, alone or with a colon after it, and each of them but CONIN$, CONOUT$, COM0 and LPT0 with an extension too - and the kit writes none of them, nor, as a precaution, those four with an extension or any of them with spaces before its extension or colon";
   const dropped = 'Windows drops a dot or a space at the end of a name, so another program opens the name without it, not this file';
   const cases = [['NUL', device], ['nul', device], ['CON.warc.gz', device], ['aux .json', device], ['COM1', device], ['COM0', device],
     ['lpt9.txt', device], [`com${String.fromCharCode(0xb9)}`, device], ['report.', dropped], ['report ', dropped], ['a.warc.gz.', dropped],

@@ -1013,8 +1013,11 @@ const WRITE_REFUSALS = Object.freeze({
   // The kit's, as OUTSIDE_PROJECT is: `writeBytes` refuses such a name on Windows before it writes (ADR-0267). The device
   // words claim no more than Microsoft's documentation: "so another program opens the device" was untrue on Windows 11 of
   // a name with an extension and of COM0 and LPT0, which it makes as files (the phase-2 review of the tests and harness,
-  // round 3, 2026-11-14, finding 6; ADR-0267, amended 2026-11-14).
-  WINDOWS_DEVICE_NAME: "the name is a Windows device's in Microsoft's documentation - CON, PRN, AUX, NUL, CONIN$, CONOUT$, or COM or LPT with a digit - alone or with an extension or a colon after it, and the kit does not write it",
+  // round 3, 2026-11-14, finding 6; ADR-0267, amended 2026-11-14). And "alone or with an extension" claimed for the
+  // documentation CONIN$, CONOUT$, COM0 and LPT0 with an extension, which neither "RtlIsDosDeviceName_U function" nor
+  // "Naming Files, Paths, and Namespaces" gives a device - the kit refuses those as a precaution, and says so (the phase-2
+  // review of the remote route, round 6, 2026-11-15, R6-F3; ADR-0197, amended again).
+  WINDOWS_DEVICE_NAME: "the name is a Windows device's in Microsoft's documentation - CON, PRN, AUX, NUL, CONIN$, CONOUT$, or COM or LPT with a digit, alone or with a colon after it, and each of them but CONIN$, CONOUT$, COM0 and LPT0 with an extension too - and the kit writes none of them, nor, as a precaution, those four with an extension or any of them with spaces before its extension or colon",
   WINDOWS_TRAILING_DOT: 'Windows drops a dot or a space at the end of a name, so another program opens the name without it, not this file',
 });
 
