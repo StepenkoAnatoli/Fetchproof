@@ -1,6 +1,6 @@
 # ADR-0207 — A cell the kit writes carries no raw HTML: each `<` is escaped, but a URL's
 
-- **Date:** 2026-11-08 (amended twice the same day, three times on 2026-11-09, five times on 2026-11-10 and three times on 2026-11-13, below)
+- **Date:** 2026-11-08 (amended twice the same day, three times on 2026-11-09, five times on 2026-11-10, three times on 2026-11-13 and once on 2026-11-15, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/corpus.mjs` (`escapeRawHtml`; `escapedCells` behind `appendRow` and
   `upsertRow`), `fetchproof/lib/artifact-state.mjs` (`findingsReviewState`),
@@ -975,5 +975,28 @@ Trigger to revisit: as the amendments above.
   refuses for one of these - an `<svg>` nested in one an HTML block left open (SV1, SV2, G1), a void element past an
   `<svg>` and a `</div>` (W4, V10), a line a carriage return alone parts under the last row (P2, S2) - were each refused
   by `appendRow` (`TABLE_HIDDEN`) and left as they were.
+
+Trigger to revisit: as the amendments above.
+
+## Amendment, 2026-11-15 - the re-review of 287c45e: the writers write its shapes escaped, and refuse in words of their own a header GitHub counts otherwise and one it shows with a character that shows as nothing
+
+- **Context.** The re-review of the reader commit 287c45e (ADR-0203 and ADR-0239, amended 2026-11-15: the re-review of
+  287c45e) found a header GitHub counts otherwise than the kit reads its names, an `<svg>` or a `<math>` an end tag of
+  its name does not close on GitHub, a paragraph's or a heading's own `<svg>` past what ends its element, a footnote
+  GitHub writes inside an `<svg>` the body leaves open, a line a carriage return alone parts keyed by its last part, a
+  vertical tab in a run at a cell's edge, a later header GitHub makes no table of, and a header GitHub shows with a
+  zero-width space, which the reader read otherwise than GitHub. The reader refuses each now.
+- **Decision: no change to what the writers write.** Decision 1 covers the raw HTML, and a header, a footnote or a line
+  straight under a table is the file's own, which no writer writes. Two refusals have words of their own: a table the
+  reader reads under a header GitHub counts otherwise (`off`) says "is shown on GitHub with a header other than the one
+  the kit reads" and names the line, as the split words, "is not read whole", are false there; and a table GitHub shows
+  with the kit's names but for a format character in its header, where the kit reads none (`invisible`), says so and
+  that a new table would stand beside it and number its own rows from the first id again, where a writer started one
+  below it. Checked on 2026-11-15: `appendRow`, given six cells holding the shapes - `<div><svg><div></svg></div>`,
+  `<math><mi><div></math>`, `x </p><svg> y`, and a no-break space, a vertical tab, or a vertical tab and a form feed
+  at a cell's edge - wrote each `<` with a backslash before it and none of those characters, and the table read back
+  judged with both rows; fifteen files whose table the reader now refuses for one of these (WB8R, WB8E, WB8T, CH3,
+  HV1, K12, LP1, LP5, PD1, PE1, K9, CW1, CRP, K3, K11) were each refused by `appendRow` (`TABLE_HIDDEN`) and left as
+  they were.
 
 Trigger to revisit: as the amendments above.

@@ -1,13 +1,14 @@
 # ADR-0203 — Which lines GitHub shows as code or hides is read in columns, inside list items
 
-- **Date:** 2026-11-06 (amended 2026-11-07 to 2026-11-13)
+- **Date:** 2026-11-06 (amended 2026-11-07 to 2026-11-15)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/corpus.mjs` (`hiddenLines`, `footnoteRefs`, `feedHtml`, `parseTable`,
   `notATable`, `tableHidden`; by the amendment of 2026-11-10, `doubtWords`; by the ones after it, `cellTag`, `readTable`'s later
   table and end of the file, `writeCheck` and `tableHiddenError`; by the line-count one, `onGitHub` and `GITHUB_LINE`; by
   batch 3 of the reader gate, `endHtml` and `closesForeign`; by batch 4, `foreignEnd` and `readTable`'s rows; by batch 5,
   `keptSpace` and `crHeaderAt`; by the re-review of 4b51608, `foreignMore`, `foreignLess`, `foreignLead`, `foreignMax`,
-  `foreignRecord`, `tagStep`, `selfCloses`, `plainBreaker` and `trimmedAway`)
+  `foreignRecord`, `tagStep`, `selfCloses`, `plainBreaker` and `trimmedAway`; by the re-review of 287c45e, `innerStart`,
+  `innerEnd`, `innerPush`, `innerPop`, `stuckAt`, `foreignIn`, `markdownOnly`, `htmlEncoded`, `edgeSpace` and `TRIMS`)
 - **Prompted by:** the fresh-eyes review of PR #441 (2026-11-06), findings 3 and 4, the
   re-review of its fix (2026-11-06), findings 1-5, the re-review of 9b9afaa (2026-11-07),
   findings F-A to F-E and N1, the re-review of 88fe19a (2026-11-07), findings F2-F6, the
@@ -22,7 +23,8 @@
   batches of random pages (2026-11-09 and 2026-11-10; ADR-0239), the reader residuals left
   after #441's reviews (2026-11-10), the gate's third batch (2026-11-10), the fresh-eyes review of 80f74ad
   (2026-11-10), F1 to F6, the gate's fourth batch (2026-11-10, with renders of 2026-11-13), its fifth (2026-11-13),
-  and the re-review of 2a94f04 and 4b51608 (2026-11-13), C60-F1 to C60-F7
+  the re-review of 2a94f04 and 4b51608 (2026-11-13), C60-F1 to C60-F7, and the re-review of 287c45e (2026-11-14),
+  C68-F1 to C68-F10
 - **Extends:** the F01 fix of the same branch (independent audit 2026-11-04, F01: a table in a
   code block or an HTML comment is not the table), which had no ADR
 - **Freeze (ADR-0117):** a bug fix. F01's rule is that a table GitHub shows as code or hides is
@@ -1560,6 +1562,9 @@ freeze is lifted for these items by the owner's instruction of 2026-11-06 to do 
   hides anything, hides nothing (g3-b4-820, judged as before). (Corrected in place, 2026-11-13, by the amendment for
   the re-review of 4b51608: this did not hold where a block between opened an `<svg>` of its own, which took the place
   of the one the gfm rendering alone held open, G1 and G3; it holds since that amendment counts them, C60-F1 and F7.)
+  (Corrected in place, 2026-11-15, by the amendment for the re-review of 287c45e: nor where a `<div>` opened inside
+  the svg is open at the end tag, which the markdown rendering then closes nothing at either, so a thematic break hid
+  the table, K6, C68-F10; that rendering's stack reads it now.)
 - **A line with no `|` straight under a table is a row** (class 2, the lead's decision 17: g3-b4-1122). GitHub
   continues a table with any line that starts no block of its own, a line with no `|` too, its text in the first cell
   (the GFM spec's own example of where a table ends); the reader ended the table there and judged it while GitHub
@@ -1655,10 +1660,13 @@ lead's decision 21 (`fetchproof-reader-gate-g3-decisions.md`), on the phase-1 pu
   or a no-break space before a row's first `|` was a first cell of its own, which showed the row's cells one column
   right of where the kit read them, in both modes (each rendered on 2026-11-13). Now such a row is refused
   (`keptSpace`): a `table-split`, as a row whose ID GitHub shows otherwise is (ADR-0244), naming the character, with the
-  remedy to remove it. A vertical tab or a form feed after a cell's `|`, which GitHub skips (rendered: before the ID and
-  before the status), reads as before; so do a form feed and a no-break space at the edge of a cell's text, which the
-  browser shows as white space and the gate trims as the kit does (not rendered here). The Unicode spaces past the
-  no-break space are read by the rule that holds for it, not rendered.
+  remedy to remove it. (Corrected in place, 2026-11-15, by the amendment for the re-review of 287c45e: it read one
+  character at a cell's edge, so a vertical tab beside a form feed or a no-break space was judged, K3 to K3c, C68-F8,
+  and no header, so one led by such a character over a delimiter row of one cell more was judged, WB8R, C68-F1; it
+  reads the whole run now, and the header as GitHub counts it.) A vertical tab or a form feed after a cell's `|`, which
+  GitHub skips (rendered: before the ID and before the status), reads as before; so do a form feed and a no-break space
+  at the edge of a cell's text, which the browser shows as white space and the gate trims as the kit does (not
+  rendered here). The Unicode spaces past the no-break space are read by the rule that holds for it, not rendered.
 - **A later table whose header GitHub reads past a carriage return alone** (g3-b5-1244 and 1926, both modes). GitHub
   ends a line at a carriage return alone; the kit ends one at a line feed, and says GitHub's line beside its own where
   the two differ (the amendment of 2026-11-10: a line is the file's). The search for a later table (the amendments of
@@ -1727,7 +1735,10 @@ ADR-0239's corpus (ADR-0239: the note of 2026-11-13 under the end of the gate lo
   an `<hr>` or an `<img>`: a start tag of either name inside one open opens another, a `<svg/>` none, and an end tag
   closes one of its name, so the end tag of an element nested in the one an HTML block left open - in a later block, a
   paragraph or a heading - leaves that one open, and GitHub writes nothing it shows past the next void element an HTML
-  block holds, or in its markdown rendering past the next thematic break. The reader kept one record of the element
+  block holds, or in its markdown rendering past the next thematic break. (Corrected in place, 2026-11-15, by the
+  amendment for the re-review of 287c45e: neither rendering reads them as a plain stack - in the markdown rendering an
+  end tag of its name closes nothing past a `<div>` or a table's part opened inside one, and in the gfm rendering
+  nothing past an HTML element opened past an integration point, C68-F2.) The reader kept one record of the element
   left open, however many GitHub held: a paragraph's or a heading's end tag of the name closed it, as `closesForeign`
   answered by the last tag of the name it read, counted none of the paragraph's own start tags and read none past a
   `![` (SV1, SV3, SV5, SM1, SH1, HF1, SC1, IM1, GM1: the regressions); a later block's end tag closed it whatever the
@@ -1740,10 +1751,15 @@ ADR-0239's corpus (ADR-0239: the note of 2026-11-13 under the end of the gate lo
   that rendering's. A paragraph's or a heading's end tag closes the paragraph's own element of its name first, and one
   the block left open only past those, with the `<p>`, past which what the paragraph opens stays open; past a `![`
   with an `<svg>` or a `<math>` start tag after it, every such start tag of the paragraph is counted open in a
-  rendering that holds one (IM1: the image's text is not read). `endHtml` keeps, of a block's two readings, the greater
+  rendering that holds one (IM1: the image's text is not read). (Corrected in place, 2026-11-15, by the amendment for
+  the re-review of 287c45e: an ATX heading's raw HTML was not read then, C68-F10, nor a paragraph's own `<svg>` past
+  what ends its element early, C68-F4; both are read now.) `endHtml` keeps, of a block's two readings, the greater
   count of each rendering and name (`foreignMax`). A void element past them is named with the outermost element open
   (`foreignRecord`), and by the rendering that alone holds one, where one does (MD1, GO1: read by the stack, not
-  rendered); a thematic break, with the outermost the markdown rendering holds (G2). Counted, not stacked: an end tag
+  rendered); a thematic break, with the outermost the markdown rendering holds (G2). (Corrected in place, 2026-11-15,
+  by the amendment for the re-review of 287c45e: GO1x, rendered, hid the table in both modes, as the markdown
+  rendering's end tag closes nothing past a `<div>`; where the kit reads the gfm rendering alone as holding one open,
+  the words name it "and perhaps its markdown rendering", C68-F6.) Counted, not stacked: an end tag
   of one name that closes an element of the other name nested in it leaves that one counted open (X4F, which the gfm
   rendering shows: the safe side). The amendment of 2026-11-10 for batch 3 said a paragraph's `</svg>` closes an
   `<svg>` an HTML block left open: it does past the elements of its name the paragraph opened itself.
@@ -1764,7 +1780,10 @@ ADR-0239's corpus (ADR-0239: the note of 2026-11-13 under the end of the gate lo
   unnamed, while GitHub showed its parts as rows of it, and a row below it with no leading `|` too - on S2 the page's
   only OPEN unknown, read by no check (P2, S2: both modes). `hiddenLines` now also returns `wasRowOf`, the table any
   part of a line is a row of, and a line with no `|` a part of which GitHub reads as a row of the table read is named
-  (`table-split`), with the blank line it lacks. Judged as before: a carriage return before the line feed (one line
+  (`table-split`), with the blank line it lacks. (Corrected in place, 2026-11-15, by the amendment for the re-review
+  of 287c45e: `wasRowOf` holds the table the last of a line's parts that is a row is a row of, so a line whose later
+  parts made a table of their own was not named, CW1, nor one with a `|`, CRP, C68-F3; the first part decides now,
+  `firstRowOf`, and a line with a `|` is named too.) Judged as before: a carriage return before the line feed (one line
   end), one before any text (the table ends at the empty part), and one in a list item's line.
 - **Class 3, said as the reader draws it** (C60-F3, low: an over-refusal, and words). The reader reads no part of a
   closed block's first line, the `<!--`, the fence and its info string, or the start tag, and what follows them there,
@@ -1816,7 +1835,10 @@ Rejected alternatives:
   G1 and G3, and written naively opens G2 or T1.
 - **A stack of the open elements, as GitHub keeps it**: exact for X4F, but searched at each end tag it costs what
   C60-F4 found in `opened`; counted, the reader errs only where an end tag of one name closes an element of the other
-  nested in it, and to a refusal.
+  nested in it, and to a refusal. (Corrected in place, 2026-11-15, by the amendment for the re-review of 287c45e:
+  GitHub keeps no plain stack, and counted, the reader erred to a false pass where an end tag of the svg's own name
+  closed nothing past an element opened inside it, LP1 to LP6, C68-F2; each rendering's stack, read at its top, is
+  kept now.)
 - **Keep class 1's cancellation and block it at any start tag after the void element** (the review's Fix C): it closes
   V10 and keeps W4, V1 to V6, V11 and F2B2 judged, but leaves F2S1 to F2S5 and F2T1 judged while GitHub hides them.
 - **Record the elements opened past the svg, and cancel only at an end tag that closes one open at the void element**
@@ -1830,7 +1852,167 @@ Rejected alternatives:
   Consequences above say linear.
 
 Trigger to revisit: as the amendments above; or a render where an element nested in an `<svg>` or a `<math>` an HTML
-block left open, or the one left open, is closed otherwise than this model reads it; or a rule, checked against
+block left open, or the one left open, is closed otherwise than this model reads it (corrected in place, 2026-11-15:
+this fired, LP2, LP3, LQ1, LT2, LPP1, K5 and K6 in the re-review of 287c45e, C68-F2; the amendment for it sets the
+trigger that follows); or a rule, checked against
 renders, that tells an end tag past a void element that ends what GitHub hides from one that does not (V10, F2S1 to
 F2S5 and F2T1, against W4 and V1 to V5); or a project of the kit's own with a line of prose under a table that holds a
 character `PLAIN_TEXT` does not take.
+
+## Amendment, 2026-11-15 - the re-review of 287c45e: a header GitHub counts otherwise than the kit, the end tags GitHub's two renderings let close an `<svg>` or a `<math>`, the raw HTML of every paragraph and heading, a footnote written inside an `<svg>`, and the words
+
+The peer's re-review of the reader commit 287c45e (2026-11-14; its findings C68-F1 to F10) found two classes of false
+pass, both older than the commit: one the kit's own `cells` remedy led to, a table GitHub shows one column off its
+names (C68-F1), and one in the model the amendment of 2026-11-13 for the re-review of 4b51608 drew, which said GitHub
+reads an `<svg>` as a plain stack of open elements, as neither of its renderings does, and whose own trigger had fired
+(C68-F2); and eight low findings. Its breaker and its reviewer composed the pages by hand and rendered them in both of
+`gh api markdown`'s modes on 2026-11-13 and 2026-11-14; 80 join ADR-0239's corpus (ADR-0239, amended 2026-11-15: the
+note on the loop reopened). None of the repository's 819 Markdown files, or of 378 in other projects, reads otherwise
+with the fix. The owner chose to fix both C68-F1 and C68-F2, which reopens the gate's loop (the owner's decision of
+2026-11-15, `fetchproof-audit-rest-owner-decisions.md`, "Fix both F1 and F2"; the lead's decision 24,
+`fetchproof-reader-gate-g3-decisions.md`), and the low findings are fixed with them. The refusals are decision 8's,
+which the freeze reads as checks: read either way, the freeze (ADR-0117) is lifted for these items by the owner's
+instruction of 2026-11-06 to do every fix the audits found (`fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's
+words") and the owner's decisions of 2026-11-15.
+
+- **A header GitHub counts otherwise than the kit** (C68-F1, medium: false passes in both modes). Before a header's
+  first `|`, a no-break space, a vertical tab, a form feed or another of the 21 characters beyond spaces, tabs, line
+  feeds and carriage returns that JavaScript's `trim` drops (`JS_SPACE`) is a cell of its own on GitHub, and past its
+  last `|` such a character is one too, but for a vertical tab or a form feed, which GitHub's count skips after a `|` as
+  the block reader's does (not rendered). The block reader counted the header as cmark-gfm does (`rowCells`) and made
+  the table over a delimiter row of one cell more, while `headerAt` read its names through JavaScript's trim, and the
+  reader read the rows under names GitHub showed one column off: WB8R, WB8V, WB8F, WB8B (U+FEFF on line 5), WB8I
+  (U+3000), WB8L (U+2028), WB8E (with no row) and WB8T (past the last `|`). The `cells` words for such a header over a
+  delimiter row of the kit's width, "give the delimiter row one cell per column", led there (WB8, CH2, DL4). Now
+  `readTable` takes GitHub's table at the header's line (`read.tables`: its header as GitHub reads it, past the markers
+  of the blocks holding it, the spaces and tabs before it and a first line's byte-order mark): where GitHub counts other
+  cells than the names the kit reads, or keeps a vertical tab at the edge of a name (`keptSpace`), the header is
+  refused, rows or none (`table-split`), naming the character and where it stands (`edgeSpace`: before the first `|`,
+  past the last), with the remedy to remove it and the delimiter row's extra cell; the writers refuse in words of their
+  own (ADR-0207, amended 2026-11-15). The `cells` words name the character where it makes the count, with the remedy to
+  remove it; a row led by one under a header led by one is named as GitHub reads both (CH3). Each remedy chain the
+  review followed (WB8D, CH2, CH3, WB8R; WB8 and DL4) ends at the table the kit reads, never judged before it. A
+  header on a file's first line past a byte-order mark is read as before, as GitHub skips the mark (BOM1, shown in both
+  modes): the breaker's fix, `keptSpace` of the kit's line, refused it.
+- **The end tags GitHub's two renderings let close an `<svg>` or a `<math>`** (C68-F2, medium: false passes on 22
+  pages, synthetic). GitHub's gfm rendering reads its HTML as the HTML standard's tree builder does in its fragment
+  case: no start tag is a way out of an svg or a math, and past an integration point - an svg's `<foreignObject>`,
+  `<desc>` or `<title>`, a math's `<mi>`, `<mo>`, `<mn>`, `<ms>` or `<mtext>`, or an `<annotation-xml>` with an HTML
+  encoding - a start tag opens an HTML element, which a `/` closes only where it is void, and at which the svg's end
+  tag stops. Its markdown rendering runs libxml2's HTML parser first, where an end tag of the default priority -
+  `</svg>`, `</math>`, a paragraph's `</p>`, a heading's, GitHub's own `</li>` or `</blockquote>` at a container's end -
+  closes nothing past an open element of a higher end priority, a `<div>` or a table's part; there a `/` closes any
+  element, and a name is read as libxml2 reads it (`<div"x">` is a `<div>`, `<hr"x">` an `<hr>`, so a void element is
+  one by either rendering's name). The reader closed the svg at each end tag of its name and judged the pages: in the
+  markdown rendering LP1 to LP4, LP6, LQ1, LT2, LPP1, PD1, PH1, K5 (a list item's end), K5q (a quote's), K6 (`</svg >`
+  past a `<div>`), VM1 and VM2; in the gfm rendering LS1, LDS1 and K7; in both LP5, LM5, LT3 and K9 (below). Now each
+  rendering keeps a stack of the elements that bear on what an end tag closes (`inner`, each entry pointing to the one
+  below it, so a push or a pop is one step a tag): in the markdown rendering an element of libxml2's higher end
+  priority opened inside an open svg or math, and an svg or a math opened inside one; in the gfm rendering an
+  integration point, every element but a void one opened past one (a `<p>` on top closed at a start tag that closes
+  one), and an svg or a math opened past one. An end tag of an svg or a math closes one only where its rendering's
+  stack lets it (`innerEnd`), and the first end tag a stack keeps from closing one is recorded (`stuck`). The stacks
+  only keep closings from happening: the counts and the void-element rule stay as they were. In the gfm rendering a
+  paragraph or a heading in HTML context pushes its own element, so that a raw end tag in it pops nothing below it
+  (else `x </svg> y` past a `<foreignObject>` left open would close the svg). The words name the end tag and what kept
+  it from closing the svg - "may close nothing", as the stacks may keep open what GitHub closes (X4F) - with the
+  remedy to close that element before the end tag, as the remedy before it, to write the svg's end tag, changed
+  nothing where one stood (LP1). Judged as GitHub shows them: end tags in order (LP0), a `<div/>` (LS2), an
+  `<annotation-xml>` with no HTML encoding (LA1), an svg nested past a `<div>` inside an svg, each closed in order (LN1:
+  the review's optional level per svg, kept as `level` entries in the one stack), and a `<p>` past an integration
+  point that a `<div>` closes (LFP1).
+- **The raw HTML of every paragraph and heading** (C68-F4, low: false passes, older). What ends a paragraph's or a
+  heading's element before its own `<svg>` - a raw `</p>` or a heading's end tag (PE1, PE2, SE2; H2E in the gfm
+  rendering alone), a block start tag (PD2), an end tag of an element it did not open (OD1), or an image's `![` before
+  it (PI1) - leaves that svg open past the paragraph's end in both modes. The reader read a paragraph's raw HTML only
+  past an svg an HTML block had left open, and an ATX heading's never. Now every paragraph and heading that holds an
+  svg or a math start tag, or is read past one left open, goes through `closesForeign`, an ATX heading too, and what
+  its own end cannot close - an svg past what ended its element, or one an element of its own keeps the end from
+  closing (`kept`: PD1, PH1) - stays open, named by the paragraph or the heading (`by`). Only with the stacks above:
+  alone, it made AH1 a false pass in the markdown rendering. Judged as GitHub shows them: an image before an svg its
+  end tag closes (IS1), and a setext or an ATX heading whose `</svg>` closes the one an HTML block left open (SH2,
+  SH3). A paragraph of a block quote that leaves its own svg open past a raw `</p>` is refused so too, which GitHub
+  shows, the quote's end closing it (BQ1, named).
+- **A footnote written inside an `<svg>` the body leaves open** (C68-F2's K9: a false pass in both modes). GitHub
+  writes the footnotes below the body, inside what the body leaves open, so a void element in a footnote's HTML block
+  hid the footnote's table, while the reader read each footnote with nothing open. Now what the body leaves open, and
+  what a footnote GitHub writes before another leaves open, is carried into the footnotes in GitHub's order, after the
+  pass: the first void element an HTML block holds in such a footnote, or in the markdown rendering its first thematic
+  break, puts what follows in doubt (`voidAt`, `breakAt`), on the safe side, as the footnote may close the element
+  before it; the words name the footnote (`note`).
+- **The words a void element's doubt says** (C68-F5 and F6, low). A void element past an `<svg>` an HTML block opens
+  is refused whatever end tag follows, as the amendment of 2026-11-13 for the re-review of 4b51608 found no rule short
+  of failing closed that tells the shapes apart; but where an end tag closes the svg after the void element in its
+  block (D1, D2, D3, D6), a `</div>` closes it before the void element, in its block or in a block between (FR-A,
+  FR-D), or a `</div>` or the `</svg>` closes it in a later block (FR-B, FR-C), GitHub showed the table in both modes,
+  while the words said it writes nothing it shows, with a remedy that changes the drawing. The words now say GitHub may
+  write nothing it shows, wherever they speak of an `<svg>` or a `<math>` left open, and every remedy offers to leave
+  the drawing out of the file. Where the kit reads the gfm rendering alone as holding one open with no end tag of its
+  name to blame, the words name "GitHub's gfm rendering, and perhaps its markdown rendering" (GO1x hid the table in
+  both modes; FR-F's markdown rendering showed it, so the bare "GitHub" would be false there).
+- **A line a carriage return alone parts, keyed by its first part** (C68-F3, low: false passes in both modes). The
+  naming of such a line (C60-F6) asked of `wasRowOf`, which holds the table the last of a line's parts that is a row is
+  a row of, so `then x`, an empty part and a table of the line's own (`a` over `-:` and `b`) keyed the line to that
+  table and left the page judged (CW1; CW1L in a list item); and it named a line with no `|` alone, so `<b>x</b>` and a
+  carriage return before a row of the table, an OPEN one, was named by nothing (CRP). Now the line's first part
+  decides (`firstRowOf`, filled with -1 and set at a line's first part alone: a `??=` there never assigns, and would
+  have undone C60-F6), and a line with a `|` is named too, with the remedy to remove the carriage return. `wasRowOf`
+  keys a row cell's tags as before.
+- **The whole run at a cell's edge** (C68-F8, low: false passes in the gfm rendering). `keptSpace` read one character
+  at a cell's edge, so a vertical tab beside a form feed or a no-break space there was missed: at the ID's edge, which
+  the gfm rendering shows with a replacement character (K3, K3a, K3b), and leading a line with no `|` (K3c). It reads
+  the whole run of what JavaScript's trim drops at each edge now, and refuses a vertical tab anywhere in it; a header's
+  name ending in one (HV1; K4 is the same page) is refused by the header's check above.
+- **A later header GitHub makes no table of, and one GitHub shows with a character that shows as nothing** (C68-F9,
+  low, outside the gate's rule). A header with the read table's names that GitHub makes no table of - led by a
+  no-break space (K11), over a delimiter row of four cells (K11b) - ended the stray-row scan, so an OPEN row below it,
+  which GitHub shows as text, was read by no check, and the page read as all closed. The scan now runs past such a
+  header in a paragraph and names it, with the reason `notATable` gives; a header on a line an HTML block holds ends it
+  as before. And a header GitHub shows with the table's names but for a format character, a zero-width space before
+  `ID` (K12), headed no table the kit read, so a writer started a second table below it: it is named now, with the
+  character (`invisible`), and the writers refuse.
+- **Words** (C68-F10, and the sentences C68-F2 and F3 made untrue). The amendment of 2026-11-13 for the re-review of
+  4b51608 said GitHub reads the elements as a plain stack; that a paragraph's or a heading's end tag closes the
+  paragraph's own element first, while an ATX heading's raw HTML was not read; that the rendering that alone holds one
+  open is named, which GO1x contradicts; that `wasRowOf` holds the table any part of a line is a row of; and, under
+  its rejected alternatives, that the counts err only to a refusal. Each is corrected in place, marked, as are batch
+  4's end-tag bullet (K6) and batch 5's bullet on a row's edge (K3, WB8R). `crHeaderAt` reads a delimiter row a
+  carriage return alone ends on its line, below a later header's, as no delimiter row (K10, where GitHub showed only
+  the table read): its JSDoc said "or the next line" and says so now; the rule is unchanged.
+- **Read more strictly than GitHub, and named here** (each page under this amendment's name in ADR-0239's list, or the
+  name it had): a void element past an `<svg>` an HTML block opens, which a `</div>` closes before it, in its block or
+  a block between, or a `</div>` or the `</svg>` in a later block closes after it (FR-A, FR-B, FR-C, FR-D); a paragraph
+  in a block quote that leaves its own `<svg>` open past a raw `</p>` (BQ1); and a later header GitHub makes no table
+  of, named with its rows (K11, K11b). D1, D2, D3 (an end tag that closes an element holding the void element) and D6
+  (the svg's own end tag after it) take the names the amendments of 2026-11-13 gave their shapes, and SEL1 the name of
+  a second table a select may hide. The code before judged BQ1, K11 and K11b, and refused the other nine. Three frozen
+  pages named before, an `<svg>` an HTML block leaves open that an ATX heading's `</svg>` closes, are judged now, as
+  GitHub shows them, and their names are gone. Of the fifth batch's pages outside the corpus, one more is refused,
+  shown in both modes: a list item's paragraph that leaves its own `<math>` open past an end tag it did not open, which
+  GitHub closes at the item's end (BQ1's shape).
+- **Measured.** ADR-0239's corpus, now 6,878 pages with 80 of the review's: no false pass, where the code before has
+  45, in 66 page-modes; 470 over-refusals, each named: the 461 named before less the three above, and the review's
+  twelve. The fifth batch's 1,981 pages outside the corpus: no false pass, and the one above. The repository's 819
+  Markdown files (`research/raw/` aside) and 378 of other projects read as before, for each of the kit's headers. The
+  reading stays linear in the file: each tag is one step on a stack, the footnotes are sorted once, and the new scans
+  read each line or cell once (forms of each shape, at a size and at twice it, measured).
+
+Rejected alternatives:
+
+- **The breaker's fix for C68-F1, `keptSpace` of the header's line**: it refuses BOM1, a file whose first line is the
+  header past a byte-order mark, which GitHub skips and shows as read.
+- **A list of the characters GitHub keeps at a header's edge**: GitHub's own count, which the block reader already
+  makes, takes every one of them, those not rendered (U+2000 to U+200A among them) and the edge past the last `|` too.
+- **One stack of the open elements, searched at each end tag**: neither of GitHub's renderings keeps one plain stack
+  (above), and the search costs what C60-F4 found; each rendering's stack, read at its top, costs one step a tag.
+- **Carry what the body leaves open into each footnote as the pass reads it**: GitHub's order of the footnotes is
+  known only once the pass has read every reference, so the first such void element in that order is found after it.
+- **"May" only where an end tag follows the void element in its block** (the breaker's fix for C68-F5): FR-A, FR-B and
+  FR-C keep the definite words, false; and the bare "GitHub" for the gfm rendering alone (its fallback for C68-F6) is
+  false for FR-F.
+- **Read a delimiter row a carriage return alone ends on its line in `crHeaderAt`** (K10): the review named it as
+  words, and GitHub showed only the table read there; deferred, with the trigger below.
+
+Trigger to revisit: as the amendments above; or a render where an `<svg>` or a `<math>` the stacks read as closed is
+open on GitHub; or a real file the stricter reading refuses; or a page where a delimiter row a carriage return alone
+ends on its line, under a later header, hides a table GitHub shows (K10's shape, `crHeaderAt`).

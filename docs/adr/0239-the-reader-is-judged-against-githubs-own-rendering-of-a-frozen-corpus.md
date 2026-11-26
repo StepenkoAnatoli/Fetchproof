@@ -1,10 +1,11 @@
 # ADR-0239 — The reader is judged against GitHub's own rendering of a frozen corpus, and the hidden-table class closes on 2,000 new random pages with no false pass
 
-- **Date:** 2026-11-09 (amended three times on 2026-11-10 and three times on 2026-11-13, with a note under the last,
-  below)
+- **Date:** 2026-11-09 (amended three times on 2026-11-10 and three times on 2026-11-13, with notes of 2026-11-13 and
+  2026-11-15 under the last, below)
 - **Status:** accepted; N = 2,000 (decision 6) is proposed, for the owner to confirm or change on the phase-1
   pull request; the loop of batches ended on 2026-11-13 by the owner's decision, the rule unmet (the last
-  amendment below), and closed with the findings of the re-review of 4b51608 fixed (the note under it)
+  amendment below), and closed with the findings of the re-review of 4b51608 fixed (the first note under it); the
+  owner reopened it on 2026-11-15 for the re-review of 287c45e, a batch by the rule to follow the fix (the second)
 - **Area:** `fetchproof/test/github-renders.test.mjs` and its fixtures in `fetchproof/test/fixtures/github-renders/`
   (`pages.jsonl`, `provenance.json`). The reader it judges - `parseTable` and `tableHidden` in
   `fetchproof/lib/corpus.mjs` - is not changed here.
@@ -656,3 +657,48 @@ Rejected: a sixth batch to judge the fix (the reasons above stand, and the fix m
 leaving the regressions for after the pull request (a known false pass of the branch's own making, shipped); fixing
 only the two findings the review marked for before the push (C60-F1 and F6), when the rest hold too. Trigger: as
 above.
+
+### Note, 2026-11-15 - the re-review of 287c45e: the loop reopened by the owner, the review's pages joined, and the measure
+
+The peer's re-review of the reader commit 287c45e (2026-11-14; C68-F1 to F10), read after the note above, found 45
+false passes on the code before, in 66 page-modes, every one older than the commit, in five classes: chief among them
+a header GitHub counts otherwise than the kit, which the kit's own `cells` remedy leads to (C68-F1), and the end tags
+GitHub's two renderings let close an `<svg>` or a `<math>`, 22 pages, where ADR-0203's amendment for the re-review of
+4b51608 had set a trigger that fired (C68-F2; ADR-0203, amended 2026-11-15: the re-review of 287c45e). Fixing either
+changes which tables the reader judges beyond the shapes the review's pages mark, which is this amendment's second
+trigger, and the owner chose "Fix both F1 and F2" (the owner's decision of 2026-11-15,
+`fetchproof-audit-rest-owner-decisions.md`), which reopens the loop (the lead's decision 24,
+`fetchproof-reader-gate-g3-decisions.md`): after the fix lands, this rule's measure on the frozen corpus, then a batch
+by this rule - the gate's `gh` sweep, whose cost the owner's choice accepts - then the peer's re-review; a batch that
+finds no high or medium finding and no regression of the fix ends the loop again (the owner's stopping rule). No page
+was rendered for this note.
+
+- **The pages join.** The breaker's 31 named pages and the reviewer's 74, 21 of them rendered by both - 84 named pages,
+  214 renders, each to one verdict in each mode - are 82 pages by their Markdown, as two carried two names each (K4 and
+  HV1, PS1 and PD2). 80 join as seeds (37,454 bytes; 51 the same in both modes; the four that hold a format character or
+  a line separator write it as a JSON escape), each one the reader at 287c45e or a parent of it judged while a mode hid
+  it or refused while both modes showed it, or a control that marks where a fix ends; P2 and FR-E were frozen already.
+  Every added page was scanned as the corpus was, for a path of the machine and for a secret: none.
+- **The lists.** No false pass: the known list stays empty; on the code before, 45, all of them the review's. 470
+  over-refusals, each named: the 461 named before less three the fix judges as GitHub shows them, an `<svg>` an HTML
+  block leaves open that an ATX heading's `</svg>` closes, whose names are gone; and twelve of the review's - four under
+  the name ADR-0203's amendment for it gives a void element past an `<svg>` a `</div>` or the `</svg>` closes (FR-A to
+  FR-D), one under its name for a paragraph in a block quote (BQ1), two under its name for a later header GitHub makes
+  no table of (K11, K11b), three under the name the re-review of 4b51608 gives an end tag that closes an element
+  holding the void element (D1 to D3), one under the fourth batch's name for the svg's own end tag after it (D6), and
+  one under the name of a second table a select may hide (SEL1). The code before refuses nine of the twelve too; BQ1,
+  K11 and K11b, which it judges, are the fix's own. Of the fifth batch's 1,981 pages outside the corpus, one more is
+  refused, shown in both modes, of BQ1's shape, and none is judged that was refused; of the 6,798 pages frozen before,
+  only the three above move, toward a judgment GitHub's renders bear out, and 67 more are refused in other words.
+- **The size.** The two files are 3.72 MB (3,703,827 bytes of pages and 16,713 of provenance), 38,269 bytes more than
+  before: under the trigger's 4 MB.
+- **The test's time.** Test 2 read the 6,878 pages in 18.0 s twice and in 35.3 s once, at low priority on the machine
+  they were written on, beside the suite's runs of other commits; within a minute of each 18.0 s run, the code before
+  read them in 15.4 and 18.9 s, failing. The spread, and the note above's 7.9 s, are the machine's load; the fix's
+  cost is within it. The trigger's 20 s, on the suite's machines, stands.
+- **The note above, corrected** (C68-F10): its 178 renders hold - the breaker's 70 render files and the reviewer's 108,
+  14 of the 75 pages rendered in both modes by each.
+
+Rejected: fixing C68-F1 and the low findings alone and recording C68-F2 under this ADR's residual risk (the lead's
+recommendation to the owner), or fixing nothing more: the owner chose otherwise, and a false pass is the reader's worst
+case. Trigger: as above.

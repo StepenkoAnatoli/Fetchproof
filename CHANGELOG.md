@@ -5,6 +5,39 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a header GitHub counts otherwise than the kit, an end tag GitHub's renderings do not let close an `<svg>`
+  or a `<math>`, a paragraph's or a heading's own `<svg>` past what ends it, a footnote GitHub writes inside an `<svg>`
+  the body leaves open, a line a carriage return alone parts under a table, and a vertical tab in a run at a cell's
+  edge no longer let the reader judge a page GitHub shows otherwise than it reads it; a later header GitHub makes no
+  table of, and one it shows with a zero-width space, are named; the words say GitHub may write nothing it shows; the
+  frozen corpus takes the pages of the re-review of 287c45e** (the re-review of the reader commit 287c45e, 2026-11-14,
+  C68-F1 to F10; ADR-0203, ADR-0207 and ADR-0239, amended). A no-break space, a vertical tab, a form feed or another
+  character JavaScript's trim drops, before a header's first `|` or past its last, is a cell of its own on GitHub, so
+  over a delimiter row of one cell more GitHub made a table whose rows stood one column off the names the kit reads,
+  and the reader judged it - where the kit's own remedy for such a header over a delimiter row of the kit's width,
+  "give the delimiter row one cell per column", led. The reader takes GitHub's count of the header now and refuses one
+  that differs from the names it reads, naming the character, and the `cells` words name it; a header past a file's
+  byte-order mark is read as before. GitHub's markdown rendering closes nothing at an `</svg>`, an `</math>`, a
+  paragraph's `</p>` or a list item's end past a `<div>` or a table's part opened inside the svg, and its gfm rendering
+  nothing past an HTML element opened past a `<foreignObject>`, a `<desc>`, an `<mi>` or the like; the reader closed
+  the svg at each end tag of its name and judged 22 pages GitHub hid. Each rendering keeps a stack of such elements
+  now, one step a tag, and the words name the element that keeps the end tag from closing the svg, with the remedy to
+  close it first. Every paragraph and heading that holds an `<svg>` or a `<math>` start tag is read, an ATX heading
+  too, so one that opens an svg past its own raw `</p>` is no longer judged; a void element is one by either
+  rendering's name; and a footnote GitHub writes inside an svg the body leaves open is in doubt past its first void
+  element. A line a carriage return alone parts under a table is named by its first part, a `|` in it or not, where its
+  last part decided; `keptSpace` reads the whole run of what the trim drops at a cell's edge, and refuses a vertical tab
+  anywhere in it. A later header GitHub makes no table of no longer ends the search for rows below the table, and a
+  header GitHub shows with the table's names but for a zero-width space is named, where a writer started a second
+  table below it. A void element past an `<svg>` is refused in words that say GitHub may write nothing it shows, as
+  GitHub showed the table on eight such pages, and every remedy offers to leave the drawing out of the file. The
+  writers write the shapes escaped, and refuse such a file, in words of their own for the header. The frozen GitHub
+  corpus (ADR-0239) takes 80 of the review's pages, rendered in both modes when it composed them, with no call to
+  GitHub: 6,878 pages, 3.72 MB, scanned for paths and secrets. It reads with no false pass, where the code before had
+  45, and 470 over-refusals, each named; the owner reopened the loop of batches for this fix, and a batch by the
+  gate's rule follows it. Eight tests, and eight changed. Preflight's verdicts can move: a file judged before may be
+  refused now; none of the repository's 819 Markdown files or 378 in other projects does.
+
 - **Fixed: a SearXNG credential that is a user name alone is no longer printed, nor written into the research map;
   doctor fails Node 24.0.0 to 24.13.0, which read windows-1252 as Latin-1; each route grades a capture by its own
   evidence - a page that moved itself to a file, a compressed 206, a page of control codes, a Firecrawl page that
@@ -283,9 +316,11 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   under a table the kit does not read as plain text, and one JavaScript's trim empties are named as GitHub shows them;
   the frozen corpus takes the pages of the re-review of 4b51608** (the re-review of the reader commits 2a94f04 and
   4b51608, C60-F1 to F7; ADR-0203, ADR-0207 and ADR-0239, amended). GitHub reads an `<svg>` or a `<math>` an HTML block
-  leaves open as a stack of open elements: one nested in it - in a later block, a paragraph or a heading - is closed by
-  its own end tag, and the outer one stays open, so GitHub showed nothing past the next `<hr>`, `<br>` or `<img>`, or
-  in its markdown rendering past the next thematic break. The reader kept one record of the element left open, read
+  leaves open with the elements open in it (corrected in place, 2026-11-15: this said as a stack of open elements,
+  which neither of GitHub's renderings keeps; the re-review of 287c45e, C68-F2): one nested in it - in a later block, a
+  paragraph or a heading - is closed by its own end tag, and the outer one stays open, so GitHub showed nothing past
+  the next `<hr>`, `<br>` or `<img>`, or in its markdown rendering past the next thematic break. The reader kept one
+  record of the element left open, read
   the nested element's end tag as closing it, or a nested `<svg>` as taking the place of one only the gfm rendering
   held open, and judged the table below: 14 pages, nine of them regressions of the fix for the reader gate's third
   batch. It counts the elements open for each rendering and name now. A void element past an `<svg>` its block opened
@@ -293,7 +328,9 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   pages closed nothing that held it: no end tag clears it now, and the shapes GitHub shows, among them
   `<div><svg><img src="x.png"></div>`, are refused, named. A line with no `|` that a carriage return alone parts,
   under the last row, ended the table unnamed while GitHub showed its parts and the rows below it as rows: it is named
-  now, with the blank line it lacks. The words: a later table in a closed block is one GitHub does not show as a table
+  now, with the blank line it lacks (corrected in place, 2026-11-15: where the last of its parts that is a row was a
+  row of the table, so one whose later parts made a table of their own, or a line with a `|`, was not; the re-review of
+  287c45e, C68-F3). The words: a later table in a closed block is one GitHub does not show as a table
   (a fence shows it as code), and class 3's rule is said as the reader draws it, the block's first line not read and
   its end marker alone on its last; a line under a table the kit does not read as plain text is named by its first
   such character, where it was called Markdown or HTML; a line the kit's trim empties is named by its characters. The
@@ -397,7 +434,9 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   ADR-0207 and ADR-0239, amended). The kit reads a row with JavaScript's `trim`, which drops a vertical tab, a form feed
   and a no-break space; GitHub does not: its gfm rendering shows a vertical tab at a cell's edge as a replacement
   character, and any of the three before a row's first `|` is a cell of its own, which shows the row one column right.
-  The reader judged such a row as trimmed; it refuses it now, naming the character, with the remedy to remove it.
+  The reader judged such a row as trimmed; it refuses it now, naming the character, with the remedy to remove it
+  (corrected in place, 2026-11-15: a vertical tab beside a form feed or a no-break space at a cell's edge, and such a
+  character at the header's edge, were judged until the re-review of 287c45e, C68-F8 and F1).
   GitHub ends a line at a carriage return alone and the kit does not, so a later table's header GitHub read on a line
   of its own inside a line of the file - `<div x="">`, a carriage return and the header, in a block below the table
   read that hides it - was missed, and the reader judged the archived table read; it is read now, and the page refused.
