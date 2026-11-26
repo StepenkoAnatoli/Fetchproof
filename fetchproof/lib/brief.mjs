@@ -7,7 +7,7 @@
 import { PATHS, resolve, readTextOrAbsent, writeText, today, documentCommand, sha256, foldLineEndings, keepBackup, ownPath } from './core.mjs';
 import { readCorpus, sectionOf, claimOf, captureOf, escapeAnywhere, escapeAroundCode, escapeLine } from './corpus.mjs';
 import { readPrior, onDiskOf, unrecordedDetail } from './prior.mjs';
-import { renderGateWarnings } from './render.mjs';
+import { renderGateWarnings, printsInCommand } from './render.mjs';
 
 // What the drafter writes under a judged heading, after the marker: what the reviewer is asked to
 // write there, never an answer. The renderer writes it from here and `judgedSection` takes it back
@@ -384,7 +384,7 @@ export function renderBrief(root, { force = false, date = today(), corpus = null
 and gate warnings still apply; PASS does not establish that every claim is correct.`
       : `**Gate: FAIL (${verdict.counts.fail} blocking finding${verdict.counts.fail === 1 ? '' : 's'}).** This brief is a
 draft of an incomplete research pass: phase 2 does not start until \`${PATHS.discovery}\`
-passes. Run \`${documentCommand('preflight.mjs', '', { root })}\` to see what is unproven.`);
+passes. Run \`${documentCommand('preflight.mjs', '', { root, printsInCommand })}\` to see what is unproven.`);
 
   const closureQualification = gatePasses === true ? ''
     : `**These are declared CLOSED claims; verification has ${gatePasses === null
@@ -435,7 +435,7 @@ ${TODO_MARK} - ${BRIEF_SECTIONS[4].prompt}
 ## ${BRIEF_SECTIONS[5].heading}
 
 1. Review the ${TODO_MARK} sections above (${BRIEF_SECTIONS.filter((s) => s.judged).map((s) => s.heading.split(' ')[0]).join(', ')}) before handing off.
-2. Hand this file to the builder (phase 2). Re-running \`${documentCommand('brief.mjs', '', { root })}\`
+2. Hand this file to the builder (phase 2). Re-running \`${documentCommand('brief.mjs', '', { root, printsInCommand })}\`
    redrafts this file while it is unedited; after any edit it refuses without \`--force\`,
    so your judgements are preserved.
 `;

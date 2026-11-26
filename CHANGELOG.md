@@ -5,6 +5,41 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a kit path research/kit.json records is named in the commands BRIEF.md and the timeline carry only where
+  every shell reads it as written; the registered prior is restored as a capture is; every restore the commit gate
+  prints ends its block; a remedy for a file of the project says only what holds for it; a folder's delete says what
+  each shell does with it; the kit's path is quoted where it holds white space in the hook's line, doctor's installer
+  lines and the chmod fix; two spellings a compatibility form apart are named two; the panel's builder text names the
+  topic escaped; a nested project's findings say where their commands run; the package README names no value Git Bash
+  would rewrite; and render.test's scan sees each shape a printed command takes** (the phase-2 review of the CLI output
+  and escaping, round 4, 2026-11-15, findings 1 to 12; ADR-0273 and ADR-0218 amended). brief.mjs and timeline.mjs
+  wrote research/kit.json's `kitPath` into their commands as it stood, so a clone's or a package's `kitPath` holding
+  `$(...)` or a backtick part ran when the command was pasted; a recorded path is named only where `printsInCommand`
+  holds for it - a leading `$HOME/` asked without it, a Windows path with its backslashes read as `/` - and otherwise
+  the running kit's spelling is. research/PRIOR.md, which prior.mjs writes and the ledger records, was called no
+  capture: handoff sent the builder to the collector and the gate said to leave it, and the block stayed; it is
+  restored with the captures, and the line-ending remedy asks for `research/*.md text eol=lf` where .gitattributes
+  lacks a line for it. For a deleted ledgered file below research/raw/ that is no capture the gate said to leave it as
+  it is, and the commit stayed blocked; it is checked out where nothing stands on disk, and put back in the index alone
+  (`git restore --staged`) where its copy does. The line-ending remedy for a ledger entry naming a file of the project
+  said "fix it here", asked for a pin that does not reach the file and sent the entry to the collector beside "Going to
+  the collector fixes nothing here"; it prints its head and a note that says what clears it. A folder at the lock path
+  got `rmdir` "in cmd.exe or PowerShell", which cmd.exe refuses for a folder that holds a file and PowerShell asks about
+  first; the line says so. The commit hook's fail-open line named `node $KIT_HOME/bin/doctor.mjs` bare, so a kit home
+  under a profile folder with a space split in every shell; it, doctor's installer lines and the chmod fix quote the
+  path where it holds white space. Two spellings one compatibility form apart - a no-break space and a space - read
+  "rename X to X" with no words, and the Kelvin sign and K were called composed and decomposed; the words name a
+  compatibility form and canonically equivalent characters. The panel's builder text carried plan.json's topic raw,
+  U+2028 and tag characters included; it names it through `printableLine`. A nested project's BLOCKED findings printed
+  `git mv "research/raw/..."` under a Fix line that runs from the top level; a line says their commands run from the
+  project's folder. Git Bash hands node `/collect` as `C:/Program Files/Git/collect`, `a=/b` as `a=B:/`, and the
+  package README printed such a value in its re-package command; `gitBashKeeps` refuses it, and the step says why.
+  render.test's scan missed `git -C <dir>`, `git ${sub}`, npm, chmod, an environment assignment and a concatenation and
+  counted a segment once, where round 3's entry below says it fails on any command the list does not name;
+  it sees each shape now, counts each occurrence, and holds the README's bare value by hand. The words that the
+  characters kept as typed "spell nothing" are corrected: one alone spells nothing, a run of them can. Preflight's
+  verdicts do not move: printing only. Thirteen tests added, offline; three changed.
+
 - **Fixed: a header GitHub counts otherwise than the kit, an end tag GitHub's renderings do not let close an `<svg>`
   or a `<math>`, a paragraph's or a heading's own `<svg>` past what ends it, a footnote GitHub writes inside an `<svg>`
   the body leaves open, a line a carriage return alone parts under a table, and a vertical tab in a run at a cell's

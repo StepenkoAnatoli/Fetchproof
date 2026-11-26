@@ -314,7 +314,60 @@ test('diff-scope: the restore fix restores the ledger and the captures, and leav
   assert.equal(verdict.allow, false, `a ledger losing its entries was committable: ${verdict.reason}`);
   assert.ok(verdict.fix.includes(`git checkout HEAD -- ${PATHS.ledger}`), verdict.fix);
   assert.doesNotMatch(verdict.fix, /git checkout HEAD -- [^)]*src\/app\.js/, verdict.fix);
-  assert.ok(verdict.fix.includes('leave src/app.js as it is: it is no capture (each capture is one file directly in research/raw/, its name not beginning with a dot), so no command restores it'), verdict.fix);
+  assert.ok(verdict.fix.includes('leave src/app.js as it is: the ledger\'s restore keeps its entry, and it is no file the kit wrote (each capture is one file directly in research/raw/, its name not beginning with a dot, and the registered prior is research/PRIOR.md), so no command restores it'), verdict.fix);
+});
+
+// The same review, round 4, 2026-11-15, finding 3: for a staged deletion of a ledgered file below research/raw/ that is
+// no capture - a hand-made or received ledger's file in a subfolder, or a dot file - the fix said to leave it as it is,
+// as a checkout would discard work there where nothing stood, and every commit stayed blocked. It is checked out with the
+// rest where nothing stands on disk, and put back in the index alone, the copy on disk kept, where one does; following
+// the fix ends the block (ADR-0273, amended 2026-11-15).
+test('diff-scope: a deleted file the ledger names that is no capture is put back by command, as what stands on disk allows', () => {
+  for (const [rel, how] of [[`${PATHS.raw}/sub/notes.md`, 'rm'], [`${PATHS.raw}/.notes.md`, 'rm'], [`${PATHS.raw}/sub/notes.md`, 'rm --cached']]) {
+    const { dir, run } = committedProject();
+    writeText(resolve(dir, rel), '# notes kept beside the captures\n');
+    // Pinned to LF as the template pins the captures, so the checkout the fix prints gives back the recorded bytes under
+    // core.autocrlf=true, Git for Windows' default: an unpinned file is checked out there in CRLF and blocked as altered,
+    // the line-ending remedy's case and not this one's.
+    if (rel.includes('/sub/')) fs.appendFileSync(resolve(dir, '.gitattributes'), `${PATHS.raw}/sub/* text eol=lf\n`);
+    appendFetch(dir, { op: 'scrape', url: 'https://example.invalid/notes', type: 'P', raw: rel, bodySha256: sha256File(resolve(dir, rel)), transport: 'firecrawl-cli', completeness: 'full', cmd: 'firecrawl scrape https://example.invalid/notes' });
+    run(['add', '-A', '-f']);
+    run(fixtureCommitArgs('a ledger entry naming a file that is no capture'));
+    run(['rm', '-q', ...(how === 'rm --cached' ? ['--cached'] : []), rel]);
+    if (how === 'rm --cached') fs.appendFileSync(resolve(dir, rel), 'a line written after the commit\n');
+    const verdict = judgeIndex(dir);
+    assert.equal(verdict.allow, false, `git ${how} of ${rel} was committable: ${verdict.reason}`);
+    assert.doesNotMatch(verdict.fix, /\bleave\b/, verdict.fix);
+    const commands = [...verdict.fix.matchAll(/\((git [^)]*)\)/g)].map((m) => m[1]);
+    assert.deepEqual(commands, [how === 'rm' ? `git checkout HEAD -- ${rel}` : `git restore --staged -- ${rel}`], verdict.fix);
+    for (const command of commands) run(command.split(' ').slice(1));
+    const after = judgeIndex(dir);
+    assert.equal(after.allow, true, `git ${how} of ${rel}: the fix was followed and the commit is still blocked: ${after.reason}`);
+    if (how === 'rm --cached') assert.ok(readText(resolve(dir, rel)).includes('written after the commit'), 'the copy on disk lost its work');
+  }
+});
+
+// The same review, round 4, finding 2: a commit that drops the registered prior's entry was told to restore the ledger
+// and to leave research/PRIOR.md as it is - no capture - and following that left the prior edited, which the gate then
+// blocked. The prior is a file the kit wrote, restored with the ledger (`writtenByKit`; ADR-0273, amended 2026-11-15).
+test("diff-scope: a commit that drops the registered prior's entry restores the ledger and research/PRIOR.md together", () => {
+  const { dir, run } = committedProject();
+  const prior = 'research/PRIOR.md';
+  writeText(resolve(dir, prior), 'I expect a per-minute rate limit and a monthly quota.\n');
+  appendFetch(dir, { op: 'prior', raw: prior, bodySha256: sha256File(resolve(dir, prior)), completeness: 'unspecified' });
+  run(['add', '-A', '-f']);
+  run(fixtureCommitArgs('a registered prior'));
+  const ledger = resolve(dir, PATHS.ledger);
+  writeText(ledger, readText(ledger).split('\n').filter((line) => !line.includes('"op":"prior"')).join('\n'));
+  fs.appendFileSync(resolve(dir, prior), 'an edit made after it was registered\n');
+  run(['add', '-f', PATHS.ledger, prior]);
+  const verdict = judgeIndex(dir);
+  assert.equal(verdict.allow, false, `a ledger dropping the prior's entry was committable: ${verdict.reason}`);
+  assert.ok(verdict.fix.includes(`restore them (git checkout HEAD -- ${PATHS.ledger} ${prior})`), verdict.fix);
+  assert.doesNotMatch(verdict.fix, /\bleave\b/, verdict.fix);
+  run(['checkout', 'HEAD', '--', PATHS.ledger, prior]);
+  const after = judgeIndex(dir);
+  assert.equal(after.allow, true, `the fix was followed and the commit is still blocked: ${after.reason}`);
 });
 
 test('diff-scope: a capture that is not in HEAD yet is unfinished, not deleted - still committable', () => {

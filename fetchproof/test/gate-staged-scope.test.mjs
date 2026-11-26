@@ -171,6 +171,25 @@ test('a project below the repository root is judged by the commit gate run at th
   assert.equal(gateCli(top, ['--staged-stdin'], 'README.md\n').status, 0);
 });
 
+// The phase-2 review of the CLI output and escaping, round 4, 2026-11-15, finding 11: a nested project's findings name
+// its files from its own folder - a raw-spelling finding's `git mv "research/raw/..."` among them - under a Fix line
+// that changes into the project from the top level, so the `git mv` was run from the top level and found no such file.
+// A line under BLOCKED says where the findings' commands run (ADR-0273, amended 2026-11-15).
+test("a nested project's BLOCKED findings say their commands run from the project's folder", () => {
+  const { top, project } = monorepo();
+  const nested = gateCli(top, staged('packages/a/src/app.js'));
+  assert.equal(nested.status, 1, `${nested.stdout}${nested.stderr}`);
+  const lines = nested.stderr.split('\n');
+  const at = lines.findIndex((line) => line.startsWith('research gate: BLOCKED in packages/a - '));
+  assert.ok(at >= 0, nested.stderr);
+  assert.equal(lines[at + 2], "  Each command a finding names runs from packages/a, the project's folder, not from the repository's top level.", nested.stderr);
+  assert.match(lines[at + 3], /^ {2}(fail|warn|info) {2}\S/, nested.stderr);
+  // A project judged from its own folder names no other.
+  const own = gateCli(project, staged('src/app.js'));
+  assert.equal(own.status, 1, `${own.stdout}${own.stderr}`);
+  assert.ok(!own.stderr.includes('Each command a finding names'), own.stderr);
+});
+
 // The phase-2 review of the CLI output and escaping (2026-11-10), F4, a regression of ADR-0218's fifth amendment: the Fix
 // and GATE_OFF lines of a project below the top level printed its folder through printableLine, so a folder spelled with
 // a zero-width space - pasted with a title - was named `...pricing\u200b-review`: the printed `cd` and the override's

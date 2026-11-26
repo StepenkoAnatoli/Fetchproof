@@ -712,6 +712,26 @@ test('two spellings a line shows as one name are said to be two, in every findin
   assert.ok(!cased.includes('the two spellings differ only'), `words for names a line shows apart: ${cased}`);
 });
 
+// The same review, round 4, 2026-11-15, finding 8: the words compared the two spellings in NFC, so two one compatibility
+// form apart - a no-break space and a space, a micro sign and a Greek mu, a one dot leader and a full stop - read
+// "rename X to X" with no words, and a canonical singleton and its letter, the Kelvin sign and K, were said to be "a
+// letter composed in one and decomposed in the other". They are compared in NFKC, their joiners dropped, and each kind
+// is named for what it is (ADR-0218, amended 2026-11-15).
+test('two spellings a compatibility form apart are named two, and a canonical singleton is not called composed', () => {
+  const C = (n) => String.fromCodePoint(n);
+  const R = 'research/raw/';
+  const fix = (file, named) => misspellingFix({ cited: named, file, named });
+  const compatible = 'the two spellings differ only by a compatibility form, such as a no-break space for a space or a micro sign for a Greek mu; handoff --json lists both as they are, in misspelled';
+  for (const [file, named] of [[`${R}a${C(0xa0)}b.md`, `${R}a b.md`], [`${R}${C(0xb5)}.md`, `${R}${C(0x3bc)}.md`], [`${R}a${C(0x2024)}b.md`, `${R}a.b.md`]]) {
+    assert.ok(fix(file, named).includes(compatible), fix(file, named));
+  }
+  const kelvin = fix(`${R}${C(0x212a)}.md`, `${R}K.md`);
+  assert.ok(!kelvin.includes('composed'), kelvin);
+  assert.ok(kelvin.includes('the two spellings differ only in Unicode form, by canonically equivalent characters, such as the Kelvin sign for a K, so a line can show them as one name'), kelvin);
+  // A compatibility form need not look like its letter: no claim that a line shows the two alike.
+  assert.ok(!fix(`${R}a${C(0xb2)}.md`, `${R}a2.md`).includes('a line can show them as one name'), fix(`${R}a${C(0xb2)}.md`, `${R}a2.md`));
+});
+
 // The same review, finding 2: the altered and line-ending remedies restored whatever file a ledger entry names, so an
 // entry naming src/app.js - a received corpus's, a hand-made one's - had the builder run `git checkout HEAD -- src/app.js`
 // and lose the uncommitted work there. A restore is printed for a capture alone, research/raw/ and one name; any other
@@ -732,8 +752,56 @@ test('a remedy restores only a capture: a ledger entry naming a file of the proj
   for (const remedy of [alteredRemedy(['src/app.js', 'research/raw/a.md'], { isRepo: true }), lineEndingRemedy(['src/app.js', 'research/raw/a.md'], { isRepo: true })]) {
     assert.doesNotMatch(remedy, /^ {4}git .*src\/app\.js/m, remedy);
     assert.match(remedy, /^ {4}git checkout HEAD -- research\/raw\/a\.md$/m, remedy);
-    assert.ok(remedy.split(LF).join(' ').includes('Not restored, and no command is printed for it: src/app.js - a ledger entry names it, and it is no capture (the collector writes each capture as one file directly in research/raw/, its name not beginning with a dot)'), remedy);
+    assert.ok(remedy.split(LF).join(' ').includes('Not restored, and no command is printed for it: src/app.js - a ledger entry names it, and it is no file the kit wrote (the collector writes each capture as one file directly in research/raw/, its name not beginning with a dot, and the registered prior is research/PRIOR.md)'), remedy);
   }
+});
+
+// The same review, round 4, 2026-11-15, finding 2: `capturePath` called the registered prior, research/PRIOR.md - which
+// prior.mjs writes and chains into the ledger - no capture, so handoff named it with no command and sent the builder to
+// the collector machine, where nothing restores a local edit or this checkout's line endings. It is a file the kit wrote,
+// restored as a capture is (`writtenByKit`; ADR-0273, amended 2026-11-15).
+test("the registered prior gets a capture's restore in the altered and line-ending remedies", () => {
+  const LF = String.fromCharCode(10);
+  const CR = String.fromCharCode(13);
+  const dir = makePassingProject();
+  const prior = 'research/PRIOR.md';
+  const body = `I expect a per-minute rate limit and a monthly quota, and I cannot know the enterprise price.${LF}`;
+  fs.writeFileSync(resolve(dir, prior), body);
+  appendFetch(dir, { op: 'prior', raw: prior, bodySha256: crypto.createHash('sha256').update(body).digest('hex'), completeness: 'unspecified' });
+  fs.writeFileSync(resolve(dir, prior), `${body}an edit made after it was registered${LF}`);
+  assert.deepEqual(verifyHandoff(dir).altered.map((e) => e.file), [prior]);
+  const altered = alteredRemedy([prior], { isRepo: true }).split(LF);
+  for (const command of [`git status --porcelain -- ${prior}`, `git checkout HEAD -- ${prior}`, `git log --oneline -- ${prior}`]) {
+    assert.ok(altered.includes(`    ${command}`), `${command}:${LF}${altered.join(LF)}`);
+  }
+  assert.ok(!altered.some((line) => line.startsWith('Not restored')), altered.join(LF));
+  fs.writeFileSync(resolve(dir, prior), body.split(LF).join(`${CR}${LF}`));
+  assert.deepEqual(verifyHandoff(dir).lineEndings.map((e) => e.file), [prior]);
+  const endings = lineEndingRemedy([prior], { isRepo: true, pinned: true }).split(LF);
+  for (const line of [`    git rm --cached --quiet -- ${prior}`, `    git checkout HEAD -- ${prior}`, '      research/*.md text eol=lf']) {
+    assert.ok(endings.includes(line), `${line}:${LF}${endings.join(LF)}`);
+  }
+  assert.ok(!endings.some((line) => line.startsWith('Not restored')), endings.join(LF));
+  assert.ok(!lineEndingRemedy([prior], { isRepo: true, pinned: true, priorPinned: true }).includes('research/*.md text eol=lf'), 'a pin .gitattributes holds was asked for');
+});
+
+// The same review, round 4, finding 4: with no file the kit wrote among those affected, the line-ending remedy for an
+// entry naming src/app.js said "fix it here" and that .gitattributes pins the line endings, sent the entry to the
+// collector, described a checkout it did not print and said "Going to the collector fixes nothing here"; the altered
+// remedy said "a capture was changed" above "it is no capture". Each says only what holds for such a file (ADR-0273,
+// amended 2026-11-15).
+test('a remedy for a file of the project alone says only what holds for it', () => {
+  const LF = String.fromCharCode(10);
+  const flat = (text) => text.split(LF).join(' ');
+  const endings = lineEndingRemedy(['src/app.js'], { isRepo: true, pinned: true });
+  for (const words of ['fix it here', 'already pins', 'The checkout rewrites', 'Going to the collector', 'collector machine', 'git status --porcelain research/']) {
+    assert.ok(!flat(endings).includes(words), `${words}:${LF}${endings}`);
+  }
+  assert.doesNotMatch(endings, /^ {4}git /m, endings);
+  assert.ok(flat(endings).includes('Its text is the one the ledger recorded, and this checkout changed only its line endings'), endings);
+  const altered = alteredRemedy(['src/app.js'], { isRepo: true });
+  assert.ok(!altered.includes('a capture was changed'), altered);
+  assert.ok(flat(altered).includes('a file the ledger records was changed AFTER it was recorded'), altered);
 });
 
 // The phase-2 review of the remote route, round 4, 2026-11-13, R4-F11 and R4-F12: the misspelled remedy said the two

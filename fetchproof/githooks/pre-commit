@@ -358,12 +358,19 @@ refuse() {
   exit "$1"
 }
 
+# The kit's path in the Run line as the kit's own commands name it (spellCommand): in double quotes where it holds
+# white space, which split it in every shell - a profile folder `Ann Lee` gave "Cannot find module '...\Ann'" in bash,
+# PowerShell and cmd.exe alike (the phase-2 review of the CLI output and escaping, round 4, 2026-11-15, finding 7).
 decide_without_gate() {
   _why="$1"
   posture_without_kit "$CONFIG"
   _posture=$?
   if [ "$_posture" -eq 0 ]; then
-    echo "research gate: $_why - allowing this commit (fail-open). Run: node $KIT_HOME/bin/doctor.mjs" >&2
+    case "$KIT_HOME" in
+      *[[:space:]]*) _doctor="\"$KIT_HOME/bin/doctor.mjs\"" ;;
+      *) _doctor="$KIT_HOME/bin/doctor.mjs" ;;
+    esac
+    echo "research gate: $_why - allowing this commit (fail-open). Run: node $_doctor" >&2
     pass_on
   fi
   echo "research gate: $_why - BLOCKING (fail-closed)." >&2

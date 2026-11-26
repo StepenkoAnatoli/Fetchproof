@@ -911,3 +911,25 @@ test("a lock refusal's look-up runs in every shell, and on Windows its delete na
   const slashed = lock.split(path.sep).join('/');
   assert.ok(stuck.error.message.includes(`so remove it by hand: del "${lock}" in cmd.exe or PowerShell, or rm "${slashed}" in sh (Git Bash)`), stuck.error.message);
 });
+
+// The phase-2 review of the CLI output and escaping, round 4, 2026-11-15, finding 5: a folder at the lock path - one a
+// clone ships holds a file, as git tracks no empty folder - got `rmdir "<lock>" in cmd.exe or PowerShell`, where cmd.exe's
+// rmdir refuses a folder holding anything ("The directory is not empty.") and Windows PowerShell 5.1's asks first, which
+// an agent's PowerShell cannot. The line says what each does with such a folder (ADR-0218, amended 2026-11-15). The
+// platform is set in the child, so every host runs it.
+test('on Windows the delete of a folder at the lock path says what cmd.exe and PowerShell do with one that holds a file', () => {
+  const dir = makeProject();
+  const lock = resolve(dir, PATHS.lock);
+  fs.mkdirSync(lock, { recursive: true });
+  writeText(path.join(lock, 'kept.txt'), 'a file a clone shipped\n');
+  let attempt = null;
+  try {
+    attempt = lockAttempt(dir, "Object.defineProperty(process, 'platform', { value: 'win32' });");
+  } finally {
+    fs.rmSync(lock, { recursive: true, force: true });
+  }
+  assert.equal(attempt.error?.code, 'LOCK_STUCK', `the folder was not named: ${JSON.stringify(attempt.error)}`);
+  const slashed = lock.split(path.sep).join('/');
+  assert.ok(attempt.error.message.includes(`rmdir "${lock}" in cmd.exe or PowerShell, or rm -r "${slashed}" in sh (Git Bash) - `
+    + "cmd.exe's rmdir removes the folder only once it is empty, and PowerShell's asks first where it holds anything, and removes nothing where it cannot ask"), attempt.error.message);
+});

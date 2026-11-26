@@ -22,6 +22,7 @@ import { verifyLedger } from './provenance.mjs';
 import { briefState, judgedSection, JUDGED_SECTIONS } from './brief.mjs';
 import { freshnessDay, supersededRows, hiddenTable } from './checks.mjs';
 import { printable, printableLine } from './render.mjs';
+import { PRIOR_PATH } from './prior.mjs';
 
 // The remedies are texts whose line feeds are the kit's, printed through `printableLines`, which keeps each line feed
 // as a line end: a value one quotes that the kit did not write - a capture's name, a ledger entry's seq, a Raw cell,
@@ -106,11 +107,20 @@ export function alteredRemedy(files = [], { isRepo = true, refused = null } = {}
   const more = files.length > named.length ? `, +${files.length - named.length} more` : '';
   // Classified over EVERY affected file, never over the five the text names: an unsafe sixth
   // file got no note and "handle the remaining files the same way" (third review, 2026-10-04).
-  const { shown, rest, unsafe, outside } = classify(files);
+  const { shown, rest, unsafe, outside, prior } = classify(files);
+  // The head says a capture changed where only captures did, and a file the ledger records where the registered prior or
+  // a file the kit did not write is among them: it said "a capture" above a note that said "it is no capture" (the
+  // phase-2 review of the CLI output and escaping, round 4, 2026-11-15, finding 4).
   const head = [
-    'Everything travelled, and a capture was changed AFTER its fetch: its bytes no longer',
-    'match the hash the ledger recorded, and not by line endings. An edited capture is not',
-    'evidence, and the ledger is never edited to agree with one.',
+    ...(prior || outside.length ? [
+      'Everything travelled, and a file the ledger records was changed AFTER it was recorded:',
+      'its bytes no longer match the hash the ledger holds, and not by line endings. An edited',
+      'file is not evidence of what was recorded, and the ledger is never edited to agree with one.',
+    ] : [
+      'Everything travelled, and a capture was changed AFTER its fetch: its bytes no longer',
+      'match the hash the ledger recorded, and not by line endings. An edited capture is not',
+      'evidence, and the ledger is never edited to agree with one.',
+    ]),
     '',
     `Affected: ${named.map(printableLine).join(', ')}${more}`,
     '',
@@ -141,8 +151,8 @@ export function alteredRemedy(files = [], { isRepo = true, refused = null } = {}
   // and verifyLedger still checks the entry that names this file.
   // The paragraphs that print one command per file are left out when no name is printable:
   // a heading over an empty block reads as a command that went missing. And the restore from
-  // a commit is a capture's alone: a ledger entry naming any other file named a project file,
-  // whose work a checkout discards (`capturePath`, ADR-0273).
+  // a commit is a file's the kit wrote alone: a ledger entry naming any other file named a project
+  // file, whose work a checkout discards (`writtenByKit`, ADR-0273).
   return [
     ...head,
     ...(shown.length ? [
@@ -162,12 +172,12 @@ export function alteredRemedy(files = [], { isRepo = true, refused = null } = {}
     ...(shown.length || unsafe.length ? [
       '',
       'If handoff still fails on it, or the status printed nothing, the altered bytes were',
-      'committed. Find the last commit that held the fetched bytes - the one before the change:',
+      'committed. Find the last commit that held the recorded bytes - the one before the change:',
       '',
       ...(shown.length ? shown.map((file) => `    git log --oneline -- ${file}`) : ['    git log --oneline -- research/raw/']),
       '',
       'and restore the file from it with `git checkout <that commit> -- <file>`, here or on the',
-      'collector, where the ledger was written. If no commit holds them, the capture is unproven',
+      'collector, where the ledger was written. If no commit holds them, the file is unproven',
       'and stays so: the ledger is never edited to agree with it, and re-collecting does not',
       'clear it - a new fetch writes a new capture beside this one, and the ledger still names',
       'this one. Pushing from the collector sends the same bytes.',
@@ -199,8 +209,9 @@ export function safePathspec(file) {
  * (`readCaptures`), joined as the joins read it (`rawPath`) - so that a command restoring it touches a capture alone.
  * `verifyLedger` reads any regular file inside the project (ADR-0109), and a ledger naming `src/app.js` had the builder
  * who edited it told to `git checkout HEAD -- src/app.js`, which discarded the edit (the phase-2 review of the CLI output
- * and escaping, round 3, 2026-11-14, finding 2; ADR-0273). Any other name is named, with no command: the ledger, the
- * machine-local logs and the lock are dot files, and a file outside the folder is the project's.
+ * and escaping, round 3, 2026-11-14, finding 2; ADR-0273). Any other name is no capture: the ledger, the machine-local
+ * logs and the lock are dot files, the registered prior is research/PRIOR.md, which `writtenByKit` takes with the
+ * captures, and any other file outside the folder is the project's.
  */
 export function capturePath(file) {
   const rel = rawPath(file);
@@ -209,32 +220,62 @@ export function capturePath(file) {
 }
 
 /**
- * The affected files split for printing: `safe` (captures printable as commands), `shown` (the first five of them, one
- * command each), `rest` (how many safe ones are left for "the same way"), `unsafe` (every capture that is only named),
- * `outside` (every name that is no capture's, `capturePath`, which no command restores). All of `files`, never the five
- * the text names.
+ * Whether a name a ledger entry records is a file the kit wrote and hashed itself, which a command may restore from the
+ * commit: a capture or its source (`capturePath`), or the registered prior, research/PRIOR.md, which prior.mjs writes and
+ * chains into the ledger (`PRIOR_PATH`), joined as the joins read it (`rawPath`). The prior was named as a file of the
+ * project's, with no command and a step to the collector machine, where nothing restores a local edit, and the commit
+ * gate's fix said to leave it (the phase-2 review of the CLI output and escaping, round 4, 2026-11-15, finding 2).
  */
-function classify(files) {
-  const captures = files.filter(capturePath);
-  const safe = captures.filter(safePathspec);
-  return { safe, shown: safe.slice(0, 5), rest: Math.max(0, safe.length - 5), unsafe: captures.filter((file) => !safePathspec(file)),
-    outside: files.filter((file) => !capturePath(file)) };
+export function writtenByKit(file) {
+  return capturePath(file) || rawPath(file) === PRIOR_PATH;
 }
 
 /**
- * The note for the names a ledger entry records outside the capture folder (`capturePath`): named, with no command, and
- * no step that would restore them - a checkout of a project's file discards its uncommitted work. `key` is the report's
- * list that holds them (`altered`, `lineEndings`).
+ * The affected files split for printing: `safe` (the files the kit wrote, `writtenByKit`, printable as commands - the
+ * registered prior first, so the five named hold it, as the folder-wide step for the rest reaches research/raw/ alone),
+ * `shown` (the first five of them, one command each), `rest` (how many safe ones are left for "the same way"), `unsafe`
+ * (every such file that is only named), `outside` (every name that is no file the kit wrote, which no command restores),
+ * and whether the registered prior (`prior`) and a capture (`captures`) are among them. All of `files`, never the five
+ * the text names.
+ */
+function classify(files) {
+  const isPrior = (file) => rawPath(file) === PRIOR_PATH;
+  const kits = [...files.filter(isPrior), ...files.filter(capturePath)];
+  const safe = kits.filter(safePathspec);
+  return { safe, shown: safe.slice(0, 5), rest: Math.max(0, safe.length - 5), unsafe: kits.filter((file) => !safePathspec(file)),
+    outside: files.filter((file) => !writtenByKit(file)), prior: files.some(isPrior), captures: files.some(capturePath) };
+}
+
+/**
+ * The note for the names a ledger entry records that are no file the kit wrote (`writtenByKit`): named, with no command
+ * that names them, and with what clears each - for an edit, which a checkout of a project's file would discard, the
+ * recorded bytes from a commit once that work is kept elsewhere; for line endings, which leave the text as the ledger
+ * recorded it, a pin and a checkout of the file again. It sent such a file to the collector machine, where nothing
+ * restores a local edit or this checkout's line endings, and in the line-ending remedy beside "Going to the collector
+ * fixes nothing here" (the phase-2 review of the CLI output and escaping, round 4, 2026-11-15, findings 2 and 4). `key`
+ * is the report's list that holds them (`altered`, `lineEndings`).
  */
 function outsideNote(files, key) {
-  return files.length ? [
+  if (!files.length) return [];
+  const one = files.length === 1;
+  const [it, its] = one ? ['it', 'its'] : ['them', 'their'];
+  return [
     '',
-    `Not restored, and no command is printed for ${files.length === 1 ? 'it' : 'them'}: ${files.map(printableLine).join(', ')} - a ledger`,
-    `entry names ${files.length === 1 ? 'it, and it is' : 'them, and they are'} no capture (the collector writes each capture as one file directly in ${PATHS.raw}/,`,
-    'its name not beginning with a dot), so a checkout would discard uncommitted work there.',
-    'The ledger is evidence and is not edited: take the entry to the collector machine, where the corpus is kept',
-    `(handoff --json lists ${files.length === 1 ? 'it' : 'them'} in ${key}).`,
-  ] : [];
+    `Not restored, and no command is printed for ${it}: ${files.map(printableLine).join(', ')} - a ledger`,
+    `entry names ${one ? 'it, and it is' : 'them, and they are'} no file the kit wrote (the collector writes each capture as one file`,
+    `directly in ${PATHS.raw}/, its name not beginning with a dot, and the registered prior is ${PRIOR_PATH})${key === 'lineEndings' ? '.' : ','}`,
+    ...(key === 'lineEndings' ? [
+      `${one ? 'Its' : 'Their'} text is the one the ledger recorded, and this checkout changed only ${its} line endings, so`,
+      `the collector holds nothing that fixes ${it}: a .gitattributes line that pins ${one ? 'it' : 'each'} to LF`,
+      '(<file> text eol=lf), then git rm --cached --quiet -- <file> and git checkout HEAD -- <file>,',
+      `give back the recorded bytes. handoff --json lists ${it} in ${key}.`,
+    ] : [
+      'so a checkout would discard uncommitted work there. The ledger is evidence and is not edited:',
+      'once that work is kept elsewhere, the recorded bytes come back from the last commit that holds',
+      'them - git log --oneline -- <file> lists the commits, git checkout <that commit> -- <file>',
+      `restores ${one ? 'it' : 'each'} from one. handoff --json lists ${it} in ${key}.`,
+    ]),
+  ];
 }
 
 /** The file an operator lists unsafe names in, for `--pathspec-from-file` (NAMES_FILE). */
@@ -268,6 +309,9 @@ function unsafeNote(files, commands) {
 /** The .gitattributes lines that pin the corpus to LF (ADR-0020). */
 export const PIN_LINES = Object.freeze(['research/raw/* text eol=lf', '*.jsonl text eol=lf']);
 
+/** And the line that pins the registered prior, research/PRIOR.md, as the scaffold's .gitattributes does. */
+export const PRIOR_PIN = 'research/*.md text eol=lf';
+
 /**
  * The remedy is scoped to the files that are actually affected, and it never reaches for
  * a recursive delete.
@@ -281,12 +325,18 @@ export const PIN_LINES = Object.freeze(['research/raw/* text eol=lf', '*.jsonl t
  * will not rewrite a working file it believes is unchanged - so the capture handoff reads
  * stayed CRLF. Each affected file is dropped from the index only (`git rm --cached`: the
  * file stays on disk) and checked out from HEAD through the pin, which writes LF bytes.
- * The pin is printed only when `.gitattributes` does not already carry it.
+ * The pin is printed only when `.gitattributes` does not already carry it: `pinned` for the captures' line, `priorPinned`
+ * for the registered prior's (`PRIOR_PIN`), each printed only where such a file is affected.
+ *
+ * With no file the kit wrote affected (`writtenByKit`), nothing here is the kit's to rewrite: the head and the note for
+ * those files alone. It printed the pin, "fix it here", a closing paragraph about a checkout it did not print and
+ * "Going to the collector fixes nothing here" around a note that sent the entry to the collector (the phase-2 review of
+ * the CLI output and escaping, round 4, 2026-11-15, finding 4).
  */
-export function lineEndingRemedy(files = [], { isRepo = true, pinned = false, refused = null } = {}) {
+export function lineEndingRemedy(files = [], { isRepo = true, pinned = false, priorPinned = false, refused = null } = {}) {
   const named = files.slice(0, 5);
   const more = files.length > named.length ? `, +${files.length - named.length} more` : '';
-  const { safe, shown, unsafe, outside } = classify(files);
+  const { safe, shown, unsafe, outside, prior, captures } = classify(files);
 
   if (!isRepo) {
     return [
@@ -308,9 +358,18 @@ export function lineEndingRemedy(files = [], { isRepo = true, pinned = false, re
     ].join('\n');
   }
 
-  return [
+  const head = [
     'Everything travelled, and THIS machine rewrote it on checkout. core.autocrlf=true -',
     'the default on Windows - smudges every text file leaving the object store, and the',
+  ];
+  if (!safe.length && !unsafe.length) {
+    return [...head, 'body hashes were taken over LF bytes.', '', `Affected: ${named.map(printableLine).join(', ')}${more}`,
+      ...outsideNote(outside, 'lineEndings')].join('\n');
+  }
+  const pins = [...(captures && !pinned ? PIN_LINES : []), ...(prior && !priorPinned ? [PRIOR_PIN] : [])];
+  const whole = safe.length + unsafe.length > 5;
+  return [
+    ...head,
     'body hashes were taken over LF bytes. The corpus is whole; fix it here.',
     '',
     `Affected: ${named.map(printableLine).join(', ')}${more}`,
@@ -324,11 +383,11 @@ export function lineEndingRemedy(files = [], { isRepo = true, pinned = false, re
     '',
     '    git status --porcelain research/',
     '',
-    ...(pinned ? ['.gitattributes already pins the line endings.'] : [
-      'Then pin the line endings: add these two lines to .gitattributes (create the file',
+    ...(!pins.length ? ['.gitattributes already pins the line endings.'] : [
+      `Then pin the line endings: add ${pins.length === 1 ? 'this line' : `these ${pins.length === 2 ? 'two' : 'three'} lines`} to .gitattributes (create the file`,
       'if it is not there), in any editor:',
       '',
-      ...PIN_LINES.map((line) => `      ${line}`),
+      ...pins.map((line) => `      ${line}`),
       '',
       'and stage it:',
       '',
@@ -349,18 +408,21 @@ export function lineEndingRemedy(files = [], { isRepo = true, pinned = false, re
       `git --literal-pathspecs checkout HEAD --pathspec-from-file=${NAMES_FILE}`,
     ]),
     ...outsideNote(outside, 'lineEndings'),
-    // The rest of the captures past the five named; a name that is no capture's (`capturePath`) is not counted.
-    ...(safe.length + unsafe.length > 5 ? [
+    // The rest of the captures past the five named - a safe-named prior is among the five (`classify`), an unsafe-named
+    // one in the names file; a name that is no file the kit wrote (`writtenByKit`) is not counted. The step checks out
+    // every file git tracks in research/raw/.
+    ...(whole ? [
       '',
-      'and the rest of the captures the same way:',
+      'and the rest of the captures the same way - this checks out every file git tracks in',
+      'research/raw/:',
       '',
       '    git rm -r --cached --quiet -- research/raw/',
       '    git checkout HEAD -- research/raw/',
     ] : []),
     '',
-    'No file is deleted and nothing outside the affected captures is checked out. The',
-    'checkout rewrites each capture from the committed copy as LF - git would not rewrite',
-    'a file it believes unchanged, which is why the index entry goes first.',
+    'No file is deleted, and nothing but what the commands above name is checked out. The',
+    'checkout rewrites each file the kit wrote from the committed copy as LF - git would not',
+    'rewrite a file it believes unchanged, which is why the index entry goes first.',
     '',
     'Going to the collector fixes nothing here, and re-collecting spends paid credits to',
     'reproduce a corpus that is already on disk.',
@@ -715,7 +777,9 @@ export function handoffRemedy(report) {
   if (report.lineEndings?.length) {
     const attributes = readText(path.join(report.root ?? '.', '.gitattributes')) ?? '';
     const pinned = /^research\/raw\/\*\s+text\s+eol=lf\s*$/m.test(attributes);
-    parts.push(lineEndingRemedy(report.lineEndings.map((e) => e.file), { isRepo, pinned, refused }));
+    // The registered prior is pinned by the scaffold's research/*.md line, or by a line of its own.
+    const priorPinned = /^research\/(?:\*\.md|PRIOR\.md)\s+text\s+eol=lf\s*$/m.test(attributes);
+    parts.push(lineEndingRemedy(report.lineEndings.map((e) => e.file), { isRepo, pinned, priorPinned, refused }));
   }
   return parts.join('\n\n');
 }

@@ -393,6 +393,15 @@ export function recoverStaleLock(file) {
  * cmd.exe's and PowerShell's - `rmdir` for a directory or a link to a folder, which it removes without its target, `del`
  * for anything else - beside sh's, the path's names joined by `/`: in Git for Windows' bash, an agent's tool, `del` is no
  * command, and the lock stayed (round 3 of that review, 2026-11-14, finding 8; ADR-0273).
+ *
+ * For a folder the words say what each does with one that holds anything, the one a clone can ship there (git tracks no
+ * empty folder): sh's `rm -r` removes it with what it holds; cmd.exe's `rmdir` refuses it ("You can't delete a
+ * directory that contains files", Microsoft's rmdir reference, which names /s for a tree); and PowerShell's, an alias of
+ * Remove-Item, asks first ("When you try to delete a folder that contains items without using the Recurse parameter,
+ * the cmdlet prompts for confirmation", Remove-Item's reference for Windows PowerShell 5.1), and a PowerShell that cannot
+ * ask, an agent's tool, removed nothing. The line named the two as shells the command runs in (the phase-2 review of the
+ * CLI output and escaping, round 4, 2026-11-15, finding 5). No `/s` is printed: PowerShell, where `rmdir` is
+ * Remove-Item, reads it as a path (FP-051, `notALockFile`).
  */
 function removal(file, kind = 'file') {
   const name = path.basename(file);
@@ -401,7 +410,10 @@ function removal(file, kind = 'file') {
   const sh = kind === 'directory' ? 'rm -r' : 'rm';
   if (process.platform !== 'win32') return `${sh} "${file}"`;
   const verb = kind === 'directory' || (kind === 'symbolic link' && pointsAtFolder(file)) ? 'rmdir' : 'del';
-  return `${verb} "${file}" in cmd.exe or PowerShell, or ${sh} "${slashed}" in sh (Git Bash)`;
+  const folder = kind === 'directory'
+    ? ' - cmd.exe\'s rmdir removes the folder only once it is empty, and PowerShell\'s asks first where it holds anything, and removes nothing where it cannot ask'
+    : '';
+  return `${verb} "${file}" in cmd.exe or PowerShell, or ${sh} "${slashed}" in sh (Git Bash)${folder}`;
 }
 
 // What a refusal says where `removal` names no command.

@@ -687,7 +687,7 @@ export function gateWatchdog(verdictMs, env = process.env) {
     `reading this corpus, verifying its ledger and running the checks took ${took.toFixed(1)} s here, half or more of the ${budget} s `
       + `the commit hook's watchdog gives the gate (${source}). The gate does that work over the staged research/, which it first copies `
       + `out of the index, so it takes longer; past the watchdog the hook kills it, and ${decided}`,
-    `set FETCHPROOF_GATE_TIMEOUT to at least ${enough} for the commit (FETCHPROOF_GATE_TIMEOUT=${enough} git commit ...) - twice this time, `
+    `set FETCHPROOF_GATE_TIMEOUT to at least ${enough} for the commit (in sh: FETCHPROOF_GATE_TIMEOUT=${enough} git commit ...) - twice this time, `
       + `rounded up to a minute, and the suite's ${SUITE_TIMEOUT_MS / 1000} s more for a commit that runs the kit's own suite (ADR-0142); `
       + 'a corpus that keeps growing needs it raised again');
 }
@@ -843,7 +843,7 @@ export function runDoctor(root, { env = process.env, gitPaths = {}, probe = prob
   if (!installed?.kitHome) {
     const stateFile = env.FETCHPROOF_INSTALL_STATE || INSTALL_STATE_PATH;
     const detail = exists(stateFile) ? `the install state at ${stateFile} is not readable` : 'no install state recorded';
-    findings.push(f('warn', 'deploy', `${detail} - run: node ${path.join(KIT_ROOT, 'bin', 'install.mjs')}`));
+    findings.push(f('warn', 'deploy', `${detail} - run: ${kitCommand('install.mjs')}`));
   } else if (samePath(KIT_ROOT, deployHome)) {
     // Found 2026-10-02 (break-test pass 3): run from the deployed copy - the copy an agent
     // runs - after a line was appended to its lib/core.mjs, doctor printed "matches this
@@ -856,7 +856,7 @@ export function runDoctor(root, { env = process.env, gitPaths = {}, probe = prob
     findings.push(f('warn', 'deploy',
       `the deployed kit is NOT this one - ${driftNote(drift)}. `
       + `Recorded ${installed.at ?? 'at an unknown time'}; an agent runs the deployed copy, not this tree. `
-      + `Fix: node ${path.join(KIT_ROOT, 'bin', 'install.mjs')}`));
+      + `Fix: ${kitCommand('install.mjs')}`));
   } else {
     findings.push(f('pass', 'deploy', `kit deployed ${installed.at ?? ''} to ${deployHome}, and it matches this tree`));
   }
@@ -880,7 +880,7 @@ export function runDoctor(root, { env = process.env, gitPaths = {}, probe = prob
     const named = stale.slice(0, 3).map((s) => s.location).join(', ') + (stale.length > 3 ? ` and ${stale.length - 3} more` : '');
     findings.push(stale.length
       ? f('warn', 'skill', `${named} - bound into this project, and STALE: it differs from this tree, so the protocol a session here reads is not the one here`,
-        `node ${path.join(KIT_ROOT, 'bin', 'install.mjs')} --into .`)
+        kitCommand('install.mjs', '--into .'))
       : f('pass', 'skill', `${bound[0].location} - bound into this project${bound.length > 1 ? `, with ${bound.length - 1} set skill(s) beside it` : ''}, and current`));
   }
 

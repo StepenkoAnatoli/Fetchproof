@@ -44,7 +44,9 @@ export function hookExecutability(file) {
   if (process.platform === 'win32') return { ok: true, reason: 'no-executable-bit-on-this-platform', file };
   const mode = fs.statSync(file).mode & 0o777;
   if (mode & 0o111) return { ok: true, reason: 'executable', file, mode };
-  return { ok: false, reason: 'not-executable', file, mode, fix: `chmod +x ${file}` };
+  // The hook's path as the kit's own commands name it (spellCommand): in double quotes where it holds white space, which
+  // split it (the phase-2 review of the CLI output and escaping, round 4, 2026-11-15, finding 7).
+  return { ok: false, reason: 'not-executable', file, mode, fix: `chmod +x ${/\s/.test(file) ? `"${file}"` : file}` };
 }
 
 // ---------------------------------------------------------------- template rendering

@@ -247,19 +247,28 @@ test('a path is named in a printed command only where cmd.exe, PowerShell and sh
 // gate's restores of any file a ledger names, the package README's single quotes. One rule holds for every command the
 // kit prints that embeds a value: it is printed only where every shell the kit names reads the value as written, else the
 // value is named escaped and no command is printed (ADR-0273). The list is ADR-0273's, each command with why it holds; a
-// command the scan finds that is not on it, or one on it that is gone, fails here, and so does a file ADR-0273 does not
-// name. The scan reads one line at a time: a command built across lines or from an array is listed by hand.
-// The scan the pinned list is held to: on each line of the kit's lib, bin and hooks modules that is not a comment, a
-// command begins at git, node, cd, rm, rmdir, del, tasklist, ps, sh, npm or npx, at a --flag the kit's own commands
-// take, or at a template literal whose first word is a value; it runs to a comma or semicolon and a space, a spaced
-// hyphen, a parenthesis it did not open, a quote or backtick that ends the literal, or the line's end, and is cut after
-// its last ${...} (and the quote that closes it). One with no ${...} embeds nothing and is not listed.
+// command the scan finds that is not on it, one on it that is gone, and one found more or fewer times than it is listed
+// fail here, and so does a file ADR-0273 does not name.
+// The scan the pinned list is held to, on each line of the kit's lib, bin and hooks modules that is not a comment: a
+// command begins at a program's name and a space (git, node, npm, npx, cd, rm, rmdir, del, mv, cp, mkdir, chmod, kill,
+// taskkill, tasklist, ps, sh, bash, Remove-Item), at a --flag before a value, at a value before a quoted value
+// (`${verb} "${file}"`) or at an environment assignment (`NAME=${...}`); it runs to a comma or semicolon and a space, a
+// spaced hyphen, a parenthesis it did not open, a single quote or a backtick, or the line's end - and where a quote ends
+// the literal and a `+` follows, past the name or call after it, a concatenation on one line - and is cut after its last
+// ${...} (and the quote that closes it). One with no ${...} embeds nothing and is not listed; each one found is counted.
+// Round 4 of that review (2026-11-15, finding 6) found the scan blind to `git -C ${dir} status`, `git ${sub} ${file}`,
+// `npm install -g ${spec}`, `chmod +x ${file}`, mv, mkdir, kill, taskkill, an assignment and a concatenation, and
+// counting a segment once however often a file printed it. Not seen still: a command built across lines or from an
+// array, and one whose first word is a value printed bare, which a line scan cannot tell from a sentence - the package
+// README's `${flag} ${text}`, held by hand (`BY_HAND`).
+const PROGRAMS = ['git', 'node', 'npm', 'npx', 'cd', 'rm', 'rmdir', 'del', 'mv', 'cp', 'mkdir', 'chmod', 'kill',
+  'taskkill', 'tasklist', 'ps', 'sh', 'bash', 'Remove-Item'];
 const COMMAND = new RegExp([
-  /(?<![\w-])git (?:-[cC] [^ ]+ |--[a-z-]+ )*[a-z][a-z-]* /,
-  /(?<![\w-])(?:node|cd|rm|rmdir|del|tasklist|ps|sh|npm|npx) (?:-[A-Za-z]+ )*(?:"|\$\{)/,
-  /(?<![\w-])--[a-z][a-z-]*[ =]?"?\$\{/,
-  /(?<=`)\$\{\w+\} "\$\{/,
-].map((pattern) => pattern.source).join('|'), 'g');
+  /(?<![\w-])(?:PROGRAM) /.source.replace('PROGRAM', PROGRAMS.join('|')),
+  /(?<![\w-])--[a-z][a-z-]*[ =]?"?\$\{/.source,
+  /(?<![\w$])\$\{\w+\} "\$\{/.source,
+  /(?<![\w$.])[A-Z][A-Z0-9_]*=\$\{/.source,
+].join('|'), 'g');
 function closing(line, at) {
   let depth = 0;
   for (let i = at + 2; i < line.length; i += 1) {
@@ -268,6 +277,8 @@ function closing(line, at) {
   }
   return line.length - 1;
 }
+// What a concatenation adds after the quote that ends a literal: a `+` and a name, or a call.
+const JOINED = /^\s*\+\s*[A-Za-z_$][\w$.]*(?:\([^()]*\))?/;
 function commandsIn(line) {
   const found = [];
   let reached = 0;
@@ -281,7 +292,12 @@ function commandsIn(line) {
       if (character === '$' && line[end + 1] === '{') { end = closing(line, end) + 1; last = end; continue; }
       if (character === '(') depth += 1;
       if (character === ')' && (depth -= 1) < 0) break;
-      if (character === '`' || character === "'") break;
+      if (character === '`' || character === "'" || character === '"') {
+        // A double quote after a space opens a quoted value in the command; any other quote may end the literal.
+        const joined = character !== '"' || line[end - 1] !== ' ' ? line.slice(end + 1).match(JOINED) : null;
+        if (joined) { end += 1 + joined[0].length; last = end; }
+        if (character !== '"' || joined) break;
+      }
       if ((character === ',' || character === ';') && line[end + 1] === ' ') break;
       if (character === ' ' && line[end + 1] === '-' && line[end + 2] === ' ') break;
       end += 1;
@@ -298,28 +314,34 @@ function printedCommands(root) {
   for (const folder of ['lib', 'bin', 'hooks']) {
     for (const name of fs.readdirSync(path.join(root, folder)).filter((entry) => entry.endsWith('.mjs')).sort()) {
       const lines = fs.readFileSync(path.join(root, folder, name), 'utf8').split('\n');
-      const found = new Set(lines.filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line)).flatMap(commandsIn));
-      if (found.size) byFile[`${folder}/${name}`] = [...found].sort();
+      const found = lines.filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line)).flatMap(commandsIn);
+      if (found.length) byFile[`${folder}/${name}`] = found.sort();
     }
   }
   return byFile;
 }
 // Why every shell the kit names reads the value a command embeds as written.
 const IN_COMMAND = 'named only where printsInCommand holds for it, else in words, with no command';
-const CAPTURE = 'a capture (capturePath) handoff\'s safePathspec passes, else the names file; any other path is named, with no command';
+const GIT_BASH = 'named only where printsInCommand holds for it and Git Bash hands it to node as written (gitBashKeeps), else in words, with no command';
+const RECORDED = 'the kit path research/kit.json records, named only where printsInCommand holds for it, else the running kit\'s spelling (ADR-0084)';
+const CAPTURE = 'a file the kit wrote (writtenByKit: a capture or the registered prior) handoff\'s safePathspec passes, else the names file; any other path is named, with no command';
+const RESTORE = 'a path handoff\'s safePathspec passes, else the names file: a file the kit wrote, or one the commit deletes with nothing on disk there, checked out; one the commit deletes whose copy stands on disk, put back in the index alone';
 const ALPHABET = 'a name of the audit family\'s alphabet (auditTarget), lower-case letters, digits, hyphens and dots';
 const WHOLE = 'a whole number the kit checked';
 const OPERATOR = 'the operator\'s own value, checked (splitRepository) and accepted by GitHub, given back';
-const KIT = 'the kit\'s own: a constant, a path of the corpus, the kit\'s folder (the owner\'s) or a number it counted';
+const KIT = 'the kit\'s own: a constant, a path of the corpus, the kit\'s folder or the machine config\'s path (the owner\'s) or a number it counted';
 const RUN = 'an argument of a program the kit runs: printed in no command';
 const WORDS = 'a sentence that names a program: no command';
-const GUARD = { [IN_COMMAND]: 'printsInCommand(', [CAPTURE]: 'capturePath(', [ALPHABET]: 'NAME_ALPHABET' };
+const GUARD = { [IN_COMMAND]: 'printsInCommand(', [GIT_BASH]: 'gitBashKeeps(', [RECORDED]: 'printsInCommand(', [CAPTURE]: 'writtenByKit(',
+  [RESTORE]: 'safePathspec(', [ALPHABET]: 'NAME_ALPHABET' };
+// Each row: the segment the scan finds, why every shell reads its value as written, and how many times the file prints
+// it, where more than once.
 const PRINTED = {
   'lib/artifact-validator.mjs': [
     ["git takes for a repository though nothing there is named .git${how}", WORDS],
   ],
   'lib/artifact.mjs': [
-    ["${flag} \"${text}\"", IN_COMMAND],
+    ["${flag} \"${text}\"", GIT_BASH],
     ["--run-attempt ${runAttempt}", WHOLE],
     ["--run-id ${workflowRunId}", WHOLE],
   ],
@@ -333,6 +355,8 @@ const PRINTED = {
     ["--topic=${request.topic}", RUN],
     ["git add ${p} failed: ${gitReason(r.output)}", WORDS],
     ["git add -f ${ledger} failed: ${gitReason(r.output)}", WORDS],
+    ["git index: ${gitReason(initialized.output)}", WORDS],
+    ["git index: ${gitReason(staged.output)}", WORDS],
     ["git pull did not run cleanly (${gitReason(pulled.output)}", WORDS],
   ],
   'lib/browser-guard.mjs': [
@@ -345,7 +369,8 @@ const PRINTED = {
   ],
   'lib/core.mjs': [
     ["node \"$HOME/.agents/fetchproof/bin/${script}\"${args ? ` ${args}` : ''}", KIT],
-    ["node \"${recorded}/bin/${script}\"${args ? ` ${args}` : ''}", KIT],
+    // A clone's or a package's research/kit.json can hold any kitPath (round 4 of the review above, finding 1).
+    ["node \"${recorded}/bin/${script}\"${args ? ` ${args}` : ''}", RECORDED],
     ["node ${/\\s/.test(rel) ? `\"${rel}\"` : rel}${args ? ` ${args}` : ''}", KIT],
     ["node ${spelled}${args ? ` ${args}` : ''}", KIT],
   ],
@@ -355,31 +380,38 @@ const PRINTED = {
     ["git records ${to}", WORDS],
   ],
   'lib/dispatch.mjs': [
-    ["--run-id ${runId}", WHOLE],
+    ["--run-id ${runId}", WHOLE, 2],
   ],
   'lib/doctor.mjs': [
+    // sh's form, said so (round 4, finding 6).
+    ["FETCHPROOF_GATE_TIMEOUT=${enough}", KIT],
     ["git add ${PATHS.discovery}", KIT],
-    ["node ${nodeVersion}", WORDS],
-    ["node ${path.join(KIT_ROOT, 'bin', 'install.mjs')}", KIT],
+    ["node ${nodeVersion}", WORDS, 4],
+    // The CLI's tested version, and the machine config's path in the words after it.
+    ["npm install -g ${cliInstallSpec()} (${keylessRoute}", KIT],
   ],
   'lib/gate.mjs': [
     ["--object-format=${format}", RUN],
     ["git --literal-pathspecs checkout HEAD --pathspec-from-file=${RESTORE_NAMES}", KIT],
+    ["git --literal-pathspecs restore --staged --pathspec-from-file=${RESTORE_NAMES}", KIT],
     ["git add ${PATHS.architecture}", KIT],
     // The ledger's own steps, which keep the copy on disk (the phase-2 review of the gates and hooks, round 3, 2026-11-15,
     // findings 2 and 3; ADR-0093, amended 2026-11-15).
-    ["git add -f ${PATHS.ledger}", KIT],
+    ["git add -f ${PATHS.ledger}", KIT, 2],
     ["git restore --staged ${PATHS.ledger}", KIT],
-    ["git checkout HEAD -- ${safe.join(' ')}", CAPTURE],
+    // The restore of the files a commit deletes or a ledger names: the prior with the captures, and a deleted file the kit
+    // did not write put back by what stands on disk (round 4, findings 2 and 3).
+    ["git checkout HEAD -- ${safe.join(' ')}", RESTORE],
+    ["git restore --staged -- ${backSafe.join(' ')}", RESTORE],
     ["git clean -f -d -x -- ${RESEARCH}", KIT],
     ["git does not track${named}", WORDS],
-    ["node ${KIT_DIR}", KIT],
+    ["node ${KIT_DIR}", KIT, 2],
   ],
   'lib/handoff.mjs': [
-    ["git --literal-pathspecs checkout HEAD --pathspec-from-file=${NAMES_FILE}", KIT],
+    ["git --literal-pathspecs checkout HEAD --pathspec-from-file=${NAMES_FILE}", KIT, 2],
     ["git --literal-pathspecs rm --cached --quiet --pathspec-from-file=${NAMES_FILE}", KIT],
     ["git add -f ${PATHS.ledger}", KIT],
-    ["git checkout HEAD -- ${file}", CAPTURE],
+    ["git checkout HEAD -- ${file}", CAPTURE, 2],
     ["git exited ${answer?.status ?? 'without a status'}${answer?.error ? ` (${answer.error.code ?? answer.error.message})` : ''}", WORDS],
     ["git log --oneline -- ${file}", CAPTURE],
     ["git rm --cached --quiet -- ${file}", CAPTURE],
@@ -388,7 +420,7 @@ const PRINTED = {
   ],
   'lib/installer.mjs': [
     ["git cannot read its global config: ${list.message}", WORDS],
-    ["git config --global failed: ${set.message}", WORDS],
+    ["git config --global failed: ${set.message}", WORDS, 2],
     ["node \"${path.join(kitHome, ...EDIT_GATE_HOOK.split('/'))}\"", KIT],
   ],
   'lib/machine.mjs': [
@@ -401,13 +433,21 @@ const PRINTED = {
   ],
   'lib/provenance.mjs': [
     ["${sh} \"${file}\"", IN_COMMAND],
+    ["${sh} \"${slashed}\" in sh (Git Bash)${folder}", IN_COMMAND],
     ["${verb} \"${file}\"", IN_COMMAND],
     ["git checkout -- ${PATHS.ledger}", KIT],
     ["ps -p ${pid}", WHOLE],
     ["tasklist -FI \"PID eq ${pid}\"", WHOLE],
   ],
   'lib/runtime.mjs': [
-    ["node ${version}", WORDS],
+    ["node ${version}", WORDS, 8],
+  ],
+  'lib/scaffold.mjs': [
+    // The kit's own hook (round 4, finding 6), in double quotes where its path holds white space (finding 7).
+    ["chmod +x ${/\\s/.test(file) ? `\"${file}\"` : file}", KIT],
+  ],
+  'lib/transport.mjs': [
+    ["npm install -g ${firecrawl.cliInstallSpec()}", KIT],
   ],
   'bin/audit.mjs': [
     ["--topic ${shown(result.slug)}", IN_COMMAND],
@@ -428,21 +468,61 @@ const PRINTED = {
     ["--depth ${deeper[0]} allows ${Math.min(deeper[1], maxScrapes)}", KIT],
   ],
 };
+// What the scan cannot see, held by hand: each line as its file holds it, with why every shell reads its value as
+// written. The README's re-package command names a value bare where it holds letters, digits and `._/:@+-` alone and
+// begins with none of `-`, `+` and `@` (round 4, finding 6).
+const BY_HAND = {
+  'lib/artifact.mjs': [
+    ["return `${flag} ${text}`;", GIT_BASH],
+  ],
+};
 test("every command the kit prints that embeds a value is on ADR-0273's list, with what makes every shell read it as written", () => {
   const found = printedCommands(KIT_ROOT);
   for (const file of [...new Set([...Object.keys(found), ...Object.keys(PRINTED)])].sort()) {
-    assert.deepEqual(found[file] ?? [], (PRINTED[file] ?? []).map(([segment]) => segment).sort(),
-      `${file}: a command that embeds a value is printed only where every shell the kit names reads the value as written - name it on ADR-0273's list with what makes it so, or print no command`);
+    assert.deepEqual(found[file] ?? [], (PRINTED[file] ?? []).flatMap(([segment, , times = 1]) => Array(times).fill(segment)).sort(),
+      `${file}: a command that embeds a value is printed only where every shell the kit names reads the value as written - name it on ADR-0273's list with what makes it so, as many times as the file prints it, or print no command`);
   }
   const folder = path.join(KIT_ROOT, '..', 'docs', 'adr');
   const adr = fs.readFileSync(path.join(folder, fs.readdirSync(folder).find((name) => name.startsWith('0273-'))), 'utf8');
-  for (const [file, rows] of Object.entries(PRINTED)) {
+  for (const [file, rows] of [...Object.entries(PRINTED), ...Object.entries(BY_HAND)]) {
     const source = fs.readFileSync(path.join(KIT_ROOT, ...file.split('/')), 'utf8');
     for (const [segment, kind] of rows) {
       if (GUARD[kind]) assert.ok(source.includes(GUARD[kind]), `${file}: ${segment} is ${kind}, and ${file} never calls ${GUARD[kind]}`);
     }
     assert.ok(adr.includes(`\`fetchproof/${file}\``), `ADR-0273's list does not name fetchproof/${file}`);
   }
+  for (const [file, rows] of Object.entries(BY_HAND)) {
+    const source = fs.readFileSync(path.join(KIT_ROOT, ...file.split('/')), 'utf8');
+    for (const [line] of rows) assert.ok(source.includes(line), `${file} no longer holds ${line}: list where the command went, or take it off BY_HAND`);
+  }
+});
+
+// The phase-2 review of the CLI output and escaping, round 4, 2026-11-15, finding 6: the scan saw a command only at git
+// and a word, at a few programs before a quote or a value, at a --flag or at a template literal whose first word is a
+// value, and took a value only after the words it matched, so the commands printed in other shapes - npm's, chmod's and
+// FETCHPROOF_GATE_TIMEOUT's among them - were neither listed nor seen, and a segment a file printed twice was counted
+// once. The scan sees each shape now, and counts each one (ADR-0273, amended 2026-11-15).
+test('the scan of printed commands sees each shape a command takes, and counts each one', () => {
+  const lines = [
+    ['  run(`git -C ${dir} status --porcelain`);', ['git -C ${dir}']],
+    ['  const fix = `git ${sub} ${file}`;', ['git ${sub} ${file}']],
+    ['  say(`npm install -g ${spec}`);', ['npm install -g ${spec}']],
+    ['  say(`npx ${tool} --version`);', ['npx ${tool}']],
+    ['  say(`chmod +x ${file}`);', ['chmod +x ${file}']],
+    ['  say(`mv ${from} ${to}`);', ['mv ${from} ${to}']],
+    ['  say(`mkdir -p ${dir}`);', ['mkdir -p ${dir}']],
+    ['  say(`kill ${pid}`);', ['kill ${pid}']],
+    ['  say(`taskkill -PID ${pid}`);', ['taskkill -PID ${pid}']],
+    ['  say(`FETCHPROOF_GATE_TIMEOUT=${seconds} git commit`);', ['FETCHPROOF_GATE_TIMEOUT=${seconds}']],
+    ["  say('git add ' + file);", ["git add ' + file"]],
+    ['  say(`${verb} "${file}" in cmd.exe, or ${sh} "${slashed}" in sh`);', ['${verb} "${file}"', '${sh} "${slashed}"']],
+  ];
+  for (const [line, segments] of lines) assert.deepEqual(commandsIn(line), segments, line);
+  const root = tempDir('fp-scan-');
+  for (const folder of ['lib', 'bin', 'hooks']) fs.mkdirSync(path.join(root, folder));
+  fs.writeFileSync(path.join(root, 'lib', 'twice.mjs'), ['const a = `git add ${file}`;', '// git add ${file}', 'const b = `git add ${file}`;', ''].join('\n'));
+  assert.deepEqual(printedCommands(root), { 'lib/twice.mjs': ['git add ${file}', 'git add ${file}'] });
+  cleanup(root);
 });
 
 // The same review, finding 4: the lock refusals' printers escaped the project's folder in the command that removes the

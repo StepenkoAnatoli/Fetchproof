@@ -1,6 +1,6 @@
 # ADR-0273 — A printed command names a value only where every shell the kit names reads it as written, and every such command is on one list
 
-- **Date:** 2026-11-14 (amended 2026-11-15, below)
+- **Date:** 2026-11-14 (amended twice 2026-11-15, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/render.mjs` (`printsInCommand` refuses a leading `~` and `+`), `fetchproof/lib/handoff.mjs`
   (`capturePath`; the altered and line-ending remedies restore a capture alone, `outsideNote`), `fetchproof/lib/gate.mjs`
@@ -173,3 +173,150 @@ commit gate prints two more commands that embed a value, the ledger's path, whic
 <ledger>` (the ledger on disk staged as it is) and `git restore --staged <ledger>` (HEAD's put back in the index alone) in
 `fetchproof/lib/gate.mjs`. They join the kit's own on the list, and render.test's `PRINTED` holds them. The general
 integrity fix's `git restore --staged <file>` names a placeholder, no value. The decision is unchanged.
+
+## Amendment, 2026-11-15 - a value read from a project's files is not the kit's own, every restore ends its block, and the scan sees each shape and counts it
+
+The phase-2 review of the CLI output and escaping, round 4 (2026-11-15), findings 1, 2, 3, 4, 6, 11 and 12; findings 5,
+7, 8, 9 and 10 amend ADR-0218 the same day. Findings 2, 3, 4 and 6 are regressions of this record's decisions 3 and 8 and
+their words; finding 1 is a value decision 1 and the list called the kit's own; finding 12 fired the trigger "a shell the
+kit names found reading a value `printsInCommand` passes as something else". A bug fix under ADR-0117, done under the
+instruction and decisions this record cites: no flag, check, code, exit or file format is added. Words change: the
+commands BRIEF.md and the timeline name where research/kit.json holds a path no command can name, the commit gate's
+`fix` and handoff's remedies for the registered prior and for a file the commit deletes that the kit did not write,
+handoff's line-ending and altered remedies for a file of the project, a nested project's BLOCKED lines, and the package
+README's step for an identity value Git Bash would rewrite. Every other value a parser reads from a `--json` is unchanged.
+
+1. **A value read from a project's files is not the kit's own** (finding 1). Decision 1 counts the kit's folder among
+   the values the kit wrote, and the list put `documentCommand` among the kit's own; but `documentCommand` names the kit
+   path research/kit.json records (`projectKitPath`, ADR-0084), a file a clone, a pull request's branch or a package
+   carries, and brief.mjs and timeline.mjs wrote it into BRIEF.md's and TIMELINE.md's commands as it stood: a `kitPath`
+   holding `$(...)` and a backtick part ran both when the command was pasted into Git Bash, and the `$(...)` in Windows
+   PowerShell 5.1. The kit's own is what the kit computes in this process - a constant, a path of the corpus, the running
+   kit's folder, the machine config's path, a number it counted - never a value read from a project's files.
+   `documentCommand` names the recorded path only where `printsInCommand` holds for it, which its caller hands in, as
+   core.mjs imports no module above it: a leading `$HOME/`, ADR-0050's spelling of the standard install, is asked
+   without it, and a Windows path with its backslashes read as `/`, refused where two stand together, which sh reads as
+   one inside double quotes. Any other recorded path falls back to the running kit's spelling, as ADR-0084 decided for one
+   holding a newline or a double quote; brief.mjs and timeline.mjs hand in render.mjs's.
+2. **The registered prior is restored as a capture is** (finding 2). Decision 3's `capturePath` holds for one name
+   directly in research/raw/, not beginning with a dot, so research/PRIOR.md - the prior prior.mjs writes and chains into
+   the ledger - was no capture: handoff named it with no command and sent the builder to the collector machine, where
+   nothing restores a local edit or this checkout's line endings, and the gate's fix said to leave it as it is, after
+   which the gate blocked on the edited file. `writtenByKit` (handoff.mjs) holds for a capture and for research/PRIOR.md;
+   handoff's remedies and the gate's restore print a command for either, and the line-ending remedy asks for the
+   template's `research/*.md text eol=lf` where .gitattributes holds no line pinning the prior.
+3. **A file a commit deletes is put back by what stands on disk** (finding 3). For a staged deletion of a ledgered file
+   below research/raw/ that is no capture - a hand-made or received ledger's file in a subfolder, or a dot file - the
+   gate's fix said to leave it as it is, as a checkout would discard uncommitted work there, where nothing stood, and the
+   commit stayed blocked. Such a file is checked out with the rest where nothing stands on disk at it; where its copy
+   does (`git rm --cached`), `git restore --staged -- <file>` puts HEAD's back in the index alone and leaves the copy as
+   it is, or `git --literal-pathspecs restore --staged --pathspec-from-file=restore-names.txt` where no command can name
+   it. A file is still left as it is where an entry the commit drops names it and its copy stands on disk: restoring the
+   ledger brings the entry back and ends that block (decision 3's src/app.js). The freeze line's "a ledger naming a file
+   outside research/raw/" reads "a ledger naming a file the kit did not write".
+4. **A remedy for a file of the project says only what holds for it** (finding 4). With no file the kit wrote among the
+   files whose line endings changed, handoff's line-ending remedy printed "fix it here", a pin that reaches no file
+   outside research/, a closing paragraph about a checkout it did not print and "Going to the collector fixes nothing
+   here", around a note that sent the entry to the collector; the altered remedy said "a capture was changed AFTER its
+   fetch" above "it is no capture". The line-ending remedy prints its head and the note alone there; the note says the
+   file's text is the one the ledger recorded and this checkout changed its line endings, so a pin and a checkout of the
+   file again give back the recorded bytes, and for an edit that a checkout would discard the work there and the
+   recorded bytes come back from the last commit that holds them once that work is kept elsewhere. Neither sends the
+   file to the collector. The altered remedy's head speaks of "a file the ledger records" where the prior or such a file
+   is among those affected.
+5. **The scan sees each shape a printed command takes, and counts it** (finding 6). Decision 8's scan began a command
+   only at git and a word, at node, cd, rm, rmdir, del, tasklist, ps, sh, npm or npx before a quote or a value, at a
+   `--flag`, or at a template literal whose first word is a value, and took a value only after the words it matched, so
+   `npm install -g <the CLI's version>` in `fetchproof/lib/doctor.mjs` and `fetchproof/lib/transport.mjs`, `chmod +x
+   <hook>` in `fetchproof/lib/scaffold.mjs`, doctor's `FETCHPROOF_GATE_TIMEOUT=<seconds> git commit` and the sh form of
+   the lock refusals' delete in `fetchproof/lib/provenance.mjs` were printed unseen, and a segment a file printed twice
+   was counted once. The scan now begins a command at a program's name and a space (git, node, npm, npx, cd, rm, rmdir,
+   del, mv, cp, mkdir, chmod, kill, taskkill, tasklist, ps, sh, bash, Remove-Item), at a `--flag` before a value, at a
+   value before a quoted value anywhere in a line, or at an environment assignment; it follows a concatenation on one
+   line past its `+`, and counts every occurrence. A test runs it over a line of each shape. The four join the list as
+   the kit's own - the CLI's tested version, the kit's own hook, a number the kit counted - and the sh form with
+   `removal`'s rule; doctor's and the gate's words call the FETCHPROOF_GATE_TIMEOUT form sh's, and chmod's path is in
+   double quotes where it holds white space (ADR-0218, amended 2026-11-15). The guard is still asked of the file: one
+   listed for a guard must call it somewhere. Not seen still, and named: a command built across lines or from an array,
+   and one whose first word is a value printed bare, which a line scan cannot tell from a sentence. The package README's
+   command is both; render.test holds its bare `${flag} ${text}` by hand (`BY_HAND`).
+6. **A nested project's BLOCKED lines say where the findings' commands run** (finding 11). Decision 4 named the working
+   folder on the Fix and GATE_OFF lines and not in the findings above them, so a raw-spelling finding's `git mv
+   "research/raw/..."`, under "Fix: (from the repository's top level) cd <project> && ...", was run from the top level
+   and found no such file. A line under BLOCKED says each command a finding names runs from the project's folder, named
+   as the Fix line names it, and not from the top level.
+7. **The README names no value Git Bash would hand node rewritten** (finding 12). Decision 7 printed a value bare or in
+   double quotes where every shell read it as written; Git Bash, the shell of an agent's tool on Windows, reads
+   `--workflow /collect` as written and then rewrites the value as a path before node sees it (MSYS2's path conversion:
+   `/collect` reached node as `C:/Program Files/Git/collect`, `a=/b` as `a=B:/`, `_/x` as `_X:/`), and the package made
+   named another workflow. `gitBashKeeps` (artifact.mjs) keeps a value with no `:` before a single `/`, none of whose
+   parts - its start, and the text after each `=` - holds a `/` and begins with `-` or holds no ASCII letter or digit
+   before its first `/`. Any other gets the step with no command, which says why for each kind of value it lists. Over
+   5,031 values run through Git for Windows 2.55.0's bash (MSYS runtime 3.6.10) on 2026-11-15, it kept none of the 824
+   Git Bash rewrote and refuses 521 it left alone.
+
+The list, changed:
+
+- **The kit path research/kit.json records:** `documentCommand`'s recorded spelling in `fetchproof/lib/core.mjs` -
+  `printsInCommand`, which the caller hands in, else the running kit's spelling (ADR-0084). It leaves the kit's own.
+- **The rule (`printsInCommand`), added:** the lock refusals' sh form on Windows, `rm` or `rm -r` of the path with its
+  names joined by `/`, in `fetchproof/lib/provenance.mjs` (`removal`), which the scan now sees.
+- **The rule and Git Bash's (`gitBashKeeps`), else words and no command:** the README's `artifact.mjs create --<flag>
+  <value>` in `fetchproof/lib/artifact.mjs`, which leaves the rule's line; its bare value is held by hand.
+- **A file the kit wrote (`writtenByKit`: a capture or the registered prior) `safePathspec` passes, else the names file;
+  any other path named, with no command:** handoff's `git status --porcelain`, `git checkout HEAD`, `git log --oneline`
+  and `git rm --cached --quiet` in `fetchproof/lib/handoff.mjs`. The restore in `fetchproof/lib/gate.mjs` checks out the
+  ledger, such files and a file the commit deletes with nothing on disk there, and puts one the commit deletes whose
+  copy stands on disk back in the index alone (`git restore --staged -- <files>`), each where `safePathspec` passes it,
+  else through the names file.
+- **The kit's own, added:** `npm install -g <the CLI's tested version>` in `fetchproof/lib/doctor.mjs` and
+  `fetchproof/lib/transport.mjs`; `FETCHPROOF_GATE_TIMEOUT=<twice the time> git commit` in doctor.mjs; `chmod +x <the
+  kit's hook>` in `fetchproof/lib/scaffold.mjs`; the names file's `git --literal-pathspecs restore --staged` in gate.mjs.
+  The installer's line in doctor.mjs is `kitCommand`'s now, and the hook's Run line in `fetchproof/githooks/pre-commit`
+  names the kit's path in double quotes where it holds white space.
+- **Sentences that name a program, added:** auto-collect's "git index:" lines, in `fetchproof/lib/auto-collect.mjs`.
+
+render.test lists 90 occurrences of 74 segments in 24 files, where it listed 66 segments in 22.
+
+Rejected alternatives:
+
+- **`documentCommand` importing `printsInCommand`.** core.mjs is the layer below every other ("No module below this one
+  decides anything"), and render.mjs imports corpus.mjs, which imports core.mjs: a cycle. The caller hands the rule in.
+- **A recorded path no command can name refused where kit.json is read, or the brief written with no command.**
+  kit.json is a file the kit did not write here; the brief and the timeline still need a command to run, and ADR-0084's
+  fallback names one that runs on this machine.
+- **The prior pinned by its own name (`research/PRIOR.md text eol=lf`) alone.** The template's `research/*.md text
+  eol=lf` is the line a scaffolded project carries; either is taken as pinning it.
+- **`git checkout HEAD -- <file>` for every file a commit deletes.** It discards the copy on disk of a file deleted from
+  the index alone, edits and all, as the review's verifier found; `git restore --staged` keeps it.
+- **The scan widened to a value before a bare value** (`${a} ${b}`). Tried, it found 22 segments, 21 of them sentences
+  or lists (`${file} ${why}`, `${n} ${word}`); a list of sentences hides the one command among them, which is held by
+  hand.
+- **`printsInCommand` refusing a leading `/`, or `=/`.** It names absolute POSIX paths in the lock refusals, to `rm`,
+  which Git Bash does not rewrite for; Git Bash rewrites a native program's arguments, and of the values the list holds
+  only the README's reach one - node - in a form that may begin so.
+- **A leading `/` refused alone** (the review's first fix). `a=/b`, `_/x`, `-x/y` and `.:/x` were rewritten too.
+- **`MSYS2_ARG_CONV_EXCL=*` or `MSYS_NO_PATHCONV=1` before the README's command.** An assignment before a command is
+  sh's alone; cmd.exe and PowerShell read it otherwise, and the command is for every shell.
+
+Consequences:
+
+- BRIEF.md and the timeline name the recorded kit path only where every shell reads it as written; for a clone whose
+  kit.json holds `$(...)`, a backtick, `%` or two backslashes together they name the running kit's path, which runs on
+  this machine and may not on the next.
+- A registered prior that is edited or in another line ending gets the capture's commands; a file a commit deletes that
+  no capture is gets a command that ends the block.
+- A ledger entry naming a file of the project gets no command and no step to the collector.
+- A nested project's BLOCKED output is longer by a line.
+- A package whose workflow or ref Git Bash would rewrite - a leading `/`, or `/` after an `=` - gets the README step
+  with no command.
+- Preflight's verdicts do not move: printing only.
+
+Trigger to revisit, added: Git Bash found rewriting a value `gitBashKeeps` keeps; a value another listed command names
+to a native program found that may begin with `/`; a printed command found in a shape the scan does not see.
+
+Tests, offline, each red on 12f2d2c: a kitPath no command can name in the brief and the timeline (brief); the prior's
+restore in handoff's remedies (handoff) and the gate's (gate), a deleted file that is no capture restored by what stands
+on disk (gate), the line-ending remedy for a file of the project alone (handoff), the BLOCKED line of a nested project
+(staged-scope), the README step for a value Git Bash rewrites (artifact CLI), and the scan over each shape (render).
+Changed: the list (render), and the words "it is no capture" in the handoff and gate groups.

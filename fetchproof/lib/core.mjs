@@ -1598,13 +1598,22 @@ export function kitCommand(script, args = '') {
  * reaches node whole in PowerShell, bash and zsh on any machine with that install. A kit
  * anywhere else - a repository checkout - has only its real path. Compared by real path,
  * because node runs a symlinked kit from its target.
+ *
+ * The project's recorded spelling (`projectKitPath`) is a project file's text, which a clone, a pull request's branch or
+ * a received package carries, so it is named in the command only where every shell the kit names reads it as written, as
+ * every value a printed command embeds is (ADR-0273): a `kitPath` holding `$(...)` and a backtick part was written into
+ * BRIEF.md's and TIMELINE.md's commands, and pasted into Git Bash both ran, into Windows PowerShell 5.1 the `$(...)` (the
+ * phase-2 review of the CLI output and escaping, round 4, 2026-11-15, finding 1). The caller hands in render.mjs's
+ * `printsInCommand`, which this module, below every other, does not import - see `recordedInCommand`; a spelling it does not
+ * pass, and any spelling where none is handed in, falls back to the running kit's, as a newline or a double quote always
+ * did (ADR-0084).
  */
-export function documentCommand(script, args = '', { kit = fileURLToPath(new URL('..', import.meta.url)), home = homeDir(), root = null } = {}) {
+export function documentCommand(script, args = '', { kit = fileURLToPath(new URL('..', import.meta.url)), home = homeDir(), root = null, printsInCommand = null } = {}) {
   // The project's own spelling wins (ADR-0084): new-project records the --kit it wrote into
   // every scaffolded file, and a brief that named this machine's checkout instead sat in a
   // project whose AGENTS.md said $HOME (found 2026-09-28 on MoonAliza).
-  const recorded = root ? projectKitPath(root) : null;
-  if (recorded) return `node "${recorded}/bin/${script}"${args ? ` ${args}` : ''}`;
+  const recorded = root && printsInCommand ? projectKitPath(root) : null;
+  if (recorded && recordedInCommand(recorded, printsInCommand)) return `node "${recorded}/bin/${script}"${args ? ` ${args}` : ''}`;
   const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
   // A kit INSIDE the project - the kit's own repository, or a project that vendors it - travels
   // with the file, so it is spelled from the project root, where the kit's commands are run.
@@ -1631,6 +1640,21 @@ export function projectKitPath(root) {
     const value = parseJson(readText(path.join(root, ...PATHS.kit.split('/'))) ?? 'null')?.kitPath;
     return typeof value === 'string' && value.trim() && !/[\r\n"]/.test(value) ? value.trim() : null;
   } catch { return null; }
+}
+
+/**
+ * Whether a project's recorded spelling of the kit is named in `documentCommand`'s command, `node "<it>/bin/<script>"`:
+ * `printsInCommand` holds for it with its backslashes read as `/` - a Windows path, as new-project records on Windows
+ * by default (this machine's deployed kit) or from a `--kit` given there, which cmd.exe and PowerShell read as written
+ * in double quotes, and sh too, where a backslash escapes only `$`, the backtick, `"`, a line end and another
+ * backslash - and no two backslashes stand together, which sh reads as one there (a UNC path's `\\server`). A leading
+ * `$HOME/` is the travel spelling new-project's `--kit` documents, which sh and PowerShell expand and cmd.exe does not
+ * (ADR-0050); what follows it is asked the same.
+ */
+function recordedInCommand(recorded, printsInCommand) {
+  const backslash = String.fromCharCode(92);
+  const asked = recorded.startsWith('$HOME/') ? recorded.slice('$HOME/'.length) : recorded;
+  return !recorded.includes(backslash + backslash) && printsInCommand(asked.split(backslash).join('/'));
 }
 
 /** `node "$HOME/.agents/fetchproof/bin/<script>"`: the standard install, spelled for any reader's shell (ADR-0050). */

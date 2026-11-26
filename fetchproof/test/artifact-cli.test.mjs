@@ -668,6 +668,25 @@ test('README-FIRST names an identity value in the re-package command only where 
   assert.ok(hostile.includes(`${'```'}\nref "a'$(echo pwned > marker)'"\n${'```'}`), hostile);
 });
 
+// The phase-2 review of the CLI output and escaping, round 4, 2026-11-15, finding 12: Git Bash, the shell of an agent's
+// tool on Windows, rewrites an argument that looks like a POSIX path before node sees it - `--workflow /collect` reached
+// node as `C:/Program Files/Git/collect`, `a=/b` as `a=B:/` - and the README printed such a value, so the package the
+// command made named another workflow. Such a value gets the step that prints no command, and the step says why
+// (ADR-0273, amended 2026-11-15).
+test('README-FIRST prints no re-package command for an identity value Git Bash would hand node rewritten', () => {
+  const readme = (overrides) => createArtifact({ root: collectedProject(), ...IDENTITY, clientRef: 'job-g', ...overrides })
+    .entries.find((entry) => entry.name === 'README-FIRST.md').data.toString('utf8');
+  for (const workflow of ['/collect', 'a=/b', '_/x']) {
+    const text = readme({ workflow });
+    assert.doesNotMatch(text, /artifact\.mjs" create/, text);
+    assert.ok(text.split('\n').join(' ').includes('holds a value that Git Bash may hand node rewritten as a path'), text);
+    assert.ok(!text.includes('PowerShell or sh would not read as written'), text);
+    assert.ok(text.includes(`${'```'}\nworkflow ${JSON.stringify(workflow)}\n${'```'}`), text);
+  }
+  const kept = readme({ workflow: '.github/workflows/collect.yml' });
+  assert.match(kept, /--workflow \.github\/workflows\/collect\.yml --run-id /, kept);
+});
+
 // Found 2026-09-27: `create --commit abc` wrote the package, then said the package it had just
 // written did not validate, and left it on disk. A bad identity field is refused first.
 test('create refuses an identity the manifest schema would reject, and writes nothing', () => {

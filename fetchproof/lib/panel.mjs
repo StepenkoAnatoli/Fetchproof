@@ -30,6 +30,7 @@ import { KIT_HOME, configPath, readMachineConfig, saveConfig, repoTopLevel } fro
 import { SEARCH_KEY } from './transport.mjs';
 import { createAutoCollect, execFile } from './auto-collect.mjs';
 import { REQUESTS_DIR, saveAutoCollect } from './requests.mjs';
+import { printableLine } from './render.mjs';
 
 const SELF_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const PANEL_KIT_ROOT = path.resolve(SELF_DIR, '..');
@@ -92,6 +93,12 @@ export function projectTopic(project) {
  * pasted to it. It restates the kit's rule, not a new one: the collector collects, the
  * builder builds, and a missing fact goes back to the collector (AGENTS.md, ADR-0010).
  * Commands are spelled for the standard install, because the text travels (ADR-0050).
+ *
+ * The topic is plan.json's, which a builder's request (`topic`, through auto-collect) or a clone writes, and it is named
+ * as `printableLine` prints it, as every other printer of a topic does. It was named raw, so a topic holding U+2028
+ * set a line of its own among the numbered steps for a reader that ends a line there, and tag characters carried text
+ * no one sees on screen into the text pasted to an agent (the phase-2 review of the CLI output and escaping, round 4,
+ * 2026-11-15, finding 9; ADR-0218, amended 2026-11-15).
  */
 export function builderInstructions({ topic = '', brief = false } = {}) {
   const collector = [
@@ -115,7 +122,7 @@ export function builderInstructions({ topic = '', brief = false } = {}) {
     '  git push',
   ];
   const builder = [
-    `You are the BUILDER for this project${topic ? `: "${topic}"` : ''}. Begin phase 2 only after the collector's review and the checks below succeed.`,
+    `You are the BUILDER for this project${topic ? `: "${printableLine(topic)}"` : ''}. Begin phase 2 only after the collector's review and the checks below succeed.`,
     '1. Pull or clone the repository. Declare this machine a builder, once:',
     `     ${homeCommand('install-hooks.mjs', '--role builder')}`,
     '2. Check the corpus arrived whole - it must exit 0:',

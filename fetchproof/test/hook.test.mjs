@@ -483,6 +483,52 @@ test('a kit that cannot load is decided by the posture: allowed with a line when
   assert.match(closed.stderr, /BLOCKING \(fail-closed\)/);
 });
 
+// The phase-2 review of the CLI output and escaping, round 4, 2026-11-15, finding 7: where the hook decides alone - the
+// kit not deployed, node missing, the watchdog fired - its line said "Run: node $KIT_HOME/bin/doctor.mjs" bare, so a kit
+// home holding a space (a Windows profile folder named `Ann Lee`) split the path, and pasted into bash, PowerShell or
+// cmd.exe node found no module. The path is in double quotes where it holds white space, as the kit's own commands name
+// it, and bare otherwise (ADR-0218, amended 2026-11-15).
+test("where the hook decides alone, its Run line names the doctor in double quotes when the kit home holds white space", () => {
+  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
+  const dir = plainRepo();
+  const absent = path.join(tempDir(), 'absent.json');
+  for (const name of ['Ann Lee', 'annlee']) {
+    const home = path.join(tempDir('fp-hook-home-'), name, 'kit');
+    const open = runHook(dir, { env: { FETCHPROOF_HOME: home, FETCHPROOF_CONFIG: absent } });
+    assert.equal(open.status, 0, `${open.stdout}${open.stderr}`);
+    const doctor = `${home.split(path.sep).join('/')}/bin/doctor.mjs`;
+    const named = /\s/.test(doctor) ? `"${doctor}"` : doctor;
+    assert.ok(open.stderr.includes(`allowing this commit (fail-open). Run: node ${named}${CH(10)}`), open.stderr);
+    if (name === 'Ann Lee') assert.ok(named.startsWith('"'), 'a kit home holding a space was named bare');
+  }
+});
+
+// The same review, findings 6 and 7: the fix for a hook git cannot execute named its path bare, so a kit home holding a
+// space split it. It is in double quotes there (ADR-0218, amended 2026-11-15). The platform is set to linux in a child,
+// where the mode bits are read, so every host runs it.
+test('a hook git cannot execute gets a chmod naming its path in double quotes where it holds white space', () => {
+  const files = ['Ann Lee', 'annlee'].map((name) => path.join(tempDir('fp-hook-mode-'), name, 'pre-commit'));
+  for (const file of files) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    writeText(file, `#!/bin/sh${CH(10)}`);
+    fs.chmodSync(file, 0o644);
+  }
+  const script = `
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    const { hookExecutability } = await import(${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib', 'scaffold.mjs')).href)});
+    process.stdout.write(JSON.stringify(process.argv.slice(1).map((file) => hookExecutability(file))));
+  `;
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', script, ...files], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
+  let states = null;
+  try { states = JSON.parse(child.stdout); } catch { /* the child answered nothing: its status and stderr say why */ }
+  assert.ok(Array.isArray(states), `exit ${child.status}: ${child.stderr}`);
+  files.forEach((file, at) => {
+    assert.equal(states[at].reason, 'not-executable', JSON.stringify(states[at]));
+    assert.equal(states[at].fix, /\s/.test(file) ? `chmod +x "${file}"` : `chmod +x ${file}`, JSON.stringify(states[at]));
+  });
+  assert.ok(states[0].fix.includes('"'), 'a path holding a space was named bare');
+});
+
 // The phase-2 review of the gates and hooks, round 3 (2026-11-15), finding 9: a node on PATH that cannot start - a version
 // manager's shim with no version set (asdf exits 126), a NODE_OPTIONS this node refuses (exit 9) - stopped before the
 // gate ran, and the hook passed its exit on: every commit in every repository on the machine refused, a fail-open one's

@@ -382,11 +382,20 @@ Start by opening:
  * cmd.exe and end at a quote in PowerShell and sh - a ref \`a'$(...)'\` ran what it held when the
  * command was pasted (the phase-2 review of the CLI output and escaping, round 3, 2026-11-14;
  * ADR-0273). Such a value is in \`refused\`, by the manifest's name for it, and \`line\` is null.
+ *
+ * A value Git Bash may hand node rewritten is refused as well, bare or quoted (\`gitBashKeeps\`, below): every shell
+ * read \`--workflow /collect\` as written, and Git Bash handed node \`C:/Program Files/Git/collect\`, which the
+ * package made recorded (the phase-2 review of the CLI output and escaping, round 4, 2026-11-15, finding 12; ADR-0273,
+ * amended 2026-11-15).
  */
 function repackageArgs({ clientRef, repository, ref, commit, workflow, workflowRunId, runAttempt, apiVersion, runUrl, htmlUrl }) {
   const refused = [];
   const word = (flag, key, value) => {
     const text = String(value);
+    if (!gitBashKeeps(text)) {
+      refused.push([key, text]);
+      return null;
+    }
     if (/^[A-Za-z0-9._\/:@+-]+$/.test(text) && !/^[-+@]/.test(text)) return `${flag} ${text}`;
     if (printsInCommand(text)) return `${flag} "${text}"`;
     refused.push([key, text]);
@@ -403,15 +412,40 @@ function repackageArgs({ clientRef, repository, ref, commit, workflow, workflowR
   return { line: refused.length ? null : args.join(' '), refused };
 }
 
+// Whether Git Bash, the shell of an agent's tool on Windows, hands a native program - node, here - the value as written.
+// MSYS2 rewrites an argument "that look[s] like Unix paths" before such a program sees it, quoted or not, and "in
+// corner cases converts arguments that look like Unix paths while they are not" (MSYS2's Filesystem Paths page, read
+// 2026-11-15; its example, `--dir=/foo` made `--dir=C:/msys64/foo`). Run 2026-11-15 in Git for Windows 2.55.0's bash
+// 5.3 (MSYS runtime 3.6.10): `/collect` reached node as `C:/Program Files/Git/collect`, `/a` as `A:/`, `a=/b` as
+// `a=B:/`, `_/x` as `_X:/`, `-x/y` as `-xY:/` and `.:/x` as a Windows path list. Kept: a value with no `:` before a
+// single `/`, none of whose parts - its start, and the text after each `=` - holds a `/` and begins with `-` or holds no
+// ASCII letter or digit before its first `/`. Over 5,031 values run so, the rule kept none of the 824 Git Bash rewrote,
+// and refuses 521 it left alone; a value it refuses is named with no command, as one a shell reads otherwise is.
+// `printsInCommand` keeps a leading `/`, which an absolute POSIX path - a lock's, named to `rm` - begins with.
+function gitBashKeeps(text) {
+  return !/:[/](?![/])/.test(text) && text.split('=').every((part) => {
+    const slash = part.indexOf('/');
+    return slash === -1 || (/[A-Za-z0-9]/.test(part.slice(0, slash)) && !part.startsWith('-'));
+  });
+}
+
 const FENCE = '```';
 /** The README's re-package step: the command where \`repackageArgs\` prints one, else the values no command names. */
 function repackageStep(source) {
   const { line, refused } = repackageArgs(source);
   if (line) return ['From this folder, the one holding this file:', '', FENCE, homeCommand('artifact.mjs', line), FENCE].join('\n');
-  return ['No command is printed for it: the identity this package arrived with holds a value that cmd.exe,',
-    'PowerShell or sh would not read as written, so a pasted command could run part of it. From this folder,',
-    'run `artifact.mjs create --root project --output reviewed.zip` with its identity flags, each value as',
-    '`manifest.json` holds it and quoted as your shell reads it; the values no command names:', '', FENCE,
+  // Why, for each kind of value refused: one a shell reads otherwise, and one every shell reads as written that Git Bash
+  // may hand node rewritten (`gitBashKeeps`), for which the shells' words were untrue (round 4, finding 12).
+  const read = refused.some(([, value]) => !printsInCommand(value));
+  const rewritten = refused.some(([, value]) => printsInCommand(value));
+  return [
+    ...(read ? ['No command is printed for it: the identity this package arrived with holds a value that cmd.exe,',
+      'PowerShell or sh would not read as written, so a pasted command could run part of it.'] : []),
+    ...(rewritten ? [`${read ? 'It also holds' : 'No command is printed for it: the identity this package arrived with holds'} a value`,
+      'that Git Bash may hand node rewritten as a path - one beginning with /, or with / after an =, among them - so',
+      'a pasted command could make a package that names another.'] : []),
+    'From this folder, run `artifact.mjs create --root project --output reviewed.zip` with its identity flags, each',
+    'value as `manifest.json` holds it and quoted as your shell reads it; the values no command names:', '', FENCE,
     ...refused.map(([key, value]) => `${key} ${printableLine(JSON.stringify(value))}`), FENCE].join('\n');
 }
 

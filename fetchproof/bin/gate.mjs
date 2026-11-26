@@ -321,7 +321,15 @@ for (const v of blocked) {
 research gate: BLOCKED${where(v)} - ${printableLine(verdict.reason)}
 
 `);
-  for (const finding of verdict.findings.slice(0, 10)) {
+  // A project below the top level names its files from its own folder, and so do its findings - a raw-spelling finding's
+  // `git mv "research/raw/..."` among them - so a line says where their commands run: under a Fix line reading "(from the
+  // repository's top level) cd <project> && ...", the `git mv` was run from the top level and found no such file (the
+  // phase-2 review of the CLI output and escaping, round 4, 2026-11-15, finding 11; ADR-0273, amended 2026-11-15).
+  const findings = verdict.findings.slice(0, 10);
+  if (v.project && findings.length) {
+    process.stderr.write(`  Each command a finding names runs from ${typed(v.project)}, the project's folder, not from the repository's top level.\n`);
+  }
+  for (const finding of findings) {
     process.stderr.write(`  ${finding.severity}  ${finding.check}/${finding.rule}  ${printableLine(finding.detail ?? '')}\n`);
   }
   // A project below the cwd is where its fix runs, and its GATE_OFF is its own (#309). The fix quotes what the gate judged

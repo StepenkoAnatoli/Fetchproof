@@ -5,6 +5,7 @@
 
 import { PATHS, resolve, writeText, nowIso, appendLine, documentCommand, compareText, ownPath } from './core.mjs';
 import { readCorpus, escapeRawHtml } from './corpus.mjs';
+import { printsInCommand } from './render.mjs';
 
 /**
  * The gate records through here, so nothing else has to know where the log lives. The log is the project's own file or
@@ -72,7 +73,7 @@ export function renderTimeline(root, { corpus = null } = {}) {
     '# Timeline',
     '',
     'Derived, chronological, and deliberately outside the chain: a review aid, never part',
-    `of a gate decision. Regenerate with \`${documentCommand('timeline.mjs', '', { root })}\`.`,
+    `of a gate decision. Regenerate with \`${documentCommand('timeline.mjs', '', { root, printsInCommand })}\`.`,
     '',
     '| When | What | Detail |',
     '|---|---|---|',

@@ -5470,20 +5470,38 @@ export function misspellingFix({ cited, file, named }, { repository = null } = {
 const JOINERS = /\p{Join_Control}/gu;
 
 /**
- * Why two spellings a line can show as one name are two, in words, or '': they are one string once each is put in NFC
- * and its joiners are dropped. A finding prints a joiner as typed, and a composed letter and its decomposed spelling look
- * the same in every printer, so the fix read "rename X to X" in preflight's table, the commit gate's lines, the edit
- * hook's reason and handoff's findings, and a decomposed pair so in handoff's remedy as well (the phase-2 review of the
- * CLI output and escaping, round 3, 2026-11-14, finding 5; ADR-0218, amended 2026-11-14). The names stay as they are.
+ * Why two spellings of one name are two, in words, or '': they are one string once each has its joiners dropped and is
+ * put in NFKC. A finding prints a joiner as typed, and a composed letter and its decomposed spelling look the same in
+ * every printer, so the fix read "rename X to X" in preflight's table, the commit gate's lines, the edit hook's reason
+ * and handoff's findings, and a decomposed pair so in handoff's remedy as well (the phase-2 review of the CLI output and
+ * escaping, round 3, 2026-11-14, finding 5; ADR-0218, amended 2026-11-14). The words compared NFC forms, so two
+ * spellings one compatibility form apart - a no-break space and a space, a micro sign and a Greek mu - still read so with
+ * no words, and they called a canonical singleton and its letter (the Kelvin sign and K) "a letter composed in one and
+ * decomposed in the other", which neither is (round 4, 2026-11-15, finding 8; ADR-0218, amended 2026-11-15). They name
+ * a compatibility form where NFC leaves the two apart, without "a line can show them as one name" (a superscript two
+ * and a two print apart, and the Hangul fillers U+3164 and U+1160 as two escapes); a letter composed in one and
+ * decomposed in the other only where one spelling is in NFC and the other in NFD; and canonically equivalent characters
+ * otherwise. No character `printable` escapes has a canonical decomposition or a combining class but 0, or is part of
+ * another's NFC (checked over every code point, Node 24.20.0, Unicode 17.0), so two canonically equivalent spellings
+ * hold the same escapes in the same places. The names stay as they are.
  */
 function alikeWords(a, b) {
-  const plain = (text) => text.normalize('NFC').replace(JOINERS, '');
-  if (a === b || plain(a) !== plain(b)) return '';
-  const joiner = a.normalize('NFC') !== b.normalize('NFC');
-  const form = a.replace(JOINERS, '') !== b.replace(JOINERS, '');
-  const how = joiner && form ? 'in Unicode form and by a zero-width joiner or non-joiner, U+200D or U+200C,'
-    : joiner ? 'by a zero-width joiner or non-joiner, U+200D or U+200C,' : 'in Unicode form, a letter composed in one and decomposed in the other,';
-  return `the two spellings differ only ${how} so a line can show them as one name; handoff --json lists both as they are, in misspelled`;
+  const drop = (text) => text.replace(JOINERS, '');
+  const [x, y] = [drop(a), drop(b)];
+  if (a === b || x.normalize('NFKC') !== y.normalize('NFKC')) return '';
+  const nfc = (text) => text.normalize('NFC');
+  const nfd = (text) => text.normalize('NFD');
+  const compatible = nfc(x) !== nfc(y);
+  const ways = [];
+  if (compatible) ways.push('by a compatibility form, such as a no-break space for a space or a micro sign for a Greek mu');
+  else if (x !== y) {
+    ways.push((nfc(x) === x && nfd(y) === y) || (nfd(x) === x && nfc(y) === y)
+      ? 'in Unicode form, a letter composed in one and decomposed in the other'
+      : 'in Unicode form, by canonically equivalent characters, such as the Kelvin sign for a K');
+  }
+  if (a.normalize('NFKC') !== b.normalize('NFKC')) ways.push('by a zero-width joiner or non-joiner, U+200D or U+200C');
+  return `the two spellings differ only ${ways.join(', and ')}${compatible ? '' : ', so a line can show them as one name'}; `
+    + 'handoff --json lists both as they are, in misspelled';
 }
 
 /** The rename of `misspellingFix`: the first segment `file` and `named` part at, in two steps, with or without git. */

@@ -201,13 +201,16 @@ export function printableLine(text, options) {
 // selectors, the Hangul fillers, the tag characters, the combining grapheme joiner, the invisible operators U+2061 to
 // U+2064, the deprecated format characters U+206A to U+206F, the Mongolian vowel separator, the language tag U+E0001, the
 // shorthand and musical format controls - but for the joiners (`Join_Control`), which Persian's words and an Indic
-// conjunct are spelled with, and four format characters that stand alone between two graphemes, lay the text out and
-// spell nothing: the zero-width space, the word joiner, the byte-order mark and the soft hyphen. A run of tag characters
+// conjunct are spelled with, and four format characters that lay the text out between two graphemes: the zero-width
+// space, the word joiner, the byte-order mark and the soft hyphen. A run of tag characters
 // behind one letter spells ASCII no one sees, and one of variation selectors a byte each; both printed raw in the Fix and
 // GATE_OFF lines and in "Judged by" (the phase-2 review of the CLI output and escaping, round 2, 2026-11-13, finding 3).
 // The class kept 24 format characters typed past those four and the joiners - a run of them spells a sentence in hex, a
 // character a digit - and the lock refusals, which name the working folder as it is where this holds, printed such a
-// folder raw where they had escaped it (round 3, 2026-11-14, finding 3; ADR-0218, amended 2026-11-14).
+// folder raw where they had escaped it (round 3, 2026-11-14, finding 3; ADR-0218, amended 2026-11-14). One of the four,
+// or one joiner, spells nothing alone, but a run of them spells a text as well - in base 4, or in base 2 - for a reader
+// that decodes it, and the words said they "spell nothing" (round 4, 2026-11-15, finding 10). They print as typed as
+// ADR-0218's second, fifth and seventh amendments decided, which is the owner's to reverse (amended 2026-11-15).
 const UNTYPED = /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}\p{Cs}[\p{Default_Ignorable_Code_Point}--[\p{Join_Control}\u00AD\u200B\u2060\uFEFF]]]/v;
 // An emoji Unicode recommends (UTS #51's RGI emoji set: emoji-sequences.txt and emoji-zwj-sequences.txt) is one picture,
 // and what its sequence holds - an emoji's U+FE0F, a subdivision flag's tag characters - hides nothing: such a folder

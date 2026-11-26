@@ -557,6 +557,36 @@ test('the brief and the timeline spell the kit the way the project was scaffolde
   }
 });
 
+// The phase-2 review of the CLI output and escaping, round 4, 2026-11-15, finding 1: research/kit.json is a project file a
+// clone, a pull request's branch or a package carries, and brief.mjs and timeline.mjs wrote its kitPath into the commands
+// of BRIEF.md and TIMELINE.md as it stood - one holding `$(...)` and a backtick part ran both when the command was pasted
+// into Git Bash. The recorded spelling is named only where every shell the kit names reads it as written; any other falls
+// back to the running kit's (ADR-0273, amended 2026-11-15; ADR-0084).
+test('a kitPath the project records is named in the brief and the timeline only where every shell reads it as written', async () => {
+  const { renderTimeline } = await import('../lib/timeline.mjs');
+  const { documentCommand } = await import('../lib/core.mjs');
+  const B = String.fromCharCode(92);
+  const dir = makePassingProject();
+  const kit = JSON.parse(readText(resolve(dir, PATHS.kit)));
+  const written = (kitPath) => {
+    writeText(resolve(dir, PATHS.kit), `${JSON.stringify({ ...kit, kitPath }, null, 2)}\n`);
+    renderBrief(dir, { force: true });
+    renderTimeline(dir);
+    return [readText(resolve(dir, PATHS.brief)), readText(resolve(dir, PATHS.timeline))];
+  };
+  for (const kitPath of ['D:/kit$(touch marker)', 'D:/kit`touch marker`', 'D:/%PATH%/kit', `${B}${B}server${B}share${B}kit`, '-x/kit', '$HOMEX/kit']) {
+    const [brief, timeline] = written(kitPath);
+    assert.ok(!brief.includes(kitPath) && !timeline.includes(kitPath), `${kitPath} was written into a command`);
+    assert.ok(brief.includes(documentCommand('brief.mjs')), `${kitPath}: the brief does not name the running kit:\n${brief}`);
+    assert.ok(timeline.includes(documentCommand('timeline.mjs')), `${kitPath}: the timeline does not name the running kit:\n${timeline.slice(0, 400)}`);
+  }
+  for (const kitPath of ['$HOME/.agents/fetchproof', ['C:', 'Users', 'Ann Lee', '.agents', 'fetchproof'].join(B)]) {
+    const [brief, timeline] = written(kitPath);
+    assert.ok(brief.includes(`node "${kitPath}/bin/brief.mjs"`), `${kitPath} was not kept in the brief`);
+    assert.ok(timeline.includes(`node "${kitPath}/bin/timeline.mjs"`), `${kitPath} was not kept in the timeline`);
+  }
+});
+
 test('a new project records the spelling it was scaffolded with', async () => {
   const { scaffoldProject } = await import('../lib/scaffold.mjs');
   const { tempDir } = await import('./harness.mjs');
