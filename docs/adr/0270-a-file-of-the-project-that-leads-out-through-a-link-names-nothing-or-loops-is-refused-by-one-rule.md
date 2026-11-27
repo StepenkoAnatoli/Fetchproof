@@ -213,10 +213,13 @@ Decided:
 1. **The system resolves the pair first** (C70-F1 to F3). `leadsOut` resolves the root and the nearest thing on disk at
    the name by `fs.realpathSync.native`, the system's own final path, given for the root and the name alike whatever
    spelling reached them - the device forms, a junction to a volume-GUID target and a share of the machine's own drive
-   among them, as measured - and judges by its answer. Where the system's cannot resolve the root, or refuses to look at the
-   name, both are resolved by Node's (`realRoot`, ADR-0220, serves that pair). A link names nothing only where an engine
-   says nothing is there (ENOENT, ENOTDIR); ELOOP is a loop. A folder the system resolves elsewhere is named as the link
-   on the path. `realPath` is Node's, then the system's where Node's fails.
+   among them, as measured - and judges by its answer (corrected in place, 2026-11-27, by the last amendment below: over
+   a share the system names a junction whose target is on another volume by its own name, and for some seconds after
+   such a look every junction there, so under a root it names by a share a link so named is not known, `unresolved`).
+   Where the system's cannot resolve the root, or refuses to look at the name, both are resolved by Node's (`realRoot`,
+   ADR-0220, serves that pair). A link names nothing only where an engine says nothing is there (ENOENT, ENOTDIR);
+   ELOOP is a loop. A folder the system resolves elsewhere is named as the link on the path. `realPath` is Node's, then
+   the system's where Node's fails.
 2. **A project folder neither resolves, or a name neither can place, is not the project's own:** `unresolved`, refused
    `LINK_OUT` - "<file> cannot be judged - the system gives no real path for it or for the project's folder, so where it
    leads is not known", "open the project by its drive path, then run again" (with the link to replace, where one is
@@ -361,7 +364,9 @@ Decided:
    of its folder reached through no link (`copyTree`): a link that stays inside the folder is left, with what it names.
 2. **The readers ask by the rule's pair** (F2, C75-F5, C75-F8). `realInside` resolves the root and the file by one
    engine - the system's, and Node's where the system cannot resolve the root (`realPair`) - so the captures' reading,
-   the cache, `verifyLedger`, evidence-context, the package walk and `readAuditFile` judge as the rule does. ADR-0220's
+   the cache, `verifyLedger`, evidence-context, the package walk and `readAuditFile` judge as the rule does (corrected in
+   place, 2026-11-27, by the amendment below: from a working folder spelled as the share of its drive, the rule's pair
+   read a junction to another volume as a folder of the project, and the readers read it with it). ADR-0220's
    test counts both engines: each file is resolved once, Node walks the root once, and the system's resolution of the
    root - one call, no walk - is made once a file, never once an entry.
 3. **A name the system cannot place under a root it resolved is not known** (C75-F8): there, any failure but a refused
@@ -378,8 +383,10 @@ Decided:
    call spelled `fs.<call>(` of a function that writes, each call of a function that writes the path its caller hands
    it, by its own name, and each call of a name such a function is bound to - a default parameter, a const - in the
    function that binds it; such a function handed on any other way, outside a function of that kind, fails it, as an
-   fs writer does. browser-transport's two removals of the render's folder are pinned, the temporary folder's. A write
-   spelled otherwise - fs reached by brackets, a program the kit runs - is not seen.
+   fs writer does (corrected in place, 2026-11-27, by the amendment below: a name bound at a module's top level, or in
+   one function and called in another, was counted nowhere, and a property bound to such a function was taken for
+   such a name, whose calls were never counted). browser-transport's two removals of the render's folder are pinned,
+   the temporary folder's. A write spelled otherwise - fs reached by brackets, a program the kit runs - is not seen.
 7. **A test reaches each branch** (C75-F6): `corpus.test.mjs` answers for both engines and restores them - both failing
    at the name, the system alone failing there (EISDIR, ENOTSUP, EINVAL), the system failing at the root, a refused
    look, neither resolving the root - and checks the rule's answer, `ownPath`'s refusal and the bundle's words.
@@ -412,10 +419,11 @@ Rejected alternatives:
 Consequences:
 
 - **Preflight verdicts move.** Captures behind a junction to a volume-GUID or GLOBALROOT target, the project's own to the
-  readers before, are outside - `capture-outside`, `raw-outside` - and evidence-context reads none; from a working folder
-  spelled as the share of its drive, captures behind an in-project junction, outside to the readers before, are the
-  project's own, and the gate passes them; a name the system gives no real path for under a root it resolves fails
-  `unresolved`, where Node's walk read it.
+  readers before, are outside - `capture-outside`, `raw-outside` - and evidence-context reads none (corrected in place,
+  2026-11-27, by the amendment below: from the drive's spelling; from the share of the drive, one to another volume was
+  still read); from a working folder spelled as the share of its drive, captures behind an in-project junction, outside
+  to the readers before, are the project's own, and the gate passes them; a name the system gives no real path for
+  under a root it resolves fails `unresolved`, where Node's walk read it.
 - A plain install over a bound project with a link in a skill folder that leaves it names the project failed, in the
   words of decision 1, and writes nothing there; `--into` such a project, and a deploy over a kit home or a personal skill
   folder with a link out of it, are refused, exit 2, nothing written.
@@ -441,3 +449,118 @@ Consequences:
 
 Trigger to revisit, added: a write the pin cannot see found in the kit - then the pin reads the modules' syntax, not
 their lines; a bound skill folder that is itself a link inside the project found written over a file of the project.
+
+## Amendment, 2026-11-27 - under a share, a link the system names by its own name is not known, the package walk resolves as `realPath` does, and the pin reads a module twice
+
+Round 10 of the phase-2 review of the locks (2026-11-27, fresh eyes on `ba70b9c`, the amendment above as built; the
+area's last round, by the owner's cap of 2026-11-26) found these gaps, each confirmed by run by its reviewer and its
+verifier on Windows 11, Node 24.20.0, and driven again on this change - links and junctions made only inside scratch
+folders:
+
+- **F1 (low, data; a regression of the amendment above).** From a working folder spelled as the share of its own drive,
+  the system names a junction whose target is on another volume by its own name - MS-SMB2 3.3.5.20.1: the server
+  refuses the normalized name of a path that is not under the share's own folder, and the client then builds the name
+  from the path's own parts - and for some ten seconds after any such look through the share, by any process, every
+  junction there, one to the same volume too (measured; each look keeps it open). `realPair` took that answer as it
+  came: with research/raw such a junction, the corpus read the captures on the other volume, evidence-context printed
+  an excerpt of one into an agent's context, and the package walk packed them, where the drive's spelling refuses all
+  three, and so did `6598934`, whose Node walk read the junction's target. Decision 1 of the first amendment above and
+  decision 2 of the second said otherwise (corrected in place).
+- **F2 (low, data; older than this ADR's last amendment).** The same answer passed the collector's checks before the
+  spend, so with research/raw such a junction a page was paid for and its capture and ledger entry written in the
+  folder the junction named, outside the project; and it passed a deploy's judgement of a project bound by the share
+  spelling (`treeRefusal`) and the mirror's own check (`copyTree`), so a plain install removed the operator's files
+  through a set skill's junction.
+- **F4 (low; older than this ADR).** The package walk's cycle check resolved each folder by Node's walk, which cannot
+  walk a working folder spelled with the long-path prefix (EISDIR), in the volume-GUID form (EISDIR) or the GLOBALROOT
+  form (ENOENT): `artifact create` from one packaged nothing and printed the walk's error, though decision 1 of the first
+  amendment above judges those spellings.
+- **F5 (low, words; a regression of the amendment above).** Decision 6's scan forgot at each function the names a writer
+  was bound to, and read a property as such a name: a writer bound at a module's top level, or in one function and
+  called in another, or bound to a property, passed the pin unpinned, though the decision said such a writer is counted
+  or fails (corrected in place).
+
+Decided:
+
+1. **Under a root the system names by a share, a link it names by its own name is not known** (F1, F2; `blindLink` in
+   `core.mjs`). Where the system resolves the root and the name and puts the name in the project, and the root's real
+   path is a share's - two backslashes, not the long-path form - the path from the name up to the root is looked at: a
+   link `lstat` sees, or a folder on another volume than the folder above it (a junction whose target is spelled in the
+   volume-GUID form, which Node reads as a folder), whose real path is its folder's real path and its own name, is one
+   the system did not resolve. `leadsOut` answers `unresolved` with that link - "cannot be judged - the system gives no
+   real path for the link ..., so where it leads is not known", "replace the link ... with what it names, or open the
+   project by its drive path" - and `realPair` gives no pair, so `realInside` answers outside. So the readers, the
+   package walk and the audits' readings read nothing behind it; the collector refuses it before anything is fetched; a
+   deploy names a project bound by the share spelling failed before its mirror removes anything (the mirror's own check
+   needs no change once the judgement refuses first); export-warc, artifact create and the scaffold refuse it. A root of
+   any other kind makes no extra call.
+2. **The package walk's cycle check resolves each folder as `realPath` does** (F4): Node's walk with the long-path prefix
+   dropped, and the system's where that walk cannot go, so from each spelling the rule judges the walk lists what it
+   lists from the drive's, a link back to a folder above is refused and one to a sibling folder packaged.
+3. **The pin reads each module twice** (F5): once for every name a writer is bound to anywhere in it - a default
+   parameter, a const, an assignment, in a function or at its top level - and once for the calls, in every function,
+   each counted as that function's own. A writer bound to a property or an object's key is a writer handed on as a
+   value, and fails. A name a writer is bound to and then handed on itself is not followed: the calls of the function
+   it is handed to are counted where that function binds the name it calls to the writer too, as browser-transport's
+   `retryLeftBehind`, handed `renderGuarded`'s `remove`, binds its own `remove` to `removeRetrying`.
+
+**Freeze (ADR-0117).** No command, flag, configuration key, error code or file format is added: `unresolved` for one more
+case, under a share. The freeze is lifted for it by the owner's instruction of 2026-11-06 to do every fix the audits and
+the reviews found (the brief `fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words") and the owner's decisions
+of 2026-11-08 (`fetchproof-audit-rest-owner-decisions.md`, D4: keep the freeze, record the lift per item).
+
+Rejected alternatives:
+
+- **A link on the path judged by `lstat` alone** (the reviewer's fix for F1). A junction whose target is spelled in the
+  volume-GUID form is a folder to Node's `lstat`, so one to another volume was still read; its volume, against the
+  volume of the folder above it, finds it.
+- **Each folder on the path judged by its folder's listing**, whose link type marks every junction. It closes the limit
+  kept below, but a judgement from a share cost about five and a half times what it did, a folder that is a reparse point
+  of another kind - a cloud-files placeholder - would be refused under a share, and the suite's own share checks would
+  turn on whether a look elsewhere had opened the window.
+- **Node's walk for a root the system names by a share.** It reads an in-project junction's target in the drive's
+  spelling, outside the share's: every capture behind one was outside to the readers, and each run paid for its page
+  again (round 9's F2, which decision 2 of the amendment above closed).
+- **Refusing every link under a share.** A link that stays inside the project harms nothing (ADR-0076), and a share is a
+  working folder people use (the first amendment above); only while a window is open is an in-project junction refused.
+- **The system's resolution first for the cycle check** (the reviewer's variant for F4). From the share, in the window,
+  the system names a looping junction by its own name at every level: the walk went dozens of levels down for 85 s,
+  then refused it in the words for a link out.
+- **Following a bound name handed on as a value** (F5's last shape). The scan would follow the value into the function
+  it is handed to; the one such use, `retryLeftBehind(remove)`, is counted by that function's own binding. Kept as a
+  limit, under this ADR's trigger for a write the pin cannot see.
+
+Consequences:
+
+- **Preflight verdicts move.** From a working folder spelled as the share of its drive, captures behind a junction to
+  another volume - and, while a window is open, behind any junction - are outside, `capture-outside`, `raw-outside`,
+  and a file of the corpus behind one fails `file-outside` in `unresolved`'s words, where they were read. From the
+  drive's spelling nothing moves.
+- From such a working folder `research.mjs` refuses research/raw so linked before anything is spent, `LINK_OUT`, exit 2,
+  nothing written behind it; a plain install names a project bound by the share spelling failed where its skill folder
+  holds such a link, and removes nothing; `artifact create` packages from the long-path, volume-GUID and GLOBALROOT
+  spellings, where it exited 3 with the walk's error.
+- **A refusal for a while, on the safe side.** For some ten seconds after any look at a junction to another volume
+  through the share, by any process, an in-project junction read from the share is `unresolved` too: the run, the
+  deploy or the reader refuses it, and once the window has closed it is read as before. The suite opens no window.
+- **A limit, kept:** read from the share while a window is open, a junction whose target is spelled in the volume-GUID
+  form, to a folder outside the project on the share's own volume, is found by neither `lstat` nor the volume, and
+  reads as the project's own - only its folder's listing would find it, at the cost above. The volume's serial number
+  only finds a link here; the judgement is still the real path's. Where two volumes share one - volumes cloned from one
+  image, the reason the first amendment above set aside judging by identity - such a junction to the other volume is
+  found by `lstat` alone, which misses it, as before this amendment.
+- The cost, under a share only: an `lstat` and two `stat`s for each name on the path, and two real-path looks at a link
+  found - a judgement from a share took 14 ms before, 26 ms with this, as the review's verifier measured it. A drive
+  root makes no extra call, so ADR-0220's count is unchanged.
+- Tests: offline. New: in `corpus.test.mjs`, from the share, the system answering as SMB does for a junction to another
+  volume - a junction `lstat` sees, and a device-form junction on another volume - the corpus, evidence-context and the
+  package walk reading nothing behind it and the rule answering `unresolved`; and the pin's scan over a module of each
+  shape; in `collect.test.mjs`, research/raw so linked refused before a page is fetched, nothing written behind it; in
+  `installer-project-guard.test.mjs`, a project bound by the share spelling named failed and the files its set skill's
+  link names kept; in `artifact-producer.test.mjs`, the package walk from the long-path and GLOBALROOT spellings, its
+  cycle check judged as from the drive. Changed: the pin's scan, moved into a function that test runs too. The share's
+  tests run where the share answers, on Windows; elsewhere they ask the same of the project's own spelling.
+
+Trigger to revisit, added: the system seen naming a link by its own name under a root that is no share - then the look
+is made under every root; a junction to the volume-GUID form of a folder outside the project, on the share's own volume,
+seen in a corpus read from a share - then the folder's listing is asked too.

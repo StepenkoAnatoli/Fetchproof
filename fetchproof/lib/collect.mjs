@@ -20,7 +20,7 @@ import {
   captureEntry, cacheDecision, rememberCapture, appendRow, upsertRow, nextId, parseCapture, requestedUrl, rawPath,
   readCaptures, parseTable, readLedger, ledgerRank, CAPTURE_MAX_BYTES, assertTablesWritable, escapeUrl, alignToHeader,
 } from './corpus.mjs';
-import { appendFetch, withLock, LOCK_WAIT_MS } from './provenance.mjs';
+import { appendFetch, assertAppendable, withLock, LOCK_WAIT_MS } from './provenance.mjs';
 import { firstFinding } from './finding.mjs';
 
 /**
@@ -355,7 +355,7 @@ export function collectOne(root, url, {
   // The cache is re-read INSIDE the section, so a URL another collector finished while
   // we queued is a hit here rather than a second paid fetch.
   return withLock(root, () => {
-    // The ledger as it stands, read once: the refresh ranks by it, and the decision asks it
+    // The ledger as it stands, read once for the decision: the refresh ranks by it, and the decision asks it
     // whether the capture it would reuse is on record - a stray is fetched again (ADR-0240).
     // One that is there and cannot be read is refused before the fetch (ADR-0252): read as no
     // ledger, every capture was a stray, its page paid for again, and the entry then appended
@@ -387,13 +387,18 @@ export function collectOne(root, url, {
     }
     const gone = recentlyGone(root, url, { refreshDays, force, now, transport: transportName, entries: ledger });
     if (gone) return gone;
-    // A row this fetch would record where no reader reads it is refused before the money, as
-    // `appendFetch` asks again of the ledger: the writer refuses too, but after the fetch,
-    // and the capture it leaves with no row is a cache hit the next run never writes a row
-    // for (ADR-0204). Asked here, under the lock, a file changed during a run is caught.
+    // A row this fetch would record where no reader reads it is refused before the money: the
+    // writer refuses too, but after the fetch, and the capture it leaves with no row is a cache
+    // hit the next run never writes a row for (ADR-0204). Asked here, under the lock, a file
+    // changed during a run is caught.
     assertTablesWritable(root);
     // And a header the writer would refuse only once the page is paid for (a residual of #442).
     assertHeadersWritable(root);
+    // And the ledger the entry goes in, as `appendFetch` asks it once the page is fetched: a chain another program broke
+    // between two pages - an edit by hand, a second writer outside the lock - was met only by the record, after the next
+    // page was paid for, and its capture was left for a later run to pay for again (the phase-2 review of the locks,
+    // round 10, 2026-11-27, F3; ADR-0122, amended). A page answered from the cache, or gone, pays nothing and is not asked.
+    assertAppendable(root);
     // And the folder the capture goes in, by the kit's one rule (`ownPath`, ADR-0270), before the fetch: `writeRaw` judges
     // it only after, so research/raw linked out of the project (ADR-0076's unsupported layout, a junction to another drive
     // or a clone's link) cost a page on every run, refused once it was paid for (the phase-2 review of the locks, round 7,

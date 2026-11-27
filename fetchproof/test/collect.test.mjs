@@ -3015,3 +3015,88 @@ test('a ledger that may be appended to and not otherwise written is collected in
   assert.equal(entries.at(-1).url, url);
   assert.equal(verifyLedger(dir).ok, true, 'the chain does not hold');
 });
+
+// The phase-2 review of the locks, round 10, 2026-11-27, F2: from a working folder spelled as the share of its own drive,
+// the system names a junction whose target is on another volume by its own name, and for some seconds after any such
+// look through the share every junction there; the collector's checks before the spend took that answer as it came, so
+// with research/raw such a junction a page was paid for, and its capture and its ledger entry were written in the folder
+// the junction names, outside the project. Such a link is not known now (`blindLink`, ADR-0270, amended 2026-11-27): the
+// run is refused `LINK_OUT` before anything is fetched, and nothing is written behind it. The system's answer is made
+// here as SMB gives it, each name at the link or under it named as it is spelled; the junction leads to a folder of the
+// suite's own. On Windows where the share answers; elsewhere, and where it does not, the project's own spelling, where
+// the link leads out by its real path and is refused the same way.
+test('from a working folder spelled as the share of its drive, research/raw behind a link the system names by its own name is refused before a page is fetched, and nothing is written behind it', () => {
+  const dir = makePassingProject();
+  const away = path.join(tempDir('fp-collect-share-away-'), 'raw');
+  const raw = resolve(dir, PATHS.raw);
+  fs.cpSync(raw, away, { recursive: true });
+  fs.rmSync(raw, { recursive: true, force: true });
+  fs.symlinkSync(away, raw, process.platform === 'win32' ? 'junction' : 'dir');
+  const BS = String.fromCharCode(92);
+  const share = process.platform === 'win32'
+    ? [`${BS}${BS}localhost`, `${path.resolve(dir)[0]}${String.fromCharCode(36)}`, path.resolve(dir).slice(3)].join(BS) : '';
+  const root = share && fs.existsSync(share) ? share : dir;
+  const url = 'https://example.invalid/docs/behind-a-share-link';
+  writeJson(resolve(root, PATHS.plan), { topic: 'Fixture topic', depth: 'quick', refreshDays: 30, limit: 8, perQuery: 1, maxScrapes: 10, prefer: [],
+    queries: [], urls: [url] });
+  const tree = (folder) => fs.readdirSync(folder, { recursive: true }).map(String).sort()
+    .map((name) => (fs.statSync(path.join(folder, name)).isFile() ? `${name}: ${fs.readFileSync(path.join(folder, name), 'utf8')}` : name));
+  const before = tree(away);
+  const linked = resolve(root, PATHS.raw);
+  const atOrUnder = (p) => {
+    const rel = path.relative(linked, path.resolve(String(p)));
+    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  };
+  const native = fs.realpathSync.native;
+  if (root === share) fs.realpathSync.native = (p, ...rest) => (atOrUnder(p) ? path.resolve(String(p)) : native(p, ...rest));
+  let fetched = 0;
+  const adapter = { ...stubAdapter(), runScrape: (asked) => { fetched += 1; return stubAdapter().runScrape(asked); } };
+  let refusal = null;
+  try { runResearch(root, { adapter, sleep: () => {} }); } catch (err) { refusal = err; } finally { fs.realpathSync.native = native; }
+  try {
+    assert.equal(fetched, 0, `from ${root}, the page was paid for behind the link`);
+    assert.equal(refusal?.code, 'LINK_OUT', refusal?.message ?? 'the run was not refused');
+    assert.ok(refusal.message.startsWith(root === share
+      ? `${PATHS.raw} cannot be judged - the system gives no real path for the link ${PATHS.raw}, so where it leads is not known.`
+      : `${PATHS.raw} is a link that leads out of the project.`), refusal.message);
+    assert.deepEqual(tree(away), before, 'a capture, a ledger entry or a lock was written behind the link');
+  } finally {
+    // Removed here, so no removal of the scratch folders walks through it.
+    try { const s = fs.lstatSync(raw); if (s.isDirectory() && !s.isSymbolicLink()) fs.rmdirSync(raw); else fs.unlinkSync(raw); } catch { /* gone */ }
+  }
+});
+
+// The same review, F3: a ledger chain broken during a run - something outside the kit's lock edits the ledger between two
+// pages - was met only by the record of the next page, after that page was paid for: the run was refused with it
+// measured, its capture left for a later run to pay for again, and the refusal said "Nothing was collected." beside the
+// pages the run had collected and kept. The chain is asked under the lock before each fetch now, as the record asks it
+// (ADR-0122, amended 2026-11-27): the second page is not fetched, the refusal is measured at the page before it, and it
+// says what it did not do.
+test('a ledger chain broken between two pages of a run is refused before the second page is fetched, measured at the first, in words true beside it', () => {
+  const dir = makePassingProject();
+  const urls = ['https://example.invalid/docs/first-page', 'https://example.invalid/docs/second-page'];
+  writeJson(resolve(dir, PATHS.plan), { topic: 'Fixture topic', depth: 'quick', refreshDays: 30, limit: 8, perQuery: 1, maxScrapes: 10, prefer: [],
+    queries: [], urls });
+  const ledger = resolve(dir, PATHS.ledger);
+  let fetched = 0;
+  const adapter = { ...stubAdapter(), runScrape: (asked) => { fetched += 1; return stubAdapter().runScrape(asked); } };
+  // Once the first page is collected and its section closed, another program edits the ledger's first entry and leaves
+  // its hash as it was.
+  let edited = false;
+  const log = (line) => {
+    if (edited || !line.startsWith('  collected ')) return;
+    const lines = readText(ledger).split('\n');
+    lines[0] = JSON.stringify({ ...JSON.parse(lines[0]), url: 'https://example.invalid/edited' });
+    writeText(ledger, lines.join('\n'));
+    edited = true;
+  };
+  let refusal = null;
+  try { runResearch(dir, { adapter, sleep: () => {}, log }); } catch (err) { refusal = err; }
+  assert.ok(edited, 'the premise: the first page was not collected');
+  assert.equal(fetched, 1, 'the second page was fetched onto a chain that could not record it');
+  assert.equal(refusal?.code, 'LEDGER_CHAIN_BROKEN', refusal?.message ?? 'the run was not refused');
+  assert.equal(refusal.measured, 1, 'the refusal is not measured at the one page the run paid for');
+  assert.doesNotMatch(refusal.message, /Nothing was collected/, 'the refusal says nothing was collected, beside the page it collected and kept');
+  assert.ok(refusal.message.endsWith('Nothing was appended to the ledger.'), refusal.message);
+  assert.equal(readCorpus(dir).captures.byUrl.get(urls[1]), undefined, 'a capture of the page the run was not to fetch');
+});

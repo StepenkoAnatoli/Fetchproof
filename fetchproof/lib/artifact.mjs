@@ -30,7 +30,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  PATHS, resolve, relative, exists, isDirectory, isRegularFile, readText, sha256, canonicalJson, nowIso, listFiles, homeCommand, realInside, writeBytes, projectFile,
+  PATHS, resolve, relative, exists, isDirectory, isRegularFile, readText, sha256, canonicalJson, nowIso, listFiles, homeCommand, realInside, realPath, writeBytes,
+  projectFile,
 } from './core.mjs';
 import { buildZip } from './archive.mjs';
 import { checkEntryName, pathKey, forbiddenSegment, gitDirectoryNames, gitDirectories, filesBelowFiles } from './artifact-zip.mjs';
@@ -158,7 +159,11 @@ export function collectProjectFiles(root) {
   // break-test): a FIFO under research/raw/ was listed, and packaging blocked forever reading
   // it; and `docs/loop -> .` was walked as docs/loop/loop/... until the OS refused. A folder
   // is judged by its real path against the folders ABOVE it, so a link to a sibling folder
-  // inside the project - not a cycle - still packages, as it always did.
+  // inside the project - not a cycle - still packages, as it always did. The real path is
+  // core's `realPath`, Node's walk with the long-path prefix dropped and the system's where
+  // that walk cannot go: Node's walk alone threw for a working folder spelled with the prefix
+  // (EISDIR), in the volume-GUID form (EISDIR) or the GLOBALROOT form (ENOENT), and `artifact
+  // create` printed its error (the phase-2 review of the locks, round 10, 2026-11-27, F4).
   const unreadable = [];
   const above = new Set();
   const walk = (dir, rel) => {
@@ -167,7 +172,7 @@ export function collectProjectFiles(root) {
     // and refs, or beside commondir - is left out whole, as a `.git` is: the validator refuses one by
     // the same `gitDirectoryNames`, and the package's read-back with it (ADR-0241).
     if (gitDirectoryNames(names, (name) => !isDirectory(path.join(dir, name)))) return;
-    const real = fs.realpathSync(dir);
+    const real = realPath(dir);
     above.add(real);
     for (const name of names) {
       const childRel = rel ? `${rel}/${name}` : name;
@@ -189,7 +194,7 @@ export function collectProjectFiles(root) {
       }
       if (!realInside(root, abs)) { outside.push(childRel); continue; }
       if (isDirectory(abs)) {
-        if (above.has(fs.realpathSync(abs))) { unreadable.push({ rel: childRel, detail: 'a link back to a folder that contains it' }); continue; }
+        if (above.has(realPath(abs))) { unreadable.push({ rel: childRel, detail: 'a link back to a folder that contains it' }); continue; }
         walk(abs, childRel);
         continue;
       }

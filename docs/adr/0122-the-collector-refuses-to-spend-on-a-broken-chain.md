@@ -63,4 +63,58 @@ anything is spent", and that is where a ledger refusal belongs too.
 - A ledger damaged in any of the three ways is now refused by one function, so a fourth way
   has one place to go.
 - The F12 "adapter ran once" test stands: `collectOne` is still refused at the record, which
-  is where a caller that bypasses `runResearch` can still be stopped.
+  is where a caller that bypasses `runResearch` can still be stopped (corrected in place,
+  2026-11-27, by the amendment below: `collectOne` asks the chain before each fetch too, so
+  such a caller is stopped before it pays, and that test asserts the adapter never ran).
+
+## Amendment, 2026-11-27 - the chain is asked before each page's fetch, and its refusal says what it did not do
+
+Round 10 of the phase-2 review of the locks (2026-11-27, F3, low, money; older than `ba70b9c`, which changed none of
+these lines) found the rule above kept for a run's first page only. `runResearch` asks `assertAppendable` before its
+first fetch and `appendFetch` asks it at the record, so a chain broken during a run - the ledger edited by hand or by
+an agent between two pages, or a second writer where `wx` is not exclusive, the caveat provenance names - was met only
+by the record of the next page, after that page was paid for: the run was refused with it measured, its capture left
+for a later run to take for a stray and pay for again, and the refusal said "Nothing was collected." beside the pages
+the run had collected and kept. A ledger damaged during a run - a line cut short, conflict markers - cost the same page
+in other words. Confirmed by run by the review's reviewer and verifier, and driven again on this change.
+
+Decided:
+
+1. `collectOne` asks `assertAppendable` under the lock before each fetch, after the tables and their headers, as
+   `appendFetch` asks it at the record: a chain broken between two pages is refused before the next page is paid for,
+   and the refusal is measured at the pages before it. A page answered from the cache, or gone, pays nothing and is
+   not asked. `appendFetch` keeps its check, for a ledger broken during the fetch.
+2. The refusal ends "Nothing was appended to the ledger.", true for each caller: research's and decompose's checks
+   before the spend, `collectOne` before the fetch, `appendFetch` after it - where the collector's words go on to say
+   the page was fetched and its capture written - and a prior's registration.
+
+**Freeze (ADR-0117).** No new refusal, code or command: `LEDGER_CHAIN_BROKEN`, this ADR's item, is met at one more
+place, and its last sentence changes. The freeze is lifted for this by the owner's instruction of 2026-11-06 to do every
+fix the audits and the reviews found (the brief `fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words") and
+the owner's decisions of 2026-11-08 (`fetchproof-audit-rest-owner-decisions.md`, D4: keep the freeze, record the lift
+per item).
+
+Rejected alternatives:
+
+- **The lock's words, "Nothing more was collected; what this run collected before is kept."** The refusal's own remedy
+  restores the ledger from git, which drops this run's entries not yet committed, so "kept" would be untrue once the
+  remedy is followed.
+- **"Nothing was appended to it."** Its "it" reads as the corpus of the sentence before.
+- **A check in `runResearch`'s page loop, outside the lock.** It misses a chain broken while the run waits for the lock,
+  and leaves decompose's pages unasked; asked in the section, the reading is the one the record makes.
+
+Consequences:
+
+- This ADR's last consequence above pinned the old behaviour (corrected in place): a caller that bypasses `runResearch`
+  is refused before the fetch now. The F12 test asserts the adapter never ran; FP-019's test tears the ledger during the
+  fetch, which the record still refuses, leaving a capture the next fetch writes again under its name.
+- A ledger made read-only between two pages is refused before the next fetch too, as before the first (`assertWritable`,
+  ADR-0252, amended 2026-11-15), where the record refused it after the page was paid for.
+- The cost: one more reading of the ledger and its chain for each page fetched - about 0.16 s at 1,000 entries, 0.3 s at
+  5,000, 2.9 s at 25,000, as the review's verifier measured; `appendFetch` already pays the same once a page.
+- Tests: offline. New, in `collect.test.mjs`: a chain broken between two pages of a run refused before the second fetch,
+  measured at the first, its words free of "Nothing was collected". Changed, in `concurrency.test.mjs`: the F12 test
+  asserts the adapter never ran, and FP-019's test breaks the ledger during the fetch.
+
+Trigger to revisit: a ledger seen so large that the second reading costs a run - then the reading the decision makes is
+handed to the check, one reading a page.

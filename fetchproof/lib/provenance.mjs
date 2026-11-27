@@ -848,7 +848,12 @@ export function chainProblems(entries) {
  * rest of the chain (ADR-0122; found 2026-10-02, break-test: the collector spent, appended
  * seq 4 onto a broken chain, and handoff refused the corpus). Never spend before
  * establishing that the result can be recorded - so `runResearch` asks this before its
- * first fetch, and `appendFetch` asks it again under the lock.
+ * first fetch, `collectOne` before each page's fetch, under the lock, and `appendFetch` asks
+ * it again there once the page is fetched: asked by the record alone after the first page, a
+ * chain another program broke between two pages was met once the next page was paid for (the
+ * phase-2 review of the locks, round 10, 2026-11-27, F3; ADR-0122, amended). Its refusal says
+ * what it did not do, "Nothing was appended to the ledger.": "Nothing was collected." stood
+ * beside the pages the run had collected and kept.
  *
  * The ledger is read once, and one that is there and cannot be read is refused, `FILE_UNREADABLE`
  * (`readTextOrAbsent`, ADR-0252): read as no ledger at all, a reading another program refused for a
@@ -901,7 +906,7 @@ export function assertAppendable(root, { waitMs = 0, sleep: pause = sleep } = {}
       `${PATHS.ledger}'s chain is broken at line ${first.line}: ${printableLine(first.detail)}${broken.length > 1 ? ` (and ${broken.length - 1} more)` : ''} - refusing to append onto it: `
       + 'every fetch recorded after the break is refused by handoff and preflight with the rest of the chain. '
       + 'The chain is tamper-evidence, and the kit cannot repair what it cannot vouch for: restore the ledger that verified '
-      + `(git checkout -- ${PATHS.ledger}), or start the corpus again. Nothing was collected.`,
+      + `(git checkout -- ${PATHS.ledger}), or start the corpus again. Nothing was appended to the ledger.`,
     );
     err.code = 'LEDGER_CHAIN_BROKEN';
     err.problems = broken;

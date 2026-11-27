@@ -5,6 +5,32 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: from a working folder spelled as the share of its drive, a link the system names by its own name is not
+  known - no reader reads behind it, the collector refuses it before it pays, and a deploy names the project failed
+  before its mirror removes anything; a ledger chain broken between two pages is refused before the next page is paid
+  for, in words true beside the pages kept; the package walk packages from the long-path, volume-GUID and GLOBALROOT
+  spellings; and the pin of the kit's writers counts a writer bound anywhere in its module and refuses one bound to a
+  property** (the phase-2 review of the locks, round 10, 2026-11-27, F1 to F5, the area's last round; ADR-0270 and
+  ADR-0122 amended). Over SMB the system names a junction whose target is on another volume by its own name, and for
+  some ten seconds after any such look through the share, by any process, every junction there; the rule's pair took
+  that answer as it came, so with research/raw such a junction the corpus read the captures on the other volume,
+  evidence-context printed an excerpt of one into an agent's context, the package walk packed them, the collector paid
+  for a page and wrote its capture and ledger entry there, and a plain install's mirror of a project bound by the share
+  spelling removed the operator's files through a set skill's junction. Under a root the system names by a share, a link
+  it names so - one `lstat` sees, or a folder on another volume than the one above it - is `unresolved` now: every
+  writer refuses it, `LINK_OUT`, and the readers read it as outside; while such a window is open, an in-project junction
+  read from the share is refused too, until it closes. A drive root makes no extra call. The collector asked the
+  ledger's chain before a run's first page and at each page's record, so a chain broken during the run was met once the
+  next page was paid for, and the refusal said "Nothing was collected." beside the pages the run had collected and kept;
+  the chain is asked under the lock before each fetch, and the refusal ends "Nothing was appended to the ledger.". The
+  package walk's cycle check resolved each folder by Node's walk, which threw EISDIR or ENOENT for the long-path,
+  volume-GUID and GLOBALROOT spellings, and `artifact create` printed it; it resolves as `realPath` does. The pin forgot
+  at each function the names a writer was bound to, and read a property as such a name; it reads each module twice. The
+  entry for the locks' round 9, below, said the captures behind a junction to a volume-GUID target are outside to the
+  readers, that the mirror removes nothing through a link, and that the pin fails a writer handed on otherwise:
+  corrected in place. Preflight's verdicts move: from the share of the drive, captures behind a junction to another
+  volume fail as outside. Six tests added, offline; three changed.
+
 - **Fixed: the reader refuses a closed block below the table it reads that holds text, keeps a paragraph's own `<svg>`
   open past a start tag of its own element, and pops the gfm rendering's stack as GitHub does; the gate counts a
   sentinel GitHub shows in a text with a table's rows as shown, and the loop of batches ends** (batch 6 of the reader
@@ -197,27 +223,32 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   remove every file there the kit does not ship, code not yet committed too; the kit's home and the personal skill
   folders took the same through a link out of them. Each name a deploy writes or removes is judged with its folder as
   the root too, a link that leaves it refused, the machine's folders before anything is written, and the mirror removes
-  nothing through a link. The captures' readers resolved each side by Node's walk alone: from a working folder spelled
-  as the share of its drive, captures behind an in-project junction were outside to them, and each run paid for its page
-  again; with research/raw a junction to a volume-GUID target, the captures outside were read and evidence-context
-  printed one. They ask the rule's pair now, the system's first, and a name the system cannot place under a root it
-  resolves is not known. A topic request whose result would lead out was paid for, then threw, each day again; every
-  request's result is judged before its reservation, and it waits. An append-only ledger was refused before every run,
-  opened for reading and writing; it is opened as the append opens it. Another collector's lock released as it was
-  judged was "a link that names nothing", and one being deleted as it was created an EPERM "read-only" folder; the
-  lock's folder is judged, and its name only where something other than a lock file stands at it, and on Windows that
-  create is tried again for about 0.6 s. A collector that gave up on a held lock after its pages said "Nothing was
-  collected."; it says nothing more was, and what it collected is kept, and the render, the ledger's repair and a
-  prior's registration say their own. The pin of every writer counted no writer handed on as a value; it counts the
-  calls of the name one is bound to, and fails one handed on otherwise. The restore's `git ls-files --error-unmatch`
-  reads the index only, and said "no copy" of an audit HEAD held once the committed case's first step had run;
-  `git ls-tree HEAD --` names the committed copy, the first step is `git rm --cached --ignore-unmatch`, and a name
-  `git add -N` recorded holds none. A link at index.json to a manifest reached through a junction Node reads as a folder
-  was read and offered; research linked so was refused naming research/audits; a version named `toString` was
-  Object.prototype's; such a junction at the bundle's name failed the rename, EPERM. Each is the rule's now. Preflight's
-  verdicts move: captures behind a junction to a volume-GUID or GLOBALROOT target fail as outside, captures behind an
-  in-project junction from the share of the drive read as the project's own, and a name the system gives no real path
-  for fails `unresolved`. Nineteen tests added, offline; nine changed.
+  nothing through a link (corrected in place, 2026-11-27: from a project bound by the share spelling of its drive, it
+  removed the operator's files through a junction the system named by its own name; the phase-2 review of the locks,
+  round 10, F2). The captures' readers resolved each side by Node's walk alone: from a working folder spelled as the
+  share of its drive, captures behind an in-project junction were outside to them, and each run paid for its page again;
+  with research/raw a junction to a volume-GUID target, the captures outside were read and evidence-context printed one.
+  They ask the rule's pair now, the system's first, and a name the system cannot place under a root it resolves is not
+  known (corrected in place, 2026-11-27: from a working folder spelled as the share of its drive, the captures behind a
+  junction to another volume, which the system names by its own name, were still read; round 10, F1). A topic request
+  whose result would lead out was paid for, then threw, each day again; every request's result is judged before its
+  reservation, and it waits. An append-only ledger was refused before every run, opened for reading and writing; it is
+  opened as the append opens it. Another collector's lock released as it was judged was "a link that names nothing", and
+  one being deleted as it was created an EPERM "read-only" folder; the lock's folder is judged, and its name only where
+  something other than a lock file stands at it, and on Windows that create is tried again for about 0.6 s. A collector
+  that gave up on a held lock after its pages said "Nothing was collected."; it says nothing more was, and what it
+  collected is kept, and the render, the ledger's repair and a prior's registration say their own. The pin of every
+  writer counted no writer handed on as a value; it counts the calls of the name one is bound to, and fails one handed
+  on otherwise (corrected in place, 2026-11-27: only in the function that bound it, and a property bound to one was
+  taken for such a name; round 10, F5). The restore's `git ls-files --error-unmatch` reads the index only, and said "no
+  copy" of an audit HEAD held once the committed case's first step had run; `git ls-tree HEAD --` names the committed
+  copy, the first step is `git rm --cached --ignore-unmatch`, and a name `git add -N` recorded holds none. A link at
+  index.json to a manifest reached through a junction Node reads as a folder was read and offered; research linked so
+  was refused naming research/audits; a version named `toString` was Object.prototype's; such a junction at the bundle's
+  name failed the rename, EPERM. Each is the rule's now. Preflight's verdicts move: captures behind a junction to a
+  volume-GUID or GLOBALROOT target fail as outside (from the drive's spelling: corrected in place, 2026-11-27), captures
+  behind an in-project junction from the share of the drive read as the project's own, and a name the system gives no
+  real path for fails `unresolved`. Nineteen tests added, offline; nine changed.
 
 - **Fixed: a kit path research/kit.json records is named in the commands BRIEF.md and the timeline carry only where
   every shell reads it as written; the registered prior is restored as a capture is; every restore the commit gate

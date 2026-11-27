@@ -480,3 +480,56 @@ test('a mirror removes no file through a link that stays inside the folder it mi
   assert.equal(fs.readFileSync(path.join(v2, 'x.md'), 'utf8'), '# the kit\'s x\n');
   assert.ok(fs.lstatSync(latest).isSymbolicLink(), 'the link inside the folder was removed');
 });
+
+// The phase-2 review of the locks, round 10, 2026-11-27, F2: a project bound by the share spelling of its own drive, its
+// set skill holding a junction to a folder on another volume - or, for some seconds after any such look through the
+// share, any junction - was judged by the system's answer, which names such a junction by its own name: the deploy's
+// judgement passed it, and a plain install's mirror removed the files there the kit does not ship, the operator's own.
+// Such a link is not known now (`blindLink`, ADR-0270, amended 2026-11-27): the project is not written, it is named as
+// failed, and the files the link names are as they were, its preview too. The system's answer is made here as SMB gives
+// it, each name at the link or under it named as it is spelled; the junction leads to a folder of the suite's own. On
+// Windows where the share answers; elsewhere, and where it does not, the project's own spelling, where the link leads out
+// by its real path and the project is named as failed the same way.
+test('a project bound by the share spelling of its drive whose set skill holds a link the system names by its own name is not written, is named as failed, and the files the link names are kept', () => {
+  const f = fixture();
+  writeText(path.join(f.from, 'skills', 'demo', 'SKILL.md'), '# demo v1\n');
+  const [project] = projectsIn(f, ['share-bound']);
+  const BS = String.fromCharCode(92);
+  const share = process.platform === 'win32'
+    ? [`${BS}${BS}localhost`, `${path.resolve(project)[0]}${String.fromCharCode(36)}`, path.resolve(project).slice(3)].join(BS) : '';
+  const into = share && fs.existsSync(share) ? share : project;
+  assert.equal(deploy({ ...f, into }).ok, true);
+  const mine = path.join(f.home, 'operator-notes');
+  writeText(path.join(mine, 'my-notes.md'), '# the operator\'s own notes\n');
+  // Made by the drive's spelling, which may make a junction where the share's may not; judged by the share's.
+  const made = path.join(bound(project, 'demo'), 'refs');
+  fs.symlinkSync(mine, made, process.platform === 'win32' ? 'junction' : 'dir');
+  const refs = path.join(bound(into, 'demo'), 'refs');
+  writeText(path.join(f.from, 'skills', 'demo', 'SKILL.md'), '# demo v2\n');
+  const before = tree(mine);
+  const atOrUnder = (p) => {
+    const rel = path.relative(refs, path.resolve(String(p)));
+    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  };
+  const native = fs.realpathSync.native;
+  if (into === share) fs.realpathSync.native = (p, ...rest) => (atOrUnder(p) ? path.resolve(String(p)) : native(p, ...rest));
+  const words = (what, fix) => `.claude/skills/demo/refs/my-notes.md ${what}. The kit reads and writes only the project's own files, so nothing was `
+    + `read from it or written to it: ${fix}, then run again.`;
+  const why = into === share
+    ? words('cannot be judged - the system gives no real path for the link .claude/skills/demo/refs, so where it leads is not known',
+      'replace the link .claude/skills/demo/refs with what it names, or open the project by its drive path')
+    : words('leads out of the project through the link .claude/skills/demo/refs', 'make .claude/skills/demo/refs a folder of the project');
+  try {
+    for (const dryRun of [true, false]) {
+      const result = deploy({ ...f, into: '', dryRun });
+      assert.deepEqual(result.failed, [{ dir: bound(into), why }], `dryRun=${dryRun}, from ${into}`);
+      assert.deepEqual(tree(mine), before, `dryRun=${dryRun}: a file the link names was removed or written`);
+    }
+  } finally {
+    fs.realpathSync.native = native;
+    // Removed here, so no removal of the scratch folders walks through it.
+    try { const s = fs.lstatSync(made); if (s.isDirectory() && !s.isSymbolicLink()) fs.rmdirSync(made); else fs.unlinkSync(made); } catch { /* gone */ }
+  }
+  assert.equal(readSkill(into, 'demo'), '# demo v1\n', 'a project not written had a part written');
+  assert.ok(JSON.parse(fs.readFileSync(f.state, 'utf8')).boundProjects.includes(bound(into)), 'the project was dropped from the record');
+});

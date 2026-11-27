@@ -343,6 +343,10 @@ test('appendFetch refuses a chain whose hashes no longer link, and names the bre
   assert.equal(readText(file), before, 'nothing was written onto the broken chain');
 });
 
+// Changed 2026-11-27 (the phase-2 review of the locks, round 10, F3; ADR-0122, amended): the refusal was at the record, so
+// the adapter ran once and the page was paid for; the chain is asked under the lock before each fetch now, as the record
+// asks it, so the adapter never runs. A ledger damaged during the fetch is still refused at the record (FP-019's test
+// below).
 test('F12: a collection refuses before it spends, when the chain cannot record it', () => {
   const dir = makePassingProject();
   const file = resolve(dir, PATHS.ledger);
@@ -353,7 +357,7 @@ test('F12: a collection refuses before it spends, when the chain cannot record i
     corpus: readCorpus(dir),
     runScrape: (url) => { fetched += 1; return adapter(url); },
   }), /damaged chain|never finished/);
-  assert.equal(fetched, 1, 'the adapter ran once; the refusal is at the record, which is where it can still be repaired');
+  assert.equal(fetched, 0, 'the adapter ran: the chain was not asked before the fetch');
 });
 
 test('F12: after the documented repair, collection resumes', () => {
@@ -369,19 +373,25 @@ test('F12: after the documented repair, collection resumes', () => {
   assert.equal(readLedger(dir).entries.length, 2);
 });
 
-// Independent audit 2026-11-04, FP-019 (E-5): the refusal above is at the record - after the fetch
-// and after the capture was written - so it leaves a capture no entry records. Once the ledger was
-// repaired, that capture was a cache hit for `refreshDays`: the page paid for was never recorded
-// and could never be cited. It is fetched again, and the same bytes land on the capture's own
-// name, which the new entry records (ADR-0240). The day is fixed, so the two writes share a name.
+// Independent audit 2026-11-04, FP-019 (E-5): a refusal at the record - after the fetch and after
+// the capture was written - leaves a capture no entry records. Once the ledger was repaired, that
+// capture was a cache hit for `refreshDays`: the page paid for was never recorded and could never
+// be cited. It is fetched again, and the same bytes land on the capture's own name, which the new
+// entry records (ADR-0240). The day is fixed, so the two writes share a name. The ledger is torn
+// during the first fetch, as another program's write would tear it: torn before it, the chain is
+// refused before the fetch since 2026-11-27 (the phase-2 review of the locks, round 10, F3), and
+// nothing is left to take for the page.
 test('F12: after the repair, the page whose record the damaged ledger refused is fetched again and recorded', () => {
   const day = { date: '2026-10-01', now: new Date('2026-10-02T12:00:00Z') };
   const dir = makePassingProject(undefined, { date: day.date });
   const file = resolve(dir, PATHS.ledger);
-  writeText(file, `${readText(file)}{"seq":2,"at":"2026-01-0`);
   const url = 'https://x.invalid/refused';
   let fetched = 0;
-  const scrape = (u) => { fetched += 1; return adapter(u); };
+  const scrape = (u) => {
+    fetched += 1;
+    if (fetched === 1) writeText(file, `${readText(file)}{"seq":2,"at":"2026-01-0`);
+    return adapter(u);
+  };
   assert.throws(() => collectOne(dir, url, { corpus: readCorpus(dir), runScrape: scrape, ...day }),
     (err) => err.code === 'LEDGER_TORN_TAIL' || err.code === 'LEDGER_DAMAGED');
   const left = readCorpus(dir).captures.byUrl.get(url)?.file;

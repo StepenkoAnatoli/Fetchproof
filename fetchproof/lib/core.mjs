@@ -225,13 +225,18 @@ export function realInside(root, abs, { realRoot = null } = {}) {
 /**
  * The real paths of the project at `root` and of `abs`, `{ root, file }`, by one engine: the system's
  * (`fs.realpathSync.native`), and Node's (`realPath`) where the system cannot resolve the root - or null where that
- * engine cannot resolve `abs`. The pair `leadsOut` judges by where the system resolves both; `realRoot` is Node's root.
+ * engine cannot resolve `abs`, or, under a root the system names by a share, where a link on the way to `abs` is one
+ * the system named by its own name (`blindLink`). The pair `leadsOut` judges by where the system resolves both;
+ * `realRoot` is Node's root.
  */
 export function realPair(root, abs, { realRoot = null } = {}) {
-  const rootNative = resolvedBy(fs.realpathSync.native, plainPath(path.resolve(String(root))));
+  const top = plainPath(path.resolve(String(root)));
+  const rootNative = resolvedBy(fs.realpathSync.native, top);
   if (rootNative.real !== undefined) {
-    const atNative = resolvedBy(fs.realpathSync.native, plainPath(path.resolve(String(abs))));
-    return atNative.real === undefined ? null : { root: rootNative.real, file: atNative.real };
+    const at = plainPath(path.resolve(String(abs)));
+    const atNative = resolvedBy(fs.realpathSync.native, at);
+    if (atNative.real === undefined || blindLink(rootNative.real, top, at) !== null) return null;
+    return { root: rootNative.real, file: atNative.real };
   }
   try {
     return { root: realRoot ?? realPath(root), file: realPath(abs) };
@@ -289,6 +294,33 @@ function within(rootReal, real) {
   return real === rootReal || isInside(rootReal, real);
 }
 
+/**
+ * Under a root the system names by a share - its real path `rootReal` begins with two backslashes, not in the long-path
+ * form - the nearest link on the path from `at` up to `top`, not `top` itself, that the system names by its own name,
+ * its folder's real path and its name: a link the system did not resolve. Null for any other root, at once. A link is
+ * one `lstat` sees, or a folder on another volume than the folder above it - a junction whose target is spelled in the
+ * volume-GUID form, which Node reads as a plain folder. Over SMB the system names a junction whose target is on another
+ * volume by its own name (MS-SMB2 3.3.5.20.1: the normalized name of a path that is not under the share's own folder is
+ * refused, and the client then builds the name from the path's own parts), and for some ten seconds after any such
+ * look through the share, by any process, every junction there: so its answer for such a name says nothing of where it
+ * leads. Judged by that answer, a cross-volume junction in a project opened by the share of its drive was the project's
+ * own: the readers read the folder it names, the package walk packed it, the collector wrote its captures and ledger
+ * entries there and a plain install's mirror removed the operator's files through it (the phase-2 review of the locks,
+ * round 10, 2026-11-27, F1 and F2). A look that fails here is left to the rule.
+ */
+function blindLink(rootReal, top, at) {
+  const real = String(rootReal);
+  if (!real.startsWith(`${BACKSLASH}${BACKSLASH}`) || real.startsWith(`${BACKSLASH}${BACKSLASH}?${BACKSLASH}`)) return null;
+  for (let probe = at; probe !== top && isInside(top, probe); probe = path.dirname(probe)) {
+    try {
+      const up = path.dirname(probe);
+      if (!fs.lstatSync(probe).isSymbolicLink() && fs.statSync(probe).dev === fs.statSync(up).dev) continue;
+      if (path.relative(path.join(fs.realpathSync.native(up), path.basename(probe)), fs.realpathSync.native(probe)) === '') return probe;
+    } catch { /* not on disk, or not to be looked at: the rule judges it */ }
+  }
+  return null;
+}
+
 /** The codes a look the system refused answers with, left to the reading or the writing that follows (ADR-0270). */
 const REFUSED_LOOK = Object.freeze(['EACCES', 'EPERM', 'EBUSY']);
 
@@ -303,7 +335,8 @@ const REFUSED_LOOK = Object.freeze(['EACCES', 'EPERM', 'EBUSY']);
  *   'loop'     - a link at the name or on the path leads back to itself: nothing is behind it, and waiting never ends it
  *   'unresolved' - neither Node's resolution nor the system's gives a real path for the project's folder, or for the
  *                nearest thing on disk at the name, though it is there - or the system's gives none for it under a
- *                root it resolved, and did not refuse the look: where it leads is not known
+ *                root it resolved, and did not refuse the look; or, under a root the system names by a share, a link
+ *                on the path is one it named by its own name (`blindLink`): where it leads is not known
  * `link` is the nearest link on the path from the name up to the root - the name itself where the name is one - or null.
  * The name itself is judged by its spelling first: one that climbs out of the project is `outside`.
  *
@@ -318,9 +351,13 @@ const REFUSED_LOOK = Object.freeze(['EACCES', 'EPERM', 'EBUSY']);
  * system's names the root and the name alike - by the volume's name and the long names, as GetFinalPathNameByHandle
  * gives a final path - so a subst drive, a mapped drive or a short 8.3 name in a working folder's spelling is the same on
  * both sides; the readers that ask whether a file is inside the project by its real path ask by the same pair
- * (`realInside`). And where the system resolves the root and fails at the name with any code but a refusal of the look,
- * the name is `unresolved`: Node's pair there read a junction to a volume-GUID target as a folder of the project (the
- * peer's re-review of 4b2f412, 2026-11-15, C75-F8).
+ * (`realInside`). But not every link: over a share, the system names a junction whose target is on another volume by
+ * its own name - and for some seconds after such a look, every junction on that share - so under a root it names by a
+ * share, a link it named so is `unresolved` (`blindLink`), and the readers' pair is none: the share's answer read such a
+ * junction as a folder of the project (the phase-2 review of the locks, round 10, 2026-11-27, F1 and F2). And where the
+ * system resolves the root and fails at the name with any code but a refusal of the look, the name is `unresolved`:
+ * Node's pair there read a junction to a volume-GUID target as a folder of the project (the peer's re-review of 4b2f412,
+ * 2026-11-15, C75-F8).
  *
  * One rule for every such file - the tables, the ledger and the logs beside it, the plan, kit.json, the contract, the
  * map, the brief, the override log, research/raw, the audits - shared by the collector, the readers, `doctor
@@ -352,10 +389,15 @@ export function leadsOut(root, abs, { realRoot = null } = {}) {
     }
   }
   const found = (problem) => ({ problem, link: nearestLink(top, probe) });
-  // The system's pair: where it resolves the root and the name, its answer is the answer.
+  // The system's pair: where it resolves the root and the name, its answer is the answer - but under a share, not for a
+  // link it named by its own name (`blindLink`): where that leads is not known.
   const rootNative = resolvedBy(fs.realpathSync.native, top);
   const atNative = rootNative.real === undefined ? null : resolvedBy(fs.realpathSync.native, probe);
-  if (atNative?.real !== undefined) return within(rootNative.real, atNative.real) ? null : found('outside');
+  if (atNative?.real !== undefined) {
+    if (!within(rootNative.real, atNative.real)) return found('outside');
+    const blind = blindLink(rootNative.real, top, probe);
+    return blind === null ? null : { problem: 'unresolved', link: blind };
+  }
   if (atNative?.code === 'ELOOP') return found('loop');
   if (atNative?.code === 'ENOENT' || atNative?.code === 'ENOTDIR') return found('dangling');
   // A name under a root the system resolved, which it cannot place for any other reason than a refused look - a

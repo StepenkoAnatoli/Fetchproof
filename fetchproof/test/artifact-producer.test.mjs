@@ -6,7 +6,7 @@
 // because the way this gets lost is somebody adding a convenient option later.
 
 import { execFileSync } from 'node:child_process';
-import { test, describe, assert, fs, path, os, cleanup, tempDir, requireSymlink, requirePython, makeProject, Unsupported, KIT_ROOT } from './harness.mjs';
+import { test, describe, assert, fs, path, os, cleanup, tempDir, requireSymlink, requirePython, requireCapability, makeProject, Unsupported, KIT_ROOT } from './harness.mjs';
 import { sha256, canonicalJson, resolve, readText, writeText, today, PATHS, HEADERS } from '../lib/core.mjs';
 import {
   createArtifact, deriveState, collectProjectFiles, packageName, checkClientRef,
@@ -1194,6 +1194,39 @@ test('a FIFO or a directory link back into its own ancestry is refused by the in
     assert.throws(() => collectProjectFiles(fifo), (e) => e.code === 'UNPACKAGEABLE_FILE' && e.message.includes('research/raw/pipe.md'),
       'a FIFO was listed for packaging');
   });
+});
+
+// The phase-2 review of the locks, round 10, 2026-11-27, F4: the walk's cycle check resolved each folder by Node's walk,
+// which cannot walk a working folder spelled with the long-path prefix (EISDIR), in the volume-GUID form (EISDIR) or in
+// the GLOBALROOT form (ENOENT): from such a working folder nothing was packaged, and `artifact create` printed the walk's
+// error, though the kit's rule judges those spellings. It asks core's `realPath` now - Node's walk, the prefix dropped,
+// and the system's where that walk cannot go - so from each spelling the walk lists what it lists from the drive's, and
+// still refuses a link back to a folder above it and packages one to a sibling folder. The prefixed spellings are
+// Windows's; elsewhere the project is spelled as it is, and the same is asked of it.
+test('the package walk lists the same files from a working folder spelled with the long-path prefix or in the device form, and judges a link back to a folder above it as from the drive', () => {
+  const BS = String.fromCharCode(92);
+  const root = approvedProject();
+  const spelled = [path.resolve(root)];
+  if (process.platform === 'win32') {
+    const evidence = path.join(root, 'research', 'EVIDENCE.md');
+    const text = fs.readFileSync(evidence, 'utf8');
+    const device = (p, n) => [`${BS}${BS}?`, 'GLOBALROOT', 'Device', `HarddiskVolume${n}`, path.resolve(p).slice(3)].join(BS);
+    let volume = null;
+    for (let n = 1; n <= 64 && volume === null; n += 1) {
+      try { if (fs.readFileSync(device(evidence, n), 'utf8') === text) volume = n; } catch { /* not this one */ }
+    }
+    requireCapability(volume, 'DEVICE-PATH-NOT-FOUND', `${root} is reached through no HarddiskVolume device, so no path can be spelled in the device form`);
+    spelled.push(`${BS}${BS}?${BS}${path.resolve(root)}`, device(root, volume));
+  }
+  const listed = collectProjectFiles(spelled[0]);
+  assert.ok(listed.includes('research/EVIDENCE.md'), 'the premise: the project lists no evidence table');
+  for (const at of spelled.slice(1)) assert.deepEqual(collectProjectFiles(at), listed, `from ${at}`);
+  fs.symlinkSync(path.join(root, 'research', 'raw'), path.join(root, 'docs', 'raw-alias'), 'junction');
+  for (const at of spelled) assert.ok(collectProjectFiles(at).some((rel) => rel.startsWith('docs/raw-alias/')), `from ${at}: a link to a sibling folder was not packaged`);
+  fs.symlinkSync(path.join(root, 'docs'), path.join(root, 'docs', 'loop'), 'junction');
+  for (const at of spelled) {
+    assert.throws(() => collectProjectFiles(at), (e) => e.code === 'UNPACKAGEABLE_FILE' && e.message.includes('docs/loop'), `from ${at}: a link back to a folder above it was walked`);
+  }
 });
 
 test('readCaptures does not read a capture that links outside the project, and the gate blocks on it', () => {

@@ -6532,6 +6532,82 @@ test('captures behind a junction Node reads as a folder are outside: the corpus 
   }
 });
 
+// The phase-2 review of the locks, round 10, 2026-11-27, F1 (a regression of ba70b9c) and F2: from a working folder
+// spelled as the share of its own drive (\localhost\E$\...), the system names a junction whose target is on another
+// volume by its own name - SMB gives no normalized name for a path outside the share's folder, and the name is then made
+// of the path's own parts - and for some seconds after any such look through the share, every junction there. The
+// readers took the system's pair as it came, so with research/raw such a junction the corpus read the captures on the
+// other volume, evidence-context printed an excerpt of one into an agent's context, and the package walk packed them;
+// and the rule called the name the project's own. Under a root the system names by a share, a link it names by its own
+// name is not known now (`blindLink`, ADR-0270, amended 2026-11-27): none of the readers reads behind it, and the rule
+// says `unresolved`, naming the link. The system's answer is made here as SMB gives it, each name at the link or under it
+// named as it is spelled, since no other volume is the suite's to link to: for a junction `lstat` sees as a link, and for
+// one whose target is spelled in the device form - which Node reads as a plain folder, and which, led to another volume,
+// `stat` finds on another volume than the folder above it. On Windows where the share answers; elsewhere, and where it
+// does not, the project's own spelling, where the link leads out by its real path and the same is asked of it.
+test('from a working folder spelled as the share of its drive, a link the system names by its own name is not known: the corpus indexes no capture behind it, evidence-context reads none, packaging refuses them, and the rule calls it unresolved', async () => {
+  const { leadsOut } = await import('../lib/core.mjs');
+  const { evidenceContext } = await import('../lib/evidence-context.mjs');
+  const { collectProjectFiles } = await import('../lib/artifact.mjs');
+  const BS = String.fromCharCode(92);
+  const windows = process.platform === 'win32';
+  const native = fs.realpathSync.native;
+  const stat = fs.statSync;
+  for (const shape of ['a link lstat sees', 'a junction Node reads as a folder, led to another volume']) {
+    const dir = makePassingProject();
+    const away = tempDir('fp-captures-share-away-');
+    writeText(path.join(away, 'probe.txt'), 'outside');
+    let spell = (p) => path.resolve(p);
+    if (windows && shape !== 'a link lstat sees') {
+      const device = (p, n) => [`${BS}${BS}?`, 'GLOBALROOT', 'Device', `HarddiskVolume${n}`, path.resolve(p).slice(3)].join(BS);
+      let volume = null;
+      for (let n = 1; n <= 64 && volume === null; n += 1) {
+        try { if (fs.readFileSync(device(path.join(away, 'probe.txt'), n), 'utf8') === 'outside') volume = n; } catch { /* not this one */ }
+      }
+      requireCapability(volume, 'DEVICE-PATH-NOT-FOUND', `${away} is reached through no HarddiskVolume device, so no path can be spelled in the device form`);
+      spell = (p) => device(p, volume);
+    }
+    const raw = resolve(dir, PATHS.raw);
+    fs.cpSync(raw, path.join(away, 'raw'), { recursive: true });
+    fs.rmSync(raw, { recursive: true, force: true });
+    fs.symlinkSync(spell(path.join(away, 'raw')), raw, windows ? 'junction' : 'dir');
+    const share = windows ? [`${BS}${BS}localhost`, `${path.resolve(dir)[0]}${String.fromCharCode(36)}`, path.resolve(dir).slice(3)].join(BS) : '';
+    const root = share && fs.existsSync(share) ? share : dir;
+    const linked = resolve(root, PATHS.raw);
+    const atOrUnder = (p) => {
+      const rel = path.relative(linked, path.resolve(String(p)));
+      return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+    };
+    if (root === share) {
+      fs.realpathSync.native = (p, ...rest) => (atOrUnder(p) ? path.resolve(String(p)) : native(p, ...rest));
+      if (shape !== 'a link lstat sees') {
+        fs.statSync = function onAnotherVolume(p, ...rest) {
+          const answer = stat.call(this, p, ...rest);
+          return answer && atOrUnder(p) ? Object.assign(Object.create(Object.getPrototypeOf(answer)), answer, { dev: answer.dev + 1 }) : answer;
+        };
+      }
+    }
+    try {
+      const corpus = readCorpus(root);
+      assert.equal(corpus.captures.byUrl.size, 0, `${shape}: a capture behind the link was indexed, from ${root}`);
+      const cited = evidenceContext(corpus, 'U-1').cited ?? [];
+      assert.ok(cited.length > 0, 'the premise: U-1 cites no evidence');
+      for (const row of cited) {
+        assert.equal(row.excerpt ?? '', '', `${shape}, ${row.id}: an excerpt of a capture behind the link was printed`);
+        assert.match(String(row.excerptProblem), /is outside the project, so it is not read/, `${shape}, ${row.id}`);
+      }
+      assert.throws(() => collectProjectFiles(root), (err) => err.code === 'OUTSIDE_PROJECT' && err.message.startsWith(`${PATHS.raw} is a link to somewhere outside the project`),
+        `${shape}: packaging took in the captures behind the link`);
+      assert.deepEqual(leadsOut(root, resolve(root, PATHS.ledger)), { problem: root === share ? 'unresolved' : 'outside', link: linked }, shape);
+    } finally {
+      fs.realpathSync.native = native;
+      fs.statSync = stat;
+      // Removed here: a junction Node reads as a plain folder would be walked into by a recursive removal.
+      try { const s = fs.lstatSync(raw); if (s.isDirectory() && !s.isSymbolicLink()) fs.rmdirSync(raw); else fs.unlinkSync(raw); } catch { /* gone */ }
+    }
+  }
+});
+
 
 // The phase-2 review of the locks, round 8, 2026-11-15, outside its task, (a) and (b), and their class: export-warc's
 // default output and deploy's SKILL.md in a bound project were written through a link, over the file it named outside the
@@ -6687,74 +6763,13 @@ test('every call that writes or removes a file is pinned, and each that can reac
   };
   const handed = new Map(Object.entries(SEAMS));
   for (const [key, [, how]] of Object.entries(PINNED)) if (how === HANDS) handed.set(key.split(' ')[1], key.split(' ')[0]);
-  const FS_WRITE = /^(write|append|copy|cp|rename|link|symlink|mkdir|mkdtemp|chmod|lchmod|fchmod|chown|lchown|fchown|rm|unlink|truncate|ftruncate|utimes|lutimes|futimes|open|createWriteStream)/;
-  const HEAD = [/^(?:export )?(?:async )?function\s*\*?\s*([A-Za-z0-9_$]+)/, /^(?:export )?const ([A-Za-z0-9_$]+) = (?:async )?(?:\([^)]*\)|[a-z]+) =>/];
-  const texts = new Map();
-  const found = new Map();
+  const modules = [];
   for (const sub of ['lib', 'bin', 'hooks']) {
     for (const name of fs.readdirSync(path.join(KIT_ROOT, sub)).filter((n) => n.endsWith('.mjs')).sort()) {
-      const module = `${sub}/${name}`;
-      const text = fs.readFileSync(path.join(KIT_ROOT, sub, name), 'utf8');
-      // Seen only as it is spelled: fs imported whole as fs, and a function that writes the path it is handed imported by
-      // its own name from its own module - or, in a module that loads the kit by import(), any such call.
-      const callable = new Set([...handed].filter(([, home]) => home === module).map(([fn]) => fn));
-      for (const [, what, from] of text.matchAll(/^import\s+([^;]*?)\s+from\s+'([^']+)';/gm)) {
-        if (/^(node:)?fs(\/promises)?$/.test(from)) assert.equal(what, 'fs', `${module} imports ${from} as ${what}: the writers are seen here as fs.<call>`);
-        if (!from.startsWith('.')) continue;
-        const home = path.posix.join(sub, from);
-        assert.ok(!what.startsWith('*') || ![...handed.values()].includes(home), `${module} imports ${home} whole: call its writers by name`);
-        for (const one of what.replace(/^\{|\}$/g, '').split(',').map((s) => s.trim()).filter(Boolean)) {
-          const [own, as] = one.split(/\s+as\s+/);
-          if (!handed.has(own)) continue;
-          assert.ok(!as && handed.get(own) === home, `${module} imports ${one} from ${home}: take it by its own name from ${handed.get(own)}`);
-          callable.add(own);
-        }
-      }
-      if (/\bimport\(/.test(text)) for (const fn of handed.keys()) callable.add(fn);
-      let fn = '(top)';
-      let importing = false;
-      // The names a function binds a writer of the path it is handed to - a default parameter's, a const's - in it.
-      let bound = new Set();
-      let boundIn = null;
-      for (const line of text.split('\n')) {
-        const head = HEAD.map((re) => re.exec(line)).find(Boolean);
-        if (head) fn = head[1];
-        const at = `${module} ${fn}`;
-        if (/^\};?\s*$/.test(line)) fn = '(top)';
-        const bare = line.trim();
-        if (bare.startsWith('//') || bare.startsWith('*') || bare.startsWith('/*')) continue;
-        texts.set(at, `${texts.get(at) ?? ''}${line}\n`);
-        for (const [, call] of line.matchAll(/\bfs\.(?:promises\.)?([A-Za-z]+)(?![\w(])/g)) {
-          assert.ok(!FS_WRITE.test(call) || handed.has(fn), `${at} hands fs.${call} on as a value: name it in SEAMS, so each call of it is pinned`);
-        }
-        // A function that writes the path it is handed, named as a value, writes wherever the value is called: bound to a
-        // name - a default parameter, a const - each call of that name in the function is counted and pinned as the
-        // function's own; handed on any other way it fails here, as an fs writer does, outside a SEAMS or HANDS function
-        // (the phase-2 review of the locks, round 9, 2026-11-15, F7: browser-transport's `remove = removeRetrying` was
-        // seen by no count). An import or an export list, which names the function and calls nothing, is no value: a
-        // module that takes it from another than its own fails the import check above.
-        const imported = importing || /^import\s/.test(line) || /^export\s*\{/.test(line);
-        if (/^import\s/.test(line)) importing = !/\sfrom\s+'[^']+';/.test(line);
-        else if (importing && /\sfrom\s+'[^']+';/.test(line)) importing = false;
-        if (boundIn !== at) { bound = new Set(); boundIn = at; }
-        if (!imported) {
-          // The code of the line: its strings and a comment after it are no value.
-          const code = line.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`/g, "''").replace(/\/\/.*$/, '');
-          for (const name of callable) {
-            for (const use of code.matchAll(new RegExp(`(?<![.\\w$])${name}(?![\\w$(])`, 'g'))) {
-              if (handed.has(fn)) continue;
-              const to = /([A-Za-z_$][\w$]*)\s*=\s*$/.exec(code.slice(0, use.index));
-              assert.ok(to, `${at} hands ${name} on as a value: bind it to a name, whose calls are pinned, or name the function in SEAMS`);
-              bound.add(to[1]);
-            }
-          }
-        }
-        const calls = [...line.matchAll(/\bfs\.(?:promises\.)?([A-Za-z]+)\(/g)].map((m) => m[1]).filter((call) => FS_WRITE.test(call))
-          .concat([...line.matchAll(/(?<![.\w$])([A-Za-z_$][\w$]*)\(/g)].map((m) => m[1]).filter((call) => (callable.has(call) || bound.has(call)) && !line.includes(`function ${call}(`)));
-        for (const call of calls) found.set(`${at} ${call}`, (found.get(`${at} ${call}`) ?? 0) + 1);
-      }
+      modules.push({ module: `${sub}/${name}`, text: fs.readFileSync(path.join(KIT_ROOT, sub, name), 'utf8') });
     }
   }
+  const { found, texts } = writerScan(modules, handed);
   for (const [key, [, how]] of Object.entries(PINNED)) {
     if (!found.has(key) || typeof how === 'string') continue;
     assert.ok(how.rule === 'leadsOut' || how.rule === 'isSymbolicLink' || how.rule in RULES, `${key}: ${how.rule} is not one of the kit's rules`);
@@ -6768,5 +6783,119 @@ test('every call that writes or removes a file is pinned, and each that can reac
   assert.deepEqual(Object.keys(PINNED).filter((key) => !found.has(key)), [], 'pinned here and no longer in the kit');
   for (const [key, [count]] of Object.entries(PINNED)) {
     assert.equal(found.get(key), count, `${key}: ${found.get(key)} such calls, where ${count} are pinned - judge the new one, and pin the count`);
+  }
+});
+
+// The scan the pin above reads the kit with: `modules`, each `{ module, text }` with the module named as the pin names it
+// (`lib/core.mjs`), and `handed`, each function that writes the path its caller hands it, by its own name, with its
+// module. It answers `{ found, texts }`: how many calls of a writer each function makes, by `<module> <function> <call>`,
+// and each function's code, by `<module> <function>`; and it fails where a writer is handed on as a value. It reads each
+// module twice: once for every name a writer is bound to anywhere in it, then for the calls - of an fs writer, a writer
+// by its own name, or a name it is bound to - in every function of it. Read once, the names a function bound were
+// counted only in that function, so a writer bound at the module's top level, or in one function and called in another,
+// was counted nowhere; and a writer bound to a property was read as bound to a name, whose calls, after a dot, were
+// never counted (the phase-2 review of the locks, round 10, 2026-11-27, F5). A name a writer is bound to and then
+// handed on itself is not followed: the calls of the function it is handed to are counted only where that function
+// binds the name it calls to the writer too, as browser-transport's `retryLeftBehind`, handed `renderGuarded`'s
+// `remove`, binds its own `remove` to `removeRetrying`.
+function writerScan(modules, handed) {
+  const FS_WRITE = /^(write|append|copy|cp|rename|link|symlink|mkdir|mkdtemp|chmod|lchmod|fchmod|chown|lchown|fchown|rm|unlink|truncate|ftruncate|utimes|lutimes|futimes|open|createWriteStream)/;
+  const HEAD = [/^(?:export )?(?:async )?function\s*\*?\s*([A-Za-z0-9_$]+)/, /^(?:export )?const ([A-Za-z0-9_$]+) = (?:async )?(?:\([^)]*\)|[a-z]+) =>/];
+  const texts = new Map();
+  const found = new Map();
+  for (const { module, text } of modules) {
+    const sub = module.slice(0, module.indexOf('/'));
+    // Seen only as it is spelled: fs imported whole as fs, and a function that writes the path it is handed imported by
+    // its own name from its own module - or, in a module that loads the kit by import(), any such call.
+    const callable = new Set([...handed].filter(([, home]) => home === module).map(([fn]) => fn));
+    for (const [, what, from] of text.matchAll(/^import\s+([^;]*?)\s+from\s+'([^']+)';/gm)) {
+      if (/^(node:)?fs(\/promises)?$/.test(from)) assert.equal(what, 'fs', `${module} imports ${from} as ${what}: the writers are seen here as fs.<call>`);
+      if (!from.startsWith('.')) continue;
+      const home = path.posix.join(sub, from);
+      assert.ok(!what.startsWith('*') || ![...handed.values()].includes(home), `${module} imports ${home} whole: call its writers by name`);
+      for (const one of what.replace(/^\{|\}$/g, '').split(',').map((s) => s.trim()).filter(Boolean)) {
+        const [own, as] = one.split(/\s+as\s+/);
+        if (!handed.has(own)) continue;
+        assert.ok(!as && handed.get(own) === home, `${module} imports ${one} from ${home}: take it by its own name from ${handed.get(own)}`);
+        callable.add(own);
+      }
+    }
+    if (/\bimport\(/.test(text)) for (const fn of handed.keys()) callable.add(fn);
+    // Each line of code, with the function it stands in and whether it lists what the module imports or exports.
+    const lines = [];
+    let fn = '(top)';
+    let importing = false;
+    for (const line of text.split('\n')) {
+      const head = HEAD.map((re) => re.exec(line)).find(Boolean);
+      if (head) fn = head[1];
+      const at = `${module} ${fn}`;
+      if (/^\};?\s*$/.test(line)) fn = '(top)';
+      const bare = line.trim();
+      if (bare.startsWith('//') || bare.startsWith('*') || bare.startsWith('/*')) continue;
+      const imported = importing || /^import\s/.test(line) || /^export\s*\{/.test(line);
+      if (/^import\s/.test(line)) importing = !/\sfrom\s+'[^']+';/.test(line);
+      else if (importing && /\sfrom\s+'[^']+';/.test(line)) importing = false;
+      lines.push({ line, at, fn, imported });
+    }
+    // Pass one: every name a writer is bound to in the module, wherever it is bound.
+    const bound = new Set();
+    for (const { line, at, fn, imported } of lines) {
+      texts.set(at, `${texts.get(at) ?? ''}${line}\n`);
+      for (const [, call] of line.matchAll(/\bfs\.(?:promises\.)?([A-Za-z]+)(?![\w(])/g)) {
+        assert.ok(!FS_WRITE.test(call) || handed.has(fn), `${at} hands fs.${call} on as a value: name it in SEAMS, so each call of it is pinned`);
+      }
+      // A function that writes the path it is handed, named as a value, writes wherever the value is called: bound to a
+      // name - a default parameter, a const, an assignment, in a function or at the module's top level - each call of that
+      // name in any function of the module is counted and pinned as that function's own; handed on any other way - bound
+      // to a property or to an object's key among them - it fails here, as an fs writer does, outside a SEAMS or HANDS
+      // function (the phase-2 review of the locks, round 9, 2026-11-15, F7: browser-transport's `remove = removeRetrying`
+      // was seen by no count; round 10, 2026-11-27, F5). An import or an export list, which names the function and calls
+      // nothing, is no value: a module that takes it from another than its own fails the import check above.
+      if (imported) continue;
+      // The code of the line: its strings and a comment after it are no value.
+      const code = line.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`/g, "''").replace(/\/\/.*$/, '');
+      for (const name of callable) {
+        for (const use of code.matchAll(new RegExp(`(?<![.\\w$])${name}(?![\\w$(])`, 'g'))) {
+          if (handed.has(fn)) continue;
+          const to = /(?<![.\w$])([A-Za-z_$][\w$]*)\s*=\s*$/.exec(code.slice(0, use.index));
+          assert.ok(to, `${at} hands ${name} on as a value: bind it to a name, whose calls are pinned, or name the function in SEAMS`);
+          bound.add(to[1]);
+        }
+      }
+    }
+    // Pass two: the calls, in every function of the module.
+    for (const { line, at } of lines) {
+      const calls = [...line.matchAll(/\bfs\.(?:promises\.)?([A-Za-z]+)\(/g)].map((m) => m[1]).filter((call) => FS_WRITE.test(call))
+        .concat([...line.matchAll(/(?<![.\w$])([A-Za-z_$][\w$]*)\(/g)].map((m) => m[1]).filter((call) => (callable.has(call) || bound.has(call)) && !line.includes(`function ${call}(`)));
+      for (const call of calls) found.set(`${at} ${call}`, (found.get(`${at} ${call}`) ?? 0) + 1);
+    }
+  }
+  return { found, texts };
+}
+
+// The phase-2 review of the locks, round 10, 2026-11-27, F5 (a regression of ba70b9c, in its new scan and its words): the
+// pin counted a writer bound to a name only in the function that bound it, and took a property it was bound to for a name
+// whose calls it never counted - so a module that bound `put` to writeText at its top level, or in one function and
+// called it in another, or bound `io.write` to it, passed the pin unpinned, though its words said such a writer is
+// counted or fails. The pin's scan is run here over a module of each shape: every call of the bound name is counted in
+// the function that makes it, and a property or an object's key bound to the writer fails as a writer handed on.
+test('the pin\'s scan counts each call of a name a writer is bound to anywhere in its module, and refuses a writer bound to a property', () => {
+  const handed = new Map([['writeText', 'lib/core.mjs']]);
+  const scan = (...lines) => writerScan([{ module: 'lib/notes.mjs', text: ["import { writeText } from './core.mjs';", ...lines, ''].join('\n') }], handed);
+  const write = '  put(`${root}/research/NOTES.md`, text);';
+  const save = 'export function saveNotes(root, text) {';
+  for (const [where, lines] of [
+    ['in the function that calls it', [save, '  const put = writeText;', write, '}']],
+    ['at the module\'s top level', ['const put = writeText;', save, write, '}']],
+    ['in a function before the one that calls it', ['let put = null;', 'export function init() {', '  put = writeText;', '}', save, write, '}']],
+    ['in a function after the one that calls it', ['let put = null;', save, write, '}', 'export function init() {', '  put = writeText;', '}']],
+  ]) {
+    assert.deepEqual([...scan(...lines).found], [['lib/notes.mjs saveNotes put', 1]], `a writer bound ${where}`);
+  }
+  for (const [what, lines] of [
+    ['a property', [save, '  const io = {};', '  io.write = writeText;', '  io.write(`${root}/research/NOTES.md`, text);', '}']],
+    ['an object\'s key', [save, '  const io = { write: writeText };', '  io.write(`${root}/research/NOTES.md`, text);', '}']],
+  ]) {
+    assert.throws(() => scan(...lines), (err) => String(err.message).startsWith('lib/notes.mjs saveNotes hands writeText on as a value'), `a writer bound to ${what}`);
   }
 });
