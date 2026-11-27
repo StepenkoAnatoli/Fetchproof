@@ -1643,14 +1643,17 @@ export function kitCommand(script, args = '') {
  * phase-2 review of the CLI output and escaping, round 4, 2026-11-15, finding 1). The caller hands in render.mjs's
  * `printsInCommand`, which this module, below every other, does not import - see `recordedInCommand`; a spelling it does not
  * pass, and any spelling where none is handed in, falls back to the running kit's, as a newline or a double quote always
- * did (ADR-0084).
+ * did (ADR-0084). And the spelling is the program the command runs, so it is named only where it is the standard
+ * install's `$HOME/...` or an absolute path of this machine outside the project: a relative `kitPath` ran a script the
+ * project ships, from the project folder where the command is run, and `//host/share/kit` one a network host serves
+ * (round 5, 2026-11-26, finding 2; ADR-0273, amended 2026-11-27).
  */
 export function documentCommand(script, args = '', { kit = fileURLToPath(new URL('..', import.meta.url)), home = homeDir(), root = null, printsInCommand = null } = {}) {
   // The project's own spelling wins (ADR-0084): new-project records the --kit it wrote into
   // every scaffolded file, and a brief that named this machine's checkout instead sat in a
   // project whose AGENTS.md said $HOME (found 2026-09-28 on MoonAliza).
   const recorded = root && printsInCommand ? projectKitPath(root) : null;
-  if (recorded && recordedInCommand(recorded, printsInCommand)) return `node "${recorded}/bin/${script}"${args ? ` ${args}` : ''}`;
+  if (recorded && recordedInCommand(recorded, printsInCommand, { root, home })) return `node "${recorded}/bin/${script}"${args ? ` ${args}` : ''}`;
   const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
   // A kit INSIDE the project - the kit's own repository, or a project that vendors it - travels
   // with the file, so it is spelled from the project root, where the kit's commands are run.
@@ -1687,11 +1690,31 @@ export function projectKitPath(root) {
  * backslash - and no two backslashes stand together, which sh reads as one there (a UNC path's `\\server`). A leading
  * `$HOME/` is the travel spelling new-project's `--kit` documents, which sh and PowerShell expand and cmd.exe does not
  * (ADR-0050); what follows it is asked the same.
+ *
+ * And where it leads, as this machine reads it, its backslashes read as `/`: `$HOME/...`, or a path absolute here that
+ * does not begin with `//` - a network share's (`//host/share`, which `\/host` and `/\host` are too) or a device
+ * namespace's (`//./`, `//?/`) - and in neither case one that leads into the project at `root`, by its spelling or its
+ * real path. A relative spelling (`fetchproof`, `./kit`, `../kit`, `C:kit`) is read from the folder the command is run
+ * in, the project's, so the command ran the script the project ships beside it, and pasted into cmd.exe, PowerShell 5.1
+ * and Git Bash the project's own `bin/brief.mjs` ran each time; at `//host/share/kit` node opened the script over the
+ * network (the phase-2 review of the CLI output and escaping, round 5, 2026-11-26, finding 2).
  */
-function recordedInCommand(recorded, printsInCommand) {
+function recordedInCommand(recorded, printsInCommand, { root, home }) {
   const backslash = String.fromCharCode(92);
-  const asked = recorded.startsWith('$HOME/') ? recorded.slice('$HOME/'.length) : recorded;
-  return !recorded.includes(backslash + backslash) && printsInCommand(asked.split(backslash).join('/'));
+  if (recorded.includes(backslash + backslash)) return false;
+  const slashed = recorded.split(backslash).join('/');
+  const travel = recorded.startsWith('$HOME/');
+  const asked = travel ? slashed.slice('$HOME/'.length) : slashed;
+  if (!printsInCommand(asked)) return false;
+  if (!travel && (!path.isAbsolute(slashed) || slashed.startsWith('//'))) return false;
+  const at = travel ? path.join(home, ...asked.split('/')) : path.resolve(slashed);
+  const real = (p) => { try { return realPath(p); } catch { return path.resolve(p); } };
+  // Inside by `path.relative`, a name that only begins with two dots (`..kit`) a name of the project's.
+  const inside = (base, file) => {
+    const rel = path.relative(base, file);
+    return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+  };
+  return ![path.resolve(root), real(root)].some((base) => inside(base, at) || inside(base, real(at)));
 }
 
 /** `node "$HOME/.agents/fetchproof/bin/<script>"`: the standard install, spelled for any reader's shell (ADR-0050). */

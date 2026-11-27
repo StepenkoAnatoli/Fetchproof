@@ -5,6 +5,35 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: handoff's steps for a file of the project a ledger entry names read its name as written and pin it alone; a
+  received project's kit path runs no program the project ships; the commit gate's restore names every file and checks
+  out only what HEAD holds; the package README says where to take a step Git Bash would rewrite, and keeps only what a
+  Git Bash run kept; the commit hook's Run line names a doctor that is there; TIMELINE.md writes every cell escaped; and
+  render.test's scan follows a double-quoted literal** (the phase-2 review of the CLI output and escaping, round 5, the
+  area's last, 2026-11-26, findings 1 to 10; ADR-0273, ADR-0218 and ADR-0084 amended). The note for a file of the
+  project gave `git rm --cached -- <file>`, `git checkout HEAD -- <file>`, `git log -- <file>` and `git checkout <that
+  commit> -- <file>`, which read the name as a pattern: for `src/a[1].js` they matched `src/a1.js` and discarded its
+  uncommitted work, and its `.gitattributes` line pinned `src/a1.js`, while `src/my file.js text eol=lf` is the pattern
+  `src/my`; each step is `git --literal-pathspecs ...`, a name no command can name goes through the names file, and the
+  line is exact (`pinLine`). A research/kit.json `kitPath` of `fetchproof` or `../kit` made BRIEF.md's and the
+  timeline's commands run the script the project ships beside it, and `//host/share/kit` named a network share; such a
+  path, and one inside the project, falls back to the running kit's. The restore named five files, so a commit deleting
+  six ledgered captures was blocked again after its fix was followed, and for an entry naming a file HEAD lacks - a
+  prior registered and its ledger committed alone - it printed a checkout git refused whole; it names every file, a
+  command per part one line of cmd.exe holds (8,191 characters), and leaves out and names a file HEAD does not hold
+  (`headHolds`). The README's step said to type a value Git Bash rewrites "quoted as your shell reads it", but Git Bash
+  rewrites it quoted too; the step says to take it in PowerShell or cmd.exe. `gitBashKeeps` kept `_-x/collect.yml`,
+  `refs/heads/x:.` and more that Git Bash rewrote; it keeps a value beginning with a letter, a digit or a dot before
+  one that holds no `=`, `;`, `,`, `:`, quote or backslash, or an https URL, and over 74,525 values run through Git
+  Bash it kept none Git Bash rewrote. Where the hook decides alone, its Run line named `<KIT_HOME>/bin/doctor.mjs` on
+  the line saying the kit is not deployed there; it names that doctor where node reaches it, else the doctor of the
+  kit the hook belongs to, else the install step. TIMELINE.md wrote an entry's `at` and `op` raw beside the Detail
+  cell's escaped form, so a forged `op` wrote a row of its own; every cell is escaped as the Detail cell is. The scan
+  read a double quote after a space as one opening a value, and missed `say("git add " + file)`. The map's handoff row
+  and ADR-0273's Area name `writtenByKit`. The round-4 entry below said every restore ends its block, the README names
+  no value Git Bash would rewrite and the scan sees each shape; none held at that commit, and each does now. Preflight's
+  verdicts do not move: printing only. Nine tests added, offline; six changed.
+
 - **Fixed: git under the suite's runner reads no config, hook or template the operator's environment names; two
   support-policy tests are no longer red on a host without Python 3.11+ under the unsupported opt-in; and the runner's
   words say where its scratch home is made and what it does not cover** (the phase-2 review of the tests and harness,

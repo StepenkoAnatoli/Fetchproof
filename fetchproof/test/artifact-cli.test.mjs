@@ -687,6 +687,57 @@ test('README-FIRST prints no re-package command for an identity value Git Bash w
   assert.match(kept, /--workflow \.github\/workflows\/collect\.yml --run-id /, kept);
 });
 
+// The phase-2 review of the CLI output and escaping, round 5, 2026-11-26, finding 5: `gitBashKeeps` kept values Git Bash
+// still rewrote - past a run of punctuation at the start, `-x` and a `/`, and a `:` before a `.` after a `/` - so the
+// README printed a command that made a package naming another workflow or ref. A value is named in the command only in a
+// shape Git Bash was seen to hand node as written (ADR-0273, amended 2026-11-27). Each row: a value, and what Git Bash
+// 5.3 (Git for Windows 2.55.0) handed node for it, recorded by that review and the fix's own run.
+test('README-FIRST names a value in the re-package command only in a shape Git Bash hands node as written', () => {
+  const readme = (overrides) => createArtifact({ root: collectedProject(), ...IDENTITY, clientRef: 'job-h', ...overrides })
+    .entries.find((entry) => entry.name === 'README-FIRST.md').data.toString('utf8');
+  const B = String.fromCharCode(92);
+  const RECORDED = [
+    ['workflow', '_-x/collect.yml', '_-xC:/Program Files/Git/collect.yml'],
+    ['workflow', '@-x/y', '@-xY:/'],
+    ['workflow', '(-w/collect.yml', '(-wC:/Program Files/Git/collect.yml'],
+    ['workflow', 'w/x:.y', `w${B}x;.y`],
+    ['workflow', '.github/workflows/a:.yml', `.github${B}workflows${B}a;.yml`],
+    ['ref', 'refs/heads/x:.', `refs${B}heads${B}x;.`],
+    ['ref', '_-x/feature', '_-xC:/Program Files/Git/feature'],
+    ['workflow', '.github/workflows/collect.yml', '.github/workflows/collect.yml'],
+    ['workflow', 'Collect research', 'Collect research'],
+    ['ref', 'feature/ABC-123-thing', 'feature/ABC-123-thing'],
+    ['ref', 'user@feature', 'user@feature'],
+    ['ref', 'dependabot/npm_and_yarn/lodash-4.17.21', 'dependabot/npm_and_yarn/lodash-4.17.21'],
+  ];
+  for (const [key, value, got] of RECORDED) {
+    const text = readme({ [key]: value });
+    const command = text.split('\n').find((line) => /artifact\.mjs" create/.test(line));
+    if (got === value) {
+      assert.ok(command?.includes(` --${key} `), `${key} ${value} reaches node as written and got no command:\n${text}`);
+      continue;
+    }
+    assert.equal(command, undefined, `${key} ${value} reaches node through Git Bash as ${got}, and the README printed:\n${command}`);
+    assert.ok(text.includes(`${'```'}\n${key} ${JSON.stringify(value)}\n${'```'}`), text);
+  }
+});
+
+// The same review, finding 4: for a value Git Bash rewrites, the step with no command said to type it "quoted as your
+// shell reads it", and in Git Bash `--workflow "/collect"`, `'/collect'` and `--workflow="/collect"` all reached node as
+// `C:/Program Files/Git/collect`, so the package made named another workflow. The step says quoting does not stop the
+// rewrite and names the shells that pass the value as written - not MSYS_NO_PATHCONV=1, which stops the rewrite of the
+// command's `$HOME` path too, so node finds no module there (ADR-0273, amended 2026-11-27).
+test('README-FIRST says where to take the re-package step for a value Git Bash rewrites, however it is quoted', () => {
+  const readme = (overrides) => createArtifact({ root: collectedProject(), ...IDENTITY, clientRef: 'job-i', ...overrides })
+    .entries.find((entry) => entry.name === 'README-FIRST.md').data.toString('utf8');
+  for (const overrides of [{ workflow: '/collect' }, { ref: 'a=/b' }]) {
+    const text = readme(overrides);
+    const flat = text.split('\n').join(' ');
+    assert.ok(flat.includes('and quoting does not stop Git Bash rewriting it: on Windows, take the step below in PowerShell or cmd.exe, not in Git Bash.'), text);
+    assert.ok(!flat.includes('MSYS_NO_PATHCONV'), text);
+  }
+});
+
 // Found 2026-09-27: `create --commit abc` wrote the package, then said the package it had just
 // written did not validate, and left it on disk. A bad identity field is refused first.
 test('create refuses an identity the manifest schema would reject, and writes nothing', () => {

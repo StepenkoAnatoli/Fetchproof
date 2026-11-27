@@ -66,6 +66,19 @@ function when(at) {
   return `${m[1]} ${m[2]}:${m[3]} UTC`;
 }
 
+/**
+ * One cell of the table: text from outside - a URL as requested, a vendor's error, and a ledger entry's `at` and `op`,
+ * which a hand-made, received or hostile ledger holds as any text and nothing validates - written as one line with no
+ * raw HTML (`escapeRawHtml`) and no `|` left unescaped, as the row writers write a cell. An error holding
+ * `<?x > <!-- ?>` hid the rest of the timeline on GitHub (the class of the fresh-eyes re-review of ab08129, F1-F3); and
+ * the When and What cells took `at` and `op` as they stood, beside the Detail cell's escaped form of the same text, so
+ * an `op` holding a line feed and a row of its own wrote that row into the table, and an `at` holding `<?x > <!-- ?>`
+ * stood raw (the phase-2 review of the CLI output and escaping, round 5, 2026-11-26, finding 7).
+ */
+function cell(text) {
+  return escapeRawHtml(String(text).replace(/\s+/g, ' ').trim()).replace(/\|/g, '\\|');
+}
+
 export function renderTimeline(root, { corpus = null } = {}) {
   const snapshot = corpus ?? readCorpus(root);
   const events = buildTimeline(root, { corpus: snapshot });
@@ -77,10 +90,7 @@ export function renderTimeline(root, { corpus = null } = {}) {
     '',
     '| When | What | Detail |',
     '|---|---|---|',
-    // A detail holds text from outside - a URL as requested, a vendor's error - and is written with no
-    // raw HTML (`escapeRawHtml`), as the row writers write a cell: an error holding `<?x > <!-- ?>` hid the
-    // rest of the timeline on GitHub (the class of the fresh-eyes re-review of ab08129, F1-F3).
-    ...events.map((e) => `| ${when(e.at)} | ${e.kind} | ${escapeRawHtml(String(e.detail).replace(/\s+/g, ' ').trim()).replace(/\|/g, '\\|')} |`),
+    ...events.map((e) => `| ${cell(when(e.at))} | ${cell(e.kind)} | ${cell(e.detail)} |`),
     '',
   ];
   // The project's own file, or nothing is written (`ownPath`, ADR-0270).

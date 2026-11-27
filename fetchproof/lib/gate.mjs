@@ -896,6 +896,9 @@ export function evaluate(root, { gate = 'commit', stagedPaths = undefined, corpu
   // Whether something stands at a path of the project in the working tree, false only where nothing does: what the
   // restore of a file the commit deletes may not discard (`evidenceRemoval`).
   onDisk = (rel) => presence(resolve(root, rel)).present !== false,
+  // Which of a list of the project's paths HEAD holds, null when git cannot say: what the restore of an entry the commit
+  // drops can check out (`evidenceRemoval`).
+  inHead = (files) => headHolds(root, files, { top }),
   // The suite rule's runner (ADR-0120); null means the checkout's own selftest.mjs. The
   // announcement runs right before it, so a caller can break the minutes of silence.
   runSuite = null, announceSuite = null } = {}) {
@@ -904,7 +907,7 @@ export function evaluate(root, { gate = 'commit', stagedPaths = undefined, corpu
   // What the commit takes from the evidence HEAD holds, asked where research/ has left the disk
   // or the index (ADR-0184). Not of an injected corpus, and not by the edit gate.
   const headTaken = () => (gate === 'commit' && !corpus
-    ? headEvidenceRemoval(root, { top, stagedPaths, stagedText, listDeleted, headLedger, diskLedger, onDisk }) : null);
+    ? headEvidenceRemoval(root, { top, stagedPaths, stagedText, listDeleted, headLedger, diskLedger, onDisk, inHead }) : null);
   const removedWhole = (taken) => ({ ...base, verdict: 'not-gated', allow: true, reason: taken.movedTo ? movedReason(taken.movedTo) : REMOVED_WHOLE, findings: [] });
   const takenBlock = (taken) => ({ ...base, verdict: 'block', allow: false, judged: 'index', reason: taken.reason, fix: taken.fix, findings: [] });
 
@@ -1061,7 +1064,7 @@ export function evaluate(root, { gate = 'commit', stagedPaths = undefined, corpu
   // the same file was refused, and the builder's handoff then said "something did not travel".
   // ADR-0093's two committable raw-missing cases stay so: a capture never in HEAD is
   // mid-collection, and an unstaged one is part-staged.
-  const removal = gate === 'commit' && judged === 'index' ? evidenceRemoval(snapshot, stagedPaths, { listDeleted, headLedger, diskLedger, onDisk }) : null;
+  const removal = gate === 'commit' && judged === 'index' ? evidenceRemoval(snapshot, stagedPaths, { listDeleted, headLedger, diskLedger, onDisk, inHead }) : null;
   if (removal) return { ...base, verdict: 'block', allow: false, preflight, ...removal, findings: preflight.failures };
 
   if (preflight.pass) {
@@ -1260,6 +1263,42 @@ function ledgerEntries(text) {
 const RESTORE_NAMES = 'restore-names.txt';
 
 /**
+ * The characters of names one command the restore fix prints holds. A line cmd.exe runs holds at most 8,191 characters
+ * (Microsoft's limit; here `cmd.exe /d /s /c` ran a command line of 8,191 and refused one of 8,192, "The command line is
+ * too long."), so the names past it go into a command of their own beside it.
+ */
+const NAMES_MAX = 8000;
+
+/** `names` in parts, each as long as one printed command holds (`NAMES_MAX`), in order. */
+function parts(names) {
+  const out = [];
+  let length = Infinity;
+  for (const name of names) {
+    if (length + 1 + name.length > NAMES_MAX) { out.push([]); length = -1; }
+    out[out.length - 1].push(name);
+    length += 1 + name.length;
+  }
+  return out;
+}
+
+/**
+ * Which of `files`, paths of the project, HEAD holds: a Set, or null when git cannot say. One literal `git ls-tree` per
+ * part of the list (`parts`), from where `stagedRawDeletions` runs: Windows starts no program whose command line passes
+ * 32,767 characters, and 700 capture names, 46,789 characters, failed to start here (ENAMETOOLONG). ls-tree reads no
+ * pattern (a name holding `[1]` is that name) and names a file in a folder below without `-r`.
+ */
+export function headHolds(root, files, { top = null, run = gitCapture } = {}) {
+  const inRepo = projectPrefix(top, root);
+  const held = new Set();
+  for (const part of parts(files)) {
+    const text = run(['ls-tree', '-z', '--name-only', 'HEAD', '--', ...part.map((file) => `${inRepo}${file}`)], { cwd: top ?? root, env: literalPathspecs() });
+    if (typeof text !== 'string') return null;
+    for (const name of text.split('\0')) if (name && name.startsWith(inRepo)) held.add(name.slice(inRepo.length));
+  }
+  return held;
+}
+
+/**
  * What a commit takes away from the evidence HEAD holds (#312), as a block's reason and fix, or
  * null when it takes nothing. Three ways: the ledger itself deleted; an entry HEAD records gone
  * from the staged ledger (by seq and file, so the sanctioned `rebuildLedger` migration, which
@@ -1267,7 +1306,7 @@ const RESTORE_NAMES = 'restore-names.txt';
  * staged ledger names. git is asked only when the staged list names a path under research/raw/,
  * or is unknown; deletions git cannot list block, since none can be assumed.
  */
-function evidenceRemoval(snapshot, stagedPaths, { listDeleted, headLedger, diskLedger = () => null, onDisk = () => true }) {
+function evidenceRemoval(snapshot, stagedPaths, { listDeleted, headLedger, diskLedger = () => null, onDisk = () => true, inHead = () => null }) {
   const posix = (p) => String(p).split('\\').join('/').replace(/^\.\//, '');
   if (Array.isArray(stagedPaths) && !stagedPaths.some((p) => posix(p).startsWith(`${PATHS.raw}/`))) return null;
   let headText;
@@ -1309,14 +1348,26 @@ function evidenceRemoval(snapshot, stagedPaths, { listDeleted, headLedger, diskL
     }
     return `put HEAD's ledger back in the index alone (git restore --staged ${PATHS.ledger}), which leaves the one on disk as it is - it ${typeof text === 'string' ? 'does not keep every entry HEAD and the index record, and holds lines HEAD does not' : 'could not be read'}`;
   };
+  // Every file is named, as many commands as the names need (`parts`): the fix named five, and a commit deleting six
+  // ledgered captures was blocked again on the sixth after it was followed, under a CHANGELOG and ADR-0273 saying every
+  // restore ends its block (the phase-2 review of the CLI output and escaping, round 5, 2026-11-26, finding 8). And a
+  // file HEAD does not hold is no part of a checkout, which git refuses whole for one name it cannot match: a commit
+  // dropping the entry of a registered prior HEAD lacks - the ledger committed alone after `registerPrior`, as the gate
+  // allows - was told `git checkout HEAD -- <ledger> research/PRIOR.md`, which exited 1 and restored nothing, and the
+  // commit stayed blocked (finding 3). HEAD is asked only where the commit deletes nothing, as a staged deletion is of a
+  // file HEAD holds (ADR-0273, amended 2026-11-27).
   const restore = (files, { deleting = false } = {}) => {
     const step = files.includes(PATHS.ledger) ? ledgerStep() : null;
-    const rest = step ? files.filter((file) => file !== PATHS.ledger) : files;
-    const named = rest.slice(0, 5);
+    const rest = [...new Set(step ? files.filter((file) => file !== PATHS.ledger) : files)];
     const kits = (file) => file === PATHS.ledger || writtenByKit(file);
-    const corpus = named.filter((file) => kits(file) || !onDisk(file));
+    const checkout = rest.filter((file) => kits(file) || !onDisk(file));
+    const asked = deleting ? [] : checkout.filter((file) => file !== PATHS.ledger);
+    let held = null;
+    try { held = asked.length ? inHead(asked) : null; } catch { held = null; }
+    const missing = held ? asked.filter((file) => !held.has(file)) : [];
+    const corpus = checkout.filter((file) => !missing.includes(file));
     const gone = corpus.filter((file) => !kits(file));
-    const outside = named.filter((file) => !corpus.includes(file));
+    const outside = rest.filter((file) => !checkout.includes(file));
     const safe = corpus.filter(safePathspec);
     const unsafe = corpus.filter((file) => !safePathspec(file));
     const back = deleting ? outside : [];
@@ -1325,24 +1376,30 @@ function evidenceRemoval(snapshot, stagedPaths, { listDeleted, headLedger, diskL
     const are = (list) => (list.length === 1 ? 'it is' : 'they are');
     const notKits = `no file the kit wrote (each capture is one file directly in ${PATHS.raw}/, its name not beginning with a dot, and the registered prior is ${PRIOR_PATH})`;
     const fromFile = (command) => `put each name on a line of its own, exactly as listed, in a file named ${RESTORE_NAMES} at the project root, run ${command}, and delete the file`;
+    const commands = (lines) => (lines.length === 1 ? `(${lines[0]})`
+      : `in ${lines.length} commands, as one line cmd.exe runs would not hold them all (${lines.join(') and (')})`);
     const byCommand = !safe.length ? []
-      : [`restore ${!unsafe.length ? them(safe) : `the ${safe.length === 1 ? 'one' : 'ones'} a command can name`} (git checkout HEAD -- ${safe.join(' ')})`];
+      : [`restore ${!unsafe.length ? them(safe) : `the ${safe.length === 1 ? 'one' : 'ones'} a command can name`} `
+        + commands(parts(safe).map((part) => `git checkout HEAD -- ${part.join(' ')}`))];
     const byFile = !unsafe.length ? []
       : [`restore ${unsafe.join(', ')} from a file, as no command can name ${them(unsafe)} - a shell or git would read part of `
         + `the name: ${fromFile(`git --literal-pathspecs checkout HEAD --pathspec-from-file=${RESTORE_NAMES}`)}`];
     const absent = !gone.length ? [] : [`${gone.join(', ')} ${gone.length === 1 ? 'is' : 'are'} ${notKits}, and nothing stands on disk there for the checkout to discard`];
+    const notInHead = !missing.length ? []
+      : [`leave ${missing.join(', ')} as ${are(missing)}: HEAD does not hold ${them(missing)}, so no checkout puts ${them(missing)} back (a `
+        + `checkout naming ${them(missing)} is refused whole, and restores nothing), and the ledger's restore keeps ${missing.length === 1 ? 'its entry' : 'their entries'}`];
     const backSafe = back.filter(safePathspec);
     const backUnsafe = back.filter((file) => !safePathspec(file));
     const byIndex = !backSafe.length ? []
-      : [`put ${them(backSafe)} back in the index alone, which leaves the copy on disk as it is (git restore --staged -- ${backSafe.join(' ')}): `
-        + `${are(backSafe)} ${notKits}, so a checkout would discard uncommitted work there`];
+      : [`put ${them(backSafe)} back in the index alone, which leaves the copy on disk as it is `
+        + `${commands(parts(backSafe).map((part) => `git restore --staged -- ${part.join(' ')}`))}: ${are(backSafe)} ${notKits}, so a checkout would discard uncommitted work there`];
     const byIndexFile = !backUnsafe.length ? []
       : [`put ${backUnsafe.join(', ')} back in the index alone from a file, which leaves the copy on disk as it is, as no command can name `
         + `${them(backUnsafe)}: ${fromFile(`git --literal-pathspecs restore --staged --pathspec-from-file=${RESTORE_NAMES}`)}`];
     const leave = !left.length ? []
       : [`leave ${left.join(', ')} as ${are(left)}: the ledger's restore keeps ${left.length === 1 ? 'its entry' : 'their entries'}, and `
         + `${are(left)} ${notKits}, so no command restores ${them(left)} - a checkout would discard uncommitted work there`];
-    return `${[...(step ? [step] : []), ...byCommand, ...byFile, ...absent, ...byIndex, ...byIndexFile, ...leave].join('; and ')}; `
+    return `${[...(step ? [step] : []), ...byCommand, ...byFile, ...absent, ...notInHead, ...byIndex, ...byIndexFile, ...leave].join('; and ')}; `
       + 'collecting a page again adds a capture and a ledger line beside the old ones, and never replaces one';
   };
   const integrity = 'a capture is never removed, and an integrity failure is never committable, whatever else is staged';
@@ -1427,6 +1484,7 @@ export function headEvidenceRemoval(root, { top = null, stagedPaths = null,
   headLedger = () => readHeadLedger(root, { top }),
   diskLedger = () => readTextOrAbsent(resolve(root, PATHS.ledger), null),
   onDisk = (rel) => presence(resolve(root, rel)).present !== false,
+  inHead = (files) => headHolds(root, files, { top }),
   remains = () => projectRemains(root, { top }),
   movedTo = (headText) => evidenceMovedTo(root, stagedPaths, headText),
   keepsResearch = () => researchRemains(top ?? root) } = {}) {
@@ -1442,7 +1500,7 @@ export function headEvidenceRemoval(root, { top = null, stagedPaths = null,
     if (headText === undefined) { try { headText = headLedger() ?? null; } catch { headText = null; } }
     return headText;
   };
-  const removal = evidenceRemoval({ ledger }, stagedPaths, { listDeleted, headLedger: head, diskLedger, onDisk });
+  const removal = evidenceRemoval({ ledger }, stagedPaths, { listDeleted, headLedger: head, diskLedger, onDisk, inHead });
   if (!removal) return null;
   if (projectPrefix(top, root)) return remains() ? removal : { whole: true };
   // At the top level only the ledger's own deletion can be a move: a ledger kept in place stays

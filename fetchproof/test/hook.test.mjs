@@ -59,8 +59,8 @@ function isolatedConfig(settings = {}) {
   return file;
 }
 
-function runHook(dir, { env = {} } = {}) {
-  return spawnSync(SH, [HOOK], {
+function runHook(dir, { env = {}, hook = HOOK } = {}) {
+  return spawnSync(SH, [hook], {
     cwd: dir,
     encoding: 'utf8',
     timeout: 60_000,
@@ -487,20 +487,41 @@ test('a kit that cannot load is decided by the posture: allowed with a line when
 // kit not deployed, node missing, the watchdog fired - its line said "Run: node $KIT_HOME/bin/doctor.mjs" bare, so a kit
 // home holding a space (a Windows profile folder named `Ann Lee`) split the path, and pasted into bash, PowerShell or
 // cmd.exe node found no module. The path is in double quotes where it holds white space, as the kit's own commands name
-// it, and bare otherwise (ADR-0218, amended 2026-11-15).
-test("where the hook decides alone, its Run line names the doctor in double quotes when the kit home holds white space", () => {
+// it, and bare otherwise (ADR-0218, amended 2026-11-15). Round 5 (2026-11-26, finding 6): that line named
+// <KIT_HOME>/bin/doctor.mjs where the same line says the kit is not deployed there, so the one command it printed found
+// no module. Where KIT_HOME holds no doctor, the line names the doctor of the kit the hook belongs to, which git runs it
+// from (<kit>/githooks), and with none there either it names none and says to deploy the kit (ADR-0218, amended
+// 2026-11-27). Each kit here is the hook alone, copied, beside a stand-in doctor.
+test('where the hook decides alone, its Run line names a doctor that is there, in double quotes where its path holds white space', () => {
   requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
   const dir = plainRepo();
   const absent = path.join(tempDir(), 'absent.json');
+  const own = (folder, { doctor = true } = {}) => {
+    fs.mkdirSync(path.join(folder, 'githooks'), { recursive: true });
+    fs.copyFileSync(HOOK, path.join(folder, 'githooks', 'pre-commit'));
+    if (doctor) {
+      fs.mkdirSync(path.join(folder, 'bin'), { recursive: true });
+      writeText(path.join(folder, 'bin', 'doctor.mjs'), `// a stand-in for the kit's doctor${CH(10)}`);
+    }
+    return path.join(folder, 'githooks', 'pre-commit');
+  };
   for (const name of ['Ann Lee', 'annlee']) {
+    const kit = path.join(tempDir('fp-hook-own-'), name, 'kit');
+    const hook = own(kit);
     const home = path.join(tempDir('fp-hook-home-'), name, 'kit');
-    const open = runHook(dir, { env: { FETCHPROOF_HOME: home, FETCHPROOF_CONFIG: absent } });
+    const open = runHook(dir, { hook, env: { FETCHPROOF_HOME: home, FETCHPROOF_CONFIG: absent } });
     assert.equal(open.status, 0, `${open.stdout}${open.stderr}`);
-    const doctor = `${home.split(path.sep).join('/')}/bin/doctor.mjs`;
+    assert.ok(open.stderr.includes('the kit is not deployed at'), open.stderr);
+    assert.ok(!open.stderr.includes(`${home.split(path.sep).join('/')}/bin/doctor.mjs`), `the Run line names the doctor of the kit that is not deployed:${CH(10)}${open.stderr}`);
+    const doctor = `${kit.split(path.sep).join('/')}/bin/doctor.mjs`;
     const named = /\s/.test(doctor) ? `"${doctor}"` : doctor;
-    assert.ok(open.stderr.includes(`allowing this commit (fail-open). Run: node ${named}${CH(10)}`), open.stderr);
-    if (name === 'Ann Lee') assert.ok(named.startsWith('"'), 'a kit home holding a space was named bare');
+    assert.ok(open.stderr.includes(`allowing this commit (fail-open). Run: node ${named} (the kit this hook belongs to)${CH(10)}`), open.stderr);
+    if (name === 'Ann Lee') assert.ok(named.startsWith('"'), 'a doctor path holding a space was named bare');
   }
+  const none = runHook(dir, { hook: own(path.join(tempDir('fp-hook-bare-'), 'kit'), { doctor: false }), env: { FETCHPROOF_HOME: path.join(tempDir(), 'kit'), FETCHPROOF_CONFIG: absent } });
+  assert.equal(none.status, 0, `${none.stdout}${none.stderr}`);
+  assert.ok(!none.stderr.includes('Run: node'), none.stderr);
+  assert.ok(none.stderr.includes('No doctor node can run is beside this hook or at '), none.stderr);
 });
 
 // The same review, findings 6 and 7: the fix for a hook git cannot execute named its path bare, so a kit home holding a
@@ -603,6 +624,11 @@ test('a kit folder that is a link node does not follow is decided by the posture
   const open = runHook(dir, { env: { FETCHPROOF_HOME: kit, FETCHPROOF_CONFIG: path.join(tempDir(), 'absent.json') } });
   assert.equal(open.status, 0, `a kit link node does not follow blocked a repository that does not use the kit:${CH(10)}${open.stdout}${open.stderr}`);
   assert.ok(open.stderr.includes('node does not find bin/gate.mjs at') && open.stderr.includes('allowing this commit (fail-open)'), open.stderr);
+  // Nor its doctor there (the phase-2 review of the CLI output and escaping, round 5, 2026-11-26, finding 6): the Run line
+  // names the doctor of the kit the hook belongs to, KIT_ROOT here, not the one behind the link.
+  const doctor = `${KIT_ROOT.split(path.sep).join('/')}/bin/doctor.mjs`;
+  assert.ok(!open.stderr.includes(`${kit.split(path.sep).join('/')}/bin/doctor.mjs`), open.stderr);
+  assert.ok(open.stderr.includes(`Run: node ${/\s/.test(doctor) ? `"${doctor}"` : doctor} (the kit this hook belongs to)`), open.stderr);
   const closed = runHook(dir, { env: { FETCHPROOF_HOME: kit, FETCHPROOF_CONFIG: isolatedConfig({ failOpen: false }) } });
   assert.equal(closed.status, 1, `${closed.stdout}${closed.stderr}`);
   assert.ok(closed.stderr.includes('BLOCKING (fail-closed)'), closed.stderr);

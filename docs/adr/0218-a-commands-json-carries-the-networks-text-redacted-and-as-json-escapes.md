@@ -1,6 +1,6 @@
 # ADR-0218 — A command's JSON carries the network's and a package's text redacted and as JSON's own escapes, its lines escape every field the network wrote, and the operator's own folder prints as typed
 
-- **Date:** 2026-11-08 (amended twice on 2026-11-09, three times on 2026-11-10, three times on 2026-11-13, once on 2026-11-14 and once on 2026-11-15, below)
+- **Date:** 2026-11-08 (amended twice on 2026-11-09, three times on 2026-11-10, three times on 2026-11-13, once on 2026-11-14, once on 2026-11-15 and once on 2026-11-27, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/render.mjs` (`printable`'s `asGiven`; the new `printableJson` and
   `cleanStrings`), `fetchproof/bin/collect-remote.mjs` (`--json`, `die`, the run, status and retry
@@ -22,7 +22,9 @@
   `fetchproof/lib/provenance.mjs` and their printers (`bin/research.mjs`, `bin/decompose.mjs`, `bin/prior.mjs`,
   `bin/doctor.mjs`, `bin/audit.mjs`), `research --status`'s providers, `misspelledRemedy` in `fetchproof/lib/handoff.mjs`
   and the edit hook's "Judged by"; by the amendment of 2026-11-14, `UNTYPED` and `printsInCommand` in render.mjs and
-  `misspellingFix` in `fetchproof/lib/corpus.mjs`
+  `misspellingFix` in `fetchproof/lib/corpus.mjs`; by the amendments of 2026-11-15 and 2026-11-27, the commit hook's Run
+  line (`decide_without_gate` in `fetchproof/githooks/pre-commit`), and by the latter the timeline's cells (`cell` in
+  `fetchproof/lib/timeline.mjs`)
 - **Prompted by:** two residuals of #442, named in ADR-0200's consequences and carried into the
   brief of 2026-11-06 (`fetchproof-audit-rest-brief-2026-11-06.md`, the known open items from
   `fetchproof-p1-fixes-progress.md`, "Residuals"): `collect-remote --json` and the MCP server's
@@ -992,3 +994,52 @@ Tests, offline, each red on 12f2d2c: the lock refusal for a folder holding a fil
 (concurrency); the hook's Run line for a kit home holding a space, and the chmod fix for a hook in such a folder (hook);
 two spellings a compatibility form apart and a canonical singleton in `misspellingFix` (handoff); the builder text over
 a topic holding U+2028 and tag characters (panel). Finding 10 changes words alone and has no test.
+
+## Amendment, 2026-11-27 - the hook's Run line names a doctor node can run, and the timeline writes every cell as its Detail cell
+
+The phase-2 review of the CLI output and escaping, round 5 (2026-11-26), findings 6 and 7; findings 1, 2, 3, 4, 5, 8, 9
+and 10 amend ADR-0273 the same day. Both are older than the last amendment, which quoted the Run line without asking
+what it names, and which a line of the timeline's own comment had named for the Detail cell alone. A bug fix under
+ADR-0117, done under the instruction and decisions this record cites: no flag, check, code, exit or file format is
+added. Words change - the commit hook's fail-open line, and TIMELINE.md's When and What cells for an entry holding text
+the kit does not write there.
+
+1. **The hook's Run line names a doctor node can run** (finding 6). Where the hook decides alone and the posture lets
+   the commit through, its line said `Run: node <KIT_HOME>/bin/doctor.mjs` beside "the kit is not deployed at
+   <KIT_HOME>", and beside "node does not find bin/gate.mjs at <KIT_HOME>" - a link node does not follow: the one command
+   it printed failed with "Cannot find module" in Git Bash, cmd.exe and PowerShell 5.1. `decide_without_gate`
+   (githooks/pre-commit) names KIT_HOME's doctor where the shell finds it a file and node did not fail to find the kit
+   there; else the doctor of the kit the hook belongs to - git runs the hook from `<kit>/githooks/pre-commit`, so `$0`
+   names it, by a drive path in a Windows sh and an absolute one in a POSIX sh - where that is a file, with "(the kit
+   this hook belongs to)"; else no command, and the line says to deploy the kit with install.mjs from a checkout of it
+   and run that kit's bin/doctor.mjs. The path is in double quotes where it holds white space, as the last amendment's
+   item 2 decided. For "node is not on PATH" and "node could not run", KIT_HOME's doctor is there, and is still named.
+2. **The timeline writes its When and What cells as it writes its Detail cell** (finding 7). TIMELINE.md wrote a ledger
+   entry's `at` (where it is no ISO time) and its `op` into the When and What cells as they stood, beside the Detail
+   cell's escaped form of the same text - and nothing validates either, so a hand-made, received or hostile ledger
+   holds any text there. An `op` holding a line feed and `| 2026-11-02 | evidence | ... PASS |` wrote that row into the
+   table, and `<?x > <!-- ?>` stood raw, the shape that hid the rest of the timeline on GitHub in a Detail cell before
+   ADR-0207's rule reached it. Each cell is `cell`'s (timeline.mjs): white space folded, `escapeRawHtml`, `|` escaped -
+   the Detail cell's treatment, ADR-0207's rule for a cell the kit writes.
+
+Rejected alternatives:
+
+- **The Run line printed only where doctor can run** (the review's first fix), with the install step for the rest. A
+  kit the hook belongs to that is not KIT_HOME is the one place a doctor stands for a hook git runs from a checkout; it
+  is named, as the review's second fix has it.
+- **`verifyLedger` refusing an entry whose `at` or `op` is no time or no operation.** A new check under the freeze; the
+  harm was the written table.
+
+Consequences:
+
+- A commit allowed by the posture where the kit is not deployed at KIT_HOME names the doctor of the kit the hook belongs
+  to, or the install step; it names no file that is not there.
+- TIMELINE.md shows a forged `at` or `op` in one cell, escaped. Preflight's verdicts do not move: printing only.
+
+Trigger to revisit, added: a git that runs a hook from a path `$0` does not name; a cell of a file the kit writes found
+taking text from outside unescaped.
+
+Tests, offline, each red on f0e2fce: the Run line where the hook decides alone, for a FETCHPROOF_HOME holding no kit and
+for a kit folder that is a link node does not follow, with a white space in the path (hook); a ledger entry whose `op`
+holds a line feed and a row and whose `at` holds raw HTML, in the timeline (brief). Changed: the round-4 test of the Run
+line, which pinned the doctor of the folder that holds no kit (hook).

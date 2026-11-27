@@ -370,6 +370,93 @@ test("diff-scope: a commit that drops the registered prior's entry restores the 
   assert.equal(after.allow, true, `the fix was followed and the commit is still blocked: ${after.reason}`);
 });
 
+// The phase-2 review of the CLI output and escaping, round 5, 2026-11-26, finding 3: the restore for a commit that drops
+// an entry put the file the entry names into the ledger's checkout whether HEAD held it or not, and git refuses a
+// checkout whole for one name it cannot match - the registered prior, its ledger committed alone after `registerPrior`
+// as the gate allows; a ledgered file in a subfolder gone from disk; a capture never committed. The fix exited 1, restored
+// nothing, and the commit stayed blocked. A file HEAD does not hold is left out of the checkout and named (ADR-0273,
+// amended 2026-11-27).
+test('diff-scope: a commit dropping the entry of a file HEAD does not hold gets a restore whose every command runs', () => {
+  for (const [rel, op, keep] of [['research/PRIOR.md', 'prior', true], [`${PATHS.raw}/sub/notes.md`, 'scrape', false], [`${PATHS.raw}/2026-01-01-example-invalid-late.md`, 'scrape', true]]) {
+    const { dir, run } = committedProject();
+    const before = readText(resolve(dir, PATHS.ledger));
+    writeText(resolve(dir, rel), 'I expect a per-minute rate limit.\n');
+    appendFetch(dir, op === 'prior'
+      ? { op: 'prior', raw: rel, bodySha256: sha256File(resolve(dir, rel)), completeness: 'unspecified' }
+      : { op: 'scrape', url: 'https://example.invalid/late', type: 'P', raw: rel, bodySha256: sha256File(resolve(dir, rel)), transport: 'firecrawl-cli', completeness: 'full', cmd: 'firecrawl scrape https://example.invalid/late' });
+    run(['add', '-f', PATHS.ledger]);
+    run(fixtureCommitArgs('the ledger, without the file its last entry names'));
+    if (!keep) fs.rmSync(resolve(dir, rel));
+    writeText(resolve(dir, PATHS.ledger), before);
+    run(['add', '-f', PATHS.ledger]);
+    const verdict = judgeIndex(dir);
+    assert.equal(verdict.allow, false, `${rel}: a ledger dropping an entry was committable: ${verdict.reason}`);
+    const commands = [...verdict.fix.matchAll(/\((git [^)]*)\)/g)].map((m) => m[1]);
+    assert.deepEqual(commands, [`git checkout HEAD -- ${PATHS.ledger}`], `${rel}: ${verdict.fix}`);
+    assert.ok(verdict.fix.includes(`leave ${rel} as it is: HEAD does not hold it`), verdict.fix);
+    for (const command of commands) {
+      const r = spawnSync('git', command.split(' ').slice(1), { cwd: dir, encoding: 'utf8' });
+      assert.equal(r.status, 0, `${rel}: the printed ${command} failed: ${r.stderr}`);
+    }
+    const after = judgeIndex(dir);
+    assert.equal(after.allow, true, `${rel}: the fix was followed and the commit is still blocked: ${after.reason}`);
+  }
+});
+
+// The same review, round 5, finding 8: the restore named five files, so a commit deleting six ledgered captures was
+// blocked again on the sixth after its fix was followed, where the CHANGELOG and ADR-0273 say every restore ends its
+// block. It names every file (ADR-0273, amended 2026-11-27).
+test('diff-scope: a commit deleting six ledgered captures gets a restore that, followed once, ends the block', () => {
+  const { dir, run } = committedProject();
+  const names = [];
+  for (let i = 1; i <= 6; i += 1) {
+    const rel = `${PATHS.raw}/2026-11-26-example-invalid-extra-${i}.md`;
+    writeText(resolve(dir, rel), `# extra ${i}\n\nbody ${i}\n`);
+    appendFetch(dir, { op: 'scrape', url: `https://example.invalid/extra-${i}`, type: 'P', raw: rel, bodySha256: sha256File(resolve(dir, rel)), transport: 'firecrawl-cli', completeness: 'full', cmd: `firecrawl scrape https://example.invalid/extra-${i}` });
+    names.push(rel);
+  }
+  run(['add', '-A', '-f']);
+  run(fixtureCommitArgs('six more captures'));
+  run(['rm', '-q', ...names]);
+  const verdict = judgeIndex(dir);
+  assert.equal(verdict.allow, false, `six ledgered captures deleted were committable: ${verdict.reason}`);
+  const commands = [...verdict.fix.matchAll(/\((git [^)]*)\)/g)].map((m) => m[1]);
+  assert.deepEqual(commands, [`git checkout HEAD -- ${names.join(' ')}`], verdict.fix);
+  for (const command of commands) run(command.split(' ').slice(1));
+  const after = judgeIndex(dir);
+  assert.equal(after.allow, true, `the fix was followed once and the commit is still blocked: ${after.reason}`);
+});
+
+// The same finding: every file named, a restore of more than one line cmd.exe runs holds (8,191 characters) is printed
+// as a command per part, each one such a line holds, the parts naming every file once.
+test('diff-scope: a restore naming more files than one line holds prints a command per part, and names each file once', () => {
+  requireGit('the restore of a commit judged against HEAD');
+  const dir = tempDir();
+  assert.equal(spawnSync('git', fixtureInitArgs(), { cwd: dir, encoding: 'utf8' }).status, 0);
+  const files = Array.from({ length: 150 }, (_, i) => `${PATHS.raw}/2026-11-27-example-invalid-a-capture-with-a-long-name-${i}.md`);
+  const ledger = `${files.map((raw, i) => JSON.stringify({ seq: i + 1, op: 'scrape', raw })).join('\n')}\n`;
+  for (const [label, deleted, back] of [['checked out', files, false], ['put back in the index', files.map((f) => f.replace('/raw/', '/raw/sub/')), true]]) {
+    const head = back ? `${deleted.map((raw, i) => JSON.stringify({ seq: i + 1, op: 'scrape', raw })).join('\n')}\n` : ledger;
+    const taken = gateLib.headEvidenceRemoval(dir, { stagedPaths: deleted, stagedText: () => head, headLedger: () => head, diskLedger: () => head,
+      listDeleted: () => deleted.map((rel) => ({ gitPath: rel, rel })), onDisk: () => back });
+    assert.ok(taken && typeof taken.fix === 'string', `${label}: ${JSON.stringify(taken)}`);
+    const commands = [...taken.fix.matchAll(/\((git [^)]*)\)/g)].map((m) => m[1]);
+    assert.ok(commands.length > 1, `${label}: one command for ${deleted.length} names: ${taken.fix.slice(0, 300)}`);
+    for (const command of commands) assert.ok(command.length <= 8191, `${label}: a command of ${command.length} characters`);
+    const lead = back ? 'git restore --staged -- ' : 'git checkout HEAD -- ';
+    assert.ok(commands.every((command) => command.startsWith(lead)), `${label}: ${commands.map((c) => c.slice(0, 40)).join(' | ')}`);
+    assert.deepEqual(commands.flatMap((command) => command.slice(lead.length).split(' ')), deleted, label);
+  }
+  // And HEAD is asked about a list that long a part at a time, each part's command line one Windows starts.
+  const asked = [];
+  const run = (args) => { asked.push(args); return `${args.slice(5).filter((name) => !name.endsWith('7.md')).join('\0')}\0`; };
+  const many = Array.from({ length: 700 }, (_, i) => `${PATHS.raw}/2026-11-27-example-invalid-a-capture-with-a-long-name-${i}.md`);
+  const held = gateLib.headHolds(dir, many, { run });
+  assert.ok(asked.length > 1 && asked.every((args) => args.join(' ').length < 32767), asked.map((args) => args.join(' ').length).join(', '));
+  assert.deepEqual(asked.flatMap((args) => args.slice(5)), many);
+  assert.deepEqual([...held], many.filter((name) => !name.endsWith('7.md')));
+});
+
 test('diff-scope: a capture that is not in HEAD yet is unfinished, not deleted - still committable', () => {
   const { dir, run } = committedProject();
   // A second fetch, its ledger line staged and its capture not: a part-staged corpus.

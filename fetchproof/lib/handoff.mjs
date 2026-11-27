@@ -176,8 +176,14 @@ export function alteredRemedy(files = [], { isRepo = true, refused = null } = {}
       '',
       ...(shown.length ? shown.map((file) => `    git log --oneline -- ${file}`) : ['    git log --oneline -- research/raw/']),
       '',
-      'and restore the file from it with `git checkout <that commit> -- <file>`, here or on the',
-      'collector, where the ledger was written. If no commit holds them, the file is unproven',
+      // Literal, and from the names file for a name no command can name, as the note for a file of the project has it
+      // (`outsideNote`): typed into `git checkout <that commit> -- <file>`, such a name's `[1]` matched a neighbour, which
+      // was restored from that commit too (the phase-2 review of the CLI output and escaping, round 5, finding 1).
+      'and restore the file from it with `git --literal-pathspecs checkout <that commit> -- <file>`, here or on the',
+      ...(unsafe.length ? [
+        `collector, where the ledger was written - a name listed above as one no command can name from ${NAMES_FILE}, with`,
+        `--pathspec-from-file=${NAMES_FILE} in place of -- <file>. If no commit holds them, the file is unproven`,
+      ] : ['collector, where the ledger was written. If no commit holds them, the file is unproven']),
       'and stays so: the ledger is never edited to agree with it, and re-collecting does not',
       'clear it - a new fetch writes a new capture beside this one, and the ledger still names',
       'this one. Pushing from the collector sends the same bytes.',
@@ -254,11 +260,27 @@ function classify(files) {
  * restores a local edit or this checkout's line endings, and in the line-ending remedy beside "Going to the collector
  * fixes nothing here" (the phase-2 review of the CLI output and escaping, round 4, 2026-11-15, findings 2 and 4). `key`
  * is the report's list that holds them (`altered`, `lineEndings`).
+ *
+ * The steps take each name as git reads a path, never as a pattern: `--literal-pathspecs`, and a name `safePathspec`
+ * refuses given to git from the names file, as `unsafeNote` gives one, since no spelling of it is read as written by every
+ * shell (a bare `[1]` is a glob to Git Bash itself); each name's .gitattributes line is `pinLine`'s. The steps named
+ * `src/a[1].js` as a pattern, which matched `src/a1.js` beside it, so `git rm --cached` and the checkout after it
+ * discarded the uncommitted work there in Git Bash, cmd.exe and PowerShell 5.1, bare or quoted, and handoff said OK; and
+ * the .gitattributes line they asked for pinned src/a1.js, not the file, while `src/my file.js text eol=lf` is the
+ * pattern `src/my` (the phase-2 review of the CLI output and escaping, round 5, 2026-11-26, finding 1; ADR-0273, amended
+ * 2026-11-27).
  */
 function outsideNote(files, key) {
   if (!files.length) return [];
   const one = files.length === 1;
   const [it, its] = one ? ['it', 'its'] : ['them', 'their'];
+  const unsafe = files.filter((file) => !safePathspec(file));
+  const fromFile = !unsafe.length ? [] : [
+    `${unsafe.map(printableLine).join(', ')}: ${unsafe.length === 1 ? 'its name holds' : 'their names hold'} what a shell or git reads as something else.`,
+    `${key === 'lineEndings' ? 'So put' : 'In the checkout, put'} ${unsafe.length === 1 ? 'it' : 'each'} on a line of its own, exactly as listed, in a file named ${NAMES_FILE}`,
+    `at the project root, write --pathspec-from-file=${NAMES_FILE} in place of -- <file>, and delete the file after.`,
+    ...(key === 'lineEndings' ? [] : ['The names file is for the checkout: git log reads none, and only lists.']),
+  ];
   return [
     '',
     `Not restored, and no command is printed for ${it}: ${files.map(printableLine).join(', ')} - a ledger`,
@@ -266,16 +288,44 @@ function outsideNote(files, key) {
     `directly in ${PATHS.raw}/, its name not beginning with a dot, and the registered prior is ${PRIOR_PATH})${key === 'lineEndings' ? '.' : ','}`,
     ...(key === 'lineEndings' ? [
       `${one ? 'Its' : 'Their'} text is the one the ledger recorded, and this checkout changed only ${its} line endings, so`,
-      `the collector holds nothing that fixes ${it}: a .gitattributes line that pins ${one ? 'it' : 'each'} to LF`,
-      '(<file> text eol=lf), then git rm --cached --quiet -- <file> and git checkout HEAD -- <file>,',
-      `give back the recorded bytes. handoff --json lists ${it} in ${key}.`,
+      `the collector holds nothing that fixes ${it}: the .gitattributes ${one ? 'line that pins it' : 'lines that pin them'} to LF`,
+      `(${files.map((file) => printableLine(pinLine(file))).join('; ')}), then git --literal-pathspecs rm --cached --quiet -- <file>`,
+      'and git --literal-pathspecs checkout HEAD -- <file> give back the recorded bytes.',
     ] : [
       'so a checkout would discard uncommitted work there. The ledger is evidence and is not edited:',
       'once that work is kept elsewhere, the recorded bytes come back from the last commit that holds',
-      'them - git log --oneline -- <file> lists the commits, git checkout <that commit> -- <file>',
-      `restores ${one ? 'it' : 'each'} from one. handoff --json lists ${it} in ${key}.`,
+      'them - git --literal-pathspecs log --oneline -- <file> lists the commits, and',
+      'then git --literal-pathspecs checkout <that commit> -- <file> restores the file from one.',
     ]),
+    ...fromFile,
+    `handoff --json lists ${it} in ${key}.`,
   ];
+}
+
+/**
+ * The .gitattributes line that pins `file`, a path of the project, to LF, and no other file. A pattern is read as
+ * .gitignore reads one, so `[ ] * ? \` are escaped for git's wildmatch, and a name holding no `/` gets one before it,
+ * which anchors it at the project root - alone, the pattern names that file in every folder. A pattern beginning `!` or
+ * `#` gets a backslash before it, which git reads as that character. And git ends a pattern at white space unless the
+ * pattern begins with a double quote, which it reads in C's style: a pattern holding white space, a quote or any
+ * character outside printable ASCII is quoted so, `\` and `"` escaped with a backslash, any other byte outside printable
+ * ASCII in octal - text every shell and editor shows as it is.
+ */
+export function pinLine(file) {
+  const B = String.fromCharCode(92);
+  let pattern = String(file).replace(/[\\[\]*?]/g, (c) => `${B}${c}`);
+  if (!pattern.includes('/')) pattern = `/${pattern}`;
+  else if (/^[!#]/.test(pattern)) pattern = `${B}${pattern}`;
+  if (/[^!-~]|"/.test(pattern)) {
+    let quoted = '';
+    for (const byte of Buffer.from(pattern, 'utf8')) {
+      if (byte === 0x22 || byte === 0x5c) quoted += `${B}${String.fromCharCode(byte)}`;
+      else if (byte >= 0x20 && byte <= 0x7e) quoted += String.fromCharCode(byte);
+      else quoted += `${B}${byte.toString(8).padStart(3, '0')}`;
+    }
+    pattern = `"${quoted}"`;
+  }
+  return `${pattern} text eol=lf`;
 }
 
 /** The file an operator lists unsafe names in, for `--pathspec-from-file` (NAMES_FILE). */

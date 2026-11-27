@@ -253,9 +253,10 @@ test('a path is named in a printed command only where cmd.exe, PowerShell and sh
 // command begins at a program's name and a space (git, node, npm, npx, cd, rm, rmdir, del, mv, cp, mkdir, chmod, kill,
 // taskkill, tasklist, ps, sh, bash, Remove-Item), at a --flag before a value, at a value before a quoted value
 // (`${verb} "${file}"`) or at an environment assignment (`NAME=${...}`); it runs to a comma or semicolon and a space, a
-// spaced hyphen, a parenthesis it did not open, a single quote or a backtick, or the line's end - and where a quote ends
-// the literal and a `+` follows, past the name or call after it, a concatenation on one line - and is cut after its last
-// ${...} (and the quote that closes it). One with no ${...} embeds nothing and is not listed; each one found is counted.
+// spaced hyphen, a parenthesis it did not open, a single quote or a backtick, a double quote that ends a literal opened
+// with one (`literalAt`), or the line's end - and where a quote ends the literal and a `+` follows, past the name or call
+// after it, a concatenation on one line - and is cut after its last ${...} (and the quote that closes it). One with no
+// ${...} embeds nothing and is not listed; each one found is counted.
 // Round 4 of that review (2026-11-15, finding 6) found the scan blind to `git -C ${dir} status`, `git ${sub} ${file}`,
 // `npm install -g ${spec}`, `chmod +x ${file}`, mv, mkdir, kill, taskkill, an assignment and a concatenation, and
 // counting a segment once however often a file printed it. Not seen still: a command built across lines or from an
@@ -279,6 +280,31 @@ function closing(line, at) {
 }
 // What a concatenation adds after the quote that ends a literal: a `+` and a name, or a call.
 const JOINED = /^\s*\+\s*[A-Za-z_$][\w$.]*(?:\([^()]*\))?/;
+// The quote that opened the JavaScript literal holding the line's character at `at` - a single or a double quote, or a
+// backtick - or null where it stands in code: read from the line's start, a backslash in a literal escaping the
+// character after it, and a template's `${...}` read as code, which may open literals of its own.
+function literalAt(line, at) {
+  const open = [];
+  for (let i = 0; i < at; i += 1) {
+    const character = line[i];
+    const top = open.at(-1);
+    if (top === "'" || top === '"' || top === '`') {
+      if (character === '\\') i += 1;
+      else if (character === top) open.pop();
+      else if (top === '`' && character === '$' && line[i + 1] === '{') { open.push('${'); i += 1; }
+    } else if (character === "'" || character === '"' || character === '`') open.push(character);
+    else if (character === '{' && top !== undefined) open.push('{');
+    else if (character === '}' && top !== undefined) open.pop();
+  }
+  const top = open.at(-1);
+  return top === "'" || top === '"' || top === '`' ? top : null;
+}
+// Whether the character at `at` follows an odd run of backslashes, which escapes it in a JavaScript literal.
+function escapedAt(line, at) {
+  let run = 0;
+  while (line[at - 1 - run] === '\\') run += 1;
+  return run % 2 === 1;
+}
 function commandsIn(line) {
   const found = [];
   let reached = 0;
@@ -287,12 +313,21 @@ function commandsIn(line) {
     let end = match.index + match[0].length - (match[0].endsWith('${') ? 2 : 0);
     let depth = 0;
     let last = -1;
+    // A literal that opened with a double quote ends at the next one no backslash escapes, which a concatenation may
+    // follow: read as a quoted value in the command where a space stood before it, `say("git add " + file)` was never
+    // seen (the phase-2 review of the CLI output and escaping, round 5, 2026-11-26, finding 9).
+    const doubled = literalAt(line, match.index) === '"';
     while (end < line.length) {
       const character = line[end];
       if (character === '$' && line[end + 1] === '{') { end = closing(line, end) + 1; last = end; continue; }
       if (character === '(') depth += 1;
       if (character === ')' && (depth -= 1) < 0) break;
-      if (character === '`' || character === "'" || character === '"') {
+      if (doubled && character === '"' && !escapedAt(line, end)) {
+        const joined = line.slice(end + 1).match(JOINED);
+        if (joined) { end += 1 + joined[0].length; last = end; }
+        break;
+      }
+      if (character === '`' || character === "'" || (character === '"' && !doubled)) {
         // A double quote after a space opens a quoted value in the command; any other quote may end the literal.
         const joined = character !== '"' || line[end - 1] !== ' ' ? line.slice(end + 1).match(JOINED) : null;
         if (joined) { end += 1 + joined[0].length; last = end; }
@@ -401,14 +436,18 @@ const PRINTED = {
     ["git add -f ${PATHS.ledger}", KIT, 2],
     ["git restore --staged ${PATHS.ledger}", KIT],
     // The restore of the files a commit deletes or a ledger names: the prior with the captures, and a deleted file the kit
-    // did not write put back by what stands on disk (round 4, findings 2 and 3).
-    ["git checkout HEAD -- ${safe.join(' ')}", RESTORE],
-    ["git restore --staged -- ${backSafe.join(' ')}", RESTORE],
+    // did not write put back by what stands on disk (round 4, findings 2 and 3); every file, a command per part one line
+    // of cmd.exe holds (round 5, 2026-11-26, finding 8).
+    ["git checkout HEAD -- ${part.join(' ')}", RESTORE],
+    ["git restore --staged -- ${part.join(' ')}", RESTORE],
     ["git clean -f -d -x -- ${RESEARCH}", KIT],
     ["git does not track${named}", WORDS],
     ["node ${KIT_DIR}", KIT, 2],
   ],
   'lib/handoff.mjs': [
+    // The names file in place of `-- <file>` in the steps for a file of the project and the committed case, words with no
+    // command (round 5, 2026-11-26, finding 1).
+    ["--pathspec-from-file=${NAMES_FILE}", KIT, 2],
     ["git --literal-pathspecs checkout HEAD --pathspec-from-file=${NAMES_FILE}", KIT, 2],
     ["git --literal-pathspecs rm --cached --quiet --pathspec-from-file=${NAMES_FILE}", KIT],
     ["git add -f ${PATHS.ledger}", KIT],
@@ -502,7 +541,10 @@ test("every command the kit prints that embeds a value is on ADR-0273's list, wi
 // and a word, at a few programs before a quote or a value, at a --flag or at a template literal whose first word is a
 // value, and took a value only after the words it matched, so the commands printed in other shapes - npm's, chmod's and
 // FETCHPROOF_GATE_TIMEOUT's among them - were neither listed nor seen, and a segment a file printed twice was counted
-// once. The scan sees each shape now, and counts each one (ADR-0273, amended 2026-11-15).
+// once. The scan sees each shape now, and counts each one (ADR-0273, amended 2026-11-15). Round 5 (2026-11-26, finding
+// 9): it followed a concatenation past a single quote or a backtick, and read a double quote after a space as one that
+// opens a quoted value, so a command in a double-quoted literal ending in a space - `say("git add " + file)` - was never
+// seen; a double quote no backslash escapes ends a literal that opened with one (ADR-0273, amended 2026-11-27).
 test('the scan of printed commands sees each shape a command takes, and counts each one', () => {
   const lines = [
     ['  run(`git -C ${dir} status --porcelain`);', ['git -C ${dir}']],
@@ -517,6 +559,10 @@ test('the scan of printed commands sees each shape a command takes, and counts e
     ['  say(`FETCHPROOF_GATE_TIMEOUT=${seconds} git commit`);', ['FETCHPROOF_GATE_TIMEOUT=${seconds}']],
     ["  say('git add ' + file);", ["git add ' + file"]],
     ['  say(`${verb} "${file}" in cmd.exe, or ${sh} "${slashed}" in sh`);', ['${verb} "${file}"', '${sh} "${slashed}"']],
+    ['  say("git add " + file);', ['git add " + file']],
+    ['  say("git checkout HEAD -- " + file + " to restore it");', ['git checkout HEAD -- " + file']],
+    ['  say("rm -r " + dir);', ['rm -r " + dir']],
+    ['  say("git mv \\"" + from + "\\"");', ['git mv \\"" + from']],
   ];
   for (const [line, segments] of lines) assert.deepEqual(commandsIn(line), segments, line);
   const root = tempDir('fp-scan-');

@@ -1,13 +1,16 @@
 # ADR-0273 — A printed command names a value only where every shell the kit names reads it as written, and every such command is on one list
 
-- **Date:** 2026-11-14 (amended three times 2026-11-15, below)
+- **Date:** 2026-11-14 (amended three times 2026-11-15 and once 2026-11-27, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/render.mjs` (`printsInCommand` refuses a leading `~` and `+`), `fetchproof/lib/handoff.mjs`
-  (`capturePath`; the altered and line-ending remedies restore a capture alone, `outsideNote`), `fetchproof/lib/gate.mjs`
-  (`evidenceRemoval`'s restore), `fetchproof/bin/gate.mjs` (the Fix line's `cd` and the GATE_OFF line name the working
-  folder they assume), `fetchproof/lib/provenance.mjs` (`removal` and the look-up name the shells they run in),
-  `fetchproof/bin/audit.mjs` (the bundle hint's `--topic`), `fetchproof/lib/artifact.mjs` (`repackageArgs`,
-  `repackageStep`), `fetchproof/test/render.test.mjs` (the list, pinned)
+  (`capturePath`, and by the 2026-11-15 amendment `writtenByKit`: the altered and line-ending remedies restore a file the
+  kit wrote alone - a capture or the registered prior - and `outsideNote` names any other; by the 2026-11-27 amendment,
+  `pinLine`), `fetchproof/lib/gate.mjs` (`evidenceRemoval`'s restore; by the 2026-11-27 amendment, `headHolds`),
+  `fetchproof/lib/core.mjs` (by the amendments, `recordedInCommand`), `fetchproof/bin/gate.mjs` (the Fix line's `cd`
+  and the GATE_OFF line name the working folder they assume), `fetchproof/lib/provenance.mjs` (`removal` and the
+  look-up name the shells they run in), `fetchproof/bin/audit.mjs` (the bundle hint's `--topic`),
+  `fetchproof/lib/artifact.mjs` (`repackageArgs`, `repackageStep`; by the amendments, `gitBashKeeps`),
+  `fetchproof/test/render.test.mjs` (the list, pinned)
 - **Prompted by:** the phase-2 review of the CLI output and escaping, round 3, 2026-11-14, findings 1, 2, 4, 7 and 8, and
   the sweep of every printed command its fix asked for, which found the package README's re-package command.
 - **Extends:** ADR-0218 (its amendment of 2026-11-13, item 1, gave `printsInCommand` to the Fix line's `cd`, the restore
@@ -328,3 +331,151 @@ amended 2026-11-15): `IMMUTABLE_AUDIT`'s remedy names the check that finds each 
 for a committed audit, beside `git ls-files --error-unmatch <name>` for one only staged - and the committed case's first
 step is `git rm --cached --ignore-unmatch <name>`, which ends at 0 over a restore half done. Each embeds a name of the
 audit family's alphabet, as the commands beside it do, and render.test's `PRINTED` holds them. The decision is unchanged.
+
+## Amendment, 2026-11-27 - a step for a file of the project reads its name as written, a received kit path runs no program the project ships, every restore names each file and only what HEAD holds, and the Git Bash rule and the scan are checked against a run
+
+The phase-2 review of the CLI output and escaping, round 5 (2026-11-26), findings 1, 2, 3, 4, 5, 8, 9 and 10; findings
+6 and 7 amend ADR-0218 the same day, and finding 2 amends ADR-0084. The output area's last round by the owner's cap of
+2026-11-26: every finding that holds is fixed. Findings 1, 3, 4, 8, 9 and 10 are regressions of the second 2026-11-15
+amendment - finding 1 of its item 4, finding 3 of its item 3, finding 4 of item 7's words, findings 8 and 9 of its
+heading's claims, finding 10 of its edit of the map - and findings 2 and 5 are older gaps that amendment's items 1 and 7
+left open; finding 5 fired its trigger "Git Bash found rewriting a value `gitBashKeeps` keeps". A bug fix under ADR-0117,
+done under the instruction and decisions this record cites: no flag, check, code, exit or file format is added. Words
+change - handoff's steps for a file of the project and the altered remedy's committed case, the commit gate's restore,
+the package README's step for a value Git Bash rewrites - and a command BRIEF.md and the timeline name; a value a parser
+reads from a `--json` changes only where it carries those words.
+
+1. **A step for a file of the project reads its name as written** (finding 1). Item 4's note (`outsideNote`, handoff.mjs)
+   gave the steps for a file of the project a ledger entry names as `git rm --cached --quiet -- <file>`, `git checkout
+   HEAD -- <file>`, `git log --oneline -- <file>` and `git checkout <that commit> -- <file>`, which read the name as a
+   pattern: for `src/a[1].js` they matched `src/a1.js` beside it, and followed with the name typed bare or quoted, in Git
+   Bash, cmd.exe and Windows PowerShell 5.1 alike, they took that file out of the index and wrote HEAD's copy over its
+   uncommitted work, after which handoff said OK. And the .gitattributes line they asked for, `<file> text eol=lf`,
+   pinned `src/a1.js` for `src/a[1].js`, and for `src/my file.js` was the pattern `src/my`. Each step is `git
+   --literal-pathspecs ...`; a name `safePathspec` refuses is given to git from the names file, with
+   `--pathspec-from-file=handoff-names.txt` in place of `-- <file>`, as `unsafeNote` gives one, since no spelling of it
+   is read as written by every shell - Git Bash itself reads a bare `[1]` as a pattern. `git log` takes no names file
+   (git 2.55.0 here: "unrecognized argument"), and the note says it only lists. The line is `pinLine`'s: `[ ] * ? \`
+   escaped for git's wildmatch, a name holding no `/` anchored with one before it (alone, it names that file in every
+   folder), a leading `!` or `#` escaped, and a pattern holding white space, a quote or a character outside printable
+   ASCII in C's quotes, `\` and `"` escaped and any other such byte in octal, which `git check-attr` read as the file's
+   alone for each of `src/my file.js`, `src/a[1].js`, `café.md`, `README.md`, `#notes/a.md` and `!x/y.js`. Decision 3
+   holds: the note prints no command for such a file, its steps are words with `<file>`. The altered remedy's committed
+   case for a capture, `git checkout <that commit> -- <file>`, is `git --literal-pathspecs ...` too, and names the names
+   file for a name listed as one no command can name - typed, such a name's `[1]` matched a neighbour, which was restored
+   from that commit with it.
+2. **A kit path a project records is named only where it runs no program the project ships** (finding 2; ADR-0084,
+   amended the same day). Item 1 named research/kit.json's `kitPath` wherever every shell reads it as written, so a
+   received package's or a clone's `kitPath` chose the program the commands BRIEF.md and the timeline carry run - brief.mjs,
+   timeline.mjs, and preflight.mjs where the gate fails:
+   `fetchproof`, `./fetchproof`, `tools/kit` and `../kit` are read from the folder the command is run in, the
+   project's, and pasted into cmd.exe, PowerShell 5.1 and Git Bash the reviewers' commands ran the project's own
+   `fetchproof/bin/brief.mjs` each time; `//host/share/kit` - and `\/host/...` and `/\host/...`, which item 1's
+   backslashes read as `//` - is a network share node opens. `recordedInCommand` (core.mjs) names the recorded spelling
+   only where it is `$HOME/...`, ADR-0050's travel spelling, or a path absolute on this machine that does not begin with
+   `//` - a share's, or a device namespace's (`//./`, `//?/`) - and in neither case one that leads into the project, by
+   its spelling or its real path, `..kit` counted inside; any other falls back to the running kit's spelling, ADR-0084's
+   fallback. Not "only where its real path is the running kit's", the review's first fix: ADR-0084 decided that the
+   project's own spelling wins over the running kit's - its test keeps `D:/Tools/Fetchproof kit` - and a fix reversing
+   that is the owner's.
+3. **A restore checks out only what HEAD holds** (finding 3). Item 3's restore put every file an entry the commit drops
+   names into the ledger's `git checkout HEAD --`, and git refuses such a checkout whole for one name it cannot match:
+   for a registered prior HEAD lacks - the ledger committed alone after `registerPrior`, as the gate allows (ADR-0093) -
+   the fix `git checkout HEAD -- research/raw/.fetches.jsonl research/PRIOR.md` exited 1 ("pathspec ... did not match
+   any file(s) known to git"), restored nothing, and the commit stayed blocked; so for a ledgered file in a subfolder
+   gone from disk, and for a capture never committed. For an entry the commit drops, HEAD is asked which of the files
+   the checkout would name it holds (`headHolds`, gate.mjs: one literal `git ls-tree -z --name-only HEAD --` per part of
+   the list, from where `stagedRawDeletions` runs, as Windows starts no program whose command line passes 32,767
+   characters - 700 capture names, 46,789 characters, failed here with ENAMETOOLONG); one it does not is left out of the
+   checkout and named: "leave research/PRIOR.md as it is: HEAD does not hold it, so no checkout puts it back (a checkout
+   naming it is refused whole, and restores nothing), and the ledger's restore keeps its entry". A staged deletion is of
+   a file HEAD holds, so a commit that deletes asks nothing; where git cannot say, the checkout names the files as
+   before.
+4. **The README's step for a value Git Bash rewrites says where to take it** (finding 4). Item 7's step said to run
+   `artifact.mjs create` with each value "quoted as your shell reads it", but Git Bash rewrites `/collect` in double
+   quotes, in single quotes, after `=` and after a backslash alike: typed so, the package recorded `"workflow":
+   "C:/Program Files/Git/collect"` and validated. The step says that quoting does not stop Git Bash rewriting such a
+   value, and to take the step in PowerShell or cmd.exe on Windows, not in Git Bash.
+5. **`gitBashKeeps` keeps only shapes a Git Bash run kept** (finding 5). Item 7's rule kept values Git Bash still
+   rewrote: past a run of punctuation MSYS skips, `-x` and a `/` - `_-x/collect.yml` reached node as `_-xC:/Program
+   Files/Git/collect.yml`, `@-x/y` as `@-xY:/`, `(-w/collect.yml` as `(-wC:/...`, and `_-x/feature` is a branch GitHub
+   names - and a `:` before a `.` past a `/`, which made a path list: `refs/heads/x:.` reached node as
+   `refs\heads\x;.`, `.github/workflows/a:.yml` and `w/x:.y` likewise. It keeps a value that begins with an ASCII letter
+   or digit, or a dot before one, and holds none of `=`, `;`, `,`, `:`, a quote or a backslash; or an `https://` URL
+   holding no `:` past its scheme. Over 49,962 values run through Git for Windows 2.55.0's bash 5.3 (MSYS runtime
+   3.6.10) for item 7 and by round 5's reviewers, 1,454 of them rewritten, and 24,563 more values this rule keeps, run so
+   on 2026-11-27, it kept none Git Bash rewrote, and it keeps no value the rule before it refused. It refuses some Git
+   Bash leaves alone - `_wip`, `#12-fix`, `@scope/x`, a URL with a port - which get the step with no command, as a value
+   a shell reads otherwise does; `Collect research`, `.github/workflows/collect.yml`, `feature/ABC-123-thing`,
+   `user@feature` and `dependabot/npm_and_yarn/lodash-4.17.21` keep their command.
+6. **Every restore names each file it puts back** (finding 8). The restore named five files, `rest.slice(0, 5)`, so a
+   commit deleting six ledgered captures was blocked again on the sixth after its fix was followed, under the second
+   2026-11-15 amendment's heading, "every restore ends its block". It names every file, in as many commands as the names
+   need: a line cmd.exe runs holds at most 8,191 characters (Microsoft's limit; here `cmd.exe /d /s /c` ran a command
+   line of 8,191 characters and refused one of 8,192, "The command line is too long."), so one command names files in at
+   most 8,000 characters of names, and the words say "in N commands, as one line cmd.exe runs would not hold them all".
+   The reason still names three and counts the rest.
+7. **The scan follows a concatenation in double quotes** (finding 9). Item 5's scan read a double quote after a space as
+   one that opens a quoted value in the command, so for a literal in double quotes ending in a space - `say("git add " +
+   file)` - it never saw the literal's end, and found nothing, where the amendment and the CHANGELOG said it follows a
+   concatenation. It reads the quote that opened the literal holding the match (`literalAt`, render.test), and a double
+   quote no backslash escapes ends a literal that opened with one; four rows of the shapes test say so. The kit prints
+   no command from such a literal today.
+8. **The map and this record say what the remedies restore** (finding 10). The architecture map's handoff row said the
+   remedies "print a restore for a capture alone" two sentences before it said they restore the registered prior, and
+   this record's Area line said "restore a capture alone": the row and the line name `writtenByKit`.
+
+The list, changed:
+
+- **A file the kit wrote, else the names file; any other path named, with no command:** handoff's steps for a file of
+  the project and the altered remedy's committed case name `--pathspec-from-file=handoff-names.txt` in words, the kit's
+  own constant. The restore in `fetchproof/lib/gate.mjs` prints `git checkout HEAD -- <part>` and `git restore --staged
+  -- <part>`, a command per part of its names, each part as `safePathspec` passes it, and checks out only what HEAD
+  holds for an entry the commit drops.
+
+render.test lists 93 occurrences of 76 segments in 24 files, where it listed 91 of 75.
+
+Rejected alternatives:
+
+- **The recorded kit path named only where its real path is the running kit's.** It reverses ADR-0084's "the project's
+  own spelling wins", which the owner decided; the refusal of a relative, network or device spelling, and of one inside
+  the project, closes the finding without it.
+- **`MSYS_NO_PATHCONV=1` before node, in the README's words** (the review's fix). Run here, it also kept Git Bash from
+  rewriting the script's own path, `$HOME/.agents/fetchproof/bin/artifact.mjs`, which Git Bash spells `/c/Users/...`:
+  node found no module there.
+- **`gitBashKeeps` judging each part past the punctuation MSYS skips, refusing `-` and a letter before a `/` there and
+  a `:` after a `/`** (the review's first fix for finding 5). A model of MSYS's rules built from the shapes found, where
+  the verifier found more (`;-w/x`, `ci/x:.y`, `.:.@9/9 =`); the rule taken keeps only shapes a run kept.
+- **`gitBashKeeps` keeping only `[A-Za-z0-9][A-Za-z0-9._-]*` names joined by single slashes, plus URLs** (the review's
+  second fix). It refuses `.github/workflows/collect.yml` and `Collect research`, which decision 7 names in double
+  quotes and the README of every real package carries.
+- **The ledger's checkout printed alone, apart from the files** (the review's first fix for finding 3). The command
+  naming the files would still name the one HEAD lacks, exit 1, and restore nothing.
+- **Every file named in one command.** Past 8,191 characters cmd.exe refuses the line, and past 32,767 Windows starts
+  no program.
+- **The names file always, for every file of the project.** A name `safePathspec` passes is read as written by every
+  shell and, under `--literal-pathspecs`, by git; the file is an editor's step more.
+
+Consequences:
+
+- A note for a file of the project names its exact .gitattributes line, and its steps are literal; one whose name holds
+  what a shell reads otherwise is longer by the names file's lines.
+- BRIEF.md and the timeline name the running kit's spelling for a recorded kit path that is relative, a share's or a
+  device's, or inside the project - which runs on this machine and may not on the next - and on POSIX for a recorded
+  Windows path, which is relative there.
+- The commit gate's restore after a commit deleting many ledgered files is as long as their names, in commands of at
+  most 8,000 characters of names each; one for an entry naming a file HEAD lacks says so and checks out the rest.
+- The package README prints no command for more values, among them branch names Git Bash would not rewrite.
+- Preflight's verdicts do not move: printing only.
+
+Trigger to revisit, added: Git Bash found rewriting a value the new `gitBashKeeps` keeps; a shell found reading a
+pattern `pinLine` writes as another file's; a git whose `ls-tree` reads a pattern; the owner deciding whether a recorded
+kit path must be the running kit's.
+
+Tests, offline, each red on f0e2fce: the steps for a file of the project whose name holds a glob character, followed as
+printed, and the .gitattributes line for six names, read by `git check-attr` (handoff); a recorded `kitPath` that is
+relative, a share's, a device's or inside the project, beside one that is named (brief); a commit dropping the entry of
+a file HEAD lacks, for the prior, a gone file and a capture, six ledgered captures deleted, and a restore of 150 names
+in parts (gate); the README for values Git Bash rewrites past punctuation and before `:.`, and the step's words for
+`/collect` and `a=/b` (artifact CLI); the scan over four double-quoted lines (render). Changed: the list (render), the
+MoonAliza test's absolute kit path and the round-4 kit path test's kept list, per platform (brief).

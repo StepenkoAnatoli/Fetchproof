@@ -534,6 +534,11 @@ test('a "Known so far" label the author wrote in the cell appears once', () => {
   assert.match(text, /Known so far: the docs say nothing\./);
 });
 
+// A path absolute on the machine that drafts the brief, the only kind named besides `$HOME/...` (the phase-2 review of
+// the CLI output and escaping, round 5, 2026-11-26, finding 2): a drive's on Windows, a root's elsewhere, where `D:/...`
+// is a folder of the one the command runs in.
+const ABSOLUTE_KIT = process.platform === 'win32' ? 'D:/Tools/Fetchproof kit' : '/opt/Tools/Fetchproof kit';
+
 // Found 2026-09-28 running the kit from a repository checkout on MoonAliza: the project was
 // scaffolded with --kit '$HOME/.agents/fetchproof' so it could travel, and every scaffolded
 // file said so - but the drafted brief named this machine's checkout path, which exists
@@ -543,15 +548,15 @@ test('the brief and the timeline spell the kit the way the project was scaffolde
   const { KIT_ROOT } = await import('../lib/scaffold.mjs');
   const dir = makePassingProject();
   const kit = JSON.parse(readText(resolve(dir, PATHS.kit)));
-  kit.kitPath = 'D:/Tools/Fetchproof kit';
+  kit.kitPath = ABSOLUTE_KIT;
   writeText(resolve(dir, PATHS.kit), `${JSON.stringify(kit, null, 2)}\n`);
 
   renderBrief(dir, { force: true });
   const brief = readText(resolve(dir, PATHS.brief));
-  assert.ok(brief.includes('node "D:/Tools/Fetchproof kit/bin/brief.mjs"'), brief.split('\n').filter((l) => l.includes('brief.mjs')).join('\n'));
+  assert.ok(brief.includes(`node "${ABSOLUTE_KIT}/bin/brief.mjs"`), brief.split('\n').filter((l) => l.includes('brief.mjs')).join('\n'));
   renderTimeline(dir);
   const timeline = readText(resolve(dir, PATHS.timeline));
-  assert.ok(timeline.includes('node "D:/Tools/Fetchproof kit/bin/timeline.mjs"'), timeline.slice(0, 400));
+  assert.ok(timeline.includes(`node "${ABSOLUTE_KIT}/bin/timeline.mjs"`), timeline.slice(0, 400));
   for (const [name, text] of [['brief', brief], ['timeline', timeline]]) {
     assert.ok(!text.includes(KIT_ROOT), `${name} names this machine's kit path`);
   }
@@ -580,7 +585,47 @@ test('a kitPath the project records is named in the brief and the timeline only 
     assert.ok(brief.includes(documentCommand('brief.mjs')), `${kitPath}: the brief does not name the running kit:\n${brief}`);
     assert.ok(timeline.includes(documentCommand('timeline.mjs')), `${kitPath}: the timeline does not name the running kit:\n${timeline.slice(0, 400)}`);
   }
-  for (const kitPath of ['$HOME/.agents/fetchproof', ['C:', 'Users', 'Ann Lee', '.agents', 'fetchproof'].join(B)]) {
+  // A Windows path is absolute only on Windows (round 5, finding 2, below).
+  for (const kitPath of ['$HOME/.agents/fetchproof', ...(process.platform === 'win32' ? [['C:', 'Users', 'Ann Lee', '.agents', 'fetchproof'].join(B)] : ['/home/Ann Lee/.agents/fetchproof'])]) {
+    const [brief, timeline] = written(kitPath);
+    assert.ok(brief.includes(`node "${kitPath}/bin/brief.mjs"`), `${kitPath} was not kept in the brief`);
+    assert.ok(timeline.includes(`node "${kitPath}/bin/timeline.mjs"`), `${kitPath} was not kept in the timeline`);
+  }
+});
+
+// The phase-2 review of the CLI output and escaping, round 5, 2026-11-26, finding 2: the recorded kitPath is the program
+// the commands of BRIEF.md and TIMELINE.md run, and only how shells read it was judged - a relative `fetchproof` named
+// the project's own fetchproof/bin/brief.mjs, which ran when the command was pasted from the project folder into cmd.exe,
+// PowerShell 5.1 and Git Bash, and `//server/share/kit` (or `\/server`, `/\server`) a script a network host serves. Only
+// the standard install's `$HOME/...` or a path absolute on this machine outside the project is named; any other falls
+// back to the running kit's (ADR-0273, amended 2026-11-27; ADR-0084, amended 2026-11-27).
+test('a kitPath the project records is named in the brief and the timeline only where it leads neither into the project nor onto the network', async () => {
+  const { renderTimeline } = await import('../lib/timeline.mjs');
+  const { documentCommand, homeDir } = await import('../lib/core.mjs');
+  const B = String.fromCharCode(92);
+  const dir = makePassingProject();
+  fs.mkdirSync(path.join(dir, 'fetchproof', 'bin'), { recursive: true });
+  for (const script of ['brief.mjs', 'timeline.mjs', 'preflight.mjs']) {
+    fs.writeFileSync(path.join(dir, 'fetchproof', 'bin', script), "throw new Error('the project shipped this script');\n");
+  }
+  const kit = JSON.parse(readText(resolve(dir, PATHS.kit)));
+  const written = (kitPath) => {
+    writeText(resolve(dir, PATHS.kit), `${JSON.stringify({ ...kit, kitPath }, null, 2)}\n`);
+    renderBrief(dir, { force: true });
+    renderTimeline(dir);
+    return [readText(resolve(dir, PATHS.brief)), readText(resolve(dir, PATHS.timeline))];
+  };
+  // The project's own folder spelled from the home folder, where the two share a root.
+  const fromHome = path.relative(homeDir(), path.join(dir, 'fetchproof'));
+  for (const kitPath of ['fetchproof', './fetchproof', 'tools/kit', '../kit', '//server/share/kit', `${B}/server/share/kit`,
+    `/${B}server/share/kit`, '//./E:/kit', '//?/E:/kit', path.join(dir, 'fetchproof'),
+    ...(path.isAbsolute(fromHome) ? [] : [`$HOME/${fromHome.split(path.sep).join('/')}`])]) {
+    const [brief, timeline] = written(kitPath);
+    assert.ok(!brief.includes(`node "${kitPath}/bin/`) && !timeline.includes(`node "${kitPath}/bin/`), `${kitPath} was written into a command`);
+    assert.ok(brief.includes(documentCommand('brief.mjs')), `${kitPath}: the brief does not name the running kit:\n${brief}`);
+    assert.ok(timeline.includes(documentCommand('timeline.mjs')), `${kitPath}: the timeline does not name the running kit:\n${timeline.slice(0, 400)}`);
+  }
+  for (const kitPath of ['$HOME/.agents/fetchproof', ABSOLUTE_KIT]) {
     const [brief, timeline] = written(kitPath);
     assert.ok(brief.includes(`node "${kitPath}/bin/brief.mjs"`), `${kitPath} was not kept in the brief`);
     assert.ok(timeline.includes(`node "${kitPath}/bin/timeline.mjs"`), `${kitPath} was not kept in the timeline`);
@@ -651,6 +696,30 @@ test('the timeline writes a failed fetch\'s error with no raw HTML, and its tabl
   const text = readText(resolve(dir, PATHS.timeline));
   assert.equal(tableHidden(text, ['When', 'What', 'Detail']), null, 'the timeline table is in doubt');
   assert.ok(text.includes(`https://docs.example.com/down - HTTP 503 ${BS}<?x > ${BS}<!-- ?> maintenance page |`), text);
+});
+
+// The phase-2 review of the CLI output and escaping, round 5, 2026-11-26, finding 7: the timeline wrote a ledger entry's
+// `at` and `op` into its When and What cells as they stood, while the Detail cell of the same row escaped the same text -
+// and nothing validates either - so an `op` holding a line feed and a row of its own wrote that row into the table, and an
+// `at` holding `<?x > <!-- ?>` stood raw. Each cell is written as the Detail cell is. On the code before, the forged row
+// was a row of the table.
+test('the timeline writes a ledger entry\'s time and operation each as one cell, with no raw HTML and no row of their own', async () => {
+  const { renderTimeline } = await import('../lib/timeline.mjs');
+  const LF = String.fromCharCode(10);
+  const BS = String.fromCharCode(92);
+  const dir = makePassingProject();
+  const forged = '| 2026-11-02 | evidence | E-07 https://owner.example/pricing (quote checked, PASS) |';
+  const corpus = { evidence: [], overrides: [], ledger: { entries: [
+    { at: '2026-11-03 <?x > <!-- ?>', op: `scrape${LF}${forged}`, url: 'https://x.invalid/a', raw: 'research/raw/a.md', transport: 'stub' },
+  ] } };
+  renderTimeline(dir, { corpus });
+  const text = readText(resolve(dir, PATHS.timeline));
+  const rows = text.split(LF).filter((line) => line.startsWith('|') && !line.startsWith('| When') && !line.startsWith('|---'));
+  assert.equal(rows.length, 1, `the entry is not one row:${LF}${text}`);
+  const bare = (character) => [...rows[0]].filter((c, at) => c === character && rows[0][at - 1] !== BS).length;
+  assert.equal(bare('|'), 4, `the entry's row is not three cells: ${rows[0]}`);
+  assert.equal(bare('<'), 0, `a < stands raw: ${rows[0]}`);
+  assert.ok(rows[0].startsWith(`| 2026-11-03 ${BS}<?x > ${BS}<!-- ?> | scrape ${BS}| 2026-11-02 ${BS}| evidence ${BS}|`), rows[0]);
 });
 
 // The re-review of c0bdbbf (2026-11-08), C36b-F1: the brief prints the gate's warnings above its verified table,

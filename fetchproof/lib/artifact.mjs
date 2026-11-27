@@ -417,16 +417,18 @@ function repackageArgs({ clientRef, repository, ref, commit, workflow, workflowR
 // corner cases converts arguments that look like Unix paths while they are not" (MSYS2's Filesystem Paths page, read
 // 2026-11-15; its example, `--dir=/foo` made `--dir=C:/msys64/foo`). Run 2026-11-15 in Git for Windows 2.55.0's bash
 // 5.3 (MSYS runtime 3.6.10): `/collect` reached node as `C:/Program Files/Git/collect`, `/a` as `A:/`, `a=/b` as
-// `a=B:/`, `_/x` as `_X:/`, `-x/y` as `-xY:/` and `.:/x` as a Windows path list. Kept: a value with no `:` before a
-// single `/`, none of whose parts - its start, and the text after each `=` - holds a `/` and begins with `-` or holds no
-// ASCII letter or digit before its first `/`. Over 5,031 values run so, the rule kept none of the 824 Git Bash rewrote,
-// and refuses 521 it left alone; a value it refuses is named with no command, as one a shell reads otherwise is.
+// `a=B:/`, `_/x` as `_X:/`, `-x/y` as `-xY:/` and `.:/x` as a Windows path list. And past a run of punctuation at the
+// start, `-x` and a `/` - `_-x/collect.yml` reached node as `_-xC:/Program Files/Git/collect.yml`, `(-w/collect.yml` as
+// `(-wC:/...` - and a `:` before a `.` after a `/` - `refs/heads/x:.` as `refs\heads\x;.` - which the rule before this one
+// kept (the phase-2 review of the CLI output and escaping, round 5, 2026-11-26, finding 5). Kept: a value that begins
+// with an ASCII letter or digit, or a dot before one, and holds none of `=`, `;`, `,`, `:`, a quote or a backslash; or
+// an https URL holding no `:` past its scheme. Over 49,962 values run through Git for Windows 2.55.0's bash 5.3 (MSYS
+// runtime 3.6.10) for round 4's fix and by round 5's reviewers - 1,454 of them rewritten - and 24,563 more that this
+// rule keeps, run so on 2026-11-27, it kept none Git Bash rewrote; it refuses some Git Bash leaves alone - `_wip`,
+// `#12-fix`, a URL with a port - and a value it refuses is named with no command, as one a shell reads otherwise is.
 // `printsInCommand` keeps a leading `/`, which an absolute POSIX path - a lock's, named to `rm` - begins with.
 function gitBashKeeps(text) {
-  return !/:[/](?![/])/.test(text) && text.split('=').every((part) => {
-    const slash = part.indexOf('/');
-    return slash === -1 || (/[A-Za-z0-9]/.test(part.slice(0, slash)) && !part.startsWith('-'));
-  });
+  return !/[=;,'"\\]/.test(text) && (/^https:\/\/[^:]*$/.test(text) || (/^\.?[A-Za-z0-9]/.test(text) && !text.includes(':')));
 }
 
 const FENCE = '```';
@@ -435,7 +437,11 @@ function repackageStep(source) {
   const { line, refused } = repackageArgs(source);
   if (line) return ['From this folder, the one holding this file:', '', FENCE, homeCommand('artifact.mjs', line), FENCE].join('\n');
   // Why, for each kind of value refused: one a shell reads otherwise, and one every shell reads as written that Git Bash
-  // may hand node rewritten (`gitBashKeeps`), for which the shells' words were untrue (round 4, finding 12).
+  // may hand node rewritten (`gitBashKeeps`), for which the shells' words were untrue (round 4, finding 12). Git Bash
+  // rewrites such a value in double quotes, in single quotes and after a backslash alike, so the step names the shells
+  // that pass it as written: it said "quoted as your shell reads it", and typed so in Git Bash `/collect` made a package
+  // naming `C:/Program Files/Git/collect` (round 5, 2026-11-26, finding 4). Not MSYS_NO_PATHCONV=1 before node: it stops
+  // the rewrite of the script's `$HOME` path as well, which Git Bash spells `/c/Users/...`, and node finds no module.
   const read = refused.some(([, value]) => !printsInCommand(value));
   const rewritten = refused.some(([, value]) => printsInCommand(value));
   return [
@@ -443,7 +449,8 @@ function repackageStep(source) {
       'PowerShell or sh would not read as written, so a pasted command could run part of it.'] : []),
     ...(rewritten ? [`${read ? 'It also holds' : 'No command is printed for it: the identity this package arrived with holds'} a value`,
       'that Git Bash may hand node rewritten as a path - one beginning with /, or with / after an =, among them - so',
-      'a pasted command could make a package that names another.'] : []),
+      'a pasted command could make a package that names another, and quoting does not stop Git Bash rewriting it: on',
+      'Windows, take the step below in PowerShell or cmd.exe, not in Git Bash.'] : []),
     'From this folder, run `artifact.mjs create --root project --output reviewed.zip` with its identity flags, each',
     'value as `manifest.json` holds it and quoted as your shell reads it; the values no command names:', '', FENCE,
     ...refused.map(([key, value]) => `${key} ${printableLine(JSON.stringify(value))}`), FENCE].join('\n');

@@ -804,6 +804,88 @@ test('a remedy for a file of the project alone says only what holds for it', () 
   assert.ok(flat(altered).includes('a file the ledger records was changed AFTER it was recorded'), altered);
 });
 
+// The phase-2 review of the CLI output and escaping, round 5, 2026-11-26, finding 1: the steps the note gives for a file
+// of the project a ledger entry names - `git rm --cached --quiet -- <file>`, `git checkout HEAD -- <file>`, `git log
+// --oneline -- <file>`, `git checkout <that commit> -- <file>` - read the name as a pattern, so for `src/a[1].js` they
+// matched `src/a1.js` too, and running them discarded the uncommitted work there, handoff then saying OK. Each step is
+// literal, a name no command can name goes to git from the names file, and the note follows from it (ADR-0273, amended
+// 2026-11-27).
+test('the steps for a file of the project a ledger entry names touch that file alone, its name holding a glob character', () => {
+  requireGit('the steps for a file of the project');
+  const LF = String.fromCharCode(10);
+  const CR = String.fromCharCode(13);
+  const flat = (text) => text.split(LF).join(' ');
+  const git = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+  const named = 'src/a[1].js';
+  const neighbour = 'src/a1.js';
+  const committed = `export const answer = 1;${LF}`;
+  for (const cause of ['lineEndings', 'altered']) {
+    const dir = makePassingProject();
+    fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(dir, named), committed);
+    fs.writeFileSync(path.join(dir, neighbour), `export const other = 2;${LF}`);
+    appendFetch(dir, { url: 'https://example.invalid/page', raw: named, bodySha256: crypto.createHash('sha256').update(committed).digest('hex'), transport: 'http-keyless', completeness: 'full' });
+    for (const args of [fixtureInitArgs(), ['config', 'user.email', 't@t'], ['config', 'user.name', 't'], ['config', 'core.autocrlf', 'false'], ['add', '-A', '-f'], fixtureCommitArgs('corpus')]) {
+      assert.equal(git(dir, ...args).status, 0, `git ${args.join(' ')}`);
+    }
+    fs.writeFileSync(path.join(dir, named), cause === 'lineEndings' ? committed.split(LF).join(`${CR}${LF}`) : `${committed}// an edit${LF}`);
+    fs.writeFileSync(path.join(dir, neighbour), `export const other = 2;${LF}// the builder's uncommitted work${LF}`);
+    const report = verifyHandoff(dir);
+    assert.deepEqual(report[cause].map((e) => e.file), [named], JSON.stringify(report.findings));
+    const remedy = cause === 'lineEndings' ? lineEndingRemedy([named], { isRepo: true, pinned: true }) : alteredRemedy([named], { isRepo: true });
+    assert.doesNotMatch(remedy, /^ {4}git /m, remedy);
+    const steps = [...flat(remedy).matchAll(/git [a-z-]+(?: [^ ,.]+)*? -- <file>/g)].map((m) => m[0]);
+    assert.ok(steps.length >= 2, `${cause}: ${remedy}`);
+    for (const step of steps) assert.ok(step.startsWith('git --literal-pathspecs '), `${cause}: a step reads the name as a pattern: ${step}${LF}${remedy}`);
+    assert.ok(flat(remedy).includes(`${named}: its name holds what a shell or git reads as something else.`), remedy);
+    assert.ok(flat(remedy).includes(`write --pathspec-from-file=${NAMES_FILE} in place of -- <file>`), remedy);
+    // Followed as the note says: the pin added, and each step that changes a file given the name from the names file.
+    if (cause === 'lineEndings') {
+      const pins = /pins? (?:it|them|each) to LF \((.*?)\), then git /.exec(flat(remedy))?.[1];
+      assert.ok(pins, remedy);
+      fs.appendFileSync(path.join(dir, '.gitattributes'), `${pins.split('; ').join(LF)}${LF}`);
+    }
+    // The one commit, which holds the recorded bytes; git log, which reads no names file, is given the name as typed.
+    const commit = git(dir, 'rev-parse', 'HEAD').stdout.trim();
+    fs.writeFileSync(path.join(dir, NAMES_FILE), `${named}${LF}`);
+    for (const step of steps) {
+      const typed = step.includes(' log ') ? step.replace('<file>', named) : step.replace('-- <file>', `--pathspec-from-file=${NAMES_FILE}`);
+      const args = typed.replace('<that commit>', commit).split(' ').slice(1);
+      const r = git(dir, ...args);
+      assert.equal(r.status, 0, `${cause}: git ${args.join(' ')}: ${r.stderr}`);
+    }
+    fs.rmSync(path.join(dir, NAMES_FILE));
+    assert.equal(fs.readFileSync(path.join(dir, neighbour), 'utf8'), `export const other = 2;${LF}// the builder's uncommitted work${LF}`, `${cause}: the neighbour the pattern matches lost its work`);
+    assert.equal(fs.readFileSync(path.join(dir, named), 'utf8'), committed, `${cause}: the file the entry names did not get the recorded bytes back`);
+  }
+});
+
+// The same finding: the .gitattributes line the note asked for was `<file> text eol=lf`, which pinned src/a1.js for
+// src/a[1].js and was the pattern `src/my` for src/my file.js. The line names the file alone, as git reads a pattern.
+test('the .gitattributes line the note gives for a file of the project pins that file, and no other', () => {
+  requireGit('a .gitattributes pattern');
+  const C = (n) => String.fromCharCode(n);
+  const LF = C(10);
+  const flat = (text) => text.split(LF).join(' ');
+  const cases = [['src/my file.js', 'src/my'], ['src/a[1].js', 'src/a1.js'], [`caf${C(0xe9)}.md`, `docs/caf${C(0xe9)}.md`], ['README.md', 'docs/README.md'], ['#notes/a.md', 'notes/a.md'], ['!x/y.js', 'x/y.js']];
+  const remedy = lineEndingRemedy(cases.map(([file]) => file), { isRepo: true, pinned: true });
+  const pins = /pins? (?:it|them|each) to LF \((.*?)\), then git /.exec(flat(remedy))?.[1];
+  assert.ok(pins, remedy);
+  const dir = tempDir();
+  assert.equal(spawnSync('git', fixtureInitArgs(), { cwd: dir, encoding: 'utf8' }).status, 0);
+  fs.writeFileSync(path.join(dir, '.gitattributes'), `${pins.split('; ').join(LF)}${LF}`);
+  const all = cases.flat();
+  const r = spawnSync('git', ['check-attr', '-z', 'eol', '--', ...all], { cwd: dir, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const fields = r.stdout.split(C(0));
+  const eol = new Map();
+  for (let i = 0; i + 2 < fields.length; i += 3) eol.set(fields[i], fields[i + 2]);
+  for (const [file, other] of cases) {
+    assert.equal(eol.get(file), 'lf', `${file} is not pinned by ${pins}`);
+    assert.equal(eol.get(other), 'unspecified', `${other} is pinned by the line for ${file}: ${pins}`);
+  }
+});
+
 // The phase-2 review of the remote route, round 4, 2026-11-13, R4-F11 and R4-F12: the misspelled remedy said the two
 // spellings differ in letter case, Unicode form or a default-ignorable code point and that Windows and macOS fold them,
 // printed for a pair one fullwidth letter apart, which both keep as two files; and it printed `git mv` in a project in no

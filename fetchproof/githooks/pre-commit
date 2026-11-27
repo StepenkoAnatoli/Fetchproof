@@ -422,16 +422,36 @@ refuse() {
 # The kit's path in the Run line as the kit's own commands name it (spellCommand): in double quotes where it holds
 # white space, which split it in every shell - a profile folder `Ann Lee` gave "Cannot find module '...\Ann'" in bash,
 # PowerShell and cmd.exe alike (the phase-2 review of the CLI output and escaping, round 4, 2026-11-15, finding 7).
+#
+# And the Run line names a doctor node can run: KIT_HOME's where this shell finds one there and node did not fail to
+# find the kit there (the probe below leaves its answer in _ran); else the one of the kit this hook belongs to - git ran
+# the hook from <that kit>/githooks, so a Windows program reads the folder - named by its absolute path, where it is a
+# file; else none, and the line says to deploy the kit. It named KIT_HOME's on the line that says the kit is not
+# deployed there, and where node does not follow a link there, so the one command it printed failed with "Cannot find
+# module" (round 5, 2026-11-26, finding 6).
 decide_without_gate() {
-  _why="$1"
+  _why="$1" _doctor= _whose= _own= _self=$0
   posture_without_kit "$CONFIG"
   _posture=$?
   if [ "$_posture" -eq 0 ]; then
-    case "$KIT_HOME" in
-      *[[:space:]]*) _doctor="\"$KIT_HOME/bin/doctor.mjs\"" ;;
-      *) _doctor="$KIT_HOME/bin/doctor.mjs" ;;
+    case "${_ran-}" in
+      *fetchproof-node-no-gate) ;;
+      *) [ -f "$KIT_HOME/bin/doctor.mjs" ] && _doctor="$KIT_HOME/bin/doctor.mjs" ;;
     esac
-    echo "research gate: $_why - allowing this commit (fail-open). Run: node $_doctor" >&2
+    if windows_sh; then slashed "$_self"; _self=$_slashed; fi
+    case "$_self" in
+      [A-Za-z]:/*/githooks/*) windows_sh && _own=${_self%/githooks/*} ;;
+      /*/githooks/*) windows_sh || _own=${_self%/githooks/*} ;;
+    esac
+    if [ -z "$_doctor" ] && [ -n "$_own" ] && [ "$_own" != "$KIT_HOME" ] && [ -f "$_own/bin/doctor.mjs" ]; then
+      _doctor="$_own/bin/doctor.mjs" _whose=" (the kit this hook belongs to)"
+    fi
+    case "$_doctor" in
+      '') _run="No doctor node can run is beside this hook or at $KIT_HOME: deploy the kit with install.mjs from a checkout of it, and run that kit's bin/doctor.mjs." ;;
+      *[[:space:]]*) _run="Run: node \"$_doctor\"$_whose" ;;
+      *) _run="Run: node $_doctor$_whose" ;;
+    esac
+    echo "research gate: $_why - allowing this commit (fail-open). $_run" >&2
     pass_on
   fi
   echo "research gate: $_why - BLOCKING (fail-closed)." >&2
