@@ -1,6 +1,7 @@
 // The suite must run every requested group, or refuse before any tests start.
 import { spawnSync } from 'node:child_process';
-import { test, describe, assert, tempDir, path, KIT_ROOT, fs, TEST_TIMEOUT, requireGit, requireCapability } from './harness.mjs';
+import crypto from 'node:crypto';
+import { test, describe, assert, tempDir, path, KIT_ROOT, fs, TEST_TIMEOUT, requireGit, requireCapability, fixtureInitArgs, fixtureCommitArgs } from './harness.mjs';
 
 describe('selftest-cli');
 
@@ -227,6 +228,34 @@ test('a run whose temp folder cannot be used is refused before any test, and no 
   assert.doesNotMatch(result.stdout, /"home":|passed, \d+ failed|all tests passed/, `a test ran: ${output(result)}`);
 });
 
+// The phase-2 review of the tests and harness, round 5 (2026-11-27), finding 4: on Windows a temp folder named for a
+// device, or one whose name ends in a space - cmd's `set TEMP=E:\Temp & ...` keeps the space - passed the runner's temp
+// check: Node makes such a folder, and git refuses every path through it, so each test that made a repository in the
+// scratch failed and the red summary named no cause. The run is refused there now, exit 2, before any test, naming the
+// folder and why (ADR-0123, amended 2026-11-27). Off Windows such a name is a folder like any other, and the run goes
+// on. On every platform no folder of that name is left behind.
+test('a temp folder named for a Windows device, or ending in a space, is refused there before any test, naming why', () => {
+  const printsRan = ["import { test, describe } from './harness.mjs';", "describe('ran');",
+    "test('says it ran', () => { console.log('the one test ran'); });", ''].join(LF);
+  const repo = scratchSuite({ 'ran.test.mjs': printsRan }, ['# Kit', '', '1 tests, offline, no key and no network.', ''].join(LF));
+  const parent = tempDir('fp-temp-device-');
+  for (const [name, why] of [['NUL', 'is one Microsoft reserves for a device'], ['x ', 'ends in a space, which Windows drops']]) {
+    const folder = path.join(parent, name);
+    const set = { TEMP: folder, TMP: folder, TMPDIR: folder };
+    const result = runWhole(repo, { ...withoutKeysOrKitVariables(process.env, Object.keys(set)), ...set });
+    if (process.platform === 'win32') {
+      assert.equal(result.status, 2, `${JSON.stringify(name)}: ${output(result)}`);
+      assert.ok(result.stderr.includes(`selftest: the temp folder ${folder} cannot be used: its folder name ${JSON.stringify(name)} ${why}`), output(result));
+      assert.ok(result.stderr.includes('so no test was run. Point TEMP and TMP at a folder whose names are not a device'), output(result));
+      assert.doesNotMatch(result.stdout, /the one test ran|passed, \d+ failed|all tests passed/, `a test ran: ${output(result)}`);
+    } else {
+      assert.equal(result.status, 0, `${JSON.stringify(name)} is an ordinary folder name off Windows: ${output(result)}`);
+      assert.match(result.stdout, /^the one test ran$/m, output(result));
+    }
+    assert.equal(fs.existsSync(folder), false, `${JSON.stringify(name)}: a folder of that name was left behind`);
+  }
+});
+
 /** A POSIX sh, found as hook.test finds one: on PATH, else one of the two Git for Windows ships. */
 const SH_TRIED = ['sh', '/bin/sh', 'C:/Program Files/Git/bin/sh.exe', 'C:/Program Files/Git/usr/bin/sh.exe'];
 function findSh() {
@@ -340,4 +369,100 @@ test('git under the runner reads no config or template the environment names, an
   assert.deepEqual(report.names.filter((name) => name.toUpperCase() === 'HOME'), ['HOME'], 'the run\'s home is not named by HOME, in upper case, alone');
   assert.match(String(report.home), /fp-selftest-home-/, `HOME is ${report.home}, not the run's scratch home`);
   if (process.platform === 'win32') assert.equal(report.pair, report.home, 'HOMEDRIVE and HOMEPATH do not name the run\'s scratch home');
+});
+
+/**
+ * The names git ties to a repository: what `git rev-parse --local-env-vars` prints - "the GIT_* environment variables that
+ * are local to the repository" (git-rev-parse(1)) - and GIT_REFERENCE_BACKEND, which git(1) documents beside GIT_COMMON_DIR
+ * under "The Git Repository" and git 2.55 does not print.
+ */
+function gitRepositoryNames() {
+  const listed = spawnSync('git', ['rev-parse', '--local-env-vars'], { cwd: tempDir('fp-git-local-names-'), encoding: 'utf8', windowsHide: true, timeout: 20_000 });
+  const names = String(listed.stdout ?? '').split(LF).map((line) => line.trim()).filter(Boolean);
+  return { status: listed.status, names: [...new Set([...names, 'GIT_REFERENCE_BACKEND'])] };
+}
+
+/** Every file under `dir` with the hash of its bytes, in order: what a repository holds, to compare before and after. */
+function snapshot(dir) {
+  return fs.readdirSync(dir, { recursive: true }).map(String).sort()
+    .filter((rel) => fs.statSync(path.join(dir, rel)).isFile())
+    .map((rel) => `${rel.split(path.sep).join('/')} ${crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, rel))).digest('hex')}`);
+}
+
+/** A scratch run's one test: a fixture repository made as the kit's tests make one, a commit in it with hooks on, and what it read. */
+function makesAFixture() {
+  return ["import { spawnSync } from 'node:child_process';", "import fs from 'node:fs';", "import path from 'node:path';",
+    "import { test, describe, tempDir, fixtureInitArgs } from './harness.mjs';", "describe('fixture');",
+    'const git = (args, cwd) => {',
+    "  const r = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, timeout: 20000 });",
+    "  return { args: args.join(' '), status: r.status, said: String(r.stdout ?? '').trim() };",
+    '};',
+    "test('makes a fixture repository and commits in it with hooks on', () => {",
+    "  const repo = tempDir('fp-fixture-');",
+    "  fs.writeFileSync(path.join(repo, 'f.txt'), 'a fixture file');",
+    "  const steps = [git(fixtureInitArgs(), repo), git(['config', 'user.email', 'fixture@example.invalid'], repo),",
+    "    git(['config', 'user.name', 'fixture'], repo), git(['add', 'f.txt'], repo), git(['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'fixture'], repo)];",
+    "  const asked = git(['config', '--get-all', 'fetchproof.standin'], repo);",
+    '  console.log(JSON.stringify({ report: { names: Object.keys(process.env), steps, asked } }));',
+    '});', ''].join(LF);
+}
+
+// The phase-2 review of the tests and harness, round 5 (2026-11-27), findings 1 and 2: the harness's list of the git
+// context it removes held eight names, and GIT_COMMON_DIR was not one. Exported, it reached every test, and git took each
+// fixture's config, hooks and objects from the repository it names: a fixture's `git init` rewrote that repository's
+// [core], its `git config user.email` the operator's identity, a fixture commit ran that repository's pre-commit and left
+// its objects there - under "all tests passed", while the runner's words said no variable gave the tests' git a config,
+// hook or template of its own. GIT_REFERENCE_BACKEND, documented beside it, put a fixture's branch and reflog into the
+// repository it names. The harness removes every name git lists as local to a repository, but the two config names the
+// runner removes, and that one (ADR-0123, amended 2026-11-27). The scratch run is given every name git lists here and
+// GIT_REFERENCE_BACKEND, with GIT_COMMON_DIR and GIT_REFERENCE_BACKEND naming a stand-in repository whose config holds a
+// key and whose pre-commit leaves a marker; GIT_COMMON_DIR is first shown, on a copy of the stand-in, to be one git
+// honours, so the test cannot pass on a git that ignores it.
+test("git under the runner keeps a fixture's repository its own: no name git ties to a repository reaches the run", () => {
+  requireGit("which repository a fixture's git uses under the runner");
+  const { status, names } = gitRepositoryNames();
+  assert.equal(status, 0, 'git rev-parse --local-env-vars failed');
+  assert.ok(names.includes('GIT_DIR') && names.includes('GIT_COMMON_DIR'), `git did not list its repository names: ${names.join(', ')}`);
+  const run = (args, cwd, env = process.env) => spawnSync('git', args, { cwd, env, encoding: 'utf8', windowsHide: true, timeout: 20_000 });
+  const standins = tempDir('fp-git-repository-standins-');
+  const marker = path.join(standins, 'marker.txt');
+  const target = path.join(standins, 'target');
+  fs.mkdirSync(target);
+  fs.writeFileSync(path.join(target, 'kept.txt'), `the stand-in's own file${LF}`);
+  for (const args of [['init', '-q'], ['config', 'user.email', 'operator@example.invalid'], ['config', 'user.name', 'operator'],
+    ['config', 'fetchproof.standin', 'the stand-in repository'], ['add', 'kept.txt'], fixtureCommitArgs('the stand-in')]) {
+    const made = run(args, target);
+    assert.equal(made.status, 0, `git ${args.join(' ')} failed in the stand-in: ${made.stderr}`);
+  }
+  const hook = path.join(target, '.git', 'hooks', 'pre-commit');
+  fs.mkdirSync(path.dirname(hook), { recursive: true });
+  fs.writeFileSync(hook, `#!/bin/sh${LF}echo ran >> "${marker.split(path.sep).join('/')}"${LF}`, { mode: 0o755 });
+
+  const copy = path.join(standins, 'copy');
+  fs.cpSync(target, copy, { recursive: true });
+  const shown = tempDir('fp-git-common-dir-shown-');
+  const common = { ...process.env, GIT_COMMON_DIR: path.join(copy, '.git') };
+  run(fixtureInitArgs(), shown, common);
+  assert.equal(String(run(['config', '--get', 'fetchproof.standin'], shown, common).stdout ?? '').trim(), 'the stand-in repository',
+    'a fixture made under GIT_COMMON_DIR does not read the repository it names here, so this test asserts nothing about it');
+
+  const before = snapshot(path.join(target, '.git'));
+  const given = Object.fromEntries(names.map((name) => [name, path.join(standins, 'absent', name)]));
+  Object.assign(given, {
+    GIT_COMMON_DIR: path.join(target, '.git'),
+    GIT_REFERENCE_BACKEND: `files://${path.join(target, '.git').split(path.sep).join('/')}`,
+    GIT_CONFIG_PARAMETERS: "'fetchproof.standin=GIT_CONFIG_PARAMETERS'",
+  });
+  const repo = scratchSuite({ 'fixture.test.mjs': makesAFixture() }, ['# Kit', '', '1 tests, offline, no key and no network.', ''].join(LF));
+  const result = runWhole(repo, { ...withoutKeysOrKitVariables(process.env, names), ...given });
+  assert.equal(result.status, 0, output(result));
+  const line = result.stdout.split(LF).find((text) => text.startsWith('{"report":'));
+  assert.ok(line, `the scratch run reported nothing:${LF}${output(result)}`);
+  const { report } = JSON.parse(line);
+  assert.deepEqual(report.names.filter((name) => names.includes(name.toUpperCase())), [], 'a name git ties to a repository reached the run');
+  assert.deepEqual(report.steps.filter((step) => step.status !== 0), [], 'a step of the fixture failed in the scratch run');
+  assert.deepEqual([report.asked.status, report.asked.said], [1, ''], 'the fixture read a key it never set: the stand-in\'s, or the environment\'s');
+  assert.equal(fs.existsSync(marker), false, 'the stand-in\'s pre-commit ran for the fixture\'s commit');
+  assert.deepEqual(snapshot(path.join(target, '.git')), before, 'the stand-in repository changed: git wrote a fixture\'s config, refs or objects into it');
+  assert.match(result.stderr, /GIT_COMMON_DIR.* found in the environment and removed for this run/, 'the harness did not say what it removed');
 });

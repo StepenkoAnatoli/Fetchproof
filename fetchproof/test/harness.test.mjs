@@ -8,7 +8,8 @@
 
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { test, describe, assert, tempDir, fs, path, KIT_ROOT, importTestFiles, LEAKED_GIT_CONTEXT, stripLeakedGitContext, findPython, requirePython, errorCodeOf, dominantFailureCause, requireGit, fixtureInitArgs } from './harness.mjs';
+import { test, describe, assert, tempDir, fs, path, KIT_ROOT, importTestFiles, LEAKED_GIT_CONTEXT, stripLeakedGitContext, findPython, requirePython, errorCodeOf, dominantFailureCause, requireGit, fixtureInitArgs, folderWindowsReadsAsAnother } from './harness.mjs';
+import { writeBytes } from '../lib/core.mjs';
 
 describe('harness');
 
@@ -145,21 +146,26 @@ test('a test file that throws at import is returned as broken, not thrown', asyn
 // repository the suite built was bypassed and the fixture commits landed in the
 // repository the variables named instead: a "the corpus" commit appeared on the host
 // repository's own branch, carrying its __pycache__. The harness now strips the leaked
-// git context from its process before any test runs; this pins the list, so a future
-// variable cannot be added to git and quietly miss the sweep.
+// git context from its process before any test runs; this pins the strip of the list as
+// written. It said it pinned the list against a variable git adds, and the list lacked
+// GIT_COMMON_DIR, under which git took every fixture's config, hooks and objects from the
+// repository it names (the phase-2 review of the tests and harness, round 5, 2026-11-27,
+// finding 1): selftest-cli's test of a fixture's repository asks git for its own list.
 test('the suite strips a leaked git context, and only that', () => {
   const env = {
     PATH: '/usr/bin',
     GIT_DIR: '/elsewhere/.git',
     GIT_WORK_TREE: '/elsewhere',
     GIT_INDEX_FILE: '/elsewhere/index',
+    GIT_COMMON_DIR: '/elsewhere/.git',
+    GIT_REFERENCE_BACKEND: 'files:///elsewhere/.git',
     GIT_CONFIG_PARAMETERS: "'core.hooksPath=/elsewhere'",
     UNRELATED: 'kept',
   };
   const removed = stripLeakedGitContext(env);
   assert.deepEqual(removed.sort(),
-    ['GIT_CONFIG_PARAMETERS', 'GIT_DIR', 'GIT_INDEX_FILE', 'GIT_WORK_TREE'],
-    'a variable in the list but absent from the environment must not be reported');
+    ['GIT_COMMON_DIR', 'GIT_CONFIG_PARAMETERS', 'GIT_DIR', 'GIT_INDEX_FILE', 'GIT_REFERENCE_BACKEND', 'GIT_WORK_TREE'],
+    "the names removed are not the list's names this environment holds: one is missing from the list, or one absent from the environment was reported");
   for (const name of LEAKED_GIT_CONTEXT) {
     assert.equal(name in env, false, `${name} survived the strip`);
   }
@@ -289,6 +295,44 @@ try {
   assert.equal(child.status, 0, `the probe child failed:\n${child.stderr}`);
   assert.match(child.stdout, /threw ENOSPC/, 'the failure still reaches the caller');
   assert.equal(fs.existsSync(path.join(outside, 'one')), false, 'the run left an ancestor it created');
+});
+
+// The phase-2 review of the tests and harness, round 5 (2026-11-27), finding 4: the runner's temp check passed a temp
+// folder named for a Windows device, or one whose name ends in a space - Node makes such a folder through its long-path
+// spelling, and git refuses every path through it - so each test that made a repository in the scratch failed, and the
+// red summary named no cause. The check judges each folder name first, by the kit's own rule for a name Windows reads
+// as another (ADR-0267): asked here as Windows on every platform, as writeBytes' tests ask it, and held to writeBytes'
+// answer for a last name, so the two cannot part.
+test('a folder name Windows reads as another is found anywhere in the temp folder, by the rule the kit writes by', () => {
+  const B = String.fromCharCode(92);
+  const win = (dir) => folderWindowsReadsAsAnother(dir, { platform: 'win32' });
+  const found = [
+    [`E:${B}Temp${B}NUL`, 'NUL', 'WINDOWS_DEVICE_NAME'],
+    ['E:/Temp/nul', 'nul', 'WINDOWS_DEVICE_NAME'],
+    [`E:${B}Temp${B}CON${B}inner`, 'CON', 'WINDOWS_DEVICE_NAME'],
+    [`E:${B}aux.d${B}Temp`, 'aux.d', 'WINDOWS_DEVICE_NAME'],
+    [`E:${B}Temp${B}CONOUT$`, 'CONOUT$', 'WINDOWS_DEVICE_NAME'],
+    [`E:${B}Temp${B}COM1`, 'COM1', 'WINDOWS_DEVICE_NAME'],
+    [`${B}${B}server${B}share${B}Temp${B}LPT0`, 'LPT0', 'WINDOWS_DEVICE_NAME'],
+    [`${B}${B}?${B}E:${B}Temp${B}PRN`, 'PRN', 'WINDOWS_DEVICE_NAME'],
+    ['/tmp/fp/NUL', 'NUL', 'WINDOWS_DEVICE_NAME'],
+    [`E:${B}Temp${B}x `, 'x ', 'WINDOWS_TRAILING_DOT'],
+    [`E:${B}Temp${B}NUL ${B}inner`, 'NUL ', 'WINDOWS_TRAILING_DOT'],
+    ['E:/Temp/dot./inner', 'dot.', 'WINDOWS_TRAILING_DOT'],
+  ];
+  for (const [dir, name, code] of found) {
+    assert.deepEqual(win(dir), { name, code }, `${JSON.stringify(dir)} asked as Windows`);
+    assert.equal(folderWindowsReadsAsAnother(dir, { platform: 'linux' }), null, `off Windows ${JSON.stringify(dir)} is an ordinary path`);
+  }
+  for (const dir of [`E:${B}Temp`, 'E:/Temp/nulx/con-x', `E:${B}Temp${B}.hidden`, `E:${B}Temp${B}a.b`, `E:${B}`, `${B}${B}server${B}share`, `${B}${B}?${B}E:${B}Temp`]) {
+    assert.equal(win(dir), null, `${JSON.stringify(dir)} asked as Windows`);
+  }
+  const scratch = tempDir('fp-temp-names-');
+  for (const name of ['NUL', 'nul.txt', 'CON .txt', 'COM0', 'conout$', 'x ', 'dot.', 'ordinary', 'nulx', '.hidden']) {
+    let refused = null;
+    try { writeBytes(path.join(scratch, name), 'x', null, { platform: 'win32' }); } catch (err) { refused = err.code; }
+    assert.equal(win(path.join(scratch, name))?.code ?? null, refused, `${JSON.stringify(name)}: the temp check and writeBytes judge it apart`);
+  }
 });
 
 // Found 2026-09-28 (Arena break test 7): findPython took the first of `python`, `python3`

@@ -128,3 +128,42 @@ Rejected:
 - **A test that pins the line's form, with the pattern exported to it** (the review's test). It catches the same
   rewording in the same full run, through a second reader of the line, while the runner's check would still pass in
   silence on a README the test does not read; failing closed in the one reader is the smaller change.
+
+## Amendment, 2026-11-27 - the harness's seams do not reach the gate's suite run
+
+The phase-2 review of the tests and harness, round 5 (2026-11-27), finding 3. A bug fix under ADR-0117, done under the
+owner's instruction of 2026-11-06 and decisions of 2026-11-08: no flag, check, code, exit or file format is added - the
+suite's environment loses more names, as it loses git's.
+
+The decision gives the suite the committer's environment, less git's hook variables, with the result file and the
+unsupported opt-in. The harness's seams rode along: `FETCHPROOF_TEST_NO_PYTHON=1` makes `findPython` report none
+(ADR-0108's "harness-only switch"), `FETCHPROOF_TEST_NO_SYMLINK=1` makes a host refuse a file symlink, and
+`FETCHPROOF_TEST_NODE_VERSION` names another Node, and the runner keeps them for a run that asks (ADR-0123). A
+contributor who exported one to reproduce such a host, and committed from that shell, got the gate's run under it: each
+Python, or file-symlink, test was UNSUP for an untrue reason, the opt-in waived them, the result read no failure, and
+the commit was allowed - shown with a Python test made red, which the gate blocked without the seam. The gate discards
+the runner's output and its allow names no unsupported count, so nothing said so. CI carries no seam, and its merge
+check still blocked.
+
+1. **The gate's run drops every name whose upper case begins `FETCHPROOF_TEST_`**, in whatever letter case it is
+   spelled - Windows reads `fetchproof_test_no_python` as the seam - but `FETCHPROOF_TEST_TIMEOUT`, the watchdog the
+   kit README names, the operator's setting for how long a test may take on this host. A test that needs a seam sets it
+   for its own child, as support-policy's opt-in test and selftest-cli's run of support-policy do. ADR-0108's switch
+   stays harness-only. The live opt-in of ADR-0247 is not a seam and still reaches the run; its test asserts the gate's
+   logic before it reports UNSUP, so nothing it would assert goes unrun.
+2. **Pinned** (`test/gate.test.mjs`): `runSuiteHere` with a stand-in runner that records the names it was given, the
+   process holding `FETCHPROOF_TEST_NO_PYTHON`, `fetchproof_test_no_symlink`, `Fetchproof_Test_Node_Version` and
+   `FETCHPROOF_TEST_TIMEOUT`: none of the first three reaches it in any letter case, and the watchdog does.
+
+Rejected:
+
+- **The three seams by name** (the review's smallest fix). A seam added to the harness later would reach the gate's run
+  as these did; the watchdog is the one name with the prefix an operator sets for the host.
+- **The watchdog too.** An operator who raised it for a slow host would meet timeouts at the gate that a hand run does
+  not; a watchdog set too short or too long fails closed either way.
+- **The runner ignoring the opt-in under a seam.** support-policy's test of the opt-in runs under the no-Python seam,
+  and a hand run that reproduces a host without Python is what the seam is for.
+- **The runner writing the seams into the result file, and the gate blocking on them.** A new field in a format and a
+  new block, where dropping the names leaves the gate's run describing this host.
+- **The hook removing them.** `bin/gate.mjs` is run by hand too, and `runSuiteHere` is where the suite's environment is
+  built.

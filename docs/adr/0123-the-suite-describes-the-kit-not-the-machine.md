@@ -232,8 +232,94 @@ Rejected:
   home for every program that reads it, not only for those whose fallback is the right one.
 - **The names in the harness's LEAKED_GIT_CONTEXT** (the review's other place). That list holds what redirects git to
   another repository, removed by its exact name and announced as such; these redirect its configuration, and the
-  runner is where names are judged in any letter case and where the home is made.
+  runner is where names are judged in any letter case and where the home is made. (It lacked GIT_COMMON_DIR, a
+  redirect of the config and the hooks among them, until the amendment of 2026-11-27; corrected in place.)
 - **GIT_CONFIG_NOSYSTEM=1 for the run.** It changes what every git in the suite reads - Git for Windows' system config
   sets `core.autocrlf` - and the system config describes the host, as PATH does.
 - **A scratch account folder for the two hook tests.** Their premise is the hook finding a home without HOME
   (ADR-0072), which node takes from the account, and no variable moves.
+
+## Amendment, 2026-11-27 - the names git ties to a repository, and a temp folder Windows reads under another name
+
+The phase-2 review of the tests and harness, round 5 (2026-11-27), findings 1, 2 and 4. Items 1 and 2 are a bug fix
+under ADR-0117, done under the owner's instruction of 2026-11-06 and decisions of 2026-11-08
+(`fetchproof-audit-rest-brief-2026-11-06.md`, `fetchproof-audit-rest-owner-decisions.md`): the harness removes more
+names, as it did. Item 3 refuses a run in one more case of the refusal the amendment of 2026-11-14 lifted the freeze
+for - a run whose temp folder cannot be used - and the freeze is lifted for that case by the same instruction and
+decisions (D4: keep the freeze, record the lift per item). No flag, code or file format is added; the exit is the
+runner's own 2.
+
+The harness's LEAKED_GIT_CONTEXT, which the Rejected list of 2026-11-15 calls "what redirects git to another
+repository", held eight names, and GIT_COMMON_DIR was not one. git(1) documents it under "The Git Repository":
+"non-worktree files that are normally in $GIT_DIR will be taken from this path instead", and gitrepository-layout(5)
+names the config, the hooks and the objects among them (the copies Git for Windows 2.55.0 ships, read 2026-11-27).
+Exported where the suite was started - the commit gate removes it, and git hands it to no hook - it reached every test:
+a fixture's `git init` rewrote the `[core]` of the repository it names (a bare one's `core.bare` became false, and it
+then refused a push to its HEAD branch), a fixture's `git config user.email` its identity, a `core.hooksPath` a test
+sets left it naming a folder the run deletes, so git ran no hook there afterwards, and a fixture commit ran its
+pre-commit and left its objects there; refs stayed in the fixture. The run said "all tests passed": hook.test's "a
+passing project allows the commit", run alone, rewrote the named repository's identity under it. The runner's help
+("none of the variables that give git a config or a template of their own"), the CHANGELOG's headline of 2026-11-15,
+that amendment's item 1 and its Rejected bullet, CONTEXT.md's term, the map, the index row and selftest-cli's test title
+were untrue in that state (finding 2, words only, new with the amendment of 2026-11-15).
+
+1. **The harness removes every name git ties to a repository.** Its list is git's own: what `git rev-parse
+   --local-env-vars` prints - "the GIT_* environment variables that are local to the repository" (git-rev-parse(1)),
+   the ones git clears itself when it runs in another repository - but GIT_CONFIG and GIT_CONFIG_COUNT, which the
+   runner removes with git's config names (item 1 of 2026-11-15); with GIT_REFERENCE_BACKEND, which git(1) documents in
+   the same section and git 2.55 does not print, and GIT_CEILING_DIRECTORIES, as before. Added: GIT_COMMON_DIR,
+   GIT_REFERENCE_BACKEND, GIT_GRAFT_FILE, GIT_SHALLOW_FILE, GIT_REPLACE_REF_BASE, GIT_NO_REPLACE_OBJECTS and
+   GIT_IMPLICIT_WORK_TREE. By run (git 2.55.0.windows.5): under GIT_REFERENCE_BACKEND a fixture's `git init` wrote
+   `extensions.refStorage` naming the folder it names, and a fixture commit on a branch that repository lacked made the
+   branch there and wrote its reflog, after which git fsck there reported an invalid pointer; GIT_GRAFT_FILE made every
+   git of a fixture print git's grafts hint; GIT_SHALLOW_FILE made a fresh fixture read as shallow and its gc and prune
+   fail; GIT_REPLACE_REF_BASE at `refs/heads/` made git warn "bad replace ref name" for every branch.
+   GIT_NO_REPLACE_OBJECTS and GIT_IMPLICIT_WORK_TREE change only how a repository is read - the second only beside an
+   explicit GIT_DIR, which goes too - and go because git lists them. They are removed by their exact names, as before
+   (in any letter case on Windows, where `process.env` reads a name so), and announced; the announcement says what they
+   are. The words finding 2 named hold as written now; the CHANGELOG's entry of 2026-11-15 and the Rejected bullet of
+   that day say so in place.
+2. **Pinned against git's own list** (`test/selftest-cli.test.mjs`): a scratch runner is given every name git lists on
+   the host and GIT_REFERENCE_BACKEND, with GIT_COMMON_DIR and GIT_REFERENCE_BACKEND naming a stand-in repository whose
+   config holds a key and whose pre-commit leaves a marker; its one test makes a fixture as the kit's tests make one and
+   commits in it with hooks on. None of the names reaches the test, the fixture reads no stand-in key, no marker is
+   written, and the stand-in's `.git` is byte for byte as it was; GIT_COMMON_DIR is first shown, on a copy, to be one
+   git honours. A name a later git adds to its list fails the test until the harness or the runner removes it.
+   harness.test's strip test holds the two names; its comment no longer says it pins the list against a name git adds.
+3. **A temp folder Windows reads under another name is refused** (finding 4). On Windows a temp folder named for a
+   device - NUL, CON, COM1, CONOUT$, `aux.d` - or whose name ends in a space (cmd's `set TEMP=E:\Temp & ...` keeps the
+   space) passed the check of 2026-11-14: Node makes such a folder through its long-path spelling, and mkdtemp and rm
+   work in it, while git refuses every path through it (core.protectNTFS, on by default there), so each test that made
+   a repository in the scratch failed - with git's "Invalid argument" in its text, or with none - and
+   `dominantFailureCause`, which reads a leading error code, named no cause. Each folder name of the temp folder is
+   judged first, by the kit's own rule for a name Windows reads as another (ADR-0267: `WINDOWS_DEVICE_NAME`, or a name
+   that ends in a dot or a space - the rule `writeBytes` asks of a last name, asked of every name after the root), and
+   the run is refused, exit 2, before anything is made, naming the folder, the name and why. By run, git 2.55 refuses
+   NUL, CON, PRN, AUX, COM1 to COM9, LPT0 to LPT9, CONIN$ and CONOUT$, with an extension or trailing spaces too, and a
+   name that ends in a dot or a space; it takes COM0 and the forms with a superscript digit, which are refused with the
+   rest, as the kit's writers refuse them - the words say "most such names". A name ending in a dot was mostly refused
+   already, by mkdtemp's ENOENT, in words that sent the operator to the folder's permissions; it is named now. Off
+   Windows nothing changes. Pinned: selftest-cli runs a scratch runner with TEMP, TMP and TMPDIR at `<scratch>/NUL` and
+   at `<scratch>/x ` - on Windows exit 2, the reason named, no test run; elsewhere the run goes on; on both no folder of
+   that name left - and harness.test asks the rule as Windows on every platform and holds it to `writeBytes`' answer
+   for a last name.
+
+Rejected:
+
+- **GIT_COMMON_DIR alone** (the review's smallest fix). The next name on git's list a test meets is the same defect, and
+  GIT_REFERENCE_BACKEND was shown to write into the repository it names; git's own list is the rule, and a name a later
+  git adds is caught by the test that asks git for it.
+- **The commit gate's REPOSITORY_LOCATION as the list to match** (the review's other pin). It lacks
+  GIT_CEILING_DIRECTORIES and GIT_CONFIG_PARAMETERS, which the suite drops and the gate must not, and what git added
+  since; the gate's list serves the repository being committed, the harness's the suite's own repositories.
+- **These names in the runner's scrub, in any letter case.** The runner judges the names that give git a config or a
+  template and makes the home; the repository context is removed by the harness at import, before any test file
+  loads, and the runner is not the only entry that loads the harness - harness.test's child scripts do.
+- **Judging only the folder names the check would create** (the review's "at least"). A folder of such a name that is
+  already there - one a stopped run left, or one made by hand - is one git refuses just the same.
+- **core.protectNTFS=false for the run.** It changes what every git in the suite does, and Windows' own tools - cmd's
+  `rd`, PowerShell's `Remove-Item` - still cannot remove a folder named NUL that a stopped run leaves.
+- **Refusing only the names git refuses.** A second device set beside ADR-0267's, and one a git release can move; the
+  kit's one set is refused, and the words say "most such names".
+- **Asking git whether it can make a repository in the temp folder.** A git process the runner would start before its
+  scrub, reading the operator's config, and a refusal that could come from anything git refuses.

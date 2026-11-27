@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseFlags, listFiles, refuseUnknownFlags, checkFlagValues, exists, kitCommand, tolerateClosedStdout, tempBase, tempFreeSpace, exitAfterFlush } from '../lib/core.mjs';
-import { runPending, TEST_TIMEOUT, importTestFiles, describe, test, dominantFailureCause, tempDir, createTempFolder } from '../test/harness.mjs';
+import { runPending, TEST_TIMEOUT, importTestFiles, describe, test, dominantFailureCause, tempDir, createTempFolder, folderWindowsReadsAsAnother } from '../test/harness.mjs';
 import { KIT_ROOT } from '../lib/scaffold.mjs';
 import { checkNode, REQUIRED_NODE_MAJOR } from '../lib/runtime.mjs';
 
@@ -105,8 +105,27 @@ if (missingAnchors.length) {
 // inside this checkout: the harness then makes them in the platform default instead
 // (`scratchBase`), which this check does not try, and a default that cannot be used stops
 // the run at the home below, with a Node stack and exit 1 (round 4, 2026-11-15, finding 3).
+// On Windows a temp folder named for a device - NUL, CON, COM1 - or one whose name ends in a
+// space passed this try: Node makes such a folder through its long-path spelling, and mkdtemp
+// and rm work in it, while git refuses every path through it, so each test that made a
+// repository in the scratch failed, with git's "Invalid argument" or no cause at all, and the
+// red summary named none (round 5, 2026-11-27, finding 4). So each folder name is judged
+// first, by the kit's own rule for a name Windows reads as another (`folderWindowsReadsAsAnother`,
+// ADR-0267's set - COM0 and the superscript-digit forms, which git 2.55 takes, are refused
+// with the rest, as the kit's writers refuse them), and the refusal says which name and why.
+// A name ending in a dot was mostly refused already - mkdtemp, which Windows hands the name
+// without its dot, answered ENOENT - in words that sent the operator to its permissions.
 const tempProblem = (() => {
   const base = tempBase();
+  const readAsAnother = folderWindowsReadsAsAnother(base);
+  if (readAsAnother) {
+    const { name, code } = readAsAnother;
+    const why = code === 'WINDOWS_DEVICE_NAME'
+      ? `its folder name ${JSON.stringify(name)} is one Microsoft reserves for a device, and git refuses a path through most such names (NUL, CON and COM1 among them)`
+      : `its folder name ${JSON.stringify(name)} ends in ${name.endsWith(' ') ? 'a space' : 'a dot'}, which Windows drops, and git refuses a path through it`;
+    return `the temp folder ${base} cannot be used: ${why}, so no test was run. `
+      + 'Point TEMP and TMP at a folder whose names are not a device\'s and do not end in a dot or a space, and run again.';
+  }
   try {
     // Through the harness, which removes at exit whatever folder it had to create (and only that).
     createTempFolder(base);

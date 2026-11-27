@@ -5,6 +5,29 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: no variable git ties to a repository reaches the suite's tests, so a fixture's git writes into no repository
+  of the operator's; a harness seam left in the committer's shell no longer lets the commit gate waive tests this host
+  can run; and on Windows a temp folder named for a device, or whose name ends in a space or a dot, is refused before
+  any test, naming why** (the phase-2 review of the tests and harness, round 5, 2026-11-27, findings 1 to 4; ADR-0123,
+  ADR-0120 and ADR-0247 amended). The harness's list of the git context it removes held eight names, and
+  GIT_COMMON_DIR was not one: exported where the suite was started, it reached every test, and git took each fixture's
+  config, hooks and objects from the repository it names - a fixture's `git init` rewrote that repository's `[core]`
+  (a bare one's `core.bare` became false), a `git config user.email` its identity, a `core.hooksPath` a test set left
+  it naming a folder the run deletes, and a fixture commit ran its pre-commit - while the run said "all tests passed",
+  and the entry below's headline, the runner's help, CONTEXT.md and ADR-0123 said no variable gave the tests' git a
+  config, hook or template of its own. The harness now removes every name `git rev-parse --local-env-vars` lists, but
+  the two config names the runner removes, and GIT_REFERENCE_BACKEND, which git(1) documents beside GIT_COMMON_DIR and
+  which put a fixture's branch and reflog into the repository it names; those words hold as written now. The commit
+  gate ran the suite with the committer's whole environment, so `FETCHPROOF_TEST_NO_PYTHON=1`, or
+  `FETCHPROOF_TEST_NO_SYMLINK=1`, left there made each Python, or file-symlink, test UNSUP for an untrue reason, the
+  gate's opt-in waived them, and a commit with one of them red was allowed; the gate's run drops every
+  `FETCHPROOF_TEST_*` name now, in any letter case, but the watchdog, `FETCHPROOF_TEST_TIMEOUT`. A temp folder named
+  NUL, CON or COM1, or whose name ends in a space, passed the runner's temp check - Node makes such a folder, and git
+  refuses every path through it - so each test that made a repository there failed and no cause was named; each folder
+  name is judged first, by the kit's own rule for a name Windows reads as another (ADR-0267), and the run is refused,
+  exit 2, naming the name and why, as is one ending in a dot, which mkdtemp had refused in words that sent the operator
+  to the folder's permissions. Preflight's verdicts do not move. Four tests added, offline; one changed.
+
 - **Fixed: a merge typed while a rebase is stopped at one of its own merges is judged; the edit gate reads the work
   tree of a repository marked `core.bare` as one git will not name, and a bare repository `safe.bareRepository=explicit`
   refuses as one with no work tree; the commit hook reads a config on a drive that cannot be reached as unreadable, asks
@@ -166,7 +189,9 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   scratch repositories, and a hook test went red wherever that hook failed in an empty repository; and a fixture's
   `git config user.email` was written into GIT_CONFIG's file. The runner now removes git's names in any letter case,
   writes the home's names in upper case alone, and on Windows points HOMEDRIVE and HOMEPATH at the scratch home; the
-  system config stays, the host's. support-policy's Node-floor and result-file tests ran a group that needs Python in
+  system config stays, the host's (GIT_COMMON_DIR, which the harness's list lacked, still gave the tests' git the
+  config and hooks of the repository it names until the entry above; corrected in place, 2026-11-27).
+  support-policy's Node-floor and result-file tests ran a group that needs Python in
   a child runner without the opt-in, so on a host without Python 3.11+ the opt-in - and the commit gate, which sets
   it - still got a red suite, two failures that named the runner; they run `ordering` now. The runner's comments said
   no test runs in the operator's own home and that the scratch home is made in the folder its temp check tried: on

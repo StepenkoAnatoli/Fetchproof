@@ -137,3 +137,15 @@ opt-in, and at the commit gate, which sets it - and the two failures named the r
 selftest-cli runs support-policy as such a host does, under the harness's no-Python seam and the opt-in: exit 0,
 0 failed, "all tests passed" - support-policy has no unsupported test of its own, so nothing is waived. ADR-0108 is
 unchanged.
+
+## Amendment, 2026-11-27 - the gate's run loses the harness's seams, not the live opt-in
+
+The phase-2 review of the tests and harness, round 5 (2026-11-27), finding 3, read against this record. Nothing in this
+record's test or decision changes.
+
+The first rejected alternative says that the commit gate runs the suite with the committer's environment (ADR-0120). It
+runs it now without the harness's `FETCHPROOF_TEST_*` seams but the watchdog (ADR-0120, amended 2026-11-27): a seam left
+in the committer's shell made the gate waive tests that host can run. `FETCHPROOF_LIVE` is not a seam and still reaches
+the gate's run, so what that alternative says of an operator who exported it holds; and decision 1 stands - asked for
+with no key, this record's test asserts the gate's logic before it reports UNSUP, so the waiver the gate gives it hides
+nothing the test would assert.

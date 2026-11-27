@@ -894,6 +894,40 @@ process.exit(red ? 1 : 0);
   assert.match(suiteBreach(dir, ['fetchproof/lib/x.mjs']).detail, /produced no result/);
 });
 
+// The phase-2 review of the tests and harness, round 5 (2026-11-27), finding 3: the suite's environment was the hook's
+// whole environment, so a harness seam left in the committer's shell - FETCHPROOF_TEST_NO_PYTHON=1, exported to
+// reproduce a run without Python - reached the gate's run: every Python test was UNSUP for an untrue reason, the opt-in
+// waived it, and the commit was allowed with those tests unrun. The seams go, in any letter case - Windows reads a
+// lower-case name as the seam - and the watchdog, the operator's setting for this host, stays (ADR-0120, amended
+// 2026-11-27). A stand-in runner records the names it was given.
+test("a harness seam in the committer's environment does not reach the gate's suite run, and the watchdog does", () => {
+  const dir = makePassingProject();
+  for (const rel of ['fetchproof/lib/core.mjs', 'fetchproof/bin/gate.mjs', 'fetchproof/test/.keep']) {
+    fs.mkdirSync(path.dirname(resolve(dir, rel)), { recursive: true });
+    writeText(resolve(dir, rel), '// stand-in\n');
+  }
+  writeText(resolve(dir, 'fetchproof/bin/selftest.mjs'), `
+import fs from 'node:fs';
+fs.writeFileSync(new URL('../../NAMES.json', import.meta.url), JSON.stringify(Object.keys(process.env)));
+fs.writeFileSync(process.env.FETCHPROOF_RESULT_FILE, JSON.stringify({ passed: 1, failures: 0, failed: [], unsupported: 0, exit: 0 }));
+`);
+  const seams = { FETCHPROOF_TEST_NO_PYTHON: '1', fetchproof_test_no_symlink: '1', Fetchproof_Test_Node_Version: '20.11.0', FETCHPROOF_TEST_TIMEOUT: '90000' };
+  const saved = Object.fromEntries(Object.keys(seams).map((name) => [name, process.env[name]]));
+  Object.assign(process.env, seams);
+  let result;
+  try {
+    result = runSuiteHere(dir, { timeout: 60_000 });
+  } finally {
+    for (const [name, value] of Object.entries(saved)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
+  }
+  assert.equal(result?.exit, 0, `the stand-in runner did not report: ${JSON.stringify(result)}`);
+  const given = JSON.parse(readText(resolve(dir, 'NAMES.json'))).map((name) => name.toUpperCase());
+  for (const seam of ['FETCHPROOF_TEST_NO_PYTHON', 'FETCHPROOF_TEST_NO_SYMLINK', 'FETCHPROOF_TEST_NODE_VERSION']) {
+    assert.equal(given.includes(seam), false, `${seam} reached the gate's suite run, in some letter case`);
+  }
+  assert.equal(given.includes('FETCHPROOF_TEST_TIMEOUT'), true, "the watchdog, the operator's setting, did not reach the gate's suite run");
+});
+
 // Found 2026-10-19 (ADR-0183): the suite rule ran the WORKING TREE's runner in the working tree,
 // while every other commit check judges the index (ADR-0024). An unstaged red edit blocked a green
 // commit for a 25-40 minute run, and a red file staged and then fixed only on disk was allowed.

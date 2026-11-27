@@ -464,6 +464,18 @@ export function runSuiteHere(root, { timeout = suiteBudgetMs() } = {}) {
   const resultFile = path.join(tempBase(), `fp-suite-${process.pid}-${Date.now()}.json`);
   const env = { ...process.env, FETCHPROOF_RESULT_FILE: resultFile, FETCHPROOF_ALLOW_UNSUP: '1' };
   for (const name of REPOSITORY_LOCATION) delete env[name];
+  // The harness's seams - FETCHPROOF_TEST_NO_PYTHON, FETCHPROOF_TEST_NO_SYMLINK, FETCHPROOF_TEST_NODE_VERSION - make a run
+  // describe a host this one is not, and the runner keeps them for a run that asks (ADR-0123). One left in the
+  // committer's shell reached this run: each test it covers - every Python test, or every file-symlink one - was UNSUP
+  // for an untrue reason, the opt-in above waived them, and the commit was allowed with them unrun and nothing said (the
+  // phase-2 review of the tests and harness, round 5, 2026-11-27, finding 3; ADR-0120, amended 2026-11-27). Every
+  // FETCHPROOF_TEST_* name goes, in any letter case - Windows reads `fetchproof_test_no_python` as the seam - but the
+  // watchdog, FETCHPROOF_TEST_TIMEOUT, the operator's setting for how long a test may take on this host. A test that
+  // needs a seam sets it for its own child.
+  for (const name of Object.keys(env)) {
+    const asRead = name.toUpperCase();
+    if (asRead.startsWith('FETCHPROOF_TEST_') && asRead !== 'FETCHPROOF_TEST_TIMEOUT') delete env[name];
+  }
   try {
     // SIGKILL, not spawnSync's SIGTERM: the runner's harness listens for SIGTERM to remove its
     // scratch, and a listener runs only when the event loop turns, so a runner blocked

@@ -23,7 +23,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createEmptyProject, scaffoldProject, KIT_ROOT } from '../lib/scaffold.mjs';
 import { appendFetch } from '../lib/provenance.mjs';
 import { writeRaw } from '../lib/collect.mjs';
-import { PATHS, resolve, writeText, appendLine, today, tempBase, kitCommand } from '../lib/core.mjs';
+import { PATHS, resolve, writeText, appendLine, today, tempBase, kitCommand, WINDOWS_DEVICE_NAME } from '../lib/core.mjs';
 import { checkPython } from '../lib/runtime.mjs';
 
 // --- a test file runs only through the suite's runner ----------------------------------
@@ -83,12 +83,35 @@ if (directRun) {
 // git's hook, where they point at the repository being committed. The suite is the
 // opposite case: it judges this checkout and its own scratch repositories, never a
 // repository named by the environment it happened to be started in.
+//
+// The list is git's own: every name `git rev-parse --local-env-vars` prints - "the GIT_*
+// environment variables that are local to the repository" (git-rev-parse(1)), the ones git
+// clears itself when it runs in another repository - but GIT_CONFIG and GIT_CONFIG_COUNT,
+// which bin/selftest.mjs removes with git's other config names, in any letter case. Beside
+// git's list it holds GIT_REFERENCE_BACKEND, which git(1) documents with GIT_COMMON_DIR under
+// "The Git Repository" and git 2.55 does not print, and GIT_CEILING_DIRECTORIES. It held
+// eight names, and GIT_COMMON_DIR was not one: git took every fixture's config, hooks and
+// objects from the repository it names, so a fixture's `git init` rewrote that repository's
+// [core] (a bare one's core.bare became false), a fixture's `git config user.email` the
+// operator's identity, a `core.hooksPath` a test set named a folder the run deletes, so git
+// ran no hook there afterwards, and a fixture commit ran that repository's pre-commit - under
+// "all tests passed" (the phase-2 review of the tests and harness, round 5, 2026-11-27,
+// finding 1). GIT_REFERENCE_BACKEND put a fixture's branch and its reflog into the folder it
+// names, and GIT_SHALLOW_FILE made a fixture read as shallow (by run, git 2.55.0.windows.5).
+// selftest-cli asks git for its list and gives the runner every name on it.
 export const LEAKED_GIT_CONTEXT = Object.freeze([
   'GIT_DIR',                       // redirects the repository itself
   'GIT_WORK_TREE',                 // redirects the working tree git operates on
   'GIT_INDEX_FILE',                // redirects the index (also how `git add -A -f` escapes)
   'GIT_OBJECT_DIRECTORY',          // redirects where objects are written
   'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_COMMON_DIR',                // redirects the config, the hooks and the objects (gitrepository-layout(5))
+  'GIT_REFERENCE_BACKEND',         // redirects the refs and their logs (git(1), extensions.refStorage)
+  'GIT_GRAFT_FILE',                // redirects info/grafts: every git child then prints git's grafts hint
+  'GIT_SHALLOW_FILE',              // redirects the shallow file: a fixture reads as shallow
+  'GIT_REPLACE_REF_BASE',          // moves the replace refs: under refs/heads/ every branch warns
+  'GIT_NO_REPLACE_OBJECTS',        // turns the replace refs off
+  'GIT_IMPLICIT_WORK_TREE',        // git's note to a child it gives GIT_DIR, read only beside one
   'GIT_PREFIX',                    // a hook's cwd prefix, wrong for every scratch spawn
   'GIT_CEILING_DIRECTORIES',       // can stop discovery of the very checkout being judged
   'GIT_CONFIG_PARAMETERS',         // an outer `git -c ...` speaking to its own children
@@ -110,8 +133,9 @@ const leakedGitContext = stripLeakedGitContext(process.env);
 if (leakedGitContext.length) {
   process.stderr.write(
     `${leakedGitContext.join(', ')} found in the environment and removed for this run. `
-    + 'They redirect every git child process to a repository other than the one its cwd names, '
-    + 'so the suite would judge - and commit to - that repository instead of this checkout.\n');
+    + 'git takes each in place of what the repository its cwd names would give - that repository, a part of it, '
+    + 'or how it is read - so the suite would judge, and could commit to, another repository than this checkout '
+    + 'and its own scratch ones.\n');
 }
 
 /**
@@ -597,6 +621,27 @@ export function createTempFolder(dir, { mkdir = (p) => fs.mkdirSync(p) } = {}) {
       if (err?.code !== 'EEXIST') throw err;
     }
   }
+}
+
+/**
+ * The first folder name of `dir` that Windows reads as another, as `{ name, code }`, or null: one Microsoft reserves for
+ * a device (`WINDOWS_DEVICE_NAME`, the one set the kit's writers and its ZIP reader refuse, ADR-0267) or one that ends in
+ * a dot or a space, which Windows drops (`WINDOWS_TRAILING_DOT`) - the rule writeBytes asks of a last name, asked here of
+ * every name after the root. Node makes such a folder through its long-path spelling, so createTempFolder, mkdtemp and
+ * rm all worked in a temp folder named NUL, CON or `x `, and git refused every path through it (core.protectNTFS): the
+ * tests that make a repository in the scratch failed, and the red summary named no cause (the phase-2 review of the
+ * tests and harness, round 5, 2026-11-27, finding 4). The runner's temp check asks this first. Only on Windows;
+ * `platform` is the tests' seam, and `dir` is read as Windows reads a path, so the rule is checked on every platform.
+ */
+export function folderWindowsReadsAsAnother(dir, { platform = process.platform } = {}) {
+  if (platform !== 'win32') return null;
+  const normal = path.win32.normalize(String(dir));
+  const { root } = path.win32.parse(normal);
+  for (const name of normal.slice(root.length).split(path.win32.sep)) {
+    if (WINDOWS_DEVICE_NAME.test(name)) return { name, code: 'WINDOWS_DEVICE_NAME' };
+    if (name !== '.' && name !== '..' && /[. ]$/.test(name)) return { name, code: 'WINDOWS_TRAILING_DOT' };
+  }
+  return null;
 }
 
 function removeScratch() {
