@@ -1,6 +1,6 @@
 # ADR-0093 — Altered evidence is never committable, whatever else is staged
 
-- **Date:** 2026-09-29 (amended 2026-11-09 and 2026-11-15, below)
+- **Date:** 2026-09-29 (amended 2026-11-09, 2026-11-15 and 2026-11-26, below)
 - **Status:** accepted
 - **Area:** `lib/gate.mjs`, the commit gate
 - **Amends:** ADR-0048. The phase-1 allowance still holds, now for completeness findings only.
@@ -104,3 +104,25 @@ Tests: red on 62dda1b and green here, offline, each running the printed command 
 capture whose line is on disk (the ledger and the capture unchanged, and the next verdict allows), an altered capture
 put right in the index alone, and the ledger untracked with a newer one on disk, with a diverged one, and with none
 (gate).
+
+## Amendment, 2026-11-26 - a commit that names its files is told to name the ledger too
+
+The phase-2 review of the gates and hooks, round 4 (2026-11-15), finding 11 (low, a false red; a gap the amendment above
+left). `git commit <paths>` makes the commit from HEAD and the named paths as they are on disk, through a temporary index
+git hands the hook, and what is staged for other paths is not in it (git-commit(1), `--only`: "Make a commit by taking the
+updated working tree contents of the paths specified on the command line, disregarding any contents that have been staged
+for other paths"). A page
+committed by naming its capture and its row, the ledger dotfile left out, was blocked by item 1 above, and its fix, "stage
+the ledger on disk (git add -f research/raw/.fetches.jsonl) ... then commit again", run as printed, staged the ledger in
+.git/index and gave the same block again; its "is not staged" was untrue the second time. The reason says the ledger on
+disk is not in this commit, the finding's detail says the same, and the fix names both ways of choosing files: `stage the
+ledger on disk (git add -f research/raw/.fetches.jsonl), which keeps every entry the staged one holds, and commit it with
+the capture - a commit that names its files (git commit <paths>) must name research/raw/.fetches.jsonl among them`. What
+blocks is unchanged, and the command is the one on ADR-0273's list.
+
+Rejected: telling the two commits apart by the index git hands the hook (`GIT_INDEX_FILE` names a temporary one for `git
+commit -a` and `--include` too, and the words cover both ways at no cost).
+
+Tests: red on 9249599 and green here, offline: a commit that names the capture and the row, from the temporary index
+git makes for it, told to name the ledger; the printed `git add -f` alone leaving it blocked, and the ledger named among
+the paths clearing it (gate). The words of the existing test of item 1 follow the reason (gate).

@@ -5,6 +5,42 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: the commit hook reads a link's file before its snapshot, a config a Windows program cannot open, one on a
+  share that is not there and a relative HOME as `lib/machine.mjs` does or stricter; doctor no longer says a config it
+  cannot look at exists; a merge a rebase makes again is the rebase's; the am refusal names `--skip`; a
+  `core.hooksPath` naming the gate's own folder is no displacement, and an empty one is one; doctor and install-hooks
+  ask and set the executable bit of all three judging hooks; a commit that names its files is told to name the ledger;
+  a `NODE_OPTIONS` of `--input-type` goes to the posture; the edit gate reads a `.git` or a bare repository as before;
+  and README names the commits git makes with no hook** (the phase-2 review of the gates and hooks, round 4,
+  2026-11-15, findings 1 to 14; ADR-0093, ADR-0131, ADR-0214, ADR-0234 and ADR-0277 amended). In a Windows sh a config
+  that is a link Windows makes was held to the snapshot beside it, which the module had written while the file said
+  fail-open, so the file edited to fail-closed read fail-open; what the link names is read first now, and a fail-closed
+  file there is fail-closed. A config behind a folder that is a Cygwin or WSL-style link, which that shell follows and
+  node cannot open, read fail-open in the hook and fail-closed in the module: the hook asks git, a Windows program as
+  node is, to open what it reads. A config on a network share that is not there read absent to the hook, fail-open, and
+  unreadable to the module; the hook's walk stops at the share. On a POSIX sh a HOME that is not absolute named the kit
+  and the config under the repository's top level; node's home answers there now. Doctor said "<file> exists and
+  cannot be looked at" of a config the filesystem would not show, and told the operator to delete it; it says whether
+  one is there is not known, and names what stands in the way and `FETCHPROOF_CONFIG`. `git rebase -r -X theirs`, and
+  `git pull --rebase=merges` with a strategy option, make each merge again by running `git merge`, which the gate
+  judged, stopping the rebase with no bypass of the operator's; the kit's `pre-merge-commit` hands such a merge on, as
+  every commit of a rebase, reading `rebase-merge/done`. The am refusal said `git am --abort` "takes the patch back
+  out", and it takes back every patch of the session; the line names `git am --skip` for this one. A `core.hooksPath`
+  set for one worktree to the machine-wide folder was reported as displacing the gate while git ran it, with a false
+  line in research/overrides.log; the value reported is the one git runs (`--show-scope`), where it names another
+  folder, and an empty value - under which git runs none of the gate's hooks, and which every reader took for unset -
+  is reported. Doctor and install-hooks asked and set pre-commit's executable bit alone, though pre-merge-commit and
+  pre-applypatch run the gate too; all three are asked and set, and doctor's fix names each. A `git commit <paths>`
+  that left the ledger out looped on its fix, `git add -f` of the ledger, since such a commit takes nothing staged for
+  other paths: the fix says to name the ledger among them. `NODE_OPTIONS=--input-type=commonjs` passed the node probe
+  and refused every commit at the gate's start; node is asked to start bin/gate.mjs as a file too, and a node that
+  cannot goes to the posture. The edit gate read git's "this operation must be run in a work tree" - in a `.git`, in a
+  bare repository - as a repository git would not name, and denied a Write there on a fail-closed machine; it reads it
+  as no work tree, as before. Preflight's verdicts move in one place: `--strict`'s `gate-integrity/local-hooks-path` in
+  a repository whose `core.hooksPath` is empty (now raised), names the machine-wide folder (no longer raised), or is a
+  local value under a worktree value git runs instead (the worktree's is named). Fourteen tests added, offline; four
+  changed.
+
 - **Fixed: a package whose names repeat, or whose Unicode Path fields name many files, is judged in time linear in its
   names; the refusal of an extra block over the limit hides nothing read before it; a name is judged as extractors end
   it at a NUL and split it at a backslash, and a long field's name wherever it comes; a file 7-Zip and tar.exe write as

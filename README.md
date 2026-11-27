@@ -114,7 +114,9 @@ leaves no trace beyond the commit itself. The other two are recorded in a local 
 `doctor` counts, and the gate says so, or says that the log could not be written: a `research/GATE_OFF` file, and a repository-local `core.hooksPath`, which tools such as
 husky set and which displaces the machine-wide hook in that repository: `install-hooks.mjs`
 reports it when run inside such a repository, and `doctor` reports and records it - set for
-the repository or, with `extensions.worktreeConfig`, for one worktree.
+the repository or, with `extensions.worktreeConfig`, for one worktree, an empty value included,
+under which git runs no hook of the gate's. The value reported is the one git runs, and one that
+names the machine-wide folder is the gate itself, not a displacement of it.
 A merge git commits itself and the commit of `git am` are judged as `git commit`'s is: git runs
 `pre-merge-commit` (git 2.24 or newer) and `pre-applypatch` for them, and `git merge --no-verify`
 and `git am --no-verify` (git 2.40 or newer) skip those as `--no-verify` skips the commit hook; a
@@ -122,8 +124,10 @@ merge the gate refuses is left for `git commit`. A cherry-pick, a revert and a r
 commits the gate does not judge: the one hook git runs for each such commit that can refuse it
 (`prepare-commit-msg`, and `pre-applypatch` under `git rebase --apply`) is one `--no-verify` does
 not skip, and the kit keeps `--no-verify` the committer's bypass, so it hands them on unjudged; a
-fast-forward makes no commit at all. What they bring is read by preflight wherever CI runs it
-(ADR-0277).
+fast-forward makes no commit at all. Commits git makes with no hook at all - `git subtree add`,
+which commits with `git commit-tree`, `git commit-tree` itself, `git fast-import` - and commits
+by a tool that runs no git hook are not judged either. What they bring is read by preflight
+wherever CI runs it (ADR-0277).
 The ledger is self-attested: it proves nobody edited a capture by accident, and a chain
 recomputed consistently by someone with write access passes, which is why CI runs
 preflight on every commit and a forged chain has to survive review. The edit-time gate

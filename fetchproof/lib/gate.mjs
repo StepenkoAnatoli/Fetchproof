@@ -1104,7 +1104,11 @@ export function evaluate(root, { gate = 'commit', stagedPaths = undefined, corpu
     // named lost what was paid for: the ledger restored from git lost its line on disk, the capture restored was deleted,
     // and collecting the page again paid again (the phase-2 review of the gates and hooks, round 3, 2026-11-15, finding 2).
     // It is named, and the ledger on disk staged; any other integrity failure is put right in the index alone, which
-    // leaves every file on disk as it is (ADR-0093, amended 2026-11-15).
+    // leaves every file on disk as it is (ADR-0093, amended 2026-11-15). A commit that names its files (`git commit
+    // <paths>`) is made from a temporary index holding HEAD and those paths as they are on disk, and what is staged for
+    // others is not in it (git-commit(1), --only): "is not staged", and the fix "stage it, then commit again", run as
+    // printed, gave the same block again. The commit is what lacks the ledger, and the fix names both ways of choosing
+    // files (the phase-2 review of the gates and hooks, round 4, 2026-11-15, finding 11).
     const unstaged = judged === 'index' ? unstagedLedgerLines(snapshot, altered, diskLedger) : null;
     if (unstaged) {
       const one = unstaged.length === 1;
@@ -1113,11 +1117,11 @@ export function evaluate(root, { gate = 'commit', stagedPaths = undefined, corpu
         verdict: 'block',
         allow: false,
         preflight,
-        reason: `the ledger on disk records ${unstaged.slice(0, 3).map((c) => `${c.file} (${c.row})`).join(', ')}${unstaged.length > 3 ? ` and ${unstaged.length - 3} more` : ''} as fetched, and is not staged - the commit's ledger has no entry for ${one ? 'it' : 'them'}, and a capture the committed ledger does not record is never committable`,
-        fix: `stage the ledger on disk (git add -f ${PATHS.ledger}), which keeps every entry the staged one holds, then commit again`,
+        reason: `the ledger on disk records ${unstaged.slice(0, 3).map((c) => `${c.file} (${c.row})`).join(', ')}${unstaged.length > 3 ? ` and ${unstaged.length - 3} more` : ''} as fetched, and is not in this commit - the commit's ledger has no entry for ${one ? 'it' : 'them'}, and a capture the committed ledger does not record is never committable`,
+        fix: `stage the ledger on disk (git add -f ${PATHS.ledger}), which keeps every entry the staged one holds, and commit it with the ${one ? 'capture' : 'captures'} - a commit that names its files (git commit <paths>) must name ${PATHS.ledger} among them`,
         findings: preflight.failures.map((f) => {
           const cited = unstaged.find((c) => c.finding === f);
-          return cited ? { ...f, detail: `${cited.row} cites ${cited.file}, whose ledger line is in ${PATHS.ledger} on disk and not staged` } : f;
+          return cited ? { ...f, detail: `${cited.row} cites ${cited.file}, whose ledger line is in ${PATHS.ledger} on disk and not in this commit` } : f;
         }),
         staged: outsideResearch,
       };

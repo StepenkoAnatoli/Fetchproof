@@ -1,6 +1,6 @@
 # ADR-0214 — An error while the commit gate judges a gated project blocks on every machine; a gate marker it cannot look at is not "not gated"
 
-- **Date:** 2026-11-08 (amended 2026-11-09, 2026-11-10, 2026-11-13 and 2026-11-15, below)
+- **Date:** 2026-11-08 (amended 2026-11-09, 2026-11-10, 2026-11-13, 2026-11-15 and 2026-11-26, below)
 - **Status:** accepted
 - **Area:** `fetchproof/bin/gate.mjs` (how it loads the kit, what it judges, its exit codes),
   `fetchproof/lib/gate.mjs` (`isGated`, `gatedState`, `unreadableMarker`, `evaluate`,
@@ -407,3 +407,39 @@ Tests: red on 62dda1b and green here, offline: a `NODE_OPTIONS` node refuses and
 fail-closed (hook); a kit folder that is an MSYS link, with the POSIX branch a link node follows (hook); a file in a
 repository git will not name - research/raw/ and GATE_OFF denied under every posture, code decided by it (hook); a
 research/ entry with the skip-worktree bit set judged from the index (gate).
+
+## Amendment, 2026-11-26 - node is asked to start the gate as a file, and a folder with no work tree is no refusal
+
+The phase-2 review of the gates and hooks, round 4 (2026-11-15), findings 12 (low, a false red; older than item 1 of the
+amendment above) and 6 (low, a false red; a regression of its item 2). A bug fix under ADR-0117: no flag, check, code,
+exit or file format is added.
+
+1. **node is asked to start `bin/gate.mjs` as the gate is started** (finding 12). The probe of item 1 above ran code given
+   to `-e`, which a `NODE_OPTIONS` of `--input-type` governs, and node refuses that option for a file (ERR_INPUT_TYPE_NOT_ALLOWED,
+   exit 1, run here on node 24.20.0): under `--input-type=commonjs` the probe passed and the
+   gate's start then exited 1, read as a block - every commit in every repository on the machine refused, a fail-open
+   one's too, against decisions 2 and 5; under `--input-type=module` the probe's `require` was not there, and the hook
+   said node did not find bin/gate.mjs. The probe imports what it asks, which code given to `-e` can under either input
+   type, and then `node --check bin/gate.mjs` - a file, as the gate is started, parsed and not run - must succeed too;
+   anything else is a gate that cannot start, for the posture, with node's exit named. A bin/gate.mjs that does not parse
+   is one as well. The hook's other `-e`, `node_home`, imports its modules too (ADR-0234, amended the same day). The cost
+   is one more node start where the gate runs: about 300 ms here for `--check`, against about 230 ms for the probe.
+2. **A folder with no work tree is no refusal** (finding 6). Item 2 above read every git failure that did not say "not a
+   git repository" as a refusal, and in a repository's `.git`, or in a bare repository, `git rev-parse --show-toplevel`
+   says "this operation must be run in a work tree" (builtin/rev-parse.c): git names the repository there and has no top
+   level to give. On a fail-closed machine a Write into another repository's `.git`, or into a bare mirror below a passing
+   gated project, was denied from outside it - "the repository ... is one git would not name" - and allowed from inside
+   it. That answer is read as no work tree, as before item 2: the cwd's project bounds the file where it holds it, and
+   otherwise the file is no project's. What git says when it refuses a repository it found - "detected dubious
+   ownership", a configuration it cannot parse - is a refusal still.
+
+Rejected: the review's `node bin/gate.mjs --help` (it loads the kit's modules, about 1.2 s here, on every commit, where
+`--check` reads one file); `--check` alone (its failure does not tell a node that cannot start from a kit it does not
+find, which item 1 above names apart); clearing `NODE_OPTIONS` for the probe or the gate (the operator's options are
+theirs, and the gate runs under them); the review's list of git's refusals ("detected dubious ownership",
+"safe.directory") as the only ones (a configuration git cannot parse, or a `.git` this user may not read, would be "no
+repository" again, round 3's finding 7).
+
+Tests: red on 9249599 and green here, offline: `NODE_OPTIONS=--input-type=commonjs` and `=module`, fail-open and
+fail-closed, decided by the posture with the probe's words (hook); a Write into a repository's `.git` and into a bare
+repository below a passing gated project, from outside it and from inside it, under hard-block (hook).

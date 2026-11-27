@@ -15,7 +15,7 @@ import { verdictContext, runPreflight } from './preflight.mjs';
 import { isGated, gatedState, unreadableMarker, isProjectBelowTop, gateTimeoutSeconds, GATE_REST_S, SUITE_TIMEOUT_MS } from './gate.mjs';
 import { verifyHandoff, handoffRemedy } from './handoff.mjs';
 import { validateProject, hookExecutability, GATE_MARKERS, KIT_ROOT } from './scaffold.mjs';
-import { settingsState, deployedDrift, driftNote, handOnState, boundDrift, editGateRegistration, failureFields, ON_FAILURE_SINCE } from './installer.mjs';
+import { settingsState, deployedDrift, driftNote, handOnState, boundDrift, editGateRegistration, failureFields, ON_FAILURE_SINCE, JUDGING_HOOKS } from './installer.mjs';
 import { recordOverride } from './provenance.mjs';
 import { readOverrides, malformedOverridesDetail } from './corpus.mjs';
 import { probeFirecrawl, selectTransport, TRANSPORT_NAMES, SEARCH_PROVIDER_NAMES } from './transport.mjs';
@@ -28,7 +28,7 @@ import {
   posture, machineRole, collectionPolicy, readMachineConfig, retiredEnvNotes,
   hooksPath, hooksPathEffective, runtimePaths, skillLocations,
   readInstallState, runGit, gitFailure, isGitRepo, repositoryHooksPath, previousHooksPath, repoTopLevel, RETIRED_CONFIG_KEYS, RETIRED_EDIT_GATE_HOOKS,
-  EDIT_GATE_HOOK, KIT_HOME, INSTALL_STATE_PATH, namesHook,
+  EDIT_GATE_HOOK, KIT_HOME, INSTALL_STATE_PATH, namesHook, UNSEEN_CONFIG_FIX, shownHooksPath, sameHooksFolder,
 } from './machine.mjs';
 
 import { kitCommand } from './core.mjs';
@@ -65,10 +65,18 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
   if (read.state === 'unreadable') {
     const resolution = read.resolvedFrom === 'snapshot'
       ? `Posture (${post.failOpen ? 'fail-open' : 'fail-CLOSED'}) and role (${read.settings.role}) held from ${read.snapshotSource}, the last config that parsed.`
-      : 'There is no last-good snapshot: fail-CLOSED, role unknown.';
-    out.push(f('critical', 'machine-config',
-      `${read.source} exists and ${read.problem}. ${resolution}`,
-      'repair or delete the config file; the kit keeps a <config>.last-good snapshot beside it'));
+      : read.unseen ? 'No last-good snapshot beside it can be read either: fail-CLOSED, role unknown.'
+        : 'There is no last-good snapshot: fail-CLOSED, role unknown.';
+    // A config the filesystem would not show is not known to exist, and deleting what a shell that follows the link
+    // reaches deletes the operator's settings and ends nothing (the phase-2 review of the gates and hooks, round 4,
+    // 2026-11-15, finding 4).
+    out.push(read.unseen
+      ? f('critical', 'machine-config',
+        `${read.source} ${read.problem}: a folder of its path is one this user may not search, a link node cannot follow or a share that cannot be reached, so whether a config is there is not known. ${resolution}`,
+        UNSEEN_CONFIG_FIX)
+      : f('critical', 'machine-config',
+        `${read.source} exists and ${read.problem}. ${resolution}`,
+        'repair or delete the config file; the kit keeps a <config>.last-good snapshot beside it'));
   } else {
     out.push(f('pass', 'machine-config', `${read.state} (${read.source}); posture: ${post.failOpen ? 'fail-open' : 'fail-closed'}`));
   }
@@ -308,6 +316,13 @@ export function commitGateState({ hooksPath: dir, kitHome = KIT_HOME } = {}) {
   const expected = path.join(kitHome, 'githooks');
   const hook = path.join(dir, 'pre-commit');
   const mode = hookExecutability(hook);
+  // A merge's commit and git am's are judged by pre-merge-commit and pre-applypatch, which run the gate (ADR-0277), and git
+  // skips each that it cannot execute as it skips pre-commit: pre-commit alone was asked, so with all three 0644 its
+  // chmod made doctor say "current" while merges and git am went unjudged (the phase-2 review of the gates and hooks,
+  // round 4, 2026-11-15, finding 10). Each that is there and not executable is named; one that is missing is the deploy
+  // check's drift.
+  const others = JUDGING_HOOKS.filter((name) => name !== 'pre-commit').map((name) => hookExecutability(path.join(dir, name)));
+  const unusable = [mode, ...others.filter((m) => m.reason === 'not-executable')].filter((m) => !m.ok);
   // Ownership is decided BEFORE executability, and the order is the finding rather than a
   // detail. The first version asked about the mode first, so a foreign hook that happened
   // to be non-executable was reported as `unusable` with `chmod +x` beside it - advice to
@@ -319,7 +334,9 @@ export function commitGateState({ hooksPath: dir, kitHome = KIT_HOME } = {}) {
   // the suite passed - the second time today that the platform the code runs on decided
   // whether a defect was visible.
   if (path.resolve(dir) !== path.resolve(expected)) return { state: 'foreign', hook, mode, expected };
-  if (!mode.ok) return { state: 'unusable', hook, mode, expected };
+  // The fix is each one's chmod, or '' where one is missing, which the install's own refusal names.
+  const fixes = unusable.map((m) => m.fix).filter(Boolean);
+  if (unusable.length) return { state: 'unusable', hook, mode, unusable, fix: fixes.length === unusable.length ? fixes.join(' && ') : '', expected };
   return { state: 'current', hook, mode, expected };
 }
 
@@ -462,9 +479,10 @@ export function gateHealth(root, { env = process.env, gitPaths = {}, record = tr
         `core.hooksPath is ${global}, which is NOT the deployed kit's ${state.expected} - the commit gate that runs belongs to another tree and blocks, or passes, on its own rules`,
         repair));
     } else {
+      // Each hook git would skip, and each one's chmod (round 4 of the gates and hooks review, finding 10).
       out.push(f('fail', 'gate-commit',
-        `${state.hook} is ${state.mode.reason} - git skips a hook it cannot execute, silently, and reports the commit clean`,
-        state.mode.fix || repair));
+        `${state.unusable.map((m) => `${m.file} is ${m.reason}`).join(', ')} - git skips a hook it cannot execute, silently, and reports the commit clean`,
+        state.fix || repair));
     }
   }
 
@@ -472,12 +490,13 @@ export function gateHealth(root, { env = process.env, gitPaths = {}, record = tr
     // Through the same probe the installer and preflight use, so a project that is a
     // subdirectory of its repository is warned like the root (2026-10-03). The unset names the
     // scope git holds the value in: one set for this worktree alone is not the local scope's (the
-    // phase-2 review of the gates and hooks, round 3, 2026-11-15, finding 10; ADR-0131).
+    // phase-2 review of the gates and hooks, round 3, 2026-11-15, finding 10; ADR-0131). Only the value git runs, where it
+    // names a folder other than the machine-wide one, and an empty one too (round 4, findings 7 and 9).
     const own = repositoryHooksPath(root, gitPaths);
     const local = own?.value ?? null;
-    if (local) {
+    if (local !== null) {
       out.push(f('warn', 'gate-local-override',
-        `this repository sets core.hooksPath=${local}${own.scope === 'worktree' ? ' for this worktree' : ''}, which displaces the machine-wide gate (husky, lefthook, simple-git-hooks and pre-commit all do this)`,
+        `this repository sets core.hooksPath=${shownHooksPath(local)}${own.scope === 'worktree' ? ' for this worktree' : ''}, which displaces the machine-wide gate (husky, lefthook, simple-git-hooks and pre-commit all do this)`,
         own.scope === 'worktree' ? 'git config --worktree --unset core.hooksPath' : 'git config --local --unset core.hooksPath'));
       // Recorded when the log's last local-hooks-path line names another value, or there is none: a
       // standing configuration once, and each change of it. Every run appended a line, so preflight's
@@ -489,8 +508,8 @@ export function gateHealth(root, { env = process.env, gitPaths = {}, record = tr
       }
     }
   }
-  if (effective && global && path.resolve(effective) !== path.resolve(global)) {
-    out.push(f('warn', 'gate-hooks-path', `effective core.hooksPath here is ${effective}, not the machine-wide ${global}`));
+  if (effective !== null && global && !sameHooksFolder(effective, global, { ...gitPaths, cwd: root })) {
+    out.push(f('warn', 'gate-hooks-path', `effective core.hooksPath here is ${shownHooksPath(effective)}, not the machine-wide ${global}`));
   }
   // What the hooks hand on to (ADR-0134). Quiet when nothing is recorded or the folder holds
   // somebody else's hooks: that hand-on is the point of ADR-0112.

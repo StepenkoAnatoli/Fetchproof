@@ -443,9 +443,12 @@ function gateIntegrity(corpus, options = {}) {
     out.push(finding('warn', 'gate-integrity', 'gate-off',
       `${PATHS.gateOff} is present - the gate is deliberately off for this repository; the commit and edit gates record each use of it in ${PATHS.overrides}, when they can write that log`));
   }
-  if (options.localHooksPath) {
+  // An empty value is one too: git then runs none of the gate's hooks, and a truthiness test had read it as unset (the
+  // phase-2 review of the gates and hooks, round 4, 2026-11-15, finding 9; ADR-0131).
+  if (typeof options.localHooksPath === 'string') {
+    const shown = options.localHooksPath === '' ? '"" (empty, so git runs none of the gate\'s hooks)' : options.localHooksPath;
     out.push(finding('warn', 'gate-integrity', 'local-hooks-path',
-      `this repository sets core.hooksPath=${options.localHooksPath}, which displaces the machine-wide commit gate`));
+      `this repository sets core.hooksPath=${shown}, which displaces the machine-wide commit gate`));
   }
   // Each override once - one kind with one detail - and the lines that record it. Lines were the
   // count, and a line is not an override: doctor wrote one for a standing local hooksPath on every

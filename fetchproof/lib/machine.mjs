@@ -249,8 +249,9 @@ function shape(raw) {
 /**
  * Returns `{ settings, state, source, error, retiredKeys, illTypedKeys }`, and on an unreadable
  * config `problem`, what is wrong with the file as a phrase ("does not parse (...)", "is a JSON
- * array, not an object", "cannot be looked at (...)"). The settings alone cannot say whether
- * fail-closed was configured or is the fallback this machine adopted.
+ * array, not an object", "cannot be looked at (...)"), and `unseen: true` for the last: the
+ * filesystem would not show the name, so whether a config is there is not known. The settings
+ * alone cannot say whether fail-closed was configured or is the fallback this machine adopted.
  */
 /** What `fs.statSync` says identifies this version of the file, or null when it cannot. */
 function fileVersion(file) {
@@ -282,6 +283,14 @@ function jsonKind(value) {
   if (value === null) return 'JSON null';
   return `a JSON ${typeof value}`;
 }
+
+/**
+ * The fix for a config the filesystem would not show (`unseen`): what stands between this user and the name, or
+ * another file. Repairing or deleting it is no fix - it is not known to be there, and through a shell that follows a
+ * link node does not, the delete takes the operator's settings and leaves the same read (the phase-2 review of the
+ * gates and hooks, round 4, 2026-11-15, finding 4).
+ */
+export const UNSEEN_CONFIG_FIX = 'make every folder of its path searchable by this user (or the share reachable, or the link one node follows), or set FETCHPROOF_CONFIG to a file this user can read';
 
 /**
  * `refreshLastGood: false` reads the config as every read does and writes nothing: for a read that
@@ -317,13 +326,16 @@ export function readMachineConfig(env = process.env, { refreshLastGood = true } 
     return { settings, state: 'readable', source: file, error: null, retiredKeys: retired, illTypedKeys: illTyped };
   } catch (err) {
     // What is wrong with the file, in words that are true of it: JSON that parses is not
-    // described as JSON that does not.
+    // described as JSON that does not. `unseen`: the filesystem would not show the name at all, so
+    // whether a config is there is not known - doctor had said it "exists" (the phase-2 review of the
+    // gates and hooks, round 4, 2026-11-15, finding 4).
+    const unseen = err.code === 'CONFIG-NOT-SEEN';
     const problem = err.code === 'CONFIG-NOT-OBJECT' ? `is ${err.message}`
-      : err.code === 'CONFIG-NOT-SEEN' ? `cannot be looked at (${err.message})` : `does not parse (${err.message})`;
+      : unseen ? `cannot be looked at (${err.message})` : `does not parse (${err.message})`;
     const snapshot = readJson(lastGoodPath(file), null);
     if (snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot)) {
       const { settings, retired, illTyped } = shape(snapshot);
-      return { settings, state: 'unreadable', resolvedFrom: 'snapshot', source: file, snapshotSource: lastGoodPath(file), error: err.message, problem, retiredKeys: retired, illTypedKeys: illTyped };
+      return { settings, state: 'unreadable', resolvedFrom: 'snapshot', source: file, snapshotSource: lastGoodPath(file), error: err.message, problem, ...(unseen ? { unseen } : {}), retiredKeys: retired, illTypedKeys: illTyped };
     }
     // Nothing to hold: fail CLOSED, and the ROLE becomes `unknown` rather than the
     // default. The old "every config was previously snapshotted" rationale does not
@@ -340,6 +352,7 @@ export function readMachineConfig(env = process.env, { refreshLastGood = true } 
       source: file,
       error: err.message,
       problem,
+      ...(unseen ? { unseen } : {}),
       retiredKeys: [],
       illTypedKeys: [],
     };
@@ -486,9 +499,12 @@ export function collectionPolicy(env = process.env) {
       role,
       mayCollect: false,
       reason: read.resolvedFrom === 'fallback-closed'
-        ? `this machine's role cannot be established: ${read.source} ${read.problem} and there is no last-good snapshot`
+        ? `this machine's role cannot be established: ${read.source} ${read.problem} and ${read.unseen ? 'no last-good snapshot beside it can be read' : 'there is no last-good snapshot'}`
         : `this machine's ${read.resolvedFrom === 'snapshot' ? `last-good snapshot (${read.snapshotSource})` : 'config'} names a role the kit does not know ("${readJson(read.snapshotSource ?? read.source, {})?.role ?? 'unreadable value'}")`,
-      remedy: `repair the config, or declare the role: ${kitCommand('install-hooks.mjs', '--role collector|builder')}`,
+      // A config the filesystem would not show is neither repaired nor declared into where it is (doctor's fix, ADR-0234).
+      remedy: read.unseen && read.resolvedFrom === 'fallback-closed'
+        ? `${UNSEEN_CONFIG_FIX}; then declare the role, if that file does not: ${kitCommand('install-hooks.mjs', '--role collector|builder')}`
+        : `repair the config, or declare the role: ${kitCommand('install-hooks.mjs', '--role collector|builder')}`,
     };
   }
   return { role, mayCollect: true, reason: '', remedy: '' };
@@ -612,15 +628,66 @@ export function localHooksPathOverride(cwd = process.cwd(), opts = {}) {
 }
 
 /**
- * The repository's own core.hooksPath and the scope git holds it in, or null: `local`, else `worktree` - a value set for
- * this worktree alone - so the unset a remedy prints is the one that removes it. Where both hold one, the local is named
- * first, and the worktree's once that is unset.
+ * The repository's own core.hooksPath where it displaces the machine-wide one, and the scope git holds it in, or null.
+ * git reads the system, global, local and worktree scopes in that order, and then a command's `-c`, and the last value
+ * wins (git-config(1), FILES and SCOPES); `--show-scope` (git 2.26) names each value's scope. The repository's own is a
+ * displacement when the value git reads last, a command's aside, is the local or the worktree scope's and names a
+ * folder other than the machine-wide one - `machineWide`, the folder an install is about to set, else what the system
+ * and global scopes give - so the unset a remedy prints is the one that removes the value git runs. Both scopes were read
+ * apart, the local first, and any value counted: a worktree value naming the gate's own folder was called a displacement
+ * while git ran the gate, and where both scopes held one the local was named, though git runs the worktree's (the phase-2
+ * review of the gates and hooks, round 4, 2026-11-15, finding 7). An empty value counts: git then runs none of the
+ * gate's hooks, and a truthiness test had read it as unset (the same review, finding 9; ADR-0131). A git older than 2.26
+ * fails `--show-scope` (129), and the scopes are read one at a time, the local first, as before.
  */
-export function repositoryHooksPath(cwd = process.cwd(), opts = {}) {
-  const local = hooksPath('local', { ...opts, cwd });
-  if (local) return { value: local, scope: 'local' };
-  const worktree = hooksPath('worktree', { ...opts, cwd });
-  return worktree ? { value: worktree, scope: 'worktree' } : null;
+export function repositoryHooksPath(cwd = process.cwd(), { machineWide, ...opts } = {}) {
+  const at = { ...opts, cwd };
+  const shown = runGit(['config', '--show-scope', '-z', '--type=path', '--get-all', 'core.hooksPath'], at);
+  let effective = null;
+  let wide = null;
+  if (shown.ok) {
+    // `-z` ends the scope and the value each with a NUL, so an empty value is read as one (git-config(1), --null).
+    const parts = shown.out.split('\0');
+    const read = [];
+    for (let i = 0; i + 1 < parts.length; i += 2) {
+      if (parts[i] !== 'command') read.push({ scope: parts[i], value: parts[i + 1] });
+    }
+    effective = read.at(-1) ?? null;
+    wide = read.filter((entry) => entry.scope === 'system' || entry.scope === 'global').at(-1)?.value ?? null;
+  } else if (shown.missing || shown.status === 1) {
+    return null;
+  } else {
+    const local = hooksPath('local', at);
+    const worktree = local === null ? hooksPath('worktree', at) : null;
+    effective = local !== null ? { scope: 'local', value: local } : worktree !== null ? { scope: 'worktree', value: worktree } : null;
+    wide = hooksPath('global', at);
+  }
+  if (!effective || (effective.scope !== 'local' && effective.scope !== 'worktree')) return null;
+  const folder = machineWide === undefined ? wide : machineWide;
+  if (folder !== null && sameHooksFolder(effective.value, folder, at)) return null;
+  return { value: effective.value, scope: effective.scope };
+}
+
+/**
+ * Whether two core.hooksPath values name one folder: a relative one is read against the top level, where git runs the
+ * hooks (githooks(5), DESCRIPTION), and both by real path, case folded on Windows. An empty value names no folder.
+ */
+export function sameHooksFolder(a, b, opts) {
+  if (a === '' || b === '') return a === b;
+  let base = null;
+  const key = (value) => {
+    if (!path.isAbsolute(value)) base ??= repoTopLevel(opts) ?? opts.cwd ?? process.cwd();
+    const full = path.resolve(path.isAbsolute(value) ? value : path.join(base, value));
+    let real = full;
+    try { real = fs.realpathSync.native(full); } catch { /* not there: as written */ }
+    return process.platform === 'win32' ? real.toLowerCase() : real;
+  };
+  return key(a) === key(b);
+}
+
+/** A core.hooksPath value as a line shows it: an empty one, which runs none of the gate's hooks, is named so. */
+export function shownHooksPath(value) {
+  return value === '' ? '"" (empty, so git runs none of the gate\'s hooks)' : value;
 }
 
 // ---------------------------------------------------------------- install state

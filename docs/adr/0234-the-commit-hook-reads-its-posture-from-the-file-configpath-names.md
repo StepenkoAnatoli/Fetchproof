@@ -1,6 +1,6 @@
 # ADR-0234 — The commit hook reads its posture from the file `configPath` names, the one beside `FETCHPROOF_HOME`'s folder included
 
-- **Date:** 2026-11-09 (amended 2026-11-10, twice on 2026-11-13, on 2026-11-14 and on 2026-11-15, below)
+- **Date:** 2026-11-09 (amended 2026-11-10, twice on 2026-11-13, on 2026-11-14, on 2026-11-15 and on 2026-11-26, below)
 - **Status:** accepted
 - **Area:** `fetchproof/githooks/pre-commit` (which file the posture reader reads: `agents_config`
   and the choice of `CONFIG`; its header); `README.md` ("When the commit gate cannot judge", the
@@ -401,3 +401,72 @@ Tests: red on 62dda1b and green here, offline: three `POSTURE_ROWS` rows (item 1
 spelled with `..` and `.`, and the kit through `..` (item 2); a config and a snapshot that are links, by both codes, with
 the POSIX branch one both follow (item 3); a config behind a folder of mode 0 and with the refusal stood in for the module,
 and a name its folder lists and the hook cannot see (item 4). One `NOT_MIRRORED` row added, green on both.
+
+## Amendment, 2026-11-26 - what a link names is read first, a Windows program must open what the hook reads, a share that is not there is unreadable, a relative HOME, and doctor's words for a config it cannot look at
+
+The phase-2 review of the gates and hooks, round 4 (2026-11-15), findings 1, 2, 3 and 4 (low; regressions of the
+amendment above) and 13 (low, older). A bug fix under ADR-0117: no flag, check, code, exit or file format is added. In
+each item the two readers agree, or the hook is the stricter.
+
+1. **What a link names is read before the snapshot beside it** (finding 1). Item 3 above held a config that is a link to
+   its snapshot in a Windows sh, and a link Windows makes is one node reads through: the module wrote that snapshot while
+   the file the link names said fail-open, and the file edited to fail-closed since read fail-open in the hook and
+   fail-closed in the module. The hook reads what the link names first, as this shell follows it, and a config there
+   that parses and says fail-closed is fail-closed (1): what the module reads through a link Windows makes, and stricter
+   than it where node reads less there. Anything else holds the snapshot, as before; a snapshot that says fail-open is
+   then never looser than the module, which reads such a file fail-open or holds the same snapshot. Not mirrored, the
+   hook the stricter, pinned in the hook test: a link to a fail-open file beside a fail-closed snapshot (the module 0,
+   the hook 1). The line that names the config read and the snapshot held is printed before the snapshot's posture is
+   read, so a commit a fail-closed snapshot blocks - there, under a config that says fail-open - names the file it
+   could not read, where it had said only that it was blocking.
+2. **What the hook reads in a Windows sh, a Windows program must open** (finding 2). This shell follows a folder that is
+   a link the MSYS or Cygwin runtime made - Cygwin's WSL-style reparse point (IO_REPARSE_TAG_LX_SYMLINK) - and node does
+   not (EACCES): a fail-open config behind one read fail-open here and fail-closed in the module. The hook asks git, the
+   program that runs it, to open the config and the snapshot it would hold (`git hash-object --no-filters`) and to enter
+   the nearest folder of a path it does not see (`git -C`), without the repository variables git exports to its hooks;
+   Git for Windows' git.exe reads the filesystem as Windows does - through a link Windows makes and a junction, which
+   node follows too, and not through the runtime's links (run here on git 2.55.0.windows.5, each kind of link planted).
+   One it cannot open is unreadable. A git the MSYS or Cygwin runtime builds reads as the shell does, and the hook then
+   reads as it did; so does a sh with no git on `PATH`. Not mirrored, the hook the stricter, as item 3 above left a
+   `.lnk`: a config behind a folder that is a `sys` link, which node reads as a file and so finds no config there (ENOENT,
+   absent, 0), and the hook reads as a folder a Windows program does not enter (2).
+3. **A UNC path's walk stops at its share** (finding 3). A config on a share that is not there - renamed, on a server
+   that cannot be reached - is unreadable to the module (libuv gives UNKNOWN, not ENOENT, for the network errors), and the
+   hook's walk went on to `//server`, whose listing lacked the share, or to the shell's root, and read it as absent. In a
+   Windows sh the walk stops at `//server/share`: a share it does not see is unreadable, "the share ... cannot be
+   reached". The device namespaces `//?/` and `//./` are no share.
+4. **A HOME that is not absolute is not the home folder on a POSIX sh** (finding 13). os.homedir() returns HOME as it is
+   set (Node's documentation: "it uses the $HOME environment variable if defined"), and homeDir() takes the account's own
+   folder for a HOME that is not absolute; the hook joined `.agents` to HOME as it was, so `HOME=.` or a `~` no shell
+   expanded named the kit and the config under the top level git runs the hook from. With `FETCHPROOF_HOME` unset the
+   folder is node's answer there (`node_home`), as for an empty HOME, and HOME is left as it is: git reads it.
+   `node_home` imports the modules it asks, so the code given to `-e` runs under either `--input-type` a `NODE_OPTIONS`
+   names (ADR-0214, amended the same day).
+5. **Doctor does not say a config it cannot look at exists** (finding 4). The state item 4 above made reached doctor's
+   sentence for a file that is there and does not parse - "<file> exists and cannot be looked at (...)" - and its fix,
+   "repair or delete the config file", ended nothing: nothing is known to be there, and through a shell that follows a
+   link node does not, the delete takes the operator's settings and leaves the same read. `readMachineConfig` marks such
+   a read `unseen`; doctor says the config cannot be looked at and that whether one is there is not known, and its fix
+   is `make every folder of its path searchable by this user (or the share reachable, or the link one node follows), or
+   set FETCHPROOF_CONFIG to a file this user can read`. The collect refusal's reason says no snapshot beside it can be
+   read, and its remedy names the same before the role. CONTEXT.md's **unreadable config** says so.
+
+Rejected: holding a link's snapshot only where it is not older than the file the link names (the review's smallest fix
+for finding 1: a time says nothing of what a file says, and a file edited back to a fail-open text is newer than a
+fail-closed snapshot that is then let go); holding it only where its bytes are the file's (`cmp`: a `sys` link beside a
+fail-closed snapshot, read 1 by both, would read 2 here, and the fail-closed file read first makes it unneeded); `[ -h ]`
+on every folder of the path (the review's smallest fix for finding 2: a link Windows makes and a junction, which node
+follows - a profile folder redirected so among them - would read as unreadable, and with no snapshot fail closed);
+asking node (the reader exists for when node or the kit cannot answer, as before).
+
+Consequences: in a Windows sh the hook starts git once or twice more where it decides alone, which is never on a commit
+the gate judges; a config behind a runtime's link folder, on a share that is not there or behind a link to a file edited
+since its snapshot, reads as the module reads it; a POSIX HOME that is not absolute names the account's kit and config.
+
+Trigger to revisit, added: a git in a Windows sh that reads the filesystem as the shell does while node runs as a Windows
+program (the hook then reads a runtime's link folder as it did).
+
+Tests: red on 9249599 and green here, offline: a config that is a link to a file edited to fail-closed since its
+snapshot, and the other way round (hook, both readers); a config a Windows program cannot open, git's refusal and the
+module's stood in for (hook); a config on a share that is not there (hook, Windows); a relative HOME, under either input
+type (hook, POSIX); doctor's words and fix, and the collect refusal's, for a config it cannot look at (doctor).

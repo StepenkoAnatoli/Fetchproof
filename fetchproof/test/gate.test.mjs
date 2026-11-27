@@ -473,7 +473,7 @@ test('integrity: a capture whose ledger line is on disk and not staged names git
   const before = readText(ledger);
   const verdict = judgeIndex(dir);
   assert.equal(verdict.allow, false, `a capture the staged ledger does not record was committable: ${verdict.reason}`);
-  assert.ok(verdict.reason.includes(entry.file) && verdict.reason.includes('is not staged'), verdict.reason);
+  assert.ok(verdict.reason.includes(entry.file) && verdict.reason.includes('is not in this commit'), verdict.reason);
   for (const said of [verdict.reason, verdict.fix, ...verdict.findings.filter((f) => f.check === 'provenance').map((f) => f.detail)]) {
     for (const word of ['altered', 'hand-written', 're-collect', 'collect a page again', 'restore']) {
       assert.ok(!said.includes(word), `the block says "${word}" of a capture whose ledger line is on disk: ${said}`);
@@ -486,6 +486,37 @@ test('integrity: a capture whose ledger line is on disk and not staged names git
   assert.ok(fs.existsSync(resolve(dir, entry.file)), 'the printed fix removed the capture');
   const after = judgeIndex(dir);
   assert.equal(after.allow, true, `the printed fix did not clear the block: ${after.reason}`);
+});
+
+// The phase-2 review of the gates and hooks, round 4 (2026-11-15), finding 11: `git commit <paths>` commits HEAD and the
+// named paths as they are on disk, through a temporary index git hands the hook, and what is staged for other paths is
+// not in it (git-commit(1), --only). The fix "stage the ledger on disk (git add -f ...), then commit again", run as
+// printed, gave the same block again, and its "is not staged" was untrue the second time. The block says the ledger on
+// disk is not in this commit, and the fix names both ways of choosing files: stage it, and name it among the paths of a
+// commit that names its files (ADR-0093, amended 2026-11-26). The temporary index is made as git makes it.
+test('integrity: a commit that names its files is told to name the ledger among them, and naming it clears the block', () => {
+  const { dir, run } = committedProject();
+  const entry = collectSecond(dir);
+  const partial = path.join(dir, '.git', 'next-index-fixture.lock');
+  const naming = (paths) => {
+    const env = { ...process.env, GIT_INDEX_FILE: partial };
+    for (const args of [['read-tree', 'HEAD'], ['add', '-f', '--', ...paths]]) {
+      const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8', env });
+      assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
+    }
+    return withEnv({ GIT_INDEX_FILE: partial }, () => judgeIndex(dir));
+  };
+  const verdict = naming([PATHS.evidence, entry.file]);
+  assert.equal(verdict.allow, false, `a capture the commit's ledger does not record was committable: ${verdict.reason}`);
+  assert.ok(verdict.reason.includes('is not in this commit') && !verdict.reason.includes('is not staged'), verdict.reason);
+  assert.deepEqual(printedCommand(verdict.fix, 'git add -f '), ['git', 'add', '-f', PATHS.ledger]);
+  assert.ok(verdict.fix.includes(`a commit that names its files (git commit <paths>) must name ${PATHS.ledger} among them`), verdict.fix);
+  // Staged as printed, in .git/index, which a commit that names its files does not read: the same commit is blocked again,
+  // and named among its paths, the ledger is committed with the capture.
+  run(['add', '-f', PATHS.ledger]);
+  assert.equal(naming([PATHS.evidence, entry.file]).allow, false, 'a commit that names its files read what is staged for others');
+  const named = naming([PATHS.evidence, entry.file, PATHS.ledger]);
+  assert.equal(named.allow, true, `naming the ledger among the commit's paths did not clear the block: ${named.reason}`);
 });
 
 // The same finding: any other integrity failure is put right in the index alone. The fix had restored the file from git

@@ -858,12 +858,59 @@ test('a core.hooksPath set for this worktree alone is the repository\'s own, and
   const preview = installCommitGate({ kitHome: KIT_ROOT, env, gitPaths, cwd: repo, dryRun: true });
   assert.deepEqual(preview.displaced && { local: preview.displaced.local, scope: preview.displaced.scope }, { local: '.no-hooks', scope: 'worktree' },
     `install-hooks' dry run did not report the displacement: ${JSON.stringify(preview)}`);
-  // The unset doctor names removes it; and the local scope, where both hold one, is named first, as before.
+  // The unset doctor names removes it. Where both scopes hold one, the worktree's is the one git runs (git-config(1),
+  // SCOPES), and it is named first: the local had been, and its unset took husky from every other worktree and left the
+  // value git runs here (round 4 of that review, 2026-11-15, finding 7). The local is named once that is unset.
   assert.equal(git('config', '--worktree', '--unset', 'core.hooksPath').status, 0);
   assert.equal(localHooksPathOverride(repo, gitPaths), null);
   git('config', '--worktree', 'core.hooksPath', '.no-hooks');
   git('config', '--local', 'core.hooksPath', '.husky');
-  assert.deepEqual(machineLib.repositoryHooksPath?.(repo, gitPaths), { value: '.husky', scope: 'local' });
+  assert.deepEqual(machineLib.repositoryHooksPath?.(repo, gitPaths), { value: '.no-hooks', scope: 'worktree' });
   assert.equal(gateHealth(repo, { env, gitPaths: { ...gitPaths, cwd: repo }, record: false }).find((f) => f.name === 'gate-local-override')?.fix,
-    'git config --local --unset core.hooksPath');
+    'git config --worktree --unset core.hooksPath');
+  git('config', '--worktree', '--unset', 'core.hooksPath');
+  assert.deepEqual(machineLib.repositoryHooksPath?.(repo, gitPaths), { value: '.husky', scope: 'local' });
+});
+
+// The phase-2 review of the gates and hooks, round 4 (2026-11-15), findings 7 and 9: a core.hooksPath set for one worktree
+// to the machine-wide gate's own folder was reported as displacing the gate while git ran it - preflight --strict failed,
+// doctor wrote a false line in research/overrides.log - and a value set to the empty string, under which git runs none of
+// the gate's hooks, was read as unset by doctor, preflight and install-hooks alike, a truthiness test. The repository's own
+// is the value git runs, named when it is not the machine-wide folder, an empty one included (ADR-0131, amended
+// 2026-11-26).
+test('a repository core.hooksPath naming the machine-wide folder is no displacement, and an empty one is one', () => {
+  requireGit('a repository core.hooksPath beside the machine-wide one');
+  const dir = tempDir('fp-hookspath-effective-');
+  const wide = path.join(dir, 'kit', 'githooks');
+  fs.mkdirSync(wide, { recursive: true });
+  const gitPaths = { env: { ...process.env, GIT_CONFIG_GLOBAL: path.join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' } };
+  const repo = path.join(dir, 'repo');
+  fs.mkdirSync(repo);
+  const git = (...args) => spawnSync('git', args, { cwd: repo, encoding: 'utf8', env: gitPaths.env, windowsHide: true });
+  assert.equal(git('-c', 'init.templateDir=', 'init', '-q').status, 0);
+  assert.equal(git('config', '--global', 'core.hooksPath', wide).status, 0);
+  const home = path.join(dir, 'home');
+  const env = { ...process.env, HOME: home, USERPROFILE: home, FETCHPROOF_CONFIG: path.join(home, 'fetchproof.config.json'),
+    FETCHPROOF_INSTALL_STATE: path.join(home, 'install.json') };
+  const doctor = () => gateHealth(repo, { env, gitPaths: { ...gitPaths, cwd: repo }, record: false });
+  // An empty local value: git runs no hook of the gate's, and every reader names it.
+  assert.equal(git('config', '--local', 'core.hooksPath', '').status, 0);
+  assert.deepEqual(machineLib.repositoryHooksPath?.(repo, gitPaths), { value: '', scope: 'local' });
+  assert.equal(localHooksPathOverride(repo, gitPaths), '', 'preflight\'s reader read an empty value as unset');
+  const warned = doctor().find((f) => f.name === 'gate-local-override');
+  assert.ok(warned?.detail.includes('core.hooksPath="" (empty, so git runs none of the gate\'s hooks)'), `doctor: ${warned?.detail}`);
+  assert.ok(doctor().some((f) => f.name === 'gate-hooks-path'), 'doctor did not say the effective core.hooksPath is not the machine-wide one');
+  const preview = installCommitGate({ kitHome: KIT_ROOT, env, gitPaths, cwd: repo, dryRun: true });
+  assert.equal(preview.displaced?.local, '', `install-hooks' dry run read an empty value as unset: ${JSON.stringify(preview)}`);
+  // The machine-wide folder set for this worktree, over a local value git does not run: no displacement, nothing to say.
+  git('config', '--local', 'core.hooksPath', '.husky');
+  git('config', 'core.repositoryformatversion', '1');
+  git('config', 'extensions.worktreeConfig', 'true');
+  assert.equal(git('config', '--worktree', 'core.hooksPath', wide).status, 0);
+  assert.equal(machineLib.repositoryHooksPath?.(repo, gitPaths), null, 'a worktree value that names the gate\'s folder was called a displacement');
+  assert.equal(localHooksPathOverride(repo, gitPaths), null);
+  assert.ok(!doctor().some((f) => f.name === 'gate-local-override' || f.name === 'gate-hooks-path'), 'doctor reported the gate as displacing itself');
+  // An empty value for this worktree is one.
+  git('config', '--worktree', 'core.hooksPath', '');
+  assert.deepEqual(machineLib.repositoryHooksPath?.(repo, gitPaths), { value: '', scope: 'worktree' });
 });

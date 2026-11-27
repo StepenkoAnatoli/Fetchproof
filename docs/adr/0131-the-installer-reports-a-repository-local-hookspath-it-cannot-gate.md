@@ -1,6 +1,6 @@
 # ADR-0131: The installer reports a repository-local hooksPath it cannot gate
 
-Date: 2026-10-03 (amended 2026-11-09 and 2026-11-15, below)
+Date: 2026-10-03 (amended 2026-11-09, 2026-11-15 and 2026-11-26, below)
 Status: accepted. Lifts the freeze (ADR-0117) for this one check. Refines the override rule (ADR-0081).
 
 ## Context
@@ -76,3 +76,42 @@ both (none does).
 
 Tests: red on 62dda1b and green here: a value set for one worktree read as the repository's own, doctor's warning and fix
 naming `--worktree`, install-hooks' dry run reporting it, the local scope named first (machine).
+
+## Amendment, 2026-11-26 - the value git runs, where it names another folder than the machine-wide one, an empty one included
+
+The phase-2 review of the gates and hooks, round 4 (2026-11-15), findings 7 (low, a false red and a false line in
+research/overrides.log; a regression of the amendment above) and 9 (low, a false green; older for the local scope). A bug
+fix under ADR-0117: the same warning and record, for the value git runs.
+
+1. **A value is the repository's own displacement where git runs it and it names another folder** (finding 7). git reads
+   the system, global, local and worktree scopes and then a command's `-c`, "with last value found taking precedence over
+   values read earlier" (git-config(1), FILES and SCOPES). A worktree value set to the machine-wide gate's own folder -
+   to take the gate back in one worktree of a repository whose local scope holds husky's `.husky` - was reported as
+   displacing the gate while git ran it: `preflight --strict` failed, doctor printed an unset and appended a
+   `local-hooks-path` line to research/overrides.log, and install-hooks' dry run said the gate would not run there. Where
+   both scopes held one, the local was named, and its printed unset took husky from every other worktree and left the
+   value git runs. `repositoryHooksPath` asks `git config --show-scope -z --type=path --get-all core.hooksPath` and takes
+   the last value outside the command scope (a `-c` of the command doctor runs under is not the repository's); it is a
+   displacement when that value is the local or the worktree scope's and names a folder other than the machine-wide one -
+   the last the system and global scopes give, or the folder an install is about to set (`machineWide`: install-hooks
+   passes the kit's githooks). One folder is one by real path, a relative value read against the top level, where git
+   runs the hooks (githooks(5), DESCRIPTION), and case folded on Windows (`sameHooksFolder`); doctor's `gate-hooks-path`
+   compares the effective value with the global one by the same rule. A git older than 2.26, which does not know
+   `--show-scope` (exit 129), is read as the amendment above reads it, the local first: that amendment rejected
+   `--show-scope` because the kit names git 2.9 and later, and the reading kept for an older git answers that.
+2. **An empty value is one** (finding 9). Under `git config core.hooksPath ""` git runs none of the gate's hooks (the
+   review's run: a commit with no hook run), and every reader tested the value for truth, so doctor, preflight's
+   `gate-integrity/local-hooks-path` and install-hooks read it as unset, at the local scope since that reader was
+   written and at the worktree scope since the amendment above. They test for none now, and name the value
+   `core.hooksPath="" (empty, so git runs none of the gate's hooks)`; doctor's `gate-hooks-path` reads an empty effective
+   value as one too.
+
+Rejected: the review's `git config --show-scope --get core.hooksPath` alone (a git older than 2.26 refuses it, and the
+command scope would count as the repository's); comparing the values as text (a `~`, a relative value, a separator or a
+letter's case can name one folder two ways); naming each scope that holds a value (the warning is for the value git runs,
+and the next is named once that is unset).
+
+Tests: red on 9249599 and green here, offline: an empty local and worktree value read as one by the reader, preflight's
+reader, doctor's warning and `gate-hooks-path`, and install-hooks' dry run; a worktree value naming the machine-wide
+folder over a local `.husky` reported by none of them; the worktree value named first where both scopes hold one (machine);
+an empty value named by `gate-integrity` (checks).

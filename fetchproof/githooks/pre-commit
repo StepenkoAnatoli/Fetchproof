@@ -30,9 +30,12 @@ set -u
 # The home folder lib/core.mjs's homeDir() names - the one kitHome and configPath join `.agents`
 # to when FETCHPROOF_HOME is unset - as node itself answers: os.homedir() when that is absolute,
 # else the account's own folder. Asked where the variable os.homedir() reads holds no home node
-# keeps as it is; empty with no node.
+# keeps as it is; empty with no node. The modules are imported, as code given to `-e` can under
+# either --input-type a NODE_OPTIONS names: under --input-type=module `require` is not there, and
+# the answer was empty (a neighbour of the phase-2 review of the gates and hooks, round 4,
+# 2026-11-15, finding 12).
 node_home() {
-  node -e 'const os = require("os"), path = require("path"); let h = ""; try { h = os.homedir(); } catch {} process.stdout.write(h && path.isAbsolute(h) ? h : os.userInfo().homedir)' 2>/dev/null
+  node -e 'Promise.all([import("os"), import("path")]).then(([os, path]) => { let h = ""; try { h = os.homedir(); } catch {} process.stdout.write(h && path.isAbsolute(h) ? h : os.userInfo().homedir) })' 2>/dev/null
 }
 
 # HOME can be unset (a cron job, a systemd unit, some CI agents), and under `set -u` the
@@ -75,12 +78,24 @@ slashed() {
 # slash, when it is one os.homedir() returns and homeDir() keeps - absolute, and three characters
 # or more, below which os.homedir() throws - else node's own answer, else HOME. HOME itself is
 # left as it is: git reads it there, the hand-on's `git config --global` included.
+#
+# Elsewhere os.homedir() returns HOME as it is set, a relative one too (Node's os.homedir: "it uses
+# the $HOME environment variable if defined"), and homeDir() takes the account's own folder for a
+# HOME that is not absolute; this hook joined `.agents` to it as it was, so `HOME=.` or a `~` no
+# shell expanded named the kit and the config under the top level git runs the hook from, while
+# doctor and the gate named the account's (the phase-2 review of the gates and hooks, round 4,
+# 2026-11-15, finding 13). node answers there too, for this folder alone, and HOME is left as it is.
 PROFILE_HOME=$HOME
 if [ -z "${FETCHPROOF_HOME:-}" ] && windows_sh; then
   slashed "${USERPROFILE:-}"
   case "$_slashed" in
     /??*|[A-Za-z]:/*) PROFILE_HOME=$_slashed ;;
     *) _asked=$(node_home) && [ -n "$_asked" ] && slashed "$_asked" && PROFILE_HOME=$_slashed ;;
+  esac
+elif [ -z "${FETCHPROOF_HOME:-}" ]; then
+  case "$HOME" in
+    /*|'') ;;
+    *) _asked=$(node_home) && [ -n "$_asked" ] && PROFILE_HOME=$_asked ;;
   esac
 fi
 
@@ -264,20 +279,53 @@ object_shaped() {
   [ "$(printf '%s\n' "$_tokens" | json_value)" = V ]
 }
 
+# Whether a Windows program, as node is one, opens the file $1 or enters the folder $1 this shell sees, in a Windows sh;
+# yes anywhere else. That shell follows the links the MSYS and Cygwin runtimes make - a `sys` link, Cygwin's WSL-style
+# reparse point, a `.lnk` - and node does not: through a folder that is such a link this reader read a config node could
+# not look at (EACCES), fail-open where lib/machine.mjs failed closed (the phase-2 review of the gates and hooks, round 4,
+# 2026-11-15, finding 2). git is asked, the program that runs this hook: Git for Windows' git.exe reads the filesystem as
+# Windows reads it - through a link Windows makes and a junction, which node follows too, and not through those. A git
+# the MSYS or Cygwin runtime itself builds reads as this shell does, and this says yes there, as this reader did before;
+# so does a sh with no git on PATH. Asked without the repository's variables git exports to its hooks (githooks(5)).
+windows_reads() {
+  windows_sh || return 0
+  command -v git >/dev/null 2>&1 || return 0
+  if [ -d "$1" ]; then
+    ( unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_DIRECTORY
+      git -C "$1" hash-object --stdin </dev/null >/dev/null 2>&1 )
+  elif [ -f "$1" ]; then
+    ( unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_DIRECTORY
+      git hash-object --no-filters -- "$1" >/dev/null 2>&1 )
+  fi
+}
+
 # Whether a path `[ -e ]` does not see is absent as lib/core.mjs's presence reads one - nothing at the name (ENOENT), or a
 # file where a folder of the path should be (ENOTDIR) - rather than one that cannot be looked at: behind a folder this
 # user may not search or list, where every look inside fails (EACCES or EPERM: mode 0 on Linux or macOS, a deny on
 # Windows), or listed in its folder and not to be seen (a link that loops or names nothing). The nearest folder of the
 # path that is there must be one this user may search and list, and must not list the next name. Such a config is there
 # and cannot be read: unreadable, where this reader and lib/machine.mjs had both read it as absent, the fail-open default
-# (the phase-2 review of the gates and hooks, round 3, 2026-11-15, finding 8; ADR-0234).
+# (the phase-2 review of the gates and hooks, round 3, 2026-11-15, finding 8; ADR-0234). In a Windows sh that folder must
+# also be one a Windows program enters (`windows_reads`), and a UNC path's walk stops at its share, //server/share: a share
+# that is not there, or a server that cannot be reached, is no folder node can look in (libuv gives UNKNOWN, not ENOENT),
+# and the walk had gone on to //server, whose listing lacked the share, or to this shell's root, and answered absent (the
+# same review, round 4, finding 3). The device namespaces //?/ and //./ are no share.
 seen_absent() {
-  _up="$1" _name=
+  _up="$1" _name= _share=
   if windows_sh; then
     slashed "$1"
     _up=$_slashed
+    case "$_up" in
+      //[?.]/*) ;;
+      //*/*) _share="${_up#//}" _rest="${_up#//*/}"
+        _share="//${_share%%/*}/${_rest%%/*}" ;;
+    esac
   fi
   while ! [ -e "$_up" ]; do
+    if [ -n "$_share" ] && [ "$_up" = "$_share" ]; then
+      _unseen="the share $_share cannot be reached"
+      return 1
+    fi
     case "$_up" in
       */*) _name="${_up##*/}" _was="$_up" _up="${_up%/*}"
         case "$_up" in ''|[A-Za-z]:) _up="$_up/" ;; esac
@@ -295,6 +343,8 @@ seen_absent() {
 '
   _unseen="its folder lists it, and it is not to be seen: a link that names nothing or loops"
   case "$_nl$_listed$_nl" in *"$_nl$_name$_nl"*) return 1 ;; esac
+  _unseen="$_up is a folder this shell enters through a link the MSYS or Cygwin runtime made, which node does not follow"
+  windows_reads "$_up" || return 1
   return 0
 }
 
@@ -306,15 +356,25 @@ seen_absent() {
 # phase-2 review of the gates and hooks, 2026-11-10, F7). In a Windows sh a config or a snapshot that is
 # a link is unreadable too: this shell follows the links the MSYS and Cygwin runtimes make - a `sys` or
 # `lnk` link, Cygwin's WSL-style reparse point - which node reads as a file holding the link, as no file,
-# or not at all, so a link to a fail-open file read fail-open here where lib/machine.mjs failed closed;
-# a link Windows itself makes reads stricter here than there, the safe side (round 3, finding 6; ADR-0234).
+# or not at all, so a link to a fail-open file read fail-open here where lib/machine.mjs failed closed
+# (round 3, finding 6; ADR-0234). A link Windows itself makes, node reads through, and the snapshot
+# beside it had been held whatever the file it names said since: a fail-closed file read fail-open here
+# from a snapshot the module wrote before that file was edited (round 4, 2026-11-15, finding 1). So what
+# the link names is read first, and a config there that says fail-closed is fail-closed: what the module
+# reads through a link Windows makes, and stricter than it where node reads less there; anything else
+# holds the snapshot, as before - a snapshot that says fail-open is then never looser than the module,
+# which reads such a file fail-open, or holds the same snapshot. And a config or a snapshot a Windows
+# program cannot open is one node cannot read either (`windows_reads`, round 4, finding 2).
 posture_without_kit() {
   _file="$1" _linked=
   windows_sh && _linked=yes
   if ! [ -e "$_file" ]; then
     seen_absent "$_file" && return 0
     _unread="cannot be looked at ($_unseen)"
+  elif ! windows_reads "$_file"; then
+    _unread="cannot be opened by a Windows program, as node is one - this shell reaches it through a link the MSYS or Cygwin runtime made, which node does not follow"
   elif [ -n "$_linked" ] && [ -h "$_file" ]; then
+    if object_shaped "$_file" && ! fail_open_in "$_file"; then return 1; fi
     _unread="is a link, which this shell follows and node may not"
   elif object_shaped "$_file"; then
     fail_open_in "$_file" || return 1
@@ -327,9 +387,9 @@ posture_without_kit() {
 
   # unreadable: hold the last config that parsed, and with nothing to hold, fail CLOSED.
   _snapshot="$_file.last-good"
-  if ! { [ -n "$_linked" ] && [ -h "$_snapshot" ]; } && object_shaped "$_snapshot"; then
-    fail_open_in "$_snapshot" || return 1
+  if ! { [ -n "$_linked" ] && [ -h "$_snapshot" ]; } && object_shaped "$_snapshot" && windows_reads "$_snapshot"; then
     echo "research gate: $_file $_unread; using the last config that parsed" >&2
+    fail_open_in "$_snapshot" || return 1
     return 0
   fi
   echo "research gate: $_file $_unread and there is no last-good snapshot that parses - failing CLOSED" >&2
@@ -347,13 +407,14 @@ pass_on() {
   hand_on "${0##*/}"
 }
 
-# A commit this hook refuses for git am is git am's to undo or to make anyway: `git commit --no-verify`, the
+# A commit this hook refuses for git am is git am's to leave out, undo or make anyway: `git commit --no-verify`, the
 # override the gate names, commits the index with a message of its own and leaves the patch's session open.
-# git-am(1): --abort restores the original branch, and --no-verify skips pre-applypatch, git 2.40 or newer
-# (ADR-0277).
+# git-am(1): --skip skips the current patch, --abort restores the original branch - every patch of the session, the
+# ones the gate allowed included, which the words had called "the patch" (the phase-2 review of the gates and hooks,
+# round 4, 2026-11-15, finding 8) - and --no-verify skips pre-applypatch, git 2.40 or newer (ADR-0277).
 refuse() {
   if [ "${0##*/}" = pre-applypatch ]; then
-    echo "research gate: this is git am's commit - git am --abort takes the patch back out; git am --continue --no-verify (git 2.40 or newer) makes the commit anyway, and records nothing" >&2
+    echo "research gate: this is git am's commit - git am --skip leaves this patch out and goes on with the rest; git am --abort takes back every patch this git am applied, the ones the gate allowed included; git am --continue --no-verify (git 2.40 or newer) makes this commit anyway, and records nothing (git commit --no-verify commits it with a message of its own and leaves git am's session open)" >&2
   fi
   exit "$1"
 }
@@ -433,13 +494,23 @@ fi
 # say it runs and finds the gate; anything else is a gate that cannot start. Asked before the gate
 # and never after it: a node that dies while it judges a gated project is a block (ADR-0214,
 # decision 1). The answer is a word at the end of stdout, so a preload that prints is no answer.
-_ran=$($WATCHDOG node -e 'try { require("fs").accessSync(process.argv[1]); process.stdout.write("fetchproof-node-runs") } catch { process.stdout.write("fetchproof-node-no-gate") }' "$KIT_HOME/bin/gate.mjs")
+#
+# Then node is asked to start bin/gate.mjs as a file, as the gate below is started: `-e` runs code
+# given as text, which a NODE_OPTIONS of `--input-type` governs, and node refuses that option for a
+# file - so `--input-type=commonjs` passed the probe and the gate's start then failed, exit 1, a
+# block on every commit in every repository on the machine; and under `--input-type=module` the
+# probe's `require` was not there, and the hook named a link that was not there (the phase-2 review
+# of the gates and hooks, round 4, 2026-11-15, finding 12). `--check` parses the file and runs none of
+# it, so a bin/gate.mjs that does not parse - an install cut short - is a gate that cannot start too;
+# the probe imports fs, which `-e` does under either input type.
+_ran=$($WATCHDOG node -e 'import("fs").then((fs) => { try { fs.accessSync(process.argv[1]); process.stdout.write("fetchproof-node-runs") } catch { process.stdout.write("fetchproof-node-no-gate") } })' "$KIT_HOME/bin/gate.mjs")
 _node=$?
 case "$_ran" in
   *fetchproof-node-runs) ;;
   *fetchproof-node-no-gate) decide_without_gate "node does not find bin/gate.mjs at $KIT_HOME, where this shell does - in a Windows sh, a link the MSYS or Cygwin runtime made, which node does not follow" ;;
   *) decide_without_gate "node is on PATH and could not run here (exit $_node)" ;;
 esac
+$WATCHDOG node --check "$KIT_HOME/bin/gate.mjs" || decide_without_gate "node runs here and could not start bin/gate.mjs as the gate is started (exit $?)"
 
 # --- run it; Node owns one checked staged-list read ------------------------------
 

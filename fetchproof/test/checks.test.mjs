@@ -1439,6 +1439,17 @@ test('gate-integrity counts each override once, by its kind and detail, and name
   }
 });
 
+// The phase-2 review of the gates and hooks, round 4 (2026-11-15), finding 9: a repository core.hooksPath set to the empty
+// string, under which git runs none of the gate's hooks, passed gate-integrity: the value was tested for truth, and "" is
+// false. It is named as it is (ADR-0131, amended 2026-11-26).
+test('gate-integrity names an empty repository core.hooksPath, which displaces the gate', () => {
+  const dir = makePassingProject();
+  const hit = (value) => runCheck('gate-integrity', snapshot(dir), { localHooksPath: value }).find((f) => f.rule === 'local-hooks-path');
+  assert.ok(hit('')?.detail.includes('core.hooksPath="" (empty, so git runs none of the gate\'s hooks), which displaces'), JSON.stringify(hit('')));
+  assert.equal(hit(null), undefined, 'no value was named as one');
+  assert.ok(hit('.husky')?.detail.includes('core.hooksPath=.husky, which displaces'), JSON.stringify(hit('.husky')));
+});
+
 // The phase-2 review of the gates and hooks (2026-11-10), F6: gate-integrity counted the distinct pairs of kind and
 // detail, and the gates record a use of research/GATE_OFF with the detail "commit gate" or "edit gate", so one
 // GATE_OFF both gates used read as two overrides - where AGENTS.md counts three overrides in all, GATE_OFF one of

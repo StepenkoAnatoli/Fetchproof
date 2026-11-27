@@ -11,7 +11,7 @@ import { runDoctor, machineHealth, gateHealth, editGateState, scanForSecrets } f
 import * as doctorLib from '../lib/doctor.mjs';
 import { installEditGate, removeEditGate, installCommitGate, removeCommitGate, settingsState, retiredRepairNote, MATCHER } from '../lib/installer.mjs';
 import * as installerLib from '../lib/installer.mjs';
-import { EDIT_GATE_HOOK, RETIRED_EDIT_GATE_HOOKS, KIT_HOME, hooksPath, previousHooksPath } from '../lib/machine.mjs';
+import { EDIT_GATE_HOOK, RETIRED_EDIT_GATE_HOOKS, KIT_HOME, hooksPath, previousHooksPath, collectionPolicy } from '../lib/machine.mjs';
 import { GATE_REST_S } from '../lib/gate.mjs';
 
 describe('doctor');
@@ -240,6 +240,36 @@ test('a held config names the broken file and distinguishes its snapshot from fa
     assert.match(finding.detail, /builder/);
     assert.doesNotMatch(finding.detail, /nothing to hold|no last-good snapshot/);
   }
+});
+
+// The phase-2 review of the gates and hooks, round 4 (2026-11-15), finding 4, a regression of round 3's not-seen read: a
+// config the filesystem would not show - behind a folder this user may not search, a link node cannot follow, a share
+// that cannot be reached - read "<file> exists and cannot be looked at", and the fix "repair or delete the config file"
+// ended nothing; through a shell that follows the link, the delete took the operator's settings. Such a config is not
+// known to be there: doctor says so, and names what stands in the way and FETCHPROOF_CONFIG (ADR-0234, amended
+// 2026-11-26). access(2)'s refusal is stood in for, as in machine.test.mjs.
+test('a config the filesystem will not show is not said to exist, and its fix deletes nothing', () => {
+  const { env, configFile } = machine({ config: { failOpen: true, role: 'builder' } });
+  const realAccess = fs.accessSync;
+  fs.accessSync = function refused(p, ...rest) {
+    if (path.resolve(String(p)) === path.resolve(configFile)) throw Object.assign(new Error(`EACCES: refused, access '${p}'`), { code: 'EACCES' });
+    return realAccess.call(this, p, ...rest);
+  };
+  let findings;
+  let policy;
+  try {
+    findings = machineHealth({ env, probe: READY });
+    policy = collectionPolicy(env);
+  } finally {
+    fs.accessSync = realAccess;
+  }
+  const finding = find(findings, 'machine-config');
+  assert.equal(finding.severity, 'critical');
+  assert.ok(finding.detail.startsWith(`${configFile} cannot be looked at (EACCES)`), finding.detail);
+  assert.ok(!finding.detail.includes('exists') && finding.detail.includes('whether a config is there is not known'), finding.detail);
+  assert.ok(!/delete|repair/.test(finding.fix) && finding.fix.includes('FETCHPROOF_CONFIG') && finding.fix.includes('searchable by this user'), finding.fix);
+  assert.ok(policy.reason.includes('no last-good snapshot beside it can be read') && !policy.remedy.includes('repair the config'), `${policy.reason} / ${policy.remedy}`);
+  assert.ok(policy.remedy.includes('FETCHPROOF_CONFIG'), policy.remedy);
 });
 
 test('a retired config key and a retired env var are both reported', () => {
@@ -1326,6 +1356,66 @@ test('ownership is decided before executability, so the fix is never chmod on a 
   try { fs.chmodSync(path.join(foreign, 'pre-commit'), 0o644); } catch { /* windows */ }
 
   assert.equal(commitGateState({ hooksPath: foreign, kitHome }).state, 'foreign');
+});
+
+// The phase-2 review of the gates and hooks, round 4 (2026-11-15), finding 10: pre-merge-commit and pre-applypatch run the
+// gate for a merge's commit and for git am's (ADR-0277), and git skips a hook it cannot execute as it skips pre-commit;
+// doctor asked pre-commit alone, so with every hook 0644 its `chmod +x .../pre-commit` made it say "current" while merges
+// and git am went unjudged. All three are asked, and the fix names each one git would skip. The modes are stood in for as
+// a POSIX host reads them, so the rule is checked on every host.
+test('doctor asks pre-merge-commit and pre-applypatch for their executable bit too, and its fix names each', async () => {
+  const { commitGateState } = await import('../lib/doctor.mjs');
+  const kitHome = tempDir('fetchproof-home-modes-');
+  const dir = path.join(kitHome, 'githooks');
+  for (const name of ['pre-commit', 'pre-merge-commit', 'pre-applypatch']) writeText(path.join(dir, name), '#!/bin/sh\n');
+  const asked = (modes) => {
+    const realStat = fs.statSync;
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+    fs.statSync = function stat(p, ...rest) {
+      const st = realStat.call(this, p, ...rest);
+      const name = path.basename(String(p));
+      if (!st || path.resolve(path.dirname(String(p))) !== path.resolve(dir) || !(name in modes)) return st;
+      return new Proxy(st, { get: (target, key) => (key === 'mode' ? (target.mode & ~0o777) | modes[name] : Reflect.get(target, key)) });
+    };
+    Object.defineProperty(process, 'platform', { ...platform, value: 'linux' });
+    try {
+      return commitGateState({ hooksPath: dir, kitHome });
+    } finally {
+      fs.statSync = realStat;
+      Object.defineProperty(process, 'platform', platform);
+    }
+  };
+  const two = asked({ 'pre-commit': 0o755, 'pre-merge-commit': 0o644, 'pre-applypatch': 0o644 });
+  assert.equal(two.state, 'unusable', 'doctor said current with the hooks of a merge and of git am not executable');
+  assert.deepEqual((two.unusable ?? []).map((m) => path.basename(m.file)), ['pre-merge-commit', 'pre-applypatch']);
+  const each = String(two.fix ?? '').split(' && ');
+  assert.ok(each.length === 2 && each[0].startsWith('chmod +x ') && each[0].includes(path.join(dir, 'pre-merge-commit'))
+    && each[1].startsWith('chmod +x ') && each[1].includes(path.join(dir, 'pre-applypatch')), `the fix: ${two.fix}`);
+  const all = asked({ 'pre-commit': 0o644, 'pre-merge-commit': 0o644, 'pre-applypatch': 0o644 });
+  assert.equal((all.unusable ?? []).length, 3, 'doctor named fewer hooks than git would skip');
+  assert.equal(asked({ 'pre-commit': 0o755, 'pre-merge-commit': 0o755, 'pre-applypatch': 0o700 }).state, 'current');
+});
+
+// The same finding, the install's half: install-hooks made pre-commit executable alone, so the hooks of a merge and of git
+// am stayed as a backup restore left them. It makes all three executable (installer.mjs, JUDGING_HOOKS). Real modes:
+// Windows has no executable bit to set.
+test('install-hooks makes all three judging hooks executable', () => {
+  requireCapability(process.platform !== 'win32', 'NO-EXECUTABLE-BIT', 'Windows has no executable bit for the install to set');
+  requireGit('an install of the commit gate');
+  const { env } = machine();
+  const kitHome = tempDir('fetchproof-home-chmod-');
+  const names = ['pre-commit', 'pre-merge-commit', 'pre-applypatch'];
+  for (const name of names) {
+    fs.mkdirSync(path.join(kitHome, 'githooks'), { recursive: true });
+    fs.copyFileSync(path.join(KIT_ROOT, 'githooks', name), path.join(kitHome, 'githooks', name));
+    fs.chmodSync(path.join(kitHome, 'githooks', name), 0o644);
+  }
+  const gitPaths = { env: { ...process.env, GIT_CONFIG_GLOBAL: path.join(kitHome, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' } };
+  const installed = installCommitGate({ kitHome, env, gitPaths, cwd: kitHome });
+  assert.equal(installed.ok, true, installed.reason);
+  for (const name of names) {
+    assert.ok(fs.statSync(path.join(kitHome, 'githooks', name)).mode & 0o111, `${name} was left without its executable bit`);
+  }
 });
 
 // --- deploy mirrors, it does not merge --------------------------------------------

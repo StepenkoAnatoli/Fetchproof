@@ -3,7 +3,7 @@
 
 import { parseFlags, refuseUnknownFlags, checkFlagValues, writeFailure, NAMED_RUN_REFUSALS } from '../lib/core.mjs';
 import { installCommitGate, installEditGate, uninstall, settingsState, retiredRepairNote, ON_FAILURE_SINCE } from '../lib/installer.mjs';
-import { saveConfig, loadConfig, machineRole, ROLES, EDIT_GATE_MODES, posture } from '../lib/machine.mjs';
+import { saveConfig, loadConfig, machineRole, ROLES, EDIT_GATE_MODES, posture, shownHooksPath } from '../lib/machine.mjs';
 import { printableLine } from '../lib/render.mjs';
 
 const { flags } = parseFlags(process.argv.slice(2));
@@ -104,7 +104,7 @@ try {
     // IS installed, and this one repository is where it will not run (ADR-0131).
     if (result.ok && result.displaced) {
       const worktree = result.displaced.scope === 'worktree';
-      process.stderr.write(`commit gate: this repository sets core.hooksPath=${printableLine(result.displaced.local)}${worktree ? ' for this worktree' : ''}, which displaces the gate here `
+      process.stderr.write(`commit gate: this repository sets core.hooksPath=${printableLine(shownHooksPath(result.displaced.local))}${worktree ? ' for this worktree' : ''}, which displaces the gate here `
         + '(husky, lefthook, simple-git-hooks and pre-commit all do this) - the gate runs in every other repository on this machine. '
         + (worktree ? 'To gate this one too: git config --worktree --unset core.hooksPath\n' : 'To gate this one too: git config --local --unset core.hooksPath\n'));
     }

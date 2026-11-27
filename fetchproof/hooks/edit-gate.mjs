@@ -129,7 +129,11 @@ function discoveryEnv() {
 // ("detected dubious ownership": a WSL or network share, an admin share), or one it cannot read - is kept apart from
 // "not a git repository", in `refused`, with the first line it said: such a folder had read as outside every
 // repository, and a file there outside the cwd's project as no project's (the phase-2 review of the gates and hooks,
-// round 3, 2026-11-15, finding 7). Asked in the C locale, so git says it in its own words in any language.
+// round 3, 2026-11-15, finding 7). Asked in the C locale, so git says it in its own words in any language. A folder with
+// no work tree - a repository's .git, a bare repository - is no refusal: git names the repository there and has no top
+// level to give ("this operation must be run in a work tree", builtin/rev-parse.c), so it reads as before, outside every
+// work tree; read as refused, a Write into another repository's .git or a bare mirror below a passing gated project was
+// denied on a fail-closed machine, and allowed from inside it (the same review, round 4, finding 6; ADR-0214).
 const refused = new Map();
 function repositoryTop(dir) {
   try {
@@ -146,7 +150,7 @@ function repositoryTop(dir) {
     }
   } catch (error) {
     const said = String(error?.stderr ?? '').trim();
-    if (typeof error?.status === 'number' && !said.includes('not a git repository')) {
+    if (typeof error?.status === 'number' && !said.includes('not a git repository') && !said.includes('must be run in a work tree')) {
       refused.set(dir, said.split('\n')[0].trim() || `an exit of ${error.status} from git`);
     }
   }

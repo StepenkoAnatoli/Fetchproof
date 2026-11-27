@@ -60,6 +60,13 @@ const UNFAMILIAR_SHAPE = 'hooks.PreToolUse is not the shape this installer walks
 
 // ---------------------------------------------------------------- the commit gate
 
+/**
+ * The hooks that judge a commit: pre-commit, and pre-merge-commit and pre-applypatch, which run it for the commits of a
+ * merge and of git am (ADR-0277). git skips each one it cannot execute (githooks(5)), so the install makes all three
+ * executable and doctor asks all three (the phase-2 review of the gates and hooks, round 4, 2026-11-15, finding 10).
+ */
+export const JUDGING_HOOKS = Object.freeze(['pre-commit', 'pre-merge-commit', 'pre-applypatch']);
+
 export function installCommitGate({ kitHome = KIT_HOME, env = process.env, dryRun = false, gitPaths = {}, cwd = process.cwd() } = {}) {
   const dir = path.join(kitHome, 'githooks');
   const previous = hooksPath('global', gitPaths);
@@ -73,8 +80,9 @@ export function installCommitGate({ kitHome = KIT_HOME, env = process.env, dryRu
   // state, and every other repository gets it (ADR-0131). Not recorded in research/overrides.log
   // from here - the installer is not a check, and doctor records it when it judges the project.
   // With the scope git holds it in, so the unset install-hooks prints is the one that removes it: a value set for one
-  // worktree is not the local scope's (the phase-2 review of the gates and hooks, round 3, 2026-11-15, finding 10).
-  const own = repositoryHooksPath(cwd, gitPaths);
+  // worktree is not the local scope's (the phase-2 review of the gates and hooks, round 3, 2026-11-15, finding 10). Only
+  // the value git runs, and not where it names the folder this install sets, which is the gate (round 4, finding 7).
+  const own = repositoryHooksPath(cwd, { ...gitPaths, machineWide: dir });
   const displaced = own ? { cwd, local: own.value, scope: own.scope } : null;
   // The precondition is checked BEFORE the dry run answers. A dry run is the answer an
   // operator trusts INSTEAD of running the thing, so it has to report the refusal the real
@@ -97,7 +105,9 @@ export function installCommitGate({ kitHome = KIT_HOME, env = process.env, dryRu
   // `ok: true` on the preview as well, so the result has one shape whichever way it went and
   // a caller can ask `result.ok` without knowing whether it was a dry run.
   if (dryRun) return { ok: true, dryRun: true, would: dir, previous, displaced };
-  if (process.platform !== 'win32') { try { fs.chmodSync(hook, HOOK_MODE); } catch { /* best effort */ } }
+  if (process.platform !== 'win32') {
+    for (const name of JUDGING_HOOKS) { try { fs.chmodSync(path.join(dir, name), HOOK_MODE); } catch { /* best effort */ } }
+  }
 
   // Checked before the install state is touched: a state recording a gate git never set made a
   // later `--uninstall` say the kit had not set it.
