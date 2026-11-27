@@ -3793,12 +3793,13 @@ test('the end of the file past the table read, which a block never closed takes 
       ? `refusing to write to research/DISCOVERY.md: the end of the file, past the table at line ${table} that the checks read, cannot be judged: ${why}, so no check can tell whether GitHub shows what the file holds from line ${at} on. ${Remedy}, then run again.`
       : `refusing to write to research/DISCOVERY.md: the end of the file, past the table at line ${table} that the checks read, is not shown as Markdown on GitHub: ${why}, so no check can tell what the file means from line ${at} on. ${Remedy}, then run again.`, id);
   }
-  // Shown as GitHub shows them, and judged: a block closed before the end, and an `<svg>` left open above the table
-  // with no thematic break or void element after it.
+  // Shown as GitHub shows them, and judged: a block closed before the end - past a line of text where it holds text, as
+  // one next below the table that holds text is refused (the reader gate's batch 6, form (a)) - and an `<svg>` left open
+  // above the table with no thematic break or void element after it.
   for (const [id, body] of [
     ['a closed comment', [T, '', '<!-- a note -->', '', 'More text.']],
-    ['a closed <script>', [T, '', '<script>', 'const a = 1;', '</script>', '', 'More text.']],
-    ['a closed fence', [T, '', FENCE, 'code', FENCE, '', 'More text.']],
+    ['a closed <script>', [T, '', 'Text.', '', '<script>', 'const a = 1;', '</script>', '', 'More text.']],
+    ['a closed fence', [T, '', 'Text.', '', FENCE, 'code', FENCE, '', 'More text.']],
     ['a closed <svg>', ['<div><svg>', '', '</svg>', '', T, '', '- - -', '', 'After the break.']],
     ['no break', ['<div><svg>', '', 'end', '', T, '', 'More text.']],
   ]) {
@@ -4369,13 +4370,13 @@ test('a footnote GitHub writes inside an `<svg>` the body leaves open puts what 
   const note = (open) => page([open, '', 'See the note.[^n]', '', '[^n]: The table:', '', '    <br>', '', padBy(4, liveTable('OPEN'))].join(LF));
   const table = parseTable(note('<div><svg>'), HEADERS.unknowns);
   assert.deepEqual([table.found, table.line, splits(table).map((p) => p.line), tableHidden(note('<div><svg>'), HEADERS.unknowns)?.kind], [true, 13, [13], 'doubt']);
-  assert.ok(splits(table)[0].detail.endsWith(` cannot be judged: an HTML block leaves an ${BT}<svg>${BT} element open at line 5, GitHub writes the footnote at line 9 inside it, and GitHub may write nothing it shows after the ${BT}<br>${BT} in the HTML block at line 11, so no check can tell whether GitHub shows it - close the ${BT}<svg>${BT} element with ${BT}</svg>${BT} inside its block, or leave the drawing out of this file`), splits(table)[0].detail);
+  assert.ok(splits(table)[0].detail.endsWith(` cannot be judged: GitHub may write the footnote definition at line 9 inside the ${BT}<svg>${BT} element the HTML block at line 5 opens, and GitHub may write nothing it shows after the ${BT}<br>${BT} in the HTML block at line 11, so no check can tell whether GitHub shows it - close the ${BT}<svg>${BT} element with ${BT}</svg>${BT} inside its block, or leave the drawing out of this file`), splits(table)[0].detail);
   const closed = note('<div><svg></svg>');
   assert.deepEqual([statuses(closed), splits(parseTable(closed, HEADERS.unknowns)), tableHidden(closed, HEADERS.unknowns)], [[['U-1', 'OPEN']], [], null]);
 });
 
 // The re-review of 287c45e (2026-11-14), C68-F5 and F6 (low, words): a void element inside an svg its block closes, or
-// past an end tag that closes the svg in a later block (D1, D2, D3, D6; FR-A, FR-B, FR-C, FR-D), is refused on the safe
+// past an end tag that closes the svg in a later block (D1, D2, D3, D6; FR-B, FR-C, FR-D), is refused on the safe
 // side, as no rule short of failing closed tells them apart (ADR-0203), but GitHub showed the table in both modes, where
 // the words said it wrote nothing it showed; and a `<math>` named for the gfm rendering alone was open in the markdown
 // rendering too (GO1x, which both modes hid), while FR-F's markdown rendering showed it (rendered on 2026-11-14). Now the
@@ -4393,7 +4394,6 @@ test('an `<svg>` an end tag may close past its void element is refused in words 
     ['D2', ['<div><svg><text>a<br>b</text></svg></div>'], same('br')],
     ['D3', ['<div><svg width="10"><foreignObject><div>Label<br/>more</div></foreignObject></svg></div>'], same('br')],
     ['D6', ['<div><svg><img src="x.png"/></svg></div>'], same('img')],
-    ['FR-A', ['<div><svg></div><img src="x.png">'], same('img')],
     ['FR-B', ['<div><svg><img src="x.png">', '', '</div>'], same('img')],
     ['FR-C', ['<div><svg><img src="x.png">', '', '</svg>'], same('img')],
     ['FR-D', ['<div><svg>', '', '</div>', '', '<hr>'], `an HTML block leaves an ${BT}<svg>${BT} element open at line 5, and GitHub may write nothing it shows after the ${BT}<hr>${BT} in the HTML block at line 9, so no check can tell whether GitHub shows it - close the ${BT}<svg>${BT} element with ${BT}</svg>${BT} inside its block${DRAW}`],
@@ -4403,6 +4403,248 @@ test('an `<svg>` an end tag may close past its void element is refused in words 
     const table = parseTable(text, HEADERS.unknowns);
     assert.deepEqual([table.found, table.line, splits(table).map((p) => p.line)], [true, body.length + 6, [body.length + 6]], id);
     assert.ok(splits(table)[0].detail.endsWith(` cannot be judged: ${words}`), `${id}: ${splits(table)[0].detail}`);
+  }
+  // FR-A: the `</div>` the block opened the svg in closes it before the `<img>`, in both renderings (the re-review of
+  // c641676, C79-F4).
+  const fra = page(['<div><svg></div><img src="x.png">', '', T].join(LF));
+  assert.deepEqual([statuses(fra), tableHidden(fra, HEADERS.unknowns)], [[['U-1', 'OPEN']], null], 'FR-A');
+});
+
+// The re-review of c641676 (2026-11-26), C79-F1 (FP1 to FP3, FP6, LU1, LU3 and R5p, false passes, rendered on 2026-11-26):
+// a start tag named as the element GitHub writes a paragraph's or a heading's text in - a raw `<p>`,
+// the heading's own `<h2>`, a list item's `<li>` - read inside that text's own `<svg>` or `<math>`, takes GitHub's end tag of
+// the element, and the svg stays open past it. The reader closed it at the element's end. Now each such start tag keeps
+// it open, a raw end tag of its name takes it first and ends nothing, and an own `</svg>` past it closes both (FP5, FP7,
+// FP8, FPS1, FPC1 and LU1a shown in both modes, judged).
+test("a start tag of the element GitHub writes a paragraph in, inside the paragraph's own `<svg>`, keeps the svg open past it", () => {
+  const BT = '`';
+  const LF = String.fromCharCode(10);
+  const T = liveTable('OPEN');
+  for (const [id, body, line] of [
+    ['FP1', ['Put the <svg> icon inside a <p> element.', '', '---'], 7],
+    ['FP2', ['Put the <svg> icon inside a <p> element.', '', '<br>'], 7],
+    ['FP3', ['## The <svg> icon and the <h2> tag', '', '---'], 7],
+    ['FP6', ['Put the <math> formula inside a <p> element.', '', '---'], 7],
+    ['LU1', ['- The nav is an <svg> sprite with <ul><li> links.', '', '---'], 7],
+    ['LU3', ['1. The nav is an <svg> sprite with <ol><li> links.', '', '---'], 7],
+    ['FPT1', ['Put the <svg> icon inside a <p> element, then close </span> it.', '', '---'], 7],
+  ]) {
+    const text = page([...body, '', T].join(LF));
+    const table = parseTable(text, HEADERS.unknowns);
+    assert.deepEqual([table.found, splits(table).map((p) => p.line), tableHidden(text, HEADERS.unknowns)?.kind], [true, [line + 2], 'doubt'], id);
+  }
+  const fp1 = splits(parseTable(page(['Put the <svg> icon inside a <p> element.', '', '---', '', T].join(LF)), HEADERS.unknowns))[0].detail;
+  assert.ok(fp1.includes(`the paragraph at line 5 leaves an ${BT}<svg>${BT} element open past its end, where the ${BT}<p>${BT} at line 5 inside it keeps the paragraph's end from closing it`), fp1);
+  assert.ok(fp1.endsWith(`close the ${BT}<p>${BT} at line 5 in that paragraph, or leave the drawing out of this file`), fp1);
+  for (const [id, body] of [
+    ['FP5', ['## The <svg> icon and the <h3> tag', '', '---']],
+    ['FP7', ['Put the <svg> icon inside a <p> element </p> here.', '', '---']],
+    ['FP8', ['Put the <svg> icon inside a <p> element </p> and a second <svg> mark.', '', '---']],
+    ['FPS1', ['Put the <svg> icon inside a <p> element and close it with </svg> here.', '', '<br>']],
+    ['FPC1', ['Put the <svg> icon inside a <p> element.', '', '</svg>', '', '<hr>']],
+    ['LU1a', ['- The nav is an <svg> sprite with <ul> links.', '', '---']],
+  ]) {
+    const text = page([...body, '', T].join(LF));
+    assert.deepEqual([statuses(text), splits(parseTable(text, HEADERS.unknowns)), tableHidden(text, HEADERS.unknowns)], [[['U-1', 'OPEN']], [], null], id);
+  }
+});
+
+// The re-review of c641676 (2026-11-26), C79-F3 (a regression of c641676: B1, B1b, B1d, B2 and B3 shown in both modes and
+// refused; B2b, PP1, PS1 to PS4c rendered on 2026-11-26): an end tag of an element open nowhere around a paragraph ends
+// nothing on GitHub, so the svg the paragraph opens after it closes at the paragraph's end; c641676 ended the element at any
+// end tag the paragraph did not open. Now only one of an element that may be open around it does - its own, a container's,
+// one the owner's raw HTML opened before (PE1T, PE2T, BQ2 and OD2T, hidden in the markdown rendering, stay refused) - and a
+// raw `<p>` with none of its own svg open, or a heading's raw `<h2>`, opens another element GitHub's end tag closes.
+test('an end tag of an element open nowhere around a paragraph leaves the svg the paragraph opens after it closed at its end', () => {
+  const LF = String.fromCharCode(10);
+  const T = liveTable('OPEN');
+  for (const [id, body] of [
+    ['B1', ['Close it with </span> first, then add the <svg> icon.', '', '---']],
+    ['B1b', ['Close it with </span> first, then add the <svg> icon.', '', '<br>']],
+    ['B1d', ['Close it with </div> first, then add the <svg> icon.', '', '<p align="center"><img src="logo.png" alt="logo"></p>']],
+    ['B2', ['## Icons </p> and <svg> marks', '', '---']],
+    ['B2b', ['## Icons </p> and <svg> marks', '', '<br>']],
+    ['B3', ['- Close it with </span>, then use the <svg> icon.', '', '---']],
+    ['PP1', ['The price sits in a <p> inside the <svg> badge.', '', '---']],
+    ['PS2', ['Each product card is a <p> with an <svg> star rating.', '', '<p align="center"><img src="logo.png" alt="logo"></p>']],
+    ['PS3', ['- Each card is a <p> with an <svg> star.', '', '---']],
+    ['PS4', ['## The <h2> tag and the <svg> icon', '', '---']],
+    ['PS4c', ['## The <h3> tag and the <svg> icon', '', '---']],
+  ]) {
+    const text = page([...body, '', T].join(LF));
+    assert.deepEqual([statuses(text), splits(parseTable(text, HEADERS.unknowns)), tableHidden(text, HEADERS.unknowns)], [[['U-1', 'OPEN']], [], null], id);
+  }
+  for (const [id, body] of [
+    ['PE1T', ['x </p><svg> y', '', '---']],
+    ['PE2T', ['# x </h1><svg> y', '', '---']],
+    ['BQ2', ['> x </blockquote><svg> y', '', '---']],
+    ['OD2T', ['x <div> y', '', 'z </div><svg> w', '', '---']],
+    ['C2', ['Text </p', '    > then <svg> icon.', '', '---']],
+  ]) {
+    const text = page([...body, '', T].join(LF));
+    assert.equal(tableHidden(text, HEADERS.unknowns)?.kind, 'doubt', id);
+  }
+});
+
+// The re-review of c641676 (2026-11-26), C79-F2 (A1, A2, A3, A3P, S-TD, S-SPAN, FORM and ENC1 hidden in gfm and judged,
+// rendered) and C79-F6 (a regression: A4, A4b, A4p, A5 and A6b shown in both modes and refused): past an integration point
+// the gfm rendering's stack popped what GitHub keeps and kept what it pops. Now a `<p>` on it pops only at a start tag the
+// HTML standard's in-body rules close one at (`<td>` none, `<form>` none past a `<form>`, `<table>` one); an
+// `<annotation-xml>` is a point only with an HTML encoding read by the tokenizer, its first `encoding` attribute; a point
+// closes only at an end tag whose `>` follows its name; a block's end tag pops through the elements above one of its name
+// in scope (an `<object>` bounds it: O1, hidden in gfm); a point is one only in its namespace (a `<desc>` in a math is
+// none); and a paragraph's element on the stack ends only as those rules end it.
+test("the gfm rendering's stack past an integration point pops what GitHub's in-body rules pop there, and no more", () => {
+  const LF = String.fromCharCode(10);
+  const T = liveTable('OPEN');
+  for (const [id, body] of [
+    ['A1', ['<div><svg><foreignObject><p><td></td></svg></p></foreignObject><hr>']],
+    ['A2', ['<div><math><annotation-xml a=">" encoding="text/html"><span></math></span></annotation-xml><hr>']],
+    ['A3', ['<div><svg><foreignObject></foreignObject ><span></svg></span></foreignObject><hr>']],
+    ['A3P', ['Draw <svg><foreignObject></foreignObject > <span></svg> it.', '', '</span>', '', '</foreignObject>', '', '<br>']],
+    ['S-TD', ['<div><svg><foreignObject>', '', 'Put <td></td> here, then </svg> after it.', '', '</foreignObject>', '', '<br>']],
+    ['S-SPAN', ['<div><svg><foreignObject>', '', 'Close it with </span> first, then </svg> here.', '', '</foreignObject>', '', '<br>']],
+    ['FORM', ['<form>', '<div><svg><foreignObject><p><form></form></svg></p></foreignObject><hr>']],
+    ['ENC1', ['<div><math><annotation-xml data-encoding="x" encoding="text&#47;html"><span></math></span></annotation-xml><hr>']],
+    ['O1', ['<div><svg><foreignObject><div><object></div></svg></object></div></foreignObject><hr>']],
+    ['O2', ['<div><svg><foreignObject><span><p></span></svg></p></span></foreignObject><hr>']],
+  ]) {
+    const text = page([...body, '', T].join(LF));
+    assert.notEqual(tableHidden(text, HEADERS.unknowns), null, id);
+  }
+  for (const [id, body] of [
+    ['T-QUIRKS', ['<div><svg><foreignObject><p><table></table></svg></p></foreignObject><hr>']],
+    ['A4', ['<div><math><semantics><mrow><mi>x</mi><mo>=</mo><mn>1</mn></mrow><annotation-xml encoding="MathML-Content"><apply><eq/><ci>x</ci><cn>1</cn></apply></annotation-xml></semantics></math></div>', '', '<p align="center"><img src="logo.png" alt="logo"></p>']],
+    ['A4p', ['The equation <math><mi>x</mi><mo>=</mo><mn>1</mn><annotation-xml encoding="MathML-Content"><apply><eq/><ci>x</ci><cn>1</cn></apply></annotation-xml></math> holds.', '', '<p align="center"><img src="logo.png" alt="logo"></p>']],
+    ['A5', ['<div><svg><foreignObject><div><span>x</div></foreignObject></svg></div>', '', '<br>']],
+    ['A6b', ['<div><math><desc><span>x</math></div>', '', '<br>']],
+  ]) {
+    const text = page([...body, '', T].join(LF));
+    assert.deepEqual([statuses(text), tableHidden(text, HEADERS.unknowns)], [[['U-1', 'OPEN']], null], id);
+  }
+});
+
+// The re-review of c641676 (2026-11-26), C79-F4 (a regression: K9B, K9B2, K9M0 and K9Mc0 shown in both modes and refused, the
+// body's table too, in words that named the body's block as the footnote's): an svg an HTML block opens inside an element
+// it opened before closes with that element's end tag in both renderings - a README icon's `<svg>` the `</a>` around it
+// closes. The reader kept it counted open and carried it into the footnotes. Now that end tag closes it where neither
+// stack holds an element inside it and none of that name was opened inside it (AA1, an `<a>` inside the svg, and AD1, a
+// `<div>` inside it, stay refused), and a footnote carried is one GitHub "may write" inside the svg.
+test('an `<svg>` the end tag of the element its block opened it in closes is closed, and a footnote GitHub may write inside one is named so', () => {
+  const BT = '`';
+  const LF = String.fromCharCode(10);
+  const T = liveTable('OPEN');
+  const note = (block, inside) => page([block, '', T, '', 'See the note.[^n]', '', '[^n]: Note:', '', `    ${inside}`, '', '    More text.'].join(LF));
+  for (const [id, text] of [
+    ['K9B', note('<div><svg></svg ></div>', '<br>')],
+    ['K9B2', note('<p align="center"><a href="https://example.com"><svg width="16" height="16"><path d="M0 0h16v16H0z"/></a></p>', '<img src="shot.png" width="300">')],
+    ['K9Mc0', page(['<div><svg></svg ></div>', '', 'See the note.[^n]', '', '[^n]: The table:', '', '    <br>', '', padBy(4, T)].join(LF))],
+    ['P1', page(['<div><svg></svg ></div>', '', '<br>', '', T].join(LF))],
+    ['P2', page(['<p align="center"><a href="https://example.com"><svg width="16" height="16"><path d="M0 0h16v16H0z"/></a></p>', '', '<img src="shot.png" width="300">', '', T].join(LF))],
+  ]) {
+    assert.deepEqual([statuses(text), tableHidden(text, HEADERS.unknowns)], [[['U-1', 'OPEN']], null], id);
+  }
+  for (const [id, body] of [
+    ['AA1', ['<div><a href="https://example.com"><svg width="16"><a href="#x"></a>', '', '<br>']],
+    ['AD1', ['<p><a href="https://example.com"><svg><div></a></p>', '', '<br>']],
+  ]) {
+    const text = page([...body, '', T].join(LF));
+    assert.notEqual(tableHidden(text, HEADERS.unknowns), null, id);
+  }
+  const k9 = page(['<div><svg>', '', 'See the note.[^n]', '', '[^n]: The table:', '', '    <br>', '', padBy(4, T)].join(LF));
+  const detail = splits(parseTable(k9, HEADERS.unknowns))[0].detail;
+  assert.ok(detail.includes(` cannot be judged: GitHub may write the footnote definition at line 9 inside the ${BT}<svg>${BT} element the HTML block at line 5 opens, and GitHub may write nothing it shows after the ${BT}<br>${BT} in the HTML block at line 11`), detail);
+});
+
+// The re-review of c641676 (2026-11-26), C79-F5 (X1 hidden in the markdown rendering and judged; K9M hidden in gfm and judged,
+// rendered): where an HTML block is read two ways - from the markup an earlier block left open, and from text - the merge
+// took the greater counts and the deeper stack, which may be the one that blocks less; and the footnote carry read an owner's
+// first void element alone, one by the markdown rendering's name (`<br"x">`) before a `<br>`. Now a stack the two readings
+// build apart carries a `split` that no end tag closes an svg past (X2, its control, shown in both modes, is refused with it),
+// and the first void element by each name is read.
+test("an HTML block read two ways that stack apart keeps its svg open, and a footnote's void element by each name is read", () => {
+  const BT = '`';
+  const LF = String.fromCharCode(10);
+  const T = liveTable('OPEN');
+  const x1 = page(['<div><svg><div><a title="', '', 'text', '', '<p></div><svg><svg>">', '', '<p></svg></svg></svg>', '', '<hr>', '', T].join(LF));
+  const detail = splits(parseTable(x1, HEADERS.unknowns))[0]?.detail ?? '';
+  assert.equal(tableHidden(x1, HEADERS.unknowns)?.kind, 'doubt', detail);
+  assert.ok(detail.includes(`past the HTML block at line 9, which GitHub may read as the markup left open at line 5 goes on or from text`), detail);
+  const x2 = page(['<div><svg><div><!--', '', 'a <!-- b --> c', '', '<p></div><svg><svg>-->', '', '<p></svg></svg></svg>', '', '<hr>', '', T].join(LF));
+  assert.notEqual(tableHidden(x2, HEADERS.unknowns), null, 'X2');
+  const k9m = page(['<div><svg></svg >', '', 'See the note.[^n]', '', '[^n]: The table:', '', '    <div><br"x">', '', '    <br>', '', padBy(4, T)].join(LF));
+  const m = splits(parseTable(k9m, HEADERS.unknowns))[0];
+  assert.deepEqual([tableHidden(k9m, HEADERS.unknowns)?.kind, m?.line], ['doubt', 15], m?.detail);
+  assert.ok(m.detail.includes(`may write nothing it shows after the ${BT}<br>${BT} in the HTML block at line 13`), m.detail);
+});
+
+// The re-review of c641676 (2026-11-26), C79-F7 (H1, shown in both modes one column off, rendered): a header GitHub shows with
+// this table's names but for a format character before its first `|` - a cell of its own on GitHub - was read as no table
+// and named nowhere, and appendRow wrote a second table. K12 took format characters out cell by cell, after the split. Now
+// the whole line is read without them, and one before the first `|` is named so.
+test("a header led by a format character before its first | is named, and appendRow refuses", () => {
+  const LF = String.fromCharCode(10);
+  const ZW = String.fromCharCode(0x200b);
+  const text = page([`${ZW}| ID | Unknown | Why it blocks the build | Status | Evidence |`, '|---|---|---|---|---|---|', '| U-01 | LIVE | w | OPEN |  |'].join(LF));
+  assert.deepEqual([parseTable(text, HEADERS.unknowns).found, tableHidden(text, HEADERS.unknowns)?.kind], [false, 'invisible']);
+  const message = refusal(text);
+  assert.ok(message.includes('U+200B'), message);
+  const problem = parseTable(text, HEADERS.unknowns).problems.find((p) => p.kind === 'table-split');
+  assert.ok(problem.detail.includes("its header starts with U+200B before its first |, which GitHub reads as a cell of its own and shows as nothing, so it shows the names one column right of where the kit reads them - remove the U+200B"), problem.detail);
+});
+
+// The re-review of c641676 (2026-11-26), C79-F8 (E1, a vertical tab inside an ID; E2, U+0001 in an ID and U+0092 in a cell;
+// both false passes in both modes, rendered): GitHub's gfm rendering shows each as a replacement character, and its markdown
+// rendering drops a C0 control and shows a C1 one so too, while the kit read the text as it stands. Now a row holding a
+// control character or a noncharacter in its ID or its Status is refused; one in another cell, or one GitHub skips past a
+// `|`, is not (no check reads it).
+test('a row holding a control character or a noncharacter GitHub shows otherwise in its ID or its Status is refused', () => {
+  const LF = String.fromCharCode(10);
+  const c = (code) => String.fromCharCode(code);
+  for (const [id, row, said] of [
+    ['E1', `| U-0${c(11)}1 | LIVE | w | OPEN |  |`, 'U+000B'],
+    ['E2', `| U-0${c(1)}1 | LIVE | w${c(0x92)} | OPEN |  |`, 'U+0001'],
+    ['S1', `| U-01 | LIVE | w | OP${c(0x92)}EN |  |`, 'U+0092'],
+    ['NC', `| U-0${c(0xfdd0)}1 | LIVE | w | OPEN |  |`, 'U+FDD0'],
+  ]) {
+    const text = page([U_TABLE, row].join(LF));
+    const p = splits(parseTable(text, HEADERS.unknowns));
+    assert.deepEqual([p.length, tableHidden(text, HEADERS.unknowns)?.kind], [1, 'split'], `${id}: ${p.map((x) => x.detail).join(' | ')}`);
+    assert.ok(p[0].detail.includes(`holds ${said} in its ${id === 'S1' ? 'Status' : 'ID'}, a control character or a noncharacter, which GitHub shows as a replacement character (U+FFFD) or drops`), p[0].detail);
+  }
+  for (const row of [`| U-01 | LIVE | w${c(9)}x | OPEN |  |`, `| U-01 | LIVE | w${c(0x92)} | OPEN |  |`, `| U-01 | q | w | ${c(11)}OPEN |  |`]) {
+    assert.equal(tableHidden(page([U_TABLE, row].join(LF)), HEADERS.unknowns), null, JSON.stringify(row));
+  }
+});
+
+// The reader gate's batch 6 (2026-11-26; the owner's decision of 2026-11-26, form (a)): g3-b6-1603, a fence glued under the
+// table's last row that the line after the table stands inside (hidden in both modes), and g3-b6-1715, a `<script>` there,
+// were judged. Now a block GitHub closes that opens next below the table read - glued, or past blank lines only - and holds
+// a line of text past its first is refused at the end of the file: a fence, a `<pre>`, a `<script>`, a comment. One holding
+// no line but a table's, a comment on its own line, and one past a line of text, are not.
+test('a closed block that opens next below the table read and holds text is refused', () => {
+  const LF = String.fromCharCode(10);
+  const closedTable = [U_TABLE, uRow('U-01', 'CLOSED')].join(LF);
+  for (const [id, below] of [
+    ['1603', [FENCE, '', 'More text.', FENCE]],
+    ['1715', ['<script>', '|', '', 'More text.', '</script>']],
+    ['pre', ['', '<pre>', 'More text.', '</pre>']],
+    ['comment', ['', '<!--', 'More text.', '-->']],
+  ]) {
+    const text = page([closedTable, ...below, '', 'The end.'].join(LF));
+    const hidden = tableHidden(text, HEADERS.unknowns);
+    assert.deepEqual([hidden?.kind, hidden?.open, hidden?.closed > 0], ['end', false, true], id);
+    const detail = splits(parseTable(text, HEADERS.unknowns))[0]?.detail ?? '';
+    assert.ok(detail.startsWith('the text below the table at line 5 that the checks read is not shown as Markdown on GitHub: '), `${id}: ${detail}`);
+    assert.ok(refusal(text).includes('is not shown as Markdown on GitHub'), id);
+  }
+  for (const [id, below] of [
+    ['copy', ['', '<!--', U_TABLE, uRow('U-01', 'OPEN'), '-->']],
+    ['its own line', ['<!-- prettier-ignore-end -->']],
+    ['past text', ['', 'Text.', '', FENCE, 'More text.', FENCE]],
+  ]) {
+    const text = page([closedTable, ...below, '', 'The end.'].join(LF));
+    assert.equal(tableHidden(text, HEADERS.unknowns), null, id);
   }
 });
 

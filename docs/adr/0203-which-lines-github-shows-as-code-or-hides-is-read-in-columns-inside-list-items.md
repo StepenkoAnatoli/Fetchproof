@@ -2016,3 +2016,108 @@ Rejected alternatives:
 Trigger to revisit: as the amendments above; or a render where an `<svg>` or a `<math>` the stacks read as closed is
 open on GitHub; or a real file the stricter reading refuses; or a page where a delimiter row a carriage return alone
 ends on its line, under a later header, hides a table GitHub shows (K10's shape, `crHeaderAt`).
+
+## Amendment, 2026-11-27 - batch 6 of the reader gate and the re-review of c641676: a closed block below the table read that holds text, a paragraph's own element inside its own `<svg>`, the end tags that end a paragraph's element, the gfm rendering's stack past an integration point, an `<svg>` its parent's end tag closes, two readings that stack apart, a header led by a format character, and a control character in an ID
+
+The reader gate's sixth batch (G7, 2026-11-26, 2,000 random pages on c641676; ADR-0239, amended 2026-11-27) found two
+false passes of one class, and the peer's re-review of c641676 (2026-11-26) found C79-F1 (medium), C79-F2 (medium by
+class), C79-F3 (low, a regression of c641676) and C79-F4 to F9 (low), each with pages rendered in both modes. The
+owner decided on 2026-11-26 to fix them in one cluster and end the loop ("Fix it, then stop": the lead's decisions 25
+and 26, `fetchproof-reader-gate-g3-decisions.md`). The new refusals are decision 8's, which the freeze reads as checks:
+read either way, the freeze (ADR-0117) is lifted for these items by the owner's instruction of 2026-11-06 to do every
+fix the audits found (`fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words"), the owner's decisions of
+2026-11-08, and the owner's decision of 2026-11-26.
+
+- **A closed block below the table read that holds text** (batch 6, form (a) of decision 25; g3-b6-1603 and
+  g3-b6-1715, false passes in both modes). A fence, a `<pre>`, a comment or a `<script>` opened straight under the
+  table's last row and closed past the line after the table: GitHub shows nothing the block holds as Markdown, and the
+  reader cannot tell which line the file means to follow the table. Now a block GitHub closes - a fence, or an HTML
+  block of type 1 to 5 - that opens next below the table read, glued under its last row or past blank lines only, and
+  holds a line of text past its first that is not led by a `|`, refuses the end of the file (`end`, with `closed`, the
+  line of that text, and words of its own: "the text below the table at line N that the checks read is not shown as
+  Markdown on GitHub"). A block past a line of text or a heading is not: that line is what the file shows after the
+  table. A block that holds no line but a table's (a copy kept for the record) is class 3's, judged as before. The
+  line a block opens on is its own: `<!-- prettier-ignore-end -->` glued under a table, a common annotation, holds no
+  text past it (five frozen pages hold such a comment, judged). Over-refusals, named (ADR-0239): two frozen pages
+  (a `<SCRIPT` block the tagfilter writes out, and a fence in a list item past the table, the sentinel outside it),
+  g3-b6-1715 (a `<script>` GitHub writes out, its sentinel shown as text, form (b)), and three pages of batch 6 of the
+  same class, not joined.
+- **A start tag of a paragraph's own element inside its own `<svg>`** (C79-F1: FP1 to FP3, FP6, LU1, LU3, R5p, FPT1
+  and FPB1 false passes). In both renderings a raw `<p>` (a heading's own `<hN>`, a list item's `<li>`) read inside a
+  paragraph's own svg or math is an element of its name inside the svg, which takes the end tag GitHub writes for the
+  paragraph's element, so the svg stays open past the paragraph. Now each such start tag (by the browser's name in gfm,
+  libxml2's in markdown; not self-closed; not on the stack past a point) goes on a list of its own, `same`, not on
+  `inner`: a raw end tag of its name pops it where nothing the paragraph opened since stands above it, and ends
+  nothing (FP7, FP8); an own `</svg>` or `</math>` past it drops the entries it held (FPS1); while the list holds one,
+  the element's end leaves the svg open (`kept`, the words "where the `<p>` at line N inside it keeps the paragraph's
+  end from closing it"), and an end tag that ends the element leaves it open too (FPT1, hidden in markdown). In a list
+  item the list takes `<p>` and `<li>` both, as the reader cannot tell a tight list (`</li>`) from a loose one
+  (`</p>`). Named: FP4, FPL1, FPQ1, OD1P and LU1b, shown in both modes.
+- **The end tags that end a paragraph's element** (C79-F3, a regression of c641676: B1, B1b, B1d, B2 and B3 shown in
+  both modes and refused). An end tag of an element the paragraph did not open ended its element in both renderings.
+  Now it ends the element only where an element of its name may be open around it (`endsAround`): the element's own
+  end tag (`</p>`; in a heading any heading's), a container's GitHub writes around it (`blockquote`; `li`, `ul`, `ol`),
+  any in a footnote definition, libxml2's implied `html`, `body` and `head`, or a name the owner's raw HTML opened
+  before - its HTML blocks and every paragraph and heading before it, by both names, never cleared (`seen`, the safe
+  side). And a raw `<p>` in a paragraph, or a raw `<h1>` to `<h6>` in a heading, read while none of its own svg or math
+  is open, opens another element of the element's name that GitHub's end tag closes with what it holds (PP1, PS1 to
+  PS4c, shown in both modes): it takes the element's place (`fresh`). The breaker's fix as worded - in markdown only a
+  name the owner's earlier raw HTML opened - is not taken: it misses the element's own `</p>` and `</hN>`, a
+  container's end tag and a paragraph's own raw HTML, and judged PE1T, PE2T, BQ2 and OD2T, which hide in the markdown
+  rendering (decision 26); they stay refused.
+- **The gfm rendering's stack past an integration point** (C79-F2: A1, A2, A3, A3P, S-TD, S-SPAN, FORM and ENC1 false
+  passes in gfm; C79-F6: A4, A4b, A4p, A5 and A6b refused, shown in both modes). A `<p>` on the stack pops only at the
+  start tags at which the HTML standard's in-body rules close one (`P_CLOSERS`: not `<td>`, not `<form>`, `<table>` as
+  GitHub's no-quirks fragment reads it; ENDS_P stays the markdown rendering's superset). An `<annotation-xml>` is a
+  point only where its first attribute named `encoding`, read with the browser's tokenizer to the tag's real end, is
+  `text/html` or `application/xhtml+xml` (ASCII case-insensitive), or holds a character reference, or the tag runs past
+  its text (`htmlEncoded`). A point is one only in its namespace (`<foreignObject>`, `<desc>`, `<title>` in an svg; the
+  others in a math; a point where the reader cannot tell). A point closes only at an end tag whose `>` follows its name
+  (`endTight`). An end tag of `p`, `li`, `dd`, `dt`, `h1` to `h6` or an in-body block end tag pops through the HTML
+  elements above one of its name where none bounds its scope (`scopeDepth`: an `<object>` does, O1; a `<button>` a
+  `</p>`'s; `<ol>` and `<ul>` an `</li>`'s), any other end tag only its own top (O2). Where a paragraph's element is
+  on the stack (past a point), it ends only as those rules end it: at a start tag of `P_CLOSERS`, at its own end tag,
+  or at a block end tag that pops through it - never at "any other end tag" (S-TD, S-SPAN).
+- **An `<svg>` its parent's end tag closes** (C79-F4, a regression: K9B, K9B2, K9M0 and K9Mc0 shown in both modes, and
+  the body's table refused, in words that named the body's block as the footnote's). Now the end tag of the element an
+  HTML block opened last before the outermost svg or math it opens (`around`, the direct parent, by both names, while
+  no raw text is open) closes them all, as both renderings do, where neither stack holds an element inside them and no
+  element of its name was opened inside them (`inside`): AA1, an `<a>` inside the svg, and AD1, a `<div>` inside it,
+  stay refused. A footnote the carry takes the body's svg into is named as one GitHub "may write" inside it.
+- **Two readings of a block that stack apart, and both first void elements** (C79-F5: X1 hidden in markdown and judged;
+  K9M hidden in gfm and judged). Where a block is read two ways (`alt`), the merge kept the deeper stack, which may be
+  the one that blocks less. Now a stack the two readings build apart carries a `split` entry no end tag pops and past
+  which no svg or math closes, in words that name the block and the markup left open before it; X2, its control
+  (shown in both modes), is refused and named. And an owner keeps its first void element by the browser's name and its
+  first by the markdown rendering's alone, both merged from `alt` and both read by the footnote carry.
+- **A header led by a format character** (C79-F7: H1, shown one column off). K12 takes the format characters out of
+  the whole header line before it is split, so one before the first `|` - a cell of its own on GitHub - is named, in
+  words that say GitHub shows the names one column right.
+- **A control character in an ID or a Status** (C79-F8: E1, a vertical tab inside an ID; E2, U+0001 in an ID; false
+  passes in both modes). A C0 control but a tab, a line feed, a form feed or a carriage return, U+007F to U+009F, or a
+  noncharacter in a row's ID or Status cell is refused (`oddCell`), as one whose ID GitHub shows otherwise is
+  (ADR-0244): GitHub's gfm rendering showed each as U+FFFD, its markdown rendering dropped a C0 one and showed U+0092 as
+  U+FFFD. One in another cell, or one GitHub skips after a `|`, is not refused: no check reads it, and 14 frozen pages
+  hold a vertical tab so, which both modes show.
+- **The words** (C79-F9). ENDS_P's comment no longer calls it either rendering's set; the comments of `POINTS` and
+  `htmlEncoded`, the design note on the foreign state (the merge fails closed only with the `split`), `endHtml`'s merge
+  and `closesForeign`'s JSDoc say what the code does. The bullets of the amendment of 2026-11-15 read with this one:
+  "an end tag of an element it did not open (OD1)" is now an end tag of an element open around it, the list of what
+  keeps a paragraph's own svg open adds a start tag of the element's own name, the K9 carry reads both first void
+  elements and can refuse the body's tables in "may write" words, and K12 reads a format character before the first
+  `|` too.
+
+Rejected: naming K9B, K9B2, K9M0 and K9Mc0 as over-refusals instead of option 2 (they are README-shaped: an icon link
+whose `<svg>` lacks its end tag); option 2 as first worded, any element its block opened before the svg (AA1, AD1:
+false passes; and a count of opens misread `<a></a><svg>`); marking the owner unsure wherever the two readings' stacks
+differ (refuses X2 at its block, where the `split` refuses it only past an end tag the split keeps from closing);
+refusing a control character anywhere in a row (14 frozen pages GitHub shows, none read by a check); a form (a) that
+takes any closed block in the section (a fence after a line of text is the file's own), or only a glued one (the class
+is a block opened below the table, by decision 25's words), or a block's first line (`<!-- prettier-ignore-end -->`).
+
+The measure (the gate's rule, ADR-0239, amended 2026-11-27): 0 false passes over the frozen corpus of 6,999 pages,
+517 over-refusals, each named; on the batches outside it, read as amended, batch 6 0 false passes and 95 over-refusals
+of named classes, C79's leftovers 0 and 0. Real files: 0 of the seven roots' Markdown files read otherwise.
+
+Trigger to revisit: a page a review or a user shows that the reader judges while GitHub hides its table, in a shape of
+this amendment; or a real file the new refusals refuse.

@@ -1000,3 +1000,19 @@ Trigger to revisit: as the amendments above.
   they were.
 
 Trigger to revisit: as the amendments above.
+
+## Amendment, 2026-11-27 - batch 6 of the reader gate and the re-review of c641676: the writers write its shapes escaped, and refuse a file whose table the reader refuses for one
+
+- **Context.** Batch 6 of the reader gate and the peer's re-review of c641676 (ADR-0203 and ADR-0239, amended
+  2026-11-27) found a closed block below the table read that holds text, a paragraph's own element inside its own
+  `<svg>`, end tags that end a paragraph's element or do not, the gfm rendering's stack past an integration point, an
+  `<svg>` its parent's end tag closes, two readings of a block that stack apart, a header led by a format character,
+  and a control character in an ID, which the reader read otherwise than GitHub. The reader refuses each now, or judges
+  it where GitHub shows it.
+- **Decision: no change to what the writers write.** Decision 1 covers the raw HTML: a cell the kit writes carries
+  each `<` escaped, so none of these shapes is one a writer makes; a block below the table, a header and a paragraph
+  are the file's own. A control character in a cell is the caller's text: the reader refuses a row only where one
+  is in its ID or its Status. `appendRow` refuses (`TABLE_HIDDEN`) a file whose table the
+  reader now refuses, through `writeCheck`, and leaves it as it was (corpus.test.mjs: H1, and the blocks of batch 6),
+  in the words of the reader's refusal: a closed block below the table in words of its own ("the text below the table
+  at line N that the checks read is not shown as Markdown on GitHub").

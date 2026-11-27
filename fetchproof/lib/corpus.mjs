@@ -1507,13 +1507,17 @@ const selfCloses = (text, start, end) => {
 // line, depth, next }`, so a push or a pop is one step and two readings share what they read alike): in the markdown
 // rendering an element of libxml2's higher end priority (`block`) and an svg or a math opened inside one (`level`); in the
 // gfm rendering an integration point (`point`), an element past one (`html`), and an svg or a math opened past one
-// (`level`). An end tag of an svg or a math closes one where the stack lets it (`innerEnd`), else nothing, and the first
-// it kept from closing one is `stuck`, for the words. `end` holds, for each name, the 1-based line of the last end tag
-// that closed one in the markdown rendering alone; `ended`, whether the HTML block that opened the outermost one has
-// ended; `tag`, the name of a start tag read up to its `>`, which a `/` there closes, and `undo`, the renderings whose
-// stack it pushed onto as a `/` there takes back (`feedHtml`). Counted, not stacked: one an end tag of the other name
-// closes with the element it is in stays counted open (X4F, which GitHub's gfm rendering shows; the safe side), and an
-// end tag the stacks cannot place closes nothing - only ever more open, never less (C68-F2: fail closed, one step a tag).
+// (`level`); and where the two readings of one HTML block stack apart, a `split` (`foreignSplit`). An end tag of an svg
+// or a math closes one where the stack lets it (`innerEnd`), else nothing, and the first it kept from closing one is
+// `stuck`, for the words. `end` holds, for each name, the 1-based line of the last end tag that closed one in the
+// markdown rendering alone; `ended`, whether the HTML block that opened the outermost one has ended; `tag`, the name of a
+// start tag read up to its `>`, which a `/` there closes, and `undo`, the renderings whose stack it pushed onto as a `/`
+// there takes back (`feedHtml`); `around`, the element the block opened last before the outermost one, whose end tag
+// closes them all in both renderings where no stack holds an element inside them and no element of its name was opened
+// inside them (`inside`; the re-review of c641676, C79-F4). Counted, not stacked: any other end tag of an element around
+// one, which may close it with that element, leaves it counted open (X4F, which GitHub's gfm rendering shows; the safe
+// side), and an end tag the stacks cannot place closes nothing - only ever more open, never less (C68-F2: fail closed,
+// one step a tag; the merge of two readings fails closed only with the `split`, C79-F5, and `foreignMax` alone did not).
 // Each change makes a new object, as the block read from text as well (`alt`) starts from the same one.
 const RENDERINGS = ['gfm', 'markdown'];
 const NONE_OPEN = { svg: null, math: null };
@@ -1523,16 +1527,113 @@ const NO_FOREIGN = { open: { gfm: NONE_OPEN, markdown: NONE_OPEN }, end: {}, end
 // to 190, head, body and html 200 and over), past which its end tag closes nothing in the markdown rendering (LP1, LT2).
 const OVER_SVG = new Set(['div', 'td', 'th', 'tr', 'thead', 'tbody', 'tfoot', 'table', 'head', 'body', 'html']);
 // The HTML integration points of the HTML standard's tree builder, as the browser names them: past one, a start tag opens
-// an HTML element (LP5, LM5). An `<annotation-xml>` is one only with an HTML encoding (`htmlEncoded`; LA1).
+// an HTML element (LP5, LM5). Each is one only as an element of its own namespace - `<foreignObject>`, `<desc>` and
+// `<title>` in an svg, the others in a math (`pointIn`): a `<desc>` in a math is a MathML element, past which `</math>`
+// closes it (the re-review of c641676, C79-F6: A6b, shown in both modes) - and an `<annotation-xml>` only with an HTML
+// encoding (`htmlEncoded`; LA1).
 const POINTS = new Set(['foreignobject', 'desc', 'title', 'mi', 'mo', 'mn', 'ms', 'mtext', 'annotation-xml']);
-// The start tags that end an open `<p>`, as either reading may (the HTML standard's "close a p element", libxml2's
-// start-tag auto-close): cmark-gfm's block tags, and those that start raw text or code.
+const SVG_POINTS = new Set(['foreignobject', 'desc', 'title']);
+// The start tags that may end a paragraph's open `<p>` (`closesForeign`), for the markdown rendering and wherever more is
+// the safe side: cmark-gfm's block tags, and those that start raw text or code. It is a superset: the HTML standard's in-body
+// rules close a `<p>` at fewer (`P_CLOSERS`), and libxml2's start-tag auto-close at some of the rest - a `<td>`, a `<tr>`,
+// a `<title>` - not at an `<option>`, a `<legend>` or a `<frame>` (the re-review of c641676, C79-F2 and F9: it was said to be
+// either reading's set, and the gfm rendering's stack popped a `<p>` at a `<td>` GitHub ignores).
 const ENDS_P = new Set([...HTML_BLOCK_TAGS, 'pre', 'listing', 'xmp', 'plaintext', 'hgroup', 'search']);
-// Whether the `<annotation-xml>` start tag at `k` of `text` may carry an encoding: one closed on its line with no
-// `encoding` in it does not; one that runs on past the line may (the safe side).
+// The start tags at which the HTML standard's in-body rules close an open `<p>` (in button scope), as GitHub's gfm rendering
+// reads them past an integration point: the block tags of the "close a p element" step, the headings, `<pre>`, `<listing>`,
+// `<xmp>`, `<plaintext>`, `<li>`, `<dd>`, `<dt>` and `<table>` (in no-quirks mode, as GitHub's fragment is: T-QUIRKS shown in
+// gfm). Not `<form>`, which closes none while an earlier `<form>` is open (FORM, hidden in gfm), and not `<td>` (A1, S-TD),
+// `<option>` or the other cmark-gfm block tags, which close none (the re-review of c641676, C79-F2, rendered 2026-11-26).
+const P_CLOSERS = new Set(['address', 'article', 'aside', 'blockquote', 'center', 'details', 'dialog', 'dir', 'div', 'dl', 'fieldset',
+  'figcaption', 'figure', 'footer', 'header', 'hgroup', 'main', 'menu', 'nav', 'ol', 'p', 'search', 'section', 'summary', 'ul',
+  'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre', 'listing', 'xmp', 'plaintext', 'li', 'dd', 'dt', 'table']);
+// ASCII lower case, as the HTML standard compares an attribute's value (`toLowerCase` folds more: the Kelvin sign is `k`).
+const asciiLower = (text) => text.replace(/[A-Z]/g, (c) => c.toLowerCase());
+// Whether the `<annotation-xml>` start tag at the `<` at `k` of `text` is an HTML integration point, as the HTML standard's
+// tree builder reads one: its first attribute named `encoding`, in any letter case, holds `text/html` or
+// `application/xhtml+xml`, ASCII case-insensitively. The tag is read with the browser's tokenizer to the `>` that ends it,
+// past quoted values - a `>` in one ends no tag, and the encoding past it was missed (A2) - and any `encoding` counted
+// before (A4's MathML-Content, shown in both modes). A value that holds a character reference, which the browser decodes,
+// and a tag that runs on past `text`, are read as one: the safe side (ENC1; the re-review of c641676, C79-F2 and F6).
 const htmlEncoded = (text, k) => {
-  const end = text.indexOf('>', k);
-  return end < 0 || /encoding/i.test(text.slice(k, end));
+  const attrs = new Map();
+  let i = k + 1;
+  while (i < text.length && !HTML_WHITE(text[i]) && text[i] !== '/' && text[i] !== '>') i += 1;
+  let name = null;
+  let value = '';
+  let quote = '';
+  let state = 'before';
+  const done = () => {
+    if (name !== null && !attrs.has(name)) attrs.set(name, value);
+    name = null;
+    value = '';
+  };
+  const judge = () => {
+    done();
+    const v = attrs.get('encoding');
+    if (v === undefined) return false;
+    return v.includes('&') || asciiLower(v) === 'text/html' || asciiLower(v) === 'application/xhtml+xml';
+  };
+  for (; i < text.length; i += 1) {
+    const c = text[i];
+    if (state === 'before') {
+      if (HTML_WHITE(c)) continue;
+      if (c === '/') state = 'self';
+      else if (c === '>') return judge();
+      else { name = asciiLower(c); state = 'name'; }
+    } else if (state === 'name') {
+      if (HTML_WHITE(c)) state = 'after';
+      else if (c === '/') { done(); state = 'self'; }
+      else if (c === '>') return judge();
+      else if (c === '=') state = 'value';
+      else name += asciiLower(c);
+    } else if (state === 'after') {
+      if (HTML_WHITE(c)) continue;
+      if (c === '/') { done(); state = 'self'; }
+      else if (c === '=') state = 'value';
+      else if (c === '>') return judge();
+      else { done(); name = asciiLower(c); state = 'name'; }
+    } else if (state === 'value') {
+      if (HTML_WHITE(c)) continue;
+      if (c === '"' || c === "'") { quote = c; state = 'quoted'; }
+      else if (c === '>') return judge();
+      else { value = c; state = 'bare'; }
+    } else if (state === 'quoted') {
+      if (c === quote) { done(); state = 'past'; } else value += c;
+    } else if (state === 'past') {
+      if (HTML_WHITE(c)) state = 'before';
+      else if (c === '/') state = 'self';
+      else if (c === '>') return judge();
+      else { state = 'before'; i -= 1; }
+    } else if (state === 'bare') {
+      if (HTML_WHITE(c)) { done(); state = 'before'; }
+      else if (c === '>') return judge();
+      else value += c;
+    } else if (c === '>') return judge();
+    else { state = 'before'; i -= 1; }
+  }
+  return true;
+};
+// Whether the start tag `name` at the `<` at `k` of `text`, read in GitHub's gfm rendering inside an svg or a math and past
+// no integration point, opens one: by its namespace - an svg's where the innermost element open there is one (`ns`), a
+// math's where it is a math; where the reader cannot tell which (`ns` null: both are counted open, none on top of the
+// stack), any of `POINTS` is read as one, the safe side.
+const pointIn = (name, ns, text, k) => {
+  if (!POINTS.has(name)) return false;
+  if (SVG_POINTS.has(name)) return ns !== 'math';
+  if (name === 'annotation-xml') return ns !== 'svg' && htmlEncoded(text, k);
+  return ns !== 'svg';
+};
+// The namespace of the innermost `<svg>` or `<math>` open in GitHub's gfm rendering past no integration point: the `level` on
+// top of the stack `top`, else the one name of the elements counted open (`svg`, `math`, counts), or null where both are.
+const nsOf = (top, svg, math) => (top?.kind === 'level' ? top.name : svg && !math ? 'svg' : math && !svg ? 'math' : null);
+// Whether the end tag at the `</` at `k` of `text` has its `>` straight after its name (the name as written, in any letter
+// case). GitHub's gfm rendering closes a foreign element - an svg's or a math's, an integration point - only at such an end
+// tag (`foreignEnd`; the reader gate's batch 4: `</svg >`; the re-review of c641676, C79-F2: `</foreignObject >`, A3, A3P).
+const endTight = (text, k) => {
+  let e = k + 2;
+  while (e < text.length && !HTML_WHITE(text[e]) && text[e] !== '/' && text[e] !== '>') e += 1;
+  return text[e] === '>';
 };
 // `f` with `k` more of `name` open in rendering `r`, given `at`'s `line`, `said` and `by` where none was open.
 const foreignMore = (f, r, name, k, at) => {
@@ -1552,17 +1653,74 @@ const foreignIn = (f, r) => Boolean(f && (f.open[r].svg || f.open[r].math));
 // `f` with `name` pushed on rendering `r`'s stack as a `kind` at the 1-based line `line`, or with its top popped.
 const innerPush = (f, r, name, kind, line) => {
   const top = f.inner[r];
-  return { ...f, inner: { ...f.inner, [r]: { name, kind, line, depth: (top?.depth ?? 0) + 1, next: top } } };
+  const depth = (top?.depth ?? 0) + 1;
+  const node = { name, kind, line, depth, next: top };
+  if (r === 'gfm' && kind === 'html') node.near = nearOf(top, name, depth);
+  return { ...f, inner: { ...f.inner, [r]: node } };
 };
 const innerPop = (f, r) => ({ ...f, inner: { ...f.inner, [r]: f.inner[r].next } });
+// The elements that bound the scope an in-body end tag pops through in the HTML standard (`has an element in scope`), past
+// an integration point; a `<button>` bounds a `</p>`'s (button scope) and an `<ol>` or a `<ul>` an `</li>`'s (list item
+// scope). The points themselves bound it too, and the stack holds no other foreign element but a `level`.
+const SCOPE_BOUNDS = new Set(['applet', 'caption', 'html', 'marquee', 'object', 'table', 'td', 'th', 'template']);
+// The end tags whose in-body rule pops through to an HTML element of their name in scope: `</p>`, `</li>`, `</dd>`, `</dt>`,
+// a heading's (to any heading), and the block end tags.
+const BLOCK_ENDS = new Set(['address', 'article', 'aside', 'blockquote', 'button', 'center', 'details', 'dialog', 'dir', 'div', 'dl',
+  'fieldset', 'figcaption', 'figure', 'footer', 'header', 'hgroup', 'listing', 'main', 'menu', 'nav', 'ol', 'pre', 'search', 'section',
+  'summary', 'ul', 'p', 'li', 'dd', 'dt', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
+const HEADING_NAME = /^h[1-6]$/;
+// `f` with the gfm rendering's stack popped as an end tag of the element `name` pops it there (`tight`, its `>` straight
+// after its name): an integration point on top of its name only at a tight end tag, as GitHub closes a foreign element
+// (`</foreignObject >` closes none: the re-review of c641676, C79-F2, A3); an HTML element on top of its name; and, for the
+// end tags of `BLOCK_ENDS`, the HTML elements above one of their name (any heading for a heading's) where none of them
+// bounds the scope - a `</div>` past a `<span>` closed both on GitHub, where the stack kept the svg open (C79-F6: A5, shown
+// in both modes). Any other end tag pops its own top only, and none pops past a point or a level: the safe side.
+const gfmEndPop = (f, name, tight) => {
+  const top = f.inner.gfm;
+  if (!top || top.kind === 'level') return f;
+  if (top.kind === 'point') return top.name === name && tight ? innerPop(f, 'gfm') : f;
+  if (top.name === name) return innerPop(f, 'gfm');
+  let g = f;
+  for (let d = scopeDepth(top, name); d > 0; d -= 1) g = innerPop(g, 'gfm');
+  return g;
+};
+// How deep in the gfm rendering's stack from `top` (1 on top) stands the HTML element an end tag `name` of `BLOCK_ENDS`
+// pops through to, past HTML elements none of which bounds its scope, or 0 where none does (`gfmEndPop`, `closesForeign`).
+// Each html entry holds the depth of the nearest such element of each name in the run of html entries it tops (`near`),
+// so the look-up is one step: a walk down the stack at each end tag took time in the square of the elements open (the
+// re-review of c641676, C79-F6, as first fixed: 8,000 end tags of an element open nowhere past 8,000 open elements).
+const scopeDepth = (top, name) => {
+  if (!BLOCK_ENDS.has(name) || top?.kind !== 'html') return 0;
+  const at = top.near[HEADING_NAME.test(name) ? HEADING_KEY : name];
+  return at === undefined ? 0 : top.depth - at + 1;
+};
+// The `near` of an html entry `name` at depth `depth` pushed on `below`: the entry below's where it is an html one, with
+// this one's depth for its name (any heading under one key, as any heading's end tag pops to any heading), none past an
+// element that bounds every scope, no `p` past a `<button>` and no `li` past an `<ol>` or a `<ul>`. One that changes
+// nothing shares the map below it, so a push copies a map of at most the names of `BLOCK_ENDS` at most.
+const HEADING_KEY = '#heading';
+const NO_NEAR = Object.freeze({});
+const nearOf = (below, name, depth) => {
+  if (SCOPE_BOUNDS.has(name)) return NO_NEAR;
+  const base = below?.kind === 'html' ? below.near : NO_NEAR;
+  const cut = name === 'button' ? 'p' : name === 'ol' || name === 'ul' ? 'li' : null;
+  if (!BLOCK_ENDS.has(name) && !cut) return base;
+  const near = { ...base };
+  if (cut) delete near[cut];
+  if (BLOCK_ENDS.has(name)) near[HEADING_NAME.test(name) ? HEADING_KEY : name] = depth;
+  return near;
+};
 // What a start tag does to the stacks of `f`, whose svg and math elements are open in each rendering where `open` says: the
 // tag read by the browser's name `name` and the markdown rendering's `md`, at the `<` at `k` of `text`, the 1-based line
-// `line`. Returns `[f, undo, did]`, `undo` the renderings whose push a `/` before its `>` takes back, `did` what it pushed
-// on each stack (`push`, the kind) and popped (`pop`), for a paragraph's own (`closesForeign`). In the markdown rendering,
+// `line`; `own`, the counts of a paragraph's own svg and math elements open in the gfm rendering, which `f` does not hold
+// yet. Returns `[f, undo, did]`, `undo` the renderings whose push a `/` before its `>` takes back, `did` what it pushed on
+// each stack (`push`, the kind) and popped (`pop`), for a paragraph's own (`closesForeign`). In the markdown rendering,
 // inside one open, an svg or a math (`level`) or an element of higher end priority (`block`). In the gfm rendering, past an
 // integration point or an element past one, an svg or a math (`level`) or any other element but a void one (`html`) - a
-// `<p>` on top closed first by a start tag that closes one; elsewhere inside one, an integration point (`point`).
-const innerStart = (f, open, name, md, text, k, line) => {
+// `<p>` on top closed first by a start tag the HTML standard's in-body rules close one at (`P_CLOSERS`: cmark-gfm's block
+// tags popped it at a `<td>` GitHub ignores, the re-review of c641676, C79-F2: A1); elsewhere inside one, an integration
+// point of the namespace open there (`point`, `pointIn`).
+const innerStart = (f, open, name, md, text, k, line, own = null) => {
   const undo = {};
   const did = { gfm: { push: null, pop: false }, markdown: { push: null, pop: false } };
   if (open.markdown && (FOREIGN.has(md) || OVER_SVG.has(md))) {
@@ -1577,13 +1735,13 @@ const innerStart = (f, open, name, md, text, k, line) => {
         did.gfm.push = 'level';
         undo.gfm = true;
       } else if (!VOID.has(name)) {
-        if (top.kind === 'html' && top.name === 'p' && ENDS_P.has(name)) {
+        if (top.kind === 'html' && top.name === 'p' && P_CLOSERS.has(name)) {
           f = innerPop(f, 'gfm');
           did.gfm.pop = true;
         }
         did.gfm.push = 'html';
       }
-    } else if (POINTS.has(name) && (name !== 'annotation-xml' || htmlEncoded(text, k))) {
+    } else if (pointIn(name, nsOf(top, (f.open.gfm.svg?.n ?? 0) + (own?.svg ?? 0), (f.open.gfm.math?.n ?? 0) + (own?.math ?? 0)), text, k)) {
       did.gfm.push = 'point';
       undo.gfm = true;
     }
@@ -1609,7 +1767,7 @@ const innerEnd = (f, r, name) => {
 };
 // `f`, where the end tag of an svg or a math `end` at the 1-based line `line` closes none in rendering `r` past the top of
 // its stack: the first such of each rendering is kept, with the element on top that kept it from closing one (`stuck`).
-const stuckAt = (f, r, line, end) => (f.stuck?.[r] ? f : { ...f, stuck: { ...f.stuck, [r]: { line, end, name: f.inner[r].name, at: f.inner[r].line } } });
+const stuckAt = (f, r, line, end) => (f.stuck?.[r] ? f : { ...f, stuck: { ...f.stuck, [r]: { line, end, name: f.inner[r].name, at: f.inner[r].line, ...(f.inner[r].kind === 'split' ? { split: f.inner[r].from } : {}) } } });
 // The outermost element `f` holds open in rendering `r`, `[name, { n, line, said, by }]`, or null.
 const foreignLead = (f, r) => {
   const { svg, math } = f.open[r];
@@ -1628,6 +1786,28 @@ const foreignMax = (a, b) => {
     inner[r] = deeper(a.inner[r], b.inner[r]);
   }
   return { ...a, open, inner, end: { ...b.end, ...a.end }, stuck: { ...b.stuck, ...a.stuck } };
+};
+// Whether two stacks of one rendering hold the same entries down to the node they share.
+const sameStack = (x, y) => {
+  for (; x !== y; x = x.next, y = y.next) if (!x || !y || x.name !== y.name || x.kind !== y.kind) return false;
+  return true;
+};
+// The two readings of the HTML block at the 1-based line `line`, read from the markup left open at line `from` and from text
+// (`endHtml`): `foreignMax`, and where their stacks of a rendering differ, a `split` entry on top of the deeper one, which
+// no end tag pops and past which none closes an svg or a math (`innerEnd`). GitHub follows one reading and the reader
+// cannot tell which: the deeper stack is the one that blocks less where the other's `block` keeps an end tag from closing
+// (the re-review of c641676, C79-F5: X1, hidden in the markdown rendering, was judged; X2, its control, shown in both
+// modes, is refused with it).
+const foreignSplit = (a, b, line, from) => {
+  const f = foreignMax(a, b);
+  if (!a || !b || a === b) return f;
+  let g = f;
+  for (const r of RENDERINGS) {
+    if (sameStack(a.inner[r], b.inner[r])) continue;
+    const top = g.inner[r];
+    g = { ...g, inner: { ...g.inner, [r]: { name: 'split', kind: 'split', line, from, depth: (top?.depth ?? 0) + 1, next: top } } };
+  }
+  return g;
 };
 // The record a void element `hit` in an HTML block makes past the elements `f` holds open (`foreign`), or a thematic break
 // (`hit` null): the outermost one open, with `same` where the block that opened it holds the void element, `by` where a
@@ -1654,16 +1834,23 @@ const foreignRecord = (f, hit) => {
 // `f` as the markdown rendering holds it, where it holds one open there: for a void element by that rendering's name alone.
 const markdownOnly = (f) => (foreignIn(f, 'markdown') ? { ...f, open: { gfm: NONE_OPEN, markdown: f.open.markdown } } : null);
 
+// Where a paragraph or a heading stands, for `closesForeign`: `around`, the end tags of the containers GitHub writes around
+// it (`blockquote`; `li`, `ul` and `ol`); `item`, whether its innermost container is a list item; `note`, whether it is in a
+// footnote definition; `seen`, the names of the start tags its owner's raw HTML has read before it.
+const NO_WHERE = { around: new Set(), item: false, note: false, seen: new Set() };
 // What the raw HTML of a paragraph's `text` (or a heading's, `heading` its level) - its lines `lines`, 0-based - read with
 // the link reference definitions known so far (`refmap`), leaves open of the elements `f` holds open (`foreign`, or null)
 // and of those it opens itself. GitHub writes the paragraph's tags as they stand inside its `<p>` (or the heading's tag),
 // and its `</p>` closes what the paragraph opened inside it (W8: `Text <svg> more`, then `<hr>`, shown in both modes on
 // 2026-11-10) - but not what it opened once that element had ended: past a raw `</p>` (in a heading any heading's end tag),
-// a start tag that closes a `<p>` while none of its own svg or math elements is open, an end tag of an element it did not
-// open, or an end tag that closed one `f` holds, and the `<p>` with it (the re-review of 4b51608, C60-F1; of 287c45e,
-// C68-F4: PE1, PE2, PD2, OD1, SE2 and PI1 hidden in both modes, H2E in gfm) - nor what the end tag cannot reach past an
-// element the paragraph opened inside its own svg, of higher end priority in the markdown rendering (PD1) or an
-// integration point in the gfm one (`blocks`; C68-F2). So an end tag closes the paragraph's own element of its name first,
+// a start tag that closes a `<p>` while none of its own svg or math elements is open (but one of the element's own name,
+// which opens another GitHub's end tag closes: PP1, PS4), an end tag of an element open around it - a container's, one the
+// owner's raw HTML opened before (`endsAround`; an end tag of an element open nowhere ends nothing: the re-review of
+// c641676, C79-F3, B1 to B3) - or an end tag that closed one `f` holds, and the `<p>` with it (the re-review of 4b51608,
+// C60-F1; of 287c45e, C68-F4: PE1, PE2, PD2, OD1, SE2 and PI1 hidden in both modes, H2E in gfm) - nor what the end tag
+// cannot reach past an element the paragraph opened inside its own svg, of higher end priority in the markdown rendering
+// (PD1) or an integration point in the gfm one (`blocks`; C68-F2), or past a start tag of the element's own name inside
+// it, which takes GitHub's end tag (`same`; C79-F1: FP1 to FP3, FP6). So an end tag closes the paragraph's own element of its name first,
 // and only past those one `f` holds, as the stacks let it (`innerEnd`); what the paragraph opens and leaves open so is open
 // past it, named after the element whose end tag ended the paragraph's, or by its own line (`by`). A start tag closes itself
 // by the browser's rule (`selfCloses`), as it does in the markdown rendering. GitHub writes an image's text escaped, and an
@@ -1672,7 +1859,7 @@ const markdownOnly = (f) => (foreignIn(f, 'markdown') ? { ...f, open: { gfm: NON
 // the paragraph opens is open past it then (IM1, PI1), while `![logo](x.png) <svg width="16"></svg>` closes its svg at the
 // `</p>` (IS1, shown). A span the tagfilter writes out is no tag. An end tag the markdown rendering alone closes one at is
 // kept (`end`, its line).
-function closesForeign(text, f, refmap, lines, heading = 0) {
+function closesForeign(text, f, refmap, lines, heading = 0, where = NO_WHERE) {
   if (!text.includes('<')) return f;
   const spans = [];
   footnoteRefs(text, refmap, spans);
@@ -1687,24 +1874,49 @@ function closesForeign(text, f, refmap, lines, heading = 0) {
   const blocks = { gfm: 0, markdown: 0 };
   const scoped = { gfm: false, markdown: false };
   const popped = { gfm: null, markdown: null };
-  const opened = new Map();
+  const opened = { gfm: new Map(), markdown: new Map() };
+  // The start tags named as the element GitHub writes the text in, read inside its own svg or math: each takes the end tag
+  // GitHub writes for that element, which closes nothing more (`same`: its name, line, how many of its own elements were open
+  // and how many entries the paragraph had on the stack; the re-review of c641676, C79-F1). In a list item, `<li>` too: a
+  // tight list writes `</li>` where a loose one writes `</p>`, and the reader cannot tell which (LU1, LU3).
+  const same = { gfm: [], markdown: [] };
+  const sameNames = heading ? new Set([`h${heading}`]) : where.item ? new Set(['p', 'li']) : new Set(['p']);
+  const ownCount = (r) => own[r].svg + own[r].math;
   let w = f ?? { ...NO_FOREIGN, ended: true };
   const ownIn = (r) => own[r].svg > 0 || own[r].math > 0;
+  // An entry of the paragraph's off the stack, and with it the start tags of its element's name it held (`same`, kept in
+  // the order of their entries and of their own elements, so what goes is a run at its end: one step a tag).
+  const unmine = (r) => {
+    if (mine[r].length && mine[r].pop()) blocks[r] -= 1;
+    while (same[r].length && same[r][same[r].length - 1].at > mine[r].length) same[r].pop();
+  };
   const pop = (r) => {
     w = innerPop(w, r);
-    if (mine[r].length && mine[r].pop()) blocks[r] -= 1;
+    unmine(r);
   };
   // Past an integration point the gfm rendering writes the paragraph's element as an HTML element, which an end tag of
   // the paragraph does not pass: an outer element's end tag closes nothing there (`x </svg> y` past a `<foreignObject>`).
+  // There it ends only as the HTML standard's in-body rules end it (`onStack`).
+  let onStack = false;
   if (w.inner.gfm && w.inner.gfm.kind !== 'level') {
     w = innerPush(w, 'gfm', heading ? `h${heading}` : 'p', 'html', lines[0] + 1);
     mine.gfm.push(false);
+    onStack = true;
   }
-  // The paragraph's element ends: what it holds closes with it, but past an entry that keeps its end tag from passing.
+  // Whether an end tag `n` the paragraph did not open may end its element, in GitHub's markdown rendering, and in its gfm
+  // one where the element is not on the stack (fail closed): its own end tag - `</p>`, in a heading any heading's (H2E) -
+  // the end tag of a container GitHub writes around it (`where.around`: BQ2 `> x </blockquote><svg> y`, hidden in the
+  // markdown rendering), any in a footnote, whose body's elements are open around it, libxml2's implied `html`, `body` and
+  // `head`, and the name of an element the owner's raw HTML opened before (`where.seen`, never cleared: OD2T's `<div>` a
+  // paragraph opened). Any other end tag closes nothing around it in either rendering (the re-review of c641676, C79-F3:
+  // B1, B2, B3, shown in both modes, were refused).
+  const endsAround = (n) => (heading ? HEADING_NAME.test(n) : n === 'p') || where.around.has(n) || where.note || n === 'html' || n === 'body' || n === 'head' || where.seen.has(n);
+  // The paragraph's element ends: what it holds closes with it, but past an entry that keeps its end tag from passing, or
+  // while a start tag of its name inside its own svg holds GitHub's end tag (`same`: FPT1, hidden in the markdown rendering).
   const ended = (r) => {
     if (scoped[r]) return;
     scoped[r] = true;
-    if (blocks[r]) return;
+    if (blocks[r] || same[r].length) return;
     own[r] = { svg: 0, math: 0 };
     while (mine[r].length) pop(r);
   };
@@ -1729,13 +1941,16 @@ function closesForeign(text, f, refmap, lines, heading = 0) {
             if (own[r][named] || w.open[r][named]) w = stuckAt(w, r, line, named);
             continue;
           }
-          for (let d = (w.inner[r]?.depth ?? 0) - (next.inner[r]?.depth ?? 0); d > 0; d -= 1) if (mine[r].length && mine[r].pop()) blocks[r] -= 1;
+          for (let d = (w.inner[r]?.depth ?? 0) - (next.inner[r]?.depth ?? 0); d > 0; d -= 1) unmine(r);
           w = next;
-          if (own[r][named] > 0) own[r][named] -= 1;
-          else if (w.open[r][named]) {
+          if (own[r][named] > 0) {
+            own[r][named] -= 1;
+            while (same[r].length && same[r][same[r].length - 1].own > ownCount(r)) same[r].pop();
+          } else if (w.open[r][named]) {
             popped[r] ??= w.open[r][named];
             w = foreignLess(w, r, named, true);
             own[r] = { svg: 0, math: 0 };
+            same[r] = [];
             scoped[r] = true;
           } else continue;
           if (how === 'markdown') w = { ...w, end: { ...w.end, [named]: line } };
@@ -1744,34 +1959,83 @@ function closesForeign(text, f, refmap, lines, heading = 0) {
       }
       const name = tagName(text, start + 2);
       const md = mdName(text, start + 2);
+      const done = { gfm: null, markdown: null };
       if (!past) {
+        // One of the element's name the paragraph's svg holds takes it, where nothing the paragraph opened since is open
+        // above it, and ends nothing (`same`; FP7, FP8 shown in both modes).
+        for (const r of RENDERINGS) {
+          const last = same[r][same[r].length - 1];
+          if (last && last.name === (r === 'gfm' ? name : md) && last.at === mine[r].length) {
+            same[r].pop();
+            done[r] = 'same';
+          }
+        }
         // An end tag of an element on top of a stack pops it: in the markdown rendering one an HTML block opened as well,
         // which ends the paragraph's element too, as its end tag closes what it holds; in the gfm rendering only one the
-        // paragraph opened, and in a heading any heading's end tag the heading's own.
+        // paragraph opened - an integration point only at an end tag whose `>` follows its name (`endTight`; C79-F2:
+        // A3P) - and in a heading any heading's end tag the heading's own.
         const top = w.inner.markdown;
-        if (top?.kind === 'block' && top.name === md) {
+        if (!done.markdown && top?.kind === 'block' && top.name === md) {
           const outer = !mine.markdown.length;
           pop('markdown');
           if (outer) ended('markdown');
+          else done.markdown = 'stack';
         }
         const g = w.inner.gfm;
-        if (mine.gfm.length && g.kind !== 'level' && (g.name === name || (heading && /^h[1-6]$/.test(name) && /^h[1-6]$/.test(g.name)))) pop('gfm');
+        if (!done.gfm && mine.gfm.length && g.kind !== 'level' && (g.kind !== 'point' || endTight(text, start))
+          && (g.name === name || (heading && HEADING_NAME.test(name) && HEADING_NAME.test(g.name)))) {
+          const element = onStack && mine.gfm.length === 1;
+          pop('gfm');
+          if (element) ended('gfm');
+          else done.gfm = 'stack';
+        }
       }
-      if (!past && opened.get(name) > 0) opened.set(name, opened.get(name) - 1);
-      else if (!VOID.has(name) && !FOREIGN.has(name)) for (const r of RENDERINGS) ended(r);
+      for (const r of RENDERINGS) {
+        const n = r === 'gfm' ? name : md;
+        if (done[r] === 'same') continue;
+        if (!past && opened[r].get(n) > 0) {
+          opened[r].set(n, opened[r].get(n) - 1);
+          continue;
+        }
+        if (done[r] || VOID.has(n) || FOREIGN.has(name) || FOREIGN.has(md)) continue;
+        // Past an integration point, where the gfm rendering holds the element as an HTML element, an end tag ends it only
+        // where the in-body rules pop through it, to an element of its name below it in scope; never "any other end tag"
+        // (the re-review of c641676, C79-F2: S-SPAN, `</span>` then `</svg>` past a `<foreignObject>`, hidden in gfm).
+        if (r === 'gfm' && onStack) {
+          if (!scoped.gfm) {
+            const d = scopeDepth(w.inner.gfm, name);
+            if (d > 0 && d >= mine.gfm.length) ended('gfm');
+            else for (let j = 0; j < d; j += 1) pop('gfm');
+          }
+          continue;
+        }
+        if (endsAround(name) || endsAround(md)) ended(r);
+      }
       continue;
     }
     const name = tagName(text, start + 1);
     const md = mdName(text, start + 1);
     const self = selfCloses(text, start, end);
     // A start tag that closes a `<p>` ends the paragraph's element where it holds none of its own svg or math elements
-    // open, a heading's as well (the safe side: the browser leaves a heading open there).
-    if (ENDS_P.has(name) || ENDS_P.has(md)) for (const r of RENDERINGS) if (!ownIn(r)) ended(r);
+    // open, a heading's as well (the safe side: the browser leaves a heading open there) - in the gfm rendering, where the
+    // element is on the stack, only one the in-body rules close a `<p>` at (`P_CLOSERS`; C79-F2: S-TD's `<td>`). But one
+    // named as the element, `<p>` in a paragraph and `<h1>` to `<h6>` in a heading, opens another in its place, whose end
+    // tag GitHub's closes with what it holds, in both renderings (`fresh`; C79-F3: PP1 `The price sits in a <p> inside the
+    // <svg> badge.`, PS4 `## The <h2> tag and the <svg> icon`, shown in both modes, were refused).
+    const fresh = { gfm: false, markdown: false };
+    for (const r of RENDERINGS) {
+      if (ownIn(r)) continue;
+      const n = r === 'gfm' ? name : md;
+      if (!self && (heading ? HEADING_NAME.test(n) : n === 'p') && !blocks[r] && !same[r].length) {
+        scoped[r] = false;
+        fresh[r] = true;
+      } else if (r === 'gfm' && onStack ? P_CLOSERS.has(name) : ENDS_P.has(name) || ENDS_P.has(md)) ended(r);
+    }
     const open = { gfm: foreignIn(w, 'gfm') || ownIn('gfm'), markdown: foreignIn(w, 'markdown') || ownIn('markdown') };
-    const [next, undo, did] = innerStart(w, open, name, md, text, start, line);
+    const [next, undo, did] = innerStart(w, open, name, md, text, start, line, own.gfm);
     w = next;
     for (const r of RENDERINGS) {
-      if (did[r].pop && mine[r].length && mine[r].pop()) blocks[r] -= 1;
+      if (did[r].pop) unmine(r);
       if (!did[r].push) continue;
       if (self && undo[r]) {
         w = innerPop(w, r);
@@ -1787,15 +2051,24 @@ function closesForeign(text, f, refmap, lines, heading = 0) {
         if (!own[r][named]) ownAt[r][named] = line;
         own[r][named] += 1;
       }
-    } else if (!named && !self && !VOID.has(name)) opened.set(name, (opened.get(name) ?? 0) + 1);
+    } else if (!named && !self) {
+      for (const r of RENDERINGS) {
+        const n = r === 'gfm' ? name : md;
+        if (VOID.has(n)) continue;
+        if (ownIn(r) && sameNames.has(n) && !did[r].push) same[r].push({ name: n, line, own: ownCount(r), at: mine[r].length });
+        else if (!fresh[r]) opened[r].set(n, (opened[r].get(n) ?? 0) + 1);
+      }
+    }
   }
   // GitHub's end tag of the paragraph's element closes what it holds, unless the element has ended or an entry above it
   // keeps the end tag from passing: the paragraph's own elements are open past it then, and the topmost such entry, where
   // the element has not ended, is named for the words (`kept`: its remedy closes it, PD1).
   for (const r of RENDERINGS) {
-    if (scoped[r] || blocks[r]) {
+    if (scoped[r] || blocks[r] || same[r].length) {
+      const last = same[r][same[r].length - 1];
       let kept = null;
-      for (let e = w.inner[r], j = mine[r].length - 1; !scoped[r] && !kept && j >= 0; e = e.next, j -= 1) if (mine[r][j]) kept = { name: e.name, at: e.line };
+      for (let e = w.inner[r], j = mine[r].length - 1; !scoped[r] && !kept && j >= (last?.at ?? 0); e = e.next, j -= 1) if (mine[r][j]) kept = { name: e.name, at: e.line };
+      if (!scoped[r] && !kept && last) kept = { name: last.name, at: last.line };
       for (const name of FOREIGN) if (own[r][name]) w = foreignMore(w, r, name, own[r][name], popped[r] ?? { line: ownAt[r][name], said: name, by, kept });
     } else while (mine[r].length) pop(r);
   }
@@ -1919,13 +2192,25 @@ function feedHtml(owner, text, line, filter = true, whole = [text, 0]) {
           // `<div><svg><img src="x.png"><div></div>`, a `</p>`, a `</td>` - left tables GitHub hid judged (the re-review
           // of 4b51608, C60-F2). So it is read on the safe side: `<div><svg><img src="x.png"></div>`, shown in both modes
           // (the reader gate's batch 2, W4), is refused. An end tag of an element on top of a stack pops it, by the markdown
-          // rendering's name in that rendering and the browser's in the gfm one; and one of an svg or a math closes one only
-          // where the stack lets it (`innerEnd`), else nothing (the re-review of 287c45e, C68-F2: LP1, LP5).
+          // rendering's name in that rendering and the browser's in the gfm one - an integration point only at an end tag
+          // whose `>` follows its name, and a block's end tag through the HTML elements above one of its name in scope
+          // (`gfmEndPop`; the re-review of c641676, C79-F2 and F6); and one of an svg or a math closes one only where the
+          // stack lets it (`innerEnd`), else nothing (the re-review of 287c45e, C68-F2: LP1, LP5). And the end tag of an
+          // element this block opened before the svg or the math it left open closes them all, as both renderings do, where
+          // neither stack holds an element inside them and none of that name was opened inside them (`around`, `inside`;
+          // the re-review of c641676, C79-F4: K9B2, a README icon's `<svg>` the `</a>` around it closes, shown in both
+          // modes; AA1, an `<a>` inside the svg, and AD1, a `<div>` inside it, stay open).
           if (filter && owner.foreign) {
             let f = owner.foreign;
             const md = mdName(text, k + 2);
             if (f.inner.markdown?.kind === 'block' && f.inner.markdown.name === md) f = innerPop(f, 'markdown');
-            if (f.inner.gfm && f.inner.gfm.kind !== 'level' && f.inner.gfm.name === name) f = innerPop(f, 'gfm');
+            f = gfmEndPop(f, name, endTight(text, k));
+            if (!f.ended && md === name && f.around === name && !f.inside?.has(name) && !f.inner.gfm && !f.inner.markdown) {
+              owner.foreign = null;
+              leave(3);
+              i = k + 2;
+              continue;
+            }
             const closes = foreignEnd(text, k);
             if (closes) {
               const [named, how] = closes;
@@ -1941,6 +2226,20 @@ function feedHtml(owner, text, line, filter = true, whole = [text, 0]) {
               }
             }
             owner.foreign = f;
+          } else if (filter && owner.blockOpen?.stack.length) {
+            // An end tag pops the elements this block opened through the innermost of its name, by either name: one read
+            // closed that either rendering keeps open only keeps an svg from closing (`around`, C79-F4). The names are
+            // counted, so one of an element open nowhere costs a look-up, and each pop one step: a search at each end tag
+            // took time in the square of the elements open (the lead's run of C86: 8,000 `</i>` past 8,000 `<b>`).
+            const { stack: opens, count } = owner.blockOpen;
+            const md = mdName(text, k + 2);
+            if (count.get(name) > 0 || count.get(md) > 0) {
+              for (;;) {
+                const e = opens.pop();
+                for (const x of e.name === e.md ? [e.name] : [e.name, e.md]) count.set(x, count.get(x) - 1);
+                if (e.name === name || e.name === md || e.md === name || e.md === md) break;
+              }
+            }
           }
           leave(3);
           i = k + 2;
@@ -1969,14 +2268,32 @@ function feedHtml(owner, text, line, filter = true, whole = [text, 0]) {
           const named = foreignName(text, k + 1);
           const md = mdName(text, k + 1);
           let undo = null;
-          if (VOID.has(name) || VOID.has(md)) owner.voidAt ??= { line: line + 1, hit: VOID.has(name) ? name : md, markdown: !VOID.has(name) };
+          // The first void element by the browser's name, which is one by the markdown rendering's too, and the first by
+          // the markdown rendering's alone: the footnote carry reads both (the re-review of c641676, C79-F5: K9M, a
+          // `<br"x">` before a `<br>`, where the second was never read).
+          if (VOID.has(name)) owner.voidAt ??= { line: line + 1, hit: name, markdown: false };
+          else if (VOID.has(md)) owner.voidMd ??= { line: line + 1, hit: md, markdown: true };
           if (owner.foreign) {
             const open = { gfm: foreignIn(owner.foreign, 'gfm'), markdown: foreignIn(owner.foreign, 'markdown') };
             [owner.foreign, undo] = innerStart(owner.foreign, open, name, md, text, k, line + 1);
+            if (!named && !VOID.has(name)) {
+              owner.foreign.inside?.add(name);
+              owner.foreign.inside?.add(md);
+            }
+          } else if (!named && !VOID.has(name) && !VOID.has(md)) {
+            // The elements this block opens while no svg or math is open, by both names (`around`, C79-F4).
+            const opens = (owner.blockOpen ??= { stack: [], count: new Map() });
+            opens.stack.push({ name, md });
+            for (const x of md === name ? [name] : [name, md]) opens.count.set(x, (opens.count.get(x) ?? 0) + 1);
           }
           if (named) {
+            const outer = !owner.foreign;
             let f = owner.foreign ?? NO_FOREIGN;
             for (const r of RENDERINGS) f = foreignMore(f, r, named, 1, { line: line + 1, said: named });
+            // The element this block opened last and has not closed, where both readings name it alike and no raw text is
+            // open: the one the svg or the math is in (`around`), whose end tag closes it in both renderings.
+            const parent = owner.blockOpen?.stack[owner.blockOpen.stack.length - 1];
+            if (outer) f = { ...f, around: parent && parent.name === parent.md && !owner.raw ? parent.name : null, inside: new Set() };
             owner.foreign = { ...f, tag: named, undo };
           } else if (owner.foreign) {
             if (undo.gfm || undo.markdown) owner.foreign = { ...owner.foreign, undo };
@@ -2463,10 +2780,13 @@ export function hiddenLines(lines) {
     // block opens and leaves open with no void element after it waits for the next. The block read from text as well
     // (`alt`) - where what GitHub wrote since may have closed what an earlier block left open, as the `</li>` it writes past
     // a list item's `<?x` does - opens one, or reads a void element past one, as the browser then does: either reading's
-    // is kept (the reader gate's batch 3), and of the elements open, the greater count of each, and the deeper stack.
+    // is kept (the reader gate's batch 3), and of the elements open, the greater count of each, and the deeper stack, with a
+    // `split` on it where the two stacks differ, which nothing closes past (`foreignSplit`; the re-review of c641676, C79-F5:
+    // the deeper stack alone was the one that blocked less, X1). Each reading's first void element by each name is kept.
     if (owner.alt?.foreignHit) owner.foreignHit ??= owner.alt.foreignHit;
     if (owner.alt?.voidAt && !(owner.voidAt?.line <= owner.alt.voidAt.line)) owner.voidAt = owner.alt.voidAt;
-    owner.foreign = foreignMax(owner.foreign, owner.alt?.foreign ?? null);
+    if (owner.alt?.voidMd && !(owner.voidMd?.line <= owner.alt.voidMd.line)) owner.voidMd = owner.alt.voidMd;
+    owner.foreign = foreignSplit(owner.foreign, owner.alt?.foreign ?? null, tip.record.line, owner.alt?.left?.line ?? tip.record.line);
     if (owner.foreignHit) {
       owner.unsure ??= { ...owner.foreignHit, why: 'foreign' };
       owner.foreignHit = null;
@@ -2658,6 +2978,27 @@ export function hiddenLines(lines) {
   // of a paragraph GitHub may write with no tag before it (`tip.tight`) leaves its owner `unsure` from
   // there, unless it is a heading's (`heading`), which GitHub writes after its own tag (C37c-F1).
   const tightText = (at) => { innermost().unsure ??= { record: tip.tight, line: at + 1, why: 'tight' }; };
+  // Where a paragraph or a heading stands (`closesForeign`): the containers GitHub writes around it, and the names of the
+  // start tags its owner's raw HTML read before it (`seen`, by both readings, never cleared; the re-review of c641676,
+  // C79-F1 and F3).
+  const whereNow = () => {
+    const around = new Set();
+    let note = false;
+    for (const c of stack) {
+      if (c.type === 'quote') around.add('blockquote');
+      else if (c.type === 'item') for (const n of ['li', 'ul', 'ol']) around.add(n);
+      else if (c.type === 'footnote') note = true;
+    }
+    return { around, item: stack[stack.length - 1]?.type === 'item', note, seen: innermost().seen ?? NO_WHERE.seen };
+  };
+  const sawTags = (owner, text) => {
+    for (let k = text.indexOf('<'); k >= 0; k = text.indexOf('<', k + 1)) {
+      if (!/[A-Za-z]/.test(text[k + 1] ?? '')) continue;
+      const seen = (owner.seen ??= new Set());
+      seen.add(tagName(text, k + 1));
+      seen.add(mdName(text, k + 1));
+    }
+  };
   const closePara = (heading = false) => {
     const { labels, used } = parseRefDefs(tip.texts);
     for (const label of labels) refmap.add(label);
@@ -2668,7 +3009,8 @@ export function hiddenLines(lines) {
       // too, `heading` its level: the re-review of 287c45e, C68-F4).
       const owner = innermost();
       const last = pending[pending.length - 1];
-      if (!owner.state && (owner.foreign || FOREIGN_START.test(last.text))) owner.foreign = closesForeign(last.text, owner.foreign, refmap, last.lines, heading || 0);
+      if (!owner.state && (owner.foreign || FOREIGN_START.test(last.text))) owner.foreign = closesForeign(last.text, owner.foreign, refmap, last.lines, heading || 0, whereNow());
+      sawTags(owner, last.text);
       if (tip.tight && !heading) tightText(tip.lines[used]);
     } else if (tip.tight && !heading) {
       // Link reference definitions alone, which GitHub writes as nothing: the next block in the item is still
@@ -2761,7 +3103,8 @@ export function hiddenLines(lines) {
       pending.push({ text: trimSpace(above), lines: tip.lines.slice(shift, -1), ...heldNow() });
       const owner = innermost();
       const para = pending[pending.length - 1];
-      if (!owner.state && (owner.foreign || FOREIGN_START.test(para.text))) owner.foreign = closesForeign(para.text, owner.foreign, refmap, para.lines);
+      if (!owner.state && (owner.foreign || FOREIGN_START.test(para.text))) owner.foreign = closesForeign(para.text, owner.foreign, refmap, para.lines, 0, whereNow());
+      sawTags(owner, para.text);
       // GitHub writes them with no tag before them where `tip.tight` says it may; a table alone after
       // the block is written after its own tag (C37c-F1).
       if (tip.tight) tightText(tip.lines[0]);
@@ -2871,7 +3214,8 @@ export function hiddenLines(lines) {
         // C68-F4: PE2, H2E; an ATX heading's was not read).
         const owner = innermost();
         const head = pending[pending.length - 1];
-        if (!owner.state && (owner.foreign || FOREIGN_START.test(head.text))) owner.foreign = closesForeign(head.text, owner.foreign, refmap, head.lines, k[0].trim().length);
+        if (!owner.state && (owner.foreign || FOREIGN_START.test(head.text))) owner.foreign = closesForeign(head.text, owner.foreign, refmap, head.lines, k[0].trim().length, whereNow());
+        sawTags(owner, head.text);
         textSeg = true;
         return;
       } else if (!indented && (k = fenceOpens(s, fns))) {
@@ -2888,6 +3232,7 @@ export function hiddenLines(lines) {
         opens('block', true);
         hold();
         const owner = innermost();
+        owner.blockOpen = null;
         const left = owner.state ? owner.record : null;
         if (left?.kind === 'tag' ? left.first !== undefined : left?.closer !== undefined) {
           owner.alt = { state: 0, since: 0, record: null, left, line: line + 1, foreign: owner.foreign ?? null };
@@ -3024,6 +3369,7 @@ export function hiddenLines(lines) {
       const whole = [lines[line], segAt + fns];
       feedHtml(owner, s.slice(fns), line, true, whole);
       if (owner.alt) feedHtml(owner.alt, s.slice(fns), line, true, whole);
+      sawTags(owner, s.slice(fns));
       if (htmlEnds(tip.htmlType, s, fns)) {
         endHtml('marker');
         tip = null;
@@ -3358,8 +3704,12 @@ export function hiddenLines(lines) {
   let carry = foreignIn(body.foreign, 'gfm') || foreignIn(body.foreign, 'markdown') ? body.foreign : null;
   for (const [record, owner] of [...owners].filter(([r]) => r.order !== undefined).sort(([a], [b]) => a.order - b.order)) {
     const hits = [];
-    const by = carry && owner.voidAt ? (owner.voidAt.markdown ? markdownOnly(carry) : carry) : null;
-    if (by) hits.push({ line: owner.voidAt.line, record: foreignRecord(by, owner.voidAt.hit) });
+    // The first void element by the browser's name, and the first by the markdown rendering's alone, each with what it
+    // hides in (the re-review of c641676, C79-F5: K9M, a `<br"x">` the markdown rendering alone holds open, then a `<br>`).
+    for (const v of [owner.voidAt, owner.voidMd]) {
+      const by = carry && v ? (v.markdown ? markdownOnly(carry) : carry) : null;
+      if (by) hits.push({ line: v.line, record: foreignRecord(by, v.hit) });
+    }
     if (carry && owner.breakAt && foreignIn(carry, 'markdown')) hits.push({ line: owner.breakAt, record: foreignRecord(markdownOnly(carry), null) });
     const hit = hits.sort((a, b) => a.line - b.line)[0];
     if (hit) {
@@ -3494,6 +3844,17 @@ function foldColumn(header, cells) {
  * judge either by a cell GitHub does not show there. The fold's other cells, and the text past the
  * header's cells that it keeps, are read as before: a | in a Finding keeps its Raw cell (ADR-0244).
  */
+// The first code point GitHub shows otherwise than the kit reads it (`replacedChar`) in a row's ID or Status cell as the
+// kit reads it, `{ char, name }`, or null.
+function oddCell(header, raw) {
+  for (const [at, name] of header.entries()) {
+    const key = name.trim().toLowerCase();
+    const char = (key === 'id' || key === 'status') && typeof raw[at] === 'string' ? replacedChar(raw[at].trim()) : null;
+    if (char) return { char, name: name.trim() };
+  }
+  return null;
+}
+
 function unshownCell(header, raw, cells) {
   for (const [at, name] of header.entries()) {
     const key = name.trim().toLowerCase();
@@ -3667,6 +4028,18 @@ const SPACE_OR_TAB = (code) => code === 32 || code === 9;
 const spaceNamed = (code) => (code === 11 ? 'a vertical tab' : code === 12 ? 'a form feed' : code === 0xa0 ? 'a no-break space'
   : `the space U+${code.toString(16).toUpperCase().padStart(4, '0')}`);
 
+// The first code point of `text` GitHub shows otherwise than as it stands, or null: a C0 control but a tab, a line feed, a
+// form feed or a carriage return, U+007F to U+009F, and the noncharacters (U+FDD0 to U+FDEF, and the last two of each plane).
+// GitHub's gfm rendering showed a vertical tab and U+0001 as U+FFFD and its markdown rendering dropped them, and showed U+0092
+// as U+FFFD in both (the re-review of c641676, C79-F8, rendered on 2026-11-26).
+function replacedChar(text) {
+  for (const c of text) {
+    const p = c.codePointAt(0);
+    if ((p < 32 && p !== 9 && p !== 10 && p !== 12 && p !== 13) || (p >= 0x7f && p <= 0x9f) || (p >= 0xfdd0 && p <= 0xfdef) || (p & 0xfffe) === 0xfffe) return c;
+  }
+  return null;
+}
+
 // Whether JavaScript's trim drops the character of code `code`: a space, a tab, or one of `JS_SPACE`.
 const TRIMS = (code) => SPACE_OR_TAB(code) || JS_SPACE.has(code);
 
@@ -3729,6 +4102,22 @@ function edgeSpace(text) {
 }
 
 // `parseTable`, with the lines it read and what `hiddenLines` said of them, for the writers.
+// Whether the line `line` of the closed block `by` (`first`, its first line) is a line of text the block holds, which GitHub
+// shows as no Markdown (the reader gate's batch 6, form (a)): a line past its first - the line a block opens on is its own,
+// `<!-- prettier-ignore-end -->` or a fence's info string - with something left before its end marker, and not led by a
+// `|` (a table's line, a copy kept for the record). A fence's line of its marker alone is its end.
+const BLOCK_END = { 2: '-->', 3: '?>', 4: '>', 5: ']]>' };
+const RAW_END = new RegExp('</(?:script|pre|style|textarea)>', 'i');
+function blockText(by, line, first) {
+  if (first) return false;
+  const s = line.trim();
+  if (by.kind === 'fence') return s !== '' && !s.startsWith('|') && !/^(?:`{3,}|~{3,})$/.test(s);
+  const type = by.kind === 'comment' ? 2 : by.type;
+  const end = type === 1 ? s.search(RAW_END) : s.indexOf(BLOCK_END[type]);
+  const left = (end >= 0 ? s.slice(0, end) : s).trim();
+  return left !== '' && !left.startsWith('|');
+}
+
 function readTable(text, header) {
   const out = { header: [...header], rows: [], problems: [], found: false, line: 0 };
   if (!text) return { out, lines: null, read: null };
@@ -4044,7 +4433,7 @@ function readTable(text, header) {
         const shows = 'GitHub shows the footnotes below the body, in the order of their first reference, and';
         const [said, remedy] = noted.maybe ? doubtWords({ record: noted.record, closer: -1, after: noted.line, why: noted.why })
           : [`${blockNamed(noted.record)} is left open, which hides what GitHub shows after it there`, 'close it inside its footnote definition'];
-        const reason = `${shows} in the footnote definition at line ${noted.foot.line} ${said}`;
+        const reason = noted.maybe && noted.record.note ? `${shows} ${said}` : `${shows} in the footnote definition at line ${noted.foot.line} ${said}`;
         out.problems.push({
           kind: 'table-split',
           line: noted.line,
@@ -4063,6 +4452,34 @@ function readTable(text, header) {
           text: lines[dropped.line - 1].trim(),
         });
         done.end = { line: dropped.line, table: start + 1, reason, remedy, maybe: false, dropped: true };
+      }
+      // A block GitHub closes that opens next below the table read, glued under its last row or past blank lines only, and
+      // holds a line of text: a fence, or an HTML block of type 1 to 5 - a `<pre>`, a `<script>`, a comment (the reader
+      // gate's batch 6: g3-b6-1603, a fence glued under the last row that the line after the table stands inside, hidden in
+      // both modes, was judged; g3-b6-1715, a `<script>`). The reader cannot tell which line the file means to follow the
+      // table, and GitHub shows nothing the block holds as Markdown, so the end of the file is refused (the owner's decision
+      // of 2026-11-26: fail closed). A block that holds no line but a table's - a copy kept for the record - is not; nor is one
+      // past a line of text or a heading, which the file shows after the table.
+      let closed = null;
+      if (!hiding && !maybe) {
+        let k = last + 1;
+        while (k < lines.length && lines[k].trim() === '') k += 1;
+        const by = k < lines.length ? hidden[k] : null;
+        if (by && by.line === k + 1 && (by.kind === 'fence' || by.kind === 'comment' || (by.kind === 'html' && by.type <= 5))) {
+          for (let j = k; !closed && j < lines.length && hidden[j] === by; j += 1) if (blockText(by, lines[j], j === k)) closed = { by, at: j + 1 };
+        }
+      }
+      if (closed) {
+        const reason = `${blockNamed(closed.by)} opens below the table and holds the text at line ${closed.at}, and GitHub shows nothing the block holds as Markdown`;
+        const remedy = 'take the text out of the block, or write a line of text between the table and the block';
+        out.problems.push({
+          kind: 'table-split',
+          line: closed.by.line,
+          detail: `the text below the table at line ${start + 1} that the checks read is not shown as Markdown on GitHub: ${reason}, so no check can `
+            + `tell whether the file means that text to follow the table - ${remedy}`,
+          text: lines[closed.by.line - 1].trim(),
+        });
+        done.end = { line: closed.by.line, table: start + 1, reason, remedy, maybe: false, closed: closed.at };
       }
       if (hiding || maybe) {
         const at = maybe ? maybe.line : hiding.line;
@@ -4088,18 +4505,23 @@ function readTable(text, header) {
       // character, a zero-width space first - is shown as this table, and no check reads it: a writer started a second
       // table below it (the re-review of 287c45e, C68-F9: K12, a U+200B before `ID`). It is named, with the character
       // (`invisible`, words of its own in `tableHiddenError`).
+      // The characters are taken out of the whole line, so one before its first `|` - a cell of its own on GitHub, which
+      // shows the names one column right - is read too (the re-review of c641676, C79-F7: H1, a U+200B there).
       const look = read.tables.find((t) => !t.cr && !hidden[t.line] && FORMAT_CHAR.test(t.text)
-        && namesHeader(splitRow(t.text.trim()).map((cell) => cell.replace(FORMAT_CHARS, '').trim()), header));
+        && namesHeader(splitRow(t.text.replace(FORMAT_CHARS, '').trim()).map((cell) => cell.trim()), header));
       if (look) {
-        const said = charNamed(look.text.match(FORMAT_CHAR)[0]);
+        const pipe = look.text.indexOf('|');
+        const lead = pipe > 0 && FORMAT_CHAR.test(look.text.slice(0, pipe));
+        const said = charNamed((lead ? look.text.slice(0, pipe) : look.text).match(FORMAT_CHAR)[0]);
         out.problems.push({
           kind: 'table-split',
           line: look.line + 1,
           detail: `\`${crFree(lines[look.line].trim()).slice(0, 40)}\` heads a table GitHub shows with the names of this table, and no check `
-            + `reads it: its header holds ${said}, which GitHub shows as nothing - remove the ${said}`,
+            + `reads it: its header ${lead ? `starts with ${said} before its first |, which GitHub reads as a cell of its own and shows as `
+              + 'nothing, so it shows the names one column right of where the kit reads them' : `holds ${said}, which GitHub shows as nothing`} - remove the ${said}`,
           text: lines[look.line].trim(),
         });
-        done.invisible = { line: look.line + 1, char: said };
+        done.invisible = { line: look.line + 1, char: said, ...(lead ? { lead: true } : {}) };
       }
       return done;
     }
@@ -4183,7 +4605,21 @@ function readTable(text, header) {
     // Where the header holds one too (`headLead`), GitHub reads both as cells, and shows the row's cells where the kit reads
     // them: removed from the row alone, it showed them one column left (the re-review of 287c45e, C68-F1: CH3).
     const kept = keptSpace(line);
-    if (kept) {
+    const odd = kept ? null : oddCell(out.header, raw);
+    if (odd) {
+      // A code point GitHub shows otherwise than the kit reads it, in the ID or the Status the checks judge the row by (the
+      // re-review of c641676, C79-F8: E1, a vertical tab inside an ID, and E2, U+0001 in one, each a U+FFFD in gfm and
+      // dropped in markdown; U+0092 a U+FFFD in both): the row is refused, as one whose ID GitHub shows otherwise is
+      // (ADR-0244). One in another cell, or past a `|` where GitHub skips it, is not: no check reads it.
+      const said = charNamed(odd.char);
+      out.problems.push({
+        kind: 'table-split',
+        line: i + 1,
+        detail: `row ${codeSpan([...(raw[0] || t).slice(0, 40)].filter((c) => !replacedChar(c)).join(''))} holds ${said} in its ${odd.name}, a control character or a `
+          + `noncharacter, which GitHub shows as a replacement character (U+FFFD) or drops, so GitHub does not show the ${odd.name} the kit reads - remove the ${said}`,
+        text: t,
+      });
+    } else if (kept) {
       const named = spaceNamed(kept.code);
       const both = kept.where === 'lead' && headLead;
       out.problems.push({
@@ -5724,19 +6160,27 @@ function doubtWords({ record, closer, after, why }) {
     const tag = `\`<${record.foreign}>\``;
     const an = record.foreign === 'svg' ? 'an' : 'a';
     const st = record.stuck;
-    const stuck = st ? `, and ${st.who} may close nothing at the \`</${st.end}>\` at line ${st.line}, past the \`<${st.name}>\` at line ${st.at}` : '';
+    // An end tag kept from closing one past an HTML block the reader reads two ways (`split`) names that block and the
+    // markup left open before it (the re-review of c641676, C79-F5: X1).
+    const stuck = !st ? '' : st.split !== undefined
+      ? `, and ${st.who} may close nothing at the \`</${st.end}>\` at line ${st.line}, past the HTML block at line ${st.at}, which GitHub may read as the markup left open at line ${st.split} goes on or from text`
+      : `, and ${st.who} may close nothing at the \`</${st.end}>\` at line ${st.line}, past the \`<${st.name}>\` at line ${st.at}`;
     const kp = record.by && record.kept;
     const kept = kp ? `, where the \`<${kp.name}>\` at line ${kp.at} inside it keeps the ${record.by}'s end from closing it` : '';
-    const inside = record.note ? `, GitHub writes the footnote at line ${record.note} inside it` : '';
-    const remedy = (close) => `${st ? `close the \`<${st.name}>\` at line ${st.at} before the \`</${st.end}>\` at line ${st.line}`
-      : kp ? `close the \`<${kp.name}>\` at line ${kp.at} in that ${record.by}` : close}, or leave the drawing out of this file`;
+    const remedy = (close) => `${st?.split !== undefined ? `close the markup at line ${st.split} inside its block`
+      : st ? `close the \`<${st.name}>\` at line ${st.at} before the \`</${st.end}>\` at line ${st.line}`
+        : kp ? `close the \`<${kp.name}>\` at line ${kp.at} in that ${record.by}` : close}, or leave the drawing out of this file`;
     const past = record.hit ? `the \`<${record.hit}>\` in the HTML block at line ${after}` : `the thematic break at line ${after}`;
-    const opened = record.by ? `the ${record.by} at line ${record.line} leaves ${an} ${tag} element open past its end`
-      : `an HTML block leaves ${an} ${tag} element open at line ${record.line}`;
+    // A footnote the body's element is carried into (`note`) is one GitHub may write inside it: an end tag of an element
+    // around it may have closed it (the re-review of c641676, C79-F4: the words said GitHub writes it there, and named the
+    // body's block as the footnote's).
+    const opened = record.note ? `GitHub may write the footnote definition at line ${record.note} inside the ${tag} element ${record.by ? `the ${record.by}` : 'the HTML block'} at line ${record.line} opens`
+      : record.by ? `the ${record.by} at line ${record.line} leaves ${an} ${tag} element open past its end`
+        : `an HTML block leaves ${an} ${tag} element open at line ${record.line}`;
     // An end tag GitHub's gfm rendering does not close it at (`gfm`): its remedy writes that end tag as GitHub closes the
     // element at (the reader gate's batch 4). Only a void element is past it then: the markdown rendering closed it.
     if (record.gfm) {
-      return [`${opened}${kept}, which GitHub's gfm rendering does not close at the end tag at line ${record.gfm}, whose \`>\` does not follow its name${stuck}${inside}, `
+      return [`${opened}${kept}, which GitHub's gfm rendering does not close at the end tag at line ${record.gfm}, whose \`>\` does not follow its name${stuck}, `
         + `and GitHub's gfm rendering may write nothing it shows after ${past}`, remedy(`write the end tag at line ${record.gfm} as \`</${record.foreign}>\``)];
     }
     if (record.same) {
@@ -5746,7 +6190,7 @@ function doubtWords({ record, closer, after, why }) {
     // Past a void element, one rendering alone holds one open where no end tag of its name is to blame (`only` 'gfm', or
     // `markdown` past a paragraph that closed one and opened another; the re-review of 4b51608, C60-F1).
     const who = !record.hit || record.markdown ? "GitHub's markdown rendering" : record.only === 'gfm' ? "GitHub's gfm rendering, and perhaps its markdown rendering," : 'GitHub';
-    return [`${opened}${kept}${stuck}${inside}, and ${who} may write nothing it shows after ${past}`,
+    return [`${opened}${kept}${stuck}, and ${who} may write nothing it shows after ${past}`,
       remedy(`close the ${tag} element with \`</${record.foreign}>\` ${record.by ? `in that ${record.by}` : 'inside its block'}`)];
   }
   if (why === 'value') {
@@ -5952,6 +6396,10 @@ function tableHiddenError(rel, hidden) {
     detail = `the footnotes past the table at line ${hidden.table} that the checks read ${hidden.maybe ? 'cannot be judged' : 'are not shown as Markdown on GitHub'}: `
       + `${hidden.reason}, so no check can tell ${hidden.maybe ? 'whether GitHub shows them' : 'what they mean'}. `
       + `${hidden.remedy[0].toUpperCase()}${hidden.remedy.slice(1)}, then run again.`;
+  } else if (hidden.kind === 'end' && hidden.closed) {
+    // A closed block next below the table read that holds text (the reader gate's batch 6, form (a)).
+    detail = `the text below the table at line ${hidden.table} that the checks read is not shown as Markdown on GitHub: ${hidden.reason}, `
+      + `so no check can tell whether the file means it to follow the table. ${hidden.remedy[0].toUpperCase()}${hidden.remedy.slice(1)}, then run again.`;
   } else if (hidden.kind === 'end' && hidden.dropped) {
     // A footnote definition GitHub drops, past the table read (the reader gate's batch 3).
     detail = `the end of the file, past the table at line ${hidden.table} that the checks read, is not all shown on GitHub: `

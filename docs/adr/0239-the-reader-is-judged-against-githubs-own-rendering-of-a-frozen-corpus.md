@@ -702,3 +702,43 @@ was rendered for this note.
 Rejected: fixing C68-F1 and the low findings alone and recording C68-F2 under this ADR's residual risk (the lead's
 recommendation to the owner), or fixing nothing more: the owner chose otherwise, and a false pass is the reader's worst
 case. Trigger: as above.
+
+### Note, 2026-11-27 - batch 6 and the re-review of c641676: the loop ends with no batch 7
+
+The owner reopened the loop once more for a sixth batch on c641676 (G7, 2026-11-26), which found 2 false passes of one
+class (a block opened below the table read and closed past the sentinel), and decided on 2026-11-26 to fix them with
+the peer's re-review of c641676 and stop: "Fix it, then stop" (the lead's decisions 25 and 26,
+`fetchproof-reader-gate-g3-decisions.md`). The fix lands with the amendment below; no seventh batch is drawn. False
+passes per batch, each against the reader of its day: 52, 5, 24, 7, 6 and 2. The stopping rule was not met by any
+batch, and the class is not declared closed by it; what this amendment says of the residual risk and of what reopens
+the loop stands. The peer may re-review the fix as a check, and what it finds goes to the owner rather than reopening
+the loop by itself.
+
+## Amendment, 2026-11-27 - batch 6 of the reader gate and the re-review of c641676: the pages that add a verdict join the corpus, the batch is recorded whole, and a sentinel GitHub shows in a text with a table's rows is shown
+
+- **The sentinel's reading (form (b) of the lead's decision 25).** Since batch 5 a text that holds the sentinel as one
+  of its lines was read as not showing it where any of its lines starts with a `|`, as it may hold a table a block
+  took in with the sentinel. g3-b6-1715 holds a `<script>` glued under the table's last row, which GitHub's tagfilter
+  writes out as text: the sentinel and a few table rows showed in that text on GitHub, and the rule counted the
+  sentinel hidden. Now a line led by a `|` keeps the text from showing the sentinel only where it heads a table led by
+  an `ID` cell over a delimiter row (the case the clause was written for); code - a `<pre>`, a fence - is still not
+  shown (g3-b6-1603's sentinel, in a fence, is hidden). Every frozen verdict was read again from its render where one
+  is on disk: 10 page-modes of 6 pages change, each from not shown to shown, none a page the reader judges; 105
+  page-modes of 53 pages have no render on disk and keep their reading, which differs only for such a text. Of batch 6,
+  68 page-modes of 44 pages change, of C79's 44 unrendered pages none.
+- **The pages that join (decision 14).** The re-review's pages rendered in both modes - the breaker's (probes-c641676)
+  and its verifiers' (c79/y, c79/z), 81 pages - join as seeds; of batch 6, its 2 false-pass pages, the 28 over-refusals
+  G7 found named by no ADR that the fix leaves refused, and the 8 the amended reading makes over-refusals; and of C79's
+  44 pages, WB7 and K11c. 121 pages join: the corpus is 6,999 pages (3,773,370 B; provenance.json's counts,
+  `batches["6"]` with the batch's SHA-256 and its generator's).
+- **The measure on the fix.** 0 false passes over the 6,999 pages (the 6,878 before: 0 on c641676 too; the 121: 22
+  false passes, 27 page-modes, on c641676, in the seeds and the batch's two pages), 517 over-refusals, each named: 48 new names (the
+  shapes of the amendment of ADR-0203 of 2026-11-27 read more strictly, G7's proposals for batch 6 with their ADR words
+  checked against the landed headings, and form (b)'s), and FR-A's taken out, judged now. Outside the corpus, read as
+  amended: batch 6 0 false passes and 95 over-refusals, each of a named class; C79's leftovers 0 and 0. Real files: 0
+  of the seven roots' Markdown files read otherwise.
+
+Rejected: counting code as shown (decision 25 calls 1603's sentinel really hidden, and a fence or a `<pre>` shows no
+paragraph); dropping the `|` clause (a table a block takes in with the sentinel would read as shown, 139 frozen
+page-modes); keeping the stored verdicts of the pages with no render on disk out of the corpus (they read the same
+under both readings but for a shape none of them shows in its Markdown).

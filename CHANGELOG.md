@@ -5,6 +5,32 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: the reader refuses a closed block below the table it reads that holds text, keeps a paragraph's own `<svg>`
+  open past a start tag of its own element, and pops the gfm rendering's stack as GitHub does; the gate counts a
+  sentinel GitHub shows in a text with a table's rows as shown, and the loop of batches ends** (batch 6 of the reader
+  gate, 2026-11-26, and the peer's re-review of c641676, 2026-11-26, C79-F1 to F9; ADR-0203, ADR-0207 and ADR-0239,
+  amended 2026-11-27). A fence, a `<pre>`, a comment or a `<script>` that opens next below the table read and holds a
+  line of text past its first is refused at the end of the file: two pages of the sixth batch, whose line after the
+  table stood inside such a block, were judged. A raw `<p>`, a heading's own `<hN>` or a list item's `<li>` inside a
+  paragraph's own svg takes the end tag GitHub writes for the paragraph, so the svg stays open past it: eight pages
+  GitHub hid were judged. Only an end tag of an element open around a paragraph ends its element - its own, a
+  container's, one the owner's raw HTML opened - and a raw `<p>` or heading tag opens another in its place, so B1 to B3,
+  PP1 and PS1 to PS4c, shown in both modes, are judged (a regression of c641676). Past an integration point the gfm
+  rendering's stack pops a `<p>` only where the HTML standard's in-body rules close one, reads an `<annotation-xml>`'s
+  encoding with the tokenizer, closes a point only at an end tag whose `>` follows its name, pops a block's end tag
+  through the elements above one of its name in scope, and reads a point by its namespace. An `<svg>` the end tag of
+  the element its block opened it in closes is closed, so a README icon link no longer puts the footnotes in doubt; two
+  readings of a block that stack apart keep a `split`; the footnote carry reads both first void elements; a header led
+  by a format character before its first `|` is named; and a control character in an ID or a Status is refused. The
+  earlier entry's "in doubt past its first void element" and K12 sentence hold now for a first void element by
+  either name and for a format character before the first `|`. The frozen corpus takes 121 pages - the review's 81 and
+  40 of the batches that add a verdict - rendered when they were drawn, with no call to GitHub: 6,999 pages, 3.77 MB.
+  It reads with no false pass, where the code before had 22, and 517 over-refusals, each named; batch 6 outside it, 0
+  false passes; no real file reads otherwise. Eight tests, and two changed. Preflight's verdicts can move: a file
+  judged before may be refused now (a closed block below its table that holds text, a paragraph's own svg past its own
+  `<p>`, a control character in an ID or a Status), and one refused before may be judged (an end tag of an element
+  open nowhere, a README icon's `<svg>`, an `<annotation-xml>` with a MathML encoding).
+
 - **Fixed: handoff's steps for a file of the project a ledger entry names read its name as written and pin it alone; a
   received project's kit path runs no program the project ships; the commit gate's restore names every file and checks
   out only what HEAD holds; the package README says where to take a step Git Bash would rewrite, and keeps only what a
