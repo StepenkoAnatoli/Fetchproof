@@ -194,44 +194,90 @@ const LINE_ENDS = [String.fromCharCode(13), String.fromCharCode(10)];
  *    2026-11-14, F1: a CRLF env file, PowerShell's `Get-Content -Raw`, a pasted value). That reader reads the http
  *    pair alone: in the https pair a fetching child reads past one (`unusableForFetch`, round 3, 2026-11-15, F8);
  *  - 'percent': a `%` in the user name or the password that does not begin a percent-escape. Both readers decode
- *    them, and "URI malformed" ended every keyless fetch while doctor said pass (the same review, F2).
+ *    them, and "URI malformed" ended every keyless fetch while doctor said pass (the same review, F2);
+ *  - 'socks': a SOCKS proxy, which the kit leaves off by its own choice (`SOCKS`); a value of another shape it is
+ *    otherwise.
  */
 function proxyProblem(value) {
   const text = String(value);
   if (LINE_ENDS.some((end) => text.includes(end))) return 'line-end';
+  return problemPastLineEnds(text);
+}
+
+/**
+ * A SOCKS proxy URL's scheme. Node's fetch reads a `socks5:` or `socks:` one from Node 24.14.1 on the 24 line, and on 26:
+ * the undici those builds bundle sends such a request through its Socks5ProxyAgent, and prints "SOCKS5 proxy support is
+ * experimental and subject to change" (deps/undici/src/lib/dispatcher/proxy-agent.js and socks5-proxy-agent.js at
+ * v24.14.1, v24.15.0, v24.20.0 and v26.0.0, and at none of v24.14.0, v24.13.1 or v22.22.1, which have no SOCKS branch;
+ * Node's own documentation names http:// and https:// proxy URLs only, doc/api/http.md "Proxy URL Format", v24.20.0 and
+ * v26.0.0; read 2026-11-26). The kit leaves every SOCKS value off - turning one on would be a capability the
+ * freeze keeps out (ADR-0117) - and says so: the words had said Node cannot use it, and told the operator to write an
+ * http:// address the network may not have (the phase-2 review of the transports, round 4, 2026-11-26, F5; ADR-0213,
+ * amended).
+ */
+const SOCKS = /^socks(?:4a?|5h?)?:$/;
+
+/** Why Node cannot use `text`, a value with no line end in it - 'socks', 'shape' or 'percent' - or '' (`proxyProblem`). */
+function problemPastLineEnds(text) {
   let url;
   try { url = new URL(text); } catch { return 'shape'; }
+  if (SOCKS.test(url.protocol)) return 'socks';
   if (!(url.protocol === 'http:' || url.protocol === 'https:') || !url.hostname || url.pathname !== '/' || url.search || url.hash) return 'shape';
   try { decodeURIComponent(url.username); decodeURIComponent(url.password); } catch { return 'percent'; }
   return '';
 }
 
+/** `value` as WHATWG's URL parser reads it: every carriage return and line feed in it dropped. */
+const withoutLineEnds = (value) => LINE_ENDS.reduce((text, end) => text.split(end).join(''), String(value));
+
 const usableProxyUrl = (value) => proxyProblem(value) === '';
+
+/** Each cause in words, and its remedy for the variable `name` holding `value`. */
+const PROXY_CAUSES = {
+  'line-end': { why: 'it holds a carriage return or a line feed, which Node refuses in a proxy URL',
+    fix: (name) => `remove the carriage return or line feed from ${name} - a file with Windows line endings, or a pasted line, leaves one` },
+  percent: { why: 'its user name or password holds a % that begins no percent-escape, which Node cannot decode',
+    fix: (name) => `write each % in the user name or password of ${name} as %25` },
+  shape: { why: 'it takes an http:// or https:// URL', fix: (name, value) => `write ${name} as ${proxySpelling(withoutLineEnds(value))}` },
+  socks: { why: 'Node\'s fetch reads a socks5:// one from 24.14.1 on the 24 line and on 26, and calls that support experimental',
+    fix: (name) => `name an http:// or https:// proxy in ${name} if the network has one - the kit sends its requests through no other kind` },
+};
 
 /**
  * What is wrong with the proxy value of the variable `name`, when Node cannot use it, and what to do, in words:
- * `{ why, fix, problem }` (`problem` as `proxyProblem` names it), or null when Node can use it. For doctor's warnings and
- * the commands' line; neither echoes the value, which can hold a password (ADR-0047). The http:// spelling is the remedy
- * only for a value that is not an origin: the others are an http:// URL already (the phase-2 review of the transports,
- * round 2, 2026-11-14, F10).
+ * `{ why, fix, problem, problems }`, or null when Node can use it. `problem` is the first cause, as `proxyProblem` names
+ * it; `problems` every cause, the one that stays once a line end is gone first. For doctor's warnings and the commands'
+ * line; neither echoes the value, which can hold a password (ADR-0047). The http:// spelling is the remedy only for a
+ * value that is not an origin: the others are an http:// URL already (the phase-2 review of the transports, round 2,
+ * 2026-11-14, F10).
+ *
+ * Every cause is named, so one run gives every step: a line end beside another cause - `proxy.corp:3128` and a CR - had
+ * named the line end alone, and with it removed the value was still left off, and only the next run named the http://
+ * spelling (the same review, round 4, 2026-11-26, F9). `pastLineEnds`: the value as a reader that drops a line end reads
+ * it - a fetching child reading the https pair (`unusableForFetch`) - whose why is the other cause alone; the fix still
+ * removes the line end, which a command's own proxy setup refuses.
  */
-export function proxyRemedy(value, name) {
-  const problem = proxyProblem(value);
-  if (problem === 'line-end') {
-    return { problem, why: 'it holds a carriage return or a line feed, which Node refuses in a proxy URL',
-      fix: `remove the carriage return or line feed from ${name} - a file with Windows line endings, or a pasted line, leaves one` };
-  }
-  if (problem === 'percent') {
-    return { problem, why: 'its user name or password holds a % that begins no percent-escape, which Node cannot decode',
-      fix: `write each % in the user name or password of ${name} as %25` };
-  }
-  if (problem === 'shape') return { problem, why: 'it takes an http:// or https:// URL', fix: `write ${name} as ${proxySpelling(value)}` };
-  return null;
+export function proxyRemedy(value, name, { pastLineEnds = false } = {}) {
+  const text = String(value);
+  const problem = proxyProblem(text);
+  if (!problem) return null;
+  const rest = problemPastLineEnds(withoutLineEnds(text));
+  const lineEnd = problem === 'line-end' ? ['line-end'] : [];
+  const problems = [...(rest ? [rest] : []), ...lineEnd];
+  const why = pastLineEnds ? (rest ? [rest] : []) : problems;
+  if (!why.length) return null;
+  return {
+    problem,
+    problems,
+    why: why.map((cause) => PROXY_CAUSES[cause].why).join(', and '),
+    fix: problems.map((cause) => PROXY_CAUSES[cause].fix(name, text)).join(', and '),
+  };
 }
 
 /**
- * The proxy variable whose value Node cannot use, or null. Only the values Node reads count:
- * when both spellings are set, the lowercase one wins (E-03).
+ * The proxy variable whose value Node cannot use, or the kit leaves off (a SOCKS proxy, `SOCKS`),
+ * or null. Only the values Node reads count: when both spellings are set, the lowercase one wins
+ * (E-03).
  *
  * Found 2026-09-27: with the flag on, Node builds every configured proxy up front, and one it
  * cannot parse throws "Invalid URL protocol" from inside Node - an uncaught exception, not a
@@ -265,7 +311,7 @@ export function unusableForFetch(env = process.env) {
   for (const [lower, upper] of [['https_proxy', 'HTTPS_PROXY'], ['http_proxy', 'HTTP_PROXY']]) {
     const name = env[lower] ? lower : env[upper] ? upper : null;
     if (!name) continue;
-    const read = upper === 'HTTPS_PROXY' ? LINE_ENDS.reduce((text, end) => text.split(end).join(''), String(env[name])) : env[name];
+    const read = upper === 'HTTPS_PROXY' ? withoutLineEnds(env[name]) : env[name];
     if (!usableProxyUrl(read)) return spelledAs(env, name);
   }
   return null;
@@ -353,7 +399,21 @@ function validUtf8(bytes) {
 
 const utf8Reading = (fallback = '') => ({ decoder: new TextDecoder('utf-8'), charset: 'utf-8', fallback });
 
-export function decoderFor(contentType, bytes, who = 'the body') {
+/** Any byte from 0x80 to 0x9F: where windows-1252 has the euro sign, the curly quotes and the dashes, and Latin-1 controls. */
+function hasC1Byte(bytes) {
+  for (let i = 0; i < bytes.length; i += 1) if (bytes[i] >= 0x80 && bytes[i] <= 0x9F) return true;
+  return false;
+}
+
+/**
+ * `version` is the Node whose TextDecoder decodes (`nodeDecodesWindows1252`, the rule doctor's `nodeLine` reads): on a
+ * build that reads windows-1252 as Latin-1, a body the windows-1252 decoder reads that holds a byte from 0x80 to 0x9F is
+ * a named fallback, so the keyless capture is graded partial. Doctor failed such a build, and nothing else asked: the
+ * keyless route kept a windows-1252 page with control characters where its euro signs and dashes stood, graded full,
+ * under auto-collect too, which runs no doctor (the phase-2 review of the transports, round 4, 2026-11-26, F2; ADR-0159,
+ * amended). The bytes are still decoded by Node's decoder: no table of the kit's own (ADR-0159's rejected alternative).
+ */
+export function decoderFor(contentType, bytes, who = 'the body', version = process.versions.node) {
   const b = bytes ?? [];
   // The mark outranks the label, as a browser reads it; bytes after it that are not UTF-8 are named as the UTF-8
   // branch names them. They had been read as U+FFFD with no fallback, graded full - a windows-1252 page carrying a
@@ -384,6 +444,11 @@ export function decoderFor(contentType, bytes, who = 'the body') {
       : '');
   }
   if (hasHighByte(b) && validUtf8(b)) return utf8Reading();
+  if (decoder.encoding === 'windows-1252' && hasC1Byte(b) && !nodeDecodesWindows1252(version)) {
+    const read = declared === 'windows-1252' ? '' : ', read as windows-1252,';
+    return { decoder, charset: decoder.encoding, fallback: `${who} declares charset "${declared}"${read} and node ${version} decodes windows-1252 as Latin-1 `
+      + '(nodejs/node#60888) - its bytes 0x80 to 0x9F, where the euro sign, the curly quotes and the dashes stand, read as control characters' };
+  }
   return { decoder, charset: decoder.encoding, fallback: '' };
 }
 
@@ -526,7 +591,8 @@ export function envProxyChoice({ env = process.env, execArgv = process.execArgv 
  * How THIS process's own fetch reaches a configured proxy:
  *   'none'         no proxy, or the choice was made at startup
  *   'invalid'      a proxy value Node cannot use: turning it on would crash every fetch, so
- *                  requests go direct, as they did before (unusableProxy)
+ *                  requests go direct, as they did before (unusableProxy) - or a SOCKS proxy,
+ *                  which the kit leaves off by choice (`SOCKS`)
  *   'set'          Node 24.14+ and 25.4+: http.setGlobalProxyFromEnv() turns it on in place (E-03)
  *   'reexec'       Node 22.21+ and 24.0-24.13: only the startup flag exists, so the command
  *                  starts again with it
@@ -568,8 +634,19 @@ export function honourEnvProxy({
   if (plan === 'set') setGlobal(env);
   if (plan === 'invalid') {
     const name = unusableProxy(env);
-    const { why, fix } = proxyRemedy(env[name], name);
-    stderr.write(`${name} is not a proxy URL Node can use (${why}), so requests go direct. ${fix[0].toUpperCase()}${fix.slice(1)}.\n`);
+    const { fix, problems } = proxyRemedy(env[name], name);
+    const Fix = `${fix[0].toUpperCase()}${fix.slice(1)}`;
+    // In the https pair a line end is the command's to leave off: Node's own setup refuses it from 24.14 on the 24 line
+    // and on 26, while on 22 and 24.0 to 24.13 the restart under the switch would read past it - "Node refuses" was
+    // untrue there (the phase-2 review of the transports, round 4, 2026-11-26, F6). So there the why is the cause past
+    // the line end, as doctor gives it, the fix still every step (F9), and a line end alone is said to be the command's.
+    // A SOCKS proxy is left off by the kit's choice (F5).
+    const why = proxyRemedy(env[name], name, { pastLineEnds: /^https_proxy$/i.test(name) })?.why;
+    stderr.write(!why
+      ? `${name} holds a carriage return or a line feed, which a command leaves off when it sets up its own proxy (Node refuses it there from 24.14 on the 24 line, and on 26), so requests go direct. ${Fix}.\n`
+      : problems.includes('socks')
+        ? `${name} names a SOCKS proxy, which the kit leaves off (${why}), so requests go direct. ${Fix}.\n`
+        : `${name} is not a proxy URL Node can use (${why}), so requests go direct. ${Fix}.\n`);
   }
   if (plan === 'unsupported') {
     stderr.write(`${proxyVariable(env)} is set, but node ${version} cannot send its requests through a proxy, `
@@ -748,15 +825,30 @@ const hostOnly = (text) => String(text).replace(/https?:\/\/[^\s)'"]+/g, (u) => 
  * signed or credential-bearing URL in a plan was printed to the terminal and written into
  * `research/raw/.fetches.jsonl` as that entry's error: nine copies of one token, in the one
  * directory `doctor`'s secret scan excludes by design (found 2026-10-01, break-test).
+ *
+ * The reason is every level of the cause chain, outermost first, a few deep: a proxy that refuses the kit's tunnel -
+ * a 407 for a wrong password, a 403, a 502 - is undici's RequestAbortedError "Proxy response (407) !== 200 when HTTP
+ * Tunneling" under fetch's own "Request was cancelled.", and one level read every such failure, on every fetch child,
+ * as "fetch failed (Request was cancelled.)", naming no proxy and no status (the phase-2 review of the transports,
+ * round 4, 2026-11-26, F10; undici's proxy-agent.js and fetch's makeAppropriateNetworkError, which keeps the error as
+ * its cause, in the undici of Node v22.22.1, v24.20.0 and v26.0.0, read 2026-11-26).
  */
 export function fetchFailure(err) {
   const message = String(err?.message ?? err);
-  const cause = err?.cause;
-  const first = Array.isArray(cause?.errors) ? cause.errors[0] : null;
-  const detail = cause ? String(cause.message || cause.code || first?.message || first?.code || '').trim() : '';
-  if (!detail || message.includes(detail)) return hostOnly(message);
-  return `${hostOnly(message)} (${hostOnly(detail)})`;
+  const said = [];
+  let cause = err?.cause;
+  for (let depth = 0; cause && depth < FAILURE_CAUSE_DEPTH; depth += 1, cause = cause.cause) {
+    const first = Array.isArray(cause.errors) ? cause.errors[0] : null;
+    const words = String(cause.message || cause.code || first?.message || first?.code || '').trim();
+    if (words && !said.includes(words) && !message.includes(words)) said.push(words);
+  }
+  if (!said.length) return hostOnly(message);
+  // A level's closing full stop gives way to the colon that joins it to the next.
+  return `${hostOnly(message)} (${hostOnly(said.map((words, i) => (i < said.length - 1 ? words.replace(/\.$/, '') : words)).join(': '))})`;
 }
+
+/** How deep `fetchFailure` reads a cause chain: undici puts a proxy's refusal two levels down. */
+const FAILURE_CAUSE_DEPTH = 4;
 
 // ---------------------------------------------------------------- another program's words, recorded
 //

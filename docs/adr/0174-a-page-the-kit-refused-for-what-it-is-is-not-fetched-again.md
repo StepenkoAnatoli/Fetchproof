@@ -120,3 +120,21 @@ Firecrawl route the refusal names; recorded refusals are unchanged, and prefligh
 reads a 404 or 410 alone). Not covered: a page over the size the keyless or browser route reads (ADR-0082) is still
 remembered on every route, the Firecrawl route included, whose Markdown of it may be smaller - not seen, and not
 part of the finding. Revisit when another route that converts documents is added: it joins the list.
+
+## Amendment, 2026-11-26 - a NUL under a text/html label is not remembered for the browser route
+
+The phase-2 review of the transports, round 4 (2026-11-26, read at `9249599`), F4 (pre-existing): the amendment above
+rejected remembering the refusal per route for every route because "the keyless and browser routes give the same
+answer for such a body". For one such body they do not. A body labelled text/html that holds a NUL byte is refused by
+the keyless route (ADR-0274, rule 1, point 4), and the browser keeps it whole: Chromium does not sniff a response
+labelled text/html, and its HTML parser skips the NUL (ADR-0274, amended this day, point 3, with its sources). So the
+keyless refusal of that body is not told to the browser route about to fetch, as it is not told to a Firecrawl route
+(`NUL_UNDER_HTML` in `fetch-failure.mjs`). Under any other label it stands for the browser route as before, and a
+refusal the browser route recorded stands for it; the amendment's reason holds for the bodies the two routes refuse
+alike.
+
+Rejected: **remember every not-text refusal per route** - the browser refuses a PDF as the keyless route does, and
+would fetch it again for nothing. Consequences: a text/html page the keyless route refused for a NUL is rendered on
+the browser route's next run, where it had been turned away for 30 days; recorded refusals are unchanged, and
+preflight's verdicts do not move. Revisit when the browser route is seen to keep such a page wrong, or a label other
+than text/html is seen to reach Chromium's HTML parser unsniffed.

@@ -356,6 +356,63 @@ test('a page that moves itself to a file is refused by the navigation, and the r
   assert.deepEqual(standingFailure(file.error), { status: 'refused', why: 'the response is not text' });
 });
 
+// The phase-2 review of the transports, round 4 (2026-11-26), F7, a regression of round 3's fix: a page that answered an
+// HTML interstitial and reloaded its own URL, which then answered with a file, was refused in the move words - "the page
+// reloaded itself ... nothing is kept" - without the route that converts it, and not remembered. A reload is the page
+// (ADR-0274, rule 1.3): the page asked for is that file, and keeps ADR-0105's words, which stand.
+test('a page that reloads itself into a file is that file: refused in ADR-0105\'s words, which stand', () => {
+  const asked = 'https://docs.example/report';
+  const viewer = '<html><head></head><body><embed type="application/pdf"></body></html>';
+  for (const type of ['application/pdf', 'application/octet-stream']) {
+    const r = scrapeWith(asked, viewer, netLog([[asked, 200]], { after: hopEvents([[asked, 200, { headers: [`content-type: ${type}`] }]], 95) }));
+    assert.equal(r.ok, false, `${type}: ${JSON.stringify(r).slice(0, 200)}`);
+    assert.ok(r.error.startsWith(`the response is ${type}, which is not text - the browser transport cannot keep a faithful copy of it. Fetch it with --transport firecrawl-cli`), r.error);
+    assert.equal(r.markdown, undefined, 'nothing is kept');
+    assert.deepEqual(standingFailure(r.error), { status: 'refused', why: 'the response is not text' }, `${type}: the page that is a file was not remembered`);
+  }
+  // Its neighbours, as before: a reload that answers a text file is the page, its text kept with no move named, and a
+  // move to a file at another URL keeps the move words.
+  const text = scrapeWith(asked, RENDERED_TEXT('the report, as text'), netLog([[asked, 200]], { after: hopEvents([[asked, 200, { headers: ['content-type: text/plain'] }]], 96) }));
+  assert.equal(text.ok, true, text.error);
+  assert.equal(text.markdown, 'the report, as text');
+  assert.equal(text.completeness, 'full', text.omitted);
+  const away = scrapeWith(asked, viewer, netLog([[asked, 200]], { after: hopEvents([['https://files.example/report', 200, { headers: ['content-type: application/pdf'] }]], 97) }));
+  assert.match(away.error, /^the page navigated itself to files\.example after it loaded/, away.error);
+});
+
+// The same review, F8 (pre-existing): a landing page that sent the browser on to a text file served as a download - a
+// meta refresh to a text/csv with Content-Disposition: attachment - was kept as "the browser rendered the text/csv
+// response as a document": its title dropped and its body script's code kept as text. A download never commits, so the
+// dump is the landing page (Chrome 154's saved render of round 3: its title "Your download will start"). It is judged as
+// the page it is now, graded partial, and the download is named.
+test('a page that moves itself to a text download is kept as the page asked for, its title kept, the download named', () => {
+  const asked = 'https://reports.example/q3';
+  const landing = '<html><head><title>Q3 report</title><meta http-equiv="refresh" content="0; url=https://data.example/q3.csv"></head><body><main><h1>Q3 report</h1>'
+    + `${'<p>The third-quarter figures are in the file this page sends you, and the notes that go with them are here.</p>'.repeat(30)}</main>`
+    + '<script>window.reportState = ["script-code-marker"];</script></body></html>';
+  const unmoved = scrapeWith(asked, landing, netLog([[asked, 200]]));
+  assert.equal(unmoved.completeness, 'full', unmoved.omitted);
+  assert.equal(unmoved.title, 'Q3 report');
+  for (const type of ['text/csv', 'text/plain; charset=utf-8']) {
+    const headers = [`content-type: ${type}`, 'content-disposition: attachment; filename="q3.csv"'];
+    const r = scrapeWith(asked, landing, netLog([[asked, 200]], { after: hopEvents([['https://data.example/q3.csv', 200, { headers }]], 98) }));
+    assert.equal(r.ok, true, r.error);
+    assert.equal(r.url, asked);
+    assert.equal(r.statusCode, 200);
+    assert.equal(r.title, 'Q3 report', `${type}: the page's title was dropped`);
+    assert.equal(r.markdown, unmoved.markdown, `${type}: the page was not read as the page it is`);
+    assert.ok(!r.markdown.includes('script-code-marker'), `${type}: a body script was kept as text`);
+    assert.equal(r.completeness, 'partial');
+    assert.equal(r.omitted, `the page navigated itself to data.example after it loaded (a script or a meta refresh), and that page answered with a download (${type.split(';')[0]}, `
+      + 'Content-Disposition: attachment), which the browser saves and does not show - the capture is the page asked for, without that file');
+  }
+  // A text file the page moved to that is not a download is shown, and kept as its text, as before.
+  const shown = scrapeWith(asked, RENDERED_TEXT('region,total'), netLog([[asked, 200]], { after: hopEvents([['https://data.example/q3.txt', 200, { headers: ['content-type: text/plain'] }]], 99) }));
+  assert.equal(shown.ok, true, shown.error);
+  assert.equal(shown.markdown, 'region,total');
+  assert.match(shown.omitted, /^the page navigated itself to data\.example after it loaded \(a script or a meta refresh\), so the capture may be that page, not the one asked for$/, shown.omitted);
+});
+
 // The same review, F6: Chromium renders whatever bytes come under a text/html label, so on real Chrome 154 random bytes
 // served as text/html were kept as control codes, graded full, and a page decoded in the wrong charset was kept with a
 // U+FFFD for each accented letter, graded full - where the keyless route refuses the first for its NUL bytes and names

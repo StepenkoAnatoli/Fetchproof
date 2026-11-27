@@ -5,6 +5,43 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a key in a SearXNG instance URL's query is no longer printed, nor written into the research map; on a Node
+  that reads windows-1252 as Latin-1 a capture holding the bytes it loses is graded partial; a Google document that
+  Firecrawl fetches as its export is not graded as a page that ended elsewhere; a page refused for one NUL byte is not
+  kept from the browser route, which keeps it; a reload into a file is that file; a page that moved itself to a text
+  download is kept as itself; a SOCKS proxy is named as one the kit leaves off, a line end in HTTPS_PROXY as one a
+  command's own setup leaves off, and every fault of a proxy value at once; and a proxy that refuses the tunnel is
+  named** (the phase-2 review of the transports, round 4, 2026-11-26, F1 to F10, the area's last round; ADR-0274,
+  ADR-0213, ADR-0159, ADR-0174 and ADR-0047 amended). SearXNG's 403 refusal printed the instance URL with its query,
+  so a key a gateway takes as a query parameter (`?auth=`) reached the terminal and the committed `research/MAP.md`;
+  the instance is shown as the request uses it, without its query and fragment, and the refusal says those are not
+  sent. On the builds doctor fails for the windows-1252 defect, the keyless route kept a windows-1252 page with
+  control characters where its euro signs and curly quotes stood, graded full; such a capture names that fallback
+  now, and is partial. Every Firecrawl capture of a Google Docs, Slides, Sheets or Drive link was graded partial as a
+  page that ended elsewhere, because Firecrawl itself fetches the document's export: a URL Firecrawl rewrites so is
+  judged as the page, and a landing that changed only the query is named so, where the URL asked for was named as
+  where the page ended. A text/html page the keyless route refused for one stray NUL byte was turned away from the
+  browser route for 30 days, though Chromium keeps it whole: that refusal is not remembered for the browser route -
+  the round-3 entry says the not-text refusal stands for the keyless and browser routes alone, which is not so for
+  this one. On the browser route a page that reloaded its own URL into a PDF was refused in the words of a page that
+  moved, without the Firecrawl remedy, and not remembered: it is that file, refused in the words that stand; and a
+  page that moved itself to a CSV or other text download was kept as the text file "rendered as a document", its
+  title dropped and its scripts' code kept as text: a download is never shown, so the page asked for is kept, with
+  its title, partial, the download named (neither was run on a real browser). A SOCKS proxy, which Node's fetch reads
+  from 24.14.1 on the 24 line and on 26, by an experimental feature, was called a value Node cannot use, and the
+  operator told to write an http:// address the network may not have: doctor and the commands name it as one the kit
+  leaves off, as it always has. Doctor said Node refuses a line end in `HTTPS_PROXY` where a command sets up its own
+  proxy - the round-3 entry says the same - which is untrue on Node 22 and 24.0 to 24.13, where the refusal is the
+  kit's, and under the operator's own `NODE_USE_ENV_PROXY=1`, where remote collection uses the proxy: the words say a
+  command's own setup leaves the value off, Node refusing it there only from 24.14 on the 24 line and on 26, and under
+  the operator's switch doctor passes the proxy. A value with a line end beside another fault, such as
+  `proxy.corp:3128` and a carriage return, was named for the line end alone, and only the next run named the
+  `http://` spelling: every fault is named at once. A proxy that refused the kit's tunnel - a wrong password's 407,
+  a blocked destination's 403 - was recorded as "fetch failed (Request was cancelled.)" on every fetching route: the
+  error names the proxy's answer, "Proxy response (407) !== 200 when HTTP Tunneling". No request goes through
+  another proxy, or direct, where it did not. Preflight's verdicts do not move. Twelve tests added, offline; two
+  changed.
+
 - **Fixed: the commit hook reads a link's file before its snapshot, a config a Windows program cannot open, one on a
   share that is not there and a relative HOME as `lib/machine.mjs` does or stricter; doctor no longer says a config it
   cannot look at exists; a merge a rebase makes again is the rebase's; the am refusal names `--skip`; a

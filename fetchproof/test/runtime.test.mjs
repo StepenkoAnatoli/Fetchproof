@@ -394,3 +394,58 @@ test('a byte-order mark before bytes that are not UTF-8 is a named fallback, and
   const page = await boundedBody(served([...bom, ...latin], 'text/html; charset=windows-1252'), 'the page');
   assert.ok(page.fallback, 'boundedBody carries the fallback the keyless grade reads');
 });
+
+// The phase-2 review of the transports, round 4 (2026-11-26), F2: on a Node whose TextDecoder reads windows-1252 as
+// Latin-1 (nodejs/node#60888: 22.13.0 to 22.22.0, 24.0.0 to 24.13.0, 23.4.0 on, 25.0 to 25.3) doctor fails, and nothing
+// else asks: the keyless route kept a windows-1252 page with control characters where its euro signs and dashes stood,
+// graded full, under auto-collect too. The decode is a named fallback there, by the rule doctor reads, so the capture is
+// graded partial; the bytes are still Node's to decode (ADR-0159, amended). `decoderFor`'s fourth argument is the Node.
+test('on a Node that reads windows-1252 as Latin-1, a windows-1252 body holding 0x80 to 0x9F is a named fallback', () => {
+  const page = Uint8Array.from([...utf8('<p>Price: '), 0x80, ...utf8('5 '), 0x96, ...utf8(' '), 0x93, ...utf8('quoted'), 0x94, ...utf8('</p>')]);
+  for (const lost of ['24.6.0', '24.13.0', '22.21.0']) {
+    const read = decoderFor('text/html; charset=windows-1252', page, 'the page', lost);
+    assert.equal(read.charset, 'windows-1252');
+    assert.equal(read.fallback, `the page declares charset "windows-1252" and node ${lost} decodes windows-1252 as Latin-1 (nodejs/node#60888) - `
+      + 'its bytes 0x80 to 0x9F, where the euro sign, the curly quotes and the dashes stand, read as control characters', `${lost}: ${read.fallback}`);
+  }
+  const latin1 = decoderFor('text/html; charset=ISO-8859-1', page, 'the page', '24.6.0');
+  assert.match(latin1.fallback, /^the page declares charset "iso-8859-1", read as windows-1252, and node 24\.6\.0 decodes/, latin1.fallback);
+  // A Node that decodes it, a body with no byte in 0x80 to 0x9F, or one read as UTF-8 is read as before.
+  for (const right of ['24.13.1', '24.20.0', '22.22.1', '26.0.0']) assert.equal(decoderFor('text/html; charset=windows-1252', page, 'the page', right).fallback, '', right);
+  assert.equal(decoderFor('text/html; charset=windows-1252', Uint8Array.from([...utf8('caf'), 0xE9]), 'the page', '24.6.0').fallback, '', 'Latin-1 and windows-1252 agree above 0x9F');
+  assert.equal(decoderFor('text/html; charset=windows-1252', Uint8Array.from(utf8('Price: €5')), 'the page', '24.6.0').charset, 'utf-8');
+  assert.equal(decoderFor('text/html; charset=windows-1251', page, 'the page', '24.6.0').fallback, '', 'only the windows-1252 decoder took the fast path');
+  // The Node running the suite is the default, as in the keyless child.
+  assert.equal(decoderFor('text/plain; charset=windows-1252', page).fallback, decoderFor('text/plain; charset=windows-1252', page, 'the body', process.versions.node).fallback);
+});
+
+// The phase-2 review of the transports, round 4 (2026-11-26), F10: a proxy that refuses the kit's tunnel - a 407 for a wrong
+// password, a 403, a 502 - reached every fetch child as fetch's "Request was cancelled." with undici's words one level
+// further down, and `fetchFailure` read one level: "fetch failed (Request was cancelled.)", no proxy and no status named,
+// in the ledger, the map and the witness file. The chain is read a few levels deep now, outermost first; Node 24.20.0's
+// shape, as the review's verifier read it from the running binary.
+test('a failed fetch names every level of its cause, so a proxy\'s refusal of the tunnel is named', () => {
+  const { fetchFailure } = runtime;
+  const refused = (status) => Object.assign(new TypeError('fetch failed'), {
+    cause: Object.assign(new Error('Request was cancelled.'), {
+      cause: Object.assign(new Error(`Proxy response (${status}) !== 200 when HTTP Tunneling`), { name: 'AbortError', code: 'UND_ERR_ABORTED' }),
+    }),
+  });
+  for (const status of [407, 403, 502]) {
+    assert.equal(fetchFailure(refused(status)), `fetch failed (Request was cancelled: Proxy response (${status}) !== 200 when HTTP Tunneling)`);
+  }
+  // A TLS proxy's failure keeps the proxy's own words beside the cause; a deeper level with no words of its own is passed
+  // over; one level is read as before; a chain that loops ends.
+  const tls = Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('Secure Proxy Connection failed'),
+    { code: 'UND_ERR_PRX_TLS', cause: Object.assign(new Error('self-signed certificate'), { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' }) }) });
+  assert.equal(fetchFailure(tls), 'fetch failed (Secure Proxy Connection failed: self-signed certificate)');
+  const quiet = Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:9'), { cause: new Error('') }) });
+  assert.equal(fetchFailure(quiet), 'fetch failed (connect ECONNREFUSED 127.0.0.1:9)');
+  const loop = Object.assign(new TypeError('fetch failed'), { cause: new Error('read ECONNRESET') });
+  loop.cause.cause = loop.cause;
+  assert.equal(fetchFailure(loop), 'fetch failed (read ECONNRESET)');
+  // A URL at any level is cut to its host.
+  const keyed = Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('Request was cancelled.'),
+    { cause: new Error('bad answer from https://x.invalid/p?api_key=SECRET') }) });
+  assert.equal(fetchFailure(keyed), 'fetch failed (Request was cancelled: bad answer from x.invalid)');
+});

@@ -281,3 +281,83 @@ Trigger to revisit:
 - A child the kit starts to fetch loads `node:https`: its agent reads the https pair as written and refuses a line
   end, and `unusableForFetch` must read it so.
 - Node's http agent reads the https pair, or undici refuses a line end.
+
+## Amendment, 2026-11-26 - a SOCKS proxy is the kit's to leave off, a line end in the https pair is the command's, and every cause is named
+
+The phase-2 review of the transports, round 4 (2026-11-26, read at `9249599`), the transports area's last round: F5
+(pre-existing), F6 (a regression of `9249599`, words only) and F9 (pre-existing, words only), each checked again at
+`9249599` before it was fixed.
+
+1. **A SOCKS proxy is left off by the kit's choice, and said to be** (F5). Point 3 of the amendment of 2026-11-14
+   says "Node cannot use a SOCKS URL", and ADR-0047's decision 5 that Node takes an http: or https: URL. From Node
+   24.14.1 on the 24 line, and on 26, Node's fetch can: the undici those builds bundle sends a request for a `socks5:`
+   or `socks:` proxy through its Socks5ProxyAgent, and prints "SOCKS5 proxy support is experimental and subject to
+   change" (deps/undici/src/lib/dispatcher/proxy-agent.js and socks5-proxy-agent.js at v24.14.1, v24.15.0, v24.20.0
+   and v26.0.0; no such branch at v24.14.0, v24.13.1 or v22.22.1; read 2026-11-26), and the review's verifier saw a
+   keyless scrape on 24.20.0 go through a loopback SOCKS5 stand-in with the switch on. Node's own documentation names
+   http:// and https:// proxy URLs only (doc/api/http.md, "Proxy URL Format", v24.20.0 and v26.0.0). So the words
+   were untrue there: doctor said "a value Node cannot use as a proxy (it takes an http:// or https:// URL)" and told
+   the operator to write an http:// address the network may not have. The kit keeps the value off and says so:
+   `proxyProblem` reads a SOCKS scheme (`socks:`, `socks4:`, `socks4a:`, `socks5:`, `socks5h:`, the set the guard
+   reads, ADR-0198) as 'socks', and doctor and a command's line say "HTTPS_PROXY names a SOCKS proxy, which the kit
+   leaves off (Node's fetch reads a socks5:// one from 24.14.1 on the 24 line and on 26, and calls that support
+   experimental)", the remedy "name an http:// or https:// proxy in HTTPS_PROXY if the network has one - the kit sends
+   its requests through no other kind". What the kit does is unchanged: requests go direct, as they did.
+2. **A line end in the https pair is said to be the command's to leave off** (F6, a regression of `9249599`). Point 1
+   of the amendment of 2026-11-15 gave doctor "Node refuses it where a command sets up its own proxy, so remote
+   collection goes direct", and a command's line said "which Node refuses in a proxy URL". Both are untrue in two
+   setups. On 22 and on 24.0 to 24.13 there is no `http.setGlobalProxyFromEnv` (absent from lib/http.js at v22.22.1
+   and v24.13.1), so a command's own setup is the kit's restart under the switch, whose fetch would read past the line
+   end: the refusal is the kit's (`envProxyPlan` asks `unusableProxy` before it picks the restart). And under the
+   operator's own switch no command sets up a proxy, and remote collection uses this one. Node refuses the value only
+   from 24.14 on the 24 line, and on 26: `setGlobalProxyFromEnv` reads the https pair through `parseProxyUrl`, which
+   throws on a carriage return or a line feed (lib/http.js and lib/internal/http.js at v24.14.0, v24.20.0 and
+   v26.0.0, read 2026-11-26). Doctor says now "HTTPS_PROXY holds a carriage return or a line feed - keyless pages and
+   search requests are not affected, Node's fetch reading the value without it, but a command that sets up its own
+   proxy leaves it off (Node refuses it there from 24.14 on the 24 line, and on 26), so remote collection goes
+   direct", and under the operator's own switch it passes the proxy as it passes any; a command's line says
+   "HTTPS_PROXY holds a carriage return or a line feed, which a command leaves off when it sets up its own proxy (Node
+   refuses it there from 24.14 on the 24 line, and on 26), so requests go direct". In the http pair, which
+   `node:http`'s agent reads as written under the switch, "which Node refuses in a proxy URL" stays.
+3. **Every cause is named, so one run gives every step** (F9). `proxyRemedy` named the first cause it found, and a
+   line end is found first: for `proxy.corp:3128` and a carriage return, doctor named the line end and its removal,
+   and with it removed the proxy was still left off, the http:// spelling named only by the next run - and since
+   `9249599` the fetching children read the https pair past the line end, so the cause named was not the one the
+   keyless route is refused for. `proxyRemedy` names every cause now, the one that stays once the line end is gone
+   first: "write HTTPS_PROXY as http://proxy.corp:3128, and remove the carriage return or line feed from HTTPS_PROXY -
+   ...", and the same beside a raw `%` (`%25`) or a path. In the https pair the why is the cause past the line end, as
+   the fetching children read the value (`pastLineEnds`), in doctor's warning and a command's line alike; the fix
+   still removes the line end, which a command's own setup refuses.
+
+Rejected:
+
+- **For F5: accept `socks5:` and `socks:` where the bundled undici has the branch** (the review's first smallest fix,
+  the browser guard still refusing it). The rejected alternative of 2026-11-15 for F8 - a value Node's fetch uses,
+  left off, is the false red whatever the words say - was about a value the kit had sent through, on every supported
+  Node, until `ca9b960` stopped it. The kit has left a SOCKS value off since ADR-0047's decision 5 (2026-09-27), and
+  Node's fetch reads one on part of the supported Nodes alone, by a feature undici calls experimental and Node's
+  documentation does not list: turning it on is a capability, which the freeze keeps out (ADR-0117). The owner's lift
+  of 2026-11-06 is for the fixes the reviews found, and the review gave the words as this finding's other fix. If an
+  operator needs a SOCKS proxy, it is a decision of its own.
+- **For F5: keep "Node cannot use" for socks4:// and socks5h://**, true of them on every Node. The operator reads one
+  line for any SOCKS value, and the kit leaves them all off alike.
+- **For F6: say only that remote collection goes direct.** On 24.14 and later, an operator who turns the switch on
+  themselves meets Node's own refusal; naming where Node refuses says why the line end has to go.
+- **For F6: read the value past the line end where the command restarts** (the rejected alternative of 2026-11-15).
+  Still a command's reading that turns on the Node version.
+- **For F9: name the cause past the line end alone.** The line end must go too: a command's own setup refuses it.
+
+Consequences: no request goes through another proxy, or direct, where it did not; doctor's `proxy` finding and a
+command's line name a SOCKS proxy as one the kit leaves off, a line end in the https pair as one a command's own setup
+leaves off, and every cause of a value at once; under the operator's own switch doctor passes a line end in the https
+pair, remote collection then using the proxy. Not covered: on a network that lets traffic out only through a SOCKS
+proxy, keyless pages, searches and remote collection fail, as before, and doctor says why. Not checked: a SOCKS
+stand-in (the review's verifier ran one on 24.20.0), Node 22, 24.13 or 26 at run time - their halves rest on the
+sources read.
+
+Trigger to revisit:
+
+- Node documents SOCKS proxy URLs, or undici's SOCKS5 support stops being experimental, on every supported line:
+  whether the kit sends through one is then a decision to take.
+- The kit's floor reaches 24.14 (ADR-0047's trigger): every supported Node then refuses a line end in either pair, and
+  the words can say so.

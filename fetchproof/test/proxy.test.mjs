@@ -45,9 +45,11 @@ const server = http.createServer((req, res) => {
   res.end(cfg.body ?? '{}');
 });
 
-// A tunnel. To loopback it is served by this same server; anywhere else it is refused.
+// A tunnel. To loopback it is served by this same server; anywhere else it is refused. With
+// cfg.refuse set ('407 Proxy Authentication Required'), every tunnel is refused with that status.
 server.on('connect', (req, socket, head) => {
   record({ kind: 'connect', authority: req.url });
+  if (cfg.refuse) { socket.end('HTTP/1.1 ' + cfg.refuse + '\\r\\n\\r\\n'); return; }
   if (/^(127\\.0\\.0\\.1|localhost):/.test(req.url)) {
     socket.write('HTTP/1.1 200 Connection Established\\r\\n\\r\\n');
     if (head && head.length) socket.unshift(head);
@@ -566,13 +568,63 @@ test('a proxy value holding a line end, or a % that begins no escape, is left of
     });
     assert.equal(got, 'invalid', label);
     const said = written.join('');
-    assert.ok(said.startsWith(`${name} is not a proxy URL Node can use (`), `${label}: ${said}`);
+    // A line end alone in the https pair is left off by the command's own setup, which is not said to be Node's on every
+    // Node (round 4, 2026-11-26, F6: the next test).
+    assert.ok(said.startsWith(fetchReads ? `${name} holds a carriage return or a line feed, which a command leaves off when it sets up its own proxy (`
+      : `${name} is not a proxy URL Node can use (`), `${label}: ${said}`);
     assert.match(said, why, `${label}: the cause is not named: ${said}`);
     assert.ok(!said.includes(FAKE_PASSWORD), `${label}: the command printed the password`);
   }
   // Written as Node reads it, the same credential is a proxy like any other.
   assert.equal(fetchEnv({ HTTPS_PROXY: 'http://fpuser:50%25off@proxy.corp:3128' }).NODE_USE_ENV_PROXY, '1');
   assert.equal(runtime.unusableProxy({ HTTPS_PROXY: 'http://fpuser:50%25off@proxy.corp:3128' }), null);
+});
+
+// The phase-2 review of the transports, round 4 (2026-11-26): F6, a regression of round 3's fix - a command's line said Node
+// refuses a line end in HTTPS_PROXY, which on 22 and 24.0 to 24.13 is the kit's choice, the restart under the switch
+// reading past it; F5 - a SOCKS proxy was "not a proxy URL Node can use", which Node's fetch is from 24.14.1 on the 24 line
+// and on 26; F9's class - a line end beside another cause was named alone, and only a second run named the other.
+test('a command\'s line for a proxy it leaves off says who leaves it off, names a SOCKS proxy as the kit\'s choice, and every step', async () => {
+  const at = `fpuser:${FAKE_PASSWORD}@proxy.corp:3128`;
+  const lineFor = async (env, version, setGlobal) => {
+    const written = [];
+    const got = await honourEnvProxy({ env, version, execArgv: [], setGlobal: setGlobal ?? null, spawn: () => assert.fail('restarted into a value the kit leaves off'),
+      stderr: { write: (text) => written.push(text) } });
+    assert.equal(got, 'invalid', JSON.stringify(env));
+    const said = written.join('');
+    assert.ok(!said.includes(FAKE_PASSWORD), `the command printed the password: ${said}`);
+    return said;
+  };
+  const removeLineEnd = (name) => `emove the carriage return or line feed from ${name} - a file with Windows line endings, or a pasted line, leaves one`;
+  for (const [version, setGlobal] of [['22.22.2', null], ['24.13.1', null], ['24.21.0', SWITCH]]) {
+    assert.equal(await lineFor({ HTTPS_PROXY: `http://${at}${CR}` }, version, setGlobal),
+      'HTTPS_PROXY holds a carriage return or a line feed, which a command leaves off when it sets up its own proxy (Node refuses it there from 24.14 '
+      + `on the 24 line, and on 26), so requests go direct. R${removeLineEnd('HTTPS_PROXY')}.${LF}`, version);
+  }
+  // In the http pair Node's own reader refuses a line end (`node:http`'s, under the switch), and the line says so, as before.
+  assert.ok((await lineFor({ HTTP_PROXY: `http://${at}${CR}` }, '22.22.2')).startsWith('HTTP_PROXY is not a proxy URL Node can use (it holds a carriage return'));
+  for (const value of ['socks5://127.0.0.1:1080', `socks5://${at}`, 'socks4://127.0.0.1:1080']) {
+    assert.equal(await lineFor({ HTTPS_PROXY: value }, '24.21.0', SWITCH),
+      'HTTPS_PROXY names a SOCKS proxy, which the kit leaves off (Node\'s fetch reads a socks5:// one from 24.14.1 on the 24 line and on 26, and calls '
+      + `that support experimental), so requests go direct. Name an http:// or https:// proxy in HTTPS_PROXY if the network has one - the kit sends its requests through no other kind.${LF}`, value);
+  }
+  // A line end beside another cause: the fix names every step, so one run gives them all. In the https pair the why is
+  // the cause Node's fetch reads past the line end; in the http pair Node's reader refuses the line end too.
+  for (const version of ['22.22.2', '24.21.0']) {
+    const setGlobal = version === '24.21.0' ? SWITCH : null;
+    assert.equal(await lineFor({ HTTPS_PROXY: `proxy.corp:3128${CR}` }, version, setGlobal),
+      'HTTPS_PROXY is not a proxy URL Node can use (it takes an http:// or https:// URL), so requests go direct. Write HTTPS_PROXY as '
+      + `http://proxy.corp:3128, and r${removeLineEnd('HTTPS_PROXY')}.${LF}`, version);
+    assert.equal(await lineFor({ HTTP_PROXY: `proxy.corp:3128${CR}` }, version, setGlobal),
+      'HTTP_PROXY is not a proxy URL Node can use (it takes an http:// or https:// URL, and it holds a carriage return or a line feed, which Node refuses in a '
+      + `proxy URL), so requests go direct. Write HTTP_PROXY as http://proxy.corp:3128, and r${removeLineEnd('HTTP_PROXY')}.${LF}`, version);
+  }
+  assert.equal(await lineFor({ https_proxy: `http://fpuser:50%off@proxy.corp:3128${CR}${LF}` }, '24.21.0', SWITCH),
+    'https_proxy is not a proxy URL Node can use (its user name or password holds a % that begins no percent-escape, which Node cannot decode), so requests '
+    + `go direct. Write each % in the user name or password of https_proxy as %25, and r${removeLineEnd('https_proxy')}.${LF}`);
+  // A SOCKS proxy stays off for the fetching children too, and the plan is the same on every Node.
+  assert.equal(fetchEnv({ HTTPS_PROXY: 'socks5://127.0.0.1:1080' }).NODE_USE_ENV_PROXY, undefined);
+  assert.equal(planFor({ HTTPS_PROXY: 'socks5://127.0.0.1:1080' }, { version: '24.21.0', setGlobal: SWITCH }), 'invalid');
 });
 
 // The same review, F1, end to end on the keyless route: a CR after a credentialed HTTP_PROXY, and the
@@ -610,6 +662,26 @@ test('LIVE: a keyless fetch goes through an HTTPS_PROXY that holds a line end, a
         `${label}: the https request went around the proxy: ${page.error}`);
       assert.ok(!JSON.stringify(page).includes(FAKE_PASSWORD), `${label}: the password reached the fetch's answer: ${page.error}`);
     }
+  } finally {
+    proxy.close();
+  }
+});
+
+// The phase-2 review of the transports, round 4 (2026-11-26), F10: a proxy that refuses the kit's tunnel - a wrong
+// password's 407, a blocked destination's 403, a dead upstream's 502 - was recorded as "fetch failed (Request was
+// cancelled.)" on every fetch child: Node's fetch puts the proxy's answer two causes down, and one was read. The error
+// names the proxy's answer now, and still holds no password.
+test('LIVE: a keyless fetch through a proxy that refuses its tunnel names the proxy\'s answer, without the password', async () => {
+  if (!CAPABLE) { onlyWarns(); return; }
+  const proxy = await standInProxy({ refuse: '407 Proxy Authentication Required' });
+  try {
+    const port = await closedPort();
+    const env = { ...hostEnv(tempDir('fp-proxy-refuses-')), HTTPS_PROXY: proxy.url.replace('//', `//fpuser:${FAKE_PASSWORD}@`) };
+    const page = httpKeyless.scrape(`https://127.0.0.1:${port}/page`, { env, timeout: 30_000 });
+    assert.ok(proxy.seen().some((e) => e.kind === 'connect' && e.authority === `127.0.0.1:${port}`), `the https request went around the proxy: ${page.error}`);
+    assert.equal(page.ok, false);
+    assert.ok(String(page.error).includes('Proxy response (407)'), `the proxy's refusal is not named: ${page.error}`);
+    assert.ok(!JSON.stringify(page).includes(FAKE_PASSWORD), `the password reached the fetch's answer: ${page.error}`);
   } finally {
     proxy.close();
   }

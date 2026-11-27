@@ -93,3 +93,40 @@ after the fix. `nodeDecodesWindows1252` is wrong for 22.13.0 to 22.22.0, 23.4.0 
 (`INSTALL_STATED_FLOOR`); the README requirement reads "Node 22.22.1+ or 24.13.1+" (ADR-0230, amended the same
 day). The first reopening - a capture taken on an
 affected build - is not met, and the transport still does not refuse to fetch on one.
+
+## Amendment, 2026-11-26 - on a build that loses windows-1252, a capture that holds the lost bytes is graded partial
+
+The phase-2 review of the transports, round 4 (2026-11-26, read at `9249599`), F2 (low, pre-existing): on a Node that
+reads windows-1252 as Latin-1 - the builds the amendment above names, which doctor fails - the keyless route still
+captured a windows-1252 page with C1 control characters where its bytes 0x80 to 0x9F, its euro signs, curly quotes and
+dashes, stood, graded it full and hash-chained it. Only doctor asks the Node version; research, decompose,
+research-run and auto-collect do not, and the ledger records no Node version, so such a capture cannot be told from
+another afterwards. The review asked whether a standing deferral should be acted on; the owner's decision of
+2026-11-26 - every finding that holds in the transports' last round is fixed - answers it.
+
+`decoderFor` takes the version of the Node whose `TextDecoder` decodes - the fetch child's own - and, when the decoder
+is windows-1252 (declared so, or by a label WHATWG reads as it, such as iso-8859-1 or latin1), the body holds a byte
+from 0x80 to 0x9F and `nodeDecodesWindows1252` is false for that version, names a fallback: "the page declares
+charset "windows-1252" and node 24.6.0 decodes windows-1252 as Latin-1 (nodejs/node#60888) - its bytes 0x80 to 0x9F,
+where the euro sign, the curly quotes and the dashes stand, read as control characters". The keyless route grades a
+capture with a named fallback partial, as it grades every other (ADR-0274, rule 1). The rule is the one doctor's
+`nodeLine` reads, so the two cannot disagree about a build. A body without such a byte decodes alike on every build,
+and is judged as before.
+
+This does not reverse the Decision: the transport still fetches on such a build, with the decoder the kit trusts; the
+first rejected alternative, a table for 0x80 to 0x9F, stays rejected; and the first reopening, refusing to fetch on
+an affected build, is not taken.
+
+Rejected:
+
+- **Refuse to fetch on an affected build** (the first reopening's remedy). Its trigger, a capture found on the ledger
+  from such a build, has not fired; a refusal would fail every page of a run on a machine whose operator did not run
+  doctor, where partial keeps what arrived and says what it lacks.
+- **Decode by the table** (the first rejected alternative), for the reason given there.
+- **Name the fallback for every windows-1252 body on such a build.** A body with no byte from 0x80 to 0x9F reads the
+  same in Latin-1 and in windows-1252: it is the page.
+
+Consequences: on an affected build a windows-1252 page holding any of those bytes is captured partial and says why,
+where it was full; on every other build nothing changes. Captures already collected keep their grade, and
+preflight's verdicts do not move. Not covered: the browser route, which decodes in Chromium, not Node. Not checked: an
+affected Node build - the test stands in its version, as the review's probe stood in its decoder.

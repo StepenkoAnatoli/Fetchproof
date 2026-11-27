@@ -1984,6 +1984,42 @@ test('a Firecrawl page whose payload says it ended at another URL is graded part
   assert.match(both.omitted, /206 Partial Content.*; Firecrawl reports the page ended at https:\/\/x\.invalid\/q/, both.omitted);
 });
 
+// The phase-2 review of the transports, round 4 (2026-11-26), F3, a regression of the fix above: Firecrawl rewrites a Google
+// Docs, Slides, Sheets or Drive link before any engine runs - to the document's export (its scrapeURL's `rewriteUrl`,
+// "fake redirects" in essence) - and its engine reports the URL it fetched as `metadata.url`, so every such capture was
+// graded partial as a page that ended elsewhere; and a redirect that changed only the query named the URL asked for as
+// where the page ended. The pinned 1.25.3 payload, its URLs replaced.
+test('a Google document Firecrawl rewrites to its export is not graded as a page that ended elsewhere, and a query alone is named so', () => {
+  const real = JSON.parse(REAL_SCRAPE_1253);
+  const payload = (sourceURL, url) => JSON.stringify({ ...real, metadata: { ...real.metadata, sourceURL, url, statusCode: 200 } });
+  const id = '1iqj3PY--4lSBpVkavEpjlayx0AHJDglOnJmHNOpFP1U';
+  for (const [asked, landed] of [
+    [`https://docs.google.com/document/d/${id}/edit`, `https://docs.google.com/document/d/${id}/export?format=html`],
+    [`http://docs.google.com/document/d/${id}/edit?usp=sharing`, `https://docs.google.com/document/d/${id}/export?format=html`],
+    [`https://docs.google.com/presentation/d/${id}/edit`, `https://docs.google.com/presentation/d/${id}/export?format=html`],
+    [`https://docs.google.com/spreadsheets/d/${id}/edit?gid=89683736`, `https://docs.google.com/spreadsheets/d/${id}/gviz/tq?tqx=out:html&gid=89683736`],
+    [`https://drive.google.com/file/d/${id}/view?usp=sharing`, `https://drive.google.com/uc?export=download&id=${id}`],
+    // Where Google's export answer sends the engine on is the export's too: the URL asked for is the test, not where it landed.
+    [`https://docs.google.com/document/d/${id}/edit`, `https://doc-0s-8c-docs.googleusercontent.com/export/${id}`],
+    [`https://docs.google.com/document/d/${id}/export?format=html`, `https://doc-0s-8c-docs.googleusercontent.com/export/${id}`],
+  ]) {
+    const page = firecrawl.normalizeScrape(payload(asked, landed), asked);
+    assert.equal(page.url, asked, 'filed under the URL asked for');
+    assert.equal(page.completeness, 'full', `${asked} -> ${landed}: ${page.omitted}`);
+  }
+  // What Firecrawl does not rewrite is read as before: a published document (/d/e/), a Docs link with no id, another site.
+  for (const asked of [`https://docs.google.com/document/d/e/2PACX-${id}/pub`, 'https://docs.google.com/document/d/', 'https://docs.example/document/d/x/edit']) {
+    const page = firecrawl.normalizeScrape(payload(asked, 'https://other.invalid/landing'), asked);
+    assert.equal(page.completeness, 'partial', asked);
+    assert.match(page.omitted, /Firecrawl reports the page ended at https:\/\/other\.invalid\/landing, so the capture may be that page/, page.omitted);
+  }
+  // A redirect that changed only the query is said to be one; it does not name the URL asked for as where the page ended.
+  const query = firecrawl.normalizeScrape(payload('https://support.example.com/answer/1234', 'https://support.example.com/answer/1234?hl=en'), 'https://support.example.com/answer/1234');
+  assert.equal(query.completeness, 'partial');
+  assert.equal(query.omitted, 'Firecrawl reports the page ended at the URL asked for with another query, so the capture may be that page, not the one asked for');
+  assert.doesNotMatch(query.omitted, /support\.example\.com/);
+});
+
 // The same review, F13: an npm install on Windows is `firecrawl.cmd`, run as `cmd.exe /d /s /c
 // firecrawl.cmd ...`, and spawnSync's deadline kills cmd.exe alone; the CLI's node process ran on,
 // finished the paid call and was charged. The words said the CLI was stopped. On that route they say

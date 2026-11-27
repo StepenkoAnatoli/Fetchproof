@@ -43,8 +43,20 @@ const STANDING = (status) => status >= 400 && status < 500 && !NOT_STANDING.has(
  * days (the phase-2 review of the transports, round 3, 2026-11-15, F5).
  */
 const CONVERTS_DOCUMENTS = ['firecrawl-cli', 'firecrawl-cli-anonymous'];
+/**
+ * The keyless route's refusal of a body labelled text/html that holds a NUL byte is not about the browser route either:
+ * Chromium does not sniff a response labelled text/html, and its HTML parser skips a NUL in a page's text - in the data,
+ * RCDATA and RAWTEXT states (third_party/blink input_stream_preprocessor.h and html_tokenizer.h, read by the review's
+ * verifier) - so the browser keeps the page. Remembered for the browser route, one stray NUL, a CMS or database artefact,
+ * kept that route away from the page for 30 days (the phase-2 review of the transports, round 4, 2026-11-26, F4). Every
+ * other label stands for the browser route as before: Chromium sniffs text/plain and a body with no type, and a NUL makes
+ * either application/octet-stream (net/base/mime_sniffer.cc, `ShouldSniffMimeType` and `LooksLikeBinary`; Chromium,
+ * main, read 2026-11-26).
+ */
+const NUL_UNDER_HTML = /labelled text\/html and holds NUL bytes, which is not text - the [\w-]+ transport cannot keep a faithful copy of it/i;
 const DETERMINISTIC = [
   [/a capture may hold - not kept|is larger than \d+ MiB - not (?:read|kept) \(ADR-0082\)/, 'over the size a capture may hold', []],
+  [NUL_UNDER_HTML, 'the response is not text', [...CONVERTS_DOCUMENTS, 'browser']],
   [/which is not text - the [\w-]+ transport cannot keep a faithful copy of it/, 'the response is not text', CONVERTS_DOCUMENTS],
 ];
 
@@ -58,7 +70,8 @@ const DETERMINISTIC = [
  * another transport is not told the answer one got. A size or binary refusal is about the page
  * whichever route fetched it, and so is a 404 or 410 (ADR-0100) - but a binary refusal is not
  * told to `route`, the route about to fetch, when that is a Firecrawl route, which converts the
- * body the others cannot keep (ADR-0174, amended 2026-11-15).
+ * body the others cannot keep (ADR-0174, amended 2026-11-15), nor the keyless refusal of a NUL
+ * under a text/html label to the browser route, which keeps such a page (`NUL_UNDER_HTML`).
  */
 export function standingFailure(error, { sameRoute = false, route = '' } = {}) {
   const text = String(error ?? '');

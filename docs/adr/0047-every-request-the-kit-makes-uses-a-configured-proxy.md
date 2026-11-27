@@ -97,3 +97,37 @@ error named no proxy.
 The kit's floor reaching 24.14 or later. That happens after Node 22 ends (2027-04-30, E-05) if
 24.0 to 24.13 are also refused. From then on every supported Node has
 `setGlobalProxyFromEnv`, and the restart path can go.
+
+## Amendment, 2026-11-26 - decision 5's premise for a SOCKS proxy, and a proxy's refusal named in the error
+
+The phase-2 review of the transports, round 4 (2026-11-26, read at `9249599`), F5 and F10, both pre-existing, each
+checked again at `9249599` before it was fixed.
+
+1. **Decision 5's premise** (F5). "Node takes an http: or https: URL with a host" is not the whole of it from Node
+   24.14.1 on the 24 line, and on 26: their fetch also reads a `socks5:` or `socks:` proxy, by an undici feature its
+   authors call experimental, which Node's documentation does not list (ADR-0213, amended this day, point 1, with its
+   sources). Decision 5 stands for such a value as the kit's choice, not as Node's limit: it is left off, and a
+   command's line and doctor say that the kit leaves it off, with no http:// spelling made up for it.
+2. **A proxy's refusal of the tunnel is named** (F10). This decision exists because "the error named no proxy", and a
+   proxy that refused the kit's tunnel - a wrong or expired password's 407, a blocked destination's 403, its upstream
+   down, a 502 - was recorded as "fetch failed (Request was cancelled.)" by every fetch child (the keyless route, the
+   SearXNG, SerpAPI and Wayback children) and by remote collection. Node's fetch puts the proxy's answer two causes
+   down: a `TypeError` "fetch failed" whose cause is "Request was cancelled.", whose cause is undici's "Proxy response
+   (407) !== 200 when HTTP Tunneling" (deps/undici/src/lib/dispatcher/proxy-agent.js at v22.22.1, v24.13.1, v24.20.0
+   and v26.0.0, and lib/web/fetch/index.js and response.js at v22.22.1 and v26.0.0, read 2026-11-26; the review ran
+   the chain on 24.20.0), and `fetchFailure` read one level. It reads up to four now, each level's words once, joined:
+   "fetch failed (Request was cancelled: Proxy response (407) !== 200 when HTTP Tunneling)". A cause of one level
+   reads as before. undici's words carry the status and no credential, a URL in them is still cut to its host, and
+   `withoutSecrets` still runs where a child's words are read (ADR-0274, rule 2). They do not begin with "HTTP 407",
+   so the collector remembers nothing from them (ADR-0174 never remembers a proxy's 407).
+
+Rejected:
+
+- **Word the refusal in the kit's own words** ("the proxy answered HTTP 407 to the tunnel", the review's option). A
+  reading of undici's message that its next rewording breaks, where the chain says it already.
+- **Take the deepest cause alone.** It no longer says which call failed, and a level between can say what failed: a
+  TLS proxy's "Secure Proxy Connection failed" above the certificate error.
+
+Consequences: a refused tunnel reads with its status in a keyless page's fail entry, in a SearXNG search's error, which
+decompose writes into the map, in a Wayback lookup's and in remote collection's. Nothing else a recorded error says
+changes. Not checked: Node 22 and 26 at run time - their chain rests on the sources read.

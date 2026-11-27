@@ -62,24 +62,35 @@ function instanceUrl(value) {
  * which is committed (the phase-2 review of the transports, round 3, 2026-11-15, F1). The
  * user name goes with the password now, as `withoutSecrets` takes a URL's credential out
  * (ADR-0274).
+ *
+ * Without its query and fragment, as the request uses it (`requestUrl` sends neither): a key a
+ * gateway takes as a query parameter, `https://searx.example/?auth=<key>`, was shown whole, and the
+ * 403 such a gateway answers a request without it went into research/MAP.md, where `scrubError`
+ * blanks a few names and long runs only (the phase-2 review of the transports, round 4,
+ * 2026-11-26, F1).
  */
 export function shownInstance(instance) {
   const text = String(instance);
   try {
     const url = new URL(text);
     if (url.protocol === 'http:' || url.protocol === 'https:') {
-      if (!url.username && !url.password) return text;
+      if (!url.username && !url.password) return withoutQuery(text);
       url.username = '';
       url.password = '';
+      url.search = '';
+      url.hash = '';
       return url.href.replace('//', '//***@');
     }
   } catch { /* fall through to pattern redaction */ }
   // What no parser accepts, or what is not http(s), is redacted by pattern, up to the LAST @: a
   // password holding an unencoded / ? # or @ is exactly what makes a URL unparseable (found
   // 2026-09-30), and a value written with no scheme holds its credential from its first
-  // character on.
-  return text.replace(/^((?:[a-z][a-z0-9+.-]*:\/\/)?)[^]*@/i, '$1***@');
+  // character on. What follows the credential is cut at its first ? or #, as above.
+  return withoutQuery(text.replace(/^((?:[a-z][a-z0-9+.-]*:\/\/)?)[^]*@/i, '$1***@'));
 }
+
+/** `text` up to its first `?` or `#`: a URL's origin and path, as typed, without its query and fragment. */
+const withoutQuery = (text) => text.replace(/[?#][^]*$/, '');
 
 /** The `Authorization` header for credentials in the instance URL, or null. */
 export function basicAuth(instance) {
@@ -137,8 +148,14 @@ const NOT_CONFIGURED = `no SearXNG instance: set ${URL_ENV}, or ${CONFIG_KEY} in
 /** Why a response failed, in words an operator can act on. */
 function explain(answer, instance) {
   if (answer.statusCode === 403) {
+    // A query or fragment written in the instance URL is not sent (`requestUrl`), and a gateway that wanted a key there
+    // answers 403 as well: said, since the refusal shows the instance without them (the phase-2 review of the
+    // transports, round 4, 2026-11-26, F1).
+    const written = instanceUrl(instance);
+    const dropped = written && (written.search || written.hash)
+      ? ' The query and fragment written in the instance URL are not sent - the request carries q and format only.' : '';
     return `the SearXNG instance at ${shownInstance(instance)} answered HTTP 403: JSON output is not enabled. `
-      + 'Add json to search.formats in its settings.yml and restart it (search.formats lists only html by default).';
+      + `Add json to search.formats in its settings.yml and restart it (search.formats lists only html by default).${dropped}`;
   }
   return answer.error || 'searxng request failed';
 }

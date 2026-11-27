@@ -441,7 +441,7 @@ const PRINTED = {
     ["tasklist -FI \"PID eq ${pid}\"", WHOLE],
   ],
   'lib/runtime.mjs': [
-    ["node ${version}", WORDS, 8],
+    ["node ${version}", WORDS, 9],
   ],
   'lib/scaffold.mjs': [
     // The kit's own hook (round 4, finding 6), in double quotes where its path holds white space (finding 7).

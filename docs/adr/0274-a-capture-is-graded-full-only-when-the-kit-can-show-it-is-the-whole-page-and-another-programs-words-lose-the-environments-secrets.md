@@ -342,3 +342,113 @@ Trigger to revisit:
   bytes the guard sees for a plain-http page, or weigh the share of such characters.
 - Firecrawl documents `metadata.url` for its hosted engine, or reports the redirect chain: grade a server redirect
   there as the other routes do.
+
+## Amendment, 2026-11-26 - an instance URL shown as it is used, an export Firecrawl rewrites is no move, a NUL the browser skips is not remembered for it, a reload into a file is that file, and a page that moved to a download is the page
+
+The phase-2 review of the transports, round 4 (2026-11-26, read at `9249599`), the transports area's last round: F1,
+F3 and F7 (F3 and F7 regressions of `9249599`), F4 and F8, each checked again at `9249599` before it was fixed. The
+same review's F2 is ADR-0159's amendment of this day; F5, F6 and F9 are ADR-0213's; F10, and F5's premise, are
+ADR-0047's; and F4 corrects ADR-0174's amendment of 2026-11-15 as well as this ADR's.
+
+1. **An instance URL is shown as the request uses it** (rule 2; F1, pre-existing). Point 1 of the amendment of
+   2026-11-15 hid an instance URL's userinfo, and left a key written in its query: with
+   `SEARXNG_URL=https://searx.example/?auth=<key>` - a gateway that takes its key as a query parameter - the 403
+   refusal printed the key, and decompose writes that refusal into the committed `research/MAP.md`, whose
+   `scrubError` blanks a few names and runs of 32 or more token characters only. The request never carried it:
+   `requestUrl` builds the endpoint on the path, with `q` and `format` alone. `shownInstance` cuts the query and the
+   fragment now, parsed or not, so the URL shown is the one the 403 came from; and the 403 refusal of an instance URL
+   that holds either adds "The query and fragment written in the instance URL are not sent - the request carries q
+   and format only.", since json being off is then not the only cause the refusal can have.
+2. **A URL Firecrawl rewrites before any engine runs is not graded as a page that ended elsewhere** (rule 1; point 5
+   of the amendment of 2026-11-15; F3, a regression of `9249599`). Firecrawl's scrapeURL takes `rewriteUrl(url)` as
+   the URL every engine asks for - a Google Docs or Slides document to its `/export?format=html`, a Sheets
+   spreadsheet to `/gviz/tq?tqx=out:html`, a Drive file to `uc?export=download&id=`, each by its id, http:// or
+   https://, and a published (`/d/e/`) document, presentation or sheet not at all; "fake redirects", its comment
+   calls them (github.com/firecrawl/firecrawl, main, as the review's verifier copied it on 2026-11-15:
+   `apps/api/src/scraper/scrapeURL/lib/rewriteUrl.ts` and its test, and `scrapeURL/index.ts`) - and the engine
+   reports the URL it fetched as `metadata.url`. So every capture of such a link was graded partial, "Firecrawl
+   reports the page ended at https://docs.google.com/document/d/<id>/export, so the capture may be that page", and a
+   plan that names the export URL is rewritten again, so no plan escaped it. A URL filed that Firecrawl rewrites so is not judged by where it
+   landed (`rewrittenByFirecrawl`, read on the URL asked for, not on `metadata.url`, which Google may send on). And a
+   landing whose origin and path are the URL asked for's, its query another, is named "the URL asked for with another
+   query": its origin and path alone had named the URL asked for as where the page ended.
+3. **A text/html page the keyless route refused for a NUL is not remembered for the browser route** (point 6 of the
+   amendment of 2026-11-15; F4, pre-existing). Point 6 says the not-text refusal "stands for the keyless and browser
+   routes, which cannot keep such a body". For the keyless refusal of a body labelled text/html that holds a NUL -
+   rule 1, point 4 - the browser can: Chromium does not sniff a response labelled text/html
+   (net/base/mime_sniffer.cc, Chromium main, read 2026-11-26), and its HTML parser skips a NUL in a page's text, as
+   point 4 of that amendment says (the review's verifier read Blink's input_stream_preprocessor.h and
+   html_tokenizer.h); graded through the `9249599` browser `scrape`, such a page was full. So one stray NUL - a CMS
+   or database artefact - kept the browser route from the page for 30 days. `fetch-failure.mjs` gives that refusal an
+   entry of its own, about neither the browser route nor the Firecrawl routes (`NUL_UNDER_HTML`). Under any other
+   label the refusal stands for the browser route as before: Chromium sniffs text/plain and a body with no type, and
+   a NUL makes either application/octet-stream (the same file, `ShouldSniffMimeType` and `LooksLikeBinary`).
+4. **A reload into a file is that file** (rule 1, point 3; point 3 of the amendment of 2026-11-15; F7, a regression
+   of `9249599`). That point refused a page that moved itself to a file by the move, and took a reload for a move: a
+   page that answered an HTML interstitial and reloaded its own URL, which then answered with a PDF, was refused "the
+   page reloaded itself after it loaded, and that page answered with application/pdf, which is not text - nothing is
+   kept", without the route that converts it, and not remembered - against rule 1, point 3's last sentence (a reload
+   is the page) and the point's own (a page asked for that is a file keeps ADR-0105's words). The refusal by the move
+   is taken only for a destination at another URL (`movedAway`); a reload into a file keeps ADR-0105's words, "the
+   response is application/pdf, which is not text - the browser transport cannot keep a faithful copy of it. Fetch it
+   with --transport firecrawl-cli, ...", which stand.
+5. **A page that moved itself to a text download is the page asked for** (rule 1, point 3; F8, pre-existing). A
+   landing page that answered 200 text/html and sent the browser on - a meta refresh, a script - to a text/csv or
+   text/plain answered with `Content-Disposition: attachment` was read by the destination's type: kept as "the
+   browser rendered the text/csv response as a document", its title dropped and its body scripts' code kept as text.
+   A download never commits - "the recipient should prompt the user to save the response locally, rather than
+   process it normally" (RFC 6266, 4.2) - so the dump is the landing page: Chrome 154's saved render of round 3's
+   case was titled "Your download will start". Where the document is HTML and the page moved to another URL whose
+   answer is a text type with `Content-Disposition: attachment` (`isAttachment`), the dump is judged as the document
+   it is, by the extractor, graded partial: "the page navigated itself to data.example after it loaded (a script or a
+   meta refresh), and that page answered with a download (text/csv, Content-Disposition: attachment), which the
+   browser saves and does not show - the capture is the page asked for, without that file". A move to a binary
+   attachment is refused by the move, and a text file the page moved to that is not a download is kept as its text,
+   as before.
+
+Rejected:
+
+- **For F1: blank a query parameter by its name** (`auth`, `pass`, `sig`). A key goes under any name, and the request
+  sends no part of the query.
+- **For F3: compare `metadata.url` with the rewritten URL.** Google may send an export on - to googleusercontent.com,
+  or to a sign-in page - so the landing need not be the rewrite (the review's verifier); the URL asked for is the one
+  the kit knows.
+- **For F3: grade a rewritten URL partial, saying Firecrawl fetched the export.** The export is the document's text,
+  fetched so on purpose; every Google document would be a partial capture again, a fail under the strict policy.
+- **For F4: drop the NUL refusal on the keyless route.** That route cannot keep a NUL faithfully (rule 1, point 4);
+  the memory was wider than the refusal.
+- **For F7: the move words for a reload, with the remedy added.** The page asked for is that file: ADR-0105's words
+  name it, and their memory saves the keyless and browser routes a fetch they cannot keep.
+- **For F8: the same reading for a binary attachment** (the landing page kept, partial). The amendment of 2026-11-15
+  rejected it for F3: for an inline PDF the dump is the viewer's empty shell, and the net log does not say whether a
+  navigation committed. A text attachment's dump was seen to be the landing page on Chrome 154; a binary one's was
+  not, and its refusal stands.
+- **For F8: refuse a page that moved to a download.** The page asked for is whole in the dump; partial says what it
+  lacks.
+
+Consequences:
+
+- Graded full where they were partial: a Firecrawl capture of a Google Docs, Slides, Sheets or Drive link Firecrawl
+  rewrites. Still partial, named as it is: a Firecrawl landing that changed only the query.
+- Not remembered for the browser route: the keyless refusal of a text/html body holding a NUL. The ledger keeps it,
+  and the keyless route still honours it.
+- Refused in ADR-0105's words, and remembered, where it was refused by the move and not: a browser page that reloaded
+  itself into a file of a binary type.
+- Kept as the page asked for, its title and text the page's, graded partial with the download named, where the text
+  file's type had been read: a browser page that moved itself to a text attachment.
+- Not covered: a private Google document, whose export Google may answer with a sign-in page - graded by its length,
+  as before `9249599`, the rewrite read as no move; a text file the page moved to with no Content-Disposition that
+  Chrome saves all the same, read as the file rendered as a document, partial, as before; an attachment of a type the
+  extractor reads as HTML, partial with the move words; a reload that answers an error, worded as a reload, not
+  remembered (contrived; seen by the review, not reported).
+- Captures already collected keep their grade, and no recorded refusal changes. Preflight's verdicts do not move: the
+  gate reads a recorded 404 or 410 alone (`goneStatus`).
+- Not checked: a real Chromium for points 3 to 5 - the HTML standard, Chromium's source and the review's saved Chrome
+  154 renders are the evidence, and the tests stand in the net log and dump; hosted Firecrawl (fire-engine, closed
+  source) for point 2.
+
+Trigger to revisit:
+
+- Firecrawl changes `rewriteUrl`, or rewrites another kind of URL: `rewrittenByFirecrawl` follows it.
+- A text/html page with a NUL is seen kept wrong by the browser route: the refusal stands for that route again.
+- A dump after a move to a text attachment is seen that is not the landing page.

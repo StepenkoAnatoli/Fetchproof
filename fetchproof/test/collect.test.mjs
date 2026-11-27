@@ -1579,6 +1579,45 @@ test('a body refused as not text is not remembered for the Firecrawl routes its 
   assert.deepEqual(standingFailure('the rendered page is larger than 8 MiB - not kept (ADR-0082)', { route: 'firecrawl-cli' }), { status: 'refused', why: 'over the size a capture may hold' });
 });
 
+// The phase-2 review of the transports, round 4 (2026-11-26), F4: the keyless route refuses a text/html page with one stray
+// NUL byte - a CMS or database artefact - and the refusal stood for the browser route for 30 days, though Chromium does not
+// sniff a text/html response and its HTML parser skips a NUL in a page's text, so the browser keeps the page whole. That
+// refusal is not about the browser route; every other label's still is (Chromium sniffs text/plain and an unlabelled body,
+// and a NUL makes either a file).
+test('a text/html page the keyless route refused for a NUL byte is not remembered for the browser route', async () => {
+  const { recentlyGone } = await import('../lib/collect.mjs');
+  const { standingFailure } = await import('../lib/fetch-failure.mjs');
+  const dir = makeProject();
+  const tail = 'Fetch it with --transport firecrawl-cli, which converts documents such as PDFs to text, or cite an HTML page that carries the same text.';
+  const said = (label) => `the response is ${label} and holds NUL bytes, which is not text - the keyless transport cannot keep a faithful copy of it. ${tail}`;
+  const refusals = {
+    'https://x.invalid/cms-page': said('labelled text/html'),
+    'https://x.invalid/upper-page': said('labelled Text/HTML'),
+    'https://x.invalid/plain-blob': said('labelled text/plain'),
+    'https://x.invalid/bare-blob': said('unlabelled'),
+  };
+  for (const [url, error] of Object.entries(refusals)) {
+    collectOne(dir, url, { runScrape: (u) => ({ ok: false, url: u, error, transport: 'http-keyless', cmd: 'stub' }), corpus: readCorpus(dir), transportName: 'http-keyless' });
+  }
+  const refused = /^refused on \d{4}-\d{2}-\d{2}: the response is not text - not fetched again/;
+  for (const url of ['https://x.invalid/cms-page', 'https://x.invalid/upper-page']) {
+    assert.equal(recentlyGone(dir, url, { transport: 'browser' }), null, `${url}: the browser route was turned away from a page it keeps`);
+    assert.match(recentlyGone(dir, url, { transport: 'http-keyless' })?.reason ?? 'not remembered', refused, `${url}: the keyless route asks again for a page it cannot keep`);
+    assert.equal(recentlyGone(dir, url, { transport: 'firecrawl-cli' }), null, url);
+  }
+  for (const url of ['https://x.invalid/plain-blob', 'https://x.invalid/bare-blob']) {
+    assert.match(recentlyGone(dir, url, { transport: 'browser' })?.reason ?? 'not remembered', refused, `${url}: a body Chromium sniffs as a file is asked for again`);
+  }
+  let calls = 0;
+  const rendered = collectOne(dir, 'https://x.invalid/cms-page', { corpus: readCorpus(dir), transportName: 'browser',
+    runScrape: (url) => { calls += 1; return { ok: true, url, title: 'CMS page', markdown: PAGE, statusCode: 200, transport: 'browser', completeness: 'full', omitted: '', cmd: 'stub' }; } });
+  assert.equal(rendered.status, 'collected', JSON.stringify(rendered));
+  assert.equal(calls, 1);
+  // The browser route's own refusal of a file stands for it, as before.
+  assert.deepEqual(standingFailure('the response is application/pdf, which is not text - the browser transport cannot keep a faithful copy of it.', { route: 'browser' }),
+    { status: 'refused', why: 'the response is not text' });
+});
+
 // Review of ADR-0174 (2026-10-18): GitHub answers a keyless client `403 ... API rate limit
 // exceeded`, which the wait loop treats as a rate limit; remembered as a standing 403 it would
 // have kept every route away from the page for 30 days. And a proxy's own 405 or 407 is its

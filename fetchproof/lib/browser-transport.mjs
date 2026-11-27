@@ -298,8 +298,8 @@ export function documentStatusFromNetLog(log, requested) {
   // The bytes a job's body brought, when the log names the event that counts them; and, for a coded body, as they came.
   const BYTES = Number.isInteger(types.URL_REQUEST_JOB_FILTERED_BYTES_READ) ? types.URL_REQUEST_JOB_FILTERED_BYTES_READ : null;
   const RAW = Number.isInteger(types.URL_REQUEST_JOB_BYTES_READ) ? types.URL_REQUEST_JOB_BYTES_READ : null;
-  const fresh = { statusCode: null, contentType: '', retryAfter: '', contentRange: '', netError: '', bytes: null, raw: null };
-  const requests = new Map();   // source id -> { order, first, mainFrame, url, statusCode, contentType, retryAfter, contentRange, netError, bytes, raw }
+  const fresh = { statusCode: null, contentType: '', contentDisposition: '', retryAfter: '', contentRange: '', netError: '', bytes: null, raw: null };
+  const requests = new Map();   // source id -> { order, first, mainFrame, url, statusCode, contentType, contentDisposition, retryAfter, contentRange, netError, bytes, raw }
   for (const event of events) {
     if (event?.source?.type !== URL_REQUEST) continue;
     const id = event.source.id;
@@ -310,7 +310,7 @@ export function documentStatusFromNetLog(log, requested) {
     } else if (event.type === HEADERS) {
       const lines = Array.isArray(event.params?.headers) ? event.params.headers : [];
       const status = /^HTTP\/[\d.]+\s+(\d{3})(?:\s|$)/.exec(String(lines[0] ?? ''))?.[1];
-      if (seen && status) Object.assign(seen, { statusCode: Number(status), contentType: header(lines, 'content-type'), retryAfter: header(lines, 'retry-after'), contentRange: header(lines, 'content-range'), netError: '', bytes: BYTES === null ? null : 0, raw: null });
+      if (seen && status) Object.assign(seen, { statusCode: Number(status), contentType: header(lines, 'content-type'), contentDisposition: header(lines, 'content-disposition'), retryAfter: header(lines, 'retry-after'), contentRange: header(lines, 'content-range'), netError: '', bytes: BYTES === null ? null : 0, raw: null });
     } else if (BYTES !== null && event.type === BYTES) {
       if (seen && seen.statusCode !== null && Number.isInteger(event.params?.byte_count)) seen.bytes += event.params.byte_count;
     } else if (RAW !== null && event.type === RAW) {
@@ -323,7 +323,7 @@ export function documentStatusFromNetLog(log, requested) {
   const asked = [...requests.values()].filter((r) => canonicalUrl(r.first) === want);
   const doc = asked.find((r) => r.mainFrame) ?? asked[0];
   if (!doc || doc.statusCode === null) return null;
-  const answer = (r) => ({ statusCode: r.statusCode, finalUrl: r.url, contentType: r.contentType, retryAfter: r.retryAfter, contentRange: r.contentRange, netError: r.netError, bytes: r.raw ?? r.bytes });
+  const answer = (r) => ({ statusCode: r.statusCode, finalUrl: r.url, contentType: r.contentType, contentDisposition: r.contentDisposition, retryAfter: r.retryAfter, contentRange: r.contentRange, netError: r.netError, bytes: r.raw ?? r.bytes });
   const later = doc.mainFrame ? [...requests.values()].filter((r) => r.mainFrame && r.order > doc.order && r.statusCode !== null) : [];
   return { ...answer(doc), navigated: later.length ? answer(later.at(-1)) : null };
 }
@@ -333,13 +333,32 @@ function hostIn(url) {
   try { return new URL(String(url)).host; } catch { return String(url); }
 }
 
+/**
+ * Whether the page navigated itself to another URL (`navigated`). A navigation to its own URL - a reload - is the page,
+ * judged as the document is (ADR-0274, rule 1.3); the refusal of a page that moved itself to a file had taken a reload
+ * for a move, so a page that is a file on its reload lost ADR-0105's words and their memory (the phase-2 review of the
+ * transports, round 4, 2026-11-26, F7).
+ */
+function movedAway(observed) {
+  const moved = observed?.navigated;
+  return Boolean(moved) && canonicalUrl(moved.finalUrl) !== canonicalUrl(observed.finalUrl);
+}
+
 /** The navigation a page made itself (`navigated`), in words: where it went, or that it reloaded its own URL. */
 function movedWords(observed) {
-  const moved = observed.navigated;
-  return canonicalUrl(moved.finalUrl) === canonicalUrl(observed.finalUrl)
-    ? 'the page reloaded itself after it loaded'
-    : `the page navigated itself to ${hostIn(moved.finalUrl)} after it loaded (a script or a meta refresh)`;
+  return movedAway(observed)
+    ? `the page navigated itself to ${hostIn(observed.navigated.finalUrl)} after it loaded (a script or a meta refresh)`
+    : 'the page reloaded itself after it loaded';
 }
+
+/**
+ * Whether a response is a download: `Content-Disposition: attachment` (RFC 6266, 4.2 - "the recipient should prompt the
+ * user to save the response locally, rather than process it normally"). A navigation to one never commits, so the
+ * document the browser shows - and dumps - stays the page asked for: on Chrome 154 a meta refresh to a text/csv
+ * attachment left the dump the landing page, its title "Your download will start" (the phase-2 review of the
+ * transports, round 3, its saved render, re-read in round 4, 2026-11-26, F8).
+ */
+const isAttachment = (disposition) => /^\s*attachment\s*(?:;|$)/i.test(String(disposition ?? ''));
 
 /**
  * How the origin framed the plain-http response for `url`, as the guard saw it (`framed` on its record,
@@ -358,15 +377,20 @@ function framingSeen(seen, url) {
  * Why the body Chromium showed is not known to be the page asked for, from the responses the net log and the guard
  * saw - the rule every route grades by (ADR-0246, amended 2026-11-14): the page moved by itself to another page, a 206
  * not shown to be every byte (its range against the bytes Chromium read), a plain-http body its server ended by
- * closing the connection. The document's own answer and, when the page moved, its destination's.
+ * closing the connection. The document's own answer and, when the page moved, its destination's. A page that moved
+ * itself to a `download` (`isAttachment`) is the page asked for, the file not in it, and that is what is said: it was
+ * read as a document the browser had rendered, its title dropped and its scripts kept as text (round 4, F8).
  */
-function shownReasons(observed, seen) {
+function shownReasons(observed, seen, { download = false } = {}) {
   const moved = observed.navigated;
   const reasons = new Set();
-  if (moved && canonicalUrl(moved.finalUrl) !== canonicalUrl(observed.finalUrl)) {
+  if (download) {
+    reasons.add(`${movedWords(observed)}, and that page answered with a download (${moved.contentType.split(';')[0].trim()}, Content-Disposition: attachment), `
+      + 'which the browser saves and does not show - the capture is the page asked for, without that file');
+  } else if (movedAway(observed)) {
     reasons.add(`${movedWords(observed)}, so the capture may be that page, not the one asked for`);
   }
-  for (const response of [observed, moved].filter(Boolean)) {
+  for (const response of (download ? [observed] : [observed, moved]).filter(Boolean)) {
     reasons.add(partialContentReason(response.statusCode, response.contentRange, response.bytes));
     reasons.add(unframedReason(framingSeen(seen, response.finalUrl)));
   }
@@ -560,7 +584,9 @@ export function scrape(url, { render = renderGuarded, browserPath = null, env = 
   // and the capture says the page moved: the kit cannot show which of the two documents the dump holds, so it is not
   // graded full (the phase-2 review of the transports, round 2, 2026-11-14, F3; ADR-0246, amended 2026-11-14).
   const moved = observed?.navigated ?? null;
-  const shown = moved ?? observed;
+  let shown = moved ?? observed;
+  // A text file the page moved itself to as a download: the dump is the page asked for (`isAttachment`; set below).
+  let download = false;
   if (observed) {
     // A redirect that ended inside this machine's network is refused as the keyless transport
     // refuses one (ADR-0110), unless the operator's decision - or the guard child's, for an
@@ -620,8 +646,10 @@ export function scrape(url, { render = renderGuarded, browserPath = null, env = 
       // A file the page moved to by itself is not what the page asked for IS: the refusal names the navigation, in
       // words the collector does not remember (fetch-failure.mjs), so no route is kept from the page for 30 days. The
       // dump may be the page asked for (a download never shows) or a viewer's shell (an inline PDF), and the net log
-      // does not say which (the phase-2 review of the transports, round 3, 2026-11-15, F3).
-      if (moved) {
+      // does not say which (the phase-2 review of the transports, round 3, 2026-11-15, F3). A reload is no move: the
+      // page asked for is that file, and keeps ADR-0105's words, which name the route that converts it and stand
+      // (`movedAway`; round 4, 2026-11-26, F7).
+      if (movedAway(observed)) {
         return { ok: false, url: target, transport: name, cmd, statusCode: shown.statusCode,
           error: `${movedWords(observed)}, and that page answered with ${type}, which is not text - nothing is kept` };
       }
@@ -629,7 +657,13 @@ export function scrape(url, { render = renderGuarded, browserPath = null, env = 
         error: `the response is ${type}, which is not text - the browser transport cannot keep a faithful copy of it. `
           + 'Fetch it with --transport firecrawl-cli, which converts documents such as PDFs to text, or cite an HTML page that carries the same text.' };
     }
-    if (kind === 'text') {
+    // A text file the page moved itself to with `Content-Disposition: attachment` is a download, which never commits: the
+    // dump is the page asked for, judged by its own type below, graded partial with the download named. It had been read
+    // as the file rendered as a document - its title dropped, its scripts kept as text (round 4, F8). A binary one is
+    // refused above, as before.
+    download = kind === 'text' && movedAway(observed) && bodyKind(observed.contentType) === 'html' && isAttachment(moved.contentDisposition);
+    if (download) shown = observed;
+    if (kind === 'text' && !download) {
       const { text, verbatim } = renderedText(html);
       const type = shown.contentType.split(';')[0].trim();
       // Nothing rendered is not an empty response: a type Chromium saves rather than shows
@@ -668,7 +702,7 @@ export function scrape(url, { render = renderGuarded, browserPath = null, env = 
   const unobserved = observed ? '' : "the origin's HTTP status was not observed: the browser's net log named no response for the page";
   // A page that moved, a 206 not shown to be every byte, a body ended by a closed connection: as on the keyless route
   // (ADR-0246, amended 2026-11-14).
-  const transit = observed ? shownReasons(observed, result.seen) : [];
+  const transit = observed ? shownReasons(observed, result.seen, { download }) : [];
   // Control codes no text holds, or a decoder's U+FFFD, in what is kept (the phase-2 review of the transports, round 3,
   // 2026-11-15, F6).
   const title = titleOf(html);

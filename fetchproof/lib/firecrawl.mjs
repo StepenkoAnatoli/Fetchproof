@@ -313,15 +313,43 @@ const text = (value) => (typeof value === 'string' ? value : '');
  * read 2026-11-15), and the capture is filed under `sourceURL` (ADR-0193). It was never read: a page that moved itself
  * on to a 404 page, its status still the page asked for's, was kept as the page asked for, graded full, where the
  * browser route grades the move partial (the phase-2 review of the transports, round 3, 2026-11-15, F9). The payload
- * does not tell a redirect from a move, so either is named; by its origin and path, not a query a redirect may fill.
+ * does not tell a redirect from a move, so either is named; by its origin and path, not a query a redirect may fill -
+ * and where those are the URL asked for's, as that URL with another query: the origin and path alone named the URL
+ * asked for as where the page ended (the same review, round 4, 2026-11-26, F3).
+ *
+ * A URL Firecrawl rewrites before any engine runs is not read so (`rewrittenByFirecrawl`): its engine fetched the
+ * document's export, on purpose, and reports that URL - or wherever Google sent the export on - as `metadata.url`, so
+ * every Google Docs, Slides, Sheets or Drive link was graded partial, with no plan URL that escapes it (round 4, F3).
  */
 function landedElsewhere(landed, filed) {
   let at;
   try { at = new URL(landed); } catch { return ''; }
   if (at.protocol !== 'http:' && at.protocol !== 'https:') return '';
   const canonical = (value) => { try { const u = new URL(value); u.hash = ''; return u.href; } catch { return ''; } };
-  if (canonical(landed) === canonical(filed)) return '';
-  return `Firecrawl reports the page ended at ${at.origin}${at.pathname}, so the capture may be that page, not the one asked for`;
+  if (canonical(landed) === canonical(filed) || rewrittenByFirecrawl(filed)) return '';
+  let asked = null;
+  try { asked = new URL(filed); } catch { /* the words name where it ended */ }
+  const where = asked && asked.origin === at.origin && asked.pathname === at.pathname && asked.search !== at.search
+    ? 'the URL asked for with another query' : `${at.origin}${at.pathname}`;
+  return `Firecrawl reports the page ended at ${where}, so the capture may be that page, not the one asked for`;
+}
+
+/**
+ * Whether Firecrawl rewrites `url` before any engine fetches it: its scrapeURL takes `rewriteUrl(url)` as the URL every
+ * engine asks for (github.com/firecrawl/firecrawl, main, apps/api/src/scraper/scrapeURL/index.ts and lib/rewriteUrl.ts,
+ * read 2026-11-15 - "Convenience URL rewrites, 'fake redirects' in essence"): a Google Docs or Slides document to its
+ * `/export?format=html`, a Sheets spreadsheet to `/gviz/tq?tqx=out:html`, a Drive file to `uc?export=download`, each
+ * by its id, http:// or https://, and a published (`/d/e/`) document, slides or sheet not at all. Read here as that file
+ * reads it, on the URL as the kit sent it, so the vendor's rule stays in this module (ADR-0005).
+ */
+function rewrittenByFirecrawl(url) {
+  const text = String(url ?? '');
+  const under = (path) => text.startsWith(`https://${path}`) || text.startsWith(`http://${path}`);
+  if (under('docs.google.com/document/d/')) return !text.includes('/document/d/e/') && /\/document\/d\/[-\w]+/.test(text);
+  if (under('docs.google.com/presentation/d/')) return !text.includes('/presentation/d/e/') && /\/presentation\/d\/[-\w]+/.test(text);
+  if (under('drive.google.com/file/d/')) return /\/file\/d\/[-\w]+/.test(text);
+  if (under('docs.google.com/spreadsheets/d/')) return !text.includes('/spreadsheets/d/e/') && /\/spreadsheets\/d\/[-\w]+/.test(text);
+  return false;
 }
 
 export function normalizeScrape(stdout, url, label = name) {

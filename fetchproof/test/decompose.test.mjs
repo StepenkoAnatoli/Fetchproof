@@ -533,6 +533,25 @@ test('a SearXNG refusal written into the map carries no credential of the instan
   }
 });
 
+// The phase-2 review of the transports, round 4 (2026-11-26), F1: a key in the instance URL's query - a gateway that takes
+// it as `?auth=`, which the request never sends - was shown whole in the 403 refusal, and the pattern above blanks only a
+// few names and runs of 32 token characters, so a short key under another name reached the committed map. As auto-collect
+// runs decompose, the instance from the machine config.
+test('a SearXNG refusal written into the map carries no key from the instance URL\'s query', () => {
+  const key = 'fkq-short-9';
+  for (const instance of [`http://127.0.0.1:8888/?auth=${key}`, `http://127.0.0.1:8888/?pass=${key}#x`, `http://user@127.0.0.1:8888/?sig=${key}`]) {
+    const dir = makeProject();
+    const searchAdapter = { name: 'searxng', search: (query) => searxng.search(query, { env: {}, config: { searxngUrl: instance },
+      job: () => ({ ok: false, statusCode: 403, error: 'searxng returned HTTP 403' }) }) };
+    const lines = [];
+    decompose(dir, { topic: 'Example', adapter: stubAdapter([]), searchAdapter, maxScrapes: 0, log: (line) => lines.push(line) });
+    const map = readText(resolve(dir, PATHS.map));
+    assert.match(map, /answered HTTP 403/, `the map does not carry the refusal:\n${map}`);
+    assert.ok(!map.includes(key), `the committed map holds the key:\n${map}`);
+    assert.ok(!lines.join('\n').includes(key), `the run printed the key:\n${lines.join('\n')}`);
+  }
+});
+
 test('the CLI summary counts the searches that failed, and says when nothing was gathered', () => {
   assert.equal(searchSummary({ searches: 4, failures: [], gathered: true }), '', 'a clean run needs no line');
   const outage = searchSummary({ searches: 4, gathered: false, failures: [1, 2, 3, 4].map((n) => ({ query: `q${n}`, error: 'x', provider: 's' })) });

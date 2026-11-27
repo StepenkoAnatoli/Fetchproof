@@ -238,3 +238,38 @@ test('a credential in the instance URL is never shown, a user name alone include
     assert.ok(!searxng.shownInstance(typo).includes(token), typo);
   }
 });
+
+// The phase-2 review of the transports, round 4 (2026-11-26), F1: a key a gateway in front of the instance takes as a query
+// parameter - `SEARXNG_URL=https://searx.example/?auth=<key>` - was shown whole in the 403 such a gateway answers: the
+// request drops the instance's query, so the key is never sent, and the refusal printed the URL as typed, which decompose
+// writes into research/MAP.md, where a short key under a name scrubError does not know stays. The instance is shown as
+// the request uses it, without its query and fragment. Through the real child, against a 403 stand-in in its own
+// process, from the environment and from the machine config.
+test('a key in the instance URL\'s query or fragment is never shown, from the environment or the config', async () => {
+  const key = 'fkq-short-9';
+  const refused = await standIn({ status: 403, body: 'Forbidden' });
+  const withoutUrl = Object.fromEntries(Object.entries(LOCAL).filter(([name]) => name !== 'SEARXNG_URL'));
+  try {
+    for (const tail of [`/?auth=${key}`, `/?pass=${key}&x=1`, `/#auth=${key}`, `?sig=${key}#top`]) {
+      const instance = `${refused.base}${tail}`;
+      for (const [where, env, config] of [['SEARXNG_URL', { ...withoutUrl, SEARXNG_URL: instance }, noConfig], ['searxngUrl', withoutUrl, { searxngUrl: instance }]]) {
+        const r = searxng.search('q', { env, config, timeout: 20_000 });
+        assert.equal(r.ok, false, `${where}: the stand-in answers 403`);
+        assert.match(r.error, /answered HTTP 403/, r.error);
+        assert.ok(!r.error.includes(key), `${tail} in ${where}: the refusal shows the key: ${r.error}`);
+        assert.match(r.error, /The query and fragment written in the instance URL are not sent - the request carries q and format only\.$/, r.error);
+        assert.ok(!searxng.status({ env, config }).raw.includes(key), `${tail} in ${where}: status shows the key`);
+      }
+    }
+  } finally { refused.close(); }
+  // Beside a credential, and in a value no parser reads as http(s): neither the credential nor the key.
+  assert.equal(searxng.shownInstance(`http://tok-user@searx.local:8888/sub/?auth=${key}#f`), 'http://***@searx.local:8888/sub/');
+  for (const typo of [`htp://searx.local/?auth=${key}`, `searx.local:8888/?auth=${key}`, `htp://me:s3?cret@searx.local/#auth=${key}`]) {
+    assert.ok(!searxng.shownInstance(typo).includes(key), `${typo}: ${searxng.shownInstance(typo)}`);
+    assert.ok(!searxng.search('q', { env: { SEARXNG_URL: typo }, config: noConfig, job: () => assert.fail('sent') }).error.includes(key), typo);
+  }
+  // An instance with nothing after its path is shown as typed, and its refusal says nothing of a query.
+  assert.equal(searxng.shownInstance('http://searx.local:8080/a@b'), 'http://searx.local:8080/a@b');
+  const plain = searxng.search('q', { env: { SEARXNG_URL: 'http://127.0.0.1:8888' }, config: noConfig, job: () => ({ ok: false, statusCode: 403 }) });
+  assert.doesNotMatch(plain.error, /not sent/, plain.error);
+});

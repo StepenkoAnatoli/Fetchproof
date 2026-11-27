@@ -151,9 +151,13 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
   const setupRefuses = unusable ? null : unusableProxy(env);
   if (unusable) {
     // Why Node cannot use it, and what to do about that cause: a line end, a raw % in the credential (the phase-2
-    // review of the transports, round 2, 2026-11-14, F1 and F2), or a value that is not an origin.
-    const { why, fix } = proxyRemedy(env[unusable], unusable);
-    out.push(f('warn', 'proxy', `${unusable} is set to a value Node cannot use as a proxy (${why}) - keyless pages, search requests and remote collection go direct`, fix));
+    // review of the transports, round 2, 2026-11-14, F1 and F2), or a value that is not an origin. The why as the fetching
+    // children read the value - the https pair past a line end - and a fix for every cause: a line end beside another
+    // cause had been named alone, and with it removed the proxy was still left off (round 4, 2026-11-26, F9). A SOCKS
+    // proxy is the kit's to leave off, not one Node cannot use (F5).
+    const { why, fix, problems } = proxyRemedy(env[unusable], unusable, { pastLineEnds: /^https_proxy$/i.test(unusable) });
+    const lead = problems.includes('socks') ? `${unusable} names a SOCKS proxy, which the kit leaves off` : `${unusable} is set to a value Node cannot use as a proxy`;
+    out.push(f('warn', 'proxy', `${lead} (${why}) - keyless pages, search requests and remote collection go direct`, fix));
   } else if (viaHttps && envProxyChoice({ env, execArgv }) === false) {
     out.push(f('warn', 'proxy',
       'NODE_USE_ENV_PROXY is set to a value other than 1, or --no-use-env-proxy was selected; the kit leaves the proxy off and requests go direct',
@@ -164,9 +168,14 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
       // The floor the node finding beside it states: 22.21.0 to 22.22.0 send through a proxy and fail that finding
       // (the phase-2 review of the transports, round 2, 2026-11-14, F12).
       INSTALL_STATED_FLOOR));
-  } else if (setupRefuses) {
+  } else if (setupRefuses && envProxyChoice({ env, execArgv }) !== true) {
+    // Who leaves it off: a command that sets up its own proxy, on every Node - Node itself only from 24.14 on the 24 line
+    // and on 26 (`http.setGlobalProxyFromEnv`), where 22 and 24.0 to 24.13 restart under the switch, which reads past
+    // the line end. Under the operator's own switch no command sets one up, and remote collection uses the proxy: the
+    // pass below says so (the phase-2 review of the transports, round 4, 2026-11-26, F6).
     out.push(f('warn', 'proxy', `${setupRefuses} holds a carriage return or a line feed - keyless pages and search requests are not affected, Node's fetch `
-      + 'reading the value without it, but Node refuses it where a command sets up its own proxy, so remote collection goes direct',
+      + 'reading the value without it, but a command that sets up its own proxy leaves it off (Node refuses it there from 24.14 on the 24 line, and on 26), '
+      + 'so remote collection goes direct',
     proxyRemedy(env[setupRefuses], setupRefuses).fix));
   } else if (viaHttps) {
     out.push(f('pass', 'proxy', proxyRoutes(viaHttps, viaHttp, nodeVersion)));
@@ -197,7 +206,7 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
     // transports, round 3, 2026-11-15, F11).
     const percent = `write each % in the user name or password of ${where} as %25`;
     const remedy = cause instanceof URIError
-      ? `${percent}${proxyRemedy(refused.value, where)?.problem === 'shape' ? `, and write ${where} as http://user:password@host:port` : ''}`
+      ? `${percent}${proxyRemedy(refused.value, where)?.problems.includes('shape') ? `, and write ${where} as http://user:password@host:port` : ''}`
       : `name the proxy's http:// address in ${where} if it has one`;
     out.push(f('warn', 'proxy',
       `the browser transport (${env.FETCHPROOF_TRANSPORT ? 'FETCHPROOF_TRANSPORT' : 'machine config'}) refuses every render behind this proxy: ${refusal}`,

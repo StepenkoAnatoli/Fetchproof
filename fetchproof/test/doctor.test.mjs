@@ -1955,20 +1955,78 @@ test('doctor warns of a proxy value Node refuses, by its cause, with that cause\
 // a proxy - the kit's requests go direct", and the kit left the proxy off, while Node's fetch reads the https pair past
 // one and used it: the keyless route went direct around a proxy that worked. The fetching children use it now; only a
 // command that sets up its own proxy - remote collection - is refused it by Node, and doctor says that.
+// Round 4 of that review (2026-11-26), F6, a regression of the fix: "Node refuses it where a command sets up its own proxy"
+// is untrue on 22.22.1 on and 24.13.x, where a command's setup is the kit's restart under the switch, which reads past the
+// line end - the kit leaves the value off there by its own reading - and "remote collection goes direct" is untrue under
+// the operator's own switch, where no command sets a proxy up and remote collection uses it. Said per who leaves it off.
 test('a line end in HTTPS_PROXY is named as sending remote collection direct, and pages and searches as not affected', () => {
   const password = 'plain-fake-pass';
   const [CR, LF] = [String.fromCharCode(13), String.fromCharCode(10)];
-  for (const [name, end] of [['HTTPS_PROXY', CR], ['https_proxy', LF], ['HTTPS_PROXY', `${CR}${LF}`]]) {
-    const finding = find(nodeFindings('24.21.0', { [name]: `http://fpuser:${password}@proxy.corp:3128${end}` }), 'proxy');
-    assert.equal(finding.severity, 'warn', finding.detail);
-    assert.equal(finding.detail, `${name} holds a carriage return or a line feed - keyless pages and search requests are not affected, Node's fetch `
-      + 'reading the value without it, but Node refuses it where a command sets up its own proxy, so remote collection goes direct');
-    assert.match(finding.fix, new RegExp(`^remove the carriage return or line feed from ${name} `), finding.fix);
-    assert.ok(!`${finding.detail} ${finding.fix}`.includes(password), 'doctor printed the proxy password');
+  const said = (name) => `${name} holds a carriage return or a line feed - keyless pages and search requests are not affected, Node's fetch `
+    + 'reading the value without it, but a command that sets up its own proxy leaves it off (Node refuses it there from 24.14 on the 24 line, and on 26), '
+    + 'so remote collection goes direct';
+  for (const nodeVersion of ['24.21.0', '24.13.1', '22.22.1']) {
+    for (const [name, end] of [['HTTPS_PROXY', CR], ['https_proxy', LF], ['HTTPS_PROXY', `${CR}${LF}`]]) {
+      const finding = find(nodeFindings(nodeVersion, { [name]: `http://fpuser:${password}@proxy.corp:3128${end}` }), 'proxy');
+      assert.equal(finding.severity, 'warn', finding.detail);
+      assert.equal(finding.detail, said(name), `${nodeVersion}: ${finding.detail}`);
+      assert.doesNotMatch(finding.detail, /Node refuses it where/, 'Node does not refuse it where a command restarts under the switch');
+      assert.match(finding.fix, new RegExp(`^remove the carriage return or line feed from ${name} `), finding.fix);
+      assert.ok(!`${finding.detail} ${finding.fix}`.includes(password), 'doctor printed the proxy password');
+    }
+  }
+  // Under the operator's own switch no command sets a proxy up: remote collection uses the value, and the finding passes.
+  for (const [env, execArgv] of [[{ NODE_USE_ENV_PROXY: '1' }, []], [{ NODE_OPTIONS: '--use-env-proxy' }, []], [{}, ['--use-env-proxy']]]) {
+    const finding = find(nodeFindings('24.21.0', { HTTPS_PROXY: `http://proxy.corp:3128${CR}`, ...env }, execArgv), 'proxy');
+    assert.equal(finding.severity, 'pass', `${JSON.stringify(env)} ${execArgv}: ${finding.detail}`);
+    assert.match(finding.detail, /^HTTPS_PROXY is set, and node 24\.21\.0 sends the kit's https requests through it/, finding.detail);
+    assert.doesNotMatch(finding.detail, /remote collection goes direct/, finding.detail);
   }
   // A Node that cannot use a proxy at all, or a startup choice that leaves it off, is said first, as before.
   assert.match(find(nodeFindings('22.20.0', { HTTPS_PROXY: `http://proxy.corp:3128${CR}` }), 'proxy').detail, /^HTTPS_PROXY is set, but node 22\.20\.0 cannot send requests through it/);
   assert.match(find(nodeFindings('24.21.0', { HTTPS_PROXY: `http://proxy.corp:3128${CR}`, NODE_USE_ENV_PROXY: '0' }), 'proxy').detail, /^NODE_USE_ENV_PROXY is set to a value other than 1/);
+});
+
+// The same review, round 4, F9: a line end beside another cause - no scheme, a raw % in the credential, a path - was warned
+// of as the line end alone, with its removal as the fix; the fetching children read the https pair past a line end, so
+// with it removed the keyless route was still left off, and only the next run named the cause. The why is the cause the
+// value is left off for, as each reader reads it, and the fix names every step at once.
+test('a proxy value with a line end beside another cause is warned of by that cause, and the fix names every step', () => {
+  const CR = String.fromCharCode(13);
+  const lineEnd = (name) => `remove the carriage return or line feed from ${name} - a file with Windows line endings, or a pasted line, leaves one`;
+  for (const [value, why, fix] of [
+    [`proxy.corp:3128${CR}`, 'it takes an http:// or https:// URL', 'write HTTPS_PROXY as http://proxy.corp:3128'],
+    [`http://fpuser:50%off@proxy.corp:3128${CR}`, 'its user name or password holds a % that begins no percent-escape, which Node cannot decode',
+      'write each % in the user name or password of HTTPS_PROXY as %25'],
+    [`http://proxy.corp:3128/x${CR}`, 'it takes an http:// or https:// URL', 'write HTTPS_PROXY as http://host:port'],
+  ]) {
+    const finding = find(nodeFindings('24.21.0', { HTTPS_PROXY: value }), 'proxy');
+    assert.equal(finding.severity, 'warn');
+    assert.equal(finding.detail, `HTTPS_PROXY is set to a value Node cannot use as a proxy (${why}) - keyless pages, search requests and remote collection go direct`);
+    assert.equal(finding.fix, `${fix}, and ${lineEnd('HTTPS_PROXY')}`);
+    assert.ok(!finding.fix.includes('50%off'), 'doctor printed the password');
+  }
+  // In the http pair the line end is a cause for every reader, and is named beside the other.
+  const http = find(nodeFindings('24.21.0', { HTTP_PROXY: `proxy.corp:3128${CR}` }), 'proxy');
+  assert.equal(http.detail, 'HTTP_PROXY is set to a value Node cannot use as a proxy (it takes an http:// or https:// URL, and it holds a carriage return '
+    + 'or a line feed, which Node refuses in a proxy URL) - keyless pages, search requests and remote collection go direct');
+  assert.equal(http.fix, `write HTTP_PROXY as http://proxy.corp:3128, and ${lineEnd('HTTP_PROXY')}`);
+});
+
+// The same review, round 4, F5: a SOCKS proxy was "a value Node cannot use as a proxy (it takes an http:// or https:// URL)",
+// with the fix "write HTTPS_PROXY as http://host:port" - an HTTP proxy the network may not have - though Node's fetch reads a
+// socks5:// one from 24.14.1 on the 24 line and on 26, as experimental. The kit leaves it off by its own choice, and says so.
+test('a SOCKS proxy is named as one the kit leaves off, not as one Node cannot use, and no http:// spelling is made up for it', () => {
+  for (const value of ['socks5://fpuser:plain-fake-pass@127.0.0.1:1080', 'socks://127.0.0.1:1080', 'socks5h://127.0.0.1:1080', 'socks4://127.0.0.1:1080']) {
+    for (const name of ['HTTPS_PROXY', 'HTTP_PROXY']) {
+      const finding = find(nodeFindings('24.21.0', { [name]: value }), 'proxy');
+      assert.equal(finding.severity, 'warn', `${value}: ${finding.detail}`);
+      assert.equal(finding.detail, `${name} names a SOCKS proxy, which the kit leaves off (Node's fetch reads a socks5:// one from 24.14.1 on the 24 line `
+        + 'and on 26, and calls that support experimental) - keyless pages, search requests and remote collection go direct');
+      assert.equal(finding.fix, `name an http:// or https:// proxy in ${name} if the network has one - the kit sends its requests through no other kind`);
+      assert.ok(!`${finding.detail} ${finding.fix}`.includes('plain-fake-pass'), 'doctor printed the password');
+    }
+  }
 });
 
 // The same review, F10, a regression of the fix for F3 of the fresh-eyes review: with the browser
