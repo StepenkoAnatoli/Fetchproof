@@ -5,6 +5,45 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a merge typed while a rebase is stopped at one of its own merges is judged; the edit gate reads the work
+  tree of a repository marked `core.bare` as one git will not name, and a bare repository `safe.bareRepository=explicit`
+  refuses as one with no work tree; the commit hook reads a config on a drive that cannot be reached as unreadable, asks
+  git so that only the filesystem refuses, reads a device prefix as the path it names, and names no cause it does not
+  know; the am refusal says what `--continue --no-verify` passes; README says a link's file is read first; and doctor
+  no longer says a config it cannot read does not parse, nor tells the operator to delete it** (the phase-2 review of
+  the gates and hooks, round 5, 2026-11-27, findings 1 to 10, the area's last round; ADR-0214, ADR-0234 and ADR-0277
+  amended). `git rebase -r` stopped at a merge it could not finish, then `git merge --abort` or `git reset --hard`, and
+  a `git merge` typed there was handed on as the rebase's, unjudged, because `rebase-merge/done` still ended with that
+  merge; the kit's `pre-merge-commit` hands a merge on only while no stop's mark is there - `rebase-merge/message`,
+  `REBASE_HEAD`, or the merge again at the head of `git-rebase-todo` - so the rebase's own merge is still handed on
+  and a typed one is judged. git says "this operation must be run in a work tree" in the work tree of a repository whose
+  config says `core.bare=true` as well as in a `.git` or a bare repository, and the edit gate read all three as no work
+  tree: from a cwd outside such a failing gated project, a Write of its code, a capture, the ledger and GATE_OFF was
+  allowed as no project's; it asks `git rev-parse --is-inside-git-dir` now, and the work tree is refused again. Under
+  `safe.bareRepository=explicit` - the default from git 3.0 - git will not use a bare repository it finds, and the edit
+  gate read that as a refusal and denied a Write into a bare mirror below a passing project from outside it; such a
+  repository is no work tree where its config names none. A config on a drive letter Windows has and cannot reach - a
+  removable drive with no medium, a mapped drive whose server is gone - read absent to the hook, fail-open, and
+  unreadable to `lib/machine.mjs`; the walk stops at a drive root `/proc/mounts` lists and the shell does not see. In a
+  Windows sh git's own refusals were taken for node's: below a `.git` file naming a folder that is gone or a
+  repository whose config git cannot parse, and at a path of 260 characters or more, the hook failed closed where the
+  module read the config or found none, the default machine with no config among them, and named a link that was not
+  there; git enters a folder with `git version` and reads a file with `core.longpaths` and no repository now, and a
+  folder of 259 characters or more, which git cannot enter, reads as the shell reads it. A `FETCHPROOF_CONFIG` or
+  `FETCHPROOF_HOME` written with a device prefix (`\\?\`, `\\.\`) read fail-closed whatever the file said, and the
+  latter refused every commit; the prefix is read as the path it names, as `plainPath` reads it. The hook said a
+  config git could not open is reached through an MSYS or Cygwin link where it was a file this user may not read or
+  one another program holds; it says what the cause may be, and names a snapshot it could not open as one. The am
+  refusal said `git am --continue --no-verify` "makes this commit anyway", and git goes on to commit every later patch
+  of that run unjudged; the line says so, and that `git commit --no-verify` then `git am --skip` makes this one alone.
+  README said a config read as a link is held to its snapshot, and the file a link names is read first. Doctor said a
+  config this user may not read, or a folder at its name, "exists and does not parse", and its fix said to delete it,
+  which took settings nobody had seen and left the defaults, fail-open; it says what each is - a link at the name
+  that names nothing or loops among them - and its fixes delete nothing. Preflight's verdicts do not move; the posture
+  codes do not move; the edit gate's verdicts move for a `core.bare=true` work tree (denied again) and an
+  explicit-refused bare repository (allowed), and the hook's posture where it decides alone, as listed. Thirteen tests
+  added, offline; one changed.
+
 - **Fixed: a directory record past the end record's count is read, judged and refused, and so is an end record
   libarchive passes over; no set the reader or the validator keeps holds a long name's text; a refusal quotes a name in
   part; a long name is charged the most NFKC may make of it and each reading is folded once; a folder's trailing slash

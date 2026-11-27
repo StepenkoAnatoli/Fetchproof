@@ -155,3 +155,56 @@ Tests: red on 9249599 and green here, offline: `git rebase -r -X theirs` over a 
 gated project, handed on to the repository's own `pre-merge-commit` (hook); an am series refused at its second patch,
 naming `--skip` and what `--abort` takes back, and `--skip` keeping the patch the gate allowed (hook); the am line's
 words in the merge and am test, and README naming the commits made with no hook (hook).
+
+## Amendment, 2026-11-27 - a merge typed at a rebase's stop is judged, and the am line says what --continue --no-verify passes
+
+The phase-2 review of the gates and hooks, round 5 (2026-11-27), findings 1 (low, a false green; a regression of the
+amendment above, item 1) and 9 (low, words; older). The area's last round by the owner's cap of 2026-11-26. A bug fix
+under ADR-0117: no flag, check, code, exit or file format is added.
+
+1. **A merge typed while a rebase is stopped at one of its merges is judged** (finding 1). The amendment above handed a
+   merge on while `rebase-merge/done` ends with a merge command, and done ends so once the rebase has stopped at that
+   merge too: `git rebase -r` stopped at a `merge` line it could not finish, then `git merge --abort` - the advice `git
+   status` prints there - or `git reset --hard`, and a clean `git merge` typed then was handed on, code into a failing
+   gated project with no gate line. Its Rejected paragraph accepted that case because "no file git keeps tells the two
+   apart", and files git keeps do: a stop leaves a mark the running merge does not have, since `pick_commits` removes
+   `rebase-merge/message` (with `stopped-sha`, `amend` and `patch`) when it starts and deletes `REBASE_HEAD` before each
+   command (git's sequencer.c, v2.55.0). A merge that conflicted leaves `rebase-merge/message` - `do_merge` sets its
+   message, and `error_with_patch` writes it - and with `-C`, `REBASE_HEAD` (`make_patch`); a merge that could not start,
+   an untracked file in its way, is rescheduled: `save_todo` writes `git-rebase-todo` from that command again and appends
+   nothing to done, and `REBASE_HEAD` is written for a command that names a commit alone. So the kit's `pre-merge-commit`
+   hands on only while done ends with a merge command, `rebase-merge/message` is not there, `git rev-parse -q --verify
+   REBASE_HEAD` fails and the first line of `git-rebase-todo` is not that same command; a merge typed at any stop of a
+   rebase - an `edit`, a `break`, an `exec`, a pick or a merge - is judged. The todo's first line, not its first command:
+   after a reschedule the todo begins with that command's own line, and skipping comments would only widen the match to
+   an identical merge after a comment.
+2. **The am line says what `git am --continue --no-verify` passes** (finding 9). Item 2 above said it "makes this commit
+   anyway", right after "--skip leaves this patch out and goes on with the rest", and git am keeps `--no-verify` for
+   every patch that invocation goes on to apply - `no_verify` is the invocation's and is never written to the session,
+   and `am_resolve` commits, then goes on to the next patch in the same process (builtin/am.c, git 2.55.0, as the
+   review's verifier read it): a code patch after the refused one went in unjudged and unrecorded. A later stop ends it,
+   since a plain `--continue` judges the rest again. The line reads: "git am --skip leaves this patch out and goes on
+   with the rest; git am --abort takes back every patch this git am applied, the ones the gate allowed included; git am
+   --continue --no-verify (git 2.40 or newer) makes this commit, and every later one that git am --continue goes on to
+   make before it stops again, without the gate, and records nothing (git commit --no-verify, with a message of its own,
+   commits this one alone, and git am --skip then goes on with the rest, judged)".
+
+Rejected: the review's first fix for finding 1, without the todo's head (a merge line without `-C` that is rescheduled
+writes neither mark, and a merge typed there after `git merge --abort` was still handed on: the verifier's run); skipping
+comments in the todo before comparing (above); for finding 9, "every later one of this git am" (a later stop ends the
+bypass: the verifier's run).
+
+Residual, the stricter side: two identical merge commands in a row in a todo edited by hand leave the first one's merge
+judged, since the todo's head is then that same line while the rebase runs it; a refusal there is ended by `git commit
+--no-verify` and `git rebase --continue`.
+
+Trigger to revisit, added: git's sequencer leaving `rebase-merge/message` or `REBASE_HEAD` while a merge runs, or clearing
+them before a stop ends.
+
+Tests: red on 9fe4cbc and green here, offline: a rebase stopped at its merge by a conflict, followed by `git merge
+--abort` and by `git reset --hard`, and one whose merge line without `-C` an untracked file rescheduled, each with a typed
+merge that brings code into a failing gated project refused and HEAD unmoved (hook); an am series refused at its second
+patch whose line says what `--continue --no-verify` passes, `git commit --no-verify` there and then `git am --skip`,
+which judges the next code patch and refuses it, and `--continue --no-verify` at that stop committing it and the code
+patch after it unjudged (hook). The amendment above's `git rebase -r -X theirs` test, handed on to the repository's own
+`pre-merge-commit`, is kept (hook).

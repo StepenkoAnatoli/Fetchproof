@@ -28,7 +28,7 @@ import {
   posture, machineRole, collectionPolicy, readMachineConfig, retiredEnvNotes,
   hooksPath, hooksPathEffective, runtimePaths, skillLocations,
   readInstallState, runGit, gitFailure, isGitRepo, repositoryHooksPath, previousHooksPath, repoTopLevel, RETIRED_CONFIG_KEYS, RETIRED_EDIT_GATE_HOOKS,
-  EDIT_GATE_HOOK, KIT_HOME, INSTALL_STATE_PATH, namesHook, UNSEEN_CONFIG_FIX, shownHooksPath, sameHooksFolder,
+  EDIT_GATE_HOOK, KIT_HOME, INSTALL_STATE_PATH, namesHook, UNSEEN_CONFIG_FIX, UNREAD_CONFIG_FIX, NOT_A_FILE_CONFIG_FIX, shownHooksPath, sameHooksFolder,
 } from './machine.mjs';
 
 import { kitCommand } from './core.mjs';
@@ -65,18 +65,26 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
   if (read.state === 'unreadable') {
     const resolution = read.resolvedFrom === 'snapshot'
       ? `Posture (${post.failOpen ? 'fail-open' : 'fail-CLOSED'}) and role (${read.settings.role}) held from ${read.snapshotSource}, the last config that parsed.`
-      : read.unseen ? 'No last-good snapshot beside it can be read either: fail-CLOSED, role unknown.'
+      : read.unseen || read.unread ? 'No last-good snapshot beside it can be read either: fail-CLOSED, role unknown.'
         : 'There is no last-good snapshot: fail-CLOSED, role unknown.';
     // A config the filesystem would not show is not known to exist, and deleting what a shell that follows the link
     // reaches deletes the operator's settings and ends nothing (the phase-2 review of the gates and hooks, round 4,
-    // 2026-11-15, finding 4).
+    // 2026-11-15, finding 4). One this user may not read, or another program holds, did not parse here, and its fix
+    // deleted settings nobody had seen; a folder at the config's name was a config that does not parse too (the same
+    // review, round 5, 2026-11-27, finding 10).
     out.push(read.unseen
       ? f('critical', 'machine-config',
-        `${read.source} ${read.problem}: a folder of its path is one this user may not search, a link node cannot follow or a share that cannot be reached, so whether a config is there is not known. ${resolution}`,
+        `${read.source} ${read.problem}: a folder of its path is one this user may not search, a link node cannot follow or a share or a drive that cannot be reached, so whether a config is there is not known. ${resolution}`,
         UNSEEN_CONFIG_FIX)
-      : f('critical', 'machine-config',
-        `${read.source} exists and ${read.problem}. ${resolution}`,
-        'repair or delete the config file; the kit keeps a <config>.last-good snapshot beside it'));
+      : read.unread
+        ? f('critical', 'machine-config',
+          `${read.source} ${read.problem}: something is at its name, and what it says is not known - it may be a file this user may not read, one another program holds, or a link that names nothing this user can reach. ${resolution}`,
+          UNREAD_CONFIG_FIX)
+        : read.notFile
+          ? f('critical', 'machine-config', `${read.source} ${read.problem}, where the config file should be. ${resolution}`, NOT_A_FILE_CONFIG_FIX)
+          : f('critical', 'machine-config',
+            `${read.source} exists and ${read.problem}. ${resolution}`,
+            'repair or delete the config file; the kit keeps a <config>.last-good snapshot beside it'));
   } else {
     out.push(f('pass', 'machine-config', `${read.state} (${read.source}); posture: ${post.failOpen ? 'fail-open' : 'fail-closed'}`));
   }

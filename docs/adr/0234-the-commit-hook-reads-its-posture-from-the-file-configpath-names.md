@@ -470,3 +470,97 @@ Tests: red on 9249599 and green here, offline: a config that is a link to a file
 snapshot, and the other way round (hook, both readers); a config a Windows program cannot open, git's refusal and the
 module's stood in for (hook); a config on a share that is not there (hook, Windows); a relative HOME, under either input
 type (hook, POSIX); doctor's words and fix, and the collect refusal's, for a config it cannot look at (doctor).
+
+## Amendment, 2026-11-27 - a drive that cannot be reached, git asked so that only the filesystem refuses, a device prefix read as the path it names, no cause that is not known, and doctor's words for a config it cannot read
+
+The phase-2 review of the gates and hooks, round 5 (2026-11-27), findings 3 (low, a false green; older), 4 and 5 (low,
+false reds; regressions of the amendment above, items 2 and 3), 7 and 8 (low, words; regressions of the amendment
+above) and 10 (low, words and a risk to data; older). The area's last round by the owner's cap of 2026-11-26. A bug fix
+under ADR-0117: no flag, check, code, exit or file format is added.
+
+1. **A drive's walk stops at its root** (finding 3). A drive letter Windows has and cannot reach - a removable drive with
+   no medium, a mapped drive whose server is gone - is unreadable to the module: node's access(2) fails UNKNOWN there
+   (libuv v1.52.1's error table maps neither ERROR_NOT_READY nor ERROR_BAD_NETPATH nor ERROR_BAD_NET_NAME to ENOENT, as the
+   review's verifier read it; UNKNOWN measured here on a removable drive with no medium), while the hook's walk reached
+   the drive's root, which has no folder above it to list, and answered absent: fail-open where the module failed closed,
+   against the amendment above ("the two readers agree, or the hook is the stricter"), and the trigger of 2026-11-15 - a
+   folder state the hook reads looser than the module - fired. In a Windows sh the walk stops at `X:/` where the shell does
+   not see it and the runtime's mount table, `/proc/mounts`, lists `X:`: "the drive X: cannot be reached". A letter the
+   table does not list is one Windows does not have, ENOENT to node, absent to both. The table is read, and not `mount`:
+   MinGit ships no mount program (git-for-windows/build-extra, make-file-list.sh, as the review's verifier read it), and
+   the review's "mount not on PATH" read as unreachable would read an unplugged stick's letter as unreadable. Not
+   mirrored, the hook the stricter: a SUBST drive whose folder was removed, which the table lists and node reads ENOENT.
+2. **git is asked so that only the filesystem can refuse** (finding 4). Item 2 above asked git, and git refused what node
+   reads. Below a `.git` file naming a folder that is gone - a pruned linked worktree, a moved submodule - or a repository
+   whose config git cannot parse, `git -C <folder> hash-object` found that repository on its way in and died setting it
+   up; and with `core.longpaths` at its default it refused a config path of 260 characters or more. So the hook failed
+   closed on a fail-open machine - the default machine with no config at all, under a home folder holding such a `.git`,
+   among them - and named a link that was not there. The folder is entered by `git -C <folder> version`, which sets up
+   no repository; the file is read by `git -c core.longpaths=true hash-object --no-filters`, with `GIT_DIR` naming a
+   folder that is not there, so no repository is found or set up - by a short name, as git refuses a `GIT_DIR` longer
+   than `PATH_MAX` less 40 ("'$GIT_DIR' too big", measured here on git 2.55.0.windows.5). git cannot enter a folder of 259
+   characters or more at all (`SetCurrentDirectory` takes `MAX_PATH` less two; measured: 258 enters, 259 does not), so
+   such a folder is not asked and reads as the shell reads it. Not mirrored, and the one corner where the hook is the
+   looser: a config absent from a folder of 259 characters or more behind a link the MSYS or Cygwin runtime made (the
+   module 2, the hook 0). Nobody is known to meet it; reading such a folder as unreadable instead is finding 4's false
+   red for every long folder with no config, and testing each folder of its path with `[ -h ]` is what the amendment
+   above rejected.
+3. **A device prefix is read as the path it names** (finding 5). In a Windows sh a `FETCHPROOF_CONFIG` or `FETCHPROOF_HOME`
+   written with the prefix Windows reads to lift its length limit or name a device - two backslashes, a question mark or
+   a dot and a backslash, of either separator - read fail-closed whatever the file said: git opens no file so named, and
+   `resolve_text` dropped the dot of `//./`, so item 3 above's share stop took `//X:/...` for a share that is not there.
+   A `FETCHPROOF_HOME` written with the dot refused every commit ("the kit is not deployed at //X:/..."), and one with the
+   question mark could not start (`node --check` of such a main module: EISDIR). `resolve_text` rewrites the prefix as
+   lib/core.mjs's `plainPath` does (ADR-0270): before a drive letter, that drive's path; before `UNC/`, the share's. The
+   file is the one node opens through the prefix. Not mirrored, the hook the stricter: a device path with no drive or
+   `UNC/` after the prefix (a volume's GUID path), which git does not open.
+4. **No cause that is not known** (finding 7). In a Windows sh the hook said every file git could not open, and every
+   folder git could not enter, is reached "through a link the MSYS or Cygwin runtime made", where a file this user may not
+   read and one another program holds are refused too, with no link anywhere. It says git could not open the file, or
+   enter the folder, and that it may be such a link, a file or folder this user may not read or enter, or a file another
+   program holds; a snapshot that parses and git cannot open is named as one, where the hook said there was no snapshot
+   that parses (finding 4). "cannot be opened by a Windows program" stays.
+5. **README says what a link is read as** (finding 8). Its "When the commit gate cannot judge" said a config the hook reads
+   in a Windows sh as a link is held to the last config that parsed beside it, which item 1 above made untrue: the file a
+   link names is read first and blocks where it says fail-closed. README says so, and names the states both readers read
+   as unreadable that it had left out: a file this user may not read or another program holds, a folder a Windows program
+   does not enter, a share or a drive that cannot be reached.
+6. **Doctor does not say a config it cannot read does not parse** (finding 10). `readMachineConfig` read the config with
+   `readText`, which answers null for every failure, and the empty text does not parse: a config this user may not read
+   - a deny ACE, its owner or mode, another program holding it - was "<file> exists and does not parse (Unexpected end of
+   JSON input)", with the fix "repair or delete the config file", and the delete took settings nobody had seen and left
+   the defaults, fail-open, as no snapshot is read for a config that is not there. A folder at the config's name read the
+   same. The config is read once with `readFileState` (ADR-0252): a reading the system refused or failed - this user may
+   not read it, another program holds it, a link at its name names nothing this user can reach or loops - is `unread`,
+   and a folder or other non-file `notFile`, both unreadable still - held to the snapshot, else fail-closed - and a
+   report, nothing thrown (ADR-0252, amended 2026-11-10, item 3). Doctor says "<file> cannot be read (CODE): something is
+   at its name, and what it says is not known - it may be a file this user may not read, one another program holds, or a
+   link that names nothing this user can reach", fix `make it readable by this user (its owner, mode or ACL), let the
+   program holding it finish, or point the link at the config file; or set FETCHPROOF_CONFIG to a file this user can
+   read`, and "<file> is a directory, where the config file should be", fix `move it out of the way - putting back the
+   config file it replaced, if it replaced one - or set FETCHPROOF_CONFIG to the config file`; the collect refusal names
+   the same before the role. The amendment above's unseen words name a drive beside a share. A name the look sees and the
+   read finds no file at - on Windows a link to nothing, which access answers for itself - is one of the `unread`, as it
+   was unreadable before. No posture code moves.
+
+Rejected: the review's `mount` test and its "mount not on PATH" (above); the review's folder cutoff of 255 (an LX-linked
+folder of 255 to 258 characters, which git enters once no repository is set up, would read absent where the module fails
+closed: the verifier's run); a `GIT_DIR` below the file itself (git refuses one longer than `PATH_MAX` less 40, so a long
+config path would fail again); printing git's own error line in place of the causes (a line in git's words and the
+locale's - "Function not implemented" for the runtime's link - that names no remedy); for finding 10, throwing
+`FILE_UNREADABLE` out of `readMachineConfig` (the reports stay reports, ADR-0252), one sentence for a refused read and
+a folder (a folder is no permission to change: the verifier), and reading a name the read finds no file at as absent
+(the fix's first draft: a link to nothing on Windows read fail-open in the module, where the hook reads it unreadable -
+the posture-not-mirrored test caught it).
+
+Trigger to revisit, added: a git in a Windows sh that enters a folder of 259 characters or more (the cutoff would then
+give up a reading for nothing); a runtime whose `/proc/mounts` lists a letter Windows does not have, or omits one it has.
+
+Tests: red on 9fe4cbc and green here, offline: the hook's reader at the root of a drive a stand-in mount table lists (any
+Windows sh), and a config on a drive this host cannot reach where it has one (hook); a config at a 300-character path and
+none in such a folder, and none below a `.git` file naming a folder that is gone or a repository whose config does not
+parse (hook); `FETCHPROOF_CONFIG` written with each device prefix in either separator, fail-open, fail-closed and absent,
+and a `FETCHPROOF_HOME` so written naming the kit, the gate running on a fail-closed machine (hook, Windows sh); the
+stand-in git's refusal named with no link, and its snapshot named as one git could not open (hook); README's sentence
+(hook); doctor's words, fixes and the collect refusal for a config this user may not read and a folder at its name, and
+its words, fix and posture for a name the read finds no file at and one whose look meets a loop (doctor).

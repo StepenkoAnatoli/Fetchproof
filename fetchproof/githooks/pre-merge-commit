@@ -14,13 +14,24 @@
 # (git-rebase(1)), so a refusal here left the operator no bypass, and `git rebase --continue` then made the merge
 # unjudged anyway (the same review, round 4, 2026-11-15, finding 5). The sequencer appends each command to
 # rebase-merge/done as it starts it, so a merge command is the file's last line while that merge runs (git's
-# sequencer.c, save_todo; the todo commands of git-rebase(1)). A `git merge` typed while a rebase has stopped follows
-# an edit, a break, an exec or a pick there, and is judged. GIT_REFLOG_ACTION tells nothing: git rebase does not set
-# it, and the sequencer gives its `git merge` none (builtin/rebase.c and sequencer.c, git 2.55.0).
+# sequencer.c, save_todo; the todo commands of git-rebase(1)) - and once the rebase has stopped at that merge too: a
+# `git merge` typed there, after `git merge --abort` or `git reset --hard`, was handed on as the rebase's (round 5,
+# 2026-11-27, finding 1). A stop leaves a mark the running merge does not have, as the sequencer clears each before it
+# goes on (sequencer.c, pick_commits): rebase-merge/message where the merge conflicted, REBASE_HEAD where it names a
+# commit to make again (`merge -C`), and the merge itself at the head of git-rebase-todo again where it could not start
+# and was rescheduled. So the merge is the rebase's only while done ends with a merge command and none of the three is
+# there, and a `git merge` typed at any stop of a rebase - an edit, a break, an exec, a pick or a merge - is judged.
+# GIT_REFLOG_ACTION tells nothing: git rebase does not set it, and the sequencer gives its `git merge` none
+# (builtin/rebase.c and sequencer.c, git 2.55.0).
 rebase_done=$(git rev-parse --git-path rebase-merge/done 2>/dev/null)
 rebase_doing=
 if [ -n "$rebase_done" ] && [ -f "$rebase_done" ]; then
   rebase_doing=$(tail -n 1 "$rebase_done" | tr '\t' ' ' | sed 's/^ *//')
+  rebase_next=$(sed -n '1p' "$(git rev-parse --git-path rebase-merge/git-rebase-todo 2>/dev/null)" 2>/dev/null | tr '\t' ' ' | sed 's/^ *//')
+  if [ -f "$(git rev-parse --git-path rebase-merge/message 2>/dev/null)" ] || git rev-parse -q --verify REBASE_HEAD >/dev/null 2>&1 ||
+    [ "$rebase_next" = "$rebase_doing" ]; then
+    rebase_doing=
+  fi
 fi
 case "$rebase_doing" in
   'merge '*|'m '*) ;;

@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { exists, presence, readText, readTextOrAbsent, writeText, ensureDir, readJson, nowIso, parseJson, homeDir, shownPath } from './core.mjs';
+import { exists, presence, readText, readFileState, readTextOrAbsent, writeText, ensureDir, readJson, nowIso, parseJson, homeDir, shownPath } from './core.mjs';
 
 import { kitCommand } from './core.mjs';
 // ---------------------------------------------------------------- anchors (ADR-0012)
@@ -290,7 +290,17 @@ function jsonKind(value) {
  * link node does not, the delete takes the operator's settings and leaves the same read (the phase-2 review of the
  * gates and hooks, round 4, 2026-11-15, finding 4).
  */
-export const UNSEEN_CONFIG_FIX = 'make every folder of its path searchable by this user (or the share reachable, or the link one node follows), or set FETCHPROOF_CONFIG to a file this user can read';
+export const UNSEEN_CONFIG_FIX = 'make every folder of its path searchable by this user (or the share or the drive reachable, or the link one node follows), or set FETCHPROOF_CONFIG to a file this user can read';
+
+/**
+ * The fix for a config that is there and whose reading the system refused or failed (`unread`: this user may not read
+ * it, another program holds it, or a link at its name names nothing this user can reach), and for something other
+ * than a file at its name (`notFile`, a folder). Neither does not parse: what such a config says is not known, and
+ * "repair or delete" took the operator's settings with the delete and left the defaults, fail-open (the phase-2 review
+ * of the gates and hooks, round 5, 2026-11-27, finding 10).
+ */
+export const UNREAD_CONFIG_FIX = 'make it readable by this user (its owner, mode or ACL), let the program holding it finish, or point the link at the config file; or set FETCHPROOF_CONFIG to a file this user can read';
+export const NOT_A_FILE_CONFIG_FIX = 'move it out of the way - putting back the config file it replaced, if it replaced one - or set FETCHPROOF_CONFIG to the config file';
 
 /**
  * `refreshLastGood: false` reads the config as every read does and writes nothing: for a read that
@@ -311,9 +321,17 @@ export function readMachineConfig(env = process.env, { refreshLastGood = true } 
     return { settings: shape({}).settings, state: 'absent', source: file, error: null, retiredKeys: [], illTypedKeys: [] };
   }
   const versionBeforeRead = seen.present ? fileVersion(file) : null;
-  const text = seen.present ? readText(file) : null;
+  // Read once, its answers told apart (`readFileState`, ADR-0252): a reading the system refused or failed - this user
+  // may not read the file, another program holds it, a link at the name names nothing this user can reach - and a
+  // folder at the name had been the empty text, which "does not parse", and doctor's fix for that deleted settings it
+  // could not see (the phase-2 review of the gates and hooks, round 5, 2026-11-27, finding 10). Each is unreadable still,
+  // and a report: nothing is thrown out of this reader. A name the look saw and the read finds no file at is one of
+  // them, not absent - on Windows a link to nothing, which access answers for itself (the posture-not-mirrored pin).
+  const read = seen.present ? readFileState(file) : null;
+  const text = read?.text ?? null;
   try {
     if (!seen.present) throw Object.assign(new Error(seen.error.code ?? seen.error.message), { code: 'CONFIG-NOT-SEEN' });
+    if (read.absent || read.unreadable) throw Object.assign(new Error(read.unreadable ?? 'cannot be read (ENOENT)'), { code: 'CONFIG-NOT-READ', notFile: Boolean(read.notFile) });
     const raw = parseJson(text ?? '');
     // JSON that parses to something other than an object is no config the kit can read
     // (#310). It was shaped as `{}` and reported readable - `[1,2]` or `"hello"` was a
@@ -329,13 +347,15 @@ export function readMachineConfig(env = process.env, { refreshLastGood = true } 
     // described as JSON that does not. `unseen`: the filesystem would not show the name at all, so
     // whether a config is there is not known - doctor had said it "exists" (the phase-2 review of the
     // gates and hooks, round 4, 2026-11-15, finding 4).
+    // `unread`: the file is there and its reading was refused; `notFile`: something other than a file is at the name.
     const unseen = err.code === 'CONFIG-NOT-SEEN';
+    const kind = unseen ? { unseen } : err.code !== 'CONFIG-NOT-READ' ? {} : err.notFile ? { notFile: true } : { unread: true };
     const problem = err.code === 'CONFIG-NOT-OBJECT' ? `is ${err.message}`
-      : unseen ? `cannot be looked at (${err.message})` : `does not parse (${err.message})`;
+      : unseen ? `cannot be looked at (${err.message})` : err.code === 'CONFIG-NOT-READ' ? err.message : `does not parse (${err.message})`;
     const snapshot = readJson(lastGoodPath(file), null);
     if (snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot)) {
       const { settings, retired, illTyped } = shape(snapshot);
-      return { settings, state: 'unreadable', resolvedFrom: 'snapshot', source: file, snapshotSource: lastGoodPath(file), error: err.message, problem, ...(unseen ? { unseen } : {}), retiredKeys: retired, illTypedKeys: illTyped };
+      return { settings, state: 'unreadable', resolvedFrom: 'snapshot', source: file, snapshotSource: lastGoodPath(file), error: err.message, problem, ...kind, retiredKeys: retired, illTypedKeys: illTyped };
     }
     // Nothing to hold: fail CLOSED, and the ROLE becomes `unknown` rather than the
     // default. The old "every config was previously snapshotted" rationale does not
@@ -352,7 +372,7 @@ export function readMachineConfig(env = process.env, { refreshLastGood = true } 
       source: file,
       error: err.message,
       problem,
-      ...(unseen ? { unseen } : {}),
+      ...kind,
       retiredKeys: [],
       illTypedKeys: [],
     };
@@ -499,11 +519,12 @@ export function collectionPolicy(env = process.env) {
       role,
       mayCollect: false,
       reason: read.resolvedFrom === 'fallback-closed'
-        ? `this machine's role cannot be established: ${read.source} ${read.problem} and ${read.unseen ? 'no last-good snapshot beside it can be read' : 'there is no last-good snapshot'}`
+        ? `this machine's role cannot be established: ${read.source} ${read.problem} and ${read.unseen || read.unread ? 'no last-good snapshot beside it can be read' : 'there is no last-good snapshot'}`
         : `this machine's ${read.resolvedFrom === 'snapshot' ? `last-good snapshot (${read.snapshotSource})` : 'config'} names a role the kit does not know ("${readJson(read.snapshotSource ?? read.source, {})?.role ?? 'unreadable value'}")`,
-      // A config the filesystem would not show is neither repaired nor declared into where it is (doctor's fix, ADR-0234).
-      remedy: read.unseen && read.resolvedFrom === 'fallback-closed'
-        ? `${UNSEEN_CONFIG_FIX}; then declare the role, if that file does not: ${kitCommand('install-hooks.mjs', '--role collector|builder')}`
+      // A config the filesystem would not show, one this user may not read and a folder at its name are neither repaired
+      // nor declared into where they are (doctor's fixes, ADR-0234).
+      remedy: read.resolvedFrom === 'fallback-closed' && (read.unseen || read.unread || read.notFile)
+        ? `${read.unseen ? UNSEEN_CONFIG_FIX : read.unread ? UNREAD_CONFIG_FIX : NOT_A_FILE_CONFIG_FIX}; then declare the role, if that file does not: ${kitCommand('install-hooks.mjs', '--role collector|builder')}`
         : `repair the config, or declare the role: ${kitCommand('install-hooks.mjs', '--role collector|builder')}`,
     };
   }

@@ -11,7 +11,7 @@ import { runDoctor, machineHealth, gateHealth, editGateState, scanForSecrets } f
 import * as doctorLib from '../lib/doctor.mjs';
 import { installEditGate, removeEditGate, installCommitGate, removeCommitGate, settingsState, retiredRepairNote, MATCHER } from '../lib/installer.mjs';
 import * as installerLib from '../lib/installer.mjs';
-import { EDIT_GATE_HOOK, RETIRED_EDIT_GATE_HOOKS, KIT_HOME, hooksPath, previousHooksPath, collectionPolicy } from '../lib/machine.mjs';
+import { EDIT_GATE_HOOK, RETIRED_EDIT_GATE_HOOKS, KIT_HOME, hooksPath, previousHooksPath, collectionPolicy, posture } from '../lib/machine.mjs';
 import { GATE_REST_S } from '../lib/gate.mjs';
 
 describe('doctor');
@@ -270,6 +270,75 @@ test('a config the filesystem will not show is not said to exist, and its fix de
   assert.ok(!/delete|repair/.test(finding.fix) && finding.fix.includes('FETCHPROOF_CONFIG') && finding.fix.includes('searchable by this user'), finding.fix);
   assert.ok(policy.reason.includes('no last-good snapshot beside it can be read') && !policy.remedy.includes('repair the config'), `${policy.reason} / ${policy.remedy}`);
   assert.ok(policy.remedy.includes('FETCHPROOF_CONFIG'), policy.remedy);
+});
+
+// The phase-2 review of the gates and hooks, round 5 (2026-11-27), finding 10: a config this user may not read - a deny
+// ACE, its owner or mode, another program holding it (EBUSY, the commonest on Windows) - was read as the empty text, and
+// doctor said it "exists and does not parse (Unexpected end of JSON input)", with the fix "repair or delete the config
+// file": the delete took settings nobody had seen and left the defaults, fail-open. A folder at the config's name read the
+// same. Each is said as what it is, its fix deletes nothing, and the posture stays fail-closed (ADR-0234, amended
+// 2026-11-27; the reports stay reports, ADR-0252). The refused reading is stood in for, as the tests above stand in theirs.
+test('a config this user may not read, or a folder at its name, is not said to not parse, and its fix deletes nothing', () => {
+  for (const code of ['EPERM', 'EBUSY']) {
+    const { env, configFile } = machine({ config: { failOpen: true, role: 'builder' } });
+    const real = fs.readFileSync;
+    fs.readFileSync = function refused(p, ...rest) {
+      if (path.resolve(String(p)) === path.resolve(configFile)) throw Object.assign(new Error(`${code}: refused, open '${p}'`), { code });
+      return real.call(this, p, ...rest);
+    };
+    let findings;
+    let policy;
+    let exit;
+    try {
+      findings = machineHealth({ env, probe: READY });
+      policy = collectionPolicy(env);
+      exit = posture(env).exitCode;
+    } finally {
+      fs.readFileSync = real;
+    }
+    const finding = find(findings, 'machine-config');
+    assert.equal(finding.severity, 'critical');
+    assert.ok(finding.detail.startsWith(`${configFile} cannot be read (${code})`), finding.detail);
+    assert.ok(!/does not parse|exists/.test(finding.detail), finding.detail);
+    assert.ok(!/delete|repair/.test(finding.fix) && finding.fix.includes('readable by this user'), finding.fix);
+    assert.equal(exit, 2, `${code}: a config this user may not read is no fail-open default`);
+    assert.ok(!policy.remedy.includes('repair the config') && policy.reason.includes(`cannot be read (${code})`), `${policy.reason} / ${policy.remedy}`);
+  }
+  const { env, configFile } = machine({});
+  fs.rmSync(configFile);
+  fs.mkdirSync(configFile);
+  const finding = find(machineHealth({ env, probe: READY }), 'machine-config');
+  assert.ok(finding.detail.startsWith(`${configFile} is a directory, where the config file should be.`), finding.detail);
+  assert.ok(!/delete|repair|does not parse/.test(`${finding.detail} ${finding.fix}`), `${finding.detail} / ${finding.fix}`);
+  assert.equal(posture(env).exitCode, 2, 'a folder where the config should be is no fail-open default');
+});
+
+// The same finding, its neighbours: a name the look sees and the read finds no file at - on Windows a link to nothing,
+// which access answers for itself - and one whose look meets a loop of links were configs that "exist and do not
+// parse"; the fix's first draft read the first as absent, the fail-open default, where the hook reads it as unreadable
+// (hook.test.mjs, the posture-not-mirrored pin). Each is unreadable, said as what it is, and its fix deletes nothing
+// (ADR-0234, amended 2026-11-27). Stood in for, as the test above stands in its refusals.
+test('a config name the read finds no file at, or a loop at, is unreadable, not absent, and not said to not parse', () => {
+  for (const [call, code, said] of [['readFileSync', 'ENOENT', 'cannot be read (ENOENT)'], ['statSync', 'ELOOP', 'cannot be looked at (ELOOP)']]) {
+    const { env, configFile } = machine({ config: { failOpen: true, role: 'builder' } });
+    const real = fs[call];
+    fs[call] = function stoodIn(p, ...rest) {
+      if (path.resolve(String(p)) === path.resolve(configFile)) throw Object.assign(new Error(`${code}: stood in, '${p}'`), { code });
+      return real.call(this, p, ...rest);
+    };
+    let finding;
+    let exit;
+    try {
+      finding = find(machineHealth({ env, probe: READY }), 'machine-config');
+      exit = posture(env).exitCode;
+    } finally {
+      fs[call] = real;
+    }
+    assert.equal(exit, 2, `${code}: a config name the read finds nothing readable at is no fail-open default`);
+    assert.ok(finding.detail.startsWith(`${configFile} ${said}:`), finding.detail);
+    assert.ok(!/does not parse|exists/.test(finding.detail) && finding.detail.includes('a link that names nothing this user can reach'), finding.detail);
+    assert.ok(!/delete|repair/.test(finding.fix) && finding.fix.includes('point the link at the config file'), finding.fix);
+  }
 });
 
 test('a retired config key and a retired env var are both reported', () => {

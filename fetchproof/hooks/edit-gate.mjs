@@ -134,10 +134,32 @@ function discoveryEnv() {
 // level to give ("this operation must be run in a work tree", builtin/rev-parse.c), so it reads as before, outside every
 // work tree; read as refused, a Write into another repository's .git or a bare mirror below a passing gated project was
 // denied on a fail-closed machine, and allowed from inside it (the same review, round 4, finding 6; ADR-0214).
+//
+// That answer is no work tree only where git also says the folder is inside the repository's own folder
+// (`--is-inside-git-dir`): git gives it in the work tree of a repository whose config says core.bare=true too, a work
+// tree git will not work in, and read as none there a Write of code, of a capture or of research/GATE_OFF from a cwd
+// outside the project was allowed as no project's (round 5, 2026-11-27, finding 2). And under safe.bareRepository=explicit
+// git will not use a bare repository it finds ("cannot use bare repository", setup.c), which is no work tree where its
+// config names none (core.worktree): read as refused, a Write into a bare mirror below a passing gated project was denied
+// from outside it again (the same review, finding 6). A gitdir that names its work tree by core.worktree stays refused.
+const askGit = (dir, args) => execFileSync('git', args, { cwd: dir, env: { ...discoveryEnv(), LC_ALL: 'C' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 5000 });
+function noWorkTree(dir, said) {
+  if (said.includes('must be run in a work tree')) {
+    try { return askGit(dir, ['rev-parse', '--is-inside-git-dir']).trim() === 'true'; } catch { return false; }
+  }
+  const bare = /cannot use bare repository '(.*)' \(safe\.bareRepository/.exec(said);
+  if (!bare) return false;
+  try {
+    askGit(dir, ['config', '--file', path.join(bare[1], 'config'), '--get', 'core.worktree']);
+    return false;
+  } catch (error) {
+    return error?.status === 1;
+  }
+}
 const refused = new Map();
 function repositoryTop(dir) {
   try {
-    const top = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: dir, env: { ...discoveryEnv(), LC_ALL: 'C' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 5000 }).trim();
+    const top = askGit(dir, ['rev-parse', '--show-toplevel']).trim();
     const real = (p) => {
       try { return fs.realpathSync.native(p); } catch { /* fall through */ }
       try { return fs.realpathSync(p); } catch { return path.resolve(p); }
@@ -150,7 +172,7 @@ function repositoryTop(dir) {
     }
   } catch (error) {
     const said = String(error?.stderr ?? '').trim();
-    if (typeof error?.status === 'number' && !said.includes('not a git repository') && !said.includes('must be run in a work tree')) {
+    if (typeof error?.status === 'number' && !said.includes('not a git repository') && !noWorkTree(dir, said)) {
       refused.set(dir, said.split('\n')[0].trim() || `an exit of ${error.status} from git`);
     }
   }

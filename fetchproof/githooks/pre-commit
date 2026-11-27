@@ -11,7 +11,9 @@
 #      it in - is the ONE deliberate duplication of lib/machine.mjs, and tests pin it to
 #      that module: in every state, and to configPath's file for each variable that names it.
 #      Where the two still read a config apart, the hook is the stricter reader, and the
-#      tests hold both codes (ADR-0234, amended 2026-11-13).
+#      tests hold both codes (ADR-0234, amended 2026-11-13) - but in one corner, where git
+#      cannot be asked: a config absent from a folder of 259 characters or more behind a link
+#      the MSYS or Cygwin runtime made (`windows_reads`; ADR-0234, amended 2026-11-27).
 #
 #   2. THE STAGED PATH LIST IS DATA, NOT ARGUMENTS. It arrives on a pipe. The old loop
 #      appended two arguments per path to the positional parameters, re-copying the whole
@@ -108,12 +110,22 @@ fi
 # `afile/..` - or a trailing `/.` named no kit and no file here while node found both, so the posture decided every commit
 # by the default while the gate, doctor and `gate.mjs --posture` read the file (the phase-2 review of the gates and hooks,
 # round 3, 2026-11-15, finding 5; ADR-0234).
+#
+# There a path written with the prefix Windows reads to lift its length limit or to name a device - `//?/` or `//./`, of
+# either separator - before a drive letter is that drive's path, and before `UNC/` the share's: lib/core.mjs's plainPath,
+# and the file node opens. Taken as written, git (`windows_reads`) could open no file so named, and `//./` lost its `.`
+# here and read as a share that is not there, so every such config, and a kit so named, read fail-closed whatever it said
+# (round 5, 2026-11-27, finding 5).
 resolve_text() {
   _p="$1" _win= _root=/ _out=
   if windows_sh; then
     _win=yes
     slashed "$_p"
     _p=$_slashed
+    case "$_p" in
+      //[?.]/[A-Za-z]:/*) _p="${_p#//?/}" ;;
+      //[?.]/[Uu][Nn][Cc]/*) _p="//${_p#//?/???/}" ;;
+    esac
   fi
   case "$_p" in
     /*) ;;
@@ -287,15 +299,29 @@ object_shaped() {
 # Windows reads it - through a link Windows makes and a junction, which node follows too, and not through those. A git
 # the MSYS or Cygwin runtime itself builds reads as this shell does, and this says yes there, as this reader did before;
 # so does a sh with no git on PATH. Asked without the repository's variables git exports to its hooks (githooks(5)).
+#
+# And asked so that only the filesystem can refuse, as node is refused (round 5, 2026-11-27, finding 4): git had found a
+# repository above the folder and died setting it up - a .git file naming a folder that is gone, a config it cannot
+# parse - and refused a path of 260 characters or more, which node reads, so the hook failed closed on a fail-open
+# machine with no config at all, naming a link that was not there. So the folder is entered by `git version`, which sets
+# up no repository, and the file is read with GIT_DIR naming a folder that is not there - by a short name, as git
+# refuses a GIT_DIR longer than PATH_MAX less 40 - and with core.longpaths, which lifts the length limit as node's reads
+# do. git cannot enter a folder of 259 characters or more at all (SetCurrentDirectory takes MAX_PATH less two; measured
+# on git 2.55.0.windows.5), so it is not asked there and this says yes, as this shell reads it: behind a link the MSYS
+# or Cygwin runtime made, a config absent from such a folder reads absent here and unreadable in lib/machine.mjs, the
+# one place this reader is the looser (ADR-0234, amended 2026-11-27).
 windows_reads() {
   windows_sh || return 0
   command -v git >/dev/null 2>&1 || return 0
   if [ -d "$1" ]; then
+    [ "${#1}" -lt 259 ] || return 0
     ( unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_DIRECTORY
-      git -C "$1" hash-object --stdin </dev/null >/dev/null 2>&1 )
+      git -C "$1" version >/dev/null 2>&1 )
   elif [ -f "$1" ]; then
-    ( unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_DIRECTORY
-      git hash-object --no-filters -- "$1" >/dev/null 2>&1 )
+    ( unset GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_DIRECTORY
+      GIT_DIR=/nonexistent-fetchproof-git-dir
+      export GIT_DIR
+      git -c core.longpaths=true hash-object --no-filters -- "$1" >/dev/null 2>&1 )
   fi
 }
 
@@ -309,9 +335,14 @@ windows_reads() {
 # also be one a Windows program enters (`windows_reads`), and a UNC path's walk stops at its share, //server/share: a share
 # that is not there, or a server that cannot be reached, is no folder node can look in (libuv gives UNKNOWN, not ENOENT),
 # and the walk had gone on to //server, whose listing lacked the share, or to this shell's root, and answered absent (the
-# same review, round 4, finding 3). The device namespaces //?/ and //./ are no share.
+# same review, round 4, finding 3). The device namespaces //?/ and //./ are no share. A drive's walk stops at its root
+# the same way: a drive letter Windows has and cannot reach - a removable drive with no medium, a mapped drive whose
+# server is gone - is no folder node can look in either (UNKNOWN: libuv maps neither ERROR_NOT_READY nor the network
+# errors to ENOENT), and its root, which has no folder above it to list, had read as absent (round 5, 2026-11-27,
+# finding 3). The letters Windows has are those the runtime's mount table lists, /proc/mounts (MinGit ships no mount
+# program); a letter it does not list is one Windows does not have, absent to node too (ENOENT).
 seen_absent() {
-  _up="$1" _name= _share=
+  _up="$1" _name= _share= _drive=
   if windows_sh; then
     slashed "$1"
     _up=$_slashed
@@ -319,11 +350,16 @@ seen_absent() {
       //[?.]/*) ;;
       //*/*) _share="${_up#//}" _rest="${_up#//*/}"
         _share="//${_share%%/*}/${_rest%%/*}" ;;
+      [A-Za-z]:/*) _drive="${_up%%/*}" ;;
     esac
   fi
   while ! [ -e "$_up" ]; do
     if [ -n "$_share" ] && [ "$_up" = "$_share" ]; then
       _unseen="the share $_share cannot be reached"
+      return 1
+    fi
+    if [ -n "$_drive" ] && [ "$_up" = "$_drive/" ] && grep -qi "^$_drive " /proc/mounts 2>/dev/null; then
+      _unseen="the drive $_drive cannot be reached"
       return 1
     fi
     case "$_up" in
@@ -343,7 +379,7 @@ seen_absent() {
 '
   _unseen="its folder lists it, and it is not to be seen: a link that names nothing or loops"
   case "$_nl$_listed$_nl" in *"$_nl$_name$_nl"*) return 1 ;; esac
-  _unseen="$_up is a folder this shell enters through a link the MSYS or Cygwin runtime made, which node does not follow"
+  _unseen="git, a Windows program as node is, cannot enter $_up - it may be a link the MSYS or Cygwin runtime made, which node does not follow, or a folder this user may not enter"
   windows_reads "$_up" || return 1
   return 0
 }
@@ -372,7 +408,7 @@ posture_without_kit() {
     seen_absent "$_file" && return 0
     _unread="cannot be looked at ($_unseen)"
   elif ! windows_reads "$_file"; then
-    _unread="cannot be opened by a Windows program, as node is one - this shell reaches it through a link the MSYS or Cygwin runtime made, which node does not follow"
+    _unread="cannot be opened by a Windows program, as node is one (git could not open it - it may be a link the MSYS or Cygwin runtime made, which node does not follow, a file this user may not read, or one another program holds)"
   elif [ -n "$_linked" ] && [ -h "$_file" ]; then
     if object_shaped "$_file" && ! fail_open_in "$_file"; then return 1; fi
     _unread="is a link, which this shell follows and node may not"
@@ -385,14 +421,21 @@ posture_without_kit() {
     _unread="is not a file"
   fi
 
-  # unreadable: hold the last config that parsed, and with nothing to hold, fail CLOSED.
+  # unreadable: hold the last config that parsed, and with nothing to hold, fail CLOSED - saying why a snapshot that is
+  # there is not held, where it had said there was none that parses (round 5, 2026-11-27, finding 4).
   _snapshot="$_file.last-good"
-  if ! { [ -n "$_linked" ] && [ -h "$_snapshot" ]; } && object_shaped "$_snapshot" && windows_reads "$_snapshot"; then
-    echo "research gate: $_file $_unread; using the last config that parsed" >&2
-    fail_open_in "$_snapshot" || return 1
-    return 0
+  _held="there is no last-good snapshot that parses"
+  if [ -n "$_linked" ] && [ -h "$_snapshot" ]; then
+    _held="its last-good snapshot is a link, which this shell follows and node may not"
+  elif object_shaped "$_snapshot"; then
+    if windows_reads "$_snapshot"; then
+      echo "research gate: $_file $_unread; using the last config that parsed" >&2
+      fail_open_in "$_snapshot" || return 1
+      return 0
+    fi
+    _held="its last-good snapshot cannot be opened by a Windows program, as node is one"
   fi
-  echo "research gate: $_file $_unread and there is no last-good snapshot that parses - failing CLOSED" >&2
+  echo "research gate: $_file $_unread and $_held - failing CLOSED" >&2
   return 2
 }
 
@@ -411,10 +454,14 @@ pass_on() {
 # override the gate names, commits the index with a message of its own and leaves the patch's session open.
 # git-am(1): --skip skips the current patch, --abort restores the original branch - every patch of the session, the
 # ones the gate allowed included, which the words had called "the patch" (the phase-2 review of the gates and hooks,
-# round 4, 2026-11-15, finding 8) - and --no-verify skips pre-applypatch, git 2.40 or newer (ADR-0277).
+# round 4, 2026-11-15, finding 8) - and --no-verify skips pre-applypatch, git 2.40 or newer (ADR-0277). It skips it for
+# every patch `git am --continue --no-verify` goes on to commit before git am stops again (builtin/am.c keeps no_verify
+# for the whole run), where the words said it made "this commit": a code patch after this one went in unjudged and
+# unrecorded (round 5, 2026-11-27, finding 9). `git commit --no-verify` and then `git am --skip` commit this one alone,
+# and the rest are judged.
 refuse() {
   if [ "${0##*/}" = pre-applypatch ]; then
-    echo "research gate: this is git am's commit - git am --skip leaves this patch out and goes on with the rest; git am --abort takes back every patch this git am applied, the ones the gate allowed included; git am --continue --no-verify (git 2.40 or newer) makes this commit anyway, and records nothing (git commit --no-verify commits it with a message of its own and leaves git am's session open)" >&2
+    echo "research gate: this is git am's commit - git am --skip leaves this patch out and goes on with the rest; git am --abort takes back every patch this git am applied, the ones the gate allowed included; git am --continue --no-verify (git 2.40 or newer) makes this commit, and every later one that git am --continue goes on to make before it stops again, without the gate, and records nothing (git commit --no-verify, with a message of its own, commits this one alone, and git am --skip then goes on with the rest, judged)" >&2
   fi
   exit "$1"
 }

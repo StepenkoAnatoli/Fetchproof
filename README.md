@@ -147,9 +147,11 @@ from the file the commands read: the one `FETCHPROOF_CONFIG` names when that is 
 `~/.agents/fetchproof.config.json`. There, as for the kit the hook runs, `~` is the folder node
 calls home: on Windows `USERPROFILE`, whatever `HOME` holds. A file that is not there leaves it
 fail-open, as a config
-that leaves `failOpen` out does. One that is there and cannot be read - behind a folder this
-user may not search, or, read by the hook in a Windows sh, a link - is held to the last config
-that parsed beside it, and with none fails closed (ADR-0234). On a fail-closed machine, then, a committer's environment can
+that leaves `failOpen` out does. One that is there and cannot be read - a file this user may
+not read or another program holds, one behind a folder this user may not search or a Windows
+program does not enter, on a share or a drive that cannot be reached, or, read by the hook in a
+Windows sh, a link, whose file is read first and blocks where it says fail-closed - is held to
+the last config that parsed beside it, and with none fails closed (ADR-0234). On a fail-closed machine, then, a committer's environment can
 still let a commit through unjudged, with the same line on stderr and nothing recorded: either
 variable pointing the posture at a file that is not there, together with `FETCHPROOF_HOME`
 naming a folder that holds no kit, a `PATH` without node, or a `FETCHPROOF_GATE_TIMEOUT` shorter

@@ -443,3 +443,42 @@ repository" again, round 3's finding 7).
 Tests: red on 9249599 and green here, offline: `NODE_OPTIONS=--input-type=commonjs` and `=module`, fail-open and
 fail-closed, decided by the posture with the probe's words (hook); a Write into a repository's `.git` and into a bare
 repository below a passing gated project, from outside it and from inside it, under hard-block (hook).
+
+## Amendment, 2026-11-27 - "must be run in a work tree" is no work tree inside the repository's own folder alone, and a bare repository explicit refuses is none
+
+The phase-2 review of the gates and hooks, round 5 (2026-11-27), findings 2 (low, a false green; a regression of the
+amendment above, item 2) and 6 (low, a false red; a gap the amendment of 2026-11-15, item 2, left). The area's last round
+by the owner's cap of 2026-11-26. A bug fix under ADR-0117: no flag, check, code, exit or file format is added.
+
+1. **"Must be run in a work tree" is no work tree only inside the repository's own folder** (finding 2). Item 2 above read
+   that answer as no work tree everywhere, and git gives it in the work tree of a repository whose config says
+   `core.bare=true` too: from a cwd outside such a failing gated project - neither inside nor above it - a Write of its
+   code, of a capture, of the ledger and of `research/GATE_OFF` was allowed as no project's, under hard-block on a
+   fail-closed machine, and the ledger and GATE_OFF on the default machine; before item 2 all four were denied. The edit
+   gate now asks `git rev-parse --is-inside-git-dir` in the same folder, in the same environment and locale and within 5 s,
+   and reads the answer as no work tree only where it prints `true` - a repository's `.git`, a bare repository - and
+   otherwise as a repository git would not name, as before item 2: the projects above the file guard it, and the rest is
+   the posture's.
+2. **A bare repository git will not use is no work tree either** (finding 6). Under `safe.bareRepository=explicit` - which
+   git's documentation recommends where no bare repository is used, and which "will be the default in Git 3.0"
+   (git-config(1) and BreakingChanges, as Git for Windows 2.55.0 ships them): git then works only with a bare repository
+   that `--git-dir` or `GIT_DIR` names - git says "cannot use bare repository '<P>' (safe.bareRepository is 'explicit')" in
+   a bare repository it finds, and the amendment of 2026-11-15, item 2, read that as a refusal: a Write into a bare mirror below
+   a passing gated project was denied from outside it on a fail-closed machine again, as one git would not name. That
+   answer is no work tree where `git config --file <P>/config --get core.worktree` finds no value (exit 1). A gitdir that
+   names its work tree there - not named `.git`, as vcsh and yadm lay one out - stays refused: under git's default setting
+   git names that work tree, and the project there judges the file. "Detected dubious ownership" and a configuration git
+   cannot parse stay refusals.
+
+Rejected: the review's one-line fix for finding 6, reading every "cannot use bare repository" as no work tree (a gitdir
+that names its work tree would then be no project's from outside it, looser than under git's default setting: the
+verifier's run); asking git again with `-c safe.bareRepository=all` (a protection the operator chose, which git honours
+from the command line, set aside for the gate's own question).
+
+Trigger to revisit, added: git changing the words of either answer, or saying `--is-inside-git-dir` true in a work tree.
+
+Tests: red on 9fe4cbc and green here, offline: a failing gated project whose repository says `core.bare=true` - a Write
+of a capture, the ledger and GATE_OFF from a cwd outside it under hard-block and on the default machine, of code under
+hard-block and on the default machine, of code from inside, and of its `.git/info/exclude`, still allowed (hook); a bare
+mirror below a passing gated project under `safe.bareRepository=explicit`, from outside it and from inside, and a gitdir
+that names its work tree there, still refused (hook).
