@@ -264,3 +264,34 @@ Consequences: a FAIL report lists those dangers, each under the kind of what it 
 refusal alone or nothing; no verdict moves.
 
 Trigger to revisit: as above. The rest of this record stands.
+
+## Amendment, 2026-11-27 - a refusal quotes a name in part, and a miscounted directory is a kind of its own
+
+Prompted by the phase-2 review of the remote route, round 7, 2026-11-27, R7-F3 (medium, pre-existing) and R7-F1 (high,
+pre-existing; ADR-0289).
+
+1. **A refusal quotes at most 200 characters of a name.** The Context's "each up to three names of 1,024 characters
+   long: megabytes, not gigabytes" was untrue of two refusals of the reader: the one of a Unicode Path field naming
+   another file quoted the field's name whole, and the one of a local header that disagrees with its record quoted the
+   header's name whole, each as JSON, and either name may be 65,535 bytes - 0xFF and then 0x01s, U+FFFD and controls
+   JSON writes as six characters each, made a detail of about 393,000 two-byte characters. Each directory record naming
+   one such local header kept a refusal of its own, so about 3,000 records, a ZIP of 240 KB, ran the default heap out
+   before a problem was listed, and the validator died, exit 134, where FAIL is owed; 400 did under a heap of 200 MB,
+   and 100 made a report of about 79 MB (the review's runs). Each now quotes the first 200 characters of the name and
+   says how long it is - "(the first 200 of its 65526 characters)", "(the first 200 characters of its 65535 bytes)" -
+   worked out once for the field or the header however many records name it (ADR-0271, amended this date). The limit of
+   100 for each kind is unchanged; it bounds what a report lists, and this what each problem holds before it is listed.
+2. **A miscounted directory is a kind of its own**, "a central directory whose records the end record miscounts", a
+   `ZIP-READ` of the reader, listed beside the problems of the records it hid (ADR-0289): it ends no reading, as the
+   directory's layout faults do.
+
+**Freeze (ADR-0117).** Words, and the kind of a refusal ADR-0289 lifts the freeze for. No code, field or format is
+added.
+
+Rejected: **listing fewer of such problems**, the limit for each kind lowered - the heap ran out in the reader, before
+any limit of the validator's was asked.
+
+Consequences: a FAIL report of such a package holds 101 short problems where the validator crashed, and a refusal
+quoting a long name names its first 200 characters and its length; the names judged are judged whole, as before.
+
+Trigger to revisit: as above. The rest of this record stands.

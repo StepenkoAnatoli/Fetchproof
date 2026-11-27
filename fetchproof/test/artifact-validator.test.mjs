@@ -2728,7 +2728,8 @@ test('a file an extractor writes as a folder - marked so by its attributes or an
 // hand on Windows is FAIL - rightly, since on that machine Windows PowerShell 5.1's .NET read the bytes as another name
 // than Python's zipfile and Explorer did (the review's runs) - while ADR-0271 named only 7-Zip and an older writer among
 // those such a package came from, and the refusal's remedy said only to regenerate it. The remedy names the kit's
-// re-package line now (ADR-0052), and ADR-0271 names Windows' own writers.
+// re-package line now (ADR-0052), and ADR-0271 names Windows' own writers. Its words were reworded by round 7, R7-F7,
+// below: the command, not "README-FIRST's re-package line", which an approved package does not hold.
 test("a name past ASCII that Windows' own writers zip in the OEM code page is refused, with a remedy that names the kit's re-package line (the phase-2 review of the remote route, round 6, 2026-11-15, R6-F6)", () => {
   const raw = Buffer.concat([Buffer.from('project/docs/caf', 'utf8'), Buffer.from([0x82]), Buffer.from('-notes.md', 'utf8')]);
   const rezipped = seal([...copyPayload(approved.payload), { name: raw.toString('utf8'), nameBytes: raw, utf8Flag: false, data: text('A note.') }], clone(approved.manifest));
@@ -2738,10 +2739,432 @@ test("a name past ASCII that Windows' own writers zip in the OEM code page is re
   const refusal = result.errors.find((e) => e.code === 'ZIP-PATH' && /no UTF-8 flag [(]bit 11[)]/.test(e.message));
   assert.ok(refusal, JSON.stringify(result.errors.slice(0, 2)));
   assert.match(refusal.remedy, /Explorer's compressed folder and Windows' tar[.]exe/);
-  assert.match(refusal.remedy, /README-FIRST's re-package line does [(]artifact[.]mjs create --root project[)]/);
+  assert.match(refusal.remedy, /package the project again with the kit instead, which flags such a name UTF-8: artifact[.]mjs create --root project --output reviewed[.]zip/);
   const folder = path.join(KIT_ROOT, '..', 'docs', 'adr');
   const record = fs.readFileSync(path.join(folder, fs.readdirSync(folder).find((name) => name.startsWith('0271-'))), 'utf8');
   for (const writer of ['Compressed (zipped) folder', 'tar.exe -a']) assert.ok(record.includes(writer), `ADR-0271 does not name ${writer} among the writers whose re-zip it refuses`);
+});
+
+/**
+ * `bytes`, a ZIP `rawZip` or `seal` wrote, with `hidden` - entries as `rawZip` takes them - after its own: their local
+ * headers after its local headers, their directory records after its records. The end record keeps its count, in both
+ * of its fields, unless `total` or `disk` says otherwise, and its size covers the added records, so a reader that reads
+ * as many records as the count reads none of them; with `between`, its size is the package's own records' alone, so the
+ * added records sit between the directory and the end record.
+ */
+function withRecordsPastTheCount(bytes, hidden, { total = null, disk = null, between = false } = {}) {
+  const end = bytes.length - 22;
+  const count = bytes.readUInt16LE(end + 10);
+  const offset = bytes.readUInt32LE(end + 16);
+  const more = rawZip(hidden);
+  const moreEnd = more.length - 22;
+  const moreOffset = more.readUInt32LE(moreEnd + 16);
+  const records = Buffer.from(more.subarray(moreOffset, moreEnd));
+  // Each added record names its local header where it sits now, after the package's own.
+  for (let at = 0; at < records.length; at += 46 + records.readUInt16LE(at + 28) + records.readUInt16LE(at + 30) + records.readUInt16LE(at + 32)) {
+    records.writeUInt32LE(records.readUInt32LE(at + 42) + offset, at + 42);
+  }
+  const record = Buffer.from(bytes.subarray(end));
+  record.writeUInt16LE(disk ?? total ?? count, 8);
+  record.writeUInt16LE(total ?? count, 10);
+  record.writeUInt32LE(end - offset + (between ? 0 : records.length), 12);
+  record.writeUInt32LE(offset + moreOffset, 16);
+  return Buffer.concat([bytes.subarray(0, offset), more.subarray(0, moreOffset), bytes.subarray(offset, end), records, record]);
+}
+
+/** `bytes`, a ZIP `rawZip` or `seal` wrote, with `comment` the comment of its last directory record. */
+function withLastRecordComment(bytes, comment) {
+  const end = bytes.length - 22;
+  let last = bytes.readUInt32LE(end + 16);
+  for (let at = last; at < end; at += 46 + bytes.readUInt16LE(at + 28) + bytes.readUInt16LE(at + 30) + bytes.readUInt16LE(at + 32)) last = at;
+  const out = Buffer.concat([bytes.subarray(0, end), comment, bytes.subarray(end)]);
+  out.writeUInt16LE(out.readUInt16LE(last + 32) + comment.length, last + 32);
+  out.writeUInt32LE(out.readUInt32LE(end + comment.length + 12) + comment.length, end + comment.length + 12);
+  return out;
+}
+
+// The phase-2 review of the remote route, round 7, 2026-11-27, R7-F1: the reader read as many directory records as the
+// end record counted and no more, so a record past the count - the directory's size covering it - was judged by no check
+// here: an approved package hiding a GATE_OFF, a second brief or a .git so validated APPROVED_BRIEF with building
+// authorized, and Python's zipfile, Windows' tar.exe and UnZip each wrote the hidden file (the review's runs, and one
+// 2026-11-27). The directory is walked now as they walk it, from its offset to the end record, every record an entry
+// judged as any is, and a count that is not the records' is refused; so is a directory that does not end where the end
+// record begins - Python's zipfile and libarchive read the bytes before the end record, and UnZip read the records at
+// the offset and the hidden one after them and wrote its GATE_OFF (run 2026-11-27) - and a ZIP64 end locator before the
+// end record, by which Python's zipfile and libarchive read another directory (ADR-0289).
+test("a directory record past the end record's count is read and judged, the count is refused, and the directory is read where every extractor reads it (the phase-2 review of the remote route, round 7, 2026-11-27, R7-F1)", () => {
+  const NL = String.fromCharCode(10);
+  const sealed = seal(copyPayload(approved.payload), clone(approved.manifest));
+  const count = sealed.readUInt16LE(sealed.length - 22 + 10);
+  const listing = (result) => JSON.stringify(result.errors.map((e) => `${e.code} ${e.message.slice(0, 90)}`));
+  const validated = (label, bytes) => {
+    const result = validateArtifact({ file: writeFixture(scratch, `r7-f1-${label.replace(/[^A-Za-z0-9]+/g, '-')}`, bytes), tempRoot: scratch });
+    assert.equal(result.status, 'FAIL', `${label}: ${listing(result)}`);
+    assert.equal(result.buildAuthorized, false, label);
+    return result;
+  };
+  const gateOff = { name: 'project/research/GATE_OFF', data: text(`off${NL}`) };
+  const gitConfig = { name: 'project/.git/config', data: text(`[core]${NL}`) };
+  const hidden = {
+    'a GATE_OFF': [[gateOff], (e) => e.code === 'FILE-UNDECLARED' && e.path === gateOff.name],
+    'a second brief': [[{ name: 'project/research/BRIEF.md', data: text(`# planted${NL}`) }], (e) => e.code === 'ZIP-DUPLICATE' && e.path === 'project/research/BRIEF.md'],
+    'a .git': [[gitConfig], (e) => e.code === 'FILE-UNDECLARED' && e.path === gitConfig.name],
+    'two, the second past the first': [[gateOff, gitConfig], (e) => e.code === 'FILE-UNDECLARED' && e.path === gitConfig.name],
+  };
+  for (const [label, [entries, named]] of Object.entries(hidden)) {
+    const bytes = withRecordsPastTheCount(sealed, entries);
+    for (const { name } of entries) assert.ok(openZip(bytes).names.includes(name), `${label}: the reader did not read ${name}`);
+    const result = validated(label, bytes);
+    assert.ok(result.errors.some((e) => e.code === 'ZIP-READ' && e.message.startsWith(`the central directory holds ${count + entries.length} records and the end record counts ${count}:`)), `${label}: ${listing(result)}`);
+    assert.ok(result.errors.some(named), `${label}: the hidden entry is not named: ${listing(result)}`);
+  }
+  // A count over the records, and the end record's two counts apart - libarchive reads such an archive by its local
+  // headers alone - are refused too.
+  const over = validated('count over the records', withRecordsPastTheCount(sealed, [], { total: count + 1 }));
+  assert.ok(over.errors.some((e) => e.code === 'ZIP-READ' && e.message.startsWith(`the central directory holds ${count} records and the end record counts ${count + 1}:`)), listing(over));
+  const disk = validated('counts apart', withRecordsPastTheCount(sealed, [], { disk: count + 1 }));
+  assert.ok(disk.errors.some((e) => e.code === 'ZIP-READ' && e.message.startsWith(`the central directory holds ${count} records and the end record counts ${count} in all and ${count + 1} on this disk`)), listing(disk));
+  const between = validated('records between the directory and the end record', withRecordsPastTheCount(sealed, [gateOff], { between: true }));
+  assert.ok(between.errors.some((e) => e.code === 'ZIP-READ' && /does not end where the end record begins/.test(e.message)), listing(between));
+  // A ZIP64 end locator in the 20 bytes before the end record, the last record's comment; a comment of 20 other bytes
+  // travels.
+  const locator = Buffer.alloc(20);
+  locator.writeUInt32LE(0x07064b50, 0);
+  locator.writeUInt32LE(1, 16);
+  const zip64 = validated('a ZIP64 locator', withLastRecordComment(sealed, locator));
+  assert.ok(zip64.errors.some((e) => e.code === 'ZIP-READ' && /uses ZIP64/.test(e.message)), listing(zip64));
+  for (const [label, bytes] of [['the package', sealed], ['a comment of 20 bytes', withLastRecordComment(sealed, Buffer.alloc(20, 0x41))]]) {
+    const result = validateArtifact({ file: writeFixture(scratch, `r7-f1-${label.replace(/[^A-Za-z0-9]+/g, '-')}`, bytes), tempRoot: scratch });
+    assert.equal(result.status, 'PASS', `${label}: ${listing(result)}`);
+  }
+});
+
+/**
+ * `bytes`, a ZIP `seal` wrote, with the local header of `entry` - an entry as `rawZip` takes it, or none - after its own
+ * local headers and no directory record naming it, its end record numbering its own disk `disk` and the directory's
+ * `directoryDisk`, and `comment` after the end record, its comment.
+ */
+function withLocalHeaderNoRecordNames(bytes, entry, { disk = 0, directoryDisk = 0, comment = Buffer.alloc(0) } = {}) {
+  const end = bytes.length - 22;
+  const offset = bytes.readUInt32LE(end + 16);
+  const more = entry ? rawZip([entry]) : null;
+  const local = more ? more.subarray(0, more.readUInt32LE(more.length - 22 + 16)) : Buffer.alloc(0);
+  const record = Buffer.from(bytes.subarray(end));
+  record.writeUInt16LE(disk, 4);
+  record.writeUInt16LE(directoryDisk, 6);
+  record.writeUInt32LE(offset + local.length, 16);
+  record.writeUInt16LE(comment.length, 20);
+  return Buffer.concat([bytes.subarray(0, offset), local, bytes.subarray(offset, end), record, comment]);
+}
+
+// The phase-2 review of the remote route, round 7, 2026-11-27, R7-F1, and a road beside it found while fixing it:
+// libarchive - Windows' tar.exe among its builds - takes an end record only where it names disk 0 in both its fields and
+// begins fewer than 16,384 bytes before the file's end, and reads any other archive by its local headers alone, writing
+// a local header no directory record names. An approved package with such a header naming GATE_OFF after its own, its
+// end record naming disk 1 in either field or followed by a comment of 16,362 bytes, validated APPROVED_BRIEF with
+// building authorized while tar.exe wrote the GATE_OFF; with a comment of 16,361 bytes tar.exe read the directory and
+// wrote no GATE_OFF (runs 2026-11-27). Such an end record is refused now (ADR-0289).
+test("an end record for which libarchive reads the local headers alone, naming another disk or beginning 16,384 bytes or more before the end, is refused (the phase-2 review of the remote route, round 7, 2026-11-27, R7-F1)", () => {
+  const NL = String.fromCharCode(10);
+  const sealed = seal(copyPayload(approved.payload), clone(approved.manifest));
+  const gateOff = { name: 'project/research/GATE_OFF', data: text(`off${NL}`) };
+  const listing = (result) => JSON.stringify(result.errors.map((e) => `${e.code} ${e.message.slice(0, 90)}`));
+  const validated = (label, bytes) => validateArtifact({ file: writeFixture(scratch, `r7-f1-end-${label.replace(/[^A-Za-z0-9]+/g, '-')}`, bytes), tempRoot: scratch });
+  const refused = {
+    'its own disk 1': [{ disk: 1 }, "the end record names disk 1 as its own and disk 0 as the directory's, where a package is one file, disk 0:"],
+    "the directory's disk 1": [{ directoryDisk: 1 }, "the end record names disk 0 as its own and disk 1 as the directory's"],
+    'both disks 1': [{ disk: 1, directoryDisk: 1 }, "the end record names disk 1 as its own and disk 1 as the directory's"],
+    'a comment of 16,362 bytes': [{ comment: Buffer.alloc(16362, 0x41) }, 'the end record begins 16384 bytes before the end of the file:'],
+  };
+  for (const [label, [shape, words]] of Object.entries(refused)) {
+    const result = validated(label, withLocalHeaderNoRecordNames(sealed, gateOff, shape));
+    assert.equal(result.status, 'FAIL', `${label}: ${listing(result)}`);
+    assert.equal(result.buildAuthorized, false, label);
+    assert.ok(result.errors.some((e) => e.code === 'ZIP-READ' && e.message.startsWith(words) && /by its local headers alone, writing a local header no directory record names/.test(e.message)), `${label}: ${listing(result)}`);
+  }
+  // The window's edge, the package alone: an end record 16,383 bytes before the end, which libarchive finds, travels, and
+  // one 16,384 bytes before it does not.
+  const edge = validated('a comment of 16,361 bytes', withLocalHeaderNoRecordNames(sealed, null, { comment: Buffer.alloc(16361, 0x41) }));
+  assert.equal(edge.status, 'PASS', listing(edge));
+  const past = validated('a comment of 16,362 bytes alone', withLocalHeaderNoRecordNames(sealed, null, { comment: Buffer.alloc(16362, 0x41) }));
+  assert.equal(past.status, 'FAIL', listing(past));
+  assert.ok(past.errors.some((e) => e.code === 'ZIP-READ' && e.message.startsWith('the end record begins 16384 bytes before the end of the file:')), listing(past));
+});
+
+/**
+ * The most string keys longer than 16,383 characters that any one set or map is given while `run` runs. V8 hashes a
+ * string longer than that by its length alone ("For strings longer than this limit the string length is used as the
+ * hash value", `kMaxHashCalcLength`, deps/v8/src/objects/string.h, Node 24.20.0), so N distinct names of one such length
+ * kept in one set cost about N*N/2 comparisons, each as long as the prefix they share.
+ */
+function longKeysInOneCollection(run) {
+  const given = new WeakMap();
+  let most = 0;
+  const wrapped = [[Set.prototype, 'add'], [Map.prototype, 'set']].map(([proto, method]) => [proto, method, proto[method]]);
+  for (const [proto, method, original] of wrapped) {
+    proto[method] = function counted(key, ...rest) {
+      if (typeof key === 'string' && key.length > 16383) {
+        const count = (given.get(this) ?? 0) + 1;
+        given.set(this, count);
+        most = Math.max(most, count);
+      }
+      return original.call(this, key, ...rest);
+    };
+  }
+  try { run(); } finally { for (const [proto, method, original] of wrapped) proto[method] = original; }
+  return most;
+}
+
+// The phase-2 review of the remote route, round 7, 2026-11-27, R7-F2: the sets that counted the names past the bound
+// kept each name's text, and V8 hashes a string longer than 16,383 characters by its length alone, so 5,000 local
+// headers overlapping one region, each with a field naming a distinct name of 46,260 characters, held the validator 113 s
+// of CPU for a ZIP of 700 KB; and the sets and maps that kept entries' names did the same for entries of long names of
+// their own, 9.5 s for 1,000 of 32,620 characters (the review's reviewer and verifier). No set or map the reader or the
+// validator keeps holds a long name's text now: each keeps a name longer than an entry name may be by its digest
+// (`nameKey`). Pinned structurally, as the review proposed: no set or map is given more than two such keys - one name's
+// readings at most - in the fields' road, the entries' and a repository's in long folders.
+test("no set or map the reader or the validator keeps holds a long name's text, so distinct long names of one length cost what other names cost (the phase-2 review of the remote route, round 7, 2026-11-27, R7-F2)", () => {
+  const LENGTH = 16400;
+  const long = (stem, tail) => `${stem}${'a'.repeat(LENGTH - stem.length - tail.length)}${tail}`;
+  const padded = (i) => String(i).padStart(4, '0');
+  const listing = (result) => JSON.stringify(result.errors.map((e) => `${e.code} ${e.message.slice(0, 80)}`));
+  // Room for three such names, so most are counted past the bound and a few are judged whole.
+  const limits = { ...ZIP_LIMITS, maxEntries: 50 };
+  const shapes = {
+    'names fields give': [rawZip(Array.from({ length: 40 }, (_, i) => {
+      const name = `project/docs/e${padded(i)}.md`;
+      return { name, data: text(''), centralExtra: unicodePathField(name, long('project/docs/c/', `${padded(i)}.md`)), localExtra: unicodePathField(name, long('project/docs/l/', `${padded(i)}.md`)) };
+    })), (e) => e.code === 'ZIP-PATH' && /^77 more names .* not judged as names are/.test(e.message)],
+    "entries' own names": [rawZip(Array.from({ length: 6 }, (_, i) => ({ name: long('project/docs/', `${padded(i)}.md`), data: text('') }))),
+      (e) => e.code === 'ZIP-PATH' && /^3 more names .* not judged as names are/.test(e.message)],
+    'a repository in a long folder': [rawZip(Array.from({ length: 3 }, (_, i) => {
+      const name = `project/docs/r${padded(i)}.md`;
+      const folder = long('project/docs/', `-${padded(i)}`);
+      return { name, data: text(''), centralExtra: unicodePathFields(name, [`${folder}/HEAD`, `${folder}/objects/x`, `${folder}/refs/x`]) };
+    })), (e) => e.code === 'FILE-UNDECLARED' && /which git takes for a repository/.test(e.message)],
+  };
+  for (const [label, [bytes, said]] of Object.entries(shapes)) {
+    let result;
+    const most = longKeysInOneCollection(() => {
+      result = validateArtifact({ file: writeFixture(scratch, `r7-f2-${label.replace(/[^a-z]+/g, '-')}`, bytes), tempRoot: scratch, limits });
+    });
+    assert.equal(result.status, 'FAIL', `${label}: ${listing(result)}`);
+    assert.ok(result.errors.some(said), `${label}: ${listing(result)}`);
+    assert.ok(most <= 2, `${label}: one set or map was given ${most} keys longer than 16,383 characters`);
+  }
+});
+
+// The phase-2 review of the remote route, round 7, 2026-11-27, R7-F3: each directory record naming a local header kept a
+// refusal of its own that quoted the header's first Unicode Path field name whole, as JSON: a field of 0xFF and 65,525
+// bytes of 0x01 - U+FFFD, then controls JSON writes as six characters each - made each detail about 393,000 two-byte
+// characters, so 400 records ran a 200 MB heap out and about 3,000 the default one; and a local header whose name of
+// 65,535 bytes was not its records' did the same through its "disagrees" detail (the review's verifier: 77 MB more at 100
+// records). A refusal quotes at most 200 characters of a name now, and says how long it is (ADR-0263, amended).
+test('a refusal quotes at most 200 characters of a name, so 300 records naming one local header hold 300 short refusals (the phase-2 review of the remote route, round 7, 2026-11-27, R7-F3)', () => {
+  const field = (bytes) => {
+    const out = Buffer.alloc(9 + bytes.length);
+    out.writeUInt16LE(0x7075, 0);
+    out.writeUInt16LE(5 + bytes.length, 2);
+    out.writeUInt8(1, 4);
+    bytes.copy(out, 9);
+    return out;
+  };
+  const wide = (length) => {
+    const bytes = Buffer.alloc(length, 0x01);
+    bytes[0] = 0xff;
+    return bytes;
+  };
+  const records = (first) => sharingFirstLocalHeader(rawZip(Array.from({ length: 300 }, (_, i) => ({ name: `project/${String(i).padStart(4, '0')}`, data: text(''), ...(i === 0 ? first : {}) }))));
+  const shapes = {
+    'a Unicode Path field': [records({ localExtra: field(wide(65526)) }), '(the first 200 of its 65526 characters)'],
+    'a local name of its own': [records({ nameBytes: wide(65535) }), '(the first 200 characters of its 65535 bytes)'],
+  };
+  for (const [label, [bytes, said]] of Object.entries(shapes)) {
+    const { problems } = openZip(bytes);
+    const total = problems.reduce((sum, p) => sum + p.detail.length, 0);
+    assert.ok(total < 300 * 2000, `${label}: the reader's refusals hold ${total} characters`);
+    assert.ok(problems.filter((p) => p.detail.includes(said)).length >= 299, `${label}: ${JSON.stringify(problems.slice(0, 2).map((p) => p.detail.slice(0, 120)))}`);
+    const result = validateArtifact({ file: writeFixture(scratch, `r7-f3-${label.replace(/[^a-z]+/g, '-')}`, bytes), tempRoot: scratch });
+    assert.equal(result.status, 'FAIL', label);
+    const told = result.errors.reduce((sum, e) => sum + e.message.length, 0);
+    assert.ok(told < 300 * 2000, `${label}: the report's problems hold ${told} characters`);
+  }
+});
+
+// The phase-2 review of the remote route, round 7, 2026-11-27, R7-F4: the bound charged a long name its length, and a
+// name of U+FDFA folds to 18 times that, three times for each of its readings - by the never-packaged check, the segment
+// check and the kit-path check - so the room of 5,120,000 characters held the validator 31 s of CPU for a ZIP of 137 KB,
+// String.prototype.normalize returning 460 million characters (the review's runs). A long name is charged now what its
+// folds may cost, and each reading is folded once (ADR-0271, amended). Counted, never timed: what normalize returns for
+// the long names a validation judges is no more than the room the bound gives them.
+test('what folding the long names a validation judges costs is within the room the bound gives them, each reading folded once (the phase-2 review of the remote route, round 7, 2026-11-27, R7-F4)', () => {
+  const FDFA = String.fromCodePoint(0xfdfa);
+  const limits = { ...ZIP_LIMITS, maxEntries: 40 };
+  const room = limits.maxEntries * limits.maxNameLength;
+  // Six names of 1,110 characters, 20 segments of 54 U+FDFA each, two in the directory record of each of three entries:
+  // each folds to 19,470 characters and is charged 19,980, the most NFKC may make of it, so two fit the room of 40,960.
+  const fdfa = (i) => `project/${String(i).padStart(2, '0')}${`/${FDFA.repeat(54)}`.repeat(20)}`;
+  const entries = (named) => rawZip([0, 1, 2].map((i) => {
+    const name = `project/docs/e${i}.md`;
+    return { name, data: text(''), centralExtra: unicodePathFields(name, [named(2 * i), named(2 * i + 1)]) };
+  }));
+  const folded = (label, bytes) => {
+    const original = String.prototype.normalize;
+    let returned = 0;
+    String.prototype.normalize = function counted(...args) {
+      const out = original.apply(this, args);
+      returned += out.length;
+      return out;
+    };
+    let result;
+    try { result = validateArtifact({ file: writeFixture(scratch, `r7-f4-${label}`, bytes), tempRoot: scratch, limits }); } finally { String.prototype.normalize = original; }
+    return { returned, result };
+  };
+  // The same package with fields naming short names: what the rest of the validation folds.
+  const plain = folded('short', entries((i) => `project/docs/s${i}.md`));
+  const heavy = folded('fdfa', entries(fdfa));
+  assert.equal(heavy.result.status, 'FAIL');
+  assert.ok(heavy.result.errors.some((e) => e.code === 'ZIP-PATH' && /^4 more names .* not judged as names are/.test(e.message)), JSON.stringify(heavy.result.errors.map((e) => e.message.slice(0, 80))));
+  const spent = heavy.returned - plain.returned;
+  assert.ok(spent <= room, `folding the two long names judged returned ${spent} characters more, past the room of ${room}`);
+});
+
+// The phase-2 review of the remote route, round 7, 2026-11-27, R7-F5: the refusal of a file marked as a folder said that
+// 7-Zip and libarchive's tar, Windows' tar.exe among them, write an empty folder for every mark on every host, and tar.exe
+// wrote the file for one made by NTFS with the MS-DOS directory bit, by Unix with the bit and a file's mode, by FAT with
+// a folder's mode and no bit, and for an xl field naming Unix with the bit or FAT with the mode (the review's runs; 7-Zip
+// by its source, `CItem::IsDir`). The words name now who writes the folder by the host each reads the mark for, and,
+// where none does, that the kit refuses the mark as a precaution (ADR-0271, amended).
+test('the refusal of a file marked as a folder names who writes the folder by the host each reads the mark for, and a mark none reads as a precaution (the phase-2 review of the remote route, round 7, 2026-11-27, R7-F5)', () => {
+  const high = (mode, low = 0) => ((mode << 16) | low) >>> 0;
+  // xl, as libarchive writes it: a bitmap, then the version made by where bit 0 says so, the internal and the external
+  // attributes.
+  const xl = (external, system = null) => {
+    const field = Buffer.alloc(system === null ? 11 : 13);
+    field.writeUInt16LE(0x6c78, 0);
+    field.writeUInt16LE(field.length - 4, 2);
+    field.writeUInt8(system === null ? 6 : 7, 4);
+    if (system !== null) field.writeUInt16LE((system << 8) | 20, 5);
+    field.writeUInt32LE(external, field.length - 4);
+    return field;
+  };
+  const brief = 'project/research/BRIEF.md';
+  const withBrief = (shape) => seal(copyPayload(approved.payload).map((e) => (e.name === brief ? { ...e, ...shape } : e)), clone(approved.manifest));
+  const SEVEN = '7-Zip';
+  const TAR = "libarchive's tar [(]Windows' own tar[.]exe among them[)]";
+  const writes = {
+    both: new RegExp(`: ${SEVEN} and ${TAR} write an empty folder in its place, and Python's zipfile and Info-ZIP's unzip write the file, so`),
+    seven: new RegExp(`: ${SEVEN} writes an empty folder in its place, and ${TAR}, Python's zipfile and Info-ZIP's unzip write the file, so`),
+    tar: new RegExp(`: ${TAR} writes an empty folder in its place, and ${SEVEN}, Python's zipfile and Info-ZIP's unzip write the file, so`),
+    none: new RegExp(`, which no extractor named here takes for a folder there - .* - so ${SEVEN}, ${TAR}, Python's zipfile and Info-ZIP's unzip write the file; the kit refuses the mark as a precaution`),
+  };
+  const shapes = {
+    'the bit, made by FAT': [{ host: 0, externalAttributes: 0x10 }, 'both', /0x10, in its external attributes, made by FAT/],
+    'the bit, made by NTFS as 7-Zip numbers it': [{ host: 11, externalAttributes: 0x10 }, 'seven', /made by NTFS/],
+    'the bit, made by HPFS': [{ host: 6, externalAttributes: 0x10 }, 'seven', /made by HPFS/],
+    'the bit, made by host 10, TOPS-20 to 7-Zip': [{ host: 10, externalAttributes: 0x10 }, 'none', /made by host 10/],
+    "the bit, made by Unix with a file's mode": [{ host: 3, externalAttributes: high(0o100644, 0x10) }, 'none', /made by Unix/],
+    "a folder's mode, made by Unix": [{ host: 3, externalAttributes: high(0o040755) }, 'both', /unix mode 0o40000 in its external attributes, made by Unix/],
+    "a folder's mode, made by FAT with no bit": [{ host: 0, externalAttributes: high(0o040755) }, 'none', /unix mode 0o40000 in its external attributes, made by FAT/],
+    "an Amiga folder's type": [{ host: 1, externalAttributes: high(0o4000) }, 'seven', /an Amiga folder's type/],
+    'the bit in an xl field naming FAT, in the local header': [{ host: 0, localExtra: xl(0x10, 0) }, 'tar', /an xl extra field [(]0x6c78[)] in its local header, made by FAT/],
+    'the bit in an xl field naming no host, in a local header made by FAT': [{ host: 0, localExtra: xl(0x10) }, 'tar', /in its local header, made by FAT/],
+    'the bit in an xl field naming Unix': [{ host: 3, externalAttributes: high(0o100644), localExtra: xl(0x10, 3) }, 'none', /in its local header, made by Unix/],
+    "a folder's mode in an xl field naming FAT": [{ host: 0, localExtra: xl(high(0o040755), 0) }, 'none', /unix mode 0o40000 in an xl extra field [(]0x6c78[)] in its local header, made by FAT/],
+    "a folder's mode in an xl field of the directory record naming Unix": [{ host: 3, externalAttributes: high(0o100644), centralExtra: xl(high(0o040755), 3) }, 'tar', /in its directory record, made by Unix/],
+  };
+  for (const [label, [shape, who, mark]] of Object.entries(shapes)) {
+    const result = validateArtifact({ file: writeFixture(scratch, `r7-f5-${label.replace(/[^A-Za-z0-9]+/g, '-')}`, withBrief(shape)), tempRoot: scratch });
+    assert.equal(result.status, 'FAIL', label);
+    const refusal = result.errors.find((e) => e.code === 'ZIP-SPECIAL-ENTRY' && e.path === brief && /is named as a file and marked as a folder/.test(e.message));
+    assert.ok(refusal, `${label}: ${JSON.stringify(result.errors.slice(0, 2))}`);
+    assert.match(refusal.message, writes[who], label);
+    assert.match(refusal.message, mark, label);
+  }
+});
+
+// The phase-2 review of the remote route, round 7, 2026-11-27, R7-F6: the bound measured a folder entry's name with its
+// trailing slash, which the reader does not count, so a package whose names the reader admits - 4,996 folders of 1,024
+// characters and a slash beside a package that passes - reached it and was FAIL, "1 more name ... was not judged" (the
+// review's runs). A name is measured as the reader measures it (ADR-0271, amended). Driven with small limits, as the
+// bound's own test is: 61 folders of 20 characters and a slash, where the room is 64 names of 20.
+test("a folder's trailing slash costs the bound nothing, so a package whose names the reader admits reaches no bound, and a folder past the limit still does (the phase-2 review of the remote route, round 7, 2026-11-27, R7-F6)", () => {
+  const keep = copyPayload(collected.payload).filter((e) => e.name === 'README-FIRST.md');
+  const manifest = clone(collected.manifest);
+  manifest.collection = { ...manifest.collection, captures: 0 };
+  manifest.files = keep.map((e) => ({ path: e.name, role: collected.manifest.files.find((f) => f.path === e.name).role, mediaType: 'text/markdown', byteLength: e.data.length, sha256: sha256(e.data) }));
+  const limits = { ...ZIP_LIMITS, maxEntries: 64, maxNameLength: 20 };
+  const folders = (length) => Array.from({ length: 61 }, (_, i) => {
+    const head = `project/d${String(i).padStart(2, '0')}/`;
+    return { name: `${head}${'a'.repeat(length - head.length)}/`, data: '' };
+  });
+  const validated = (label, entries) => validateArtifact({ file: writeFixture(scratch, `r7-f6-${label}`, seal([...keep, ...entries], manifest, { recomputeFiles: false })), tempRoot: scratch, limits });
+  const listing = (result) => JSON.stringify(result.errors.map((e) => e.message.slice(0, 80)));
+  const alone = validated('alone', []);
+  assert.equal(alone.status, 'PASS', listing(alone));
+  const atLimit = validated('at-the-limit', folders(20));
+  assert.equal(atLimit.status, 'PASS', listing(atLimit));
+  // A character more and each folder is past the limit, charged its 21: 61 of them are past the room of 1,280.
+  const past = validated('past-the-limit', folders(21));
+  assert.equal(past.status, 'FAIL');
+  assert.ok(past.errors.some((e) => e.code === 'ZIP-PATH' && /^1 more name .* was not judged as names are/.test(e.message)), listing(past));
+});
+
+// The phase-2 review of the remote route, round 7, 2026-11-27, R7-F7: the remedy of a name a hand re-zip wrote in the OEM
+// code page pointed to "README-FIRST's re-package line", which the README-FIRST of an approved package - the one such a
+// re-zip comes from - does not hold, nor a failed collection's, and named `artifact.mjs create --root project` alone,
+// which exits 3 for the identity flags it lacks (the review's runs). It names the command and each flag create needs
+// now, and which package spells them out (ADR-0052, amended).
+test('the re-zip remedy names the command and every flag create needs, and points to no line an approved package lacks (the phase-2 review of the remote route, round 7, 2026-11-27, R7-F7)', () => {
+  const raw = Buffer.concat([Buffer.from('project/docs/caf', 'utf8'), Buffer.from([0x82]), Buffer.from('-notes.md', 'utf8')]);
+  const rezipped = seal([...copyPayload(approved.payload), { name: raw.toString('utf8'), nameBytes: raw, utf8Flag: false, data: text('A note.') }], clone(approved.manifest));
+  const result = validateArtifact({ file: writeFixture(scratch, 'r7-f7-rezipped', rezipped), tempRoot: scratch });
+  const refusal = result.errors.find((e) => e.code === 'ZIP-PATH' && /no UTF-8 flag [(]bit 11[)]/.test(e.message));
+  assert.ok(refusal, JSON.stringify(result.errors.slice(0, 2)));
+  assert.ok(!refusal.remedy.includes("README-FIRST's re-package line"), refusal.remedy);
+  assert.ok(refusal.remedy.includes('artifact.mjs create --root project --output reviewed.zip'), refusal.remedy);
+  // Each flag create will not run without, as the command itself lists them.
+  const cli = fs.readFileSync(path.join(KIT_ROOT, 'bin', 'artifact.mjs'), 'utf8');
+  const listed = cli.indexOf('const required = [');
+  assert.ok(listed !== -1, 'bin/artifact.mjs lists the flags create needs');
+  const required = cli.slice(listed + 'const required = ['.length, cli.indexOf(']', listed)).split(',').map((flag) => `--${flag.trim().split("'").join('')}`);
+  assert.ok(required.length >= 5, required.join(' '));
+  for (const flag of required) assert.ok(refusal.remedy.includes(`${flag},`) || refusal.remedy.includes(`${flag} `), `the remedy does not name ${flag}`);
+  // README-FIRST spells the command out in a package not yet approved, and not in an approved one.
+  const readme = (pkg) => String(pkg.payload.find((e) => e.name === 'README-FIRST.md').data);
+  assert.ok(readme(collected).includes('create --root project --output reviewed.zip'), 'the README-FIRST of a package not yet approved does not spell the command out');
+  assert.ok(!readme(approved).includes('create --root project'), "an approved package's README-FIRST holds a re-package line");
+  assert.match(refusal.remedy, /a package not yet approved spells the command and its values out in README-FIRST/);
+});
+
+// The phase-2 review of the remote route, round 7, 2026-11-27, R7-F8: a header name that is the brief once ended at its
+// NUL, or split at its backslashes, was reported as the brief "spelled another way" - a filesystem that folds case reads
+// it as the brief, and Linux as a path of its own - with the remedy to spell it exactly, which would make a second brief;
+// Python's zipfile, tar.exe and UnZip each wrote it over the reviewed one (the review's runs). It is refused as the brief
+// those extractors write, over the one the package holds, with the remedy that the package is not safe to extract
+// (ADR-0197, amended).
+test('a name that is the brief once ended at its NUL or split at its backslashes is refused as a second brief, not as a spelling (the phase-2 review of the remote route, round 7, 2026-11-27, R7-F8)', () => {
+  const NUL = String.fromCharCode(0);
+  const BS = String.fromCharCode(92);
+  const brief = 'project/research/BRIEF.md';
+  const names = {
+    'ended at its NUL': [`${brief}${NUL}.txt`, /is project[/]research[/]BRIEF[.]md to every extractor named here, which ends a name at its first NUL/],
+    'split at its backslashes, made by FAT': [['project', 'research', 'BRIEF.md'].join(BS), /is project[/]research[/]BRIEF[.]md to those that split it at its backslashes/],
+  };
+  for (const [label, [name, says]] of Object.entries(names)) {
+    const bytes = seal([...copyPayload(approved.payload), { name, host: 0, data: text('a second brief') }], clone(approved.manifest));
+    const result = validateArtifact({ file: writeFixture(scratch, `r7-f8-${label.replace(/[^a-z]+/g, '-')}`, bytes), tempRoot: scratch });
+    assert.equal(result.status, 'FAIL', label);
+    const about = result.errors.filter((e) => e.path === name);
+    const second = about.find((e) => e.code === 'ZIP-PATH' && says.test(e.message));
+    assert.ok(second, `${label}: ${JSON.stringify(about.map((e) => e.message.slice(0, 120)))}`);
+    assert.ok(second.message.endsWith(`so they write it as ${brief}, over the one this package holds`), second.message);
+    assert.equal(second.remedy, 'this package is not safe to extract; regenerate it from the original corpus');
+    for (const e of about) {
+      assert.ok(!/spelled another way|a path of its own/.test(e.message), `${label}: ${e.message}`);
+      assert.ok(!String(e.remedy).startsWith('spell it exactly'), `${label}: ${e.remedy}`);
+    }
+  }
 });
 
 test('the fixture scratch directory is removed', () => {

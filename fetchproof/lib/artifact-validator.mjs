@@ -29,7 +29,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sha256, tempBase, looksBinary, HEADERS, PATHS } from './core.mjs';
-import { openZip, pathKey, forbiddenSegment, gitDirectories, windowsReadings, ZipError, ZIP_LIMITS, ENCODING_KIND } from './artifact-zip.mjs';
+import { openZip, pathKey, nameKey, foldBound, forbiddenSegment, gitDirectories, windowsReadings, ZipError, ZIP_LIMITS, ENCODING_KIND } from './artifact-zip.mjs';
 import { recoveryClaimPrefix } from './provenance.mjs';
 import { parseJsonNoDuplicates } from './release/json.mjs';
 import { validateJsonSchema } from './release/schema.mjs';
@@ -80,8 +80,11 @@ const FORBIDDEN_NAME = /(^|\/)\.env(\.|$)|\.pem$|\.key$/i;
  * PowerShell 5.1's .NET read the bytes as another name than Python's zipfile and Explorer did (the phase-2 review of the
  * remote route, round 6, 2026-11-15, R6-F6, its runs). The name is refused for that (ADR-0271, decision 1); the way on
  * is the kit's own packaging, which flags it (ADR-0052's re-package line), where the remedy said only to regenerate.
+ * Said so in every state: it pointed to "README-FIRST's re-package line", which a package not yet approved prints and an
+ * approved or a failed collection's does not, and the command it named, `create --root project` alone, exits 3 for the
+ * identity flags it lacks (the phase-2 review of the remote route, round 7, 2026-11-27, R7-F7, its runs).
  */
-const REZIPPED = "if the package was zipped again by hand - Explorer's compressed folder and Windows' tar.exe write a name past ASCII in the OEM code page with no UTF-8 flag - package the project again with the kit instead, as README-FIRST's re-package line does (artifact.mjs create --root project), which flags such a name UTF-8; otherwise it is not safe to extract: regenerate it from the original corpus";
+const REZIPPED = "if the package was zipped again by hand - Explorer's compressed folder and Windows' tar.exe write a name past ASCII in the OEM code page with no UTF-8 flag - package the project again with the kit instead, which flags such a name UTF-8: artifact.mjs create --root project --output reviewed.zip, run in the folder that holds project/, with the identity flags whose values manifest.json holds (--repository, --ref, --commit, --workflow, --run-id and --run-attempt among them; a package not yet approved spells the command and its values out in README-FIRST); otherwise it is not safe to extract: regenerate it from the original corpus";
 
 /**
  * The paths the kit reads by name, as ZIP paths: `project/` and `project/research/`, and the
@@ -110,12 +113,14 @@ const KIT_DEPTH = Math.max(...KIT_PATHS.map((zipPath) => zipPath.split('/').leng
  * before it writes and the validator before it reads, so the two cannot disagree (ADR-0215).
  * Only the first `KIT_DEPTH` segments are read, and folded once: every prefix of the whole name
  * joined and folded again made this quadratic in the name's depth, seconds for each thousand names
- * the reader admits (the phase-2 review of the remote route, 2026-11-10, F3).
+ * the reader admits (the phase-2 review of the remote route, 2026-11-10, F3). `key`, where given, is the `pathKey` of
+ * the name without its trailing slash, whose first segments are those segments' keys, so a caller that folded the name
+ * already does not fold it again (round 7, 2026-11-27, R7-F4).
  */
-export function spelledAnotherWay(name) {
+export function spelledAnotherWay(name, key = null) {
   const text = String(name).endsWith('/') ? String(name).slice(0, -1) : String(name);
   const segments = text.split('/', KIT_DEPTH);
-  const keys = pathKey(segments.join('/')).split('/');
+  const keys = key === null ? pathKey(segments.join('/')).split('/') : String(key).split('/', KIT_DEPTH);
   let found = null;
   for (let depth = 1; depth <= segments.length; depth += 1) {
     const canonical = KIT_PATH_BY_KEY.get(keys.slice(0, depth).join('/'));
@@ -129,13 +134,14 @@ export function spelledAnotherWay(name) {
  * The path the kit reads that `written` - a name as Windows writes an entry the reader refused (`windowsReadings`) -
  * spells another way, as `spelledAnotherWay` answers, or else is, in its own spelling too: `{ spelled, path }` or null.
  * `project/research/BRIEF.md.` is written as the brief itself there, and is a path of its own elsewhere (ADR-0271).
- * `project/` and `project/research/` hold every such path, so being them is no finding.
+ * `project/` and `project/research/` hold every such path, so being them is no finding. `key`, where given, is the
+ * `pathKey` of `written` without its trailing slash (`spelledAnotherWay`).
  */
-function kitPathWritten(written) {
+function kitPathWritten(written, key = null) {
   const text = String(written).replace(/\/$/, '');
-  const variant = spelledAnotherWay(text);
+  const variant = spelledAnotherWay(text, key);
   if (variant !== null) return variant;
-  const canonical = KIT_PATH_BY_KEY.get(pathKey(text));
+  const canonical = KIT_PATH_BY_KEY.get(key ?? pathKey(text));
   return canonical !== undefined && canonical.split('/').length > 2 ? { spelled: text, path: canonical } : null;
 }
 
@@ -171,6 +177,22 @@ export function ledgerNamesSpelledAnotherWay(ledgerText, names) {
   }
   return out;
 }
+
+/** U+0000 and U+005C, by number, so neither is typed here (the reason `checkEntryName` gives for its NUL). */
+const NUL = String.fromCharCode(0);
+const BACKSLASH = String.fromCharCode(92);
+
+/**
+ * The extractors that read a name ending it at its first NUL, or splitting it at its backslashes, as `windowsReadings`
+ * reads it: Python's zipfile ends a name at its NUL on every system and splits it at a backslash on Windows
+ * (`_sanitize_filename`, `Lib/zipfile/__init__.py` 404-420, 3.14.7), libarchive's tar reads a name to its NUL
+ * (`archive_string.c`, `mbsnbytes`, 3.7.2) and Info-ZIP's unzip too, libarchive's Windows writer splits a path at a
+ * backslash (`cleanup_pathname`, `archive_write_disk_windows.c`), and its reader and unzip split at the backslash the
+ * name of an entry made by FAT holding no `/` (`archive_read_support_format_zip.c` 1057-1073; `extract.c` 1481-1502,
+ * 6.0); each wrote a second brief so in the runs of the phase-2 review of the remote route, round 7, 2026-11-27, R7-F8.
+ */
+const NUL_READERS = "every extractor named here, which ends a name at its first NUL - Python's zipfile on every system, and libarchive's tar and Info-ZIP's unzip, which read a name to its NUL";
+const BACKSLASH_READERS = "those that split it at its backslashes - Python's zipfile and libarchive's tar on Windows, and libarchive's tar and Info-ZIP's unzip on every system for an entry made by FAT whose name holds no /";
 
 /**
  * The clause both refusals share: why a second spelling is not a name (ADR-0215). A spelling one
@@ -312,53 +334,77 @@ export function validateArtifact({
     // whose names the reader admits reaches neither bound. A long name is judged whole, as a long entry name was: left out,
     // a field's name longer than an entry name may be was named only by its refusal, which names a block's first field
     // alone (R6-F4).
+    //
+    // And the bound is on what judging costs, so a long name is charged what its folds cost (the phase-2 review of the
+    // remote route, round 7, 2026-11-27, R7-F4): charged its length, a name of U+FDFA folded to 18 times that, three
+    // times for each of its readings - the checks below each folded it again - and the room of 5,120,000 characters held
+    // the validator 31 s of CPU for a ZIP of 137 KB. A long name is charged now the most NFKC can make of it and of each
+    // of its readings (`foldBound`), and each reading is folded once and its key handed to every check, so what folding
+    // the long names judged returns is at most three times the room (`foldBound`, on `pathKey`). A name is measured as the
+    // reader measures it, a folder's trailing slash left out: counted, 4,996 folders of 1,024 characters and a slash, a
+    // package whose names the reader admits, reached the bound (R7-F6). No set or map here keeps a long name's text: each
+    // keeps names by `nameKey`, the reader's keys for the names fields give (R7-F2).
+    const keyOf = (name) => nameKey(name, limits.maxNameLength);
     const longRoom = limits.maxEntries * limits.maxNameLength;
     let longUsed = 0;
     const affordable = (text) => {
-      if (text.length <= limits.maxNameLength) return true;
-      if (longUsed + text.length > longRoom) return false;
-      longUsed += text.length;
+      const measured = text.endsWith('/') ? text.slice(0, -1) : text;
+      if (measured.length <= limits.maxNameLength) return true;
+      if (longUsed + foldBound(measured) > longRoom) return false;
+      const cost = [measured, ...windowsReadings(measured)].reduce((sum, as) => sum + foldBound(as), 0);
+      if (longUsed + cost > longRoom) return false;
+      longUsed += cost;
       return true;
     };
-    const missed = new Set();   // the entries' names not judged
+    const missed = new Set();   // the keys of the entries' names not judged
+    const judgedEntries = new Set();   // and of those judged
     const entryNames = { files: [], folders: [] };
     for (const [names, into] of [[zip.names, entryNames.files], [zip.directories, entryNames.folders]]) {
-      for (const name of new Set(names)) {
-        if (affordable(name)) into.push(name);
-        else missed.add(name);
+      const seen = new Set();
+      for (const name of names) {
+        const key = keyOf(name);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (affordable(name)) { into.push(name); judgedEntries.add(key); } else missed.add(key);
       }
     }
-    const judgedEntries = new Set([...entryNames.files, ...entryNames.folders]);
-    const byField = new Map();   // an entry's name -> the names its Unicode Path fields give that no entry of its kind gave before
-    const givenAs = { file: new Set(), folder: new Set() };    // the names fields give judged, as a file's and as a folder's
-    const passedAs = { file: new Set(), folder: new Set() };   // and those passed over
+    const byField = new Map();   // an entry's name's key -> the names its Unicode Path fields give that no entry of its kind gave before
+    const givenAs = { file: new Set(), folder: new Set() };    // the keys of the names fields give judged, as a file's and as a folder's
+    const passedAs = { file: new Set(), folder: new Set() };   // and of those passed over
+    const pastAs = { file: new Set(), folder: new Set() };     // of those passed over for a bound, which no later entry frees
     let given = 0;
     for (const p of zip.problems) {
       if (!p.written) continue;
       const as = String(p.path).endsWith('/') ? 'folder' : 'file';
-      for (const field of p.written) {
-        if (givenAs[as].has(field)) continue;
-        if (!judgedEntries.has(p.path) || given === limits.maxEntries || !affordable(field)) { passedAs[as].add(field); continue; }
-        givenAs[as].add(field);
+      const entryKey = keyOf(p.path);
+      const judged = judgedEntries.has(entryKey);
+      p.written.forEach((field, i) => {
+        const key = p.keys?.[i] ?? keyOf(field);
+        if (givenAs[as].has(key) || pastAs[as].has(key)) return;
+        if (!judged) { passedAs[as].add(key); return; }
+        if (given === limits.maxEntries || !affordable(field)) { passedAs[as].add(key); pastAs[as].add(key); return; }
+        givenAs[as].add(key);
         given += 1;
-        if (!byField.has(p.path)) byField.set(p.path, []);
-        byField.get(p.path).push(field);
-      }
+        if (!byField.has(entryKey)) byField.set(entryKey, []);
+        byField.get(entryKey).push(field);
+      });
     }
     // Each name counted once: an entry's not judged, or one a field gives that no field of an entry of its kind had judged
     // - an entry's own name judged does not judge it, for a field naming a file the package holds writes over that file.
-    const unjudged = new Set([...missed, ...['file', 'folder'].flatMap((as) => [...passedAs[as]].filter((name) => !givenAs[as].has(name)))]).size;
+    const unjudged = new Set([...missed, ...['file', 'folder'].flatMap((as) => [...passedAs[as]].filter((key) => !givenAs[as].has(key)))]).size;
     if (unjudged) {
       const one = unjudged === 1;
-      reject('FAIL', 'ZIP-PATH', `${unjudged} more ${one ? 'name - an entry\'s, or one a Unicode Path extra field gives - was' : 'names - entries\', or ones Unicode Path extra fields give - were'} not judged as names are: a validation judges as many names fields give as a package may hold entries, ${limits.maxEntries}, and of names longer than ${limits.maxNameLength} characters as many characters as those entries' names may hold, ${longRoom}; an extractor may write ${one ? 'it' : 'each'} all the same`,
+      reject('FAIL', 'ZIP-PATH', `${unjudged} more ${one ? 'name - an entry\'s, or one a Unicode Path extra field gives - was' : 'names - entries\', or ones Unicode Path extra fields give - were'} not judged as names are: a validation judges as many names fields give as a package may hold entries, ${limits.maxEntries}, and names longer than ${limits.maxNameLength} characters until what NFKC may make of them reaches ${longRoom} characters, the most it makes of ${limits.maxEntries} entries' names; an extractor may write ${one ? 'it' : 'each'} all the same`,
         { kind: 'names past what a validation judges', remedy: 'this package is not safe to extract; regenerate it from the original corpus' });
     }
-    // Each reading `{ name, as, field }`: `as` the name written, `field` the field's name it comes from, or null.
+    // Each reading `{ name, as, field, folded }`: `as` the name written, `field` the field's name it comes from, or null,
+    // and `folded` the `pathKey` of `as` without its trailing slash - the one fold of it every check below reads.
     const asWritten = (name) => {
       const readings = [{ as: name, field: null }, ...windowsReadings(name).map((as) => ({ as, field: null }))];
-      for (const field of byField.get(name) ?? []) readings.push(...[field, ...windowsReadings(field)].map((as) => ({ as, field })));
+      for (const field of byField.get(keyOf(name)) ?? []) readings.push(...[field, ...windowsReadings(field)].map((as) => ({ as, field })));
       const seen = new Set();
-      return readings.filter(({ as }) => !seen.has(as) && seen.add(as)).map((reading) => ({ name, ...reading }));
+      return readings.filter(({ as }) => { const key = keyOf(as); return !seen.has(key) && seen.add(key); })
+        .map((reading) => ({ name, ...reading, folded: pathKey(reading.as.replace(/\/$/, '')) }));
     };
     const subject = ({ name, as, field }) => {
       if (field === null) return as === name ? name : `${name}, which Windows writes as ${as},`;
@@ -373,8 +419,7 @@ export function validateArtifact({
     const forbidden = new Map(FORBIDDEN_PAYLOAD.map((name) => [pathKey(name), name]));
     const forbiddenPrefixes = FORBIDDEN_PREFIX.map(pathKey);
     for (const reading of [...files, ...folders]) {
-      const { name, as, folder } = reading;
-      const key = pathKey(as.replace(/\/$/, ''));
+      const { name, as, folder, folded: key } = reading;
       let hit = forbidden.get(key);
       for (const [forbiddenKey, forbiddenName] of forbidden) {
         if (hit === undefined && key.startsWith(`${forbiddenKey}/`)) hit = forbiddenName;
@@ -403,8 +448,8 @@ export function validateArtifact({
     // as a file, a folder entry and a folder prefix, by `pathKey` as the never-packaged
     // paths above are (ADR-0205).
     for (const reading of [...files, ...folders]) {
-      const { name, as } = reading;
-      const hit = forbiddenSegment(as);
+      const { name, as, folded } = reading;
+      const hit = forbiddenSegment(as, folded);
       if (hit === null) continue;
       if (hit === '.git') carriesRepository = true;
       reject('FAIL', 'FILE-UNDECLARED',
@@ -420,11 +465,12 @@ export function validateArtifact({
     // safe.bareRepository is `all`). Judged from the names alone, by `pathKey`, so a file merely named
     // config or HEAD still travels (ADR-0241) - and from the names Windows writes, so a name it writes
     // as HEAD counts as HEAD.
-    const listedAs = new Map([...files, ...folders].map((reading) => [reading.as.replace(/\/$/, ''), reading]));
-    for (const { folder, names, paths } of gitDirectories(files.map((f) => f.as), folders.map((f) => f.as))) {
+    const listedAs = new Map([...files, ...folders].map((reading) => [keyOf(reading.as.replace(/\/$/, '')), reading]));
+    const repositories = gitDirectories(files.map((f) => f.as), folders.map((f) => f.as), { fileKeys: files.map((f) => f.folded), directoryKeys: folders.map((f) => f.folded) });
+    for (const { folder, names, paths } of repositories) {
       carriesRepository = true;
       const list = `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
-      const respelled = paths.map((p) => listedAs.get(p)).filter((r) => r !== undefined && r.name.replace(/\/$/, '') !== r.as.replace(/\/$/, ''));
+      const respelled = paths.map((p) => listedAs.get(keyOf(p))).filter((r) => r !== undefined && r.name.replace(/\/$/, '') !== r.as.replace(/\/$/, ''));
       const byWindows = respelled.filter((r) => r.field === null).map((r) => r.name);
       const byFields = respelled.filter((r) => r.field !== null).map((r) => r.name);
       const how = (byWindows.length ? ` (as Windows writes ${byWindows.join(', ')})` : '')
@@ -432,7 +478,7 @@ export function validateArtifact({
         + (byFields.length > 1 ? ` (as the Unicode Path extra fields of ${byFields.join(', ')} name them)` : '');
       reject('FAIL', 'FILE-UNDECLARED',
         `${folder === '' ? 'the package\'s root' : `${folder}/`} holds ${list}, which git takes for a repository though nothing there is named .git${how}: a git command run in it, or in a folder below, obeys that repository's config, which can name a hook or an fsmonitor to run. It must never be packaged - a package is a research corpus, not a repository`,
-        { kind: 'a folder git takes for a repository', path: listedAs.get(paths[0])?.name ?? paths[0], remedy: 'regenerate the artifact with a producer that excludes it' });
+        { kind: 'a folder git takes for a repository', path: listedAs.get(keyOf(paths[0]))?.name ?? paths[0], remedy: 'regenerate the artifact with a producer that excludes it' });
     }
 
     // A path the kit reads by name, spelled another way (independent audit 2026-11-04, F03;
@@ -442,15 +488,36 @@ export function validateArtifact({
     // filesystem that does not fold case has no such path either. Judged from the names alone,
     // so the verdict is the same on every machine. A name Windows writes as such a path - its own
     // spelling included, `BRIEF.md.` written as `BRIEF.md` - is that path there and another elsewhere.
+    const held = new Map();   // a path the kit reads -> whether the package holds it, asked once for each path
+    const holds = (kitPath) => {
+      if (!held.has(kitPath)) held.set(kitPath, zip.names.includes(kitPath) || zip.directories.includes(`${kitPath}/`));
+      return held.get(kitPath);
+    };
     for (const reading of [...files, ...folders]) {
-      const { name, as, field } = reading;
-      const variant = as === name ? spelledAnotherWay(name) : kitPathWritten(as);
+      const { name, as, field, folded } = reading;
+      const variant = as === name ? spelledAnotherWay(name, folded) : kitPathWritten(as, folded);
       if (variant === null) continue;
       spelledOtherwise = true;
       // A field naming the path as the kit spells it is that path wherever an extractor reads the field.
       if (field !== null && variant.spelled.replace(/\/$/, '') === variant.path) {
         reject('FAIL', 'ZIP-PATH', `${subject(reading)} is ${variant.path} to an extractor that reads the field, and another file to one that does not, so the package would mean one thing on one machine and another on the next`,
           { kind: `${variant.path}, named by a Unicode Path field`, path: name, remedy: 'this package is not safe to extract; regenerate it from the original corpus' });
+        continue;
+      }
+      // A name extractors end at its NUL, or split at its backslashes, into the path as the kit spells it is that path to
+      // them on every system they read it so - a second one where the package holds it - not a spelling that one
+      // filesystem folds and another does not: "spelled another way" and its remedy, to spell it exactly, said so of
+      // BRIEF.md, a NUL and .txt, which Python's zipfile, tar.exe and UnZip all wrote over the reviewed brief (the phase-2
+      // review of the remote route, round 7, 2026-11-27, R7-F8, its runs). Only where the cut and the split alone make the
+      // path: one that is the path once Windows trims a dot from it too is the path on Windows alone, and keeps the words
+      // below; and a backslash before the NUL makes the path only to those that split at it, which all end a name there.
+      const nul = name.indexOf(NUL);
+      const before = nul === -1 ? name : name.slice(0, nul);
+      const cut = before.split(BACKSLASH).join('/');
+      if (field === null && as !== name && cut !== name && cut.replace(/\/$/, '') === variant.path) {
+        const readers = before.includes(BACKSLASH) ? BACKSLASH_READERS : NUL_READERS;
+        reject('FAIL', 'ZIP-PATH', `${name} is ${variant.path} to ${readers}, so they write it as ${variant.path}${holds(variant.path) ? ', over the one this package holds' : ''}`,
+          { kind: `${variant.path}, ended at a NUL or split at a backslash`, path: name, remedy: 'this package is not safe to extract; regenerate it from the original corpus' });
         continue;
       }
       const whole = as === name ? variant.spelled === name.replace(/\/$/, '') : variant.spelled === as;
@@ -489,8 +556,8 @@ export function validateArtifact({
       // Structural faults stop everything: nothing below may inflate an entry from a
       // container that has already been shown to lie about its own shape. A name past ASCII with no UTF-8 flag is how
       // Windows' own writers - Explorer's compressed folder and tar.exe - zip a reviewed package again by hand, so its
-      // remedy names the kit's re-package line too (ADR-0052; the phase-2 review of the remote route, round 6,
-      // 2026-11-15, R6-F6; ADR-0271, amended).
+      // remedy names the kit's re-package command too (ADR-0052; the phase-2 review of the remote route, round 6,
+      // 2026-11-15, R6-F6, and round 7, 2026-11-27, R7-F7; ADR-0271, amended).
       for (const p of zip.problems) {
         reject('FAIL', p.code, p.detail, { kind: p.kind ?? null, path: p.path ?? null, remedy: p.kind === ENCODING_KIND ? REZIPPED : 'this package is not safe to extract; regenerate it from the original corpus' });
       }

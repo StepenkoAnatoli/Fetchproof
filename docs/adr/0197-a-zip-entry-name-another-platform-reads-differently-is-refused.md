@@ -188,3 +188,39 @@ Rejected:
 Consequences: the two refusals read longer, and claim no more than the two pages say; the tests pin both sentences.
 
 Trigger to revisit: as above. The rest of this record stands.
+
+## Amendment, 2026-11-27 - a name a NUL or a backslash makes a path the kit reads is refused as that path, not as a spelling
+
+Prompted by the phase-2 review of the remote route, round 7, 2026-11-27, R7-F8 (low, words, a regression of ADR-0271's
+amendment of 2026-11-26).
+
+ADR-0271's amendment of 2026-11-26 reads each name the reader refuses as extractors end it at its first NUL and split it
+at its backslashes, and a reading that is a path the kit reads drew ADR-0215's refusal of another spelling: an approved
+package also holding `project/research/BRIEF.md`, a NUL and `.txt` was told the entry "is project/research/BRIEF.md
+spelled another way", which "a filesystem that folds case or Unicode form ... reads as project/research/BRIEF.md and one
+that does not (Linux) reads as a path of its own", with the remedy to spell it exactly and package the project again -
+which would make a second brief. No filesystem is asked there: Python's zipfile ends a name at its first NUL on every
+system (`_sanitize_filename`, `Lib/zipfile/__init__.py` 404-420, 3.14.7), and libarchive's tar and UnZip read a name to
+its NUL; tar.exe, Python's zipfile and UnZip 6.00 each wrote that entry as `project/research/BRIEF.md`, over the
+reviewed brief, and the same name with backslashes for its slashes, made by FAT, alike (the review's runs). Such a name
+is the path, a second one, to those extractors, whatever folds.
+
+A name that is a path the kit reads once ended at its first NUL and split at the backslashes before it - the cut and the
+split alone, no dot or space trimmed - is refused now as that path those extractors write: "... is
+project/research/BRIEF.md to every extractor named here, which ends a name at its first NUL ..., so they write it as
+project/research/BRIEF.md, over the one this package holds", a `ZIP-PATH` of its own kind, with the remedy that the
+package is not safe to extract. Where a backslash comes before the NUL, the words name those that split a name at its
+backslashes - Python's zipfile and libarchive's tar on Windows, and libarchive's tar and UnZip on every system for an
+entry made by FAT whose name holds no `/` (`archive_read_support_format_zip.c` 1057-1073; `extract.c` 1481-1502) - each
+of which ends a name at its NUL too. A name that is the path only once Windows trims a dot or a space from it is the
+path on Windows alone, and keeps the words of another spelling.
+
+**Freeze (ADR-0117).** Words: the name was refused before and is refused now, under a kind of its own inside the
+validator. No code, flag or format is added.
+
+Rejected: **the words of another spelling with a NUL clause added** - the twofold reading they explain is not there, and
+their remedy, to spell the name exactly, makes the second brief the package would be refused for.
+
+Consequences: such a name's refusal says which extractors write it over which path; the verdict is unchanged.
+
+Trigger to revisit: as above. The rest of this record stands.

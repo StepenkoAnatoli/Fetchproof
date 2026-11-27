@@ -400,3 +400,107 @@ Consequences:
 Trigger to revisit: a real package is refused by the bound on the names judged - raise it, with the case in hand; an
 extractor in use is found to take an entry for a folder by another mark - read it there; and the code page as this
 record's second trigger says. The rest of this record stands.
+
+## Amendment, 2026-11-27 - the bound is on what folding costs, no set keeps a long name's text, a detail quotes a name in part, and the folder words follow each host
+
+Prompted by the phase-2 review of the remote route, round 7, 2026-11-27: R7-F2 and R7-F4 (medium, regressions of the
+amendment above), R7-F3 (medium, pre-existing, with the amendment's untrue words), and R7-F5, R7-F6 and R7-F7 (low,
+regressions of it). Its R7-F1 is ADR-0289, and its R7-F8 ADR-0197's amendment of this date.
+
+1. **No set or map keeps a long name's text** (R7-F2). V8 hashes a string longer than 16,383 characters by its length
+   alone ("For strings longer than this limit the string length is used as the hash value", `kMaxHashCalcLength`,
+   `deps/v8/src/objects/string.h`, Node 24.20.0), so N distinct names of one such length in one set cost about N*N/2
+   comparisons, each as long as the prefix they share. The sets that counted the names past the bound kept their text:
+   5,000 local headers at distinct offsets overlapping one region - a ZIP of 700 KB - each with a field naming a
+   distinct name of 46,260 characters, held the validator 113 s of CPU (the review's reviewer; the parent of the
+   amendment above dropped such names first and took 2.0 s), and the sets and maps that keep entries' names did the same
+   for entries of long names of their own, 9.5 s for 1,000 of 32,620 characters (the verifier). Every set and map the
+   reader and the validator keep a name in - `openZip`'s names, a block's names, the judged and passed-over names, the
+   readings, the listed names and `gitDirectories`' maps - keeps a name longer than an entry name may be by its key,
+   U+D800 and the SHA-256 of its UTF-8 (`nameKey`; a text holding a lone surrogate, which no decoded name does, by its
+   UTF-16 under a key of another shape), worked out once for each field. Measured 2026-11-27 on this machine, in CPU
+   time: the reviewer's shape takes 4.3 s at 5,000 headers, where 8cad33a took 6.8 s at 1,000 and 1.0 s now; the
+   verifier's 3.8 s at 5,000, where 8cad33a took 3.9 s at 1,000 and 1.0 s now; the 1,000 long entry names 2.3 s, where
+   8cad33a took 11.5 s; and names of 16,383 characters and of 16,384 alike, 0.86 s and 0.92 s for 1,000 headers of their
+   own, 1.53 s and 1.50 s for 3,000 overlapping. What is left is the reading: each local header is walked once, and a
+   header at another offset is another header, so 5,000 overlapping headers decode and key 5,000 names of 46,260
+   characters, the SHA-256 of 231 million characters, about 2 s here; keyed by their UTF-16, the shape took 8.2 s.
+2. **A detail quotes at most 200 characters of a name** (R7-F3; ADR-0263, amended). Each directory record naming a local
+   header kept a refusal of its own, quoting the header's first field name whole as JSON: a field of 0xFF and 65,525
+   bytes of 0x01 made each detail about 393,000 two-byte characters, so about 3,000 records - a ZIP of 240 KB - ran the
+   default heap out and the validator died, exit 134, where FAIL is owed; and a local header whose name of 65,535 bytes
+   was not its records' did the same through its "disagrees" detail (the review's runs; 400 records under a 200 MB
+   heap). The detail quotes the first 200 characters and says how long the name is, worked out once for the field and
+   once for the header (`quoted`, `quotedBytes`); the names judged travel whole in `written`, as before. 300 such
+   records hold refusals of 435,000 characters in all now, where they held 118 million, and their report 145,155
+   characters, where it held 39 million.
+3. **A long name is charged the most NFKC can make of it, and each reading is folded once** (R7-F4). Decision 1 above
+   charged a long name its length against the room of 5,000 times 1,024 characters, and a name of U+FDFA folds to 18
+   times that, three times for each of its readings - by the never-packaged check, the segment check and the kit-path
+   check, and a fourth time by `gitDirectories` beside a HEAD - so judging what the room admitted held the validator
+   31 s of CPU for a ZIP of 137 KB, `String.prototype.normalize` returning 460 million characters, 90 times the room
+   (the review's runs). A long name is charged now the most NFKC, the fold's first step, can make of it and of each of
+   its readings (`foldBound`: 18 times its length where it holds a character past ASCII, the expansion of U+FDFA, which
+   `SHORT_SEGMENT` already assumes, and its length where it holds none), and each reading is folded once and its key
+   handed to every check (`forbiddenSegment`, `spelledAnotherWay`, `gitDirectories`). `pathKey` runs NFKC over a long
+   name once, and once more after its case rounds where they changed the name, and over a reading within the limit once
+   more where its NFKC outgrows the limit, so what folding the long names judged returns is at most three times the
+   room. The verifier's shape takes 1.5 s now, where 8cad33a took 37.6 s, `normalize` returning 3.7 million characters;
+   the test counts what it returns for a package of such names, never the clock.
+4. **A name is measured as the reader measures it** (R7-F6). The bound counted a folder entry's trailing slash, which
+   the reader does not count, so a package whose names the reader admits - 4,996 folders of 1,024 characters and a slash
+   beside one that passes - reached it and was FAIL, where decision 1 said "one whose names the reader admits reaches
+   neither" (the review's runs). A folder's slash costs nothing now, and that package is PASS; a folder past the limit
+   is charged as before.
+5. **The folder refusal names who writes the folder by the host each reads the mark for** (R7-F5). Decision 4 above
+   reads the MS-DOS directory bit and a folder's mode for every host, as one superset, and its words said that 7-Zip and
+   libarchive's tar, Windows' own tar.exe among them, write an empty folder for every such mark: tar.exe wrote the brief
+   as a file for an entry made by NTFS with the bit, by Unix with the bit and a file's mode, by FAT with a folder's mode
+   and no bit, and for an xl field naming Unix with the bit or FAT with the mode (the review's runs). The words name now
+   7-Zip for the bit made by FAT, HPFS, NTFS or VFAT and libarchive for it made by FAT; both for a folder's mode made by
+   Unix; 7-Zip for an Amiga folder; libarchive for an xl field by the host it names, or else its header's - in a local
+   header the high byte of the version needed (`zip_read_local_file_header`, 968); and, for a mark none of them reads
+   where it is, that the kit refuses it as a precaution, as the Consequences above say. The superset and the verdicts
+   are unchanged.
+6. **The re-zip remedy names the command** (R7-F7; ADR-0052, amended). Decision 5 above said "package the project again
+   with the kit, as README-FIRST's re-package line does", and README-FIRST prints that line in a package not yet
+   approved alone, where an approved package - the one a hand re-zip comes from - holds none, and the command it named
+   exits 3 without the identity flags (the review's runs). The remedy names `artifact.mjs create --root project --output
+   reviewed.zip`, run in the folder that holds `project/`, with the identity flags whose values `manifest.json` holds -
+   `--repository`, `--ref`, `--commit`, `--workflow`, `--run-id` and `--run-attempt` among them - and says that a
+   package not yet approved spells the command and its values out in README-FIRST.
+
+Untrue words of the amendment above, corrected: its Consequences' "judged in time linear in the names it holds and, past
+the bound, in its input alone" was untrue past the bound (decision 1 here), and "no verdict moves by the bound" untrue
+of a folder at the limit (decision 4 here); its Rejected "walking a header once removes the cost" is true of records
+naming one header and untrue of headers at distinct offsets overlapping one region, each of which is walked, decoded and
+keyed (decision 1 here). A long name costs now what reading it does - read once for each header that gives it, and keyed
+once - and folding those judged at most three times the room; a short name costs its folds, as before.
+
+**Freeze (ADR-0117).** Bug fixes and words: no refusal is added and the bound's room is unchanged. A verdict moves for
+the packages of decisions 2 and 4 alone: from a crash to FAIL, and from a false FAIL to PASS.
+
+Rejected:
+
+- **Keying the sets by a fast hash of the text, or by its length and a sample of it.** A crafted package chooses names
+  that collide on any hash it can compute, and two names one key apart are one name to every check: a field naming
+  `project/.git/config` would go unjudged behind a harmless one. SHA-256, for which no collision is known, is the key.
+- **Keying a field's name by its bytes**, which the reader holds already. Two byte strings that are not UTF-8 decode to
+  one name, and one name would be counted twice.
+- **Charging a long name its fold measured**: the charge would cost the fold it bounds.
+- **Folding each reading once and charging its length**: a third of the work, and still 18 times the charge for a name
+  of U+FDFA.
+- **Quoting no name in the detail**: the field's name, in part, is what tells a reader which record it is.
+
+Consequences:
+
+- A package of overlapping local headers or of long names is judged in seconds where it took minutes, and one whose
+  records name a local header with a long name in it is refused in a report of short lines, where it crashed the
+  validator.
+- The folder refusal's words change for the hosts and fields above; the refusal does not. The count of names past the
+  bound says what NFKC may make of them, and counts more of them where the names hold characters past ASCII.
+- What judging still costs: the folds of the short names a package holds, which the bound does not charge - the
+  reviewer's 5,000 fields of 1,024 characters, most of them U+FDFA, take 7.3 s, where 8cad33a took 16.8 s, its folds
+  three times each - and the reading of every local header.
+
+Trigger to revisit: a real package refused by the bound, as above. The rest of this record stands.

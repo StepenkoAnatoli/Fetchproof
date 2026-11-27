@@ -33,6 +33,7 @@
 // package onto disk is the validator's decision, into a private temp directory it made,
 // after this module has already said the container is safe.
 
+import { hash } from 'node:crypto';
 import zlib from 'node:zlib';
 import { WINDOWS_DEVICE_NAME } from './core.mjs';
 
@@ -69,6 +70,8 @@ export const ZIP_LIMITS = Object.freeze({
 const SIG_EOCD = 0x06054b50;
 const SIG_CENTRAL = 0x02014b50;
 const SIG_LOCAL = 0x04034b50;
+/** The ZIP64 end locator, which Python's zipfile and libarchive look for in the 20 bytes before the end record. */
+const SIG_ZIP64_LOCATOR = 0x07064b50;
 
 /** ZIP64 sentinels. This reader does not implement ZIP64 and says so rather than guessing. */
 const U16_MAX = 0xffff;
@@ -227,6 +230,30 @@ const WINDOWS_REFUSES = /[<>:"|?*\x01-\x1f]/g;
 /** U+0000 and U+005C, by number, so neither is typed here (the reason `checkEntryName` gives for its NUL). */
 const NUL = String.fromCharCode(0);
 const BACKSLASH = String.fromCharCode(92);
+
+/**
+ * The key a set or a map of names keeps `name` by: the name itself, or, for one longer than an entry name may be
+ * (`limit`), U+D800 and the SHA-256 of its text. V8 hashes a string longer than 16,383 characters by its length
+ * alone ("For strings longer than this limit the string length is used as the hash value", `kMaxHashCalcLength`,
+ * `deps/v8/src/objects/string.h`, Node 24.20.0), so N distinct names of one such length kept by their text cost about
+ * N*N/2 comparisons, each as long as the prefix they share: 5,000 local headers reaching one region gave 5,000 field
+ * names of 46,260 characters, and counting those past the bound held the validator 113 s of CPU, and 1,000 entries of
+ * distinct names of 32,620 characters 9.5 s (the phase-2 review of the remote route, round 7, 2026-11-27, R7-F2, its
+ * reviewer's and verifier's runs). The key begins with a lone surrogate, which no name decoded from UTF-8 holds, nor any
+ * name `windowsReadings` or `pathKey` makes of one, so no such name is ever kept as another. The text is hashed as UTF-8,
+ * which is one to one on a text with no lone surrogate and costs about two fifths of what UTF-16 does: the reviewer's
+ * 5,000 names of 46,260 characters took the validation 8.2 s of CPU keyed by their UTF-16 and 4.3 s by their UTF-8,
+ * where the parent of the bound took 2.0 s and the bound 113 s (measured 2026-11-27 on this machine; the last two the
+ * reviewer's). A text that does hold a lone surrogate is hashed as UTF-16, under a key of another shape.
+ */
+export function nameKey(name, limit = ZIP_LIMITS.maxNameLength) {
+  const text = String(name);
+  if (text.length <= limit) return text;
+  return text.isWellFormed() ? `${LONG_NAME}${hash('sha256', text)}` : `${LONG_NAME}${LONE_SURROGATE}${hash('sha256', Buffer.from(text, 'utf16le'))}`;
+}
+/** U+D800, alone: the first unit of a long name's key (`nameKey`); and the mark of a key hashed from UTF-16. */
+const LONG_NAME = String.fromCharCode(0xd800);
+const LONE_SURROGATE = 'w';
 
 // A segment named for a Windows device is judged by the one set the kit's writer refuses too (`WINDOWS_DEVICE_NAME`,
 // `core.mjs`): CON, PRN, AUX, NUL, COM0-9 and LPT0-9, COM and LPT with a superscript 1-3, and CONIN$ and CONOUT$, which
@@ -395,9 +422,10 @@ const SLASH_MAKER = new RegExp(`[${SLASH_MAKERS.map((cp) => String.fromCodePoint
 
 /**
  * A segment the key does not fold - `pathKey`'s bounds above - and its fold's first step otherwise, NFKC.
- * A segment of up to 56 units cannot have an NFKC past the limit: no code point's NFKC is longer than 18.
+ * A segment of up to 56 units cannot have an NFKC past the limit: no code point's NFKC is longer than 18 (`MAX_FOLD`).
  */
-const SHORT_SEGMENT = Math.floor(ZIP_LIMITS.maxNameLength / 18);
+const MAX_FOLD = 18;
+const SHORT_SEGMENT = Math.floor(ZIP_LIMITS.maxNameLength / MAX_FOLD);
 
 /** One segment's key, folded alone: within the bounds, folded and a slash it makes kept as U+FF0F; past them, as written. */
 function segmentKey(segment) {
@@ -469,14 +497,29 @@ const FORBIDDEN_SEGMENT_BY_KEY = new Map(FORBIDDEN_SEGMENTS.map((segment) => [pa
  * (ADR-0197): a case, Unicode-form or compatibility-form variant of a forbidden segment (`.GIT`,
  * fullwidth letters), or one spelled with a default-ignorable code point, folds onto it. The name is folded once, and its key split where the name
  * splits: one fold per segment cost a call per segment, 500 for a name the reader admits (the
- * phase-2 review of the remote route, 2026-11-10, F3).
+ * phase-2 review of the remote route, 2026-11-10, F3). `key`, where given, is the name's `pathKey`, so a caller that
+ * folded the name already does not fold it again (round 7, 2026-11-27, R7-F4).
  */
-export function forbiddenSegment(name) {
-  for (const key of pathKey(name).split('/')) {
-    const hit = FORBIDDEN_SEGMENT_BY_KEY.get(key);
+export function forbiddenSegment(name, key = pathKey(name)) {
+  for (const segment of String(key).split('/')) {
+    const hit = FORBIDDEN_SEGMENT_BY_KEY.get(segment);
     if (hit !== undefined) return hit;
   }
   return null;
+}
+
+/**
+ * The most NFKC, a fold's first step, can make of `name`, in characters: at most 18 code units of one (U+FDFA, the
+ * bound `SHORT_SEGMENT` takes), so 18 times its length where it holds a character past ASCII, and its length where it
+ * holds none, which NFKC leaves as it is. The validator charges a long name this against what it judges: charged its
+ * length, a name of U+FDFA folded to 18 times what it was charged (the phase-2 review of the remote route, round 7,
+ * 2026-11-27, R7-F4). `pathKey` runs NFKC over a long name once, and once more after its case rounds where they changed
+ * the name, and over a name within the limit once more where its NFKC outgrows the limit, so what it returns for a name
+ * is at most three times this.
+ */
+export function foldBound(name) {
+  const text = String(name);
+  return NOT_ASCII.test(text) ? MAX_FOLD * text.length : text.length;
 }
 
 /**
@@ -501,14 +544,13 @@ const GIT_DIRECTORY = Object.freeze({
  * folder a package holds, so the two cannot drift.
  */
 export function gitDirectoryNames(names, isFile) {
-  const found = new Map();
+  const found = new Map();   // one of the four keys -> the first name of it; no other key is asked of it
   for (const name of names) {
     const key = pathKey(name);
-    if (found.has(key)) continue;
     if (key === GIT_DIRECTORY.head || key === GIT_DIRECTORY.commondir) {
-      if (isFile(name)) found.set(key, name);
+      if (!found.has(key) && isFile(name)) found.set(key, name);
     } else if (key === GIT_DIRECTORY.objects || key === GIT_DIRECTORY.refs) {
-      found.set(key, name);
+      if (!found.has(key)) found.set(key, name);
     }
   }
   const head = found.get(GIT_DIRECTORY.head);
@@ -538,19 +580,27 @@ export function gitDirectoryNames(names, isFile) {
  * A folder is keyed `/` and its key, the package's root '': a top-level folder whose name is nothing but
  * code points the key drops has the key '' too, and keyed by it alone it was taken for the root, where the
  * walk never met what it holds (the phase-2 review of the remote route, round 2, 2026-11-13, R2-F5).
+ *
+ * `fileKeys` and `directoryKeys`, where given, are the names' keys, each `pathKey` of its name as `walk` reads it, so a
+ * caller that folded each name already folds none again: the validator folded each name it judges three times, and four
+ * with a HEAD among them (the phase-2 review of the remote route, round 7, 2026-11-27, R7-F4). Each map here keeps a
+ * name or a key by `nameKey` (R7-F2): a long one's text is never what it hashes.
  */
-export function gitDirectories(files, directories = []) {
-  const folders = new Map();   // '' for the root, else `/` and the folder's key -> { folder, children: Map(name -> { path, file }) }
-  for (const name of files) {
+export function gitDirectories(files, directories = [], { fileKeys = null, directoryKeys = null } = {}) {
+  const folders = new Map();   // the nameKey of '' for the root, else of `/` and the folder's key -> { folder, folded, children }
+  files.forEach((name, i) => {
     const text = String(name);
     const slash = text.lastIndexOf('/');
     const last = text.slice(slash + 1);
-    if (pathKey(last) !== GIT_DIRECTORY.head) continue;
+    const whole = fileKeys?.[i];
+    const cut = whole === undefined ? -1 : whole.lastIndexOf('/');
+    if ((whole === undefined ? pathKey(last) : whole.slice(cut + 1)) !== GIT_DIRECTORY.head) return;
     const folder = slash === -1 ? '' : text.slice(0, slash);
-    const key = slash === -1 ? '' : `/${pathKey(folder)}`;
-    if (!folders.has(key)) folders.set(key, { folder, children: new Map() });
-    folders.get(key).children.set(last, { path: text, file: true });
-  }
+    const folded = slash === -1 ? '' : `/${whole === undefined ? pathKey(folder) : whole.slice(0, cut)}`;
+    const key = nameKey(folded);
+    if (!folders.has(key)) folders.set(key, { folder, folded, children: new Map() });
+    folders.get(key).children.set(nameKey(last), { name: last, path: text, file: true });
+  });
   if (folders.size === 0) return [];
   // The folders' keys as a tree of their segments' keys, which each name walks down along its own key,
   // folded once: a name meets every folder holding a HEAD that it is below, at a cost linear in the
@@ -558,40 +608,42 @@ export function gitDirectories(files, directories = []) {
   // chain of nested HEADs once per HEAD (found 2026-11-10 while fixing F3 of the phase-2 review of
   // the remote route, below).
   const tree = { below: new Map(), holder: null };
-  for (const [key, holder] of folders) {
+  for (const holder of folders.values()) {
     let node = tree;
-    for (const segment of key === '' ? [] : key.slice(1).split('/')) {
-      if (!node.below.has(segment)) node.below.set(segment, { below: new Map(), holder: null });
-      node = node.below.get(segment);
+    for (const segment of holder.folded === '' ? [] : holder.folded.slice(1).split('/')) {
+      const key = nameKey(segment);
+      if (!node.below.has(key)) node.below.set(key, { below: new Map(), holder: null });
+      node = node.below.get(key);
     }
     node.holder = holder;
   }
   const beside = new Set([GIT_DIRECTORY.objects, GIT_DIRECTORY.refs, GIT_DIRECTORY.commondir]);
-  const walk = (name, file) => {
+  const walk = (name, file, whole) => {
     const segments = name.split('/');
-    const keys = pathKey(name).split('/');
+    const keys = (whole ?? pathKey(name)).split('/');
     let end = -1;   // where segment `depth` of the name ends: the path up to it is one slice
     let node = tree;
     for (let depth = 0; node !== undefined && depth < segments.length; depth += 1) {
       end += segments[depth].length + 1;
       if (node.holder !== null && beside.has(keys[depth])) {
         const isFile = file && depth === segments.length - 1;
-        const seen = node.holder.children.get(segments[depth]);
-        if (seen === undefined) node.holder.children.set(segments[depth], { path: name.slice(0, end), file: isFile });
+        const child = nameKey(segments[depth]);
+        const seen = node.holder.children.get(child);
+        if (seen === undefined) node.holder.children.set(child, { name: segments[depth], path: name.slice(0, end), file: isFile });
         else if (isFile) seen.file = true;
       }
-      node = node.below.get(keys[depth]);
+      node = node.below.get(nameKey(keys[depth]));
     }
   };
-  for (const name of files) walk(String(name), true);
-  for (const name of directories) {
+  files.forEach((name, i) => walk(String(name), true, fileKeys?.[i]));
+  directories.forEach((name, i) => {
     const text = String(name);
-    walk(text.endsWith('/') ? text.slice(0, -1) : text, false);
-  }
+    walk(text.endsWith('/') ? text.slice(0, -1) : text, false, directoryKeys?.[i]);
+  });
   const out = [];
   for (const { folder, children } of folders.values()) {
-    const names = gitDirectoryNames(children.keys(), (name) => children.get(name).file);
-    if (names) out.push({ folder, names, paths: names.map((name) => children.get(name).path) });
+    const names = gitDirectoryNames([...children.values()].map((child) => child.name), (name) => children.get(nameKey(name)).file);
+    if (names) out.push({ folder, names, paths: names.map((name) => children.get(nameKey(name)).path) });
   }
   return out;
 }
@@ -668,29 +720,74 @@ function findEocd(buf) {
   return -1;
 }
 
+/** The kind of the refusal of a central directory whose records the end record does not count (`readCentralDirectory`). */
+export const MISCOUNTED_KIND = 'a central directory whose records the end record miscounts';
 /**
- * Parse the central directory into entry descriptors. Reads metadata only.
+ * libarchive 3.7.2's seekable reader finds an end record only where it begins fewer than this many bytes before the
+ * file's end: it searches the file's last 16 KiB past their first byte (`archive_read_format_zip_seekable_bid`,
+ * 3614-3624).
+ */
+const LIBARCHIVE_TAIL = 16_384;
+/** What libarchive writes, reading an archive by its local headers alone, that no check here sees. */
+const LOCAL_HEADERS_ALONE = 'writing a local header no directory record names, which no check here reads, as it writes any other';
+
+/**
+ * Parse the central directory into entry descriptors. Reads metadata only. Returns `{ entries, totalEntries, problems }`,
+ * `problems` in `inspectEntries`'s shape.
+ *
+ * The directory is the records every extractor reads, and the end record's count does not say which they are (the
+ * phase-2 review of the remote route, round 7, 2026-11-27, R7-F1; ADR-0289). Python's zipfile reads the directory as the
+ * bytes the end record sizes, ending where the end record begins, record after record to that size
+ * (`_handle_prepended_data` and `_RealGetContents`, `Lib/zipfile/__init__.py` 272 and 1539, 3.14.7); libarchive's tar,
+ * Windows' own tar.exe among them, starts there too and reads record after record to the end record's signature
+ * (`read_eocd` and `slurp_central_directory`, `archive_read_support_format_zip.c` 3511-3545 and 3743-3955, 3.7.2); and
+ * Info-ZIP's unzip reads records while each has a directory record's signature, warning where their number is not the
+ * count. Read by the count, a directory of 22 records whose end record counted 21 hid the 22nd from every check here - a
+ * GATE_OFF, a second brief, a `.git` - and validated APPROVED_BRIEF with building authorized while all three wrote it (the
+ * review's runs). So the directory is walked as they walk it: from its offset, record after record, to the byte the end
+ * record begins at, where its size must end it - a directory that ends elsewhere is two, the one at its offset and the
+ * one before the end record - and every record walked is an entry, judged as any is. A count that is not theirs, in
+ * either of the end record's two fields (libarchive reads an archive whose two differ by its local headers alone), is a
+ * refusal of its own. A ZIP64 end locator in the 20 bytes before the end record is ZIP64: Python's zipfile and libarchive
+ * read the directory the ZIP64 end record it names gives, in the end record's place (`_EndRecData64`, 285;
+ * `archive_read_format_zip_seekable_bid`, 3596-3647). And an end record libarchive's seekable reader does not take - one
+ * naming a disk other than 0 in either field (`read_eocd`), or one beginning 16,384 bytes or more before the file's end,
+ * where its search of the file's last 16 KiB does not reach (`archive_read_format_zip_seekable_bid`) - sends it to its
+ * streaming reader, which writes every local header it meets, one no directory record names among them (3221-3345). A
+ * road beside R7-F1's, found while fixing it: tar.exe wrote such a header's GATE_OFF from an approved package that
+ * validated PASS with building authorized (runs 2026-11-27). So such an end record is refused too.
  */
 export function readCentralDirectory(buf, { limits = ZIP_LIMITS } = {}) {
   const eocd = findEocd(buf);
+  const disk = buf.readUInt16LE(eocd + 4);
+  const directoryDisk = buf.readUInt16LE(eocd + 6);
+  const diskEntries = buf.readUInt16LE(eocd + 8);
   const totalEntries = buf.readUInt16LE(eocd + 10);
   const cdSize = buf.readUInt32LE(eocd + 12);
   const cdOffset = buf.readUInt32LE(eocd + 16);
 
-  if (totalEntries === U16_MAX || cdSize === U32_MAX || cdOffset === U32_MAX) {
+  if (totalEntries === U16_MAX || cdSize === U32_MAX || cdOffset === U32_MAX || (eocd >= 20 && buf.readUInt32LE(eocd - 20) === SIG_ZIP64_LOCATOR)) {
     fail('ZIP-READ', 'this archive uses ZIP64, which this reader does not implement - refusing rather than reading it wrongly');
+  }
+  if (disk !== 0 || directoryDisk !== 0) {
+    fail('ZIP-READ', `the end record names disk ${disk} as its own and disk ${directoryDisk} as the directory's, where a package is one file, disk 0: libarchive's tar, Windows' own tar.exe among them, reads an archive whose end record names another disk by its local headers alone, ${LOCAL_HEADERS_ALONE}`);
+  }
+  if (buf.length - eocd >= LIBARCHIVE_TAIL) {
+    fail('ZIP-READ', `the end record begins ${buf.length - eocd} bytes before the end of the file: libarchive's tar, Windows' own tar.exe among them, finds one only where it begins fewer than ${LIBARCHIVE_TAIL} bytes before the end, and reads an archive whose end record it does not find by its local headers alone, ${LOCAL_HEADERS_ALONE}`);
   }
   if (totalEntries > limits.maxEntries) {
     fail('ZIP-SIZE-LIMIT', `archive declares ${totalEntries} entries, over the ${limits.maxEntries} limit`);
   }
-  if (cdOffset + cdSize > buf.length) {
-    fail('ZIP-READ', 'the central directory extends past the end of the file');
+  if (cdOffset + cdSize !== eocd) {
+    fail('ZIP-READ', `the central directory, ${cdSize} bytes from offset ${cdOffset}, does not end where the end record begins, at ${eocd}: Python's zipfile takes the directory to be the ${cdSize} bytes before the end record, wherever its offset says it begins, libarchive's tar the same or the local headers alone, and Info-ZIP's unzip the records at its offset, so the extractors read different directories`);
   }
 
   const entries = [];
   let at = cdOffset;
-  for (let i = 0; i < totalEntries; i += 1) {
-    if (at + 46 > buf.length || buf.readUInt32LE(at) !== SIG_CENTRAL) {
+  while (at < eocd) {
+    const i = entries.length;
+    if (i === limits.maxEntries) fail('ZIP-SIZE-LIMIT', `the central directory holds more than ${limits.maxEntries} records, over the limit`);
+    if (at + 46 > eocd || buf.readUInt32LE(at) !== SIG_CENTRAL) {
       fail('ZIP-READ', `central directory entry ${i + 1} is malformed`);
     }
     const versionMadeBy = buf.readUInt16LE(at + 4);
@@ -705,7 +802,7 @@ export function readCentralDirectory(buf, { limits = ZIP_LIMITS } = {}) {
     const externalAttributes = buf.readUInt32LE(at + 38);
     const localOffset = buf.readUInt32LE(at + 42);
     const nameEnd = at + 46 + nameLength;
-    if (nameEnd > buf.length) fail('ZIP-READ', `central directory entry ${i + 1} names past the end of the file`);
+    if (nameEnd > eocd) fail('ZIP-READ', `central directory entry ${i + 1} names past the end of the central directory`);
     const name = buf.toString('utf8', at + 46, nameEnd);
 
     if (compressedSize === U32_MAX || uncompressedSize === U32_MAX) {
@@ -718,7 +815,7 @@ export function readCentralDirectory(buf, { limits = ZIP_LIMITS } = {}) {
       // the same replacement character, and an extractor writes the bytes.
       nameBytes: buf.subarray(at + 46, nameEnd),
       // The directory record's extra block, which an extractor may read a name from (`unicodePathProblem`).
-      extra: buf.subarray(nameEnd, Math.min(nameEnd + extraLength, buf.length)),
+      extra: buf.subarray(nameEnd, Math.min(nameEnd + extraLength, eocd)),
       flags,
       method,
       crc32,
@@ -737,7 +834,17 @@ export function readCentralDirectory(buf, { limits = ZIP_LIMITS } = {}) {
     });
     at = nameEnd + extraLength + commentLength;
   }
-  return { entries, totalEntries };
+  if (at !== eocd) fail('ZIP-READ', `central directory entry ${entries.length} runs past the end of the central directory, into the end record`);
+  const problems = [];
+  if (entries.length !== totalEntries || diskEntries !== totalEntries) {
+    const counts = diskEntries === totalEntries ? `counts ${totalEntries}` : `counts ${totalEntries} in all and ${diskEntries} on this disk, which libarchive's tar reads as an archive of local headers alone`;
+    problems.push({
+      code: 'ZIP-READ',
+      kind: MISCOUNTED_KIND,
+      detail: `the central directory holds ${entries.length} record${entries.length === 1 ? '' : 's'} and the end record ${counts}: Python's zipfile reads the directory to its size, and libarchive's tar, Windows' own tar.exe among them, and Info-ZIP's unzip to the end record, whatever the count says, so an extractor writes every record - each judged here as an entry - and the count is not the one the archive's writer wrote`,
+    });
+  }
+  return { entries, totalEntries, problems };
 }
 
 // ---------------------------------------------------------------- the name an extractor writes
@@ -852,14 +959,19 @@ const EXTRA_LIMIT_KIND = 'an extra block over the record limit';
  * validator keeps on the names it judges, past which it says how many it did not (R6-F1).
  *
  * A field's name is decoded once for the block it was walked from, and a name two fields give is kept once, by a set:
- * `inspectLocalHeaders` walks a local header once however many directory records name it, so a header of 64 fields
- * named by 5,000 records costs its names once, where each record decoded all 64 again and compared each with those
- * before it (found 2026-11-26 while fixing R6-F1).
+ * `inspectLocalHeaders` walks a local header once however many directory records name it, where each record decoded
+ * all 64 names of a header again and compared each with those before it (found 2026-11-26 while fixing R6-F1). What a
+ * record's refusal holds of a field is its own, though: each quoted the block's first name whole, as JSON, so 3,000
+ * records naming one header whose field held 0xFF and 65,525 bytes of 0x01 each held a detail of about 393,000 two-byte
+ * characters, and the validator ran out of heap (the phase-2 review of the remote route, round 7, 2026-11-27, R7-F3).
+ * A detail quotes at most `QUOTED_LENGTH` characters of a name now, quoted once for the field (`quoted`); `written` gives
+ * every name whole, beside `keys`, each name's `nameKey`, worked out once for the field too.
  */
-export function unicodePathProblem({ name, nameBytes }, fields, where) {
+export function unicodePathProblem({ name, nameBytes }, fields, where, { limits = ZIP_LIMITS } = {}) {
   const own = nameBytes ?? Buffer.from(String(name), 'utf8');
   let detail = null;
   const written = [];
+  const keys = [];
   const kept = new Set();
   for (const field of fields) {
     const { id, data } = field;
@@ -871,14 +983,37 @@ export function unicodePathProblem({ name, nameBytes }, fields, where) {
     const restated = data.subarray(5);
     if (restated.equals(own)) continue;
     field.named ??= restated.toString('utf8');
-    const { named } = field;
-    if (!kept.has(named)) {
-      kept.add(named);
+    field.key ??= nameKey(field.named, limits.maxNameLength);
+    const { named, key } = field;
+    if (!kept.has(key)) {
+      kept.add(key);
       written.push(named);
+      keys.push(key);
     }
-    detail ??= `entry "${name}" carries a Unicode Path extra field (0x7075) in its ${where} naming ${JSON.stringify(named)}: Info-ZIP's unzip, Python's zipfile, 7-Zip and libarchive's tar write that name in the entry's place, not the one listed`;
+    if (detail === null) {
+      field.quoted ??= quoted(named);
+      detail = `entry "${name}" carries a Unicode Path extra field (0x7075) in its ${where} naming ${field.quoted}: Info-ZIP's unzip, Python's zipfile, 7-Zip and libarchive's tar write that name in the entry's place, not the one listed`;
+    }
   }
-  return detail === null ? null : { detail, written };
+  return detail === null ? null : { detail, written, keys };
+}
+
+/**
+ * The most of a name a refusal of the reader quotes, in characters: enough to tell the name, and a detail stays a line
+ * however long the name it quotes (R7-F3, above).
+ */
+const QUOTED_LENGTH = 200;
+
+/** `text` as a refusal quotes it: as JSON, whole up to `QUOTED_LENGTH` characters, else its first and how many it holds. */
+function quoted(text) {
+  if (text.length <= QUOTED_LENGTH) return JSON.stringify(text);
+  return `${JSON.stringify(text.slice(0, QUOTED_LENGTH))} (the first ${QUOTED_LENGTH} of its ${text.length} characters)`;
+}
+
+/** The name `bytes` hold, as `quoted` quotes it, decoding no more of them than it shows (four bytes a character). */
+function quotedBytes(bytes) {
+  if (bytes.length <= 4 * QUOTED_LENGTH) return quoted(bytes.toString('utf8'));
+  return `${JSON.stringify(bytes.subarray(0, 4 * QUOTED_LENGTH).toString('utf8').slice(0, QUOTED_LENGTH))} (the first ${QUOTED_LENGTH} characters of its ${bytes.length} bytes)`;
 }
 
 /**
@@ -899,8 +1034,8 @@ function extraBlockProblems(entry, walked, where, limits) {
       detail: `entry "${entry.name}" carries an extra block in its ${where} of more than ${limits.maxExtraRecords} records, over the limit: no writer needs as many, and every extractor reads a block to its end, so a field past the limit could name another file or another type than this reader judges`,
     });
   }
-  const renamed = unicodePathProblem(entry, walked.fields, where);
-  if (renamed) problems.push({ code: 'ZIP-PATH', kind: UNICODE_PATH_KIND, detail: renamed.detail, written: renamed.written });
+  const renamed = unicodePathProblem(entry, walked.fields, where, { limits });
+  if (renamed) problems.push({ code: 'ZIP-PATH', kind: UNICODE_PATH_KIND, detail: renamed.detail, written: renamed.written, keys: renamed.keys });
   return problems;
 }
 
@@ -909,12 +1044,13 @@ function extraBlockProblems(entry, walked, where, limits) {
  * are compared as lists: joined with `/`, fields naming `project/research` and `GATE_OFF` in one block were the same as
  * one naming `project/research/GATE_OFF` in the other, whose name was then judged nowhere (found 2026-11-15 while fixing
  * R6-F2, above). Name by name, lengths first: written out as JSON, the 64 names of a local header that 5,000 records
- * name were made into one text again for each record (found 2026-11-26 while fixing R6-F1).
+ * name were made into one text again for each record (found 2026-11-26 while fixing R6-F1). By their keys (`nameKey`),
+ * so a long name is compared by its digest, not its text.
  */
 function sameRefusal(a, b) {
   if (a.code !== b.code || a.kind !== b.kind) return false;
-  const [x, y] = [a.written ?? [], b.written ?? []];
-  return x.length === y.length && x.every((name, i) => name === y[i]);
+  const [x, y] = [a.keys ?? a.written ?? [], b.keys ?? b.written ?? []];
+  return x.length === y.length && x.every((key, i) => key === y[i]);
 }
 
 // ---------------------------------------------------------------- the type an extractor writes
@@ -932,17 +1068,25 @@ function specialMode(mode) {
 }
 
 /**
- * The external attributes an xl field's data gives, or null: they follow its bitmap - a byte with bit 0x80 set followed by
- * another of the bitmap - and the version made by and the internal attributes where the bitmap names them, and are read
- * only where the field holds them whole, as libarchive reads them (`process_extra`, 677-793).
+ * The external attributes an xl field's data gives, `{ external, system }`, or null: they follow its bitmap - a byte with
+ * bit 0x80 set followed by another of the bitmap - and the version made by and the internal attributes where the bitmap
+ * names them, and are read only where the field holds them whole, as libarchive reads them (`process_extra`, 677-793).
+ * `system` is the host the field's version made by names, which libarchive reads the attributes by, or null where the
+ * field names none and libarchive takes its header's.
  */
-function xlExternal(data) {
+function xlAttributes(data) {
   if (data.length < 1 || (data[0] & 4) === 0) return null;
   const bitmap = data[0];
   let at = 1;
   for (let last = bitmap; (last & 0x80) !== 0 && at < data.length;) last = data[at++];
+  const system = (bitmap & 1) && at + 2 <= data.length ? data[at + 1] : null;
   at += (bitmap & 1 ? 2 : 0) + (bitmap & 2 ? 2 : 0);
-  return at + 4 <= data.length ? data.readUInt32LE(at) : null;
+  return at + 4 <= data.length ? { external: data.readUInt32LE(at), system } : null;
+}
+
+/** The external attributes an xl field's data gives, or null (`xlAttributes`). */
+function xlExternal(data) {
+  return xlAttributes(data)?.external ?? null;
 }
 
 /**
@@ -965,6 +1109,22 @@ function fieldMode(fields) {
 const DOS_DIRECTORY = 0x10;
 /** Amiga, the host whose high 16 bits 7-Zip reads as Amiga attributes: a folder where they hold 0o4000 of 0o6000 (`NAmigaAttrib`). */
 const AMIGA_HOST = 1;
+/** FAT and Unix, the hosts libarchive reads a folder by: the MS-DOS directory bit for the one, the mode for the other. */
+const FAT_HOST = 0;
+const UNIX_HOST = 3;
+/** The hosts 7-Zip reads the MS-DOS directory bit for (`CItem::IsDir`): FAT, HPFS, NTFS as it numbers it, and VFAT. */
+const DOS_BIT_HOSTS = new Set([FAT_HOST, 6, 11, 14]);
+/** The names these extractors' sources give the hosts they read a folder by, NTFS as 7-Zip and Info-ZIP number it. */
+const HOST_NAMES = Object.freeze({ 0: 'FAT', 1: 'Amiga', 3: 'Unix', 6: 'HPFS', 11: 'NTFS', 14: 'VFAT' });
+/** The four extractors a folder refusal names. */
+const SEVEN_ZIP = '7-Zip';
+const LIBARCHIVE = "libarchive's tar (Windows' own tar.exe among them)";
+const EXTRACTORS = Object.freeze([SEVEN_ZIP, LIBARCHIVE, "Python's zipfile", "Info-ZIP's unzip"]);
+
+/** `items` as a sentence lists them: `a`, `a and b`, `a, b and c`. */
+function listed(items) {
+  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
+}
 
 /** The kind of the refusal of an entry named as a file and marked as a folder (`folderTypeProblem`). */
 const FOLDER_TYPE_KIND = 'a file an extractor writes as a folder';
@@ -984,25 +1144,54 @@ const FOLDER_TYPE_KIND = 'a file an extractor writes as a folder';
  * the remote route, round 6, 2026-11-15, R6-F5, its verifier's run; ADR-0271, amended, where it was left uncovered).
  * The bit and the mode are read for every host, as one superset, and the Amiga type for Amiga alone: no writer marks a
  * file so, and a folder entry ends in a slash.
+ *
+ * The words name who writes the folder by the host each reads the mark for, and for a mark none of them reads where it
+ * is, that the kit refuses it as a precaution: they named 7-Zip and tar.exe for every mark on every host, and tar.exe
+ * wrote the brief as a file for one made by NTFS with the bit, for one made by Unix with the bit and a file's mode, for
+ * one made by FAT with a folder's mode and no bit, and for an xl field naming Unix with the bit or FAT with the mode (the
+ * phase-2 review of the remote route, round 7, 2026-11-27, R7-F5, its runs). An xl field's attributes are read by the
+ * host its version made by names, else its header's - in the local header, the high byte of the version needed,
+ * `localSystem` (`zip_read_local_file_header`, 968).
  */
-function folderTypeProblem(entry, fields, where) {
+function folderTypeProblem(entry, fields, where, { localSystem = FAT_HOST } = {}) {
   if (entry.isDirectory) return null;
-  const folder = (what, who) => `entry "${entry.name}" is named as a file and marked as a folder (${what}): ${who} an empty folder in its place, and Python's zipfile and Info-ZIP's unzip write the file, so the package holds that file for one extractor and not for another`;
+  const host = (entry.versionMadeBy ?? 0) >> 8;
+  const made = (system) => `made by ${HOST_NAMES[system] ?? `host ${system}`}`;
+  // Each mark the entry carries: what it is, who writes a folder for it, and by what rule they read such a mark.
+  const marks = [];
   if (where === 'directory record') {
-    const both = "7-Zip and libarchive's tar, Windows' own tar.exe among them, write";
     const mode = Number.isInteger(entry.unixMode) ? entry.unixMode : 0;
-    if ((entry.externalAttributes ?? 0) & DOS_DIRECTORY) return folder('the MS-DOS directory bit, 0x10, in its external attributes', both);
-    if ((mode & S_IFMT) === S_IFDIR) return folder(`unix mode 0o${S_IFDIR.toString(8)} in its external attributes`, both);
-    if (((entry.versionMadeBy ?? 0) >> 8) === AMIGA_HOST && (mode & 0o6000) === 0o4000) return folder("an Amiga folder's type in its external attributes", '7-Zip writes');
+    if ((entry.externalAttributes ?? 0) & DOS_DIRECTORY) {
+      marks.push({ what: `the MS-DOS directory bit, 0x10, in its external attributes, ${made(host)}`,
+        writers: [...(DOS_BIT_HOSTS.has(host) ? [SEVEN_ZIP] : []), ...(host === FAT_HOST ? [LIBARCHIVE] : [])],
+        rule: "7-Zip reads the bit for an entry made by FAT, HPFS, NTFS or VFAT, and libarchive's tar for one made by FAT" });
+    }
+    if ((mode & S_IFMT) === S_IFDIR) {
+      marks.push({ what: `unix mode 0o${S_IFDIR.toString(8)} in its external attributes, ${made(host)}`,
+        writers: host === UNIX_HOST ? [SEVEN_ZIP, LIBARCHIVE] : [], rule: "7-Zip and libarchive's tar read a folder's mode for an entry made by Unix" });
+    }
+    if (host === AMIGA_HOST && (mode & 0o6000) === 0o4000) marks.push({ what: "an Amiga folder's type in its external attributes", writers: [SEVEN_ZIP], rule: '' });
   }
   for (const { id, data } of fields) {
-    const external = id === XL ? xlExternal(data) : null;
-    if (external === null) continue;
-    const xl = (what) => folder(`${what} in an xl extra field (0x6c78) in its ${where}`, "libarchive's tar, Windows' own tar.exe among them, writes");
-    if (external & DOS_DIRECTORY) return xl('the MS-DOS directory bit, 0x10,');
-    if (((external >>> 16) & S_IFMT) === S_IFDIR) return xl(`unix mode 0o${S_IFDIR.toString(8)}`);
+    const xl = id === XL ? xlAttributes(data) : null;
+    if (xl === null) continue;
+    const system = xl.system ?? (where === 'directory record' ? host : localSystem);
+    const rule = "libarchive's tar reads an xl field's bit for an entry made by FAT and its mode for one made by Unix, by the host the field names or else its header";
+    if (xl.external & DOS_DIRECTORY) {
+      marks.push({ what: `the MS-DOS directory bit, 0x10, in an xl extra field (0x6c78) in its ${where}, ${made(system)}`, writers: system === FAT_HOST ? [LIBARCHIVE] : [], rule });
+    }
+    if (((xl.external >>> 16) & S_IFMT) === S_IFDIR) {
+      marks.push({ what: `unix mode 0o${S_IFDIR.toString(8)} in an xl extra field (0x6c78) in its ${where}, ${made(system)}`, writers: system === UNIX_HOST ? [LIBARCHIVE] : [], rule });
+    }
   }
-  return null;
+  if (marks.length === 0) return null;
+  const mark = marks.find((m) => m.writers.length) ?? marks[0];
+  const head = `entry "${entry.name}" is named as a file and marked as a folder (${mark.what})`;
+  if (mark.writers.length === 0) {
+    return `${head}, which no extractor named here takes for a folder there - ${mark.rule} - so ${listed(EXTRACTORS)} write the file; the kit refuses the mark as a precaution, as no writer marks a file so`;
+  }
+  const others = EXTRACTORS.filter((name) => !mark.writers.includes(name));
+  return `${head}: ${listed(mark.writers)} ${mark.writers.length === 1 ? 'writes' : 'write'} an empty folder in its place, and ${listed(others)} write the file, so the package holds that file for one extractor and not for another`;
 }
 
 /**
@@ -1216,8 +1405,12 @@ export function inspectLocalHeaders(buf, entries, { limits = ZIP_LIMITS } = {}) 
   // Each local header's extra block is walked once, however many directory records name the header, and its names are
   // decoded once (`unicodePathProblem`): 500 records naming one header of 64 Unicode Path fields of 1,000 characters
   // each decoded 32,000 names, 0.45 s of CPU, and held 32 MB of them (found 2026-11-26 while fixing the phase-2 review of
-  // the remote route, round 6, R6-F1; ADR-0271, amended).
+  // the remote route, round 6, R6-F1; ADR-0271, amended). And a local header's own name, where it is not its record's, is
+  // quoted once and in part (`quotedBytes`): each record naming one header whose name of 65,535 bytes was not its own held
+  // that name whole as JSON, about 0.8 MB a record, and 400 ran a 200 MB heap out (round 7, 2026-11-27, R7-F3, its
+  // verifier's run).
   const walked = new Map();   // a local header's offset -> its extra block, walked
+  const localNames = new Map();   // a local header's offset -> its name, as a refusal quotes it
   for (const entry of entries) {
     const at = entry.localOffset;
     if (at + 30 > buf.length || buf.readUInt32LE(at) !== SIG_LOCAL) {
@@ -1254,7 +1447,7 @@ export function inspectLocalHeaders(buf, entries, { limits = ZIP_LIMITS } = {}) 
       problems.push({ code: 'ZIP-SPECIAL-ENTRY', kind: 'an entry that is not a regular file', detail: special, path: entry.name });
       continue;
     }
-    const folder = folderTypeProblem(entry, local.fields, 'local header');
+    const folder = folderTypeProblem(entry, local.fields, 'local header', { localSystem: buf[at + 5] });
     if (folder && !folderTypeProblem(entry, central.fields, 'directory record')) {
       problems.push({ code: 'ZIP-SPECIAL-ENTRY', kind: FOLDER_TYPE_KIND, detail: folder, path: entry.name });
     }
@@ -1264,7 +1457,10 @@ export function inspectLocalHeaders(buf, entries, { limits = ZIP_LIMITS } = {}) 
     }
     const differs = [];
     const localName = buf.subarray(at + 30, nameEnd);
-    if (!localName.equals(entry.nameBytes)) differs.push(`the name (${JSON.stringify(localName.toString('utf8'))} there)`);
+    if (!localName.equals(entry.nameBytes)) {
+      if (!localNames.has(at)) localNames.set(at, quotedBytes(localName));
+      differs.push(`the name (${localNames.get(at)} there)`);
+    }
     const method = buf.readUInt16LE(at + 8);
     if (method !== entry.method) differs.push(`the compression method (${method} there, ${entry.method} in the directory)`);
     for (const [bit, what] of AGREED_FLAGS) {
@@ -1360,12 +1556,19 @@ export function readEntry(buf, entry, { limits = ZIP_LIMITS } = {}) {
  * structural fault in one pass instead of one per run.
  */
 export function openZip(buf, { limits = ZIP_LIMITS } = {}) {
-  const { entries } = readCentralDirectory(buf, { limits });
+  const directory = readCentralDirectory(buf, { limits });
+  const { entries } = directory;
   const inspected = inspectEntries(entries, { limits });
-  const problems = [...inspected.problems, ...inspectLocalHeaders(buf, entries, { limits })];
+  const problems = [...directory.problems, ...inspected.problems, ...inspectLocalHeaders(buf, entries, { limits })];
   const { totalBytes } = inspected;
   const files = entries.filter((e) => !e.isDirectory);
-  const byName = new Map(files.map((e) => [e.name, e]));
+  // By `nameKey`, so a long name's text is never what the map hashes (R7-F2, above), and a name found by its key is
+  // checked to be the name asked for.
+  const byName = new Map(files.map((e) => [nameKey(e.name, limits.maxNameLength), e]));
+  const find = (name) => {
+    const entry = byName.get(nameKey(name, limits.maxNameLength));
+    return entry !== undefined && entry.name === String(name) ? entry : undefined;
+  };
   return {
     entries: files,
     names: files.map((e) => e.name),
@@ -1374,9 +1577,9 @@ export function openZip(buf, { limits = ZIP_LIMITS } = {}) {
     directories: entries.filter((e) => e.isDirectory).map((e) => e.name),
     problems,
     totalBytes,
-    has: (name) => byName.has(name),
+    has: (name) => find(name) !== undefined,
     read(name) {
-      const entry = byName.get(name);
+      const entry = find(name);
       if (!entry) fail('ZIP-READ', `entry "${name}" is not in this archive`, name);
       return readEntry(buf, entry, { limits });
     },

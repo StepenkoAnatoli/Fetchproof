@@ -5,6 +5,35 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a directory record past the end record's count is read, judged and refused, and so is an end record
+  libarchive passes over; no set the reader or the validator keeps holds a long name's text; a refusal quotes a name in
+  part; a long name is charged the most NFKC may make of it and each reading is folded once; a folder's trailing slash
+  costs the bound nothing; the folder refusal names who writes the folder by host; the re-zip remedy names the command;
+  and a name a NUL or a backslash makes the brief is refused as a second brief** (the phase-2 review of the remote
+  route, round 7, 2026-11-27, R7-F1 to R7-F8; ADR-0289; ADR-0271, ADR-0263, ADR-0197 and ADR-0052 amended). The reader
+  read as many directory records as the end record counted, so a record past the count - the directory's size covering
+  it - was judged by no check, and an approved package hiding a GATE_OFF, a second brief or a `.git` so validated
+  APPROVED_BRIEF with building authorized while Python's zipfile, Windows' tar.exe and UnZip each wrote it: the
+  directory is walked now as they walk it, to the end record, every record judged, and a count that is not the records',
+  a directory that does not end at the end record (UnZip wrote a record between the two) and a ZIP64 end locator before
+  the end record are each a `ZIP-READ`; so is an end record naming a disk other than 0 or beginning 16,384 bytes or more
+  before the file's end, a road beside it found while fixing it, for which libarchive reads the local headers alone:
+  tar.exe wrote a GATE_OFF no directory record named from such a package, which validated PASS. The sets that counted
+  the names past the bound kept their text, which V8 hashes by its length alone past 16,383 characters, so 5,000
+  overlapping local headers naming distinct long names held the validator 113 s of CPU and 1,000 entries of long names
+  9.5 s: every set and map keeps such a name by its SHA-256 now, 4.3 s and 2.3 s here. Each record naming one local
+  header quoted its field's name, or the header's own, whole as JSON - 393,000 characters a record - so 3,000 records
+  ran the heap out and the validator died where FAIL is owed: a refusal quotes the first 200 characters and the length.
+  A long name was charged its length and folded to 18 times that, three times a reading, so a 137 KB ZIP took 31 s: it
+  is charged the most NFKC may make of it, each reading folded once, 1.5 s. 4,996 folders of 1,024 characters and a
+  slash, names the reader admits, reached the bound and drew FAIL: a folder's slash is not counted, and the package
+  passes. The folder refusal said 7-Zip and tar.exe write an empty folder for marks tar.exe wrote as a file; it names
+  who writes it by the host each reads the mark for, and a mark none reads as a precaution. The re-zip remedy pointed to
+  a README-FIRST line an approved package does not hold and a command that exits 3; it names `artifact.mjs create --root
+  project --output reviewed.zip` and its identity flags. And a name that is the brief once ended at its NUL or split at
+  its backslashes was "spelled another way", with a remedy that would make a second brief; it is refused as the second
+  brief those extractors write. Preflight's verdicts do not move. Nine tests added, offline; one changed.
+
 - **Fixed: from a working folder spelled as the share of its drive, a link the system names by its own name is not
   known - no reader reads behind it, the collector refuses it before it pays, and a deploy names the project failed
   before its mirror removes anything; a ledger chain broken between two pages is refused before the next page is paid

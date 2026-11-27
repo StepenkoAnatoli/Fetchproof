@@ -58,3 +58,28 @@ gives the cmd equivalent in one line.
 
 The package carrying a signature (ADR-0032's named next version). Re-packaging would then need a
 key, and this line would no longer be enough.
+
+## Amendment, 2026-11-27 - the validator's re-zip remedy names the command, which README-FIRST prints only before approval
+
+Prompted by the phase-2 review of the remote route, round 7, 2026-11-27, R7-F7 (low, words, a regression of ADR-0271's
+amendment of 2026-11-26).
+
+The validator refuses a name past ASCII that a hand re-zip on Windows stored in the OEM code page (ADR-0271, decision
+1), and its remedy said to package the project again "as README-FIRST's re-package line does (artifact.mjs create --root
+project)". This record prints that line in a package that is not yet approved alone, and the package such a re-zip comes
+from is an approved one, whose README-FIRST holds no `artifact.mjs`; and `create --root project` alone exits 3, "create
+needs --repository, --ref, --commit, --workflow, --run-id" (the review's runs). The remedy names the command itself
+now - `artifact.mjs create --root project --output reviewed.zip`, run in the folder that holds `project/`, with the
+identity flags whose values `manifest.json` holds, `--repository`, `--ref`, `--commit`, `--workflow`, `--run-id` and
+`--run-attempt` among them - and says that a package not yet approved spells the command and its values out in
+README-FIRST. The test reads the flags `create` will not run without from `bin/artifact.mjs` and checks the remedy names
+each.
+
+**Freeze (ADR-0117).** Words. No code, flag or format is added; README-FIRST is unchanged.
+
+Rejected: **printing the re-package line in every README-FIRST.** An approved package needs no re-packaging to be built
+from, and a line there would invite packaging again what was reviewed.
+
+Consequences: whoever zipped an approved package again by hand is told a command that runs.
+
+Trigger to revisit: as above. The rest of this record stands.
