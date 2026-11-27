@@ -5,6 +5,28 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: git under the suite's runner reads no config, hook or template the operator's environment names; two
+  support-policy tests are no longer red on a host without Python 3.11+ under the unsupported opt-in; and the runner's
+  words say where its scratch home is made and what it does not cover** (the phase-2 review of the tests and harness,
+  round 4, 2026-11-15, findings 1 to 3; ADR-0123 and ADR-0247 amended). The runner pointed HOME, USERPROFILE, APPDATA
+  and LOCALAPPDATA at its scratch home, and git finds a config by more names than those: on Windows git, given no
+  HOME, takes it from HOMEDRIVE and HOMEPATH, which still named the operator's profile, and so does a Windows sh, which
+  reads HOME by its exact case - a `Home` the runner set stayed `Home`; XDG_CONFIG_HOME, GIT_CONFIG_GLOBAL,
+  GIT_CONFIG_SYSTEM, GIT_CONFIG, the GIT_CONFIG_COUNT pairs and GIT_TEMPLATE_DIR gave git a config or a template of
+  their own. So the kit's hook ran an operator's hook - the previous pre-commit, or a template's - in the tests'
+  scratch repositories, and a hook test went red wherever that hook failed in an empty repository; and a fixture's
+  `git config user.email` was written into GIT_CONFIG's file. The runner now removes git's names in any letter case,
+  writes the home's names in upper case alone, and on Windows points HOMEDRIVE and HOMEPATH at the scratch home; the
+  system config stays, the host's. support-policy's Node-floor and result-file tests ran a group that needs Python in
+  a child runner without the opt-in, so on a host without Python 3.11+ the opt-in - and the commit gate, which sets
+  it - still got a red suite, two failures that named the runner; they run `ordering` now. The runner's comments said
+  no test runs in the operator's own home and that the scratch home is made in the folder its temp check tried: on
+  Linux and macOS a child whose HOME is unset or empty is still given the account's own folder by node, as the commit
+  hook is in two hook tests, and with the temp folder inside the checkout the scratch goes to the platform default,
+  which the check does not try. The comments say so; the refusal names the folder, its error and the fix, and no
+  longer says the scratch home is made there; this file's entry of 2026-11-14 is corrected in place. Preflight's
+  verdicts do not move. Two tests added, offline; three changed, and one test's comment.
+
 - **Fixed: a key in a SearXNG instance URL's query is no longer printed, nor written into the research map; on a Node
   that reads windows-1252 as Latin-1 a capture holding the bytes it loses is graded partial; a Google document that
   Firecrawl fetches as its export is not graded as a page that ended elsewhere; a page refused for one NUL byte is not
@@ -398,8 +420,9 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   with a colon are refused before the write, in words that claim no more than Microsoft's documentation; `artifact
   create` keeps a packaging refusal's own words and leaves no folder behind a refused name; and the README names the
   runs of the runner the watchdog moves** (the phase-2 review of the tests and harness, round 3, 2026-11-14, findings 1
-  to 7; ADR-0267, ADR-0123 and ADR-0247 amended). The runner makes the run's scratch home in the temp folder, and when
-  that folder could not be used - TEMP naming a file, a read-only folder - it said so and ran on with the operator's
+  to 7; ADR-0267, ADR-0123 and ADR-0247 amended). The runner makes the run's scratch home in the temp folder (in the
+  platform default when that folder is inside the checkout; corrected in place, 2026-11-15), and when that folder
+  could not be used - TEMP naming a file, a read-only folder - it said so and ran on with the operator's
   HOME, USERPROFILE and APPDATA, so the tests read the machine config and doctor ran the Firecrawl CLI's `--status`
   under the operator's profile; such a run is refused now, exit 2, before any test, naming the folder and the fix. The
   tests that start a child runner left CI, `FETCHPROOF_ALLOW_UNSUP` and `FETCHPROOF_RESULT_FILE` out by their exact

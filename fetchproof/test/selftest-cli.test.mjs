@@ -1,6 +1,6 @@
 // The suite must run every requested group, or refuse before any tests start.
 import { spawnSync } from 'node:child_process';
-import { test, describe, assert, tempDir, path, KIT_ROOT, fs, TEST_TIMEOUT } from './harness.mjs';
+import { test, describe, assert, tempDir, path, KIT_ROOT, fs, TEST_TIMEOUT, requireGit, requireCapability } from './harness.mjs';
 
 describe('selftest-cli');
 
@@ -115,6 +115,19 @@ test('a live collect asked for under the runner is reported as not run, never as
   assert.doesNotMatch(result.stdout, /LIVE COLLECT: a real run|all tests passed|NOT a full pass/, output(result));
 });
 
+// The phase-2 review of the tests and harness, round 4 (2026-11-15), finding 1: support-policy's Node-floor and
+// result-file tests ran canonical-float-policy, a group that needs Python, in a child runner whose environment leaves out
+// the unsupported opt-in, so on a host without Python 3.11+ the opt-in - and the commit gate, which sets it - still got a
+// red suite: two failures that named the runner, not the missing Python. They run a group with no host prerequisite now.
+// Here support-policy runs as such a host runs it, under the harness's no-Python seam and the opt-in; it has no
+// unsupported test of its own, so it waives nothing and passes whole (ADR-0108; ADR-0247, amended 2026-11-15).
+test('support-policy passes whole on a host without Python, under the unsupported opt-in', () => {
+  const result = runGroups(['support-policy'], { ...process.env, FETCHPROOF_TEST_NO_PYTHON: '1', FETCHPROOF_ALLOW_UNSUP: '1' });
+  assert.equal(result.status, 0, output(result));
+  assert.match(result.stdout, /^[0-9]+ passed, 0 failed in /m, output(result));
+  assert.match(result.stdout, /^all tests passed$/m, output(result));
+});
+
 // ---------------------------------------------------------------- a full run, in a repository of its own
 
 /**
@@ -192,10 +205,11 @@ test('a full run whose README states its count in another form, or not at all, f
 });
 
 // The phase-2 review of the tests and harness, round 3 (2026-11-14), finding 3: the runner gives the run a scratch home
-// made in the temp folder, and when that folder could not be used it said so and ran on in the operator's real home, so
-// the tests read the machine config and doctor ran the Firecrawl CLI under the operator's profile. The run is refused now,
-// exit 2, before any test (ADR-0123, amended 2026-11-14). The scratch run is given a temp folder that is a file and a home
-// that holds a machine config; its one test would print the home it was run in.
+// made in the temp folder (in the platform default when that folder is inside the checkout: round 4, 2026-11-15,
+// finding 3), and when that folder could not be used it said so and ran on in the operator's real home, so the tests
+// read the machine config and doctor ran the Firecrawl CLI under the operator's profile. The run is refused now, exit 2,
+// before any test (ADR-0123, amended 2026-11-14). The scratch run is given a temp folder that is a file and a home that
+// holds a machine config; its one test would print the home it was run in.
 test('a run whose temp folder cannot be used is refused before any test, and no test runs in the home it was given', () => {
   const printsHome = ["import { test, describe } from './harness.mjs';", "describe('home');",
     "test('prints its home', () => { console.log(JSON.stringify({ home: process.env.HOME ?? null })); });", ''].join(LF);
@@ -209,6 +223,121 @@ test('a run whose temp folder cannot be used is refused before any test, and no 
   const result = runWhole(repo, { ...withoutKeysOrKitVariables(process.env, Object.keys(set)), ...set });
   assert.equal(result.status, 2, output(result));
   assert.ok(result.stderr.includes(`selftest: the temp folder ${aFile} cannot be used (`), output(result));
-  assert.match(result.stderr, /so no test was run: the run's scratch home is made there/, output(result));
+  assert.ok(result.stderr.includes('so no test was run. Point TMPDIR (TEMP and TMP on Windows) at a folder this user can write, and run again.'), output(result));
   assert.doesNotMatch(result.stdout, /"home":|passed, \d+ failed|all tests passed/, `a test ran: ${output(result)}`);
+});
+
+/** A POSIX sh, found as hook.test finds one: on PATH, else one of the two Git for Windows ships. */
+const SH_TRIED = ['sh', '/bin/sh', 'C:/Program Files/Git/bin/sh.exe', 'C:/Program Files/Git/usr/bin/sh.exe'];
+function findSh() {
+  return SH_TRIED.find((candidate) => {
+    const probe = spawnSync(candidate, ['-c', 'echo ok'], { encoding: 'utf8', windowsHide: true, timeout: 20_000 });
+    return probe.status === 0 && String(probe.stdout).trim() === 'ok';
+  }) ?? null;
+}
+
+/** A name git takes a config or a template from beside the home (git-config(1), git-init(1)), in any letter case. */
+const GIT_ROUTES = ['XDG_CONFIG_HOME', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_CONFIG', 'GIT_CONFIG_COUNT', 'GIT_TEMPLATE_DIR'];
+function isGitRoute(name) {
+  const asRead = name.toUpperCase();
+  return GIT_ROUTES.includes(asRead) || asRead.startsWith('GIT_CONFIG_KEY_') || asRead.startsWith('GIT_CONFIG_VALUE_');
+}
+
+/**
+ * A scratch run's one test: the names it was given, the home they name, what git answers for the stand-ins' key - with
+ * HOME and without, directly and under `sh` - and whether `git init` copied a stand-in template.
+ */
+function reportsGit(sh) {
+  return ["import { spawnSync } from 'node:child_process';", "import fs from 'node:fs';", "import path from 'node:path';",
+    "import { test, describe, tempDir } from './harness.mjs';", "describe('git');",
+    `const SH = ${JSON.stringify(sh)};`,
+    'const ask = (command, args, env) => {',
+    "  const r = spawnSync(command, args, { cwd: tempDir('fp-git-asked-'), env, encoding: 'utf8', windowsHide: true, timeout: 20000 });",
+    "  return { status: r.status, said: String(r.stdout ?? '').trim() };",
+    '};',
+    "test('reports what git reads', () => {",
+    "  const noHome = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== 'HOME'));",
+    "  const get = ['config', '--get-all', 'fetchproof.standin'];",
+    "  const viaSh = ['-c', 'git config --get-all fetchproof.standin'];",
+    "  const repo = tempDir('fp-git-init-');",
+    "  const init = spawnSync('git', ['init', '-q'], { cwd: repo, encoding: 'utf8', windowsHide: true, timeout: 20000 });",
+    '  console.log(JSON.stringify({ report: {',
+    "    names: Object.keys(process.env), home: process.env.HOME ?? null, pair: (process.env.HOMEDRIVE ?? '') + (process.env.HOMEPATH ?? ''),",
+    "    asked: { git: ask('git', get, process.env), gitNoHome: ask('git', get, noHome), sh: ask(SH, viaSh, process.env), shNoHome: ask(SH, viaSh, noHome) },",
+    "    init: init.status, template: fs.existsSync(path.join(repo, '.git', 'standin-template')),",
+    '  } }));',
+    '});', ''].join(LF);
+}
+
+// The phase-2 review of the tests and harness, round 4 (2026-11-15), finding 2: the runner pointed HOME, USERPROFILE,
+// APPDATA and LOCALAPPDATA at its scratch home, and git finds a config by more names than those. Given no HOME, git on
+// Windows takes it from HOMEDRIVE and HOMEPATH, and so does a Windows sh, which reads HOME by its exact case and found
+// none under a `Home`; XDG_CONFIG_HOME, GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM, GIT_CONFIG, GIT_CONFIG_COUNT's pairs and
+// GIT_TEMPLATE_DIR give git a config or a template of their own. So the kit's hook ran an operator's hook - the
+// previous pre-commit, or a template's - in the tests' scratch repositories (ADR-0123, amended 2026-11-15). The scratch
+// run is given a stand-in behind each name, some names spelled in another letter case, and HOME spelled `Home`; each
+// stand-in behind a git name, and on Windows the pair's, is first shown to be one git reads, so the test cannot pass on
+// a stand-in git ignores.
+test('git under the runner reads no config or template the environment names, and HOME is spelled in upper case alone', () => {
+  requireGit('what git reads under the runner');
+  const sh = findSh();
+  requireCapability(sh, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
+  const standins = tempDir('fp-git-standins-');
+  const config = (file, route) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `[fetchproof]${LF}  standin = ${route}${LF}`);
+    return file;
+  };
+  const pairHome = path.dirname(config(path.join(standins, 'pair-home', '.gitconfig'), 'HOMEDRIVE and HOMEPATH'));
+  const spelledHome = path.dirname(config(path.join(standins, 'spelled-home', '.gitconfig'), 'Home'));
+  const template = path.join(standins, 'template');
+  fs.mkdirSync(template);
+  fs.writeFileSync(path.join(template, 'standin-template'), `a stand-in template file${LF}`);
+  const { root } = path.parse(pairHome);
+  const pair = { HOMEDRIVE: root.slice(0, -1), HOMEPATH: pairHome.slice(root.length - 1) };
+  const routes = {
+    XDG_CONFIG_HOME: path.dirname(path.dirname(config(path.join(standins, 'xdg', 'git', 'config'), 'XDG_CONFIG_HOME'))),
+    GIT_CONFIG_GLOBAL: config(path.join(standins, 'global'), 'GIT_CONFIG_GLOBAL'),
+    GIT_CONFIG_SYSTEM: config(path.join(standins, 'system'), 'GIT_CONFIG_SYSTEM'),
+    GIT_CONFIG: config(path.join(standins, 'file'), 'GIT_CONFIG'),
+  };
+  const count = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'fetchproof.standin', GIT_CONFIG_VALUE_0: 'GIT_CONFIG_COUNT' };
+
+  // Each stand-in alone, under its own name and over a home that holds nothing: git reads it. GIT_CONFIG_NOSYSTEM, which
+  // the runner keeps, is left out here: it would skip GIT_CONFIG_SYSTEM's file too.
+  const empty = tempDir('fp-git-empty-home-');
+  const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) => !isGitRoute(name) && !['HOME', 'GIT_CONFIG_NOSYSTEM'].includes(name.toUpperCase())));
+  const answer = (env) => String(spawnSync('git', ['config', '--get-all', 'fetchproof.standin'], {
+    cwd: empty, env, encoding: 'utf8', windowsHide: true, timeout: 20_000,
+  }).stdout ?? '').trim();
+  for (const [route, given] of [...Object.entries(routes).map(([name, value]) => [name, { [name]: value }]), ['GIT_CONFIG_COUNT', count]]) {
+    assert.equal(answer({ ...clean, HOME: empty, USERPROFILE: empty, ...given }), route, `git does not read ${route} here, so this test asserts nothing about it`);
+  }
+  if (process.platform === 'win32') {
+    assert.equal(answer({ ...clean, USERPROFILE: empty, ...pair }), 'HOMEDRIVE and HOMEPATH', 'git given no HOME does not read HOMEDRIVE and HOMEPATH here, so this test asserts nothing about them');
+  }
+  const copied = tempDir('fp-git-template-');
+  spawnSync('git', ['init', '-q'], { cwd: copied, env: { ...clean, HOME: empty, USERPROFILE: empty, GIT_TEMPLATE_DIR: template }, windowsHide: true, timeout: 20_000 });
+  assert.ok(fs.existsSync(path.join(copied, '.git', 'standin-template')), 'git init does not copy the template GIT_TEMPLATE_DIR names, so this test asserts nothing about it');
+
+  // All of them at once, to a scratch run.
+  const given = {
+    Home: spelledHome, USERPROFILE: spelledHome, ...pair, XDG_CONFIG_HOME: routes.XDG_CONFIG_HOME,
+    git_config_global: routes.GIT_CONFIG_GLOBAL, Git_Config_System: routes.GIT_CONFIG_SYSTEM, GIT_CONFIG: routes.GIT_CONFIG,
+    git_config_count: '1', git_config_key_0: 'fetchproof.standin', git_config_value_0: 'GIT_CONFIG_COUNT', GIT_TEMPLATE_DIR: template,
+  };
+  const repo = scratchSuite({ 'git.test.mjs': reportsGit(sh) }, ['# Kit', '', '1 tests, offline, no key and no network.', ''].join(LF));
+  const result = runWhole(repo, { ...withoutKeysOrKitVariables(process.env, Object.keys(given)), ...given });
+  assert.equal(result.status, 0, output(result));
+  const line = result.stdout.split(LF).find((text) => text.startsWith('{"report":'));
+  assert.ok(line, `the scratch run reported nothing:${LF}${output(result)}`);
+  const { report } = JSON.parse(line);
+  const read = Object.entries(report.asked).filter(([, answered]) => answered.status !== 1 || answered.said !== '');
+  assert.deepEqual(read, [], `git read a stand-in the run was given, or did not answer as git does for a key it finds nowhere (exit 1):${LF}${JSON.stringify(report.asked, null, 2)}`);
+  assert.equal(report.init, 0, 'git init failed in the scratch run');
+  assert.equal(report.template, false, 'git init copied the template GIT_TEMPLATE_DIR names');
+  assert.deepEqual(report.names.filter(isGitRoute), [], 'a name git takes a config or a template from reached the run, in some letter case');
+  assert.deepEqual(report.names.filter((name) => name.toUpperCase() === 'HOME'), ['HOME'], 'the run\'s home is not named by HOME, in upper case, alone');
+  assert.match(String(report.home), /fp-selftest-home-/, `HOME is ${report.home}, not the run's scratch home`);
+  if (process.platform === 'win32') assert.equal(report.pair, report.home, 'HOMEDRIVE and HOMEPATH do not name the run\'s scratch home');
 });

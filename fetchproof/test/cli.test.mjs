@@ -2591,9 +2591,10 @@ test('brief, timeline, prior and audit refuse a folder that is not a research pr
 // TMPDIR read-only) the run reported 541 failures, every one EACCES, and nothing said the
 // cause was one setting. The runner now tries the temp folder once, first, and names it
 // and the fix. Since 2026-11-14 it refuses the run there, exit 2, before any test: the run's
-// scratch home is made in that folder, and the run that went on, naming it at the top and
-// again under the red summary, did so in the operator's real home (the phase-2 review of the
-// tests and harness, round 3, finding 3; ADR-0123, amended 2026-11-14).
+// scratch home is made in that folder (in the platform default when it is inside the
+// checkout: round 4, 2026-11-15, finding 3), and the run that went on, naming it at the top
+// and again under the red summary, did so in the operator's real home (the phase-2 review of
+// the tests and harness, round 3, finding 3; ADR-0123, amended 2026-11-14).
 test('an unusable temp folder is named once, with the fix, not left to hundreds of failures', () => {
   const file = path.join(tempDir('fp-tmp-file-'), 'not-a-folder');
   fs.writeFileSync(file, 'a regular file where the temp folder should be\n');

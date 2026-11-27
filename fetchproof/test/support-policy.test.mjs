@@ -475,11 +475,15 @@ test('the run has a scratch home and none of the operator\'s kit variables or ve
 // Below Node 22 the suite refuses up front, as the commands that call `requireRuntime` do (not
 // every command: ADR-0230): on Node 20 it used to run and report 28 red tests, each saying "this
 // kit needs 22 or newer" (break-test 2026-10-02). The harness seam FETCHPROOF_TEST_NODE_VERSION
-// stands in for the old Node.
+// stands in for the old Node. The child runs `ordering`, a group with no host prerequisite: it
+// ran canonical-float-policy, which needs Python, and its environment leaves out the unsupported
+// opt-in, so on a host without Python 3.11+ the run at the floor blocked on its unsupported tests,
+// exit 1, and this test failed - under the opt-in too, and at the commit gate, which sets it (the
+// phase-2 review of the tests and harness, round 4, 2026-11-15, finding 1).
 test('below the Node floor selftest refuses before any test runs, exit 2, naming the floor', () => {
   const selftest = path.join(KIT_ROOT, 'bin', 'selftest.mjs');
   const base = runnerEnv();
-  const old = spawnSync(process.execPath, [selftest, 'canonical-float-policy'], {
+  const old = spawnSync(process.execPath, [selftest, 'ordering'], {
     cwd: path.resolve(KIT_ROOT, '..'), encoding: 'utf8', timeout: 120_000, env: { ...base, FETCHPROOF_TEST_NODE_VERSION: '20.11.0' },
   });
   assert.equal(old.status, 2, `an old Node was not refused:\n${old.stdout.slice(-300)}\n${old.stderr.slice(-300)}`);
@@ -489,7 +493,7 @@ test('below the Node floor selftest refuses before any test runs, exit 2, naming
   // round 2, 2026-11-14, F11).
   assert.match(old.stderr, /install Node 22\.22\.1 or newer on the 22 line, Node 24\.13\.1 or newer on the 24 line, or Node 26, from nodejs\.org, then reopen the terminal/);
   assert.doesNotMatch(old.stdout, /passed, /, 'tests ran under a refused Node');
-  const floor = spawnSync(process.execPath, [selftest, 'canonical-float-policy'], {
+  const floor = spawnSync(process.execPath, [selftest, 'ordering'], {
     cwd: path.resolve(KIT_ROOT, '..'), encoding: 'utf8', timeout: 120_000, env: { ...base, FETCHPROOF_TEST_NODE_VERSION: '22.0.0' },
   });
   assert.equal(floor.status, 0, `the floor itself was refused:\n${floor.stderr.slice(-300)}`);
@@ -537,12 +541,14 @@ test('every Node version a kit message advises passes doctor, and no advice name
 
 // A result file that was asked for and could not be written: the cause is printed and the
 // green run exits 2, where it exited 0 and left CI's summary reading "crashed before
-// reporting" beside a green step (break-test 2026-10-02).
+// reporting" beside a green step (break-test 2026-10-02). The child runs `ordering`, for the floor
+// test's reason: with canonical-float-policy, on a host without Python 3.11+, it blocked and kept
+// its exit 1 (the phase-2 review of the tests and harness, round 4, 2026-11-15, finding 1).
 test('a result file that cannot be written is named, and a green run exits 2 for it', () => {
   const selftest = path.join(KIT_ROOT, 'bin', 'selftest.mjs');
   const base = runnerEnv();
   const target = path.join(tempDir('fp-result-'), 'no-such-folder', 'result.json');
-  const r = spawnSync(process.execPath, [selftest, 'canonical-float-policy'], {
+  const r = spawnSync(process.execPath, [selftest, 'ordering'], {
     cwd: path.resolve(KIT_ROOT, '..'), encoding: 'utf8', timeout: 120_000, env: { ...base, FETCHPROOF_RESULT_FILE: target },
   });
   assert.equal(r.status, 2, `expected exit 2 for an undelivered report, got ${r.status}:\n${r.stderr.slice(-300)}`);

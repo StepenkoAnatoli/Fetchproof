@@ -122,3 +122,18 @@ Decision 3's "the runner still removes the keys and gives the run its scratch ho
 "gives the run a scratch home, so no machine config or Firecrawl login is read either" - were untrue when the temp
 folder could not be used: the runner went on with the operator's own home, where the Firecrawl CLI keeps its login. Such
 a run is refused now, before any test (ADR-0123, amended 2026-11-14), so the text is true of every run that prints it.
+
+## Amendment, 2026-11-15 - two tests no longer turn a host without Python red under the opt-in
+
+The phase-2 review of the tests and harness, round 4 (2026-11-15), finding 1. Test mechanics under ADR-0117: nothing in
+this record's test, the runner or the opt-in changes.
+
+Decision 1 says the UNSUP an opted-in live run reports is waived by `FETCHPROOF_ALLOW_UNSUP=1` on a local run and is
+not red at the commit gate. On a host without Python 3.11+ the run was red there all the same, with two failures:
+support-policy's Node-floor and result-file tests ran canonical-float-policy, which needs Python, in a child runner
+whose environment leaves out the opt-in, so each child blocked on its unsupported tests and exited 1 - under the
+opt-in, and at the commit gate, which sets it - and the two failures named the runner, not the missing Python. They run
+`ordering` now, a group with no host prerequisite; the opt-in test keeps canonical-float-policy, which it needs.
+selftest-cli runs support-policy as such a host does, under the harness's no-Python seam and the opt-in: exit 0,
+0 failed, "all tests passed" - support-policy has no unsupported test of its own, so nothing is waived. ADR-0108 is
+unchanged.

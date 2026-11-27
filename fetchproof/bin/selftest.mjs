@@ -30,8 +30,9 @@ if (flags.help) {
 
   name   run only the test files whose name contains this text
 
-Every test runs offline: no key, no credits, no network - and none of this machine's
-  settings: the run has a scratch home and no FETCHPROOF_* variable (ADR-0123).
+Every test runs offline: no key, no credits, no network. The run has a scratch home, no
+  vendor key, no FETCHPROOF_* variable but the ones that describe the host or the run,
+  and none of the variables that give git a config or a template of their own (ADR-0123).
 `);
   process.exit(0);
 }
@@ -96,11 +97,14 @@ if (missingAnchors.length) {
 // read-only TMPDIR, a TMPDIR naming a file) the run used to report hundreds of failures
 // with one cause and never say it (found 2026-09-28: 541 x EACCES). Try it once, first,
 // and name it. The run is refused there, exit 2 - misuse, not a red suite, as for the
-// refusals above: the scratch home the run is given (below) is made in that folder, and the
-// run that went on without it kept the operator's real home, so the tests read the machine
-// config and doctor ran the Firecrawl CLI's `--status` under the operator's profile (the
-// phase-2 review of the tests and harness, round 3, 2026-11-14, finding 3; ADR-0123,
-// amended 2026-11-14).
+// refusals above: the run's scratch folders, the scratch home below among them, are made
+// in that folder, and the run that went on without its scratch home kept the operator's
+// real home, so the tests read the machine config and doctor ran the Firecrawl CLI's
+// `--status` under the operator's profile (the phase-2 review of the tests and harness,
+// round 3, 2026-11-14, finding 3; ADR-0123, amended 2026-11-14). Not when that folder is
+// inside this checkout: the harness then makes them in the platform default instead
+// (`scratchBase`), which this check does not try, and a default that cannot be used stops
+// the run at the home below, with a Node stack and exit 1 (round 4, 2026-11-15, finding 3).
 const tempProblem = (() => {
   const base = tempBase();
   try {
@@ -109,8 +113,8 @@ const tempProblem = (() => {
     fs.rmSync(fs.mkdtempSync(path.join(base, 'fp-selftest-')), { recursive: true, force: true });
     return null;
   } catch (err) {
-    return `the temp folder ${base} cannot be used (${err.code ?? err.message}), so no test was run: the run's scratch home is made there, `
-      + 'and almost every test needs a scratch folder. Point TMPDIR (TEMP and TMP on Windows) at a folder this user can write, and run again.';
+    return `the temp folder ${base} cannot be used (${err.code ?? err.message}), so no test was run. `
+      + 'Point TMPDIR (TEMP and TMP on Windows) at a folder this user can write, and run again.';
   }
 })();
 if (tempProblem) {
@@ -128,11 +132,19 @@ if (tempProblem) {
 // What stays is what describes the HOST or this RUN rather than the operator's setup: the
 // result file and the unsupported opt-in (this runner's), the browser the operator pointed
 // the kit at, the gate timeout, the live-test opt-ins, and the harness's own
-// FETCHPROOF_TEST_* seams. The scratch home is made in the temp folder, which the check
-// above found usable - or the run was refused - so no test runs in the operator's own home.
+// FETCHPROOF_TEST_* seams.
 const RUN_VARIABLES = new Set(['FETCHPROOF_RESULT_FILE', 'FETCHPROOF_ALLOW_UNSUP', 'FETCHPROOF_BROWSER', 'FETCHPROOF_GATE_TIMEOUT', 'FETCHPROOF_COLLECTION_ENV']);
 const VENDOR_KEYS = new Set(['FIRECRAWL_API_KEY', 'SERPAPI_API_KEY', 'TAVILY_API_KEY']);
 const describesTheRun = (name) => RUN_VARIABLES.has(name) || name.startsWith('FETCHPROOF_TEST_') || name.startsWith('FETCHPROOF_LIVE');
+// git takes a config or a template from more than the home: XDG_CONFIG_HOME, GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM,
+// GIT_CONFIG (read by `git config` as its --file), GIT_CONFIG_COUNT with its GIT_CONFIG_KEY_<n> and GIT_CONFIG_VALUE_<n>,
+// and GIT_TEMPLATE_DIR (git-config(1), FILES and ENVIRONMENT; git-init(1), TEMPLATE DIRECTORY). So a file or a template
+// of the operator's reached the tests' git: the commit hook's hand-on ran an operator's hook - the previous pre-commit,
+// or a template's - in their scratch repositories, and a fixture's `git config user.email` was written into
+// GIT_CONFIG's file (the phase-2 review of the tests and harness, round 4, 2026-11-15, finding 2; ADR-0123, amended
+// 2026-11-15). They go as the keys do. The system config stays, as PATH does: it is the host's git as installed.
+const GIT_CONFIG_NAMES = new Set(['XDG_CONFIG_HOME', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_CONFIG', 'GIT_CONFIG_COUNT', 'GIT_TEMPLATE_DIR']);
+const givesGitAConfig = (name) => GIT_CONFIG_NAMES.has(name) || name.startsWith('GIT_CONFIG_KEY_') || name.startsWith('GIT_CONFIG_VALUE_');
 // A name is judged as Windows reads it - in any letter case - on every platform. There `serpapi_api_key` IS
 // SERPAPI_API_KEY, which `process.env.SERPAPI_API_KEY` reads, and the comparison by exact name kept it: the key reached
 // every test, and the one test that asks for the live collect turned it on, a false red or, with the Firecrawl key
@@ -141,16 +153,30 @@ const describesTheRun = (name) => RUN_VARIABLES.has(name) || name.startsWith('FE
 // nothing, so the rule is one rule everywhere (ADR-0123, amended 2026-11-13).
 for (const name of Object.keys(process.env)) {
   const asRead = name.toUpperCase();
-  if ((asRead.startsWith('FETCHPROOF_') && !describesTheRun(asRead)) || VENDOR_KEYS.has(asRead)) delete process.env[name];
+  if ((asRead.startsWith('FETCHPROOF_') && !describesTheRun(asRead)) || VENDOR_KEYS.has(asRead) || givesGitAConfig(asRead)) delete process.env[name];
 }
-// Through the harness's tempDir, so the run removes it with its other scratch when it ends.
+// The scratch home, through the harness's tempDir, so the run removes it with its other scratch when it ends. Each name
+// that names it is written in upper case, every other spelling removed first: Node keeps the spelling an environment
+// holds when it sets a value, and a Windows sh reads HOME by its exact case, so under a `Home` it found none. And git,
+// given no HOME, takes it from HOMEDRIVE and HOMEPATH on Windows (git(1), HOME), as that sh does, so those name the
+// scratch home too (the same finding). A child whose HOME - on Windows, USERPROFILE - is unset, empty or not absolute
+// is still given the account's own folder by node, which the kit and the commit hook ask (homeDir, ADR-0072): on Linux
+// and macOS hook.test's tests of an unset and an empty HOME run the hook with it.
 const home = tempDir('fp-selftest-home-');
-process.env.HOME = home;
-process.env.USERPROFILE = home;
+const homeNames = { HOME: home, USERPROFILE: home };
 if (process.platform === 'win32') {
-  process.env.APPDATA = path.join(home, 'AppData', 'Roaming');
-  process.env.LOCALAPPDATA = path.join(home, 'AppData', 'Local');
+  const { root } = path.parse(home);
+  Object.assign(homeNames, {
+    APPDATA: path.join(home, 'AppData', 'Roaming'),
+    LOCALAPPDATA: path.join(home, 'AppData', 'Local'),
+    HOMEDRIVE: root.slice(0, -1),
+    HOMEPATH: home.slice(root.length - 1),
+  });
 }
+for (const name of Object.keys(process.env)) {
+  if (Object.hasOwn(homeNames, name.toUpperCase())) delete process.env[name];
+}
+for (const [name, value] of Object.entries(homeNames)) process.env[name] = value;
 
 /**
  * How much room the temp folder actually has, in words - `tempFreeSpace()` in core.mjs,

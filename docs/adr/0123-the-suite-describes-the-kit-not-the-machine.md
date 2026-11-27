@@ -124,7 +124,8 @@ freeze, record the lift per item). No flag, code or file format is added, and th
 environments are test mechanics.
 
 1. **A run whose temp folder cannot be used is refused** (finding 3). The decision's scratch home is made in the temp
-   folder, and the runner, finding that folder unusable - TEMP or TMPDIR naming a file, a read-only folder, a drive not
+   folder (in the platform default when that folder is inside this checkout; corrected in place, 2026-11-15), and the
+   runner, finding that folder unusable - TEMP or TMPDIR naming a file, a read-only folder, a drive not
    mounted - said so and ran on with the operator's own HOME, USERPROFILE and APPDATA. The tests read the machine config,
    its SerpAPI key included, and repo-hygiene's version test ran doctor, which runs the Firecrawl CLI's `--status`
    under the operator's profile: with the CLI logged in, two read-only calls on the operator's account. The run
@@ -159,3 +160,80 @@ environments are test mechanics.
    holding a machine config: exit 2, the folder named, no test run - the old runner ran its test in that home and said
    "all tests passed". support-policy pins that its child runners' environment has none of the three names in any
    case; selftest-cli's result-file test passes the name in lower case too, and that file is not written.
+
+## Amendment, 2026-11-15 - the names git takes a config, a template or a home from
+
+The phase-2 review of the tests and harness, round 4 (2026-11-15), findings 2 and 3. A bug fix under ADR-0117, done
+under the owner's instruction of 2026-11-06 and decisions of 2026-11-08 (`fetchproof-audit-rest-brief-2026-11-06.md`,
+`fetchproof-audit-rest-owner-decisions.md`): no flag, check, refusal, code, exit or file format is added - the runner
+removes and moves more names, as the decision does.
+
+The decision pointed HOME and USERPROFILE (and APPDATA, LOCALAPPDATA on Windows) at the scratch home, and git takes a
+config by more names than node takes a home by. git's documentation names them (git(1), ENVIRONMENT VARIABLES;
+git-config(1), FILES and ENVIRONMENT; git-init(1), TEMPLATE DIRECTORY - git-scm.com/docs, read 2026-11-15, git 2.56,
+and the copies Git for Windows 2.55.0 ships): HOME, which on Windows, when it is unset, git sets to
+`$HOMEDRIVE$HOMEPATH` if both exist, else to `$USERPROFILE`; `$XDG_CONFIG_HOME/git/config`, read beside
+`~/.gitconfig`; GIT_CONFIG_GLOBAL and GIT_CONFIG_SYSTEM, read instead of the global and the system files;
+GIT_CONFIG_NOSYSTEM, which skips the system file; GIT_CONFIG_COUNT with GIT_CONFIG_KEY_<n> and GIT_CONFIG_VALUE_<n>,
+configuration given in the environment; GIT_CONFIG, which `git config` reads as its `--file`; and GIT_TEMPLATE_DIR,
+which `git init` takes before `init.templateDir`. By run on Windows 11 (git 2.55.0.windows.5, Node 24.20.0, Git for
+Windows' sh): git reads each of these names but USERPROFILE - not tried - in any letter case; that sh reads HOME by its
+exact case and, finding none, takes it from HOMEDRIVE and HOMEPATH as git does; and Node keeps the spelling an
+environment holds when it sets a value, so a `Home` the runner set stayed `Home`. So:
+
+- a test child with HOME removed - hook.test's test of a commit with HOME unset - had git and its sh read the
+  operator's `~/.gitconfig` through HOMEDRIVE and HOMEPATH, which the runner did not move, and every sh child did so
+  where the environment spelled the name `Home`;
+- the other names gave the tests' git a config or a template of the operator's: GIT_TEMPLATE_DIR outranks the
+  fixtures' `-c init.templateDir=`, and with GIT_CONFIG exported a fixture's `git config user.email` was written into
+  that file.
+
+The kit's hook hands a commit on to the hooks folder `fetchproof.previousHooksPath` records in the global config, or
+else to the repository's own hooks (ADR-0112, ADR-0113), so an operator's hook - the previous pre-commit, or a
+template's - ran in the tests' scratch repositories, and a test went red wherever it failed in an empty repository:
+shown for HOMEDRIVE and HOMEPATH, `Home`, XDG_CONFIG_HOME, GIT_CONFIG_GLOBAL and GIT_TEMPLATE_DIR, each with a
+stand-in hook that exits 7. The runner's help ("none of this machine's settings"), this record's first Consequence and
+CONTEXT.md's term were untrue on Windows.
+
+1. **git's names are removed, in any letter case, on every platform**, as the keys are: XDG_CONFIG_HOME,
+   GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM, GIT_CONFIG, GIT_CONFIG_COUNT and every GIT_CONFIG_KEY_<n> and
+   GIT_CONFIG_VALUE_<n>, and GIT_TEMPLATE_DIR. git then reads the scratch home's files, the host's system config, and
+   the template a config it reads names, or its own.
+2. **The home's names are written in upper case**, every other spelling removed first: HOME and USERPROFILE, and on
+   Windows APPDATA, LOCALAPPDATA and now HOMEDRIVE and HOMEPATH, which name the scratch home too.
+3. **What stays, and what is not covered.** The system config and GIT_CONFIG_NOSYSTEM stay: the first is the host's
+   git as installed, as PATH is the host's, and the second can only take a file away. A checkout git trusts only
+   through a `safe.directory` these names gave it is now one git refuses under the runner - repo-hygiene reports it
+   UNSUP, GIT-CANNOT-READ-CHECKOUT - as a checkout trusted only through `~/.gitconfig` already was. Not covered: the
+   account's own folder, which node gives a child whose HOME - on Windows, USERPROFILE - is unset, empty or not
+   absolute, and which the kit's `homeDir` and the commit hook then take (ADR-0072). On Linux and macOS hook.test's
+   tests of an unset and an empty HOME run the hook with that folder as its home, so a kit deployed there is the one
+   the hook runs; with HOME empty, which the hook's sh has exported, the hook sets HOME to that folder, and its
+   hand-on's git reads that folder's `~/.gitconfig` - by reading; no such host was run. There the decision's "no ...
+   deployed kit ... of the operator's is read", the first Consequence and "A test that needs the real home must say so
+   by name; none does today" are untrue of those two tests, and only the second of them says so by name.
+4. **Pinned as it runs** (`test/selftest-cli.test.mjs`): a scratch runner is given a stand-in behind each name - some
+   spelled in other letter cases - HOMEDRIVE and HOMEPATH at a folder holding a `.gitconfig`, and HOME spelled `Home`;
+   its one test asks git for the stand-ins' key with HOME and without, directly and under sh, and lets `git init` copy
+   a template. git reads none of them, HOME is the only spelling of HOME, on Windows HOMEDRIVE and HOMEPATH name the
+   scratch home, and none of git's names is left in any case. Each stand-in behind a git name, and on Windows the
+   pair's, is first shown to be read by git under its own name.
+5. **The words** (finding 3). The runner's comments said the scratch home is made in the folder the temp check tried,
+   and that no test runs in the operator's own home. When the temp folder is inside this checkout the harness makes
+   the run's scratch, the home included, in the platform default (`scratchBase`), which the check does not try, and a
+   default that cannot be used stops the run at the home with a Node stack, exit 1; and item 3's folder is reached.
+   The comments say so now; the refusal names the folder, its error and the fix, and no longer that the scratch home is
+   made there; item 1 of the amendment of 2026-11-14 and the CHANGELOG's entry are corrected in place.
+
+Rejected:
+
+- **Delete HOMEDRIVE and HOMEPATH** (the review's other way). It works on Windows - libuv refills a child's missing
+  pair from this process, finds none, and git and its sh then take USERPROFILE - but moved, the pair names the scratch
+  home for every program that reads it, not only for those whose fallback is the right one.
+- **The names in the harness's LEAKED_GIT_CONTEXT** (the review's other place). That list holds what redirects git to
+  another repository, removed by its exact name and announced as such; these redirect its configuration, and the
+  runner is where names are judged in any letter case and where the home is made.
+- **GIT_CONFIG_NOSYSTEM=1 for the run.** It changes what every git in the suite reads - Git for Windows' system config
+  sets `core.autocrlf` - and the system config describes the host, as PATH does.
+- **A scratch account folder for the two hook tests.** Their premise is the hook finding a home without HOME
+  (ADR-0072), which node takes from the account, and no variable moves.
