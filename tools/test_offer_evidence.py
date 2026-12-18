@@ -1,6 +1,9 @@
 import unittest
 import datetime
-from offer_evidence import gaps
+if __package__:
+    from .offer_evidence import gaps
+else:
+    from offer_evidence import gaps
 
 
 class Review(unittest.TestCase):
