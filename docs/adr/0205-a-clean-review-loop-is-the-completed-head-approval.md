@@ -35,7 +35,9 @@ a judgment.
 2. **What stays.** The approval is still tied to one head and lapses on any change to it (the loop
    goes back to the reviewer). Every other merge condition holds: the gate equals the baseline,
    the readiness script, the kit's commit gate, a green suite, `preflight` exit 0, and never
-   `--admin`, `--auto`, `--no-verify` or a force-push. The other owner stops in the Fetchproof
+   `--admin`, `--auto`, `--no-verify` or a force-push. The loop approves and does not merge:
+   the merge is still `merge-protocol.md` sections 5-7, and a merge step of the loop's own runs
+   only through them (break-test of PR #444). The other owner stops in the Fetchproof
    note (the Mandate, money, secrets, destructive acts, Critical or S1 findings) are unchanged.
 3. **The summary still ships.** The merge summary, "Stale, not relied on" included, is posted on
    the pull request before the merge instead of waiting for "stale acknowledged".

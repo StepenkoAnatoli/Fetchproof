@@ -230,8 +230,10 @@ present. A gap outside the task statement is reported, never fixed on the way th
 **The merge approval is a clean review loop** (the owner, 2026-12-20, ADR-0205). Open the pull
 request as `references/merge-protocol.md` says (sections 1-4), then run the owner's pull-request review loop (his review-loop skill, which the kit does not ship; without it there is no approval, and Stage 8 ends BLOCKED at the open pull request with Next action "awaiting owner: review-loop skill missing" - never a substitute loop): an external reviewer is asked to review the PR and every finding is fixed until it finds nothing, then break-test runs on that exact head and its fixes go back to the reviewer. When the
 reviewer and break-test are both clean on the same head SHA, that clean pass is the owner's
-approval of that head: merge it with the repository's method and `--match-head-commit <sha>`,
-after the governing Fetchproof note's conditions hold on it. Any change to the head lapses the
+approval of that head. It approves; it does not merge: the merge is still
+`references/merge-protocol.md` sections 5-7 on that head (the readiness script, the lead's
+checks, the governing Fetchproof note's conditions, the repository's method and
+`--match-head-commit <sha>`), and a merge step of the loop's own runs only through them. Any change to the head lapses the
 approval and sends the loop back to the reviewer. After the merge, fetch the base, confirm the
 merge commit is there, confirm the base is green, remove the run's branches and worktrees, and
 record the merge commit in `RUN.md`. The loop's own stops (its round cap, a disputed finding
