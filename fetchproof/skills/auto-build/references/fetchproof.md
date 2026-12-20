@@ -49,8 +49,8 @@ approved Mandate and the evidence - is recorded under "Decisions and assumptions
 owner can overrule it.
 
 Use authorization already recorded in the session for the same unchanged action and
-artifact; do not repeatedly ask for it. A changed Mandate and an unapproved completed
-head still require their own replies. At an unanswered required stop, end the turn;
+artifact; do not repeatedly ask for it. A changed Mandate still requires its own reply, and
+an unapproved completed head its own clean review loop (ADR-0205). At an unanswered required stop, end the turn;
 silence and elapsed time never supply that reply.
 
 The standing mandate may still pre-answer *preferences* (branch names, merge method, audit

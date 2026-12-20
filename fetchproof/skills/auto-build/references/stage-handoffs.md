@@ -116,7 +116,7 @@ it implements from. The unit reviewer checks the unit against those rows as well
 
 **Adaptation:** lead-orchestrator asks for explicit approval before merging and before expanding
 scope. The Mandate approves work inside the task statement, while merge still requires
-the owner's separate reply for the completed head. Scope beyond the task statement,
+the separate completed-head approval (a clean review loop, ADR-0205). Scope beyond the task statement,
 invariant changes, data deletion, production changes and force-pushes remain owner stops.
 At any unanswered required stop, record "awaiting owner" and end the turn, including
 an unattended run. A changed Mandate requires fresh approval.

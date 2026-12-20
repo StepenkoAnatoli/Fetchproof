@@ -3,7 +3,8 @@
 - **Date:** 2026-12-20
 - **Status:** accepted
 - **Area:** `fetchproof/skills/auto-build/` (`SKILL.md`, `references/merge-protocol.md`,
-  `references/fetchproof.md`, `references/mandate.md`, `references/stage-handoffs.md`),
+  `references/fetchproof.md`, `references/mandate.md`, `references/stage-handoffs.md`,
+  `assets/claude-md-auto-build-mandate.md`),
   `fetchproof/skills/skill-router/SKILL.md` (one row)
 - **Order:** the owner, 2026-12-20: whenever a pull request is ready, the agent asks an external
   reviewer to review it, fixes every finding and asks again until the reviewer finds nothing,

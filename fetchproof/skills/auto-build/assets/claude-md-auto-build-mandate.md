@@ -1,4 +1,4 @@
-<!-- Modified by Fetchproof: ADR-0146 Mandate-wait correction and 2026-10-08 corrections to merge intent, budgets, unanswered questions and owner stops. ADR-0186 (2026-10-20) renamed the kit here too, with the paths and variables that spelled its old name. Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
+<!-- Modified by Fetchproof: ADR-0146 Mandate-wait correction and 2026-10-08 corrections to merge intent, budgets, unanswered questions and owner stops. ADR-0186 (2026-10-20) renamed the kit here too, with the paths and variables that spelled its old name. ADR-0205 (2026-12-20): a clean pass of the owner's review loop is the completed-head approval. Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
 ## Auto-build mandate
 - Default reply offered for bounded tasks: GO MERGE (merge intent; the run still waits for the owner's reply)
 - Architectural tasks: wait
@@ -17,6 +17,6 @@
 - Label observed / inferred / assumed. Build only on observed.
 - "Verified" means you ran it and read the output; otherwise write Untested and say how to test it.
 - If something went wrong, lead with it: what, impact, cause, fix, how verified.
-- Batch questions at the next owner stop. The current Mandate, consequential stops and completed-head merge each require the applicable reply; no standing preference or timeout supplies it. Reuse consent already recorded for an unchanged action.
-- Record the full completed-head SHA and merge reply verbatim in MANDATE.md and RUN.md. A changed head lapses approval.
+- Batch questions at the next owner stop. The current Mandate and consequential stops each require the applicable reply, and the completed-head merge a clean pass of the owner's review loop on that head (ADR-0205); no standing preference or timeout supplies either. Reuse consent already recorded for an unchanged action.
+- Record the full completed-head SHA and the review loop's clean result in MANDATE.md and RUN.md. A changed head lapses approval.
 - No reassurance, no praise, no padding. Result, evidence, open items, next step.
