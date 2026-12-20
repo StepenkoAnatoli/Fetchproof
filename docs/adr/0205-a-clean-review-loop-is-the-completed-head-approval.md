@@ -47,10 +47,22 @@ a judgment.
    BLOCKED with Next action "awaiting owner".
 5. **The kit names no reviewer** (ADR-0012). The loop's steps, and which reviewer it asks, live in
    the owner's own review-loop skill outside the kit; the kit's text says "an external reviewer".
+6. **`GO` holds, `GO MERGE` merges** (the owner, 2026-12-20, answering the break-test of PR
+   #444, N1). A Mandate reply of `GO` still holds the merge after a clean loop: Stage 8 ends at
+   the open pull request with Next action "awaiting owner: merge <completed-head-sha>", and the
+   report says the Mandate held it. `GO MERGE` records merge intent; the clean loop on the
+   completed head approves that head, and the merge then runs per `merge-protocol.md`, readiness
+   checks included, with no separate typed reply. Inside a Fetchproof project a standing
+   mandate's `GO MERGE` or `Merge: allowed` is no longer read as `GO`, so Fetchproof runs can
+   merge on a clean loop; every other Fetchproof condition and stop stays. *Why:* `GO` stays the
+   owner's way to hold one run - he chooses at the Mandate, before any code exists, whether this
+   run may merge on its own; without the distinction a clean loop would merge every run, and
+   reading a standing `GO MERGE` as `GO` would leave no Fetchproof run that ever merges on it.
 
 ## Consequences
 
-- An auto-build run that reaches Stage 8 with a clean loop merges without a typed reply.
+- An auto-build run under `GO MERGE` that reaches Stage 8 with a clean loop merges without a
+  typed reply; under `GO` it stops at the open pull request, the merge held for the owner.
 - A run without the review-loop skill installed has no way to obtain the approval: Stage 8 ends
   BLOCKED at the open pull request ("awaiting owner: review-loop skill missing"), and no
   substitute loop stands in for it; `references/stage-handoffs.md` lists it among the missing

@@ -72,8 +72,9 @@ gh pr create --base <base> --head <working-branch> --title "<type>(<scope>): <su
 ```
 
 Record the pull request number and URL in `RUN.md` and the stage table. Under `GO`, the stage
-holds the merge: Next action "awaiting owner: merge <completed-head-sha>",
-and the report says the merge was held by the Mandate.
+holds the merge, even after a clean review loop: Next action "awaiting owner: merge <completed-head-sha>",
+and the report says the merge was held by the Mandate. Under `GO MERGE`, a clean review loop
+on the completed head approves it (ADR-0205) and the stage continues to section 4.
 
 If the host, the branch protection or the CI appends further checks only after a pull request
 exists, those checks are part of the gate from this point.

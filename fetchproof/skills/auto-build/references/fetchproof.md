@@ -40,7 +40,7 @@ mandate - when any of these holds:
 | the kit's gate fails, the suite is red, `handoff` fails, `doctor` is not READY | a red result stops work |
 | break-test or an audit reports a Critical or S1 finding | the owner decides if it ships |
 | a research claim the design rests on proves wrong, or a fact is missing | the plan changed under the run |
-| the merge | the owner's word for the exact head commit: since 2026-12-20, a clean pass of his review loop on that head (see Stage 8, ADR-0205) |
+| the merge | the owner's word for the exact head commit: since 2026-12-20, under `GO MERGE` a clean pass of his review loop on that head (see Stage 8, ADR-0205); under `GO` the merge stays held for him |
 
 At a stop the run writes `RUN.md` (state, what it found, the question, Next action
 "awaiting owner") and **ends its turn**. It does not continue on a guess, and it does not
@@ -196,8 +196,10 @@ And:
 > the approval lapses on any change to the head, and the merge uses `--match-head-commit` after
 > the gate, the suite and `preflight` pass on it.
 
-A standing mandate's `GO MERGE` or `Merge: allowed` is read as `GO`. The merge needs the
-owner's word, and that word approves **one head commit**:
+A standing mandate's `GO MERGE` or `Merge: allowed` records merge intent, as the owner's
+`GO MERGE` does; since ADR-0205 it is no longer read as `GO`, so a clean review loop may approve
+the head. It never approves a head itself, and a Mandate reply of `GO` still holds the merge.
+The merge needs the owner's word, and that word approves **one head commit**:
 
 1. **Ask.** Stage 8 stops at the open pull request and sends the merge summary: the PR, its
    **head commit** (full sha), the checks, the gate, the suite, `preflight`, the findings,

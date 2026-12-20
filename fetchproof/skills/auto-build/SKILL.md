@@ -22,7 +22,8 @@ and design are on disk. Inside a Fetchproof project, the run also stops for the 
 decisions listed in `references/fetchproof.md`. **Completed-head approval**, wherever this
 skill or its references name it, is a clean pass of the owner's pull-request review loop on
 that exact head: an external reviewer finds nothing, then break-test finds nothing (the owner,
-2026-12-20, ADR-0205). The run does not wait for a typed reply to merge.
+2026-12-20, ADR-0205). Under `GO MERGE` the run does not wait for a typed reply to merge;
+`GO` still holds the merge for the owner.
 
 This skill is a conductor. Each stage is performed by a skill that already owns that discipline,
 and auto-build adds only what none of them has: the stage order, the handoffs between them, the
@@ -53,7 +54,7 @@ Three directives govern every stage, in this order of precedence:
 | 5     | Build                  | lead-orchestrator Phases 2–5                      | units integrated, reviewed, documented; findings dispositioned | No             |
 | 6     | Harden                 | break-test on the integrated branch               | break-test report; fixes cherry-picked as their own commits | No                |
 | 7     | Audit                  | gap-audit, scoped to the task's outputs           | audit report; in-scope gaps fixed through fix briefs        | No                |
-| 8     | Deliver and merge      | Lead; `references/merge-protocol.md`              | PR; the review loop's clean head SHA; merge record           | No: a clean review loop is the approval (ADR-0205) |
+| 8     | Deliver and merge      | Lead; `references/merge-protocol.md`              | PR; the review loop's clean head SHA; merge record           | No under `GO MERGE`: a clean review loop is the approval (ADR-0205); under `GO`, yes: the merge is held |
 | 9     | Validate and report    | Lead; four-dimension-audit as the last reviewer   | `TRACEABILITY.md`; `REPORT.md`; `RUN.md` COMPLETE           | No                |
 
 A stage starts only when the previous stage's deliverable exists on disk and is recorded in
@@ -172,8 +173,8 @@ the requirements, the design with its assumptions and decision records, the work
 the merge policy, the budgets, the stop-list, and every blocking question collected from Stages
 1–3. Then stop and wait.
 
-The user replies `GO` (build and open the pull request) or `GO MERGE` (the same, with merge
-intended after its conditions and the separate completed-head approval), or
+The user replies `GO` (build and open the pull request, hold the merge) or `GO MERGE` (the same,
+with merge intended after its conditions and a clean review loop on the completed head), or
 `STOP AFTER DESIGN` when the research and the design were the point and no code is wanted. Any
 other reply is a correction to incorporate and present again, not an approval. Save the message and the
 reply as `MANDATE.md` in the run folder. A corrected Mandate needs fresh approval before
@@ -236,7 +237,9 @@ checks, the governing Fetchproof note's conditions, the repository's method and
 `--match-head-commit <sha>`), and a merge step of the loop's own runs only through them. Any change to the head lapses the
 approval and sends the loop back to the reviewer. After the merge, fetch the base, confirm the
 merge commit is there, confirm the base is green, remove the run's branches and worktrees, and
-record the merge commit in `RUN.md`. The loop's own stops (its round cap, a disputed finding
+record the merge commit in `RUN.md`. Under a Mandate of `GO` the merge is held even after a clean
+loop: the stage ends at the open pull request with Next action "awaiting owner: merge
+<completed-head-sha>", and the report says the Mandate held the merge. The loop's own stops (its round cap, a disputed finding
 raised again, a decision break-test leaves to the owner) end the stage BLOCKED with Next action
 "awaiting owner".
 

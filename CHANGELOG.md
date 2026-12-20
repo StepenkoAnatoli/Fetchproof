@@ -7,8 +7,9 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 - **Changed: auto-build merges on a clean review loop, not a typed reply** (the owner, 2026-12-20). The
   completed-head approval is now a clean pass of the owner's pull-request review loop on that head - an
-  external reviewer finds nothing, then break-test finds nothing - and Stage 8 merges it with
-  `--match-head-commit`. The approval still lapses on any change to the head, the merge summary is posted on
+  external reviewer finds nothing, then break-test finds nothing - and under a `GO MERGE` Mandate Stage 8 merges
+  it with `--match-head-commit`; `GO` still holds the merge, and inside a Fetchproof project a standing
+  `GO MERGE` is no longer read as `GO`. The approval still lapses on any change to the head, the merge summary is posted on
   the pull request, and every other condition and owner stop is unchanged. Skill text only (ADR-0205).
 - **Fixed: the remote watch ends at its deadline, even with a poll in flight** (independent audit 2026-11-04,
   F06). `waitForRun` checked its deadline only once a poll had answered: a request that never answered - no

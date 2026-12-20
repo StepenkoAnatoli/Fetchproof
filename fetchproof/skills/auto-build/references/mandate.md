@@ -88,9 +88,9 @@ above. These stop the run and ask.
 2. ...
 
 ## Reply
-`GO` - build, open the pull request, hold the merge.
-`GO MERGE` - build and open the pull request; merge is intended, but still needs the
-owner's separate reply approving its completed head and the required checks.
+`GO` - build, open the pull request, hold the merge, even after a clean review loop.
+`GO MERGE` - build and open the pull request; merge is intended, and a clean pass of the
+owner's review loop on its completed head approves that head; the required checks still hold.
 Corrections require a revised Mandate and fresh approval; an earlier reply does not
 approve changed design. An unanswered question or required stop stays awaiting owner.
 ```
@@ -99,8 +99,8 @@ approve changed design. An unanswered question or required stop stays awaiting o
 
 | Reply                         | Meaning                                                                           |
 |-------------------------------|-----------------------------------------------------------------------------------|
-| `GO`                          | Approves the current design and in-scope build; Stage 8 holds the merge for the owner's completed-head reply |
-| `GO MERGE`                    | Approves the same build and records merge intent; it does not approve a future head |
+| `GO`                          | Approves the current design and in-scope build; Stage 8 holds the merge at the open pull request, clean review loop or not - the owner's way to hold one run |
+| `GO MERGE`                    | Approves the same build and records merge intent; it does not approve a future head - a clean review loop on the completed head does, and the merge then runs per `merge-protocol.md` |
 | `GO` or `GO MERGE` + corrections | Present the corrected Mandate and wait for fresh approval; a correction is not approval of the revision |
 | `STOP AFTER DESIGN`           | Stages 5–9 do not run; the run ends COMPLETE with the research, requirements and design delivered. For a user who wanted the thinking, not the code |
 | Anything else                 | Not an approval. Incorporate what it says; present again                           |
@@ -133,7 +133,7 @@ A project that runs auto-build often can record the stable decisions in its agen
 
 ```markdown
 ## Auto-build mandate
-- Default reply offered for bounded tasks: GO MERGE (merge intent; the run still waits for the owner's reply)
+- Default reply offered for bounded tasks: GO MERGE (merge intent; the run still waits for the owner's Mandate reply)
 - Architectural tasks: wait
 - Base branch: main; working branch pattern: auto/<slug>
 - Merge method: repository default; delete branch after merge: yes; wait for base CI: yes
@@ -151,7 +151,7 @@ These lines record preferences; they remove no required owner stop:
 
 | Line                          | Stop it removes                                      | What it trades away                                           |
 |-------------------------------|------------------------------------------------------|---------------------------------------------------------------|
-| Default reply `GO MERGE`      | none - it is the reply offered; the Mandate wait holds | nothing: the user still replies, and may correct the design |
+| Default reply `GO MERGE`      | none - it is the reply offered; the Mandate wait holds | nothing: the user still replies, may correct the design, or replies `GO` to hold the merge |
 | `Unanswered owner questions: wait` | none | the run waits for an actual reply |
 | `Design-change gaps: record`  | none | record the gap; dependent work waits for approval of the changed design |
 | `Queue: ...`                  | the "what next?" question on a bare invocation       | the user's choice of order; the queue's order is used         |
@@ -165,7 +165,8 @@ Mandate. List every preference the lines settled under "Decisions made without a
 **Stops no standing mandate removes**, so the user knows which ones to expect:
 
 - the Mandate itself, every run, and a corrected Mandate;
-- the merge, approved separately for the completed head; a changed head lapses that approval;
+- the merge, approved separately for the completed head (a clean review loop under `GO MERGE`;
+  under `GO` it stays held for the owner); a changed head lapses that approval;
 
 - the stop-list (section 3): scope beyond the task, invariants, data deletion, production,
   real services, force-push, gate bypass, foreign pull requests, budget overrun;

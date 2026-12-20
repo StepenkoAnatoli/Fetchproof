@@ -80,7 +80,7 @@ carry the `cite-in-code` and `contract-tests` rules (lead-orchestrator's
 | a constant, endpoint, limit or schema field that came from the research | `cite-in-code` |
 | tests that hold the code to the brief | `contract-tests` |
 | multi-unit work, parallel agents | `lead-orchestrator`, optional, only for independent units that need parallel agents (on a builder, its Phase 1b becomes `fact-request`) |
-| idea to merged pull request in one run | `auto-build`, run as its `references/fetchproof.md` says: Stage 0 starts from this table, on a builder its research stage becomes `fact-request`, and it asks the owner and stops at every decision that is his - the Mandate, money, secrets, anything destructive or critical; the merge waits for a clean pass of the owner's review loop on the head (ADR-0205) |
+| idea to merged pull request in one run | `auto-build`, run as its `references/fetchproof.md` says: Stage 0 starts from this table, on a builder its research stage becomes `fact-request`, and it asks the owner and stops at every decision that is his - the Mandate, money, secrets, anything destructive or critical; the merge waits for a clean pass of the owner's review loop on the head under `GO MERGE`, and stays held under `GO` (ADR-0205) |
 | the structure of the diff just written | `architecture-pass` |
 | friction across a subsystem | `improve-codebase-architecture` |
 | will the build or CI break | `break-test` (on a builder, its Fetchproof step becomes `fact-request`) |
