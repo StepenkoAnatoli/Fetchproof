@@ -1,6 +1,9 @@
 # The Mandate
 
-<!-- Modified by Fetchproof: ADR-0146 standing-mandate corrections and 2026-10-08 corrections to approval summaries, reply/default tables and saved consent. ADR-0186 (2026-10-20) renamed the kit here too, with the paths and variables that spelled its old name. Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc; Architectural tasks: proceed remains withdrawn. -->
+> Completed-head approval, wherever this file names it, is a clean pass of the owner's
+> pull-request review loop on that head, not a typed reply (the owner, 2026-12-20, ADR-0205).
+
+<!-- Modified by Fetchproof: ADR-0146 standing-mandate corrections and 2026-10-08 corrections to approval summaries, reply/default tables and saved consent. ADR-0186 (2026-10-20) renamed the kit here too, with the paths and variables that spelled its old name. ADR-0205 (2026-12-20): a clean pass of the owner's review loop is the completed-head approval. Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc; Architectural tasks: proceed remains withdrawn. -->
 
 The Mandate presents the current design for the owner's approval. Inside a Fetchproof
 project, `fetchproof.md` also requires the owner's reply at consequential stops and a

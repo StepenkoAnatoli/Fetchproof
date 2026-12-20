@@ -1,12 +1,12 @@
 ---
 name: "auto-build"
-description: Take a task from idea to a reviewed pull request and an owner-approved merge. Researches external facts through Fetchproof, writes traceable requirements, presents the Mandate for design approval, builds with lead-orchestrator, hardens with break-test and audits with gap-audit. Inside a Fetchproof project, references/fetchproof.md governs owner stops and a separate approval of the completed head; an early GO MERGE or standing preference cannot approve a future commit. Use for "auto-build", "build this end to end", "research and build", "implement this and open the PR", or "continue the auto-build". Composes the installed skills and reports research-to-code traceability. Skip one-step edits, questions, and work with no code to deliver.
+description: Take a task from idea to a reviewed pull request and a merge approved by a clean review loop. Researches external facts through Fetchproof, writes traceable requirements, presents the Mandate for design approval, builds with lead-orchestrator, hardens with break-test and audits with gap-audit. Inside a Fetchproof project, references/fetchproof.md governs owner stops; the completed head is approved only by a clean pass of the owner's review loop on it, never by an early GO MERGE or a standing preference. Use for "auto-build", "build this end to end", "research and build", "implement this and open the PR", or "continue the auto-build". Composes the installed skills and reports research-to-code traceability. Skip one-step edits, questions, and work with no code to deliver.
 compatibility: Any coding agent with shell, file and git access. GitHub merging uses the gh CLI; without it the run stops at an open pull request and says so. Fetchproof must be deployed at ~/.agents/fetchproof (or FETCHPROOF_HOME) for any task that depends on facts outside the repository. Sub-agents are used when the environment offers them; otherwise the stages run sequentially with the roles kept distinct.
 metadata:
   version: "1.0"
   origin: Auto-Build Mode (research-to-production autonomous builder), 2026-10-04
 ---
-<!-- Modified by Fetchproof: ADR-0146 adaptations and 2026-10-08 approval-summary corrections (description, purpose, stage table, research/design handoffs, Mandate, merge and stop summaries), plus ADR-0150 complete-review guidance. ADR-0186 (2026-10-20) renamed the kit here too, with the paths and variables that spelled its old name. On 2026-10-22 the ledger reference was returned to lead-orchestrator's `references/run-ledger.md`, as received, once lead-orchestrator 2.0 shipped it (ADR-0190). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
+<!-- Modified by Fetchproof: ADR-0146 adaptations and 2026-10-08 approval-summary corrections (description, purpose, stage table, research/design handoffs, Mandate, merge and stop summaries), plus ADR-0150 complete-review guidance. ADR-0186 (2026-10-20) renamed the kit here too, with the paths and variables that spelled its old name. On 2026-10-22 the ledger reference was returned to lead-orchestrator's `references/run-ledger.md`, as received, once lead-orchestrator 2.0 shipped it (ADR-0190). On 2026-12-20 the owner made a clean pass of his pull-request review loop the completed-head approval (ADR-0205: description, purpose, stage table, Stage 8, stop conditions). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
 
 Inside a Fetchproof project, `references/fetchproof.md` governs this run; where it and this
 file differ, it wins.
@@ -19,8 +19,10 @@ Move a task through **research → requirements → design → build → test �
 pull request → merge → report** without the user doing ordinary engineering work, and without
 the agent ever building on a guess. The user approves the **Mandate** after the research
 and design are on disk. Inside a Fetchproof project, the run also stops for the owner's
-decisions listed in `references/fetchproof.md`, including approval of the completed
-head before merge.
+decisions listed in `references/fetchproof.md`. **Completed-head approval**, wherever this
+skill or its references name it, is a clean pass of the owner's pull-request review loop on
+that exact head: an external reviewer finds nothing, then break-test finds nothing (the owner,
+2026-12-20, ADR-0205). The run does not wait for a typed reply to merge.
 
 This skill is a conductor. Each stage is performed by a skill that already owns that discipline,
 and auto-build adds only what none of them has: the stage order, the handoffs between them, the
@@ -51,7 +53,7 @@ Three directives govern every stage, in this order of precedence:
 | 5     | Build                  | lead-orchestrator Phases 2–5                      | units integrated, reviewed, documented; findings dispositioned | No             |
 | 6     | Harden                 | break-test on the integrated branch               | break-test report; fixes cherry-picked as their own commits | No                |
 | 7     | Audit                  | gap-audit, scoped to the task's outputs           | audit report; in-scope gaps fixed through fix briefs        | No                |
-| 8     | Deliver and merge      | Lead; `references/merge-protocol.md`              | PR; approved head and owner reply; merge record             | **Yes: completed head** |
+| 8     | Deliver and merge      | Lead; `references/merge-protocol.md`              | PR; the review loop's clean head SHA; merge record           | No: a clean review loop is the approval (ADR-0205) |
 | 9     | Validate and report    | Lead; four-dimension-audit as the last reviewer   | `TRACEABILITY.md`; `REPORT.md`; `RUN.md` COMPLETE           | No                |
 
 A stage starts only when the previous stage's deliverable exists on disk and is recorded in
@@ -225,16 +227,16 @@ present. A gap outside the task statement is reported, never fixed on the way th
 
 ### Stage 8: Deliver and merge
 
-Follow `references/merge-protocol.md` exactly. In outline: commit the research projects (with
-their ledgers, `git add -f`), the run folder and the work on the working branch; write the pull
-request from lead-orchestrator's template; open it against the Mandate's base branch; then, under
-the governing Fetchproof note, wait for every required check, run `scripts/pr-readiness.sh`,
-and present the completed head, verification results and cautions for the owner's reply.
-Record that reply and its full SHA in `MANDATE.md` and `RUN.md`. Any head change lapses
-the approval. Recheck the exact approved head and merge with the repository's method and
-`--match-head-commit`; the command protects against movement but does not establish consent.
-After the merge, fetch the base, confirm the merge commit is there, confirm the base is green,
-remove the run's branches and worktrees, and record the merge commit in `RUN.md`.
+**The merge approval is a clean review loop** (the owner, 2026-12-20, ADR-0205). Open the pull
+request as `references/merge-protocol.md` says (sections 1-4), then run the owner's pull-request review loop (his review-loop skill, where installed): an external reviewer is asked to review the PR and every finding is fixed until it finds nothing, then break-test runs on that exact head and its fixes go back to the reviewer. When the
+reviewer and break-test are both clean on the same head SHA, that clean pass is the owner's
+approval of that head: merge it with the repository's method and `--match-head-commit <sha>`,
+after the governing Fetchproof note's conditions hold on it. Any change to the head lapses the
+approval and sends the loop back to the reviewer. After the merge, fetch the base, confirm the
+merge commit is there, confirm the base is green, remove the run's branches and worktrees, and
+record the merge commit in `RUN.md`. The loop's own stops (its round cap, a disputed finding
+raised again, a decision break-test leaves to the owner) end the stage BLOCKED with Next action
+"awaiting owner".
 
 Never: force-push, `--no-verify`, an admin override of branch protection, approving a review
 with the user's own account, merging a pull request this run did not open, or merging with a leg
@@ -291,7 +293,7 @@ and the report says what was not verified. Anything less is a checkpoint, report
 
 Stop and report rather than continue when: the kit cannot reach `READY` and the task needs
 external facts; the Mandate is not approved; a research project is INCOMPLETE or BLOCKED; a unit
-has used both retries; completed-head merge approval is absent or has lapsed; the base branch moved and the rebase touched reviewed units (re-review
+has used both retries; the review loop stopped without a clean pass on the head; the base branch moved and the rebase touched reviewed units (re-review
 first); a required check cannot be satisfied from here; or the stop-list is hit. A stop is
 written to `RUN.md` with an accurate Next action; a partial run reported as complete is a defect.
 

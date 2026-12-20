@@ -1,10 +1,17 @@
 # Merge Protocol
 
-<!-- Modified by Fetchproof: ADR-0146 head-pinned command and 2026-10-08 corrections to entry conditions, consent, resumed/moved heads and follow-up merges. ADR-0186 (2026-10-20) renamed the kit here too, with the paths and variables that spelled its old name. Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
+<!-- Modified by Fetchproof: ADR-0146 head-pinned command and 2026-10-08 corrections to entry conditions, consent, resumed/moved heads and follow-up merges. ADR-0186 (2026-10-20) renamed the kit here too, with the paths and variables that spelled its old name. ADR-0205 (2026-12-20): a clean pass of the owner's review loop is the completed-head approval. Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
 
 Stage 8 of auto-build. The pull request is the run's delivery; the merge is the one irreversible
 action in the run, so it has the strictest entry conditions and the most explicit record. The
 protocol is written for GitHub and the `gh` CLI; section 8 covers other hosts.
+
+> **The merge approval is a clean review loop** (the owner, 2026-12-20, ADR-0205). Where this
+> file says to present the completed head, wait for the owner's reply or record it, run
+> the owner's pull-request review loop (his review-loop skill, where installed): an external reviewer is asked to review the PR and every finding is fixed until it finds nothing, then break-test runs on that exact head and its fixes go back to the reviewer, and record the clean head SHA. A clean pass of
+> both on one head is the owner's approval of that head; any change to the head lapses it.
+> Every other condition here still holds: the gate equals the baseline, the readiness script,
+> `--match-head-commit`, and never `--admin`, `--auto` or a force-push.
 
 ## Contents
 

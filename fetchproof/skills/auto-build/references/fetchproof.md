@@ -40,7 +40,7 @@ mandate - when any of these holds:
 | the kit's gate fails, the suite is red, `handoff` fails, `doctor` is not READY | a red result stops work |
 | break-test or an audit reports a Critical or S1 finding | the owner decides if it ships |
 | a research claim the design rests on proves wrong, or a fact is missing | the plan changed under the run |
-| the merge | the owner's word, for the exact head commit he saw (see Stage 8) |
+| the merge | the owner's word for the exact head commit: since 2026-12-20, a clean pass of his review loop on that head (see Stage 8, ADR-0205) |
 
 At a stop the run writes `RUN.md` (state, what it found, the question, Next action
 "awaiting owner") and **ends its turn**. It does not continue on a guess, and it does not
@@ -187,6 +187,14 @@ And:
 - Without `gh`, the run stops at a pushed branch or a patch, as the SKILL.md says.
 
 ### The merge approval is tied to the head commit
+
+> **Since 2026-12-20 (the owner, ADR-0205) the owner's word is a clean review loop.** Steps 1
+> and 2 below - send the summary, record his reply - are done by running the owner's pull-request review loop (his review-loop skill, where installed): an external reviewer is asked to review the PR and every finding is fixed until it finds nothing, then break-test runs on that exact head and its fixes go back to the reviewer. A clean pass of both on one
+> head SHA is his approval of that head, recorded in `MANDATE.md` and `RUN.md` with the SHA;
+> the summary of step 1, "Stale, not relied on" included, goes on the pull request as a comment
+> before the merge instead of waiting for "stale acknowledged". Steps 3 and 4 hold as written:
+> the approval lapses on any change to the head, and the merge uses `--match-head-commit` after
+> the gate, the suite and `preflight` pass on it.
 
 A standing mandate's `GO MERGE` or `Merge: allowed` is read as `GO`. The merge needs the
 owner's word, and that word approves **one head commit**:

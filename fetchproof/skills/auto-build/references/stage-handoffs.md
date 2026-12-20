@@ -1,6 +1,9 @@
 # Stage Handoffs
 
-<!-- Modified by Fetchproof on 2026-10-08: approval handoffs and unattended owner stops align with the governing Fetchproof note and ADR-0146; ADR-0150 adds complete-review/Git-ownership handoff guidance. ADR-0186 (2026-10-20) renamed the kit here too, with the paths and variables that spelled its old name. Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
+> Completed-head approval, wherever this file names it, is a clean pass of the owner's
+> pull-request review loop on that head, not a typed reply (the owner, 2026-12-20, ADR-0205).
+
+<!-- Modified by Fetchproof on 2026-10-08: approval handoffs and unattended owner stops align with the governing Fetchproof note and ADR-0146; ADR-0150 adds complete-review/Git-ownership handoff guidance. ADR-0186 (2026-10-20) renamed the kit here too, with the paths and variables that spelled its old name. ADR-0205 (2026-12-20): a clean pass of the owner's review loop is the completed-head approval. Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
 
 How auto-build hands each stage to the skill that owns it, what that skill must leave behind
 before the next stage may start, where auto-build adapts the skill's rules (and why), and what
