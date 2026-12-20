@@ -44,6 +44,10 @@ auto-build's references/requirements-and-traceability.md. On 2026-10-22 (ADR-019
 break-test's SKILL.md and references/probe-recipes.md took one lesson, a sentence and a
 table row, from the owner's claude.ai account copy of break-test, and auto-build's SKILL.md
 again names lead-orchestrator's references/run-ledger.md for the run ledger, as received.
+On 2026-12-20 (ADR-0205), auto-build's SKILL.md, references/mandate.md,
+references/merge-protocol.md, references/stage-handoffs.md and
+assets/claude-md-auto-build-mandate.md took the owner's decision that a clean pass of his
+pull-request review loop is the completed-head approval.
 
 lead-orchestrator is version 2.0, the same author's later text of the skill SkillsMDs held
 as 1.x. It was received on 2026-10-22 from the owner's claude.ai account copy (dated
@@ -56,8 +60,9 @@ are as received. The skill's own integration reference is not shipped.
 Each changed file says so at its top. The adaptations are listed in
 docs/adr/0146-the-kit-ships-a-skill-set-and-a-role-aware-router.md, the complete-review
 clarification in docs/adr/0150-complete-review-and-git-corpus-ownership-in-builder-handoffs.md,
-and the 2026-10-22 changes in
-docs/adr/0190-the-kit-vendors-lead-orchestrator-2-and-break-tests-parallel-shell-lesson.md.
+the 2026-10-22 changes in
+docs/adr/0190-the-kit-vendors-lead-orchestrator-2-and-break-tests-parallel-shell-lesson.md, and
+the 2026-12-20 change in docs/adr/0205-a-clean-review-loop-is-the-completed-head-approval.md.
 Receipt hashes remain historical evidence, not digests of the subsequently adapted files. The
 other skills under fetchproof/skills/, and the two references/fetchproof.md files beside
 lead-orchestrator and auto-build (break-test's, above, was received), are the kit's own
