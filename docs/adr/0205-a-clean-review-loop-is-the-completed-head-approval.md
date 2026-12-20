@@ -48,7 +48,9 @@ a judgment.
 ## Consequences
 
 - An auto-build run that reaches Stage 8 with a clean loop merges without a typed reply.
-- A run without the review-loop skill installed has no way to obtain the approval and stops at
-  the open pull request, as a missing approval always did.
+- A run without the review-loop skill installed has no way to obtain the approval: Stage 8 ends
+  BLOCKED at the open pull request ("awaiting owner: review-loop skill missing"), and no
+  substitute loop stands in for it; `references/stage-handoffs.md` lists it among the missing
+  skills with no fallback (PR #444 review, round 1).
 - The installed copies of these files must match the kit's bytes again for `install.mjs` to keep
   updating them (ADR-0146's ownership check); copies edited by hand are left as somebody else's.

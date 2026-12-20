@@ -189,7 +189,7 @@ And:
 ### The merge approval is tied to the head commit
 
 > **Since 2026-12-20 (the owner, ADR-0205) the owner's word is a clean review loop.** Steps 1
-> and 2 below - send the summary, record his reply - are done by running the owner's pull-request review loop (his review-loop skill, where installed): an external reviewer is asked to review the PR and every finding is fixed until it finds nothing, then break-test runs on that exact head and its fixes go back to the reviewer. A clean pass of both on one
+> and 2 below - send the summary, record his reply - are done by running the owner's pull-request review loop (his review-loop skill, which the kit does not ship; without it there is no approval, and Stage 8 ends BLOCKED at the open pull request with Next action "awaiting owner: review-loop skill missing" - never a substitute loop): an external reviewer is asked to review the PR and every finding is fixed until it finds nothing, then break-test runs on that exact head and its fixes go back to the reviewer. A clean pass of both on one
 > head SHA is his approval of that head, recorded in `MANDATE.md` and `RUN.md` with the SHA;
 > the summary of step 1, "Stale, not relied on" included, goes on the pull request as a comment
 > before the merge instead of waiting for "stale acknowledged". Steps 3 and 4 hold as written:

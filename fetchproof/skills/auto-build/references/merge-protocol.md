@@ -8,7 +8,7 @@ protocol is written for GitHub and the `gh` CLI; section 8 covers other hosts.
 
 > **The merge approval is a clean review loop** (the owner, 2026-12-20, ADR-0205). Where this
 > file says to present the completed head, wait for the owner's reply or record it, run
-> the owner's pull-request review loop (his review-loop skill, where installed): an external reviewer is asked to review the PR and every finding is fixed until it finds nothing, then break-test runs on that exact head and its fixes go back to the reviewer, and record the clean head SHA. A clean pass of
+> the owner's pull-request review loop (his review-loop skill, which the kit does not ship; without it there is no approval, and Stage 8 ends BLOCKED at the open pull request with Next action "awaiting owner: review-loop skill missing" - never a substitute loop): an external reviewer is asked to review the PR and every finding is fixed until it finds nothing, then break-test runs on that exact head and its fixes go back to the reviewer, and record the clean head SHA. A clean pass of
 > both on one head is the owner's approval of that head; any change to the head lapses it.
 > Every other condition here still holds: the gate equals the baseline, the readiness script,
 > `--match-head-commit`, and never `--admin`, `--auto` or a force-push.
