@@ -433,7 +433,7 @@ The list, changed:
   -- <part>`, a command per part of its names, each part as `safePathspec` passes it, and checks out only what HEAD
   holds for an entry the commit drops.
 
-render.test lists 93 occurrences of 76 segments in 24 files, where it listed 91 of 75.
+render.test lists each occurrence. (This gave their number, which was one short; the number is dropped, 2026-12-23.)
 
 Rejected alternatives:
 

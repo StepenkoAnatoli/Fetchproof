@@ -1,11 +1,12 @@
 # ADR-0239 — The reader is judged against GitHub's own rendering of a frozen corpus, and the hidden-table class closes on 2,000 new random pages with no false pass
 
 - **Date:** 2026-11-09 (amended three times on 2026-11-10 and three times on 2026-11-13, with notes of 2026-11-13 and
-  2026-11-15 under the last, below)
+  2026-11-15 under the last of those, and a note and an amendment of 2026-11-27, below)
 - **Status:** accepted; N = 2,000 (decision 6) is proposed, for the owner to confirm or change on the phase-1
-  pull request; the loop of batches ended on 2026-11-13 by the owner's decision, the rule unmet (the last
-  amendment below), and closed with the findings of the re-review of 4b51608 fixed (the first note under it); the
-  owner reopened it on 2026-11-15 for the re-review of 287c45e, a batch by the rule to follow the fix (the second)
+  pull request; the loop of batches ended on 2026-11-13 by the owner's decision, the rule unmet (the
+  amendment of that date for the end of the loop), and closed with the findings of the re-review of 4b51608 fixed (the first note under it); the
+  owner reopened it on 2026-11-15 for the re-review of 287c45e, a batch by the rule to follow the fix (the second);
+  that sixth batch ran and the loop closed on 2026-11-27, with no batch 7 (the note and the amendment of that date)
 - **Area:** `fetchproof/test/github-renders.test.mjs` and its fixtures in `fetchproof/test/fixtures/github-renders/`
   (`pages.jsonl`, `provenance.json`). The reader it judges - `parseTable` and `tableHidden` in
   `fetchproof/lib/corpus.mjs` - is not changed here.

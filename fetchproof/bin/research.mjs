@@ -389,7 +389,7 @@ ${run.fellBack ? `fell back  ${run.fellBack.from} -> ${run.fellBack.to} (${run.f
 cached     ${run.cached}
 failed     ${run.failed}
 spent      ${run.spent} (budget consumed: collected + failed)
-${flags['dry-run'] ? `${dryRunTotal(run)}\n` : ''}${run.overBudget ? `left       ${run.overBudget} over the budget - run again to fetch them; a page already fetched costs nothing\n${budgetCap(run)}` : ''}`);
+${flags['dry-run'] ? `${dryRunTotal(run)}\n` : ''}${run.overBudget ? `left       ${run.overBudget} over the budget - run again to fetch them; a page captured within refreshDays is not fetched again, but each search whose unknown is not CLOSED is paid again\n${budgetCap(run)}` : ''}`);
 
 // The topic signal, printed at the one moment it helps: the pages are on disk and nobody
 // has read them yet. It decides nothing - see `topicMatch` for the two thresholds that were
@@ -421,7 +421,7 @@ if (run.searchTransport !== run.transport) {
 // script or an agent that only reads the code.
 if (run.stopped) {
   process.stdout.write(`\nDecide before running again - ${run.stopped.uncollected} page(s) are still uncollected:
-  - top up ${run.stopped.provider} and run the same command: a page already on disk is not fetched twice, so only what is left is paid for
+  - top up ${run.stopped.provider} and run the same command: a page captured within refreshDays is not fetched again, but each search whose unknown is not CLOSED is paid again and may bring new pages
   - or run it with --fallback: what is left is fetched through browser or http-keyless, free, and the ledger records which transport fetched each page
 `);
   process.exit(2);

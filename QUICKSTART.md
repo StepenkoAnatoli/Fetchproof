@@ -28,7 +28,9 @@ node Fetchproof/fetchproof/bin/install.mjs
 [github.com/settings/personal-access-tokens/new](https://github.com/settings/personal-access-tokens/new):
 repository access limited to the repository that holds the collector, and the single
 permission **Actions: Read and write**. Nothing else. With that it can start a collection
-and read the result, and it cannot read your code or your secrets.
+and read the result; GitHub also lets it cancel, re-run, approve and delete that repository's
+workflow runs, delete their logs, artifacts and caches, turn workflows on and off, and start
+the other workflows that take a manual start. Give it an expiry.
 
 Paste it into the agent's own settings file, the one place it lives. Never into a
 repository, never on a command line.
@@ -87,15 +89,17 @@ Your part in all of this is reading `research/BRIEF.md` when the agent says it p
 
 - A run costs about one Firecrawl credit a page and two a search; the defaults (8 pages,
   depth `quick`) come to roughly ten. A targeted follow-up with three `urls` is about
-  three. The free tier is 1,000 a month, and the collector stops at the cap.
+  three. The free tier is 1,000 a month and stops at zero rather than billing; a run that
+  reaches it fetches the rest through a free transport, and the package's ledger names the
+  transport of each page.
 - `buildAuthorized` is `false` for every freshly collected package, on purpose. The review
   in step 3 is what turns research into something a build may rest on, and the agent does
   it, not the collector.
 - The topic is visible to anyone who can read the repository, in the run's log. For a
   question you would not publish, use a private repository, or run the kit locally with
   the key on the machine ([README: Run it on a real project](README.md#run-it-on-a-real-project)).
-- Nothing in the token can touch code, secrets or settings. Revoke it at GitHub when the
-  agent is done, and make another next time.
+- The token holds the one permission of step 2, none on code, secrets or settings. Revoke it at
+  GitHub when the agent is done, and make another next time.
 
 ## If something does not work
 

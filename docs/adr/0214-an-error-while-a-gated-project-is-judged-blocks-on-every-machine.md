@@ -1,6 +1,6 @@
 # ADR-0214 — An error while the commit gate judges a gated project blocks on every machine; a gate marker it cannot look at is not "not gated"
 
-- **Date:** 2026-11-08 (amended 2026-11-09, 2026-11-10, 2026-11-13, 2026-11-15 and 2026-11-26, below)
+- **Date:** 2026-11-08 (amended 2026-11-09, 2026-11-10, 2026-11-13, 2026-11-15, 2026-11-26 and 2026-11-27, below)
 - **Status:** accepted
 - **Area:** `fetchproof/bin/gate.mjs` (how it loads the kit, what it judges, its exit codes),
   `fetchproof/lib/gate.mjs` (`isGated`, `gatedState`, `unreadableMarker`, `evaluate`,

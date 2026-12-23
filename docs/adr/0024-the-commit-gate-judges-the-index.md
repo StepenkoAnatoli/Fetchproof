@@ -82,3 +82,26 @@ working tree and commit the earlier version" produces the divergence.
 - **Materialise the whole index, not just `research/`.** More obviously correct, and it pays
   the cost of copying the entire repository on every commit to answer a question about one
   directory. If a future check needs a path outside `research/`, this scope widens with it.
+
+## Amendment, 2026-12-23 - only a project with no repository is judged by its working tree
+
+The decision's "When the index cannot be read - not a repository, git missing, a git failure - the
+verdict falls back to the working tree" does not describe the code, and neither does the consequence
+that `judged` is `'index' | 'working-tree'`. The words are corrected here; the behaviour does not
+change (independent audit 2026-11-04, FP-003 (A-3)). The commit gate's `evaluate` has these outcomes:
+
+- **The index is read:** `judged: 'index'`. An index holding no part of `research/` is a block, also
+  `'index'`.
+- **There is no repository** (no `.git` where git would run): `judged: 'working-tree'`, and
+  `indexNote` says so. This is the one fallback.
+- **The index is there and cannot be read:** a block with `judged: 'nothing'`, and the working tree is
+  not judged in its place. The reason names which: `scratch-failed` (the temp folder the index is
+  read into could not be made), `git-failed` (git could not list or write out the index, a git that
+  cannot be run included) or `read-error` (the read threw). `indexNote` carries the detail.
+
+`judged: 'nothing'` is also the block of a project whose gate marker the filesystem would not show,
+from the commit gate or the edit gate (ADR-0214), and of an error thrown while `bin/gate.mjs` judges
+a commit (ADR-0214). The edit gate, and a caller that injects a corpus, judge the working tree and say
+`'working-tree'`. A `not-gated` or `override` verdict carries no `judged`. The field is part of the
+library's verdict object; `bin/gate.mjs --json` prints neither it nor `indexNote`. The rest of this
+record stands.

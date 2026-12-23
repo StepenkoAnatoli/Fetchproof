@@ -63,7 +63,8 @@ itself runs `pre-merge-commit` and no `pre-commit`, and `git am` runs `pre-apply
 for both handed on alone, so neither commit was judged. ADR-0277 records the choice and what was rejected; here, what it
 changes in this folder:
 
-1. **Two pass-on files run the gate first.** `pre-merge-commit` sources the `pre-commit` beside it, always;
+1. **Two pass-on files run the gate first.** `pre-merge-commit` sources the `pre-commit` beside it, always (no longer for a merge a rebase
+   makes again, which it hands on unjudged: ADR-0277, amended 2026-11-26 and 2026-11-27);
    `pre-applypatch` sources it under `git am`, whose session git marks `rebase-apply/applying`, and hands on alone under
    `git rebase --apply`, marked `rebasing`, whose `--no-verify` does not skip the hook. Each falls back to the hand-on
    when `pre-commit` is not there.

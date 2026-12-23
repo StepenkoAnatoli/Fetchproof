@@ -111,8 +111,10 @@ operator controls.
 **What the gate does not stop, so you know where to look.** Three overrides exist. `git commit
 --no-verify` skips the hook, and a hook git did not run cannot record anything, so that one
 leaves no trace beyond the commit itself. The other two are recorded in a local log that
-`doctor` counts, and the gate says so, or says that the log could not be written: a `research/GATE_OFF` file, and a repository-local `core.hooksPath`, which tools such as
-husky set and which displaces the machine-wide hook in that repository: `install-hooks.mjs`
+`doctor` counts: a `research/GATE_OFF` file, of which the gate says so on each use, or says that
+the log could not be written, and a repository-local `core.hooksPath`, whose record `doctor`
+writes without saying when it could not. Tools such as
+husky set the latter, and it displaces the machine-wide hook in that repository: `install-hooks.mjs`
 reports it when run inside such a repository, and `doctor` reports and records it - set for
 the repository or, with `extensions.worktreeConfig`, for one worktree, an empty value included,
 under which git runs no hook of the gate's. The value reported is the one git runs, and one that
@@ -172,7 +174,7 @@ bound or more, and names the value to set (ADR-0220).
 | Firecrawl CLI 1.25.3 and a Firecrawl account | metered collection | `npm install -g firecrawl-cli@1.25.3`, then `firecrawl login`. Free tier: 1,000 credits a month, no card |
 | Claude Code v2.1.295+ | the edit-time gate on a fail-closed machine | there `install-hooks.mjs` registers the gate with `onFailure: "block"` and a 120 s timeout, a field the Claude Code hooks reference says needs v2.1.295 or later; what an older Claude Code does with it is unverified (ADR-0245) |
 | Chromium or Chrome | the `browser` transport | free; reads pages built by JavaScript |
-| SerpAPI key or a SearXNG instance | searching, optional | a second meter, so search stops competing with fetching |
+| SerpAPI key or a SearXNG instance | searching, optional | a second search provider. With a SerpAPI key and no search transport chosen, each search is asked on SerpAPI and on the fetch transport both, so the fetch side still pays for its search; `searchTransport: serpapi` or `searxng` moves searches off it |
 
 Nothing is required beyond Node and Git to run the kit with the free keyless transport.
 
@@ -232,8 +234,9 @@ was removed by hand, is forgotten; one on a drive that is not there is kept and 
 
 **Update.** Pull and deploy again; that also refreshes every bound project. `doctor` reports
 when the deployed copy no longer matches the checkout - and, run inside a bound project,
-when that project's copy does not - and its last line names the version this machine runs
-(`kit 0.9.5`).
+when that project's copy does not - and its last line names the version of the copy `doctor`
+ran from (`kit 0.9.5`): run the deployed `~/.agents/fetchproof/bin/doctor.mjs` to see the one
+this machine runs.
 Each release is tagged `v<version>` and has its entry in [`CHANGELOG.md`](CHANGELOG.md).
 
 ```bash
@@ -242,11 +245,17 @@ node fetchproof/bin/install.mjs
 ```
 
 **Uninstall.** `node fetchproof/bin/install-hooks.mjs --uninstall` restores the hooks
-and the git setting; the folder under `~/.agents` can then be deleted.
+and the git setting; the folder under `~/.agents` can then be deleted. The skills the install
+wrote stay: delete `research-first` and the shipped skill set (`skill-router` among them) from
+`~/.claude/skills`, and from the `.claude/skills` of each project bound with `--into`.
 
 **Windows.** The commands in this file work in PowerShell and Git Bash as written, with
 `$HOME` expanding to `C:\Users\<you>`. In `cmd.exe` write `%USERPROFILE%` instead. Windows
-PowerShell 5.1 does not accept `&&` between commands: run them one per line.
+PowerShell 5.1 does not accept `&&` between commands: run them one per line. Two commands
+differ. `export` is not a PowerShell command: the token step under
+[Run the collector on GitHub](#run-the-collector-on-github) gives both forms. And in `cmd.exe`
+write `--kit $HOME/.agents/fetchproof` without the single quotes: `cmd.exe` would keep them in
+the path, and it leaves `$HOME` as written.
 
 ### Upgrading from Research-Kit
 
@@ -325,7 +334,11 @@ so its files spell the kit's location portably, single-quoted so your shell leav
 auth, rate limits, terms and legality, schema stability, freshness, cost at volume, runtime
 limits, and whether the output can be obtained at all.
 
+It spends credits: four searches, or, for a topic that lists several questions, one per
+question up to six. The first line previews them.
+
 ```bash
+node "$HOME/.agents/fetchproof/bin/decompose.mjs" --dry-run
 node "$HOME/.agents/fetchproof/bin/decompose.mjs"
 ```
 
@@ -346,15 +359,18 @@ docs, the repository, the pricing page, the statute.
 }
 ```
 
-**4. Collect.** The only step that spends credits. Preview first.
+**4. Collect.** Spends credits, as step 2's searches do. Preview first.
 
 ```bash
 node "$HOME/.agents/fetchproof/bin/research.mjs" --dry-run
 node "$HOME/.agents/fetchproof/bin/research.mjs"
 ```
 
-A page already in the cache is never fetched twice, so re-running a finished project costs
-nothing. `--status` shows the budget and what the corpus holds.
+A capture no older than the plan's `refreshDays` (30 unless you change it) is reused. An older
+one is fetched and paid for again, and gets a new evidence row: preflight then fails a `CLOSED`
+unknown that still rests on an old row with no quote the new capture holds. A search
+is not cached: it runs on every run, and a metered provider charges for it, unless every unknown
+its `why` names is `CLOSED`. `--status` shows the budget and what the corpus holds.
 
 **5. Review the findings.** Rewrite each auto-extracted `Finding` cell in
 `research/EVIDENCE.md` into the claim the page supports. Where a claim rests on one
@@ -376,7 +392,7 @@ remedy. Do not build before `PASS`.
 
 ```bash
 node "$HOME/.agents/fetchproof/bin/brief.mjs"
-git add research/
+git add .gitattributes .gitignore AGENTS.md START_HERE.md docs/ARCHITECTURE.md research/
 git add -f research/raw/.fetches.jsonl
 git commit -m "research: <topic>"
 ```
@@ -384,10 +400,13 @@ git commit -m "research: <topic>"
 `research/BRIEF.md` is the handoff: intent, verified claims with sources, contradictions
 and how they were resolved, known unknowns with their verification steps, and the first
 build step. The ledger is added by name because it is a dotfile, and a dotfile rule can
-hide it; it is evidence, not a byproduct.
+hide it; it is evidence, not a byproduct. The files beside `research/` travel too:
+`.gitattributes` keeps a Windows checkout from rewriting the captures, and `AGENTS.md` is what
+the builder's agent reads. Leave out any the project does not have: `git add` adds nothing when
+one of its paths is missing.
 
 **Cost.** About one Firecrawl credit per page and two per search. Decompose runs four
-searches. A project of twenty pages costs roughly thirty credits; the free tier is 1,000 a
+searches, or up to six for a topic that lists several questions. A project of twenty pages costs roughly thirty credits; the free tier is 1,000 a
 month and stops at zero rather than billing.
 
 ## Working with an AI agent
@@ -476,6 +495,7 @@ Give it the Gemini prompt above. When it reports a passing preflight and a brief
 `research/BRIEF.md`, then commit the project including the ledger:
 
 ```bash
+cd ../../..        # back to MoonAliza's root, which the paths below start at
 git add docs/research/2026-10-03-payment-provider
 git add -f docs/research/2026-10-03-payment-provider/research/raw/.fetches.jsonl
 git commit -m "research: payment provider"
@@ -534,9 +554,10 @@ node "$HOME/.agents/fetchproof/bin/handoff.mjs"
 It checks that the ledger is present, that `research/EVIDENCE.md` is there with its table,
 that every capture a row cites is on disk, and that the chain verifies. Exit 1 names what is
 missing and which machine the fix lives on: something did not travel (the collector pushes
-`research/raw/.fetches.jsonl` by name), or the checkout rewrote line endings (fix it on the
-builder with `.gitattributes`: `research/raw/* text eol=lf`). The scaffold ships that
-`.gitattributes`.
+`research/raw/.fetches.jsonl` by name), or the checkout rewrote line endings. Fix that on the
+builder with the commands handoff prints: the `.gitattributes` line it names, then
+`git rm --cached` and `git checkout HEAD --` for the files it names - a plain checkout does not
+rewrite them. The scaffold ships that `.gitattributes`.
 
 `handoff OK` means the corpus arrived intact and consistent: every capture is the page as it
 was fetched, and the ledger proves it. It does not mean the pages still say the same thing
@@ -594,7 +615,8 @@ conversion can be checked or redone later
 
 Pick one per run with `--transport`, or per machine with `transport` in the config. When
 Firecrawl's credits run out mid-run, the run stops and says what is left, and you decide:
-top up and run the same command, which pays only for the pages still missing, or run it
+top up and run the same command, which pays for the pages still missing, and again for each
+search whose unknown is not `CLOSED` (so it may take new pages too), or run it
 with `--fallback`, which fetches them through `browser` where one is installed, else
 `http-keyless`. The GitHub collector passes `--fallback` on its own, since nobody is there
 to decide. Each capture's ledger entry names the transport that fetched it.
@@ -604,7 +626,7 @@ to decide. Each capture's ledger entry names the transport that fetched it.
 | Provider | Cost | How to enable |
 |---|---|---|
 | Firecrawl (default) | 2 credits a search | the same login |
-| SerpAPI | 250 free searches a month | `SERPAPI_API_KEY` in the environment, or `serpapiKey` in the config |
+| SerpAPI | 250 free searches a month | `SERPAPI_API_KEY` in the environment, or `serpapiKey` in the config; each search is then asked on SerpAPI and the fetch transport both, unless a search transport is chosen |
 | SearXNG | free, an instance you run | `SEARXNG_URL`, or `searxngUrl` in the config, then `--search-transport searxng` |
 
 A search sends the query text to the provider. SerpAPI retains it for 31 days. Tavily was
@@ -621,8 +643,12 @@ The package is `firecrawl-cli`; `firecrawl` is a different one. Never run `firec
 inside a repository: it writes the key into `.env`.
 
 **What the gate accepts** is set by `evidencePolicy` in the config. `pluralist`, the
-default, passes a keyless capture with a warning. `strict` fails any cited capture not
-fetched by the metered CLI; `preflight --strict` applies it to one run.
+default, passes a keyless capture with a warning. `strict` turns every warning of three checks
+into a failure: `transport-provenance` (a capture the metered CLI did not fetch),
+`capture-completeness` (a `CLOSED` unknown resting on partial captures alone, among others) and
+`corroboration` (a `CLOSED` unknown resting on a single source or one voice, with no
+`[single-witness: ...]` note). `preflight --strict` is wider and is not the same setting: for
+that run it turns every warning of every check into a failure.
 
 **A witness, opt-in.** `research --witness` asks the Wayback Machine for its snapshot of
 each newly collected page and records the answer. It sends each URL to the Internet
@@ -644,22 +670,27 @@ website, for a person who installs nothing.
    collector refuses to run if it finds it there.
 4. **Run a collection.** **Actions** → **collect** → **Run workflow**. Type the topic and
    start small: `max_pages: 1` and `depth: probe` costs about three credits. Download the
-   ZIP under **Artifacts** when it finishes.
+   ZIP under **Artifacts** when it finishes: the collector keeps it 7 days.
 5. **Read `README-FIRST.md`** in the ZIP. It says the corpus is collected and the review is
    required. That is the correct result: the three review steps remain, and the agent does
    them. `manifest.json` says `"buildAuthorized": false` until then.
 
-**Letting an agent run it.** It needs one token that can do one thing. Create a
+**Letting an agent run it.** It needs one token with one permission. Create a
 fine-grained personal access token at
 [github.com/settings/personal-access-tokens/new](https://github.com/settings/personal-access-tokens/new)
 with repository access limited to the fork and the single permission **Actions: Read and
-write**. It can then start a collection and read the result, and nothing else. Set it in
-the environment, never on a command line:
+write**. Collecting only needs to start a run and read its result, but GitHub grants more with
+that permission: the token can also cancel, re-run, approve and delete that repository's
+workflow runs, delete their logs and artifacts and its caches, turn its workflows on and off,
+start any of them that takes a manual start, and read every run's logs and artifacts. Grant it
+no other permission and give it an expiry. Set it in the environment, never on a command line:
 
 ```bash
 export FETCHPROOF_GITHUB_TOKEN=github_pat_...
 node "$HOME/.agents/fetchproof/bin/collect-remote.mjs" --repository OWNER/REPO --topic "<topic>" --max-pages 5 --json
 ```
+
+In PowerShell, set it with `$env:FETCHPROOF_GITHUB_TOKEN = "github_pat_..."` instead of `export`.
 
 | Exit | Meaning |
 |---|---|
@@ -733,8 +764,8 @@ every command. Every key is optional.
 |---|---|---|---|
 | `role` | `collector`, `builder` | `collector` | whether this machine may collect; set it with `install-hooks.mjs --role` |
 | `transport` | `firecrawl-cli`, `http-keyless`, `browser` | probed | how pages are fetched |
-| `searchTransport` | `firecrawl-cli`, `http-keyless`, `serpapi`, `searxng` | the fetch transport | how searches run |
-| `evidencePolicy` | `pluralist`, `strict` | `pluralist` | whether a keyless or partial capture passes the gate with a warning or fails it |
+| `searchTransport` | `firecrawl-cli`, `http-keyless`, `serpapi`, `searxng` | the fetch transport, and SerpAPI with it when its key is set | how searches run |
+| `evidencePolicy` | `pluralist`, `strict` | `pluralist` | whether a keyless or partial capture, or a claim on a single source, passes the gate with a warning or fails it |
 | `serpapiKey` | a key | none | SerpAPI search; the environment variable `SERPAPI_API_KEY` works too |
 | `searxngUrl` | a URL | none | a SearXNG instance for search |
 | `browserPath` | a path | the usual install paths | the Chromium or Chrome the `browser` transport runs; read before `FETCHPROOF_BROWSER` (ADR-0088) |
@@ -742,6 +773,8 @@ every command. Every key is optional.
 | `editGate.mode` | `ask`, `hard-block`, `off` | `ask` | the Claude Code edit-time gate; `install-hooks.mjs --mode` sets it |
 | `editGate.settingsPath` | a path | `~/.claude/settings.json` | where the edit-time gate is registered |
 | `skillRoots` | a list of paths | `~/.claude/skills` | where the skill is installed |
+| `projectSkillDir` | a path inside a project | `.claude/skills` | where `install.mjs --into` writes the skills of a bound project |
+| `maxAgeDays` | a number of days | `180` | preflight warns where a `CLOSED` unknown rests on a row retrieved longer ago than this |
 
 **Environment variables.** Each is read when a command or a hook runs, in that process's
 environment:
@@ -818,7 +851,8 @@ fetchproof/              the kit: what install.mjs deploys
   skills/                the role-aware router and the shipped skill set
   template/              what new-project.mjs writes into a project
   recipes/               domain dimensions decompose.mjs adds with --recipe
-  schemas/               the JSON schemas of the portable artifact
+  panel/                 the page panel.mjs serves
+  schemas/               JSON schemas: the portable artifact's and the release evidence's
   conformance/           the cross-language test vectors
   examples/              worked release-evidence packages, passing and failing
   test/                  the offline suite

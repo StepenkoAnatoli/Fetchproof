@@ -796,3 +796,13 @@ test('the unattended collectors pass --fallback on the run that spends', () => {
     for (const line of runs) assert.match(line, /--fallback/, `${name} runs the collector without --fallback: ${line.trim()}`);
   }
 });
+
+// The phase-2 review of the docs, 2026-12-23, finding 12: the only figure the kit README gave for an artifact's life
+// was GitHub's 90 days, while the collector keeps its own for retention-days, and a paid corpus collected then is gone.
+test('the kit README says how long the collector keeps its artifact, as collect.yml sets it', () => {
+  const days = [...body.matchAll(/^\s*retention-days:\s*(\d+)\s*$/gm)].map((m) => m[1]);
+  assert.equal(new Set(days).size, 1, `collect.yml sets ${days.join(', ') || 'no'} retention-days`);
+  const readme = fs.readFileSync(path.join(KIT_ROOT, 'README.md'), 'utf8').split(/\s+/).join(' ');
+  assert.equal(readme.match(/The collector keeps its artifact (\d+) days/)?.[1], days[0],
+    'fetchproof/README.md does not give the figure collect.yml sets');
+});

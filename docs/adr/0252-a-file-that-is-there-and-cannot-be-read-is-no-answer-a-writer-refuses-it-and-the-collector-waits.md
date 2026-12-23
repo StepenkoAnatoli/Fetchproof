@@ -269,7 +269,8 @@ Decided, as items 2 to 4 above decide for the collector:
    registration, and the installer its remedy names refuses that file by name. `readInstallState` without `strict`
    (doctor, the drift report), `readMachineConfig` (fail-closed, as decided before), `readAuditFile` and the manifest's
    readers for `--list`, `--show` and `--zip`, `missingKitLines` and new-project's hints read as before: they write
-   nothing from what they read.
+   nothing from what they read. (Not quite of `readMachineConfig`: from a good read it still refreshes the last-good
+   snapshot, ADR-0221; it writes nothing over one it could not read.)
 
 **Freeze (ADR-0117).** The refusals are `FILE_UNREADABLE`'s, decided above, at more readers, and the installer's
 `{ ok: false }`; no command, flag, configuration key, error code or file format is added. The freeze is lifted for them

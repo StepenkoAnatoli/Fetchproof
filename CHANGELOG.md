@@ -5,6 +5,26 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Docs: the operator pages, the map and the ADR records say what the code does** (the phase-2 review of the docs,
+  2026-12-23, findings 1 to 38). The GitHub token's permission is said to allow what GitHub's page lists for it, not only
+  to start a run and read it. A re-run pays again for a capture older than `refreshDays` and for each search whose
+  unknown is not `CLOSED`, decompose's searches cost credits, and a SerpAPI key leaves the fetch side's searches in
+  place. README's line-ending remedy, its commit step (with the panel's printed lines) and its PowerShell token command
+  work as written. `strict` is said to fail three checks' warnings, and `preflight --strict` every warning. The message
+  `research` prints when an account runs out says a re-run searches again. In `docs/ARCHITECTURE.md` the release
+  layer's two required files are named and broken passages are rejoined; `docs/adr/README.md` is one table again, its
+  superseded rows say so, and ADRs that later work overtook say so where they stood. Four tests hold the map's
+  and the index's tables, the artifact's retention figure and the token and `strict` sentences. Only printed text
+  changes in the code.
+
+- **Docs: the records say what the code does** (independent audit 2026-11-04, FP-003 (A-3) and FP-031 (A-4), its
+  architecture-drift note, and a review of #442). ADR-0024 is amended: only a project with no repository is judged by its
+  working tree, and an index that cannot be read blocks with `judged: 'nothing'`. ADR-0201 is amended: `fetch` keeps a
+  listener of its own on the watch's signal until the request is collected. ADR-0292 corrects ADR-0007, which stays
+  byte-identical: the map rule runs only where the verdict passes, and `--no-verify` records nothing, which
+  `research/DISCOVERY.md` now says too. In `docs/ARCHITECTURE.md` the diagram counts thirteen checks, and table rows whose
+  unescaped pipes made GitHub drop text have their cells again. No behaviour changes.
+
 - **Fixed: no variable git ties to a repository reaches the suite's tests, so a fixture's git writes into no repository
   of the operator's; a harness seam left in the committer's shell no longer lets the commit gate waive tests this host
   can run; and on Windows a temp folder named for a device, or whose name ends in a space or a dot, is refused before

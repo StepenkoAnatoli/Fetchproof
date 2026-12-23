@@ -1,6 +1,6 @@
 # ADR-0277 — A merge git commits and git am's commit are judged as git commit's is, and --no-verify stays the committer's bypass
 
-- **Date:** 2026-11-15 (amended 2026-11-26, below)
+- **Date:** 2026-11-15 (amended 2026-11-26 and 2026-11-27, below)
 - **Status:** accepted
 - **Area:** `fetchproof/githooks/pre-merge-commit` and `fetchproof/githooks/pre-applypatch` (they run the commit gate,
   then hand on), `fetchproof/githooks/pre-commit` (it hands on by the name it ran as, and after a block under `git am`

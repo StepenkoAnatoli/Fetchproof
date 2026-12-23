@@ -12,6 +12,7 @@
 import { spawnSync } from 'node:child_process';
 import { test, describe, assert, assertEqual, fs, path, KIT_ROOT, tempDir } from './harness.mjs';
 import { REQUIRED_PYTHON, nodeLine, checkNode, honourEnvProxy } from '../lib/runtime.mjs';
+import { EVIDENCE_POLICY_CHECKS } from '../lib/preflight.mjs';
 
 describe('support-policy');
 
@@ -345,6 +346,18 @@ test('the README walkthrough writes the plan before it collects', () => {
     const collect = text.indexOf(step);
     assert.ok(collect > 0, `${rel} no longer shows the collect step`);
     assert.ok(text.slice(0, collect).includes('research/plan.json'), `${rel} reaches "collect" without naming research/plan.json`);
+  }
+});
+
+// The phase-2 review of the docs, 2026-12-23, findings 7 and 8: README said its commands work in PowerShell as written
+// and printed the collector's token with `export` alone, and it named one of the three checks `strict` fails.
+test('README gives the token command for PowerShell too, and names every check strict fails', () => {
+  const readme = fs.readFileSync(ROOT_README, 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(readme.includes('export FETCHPROOF_GITHUB_TOKEN='), 'the export form is gone - this test is vacuous');
+  assert.ok(readme.includes('$env:FETCHPROOF_GITHUB_TOKEN = '), 'README.md gives no PowerShell form of the token command');
+  const strict = readme.split('**What the gate accepts**')[1]?.split('\n\n')[0] ?? '';
+  for (const check of EVIDENCE_POLICY_CHECKS) {
+    assert.ok(strict.includes(`\`${check}\``), `README.md's sentence on strict does not name ${check}`);
   }
 });
 

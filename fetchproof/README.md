@@ -124,6 +124,7 @@ node "$HOME/.agents/fetchproof/bin/handoff.mjs"     # did the corpus arrive whol
 | `prior.mjs` | register what you expect **before** collecting, chained so it cannot be moved or rewritten afterwards; with no argument, prints the one on record |
 | `decompose.mjs` | phase 0 (`--topic`, `--recipe`, `--recipes`, `--max-scrapes`, `--dry-run`); the map shows the section headings of the pages it captured |
 | `handoff.mjs` | the arrival question, with the remedy picked from the cause |
+| `bundle.mjs` | how far this repository has moved from the archive it came from (`--all`, `--json`), read-only |
 | `brief.mjs` | draft the handoff (`--state`, `--force`) |
 | `audit.mjs` | render, `--list`, `--show`, `--zip` |
 | `timeline.mjs` | regenerate the chronological review aid |
@@ -144,7 +145,7 @@ node "$HOME/.agents/fetchproof/bin/handoff.mjs"     # did the corpus arrive whol
 | `collect-remote.mjs` | run the collector on GitHub and bring the result back (`--repository`, `--topic`, `--query`, `--url`, `--prefer`, `--prior`, `--json`) |
 | `mcp-server.mjs` | the collector as an MCP server over stdio, for an agent that speaks the protocol |
 | `disclosure.mjs` | what a stranger can read of a workflow run (`--repository`, `--run`, `--topic`), unauthenticated and read-only |
-| `selftest.mjs` | the whole suite, offline, under a scratch home with no `FETCHPROOF_*` variable or vendor key (ADR-0123) |
+| `selftest.mjs` | the whole suite, offline, under a scratch home with none of the operator's `FETCHPROOF_*` settings or vendor keys (ADR-0123) |
 
 ## The desktop panel
 
@@ -364,8 +365,10 @@ If a reviewer is ever added, note that it must be a real principal - a user or a
 teams exist only inside an organization. Nothing in this repository names a reviewer, and
 nothing should.
 
-| environment **secret** `FIRECRAWL_API_KEY` | the metered credential |
-| environment **variable** `FETCHPROOF_COLLECTION_ENV=research-collection` | proves the environment exists |
+| in environment `research-collection` | why |
+|---|---|
+| **secret** `FIRECRAWL_API_KEY` | the metered credential |
+| **variable** `FETCHPROOF_COLLECTION_ENV=research-collection` | proves the environment exists |
 
 **Put the secret in the environment, not in repository secrets.** A repository secret
 resolves too, and collection would work - but any workflow in the repository could read
@@ -391,9 +394,10 @@ still work" and "collect this, for a person" have different approvers):
 Without the variable a metered run refuses before it reads the key or spends anything. The
 keyless route (`transport: http-keyless`) needs neither.
 
-**A missing credential refuses; it never degrades.** There is no keyless fallback: that
-would return a measurably worse corpus under the same artifact name, and the person who
-asked for research would have no way to tell.
+**A missing credential refuses; it never degrades.** A keyless corpus would be a measurably
+worse one under the same artifact name. An account that runs out of credits mid-run is
+different: `collect.yml` passes `--fallback` (ADR-0129), the remaining pages come through a
+free transport, each capture's ledger entry names its transport, and preflight warns.
 
 **`client_ref` is public.** If you pass one it becomes the run name *and* the artifact
 name, both readable by anyone who can read the repository. Use an opaque job id
@@ -449,9 +453,9 @@ converting a repository to private makes its protection rules and environment se
 **ignored** rather than refused. The collector would stop working, safely but confusingly.
 That is a plan change, not a visibility toggle.
 
-**An artifact is transport, not archival storage.** Workflow artifacts last at most 90
-days on a public repository and vanish with the run that produced them. Anything that must
-persist gets committed.
+**An artifact is transport, not archival storage.** The collector keeps its artifact 7 days
+(`retention-days` in `collect.yml`; GitHub allows at most 90 days on a public repository), and
+it vanishes with the run that produced it. Anything that must persist gets committed.
 
 ## Transports
 
@@ -546,7 +550,7 @@ bin/property-vector-conformance.mjs bin/property_vector_conformance.py
 They read the same vector packets and must agree per vector, which the suite asserts.
 The Python runners are **standard library only** — `ledger_conformance.py` implements
 Ed25519 verification by hand rather than importing a crypto package, which is why it is
-298 lines against Node's 140. Two independent implementations agreeing is a stronger
+about twice Node's length. Two independent implementations agreeing is a stronger
 claim than one implementation tested twice.
 
 Report hashes are *not* compared across languages, and deliberately: `reportSha256`
@@ -579,7 +583,7 @@ node fetchproof/bin/selftest.mjs            # all of it
 node fetchproof/bin/selftest.mjs gate hook  # just these files
 ```
 
-3192 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
+3196 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
 the assertions settled (ADR-0021), and each test is raced against a watchdog
 (`FETCHPROOF_TEST_TIMEOUT`, default 60s; a test that says so is given up to ten periods). A
 child process the quote-search and lock-attempt tests wait for is given half of one, in whole
@@ -589,7 +593,7 @@ to the watchdog does not move them. A full run fails when this file has no line 
 with its count and "tests, offline", as when the count is stale.
 
 A prerequisite this host cannot provide - no POSIX shell, no git, no python, and no
-Chromium or Chrome for the two LIVE browser tests (`NO-BROWSER`) - is reported as `UNSUP`
+Chromium or Chrome for the four LIVE browser tests (`NO-BROWSER`) - is reported as `UNSUP`
 with its reason code and **blocks**. It is never a silent skip: a test that
 returns early on a missing prerequisite prints `ok` having asserted nothing, which is
 the same false green one layer up. The live collect asked for with `FETCHPROOF_LIVE=1` is
@@ -597,8 +601,9 @@ reported as `UNSUP` too (`NO-LIVE-KEY`): the runner removes the vendor keys - by
 Windows reads it, in any letter case - and gives the run a scratch home (ADR-0123), so that test
 cannot run under it (ADR-0247).
 
-A full pass therefore needs a browser on PATH; the hosted CI images carry one, and a
-runner image that dropped it would block CI rather than pass without the two tests. For a
+A full pass therefore needs a Chromium or Chrome at its usual install path, or named by
+`FETCHPROOF_BROWSER` (`PATH` is not searched); the hosted CI images carry one, and a
+runner image that dropped it would block CI rather than pass without the four tests. For a
 local run on a machine without one of them - most often Python, or Chromium - set
 `FETCHPROOF_ALLOW_UNSUP=1`: a run whose only blockers are unsupported tests then exits 0,
 still lists each one, and ends `NOT a full pass` rather than `all tests passed`. A failed

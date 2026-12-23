@@ -35,7 +35,7 @@ role is machine config - `role: "collector" | "builder"` in
 | holds | the Firecrawl key when that route is used; none is needed for a chosen keyless route | no collection key required, no Firecrawl egress |
 | runs | `decompose.mjs`, `research.mjs` - it produces the corpus | `handoff.mjs`, `preflight.mjs`, the build - it consumes it |
 | `doctor.mjs` says | missing Firecrawl CLI/auth fails with an unchosen or Firecrawl route; an explicitly chosen keyless route passes those findings (ADR-0095) | missing Firecrawl CLI/auth is expected: this machine does not collect |
-| must | push `research/raw/` including its dotfiles, so the builder can receive the corpus | **not collect** - `research.mjs` and `decompose.mjs` refuse (exit 2) |
+| must | push `research/`, with the ledger `research/raw/.fetches.jsonl` added by name, so the builder can receive the corpus | **not collect** - `research.mjs` and `decompose.mjs` refuse (exit 2) |
 
 **If you are on a builder machine and there is no brief: you do not collect.** You are in
 phase 2, and your input is a corpus somebody else collected. `research.mjs` and
@@ -69,8 +69,9 @@ machine:
 - *Everything travelled, and this machine rewrote it on checkout.* Then the body hashes
   fail only on line endings - `core.autocrlf=true`, the default on Windows, smudges every
   text file leaving the object store, and the hashes were taken over LF bytes. The corpus
-  is whole; fix it **here**, with `.gitattributes` (`research/raw/* text eol=lf`), and
-  check `research/` out again. Going to the collector fixes nothing, and re-collecting
+  is whole; fix it **here** with the commands handoff prints: the `.gitattributes` line it
+  names (`research/raw/* text eol=lf`), then `git rm --cached` and `git checkout HEAD --` for
+  the files it names; a plain checkout does not rewrite them. Going to the collector fixes nothing, and re-collecting
   spends paid credits to reproduce a corpus that is already on disk.
 
 This repository ships that `.gitattributes` at its root, so the second case should not
@@ -239,7 +240,7 @@ The sequence is decompose -> contract -> prior (optional) -> collect -> gate -> 
    `completeness: full | partial` (partial names what was omitted), and a CLOSED
    unknown resting solely on a partial capture is flagged. Severity for both
    follows the machine's `evidencePolicy` (pluralist warns, strict fails). This
-         this repository's own ledger is honest about it: its first five entries 
+   repository's own ledger is honest about it: its first five entries
       were `agent page fetch` with no Firecrawl egress, collected in a sandbox 
       on the collector machine, and the entries after the migration (seq 8) 
       are `firecrawl-cli` with completeness graded. A capture graded partial 

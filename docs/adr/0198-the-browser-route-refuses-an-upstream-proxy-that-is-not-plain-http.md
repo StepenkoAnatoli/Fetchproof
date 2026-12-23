@@ -4,7 +4,8 @@
 - **Status:** accepted; superseded in part by ADR-0213 (the variables are read for each kind of
   request, the lower-case name first, as Node's fetch reads them, where this decision and its
   amendment describe the first set of `HTTPS_PROXY`, `https_proxy`, `HTTP_PROXY`, `http_proxy` read
-  for every request; every upstream the guard would use is refused before it listens; the rest stands)
+  for every request; every upstream the guard would use is refused before it listens; the rest stands,
+  but for the consequence that `doctor` does not report a refused proxy: it does since ADR-0246)
 - **Area:** `fetchproof/lib/browser-guard.mjs` (`parseUpstream`, `startGuard`)
 - **Prompted by:** the independent audit of `532c696` (Codex, 2026-11-04), finding F02 (High)
 - **Extends:** ADR-0118 (a configured proxy is the guard's upstream), ADR-0047 (every request
@@ -69,7 +70,7 @@ that route, and whether Node speaks TLS to an `https:` proxy was not tested here
   proxy never carried a render before; a proxy that also took plain HTTP on its TLS port did, and
   no longer does.
 - `doctor` does not report this; the first render does. A doctor line would be a new check under
-  the freeze.
+  the freeze. (It does since ADR-0246, 2026-11-09: a `proxy` warning on the browser route.)
 - A value from which no host can be read is still taken as no proxy at all, as before; that path
   is not changed here.
 - The audit's own F02 assertion expects a TLS handshake from the guard, and stays red by design:

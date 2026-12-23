@@ -19,6 +19,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test, describe, assert, fs, path, KIT_ROOT, requireGit, requireCapability, Unsupported, tempDir, fixtureInitArgs } from './harness.mjs';
 import { missingKitLines } from '../lib/scaffold.mjs';
+import { parseTable, splitRow } from '../lib/corpus.mjs';
 
 describe('repo-hygiene');
 
@@ -359,6 +360,43 @@ test('the ADR log has one file per number, and the index names them all', () => 
     }
   }
   assert.deepEqual(brokenBodyLinks, [], 'the ADRs link files that do not exist:\n  ' + brokenBodyLinks.join('\n  '));
+});
+
+// The phase-2 review of the docs, 2026-12-23, finding 22: a raw `|` in a row of the map's tables starts a new cell,
+// and GitHub drops the cells past the header's, so sixteen rows showed part of their text or lost their ADR list.
+test('no table row in docs/ARCHITECTURE.md has more cells than its header', () => {
+  const lines = fs.readFileSync(path.join(REPO, 'docs', 'ARCHITECTURE.md'), 'utf8').split(/\r?\n/);
+  let header = 0;
+  let fence = false;
+  let rows = 0;
+  const over = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (/^\s*```/.test(line)) fence = !fence;
+    if (fence || !line.startsWith('|')) header = 0;
+    else if (header) {
+      rows += 1;
+      const cells = splitRow(line).length;
+      if (cells > header) over.push(`line ${i + 1}: ${cells} cells under a header of ${header}`);
+    } else if (/^\|[ :|-]+\|\s*$/.test(lines[i + 1] ?? '')) {
+      header = splitRow(line).length;
+      i += 1;
+    }
+  }
+  assert.ok(rows > 100, `found ${rows} table rows in the map - this test is vacuous`);
+  assert.deepEqual(over, [], 'GitHub drops the cells past the header\'s; escape a `|` that is text');
+});
+
+// The same review, finding 23: blank lines inside the ADR index ended its table at row 0028, so GitHub showed the
+// other rows as running text, and the kit's own reader read no further.
+test('the kit\'s table reader reads every row of docs/adr/README.md, two cells each', () => {
+  const index = fs.readFileSync(path.join(REPO, 'docs', 'adr', 'README.md'), 'utf8');
+  const listed = index.split(/\r?\n/).filter((line) => line.startsWith('| ['));
+  const read = parseTable(index, ['ADR', 'Decision']);
+  assert.deepEqual(read.problems.map((p) => `line ${p.line}: ${p.kind}`), []);
+  assert.equal(read.rows.length, listed.length, 'the reader stops before the last row of the index');
+  const wide = listed.filter((line) => splitRow(line).length !== 2).map((line) => line.slice(0, 40));
+  assert.deepEqual(wide, [], 'rows of the index that are not two cells');
 });
 
 test('the ledger is still not swept up by the broader rules', () => {

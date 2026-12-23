@@ -131,7 +131,7 @@ the refusal this record lifted the freeze for, under its own code, and the rest 
      device's name with its colon, which Windows reads as the device, is refused here, so the trigger's EINVAL is taken up
      for that spelling alone. `NUL:x`, which met the same EINVAL, is refused with it.
    - The ZIP entry rule (ADR-0197) is not changed here: it refuses every colon already, and CONIN$ and CONOUT$ are not in
-     its set. Decision 1's "the set ADR-0197 refuses for a ZIP entry" reads: that set, and CONIN$ and CONOUT$.
+     its set (changed by ADR-0197's amendments of 2026-11-15 and 2026-11-26). Decision 1's "the set ADR-0197 refuses for a ZIP entry" reads: that set, and CONIN$ and CONOUT$.
    - Decision 1's "No name the kit derives is one" was untrue of one (the review's coverage): a request's plan and result
      files are named by its id, which REQUEST_ID lets be nul, con, aux, prn, com0 to com9 or lpt0 to lpt9, and on Windows
      those are refused as an operator's name is.
@@ -142,8 +142,8 @@ the refusal this record lifted the freeze for, under its own code, and the rest 
    their folder are files - only NUL is the device in every spelling (the review's verifier, through
    `RtlIsDosDeviceName_U` and `GetFullPathNameW`). Microsoft's naming page still calls NUL.txt equivalent to NUL. It
    reads now: "the name is a Windows device's in Microsoft's documentation - CON, PRN, AUX, NUL, CONIN$, CONOUT$, or COM
-   or LPT with a digit - alone or with an extension or a colon after it, and the kit does not write it". Why the kit
-   refuses a name with an extension stands as decision 1 and the rejected "bare only" give it.
+   or LPT with a digit - alone or with an extension or a colon after it, and the kit does not write it" (words since changed by ADR-0197's amendments of
+   2026-11-15 and 2026-11-26). Why the kit refuses a name with an extension stands as decision 1 and the rejected "bare only" give it.
 3. **Only an error a write raised is a refused write** (finding 4). Decision 3's catch asked `writeFailure` about every
    error, and its try holds the packaging too, which reads the whole project and refuses with codes of its own -
    OUTSIDE_PROJECT among them, a code `WRITE_REFUSALS` holds for the capture write. So a link out of the project under

@@ -1,6 +1,6 @@
 # ADR-0203 — Which lines GitHub shows as code or hides is read in columns, inside list items
 
-- **Date:** 2026-11-06 (amended 2026-11-07 to 2026-11-15)
+- **Date:** 2026-11-06 (amended 2026-11-07 to 2026-11-15, and on 2026-11-27)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/corpus.mjs` (`hiddenLines`, `footnoteRefs`, `feedHtml`, `parseTable`,
   `notATable`, `tableHidden`; by the amendment of 2026-11-10, `doubtWords`; by the ones after it, `cellTag`, `readTable`'s later
@@ -287,7 +287,8 @@ found two defects in that reading.
    table read, F-1, and refused by the writer beside it, ADR-0204); what follows a comment cut off
    where its block ends, hidden to the end of the file, where the browser shows text again after
    the next raw `-->`; and the rows below a line of prose straight below a table, which GitHub
-   reads as one more row and which ends the table here. The comments and tags GitHub may close
+   reads as one more row and which ends the table here (since the amendment of 2026-11-13 for batch 4 a line of plain
+   text there is read as a row, and only one holding another character ends the table). The comments and tags GitHub may close
    earlier than the kit are no longer named here: no check can judge a table they leave in doubt,
    and it is refused (decision 8). The shapes of the inline parse once named here - a definition
    the body's reopened comment reaches, a `[^label]` followed by `(`, one in a link's destination,

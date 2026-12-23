@@ -31,7 +31,7 @@ The role is machine config - `role: "collector" | "builder"` in
 | holds | the Firecrawl key when using that route; none for a chosen keyless route | no collection key required, no Firecrawl egress |
 | runs | `decompose.mjs`, `research.mjs` | `handoff.mjs`, `preflight.mjs`, the build |
 | absent Firecrawl CLI/auth is | a **FAIL** for an unchosen or Firecrawl route; passes those findings for an explicitly chosen keyless route | expected: this machine does not collect |
-| must | push `research/raw/` including its dotfiles | **not collect** - the collection CLIs refuse (exit 2) |
+| must | push `research/`, with the ledger `research/raw/.fetches.jsonl` added by name | **not collect** - the collection CLIs refuse (exit 2) |
 
 **If you are on a builder machine and there is no brief: you do not collect.** A page
 fetched by hand is not evidence in this kit, and a builder that "re-collects" a missing

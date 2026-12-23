@@ -78,9 +78,9 @@ export function reviewedBy(text) {
 
 /**
  * `template | legacy | draft | authored`.
- * Only the first two are safe to draft over, and `legacy` - a scaffold written before
- * the marker shipped, which the text cannot tell from a brief someone wrote in -
- * refuses loudly rather than guessing. `authored` is a drafted brief whose judged
+ * A `template`, and a `draft` nobody has edited (`renderBrief`), are drafted over; `legacy` -
+ * a scaffold written before the marker shipped, which the text cannot tell from a brief
+ * someone wrote in - refuses loudly rather than guessing. `authored` is a drafted brief whose judged
  * sections are all answered (`judgedSection`); a drafted brief with any other is a `draft`.
  */
 export function briefState(text) {

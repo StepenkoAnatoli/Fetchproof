@@ -37,7 +37,7 @@ export function readGateState(root, env = process.env) {
 /**
  * The corpus, the gate state, and the operator's evidence policy, read TOGETHER.
  * A caller that injects a corpus gets its gate state from the snapshot's own root -
- * never the process cwd - so the same snapshot cannot yield a different verdict.
+ * never the process cwd - so the working folder cannot change a snapshot's verdict.
  * The machine config is read once, for the policy and the freshness horizon both;
  * `refreshLastGood: false` reads it without refreshing its last-good snapshot, for a
  * caller that only judges - the package verdict (ADR-0221).

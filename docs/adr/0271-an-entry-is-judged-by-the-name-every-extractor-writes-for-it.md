@@ -2,7 +2,7 @@
 
 - **Date:** 2026-11-14
 - **Status:** accepted
-- **Area:** `fetchproof/lib/artifact-zip.mjs` (`nameEncodingProblem`, `unicodePathProblem` and `EXTRACTOR_NAME_KIND`;
+- **Area:** `fetchproof/lib/artifact-zip.mjs` (`nameEncodingProblem`, `unicodePathProblem`, `ENCODING_KIND` and `UNICODE_PATH_KIND`;
   `readCentralDirectory` keeps each directory record's extra block; `inspectEntries` and `inspectLocalHeaders` refuse;
   `windowsReadings`), `fetchproof/lib/artifact-validator.mjs` (the checks that read names alone judge each name as
   Windows writes it too), `fetchproof/test/artifact-fixtures.mjs` (`rawZip` flags a name past ASCII as UTF-8, as the

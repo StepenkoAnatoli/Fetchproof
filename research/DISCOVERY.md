@@ -65,7 +65,8 @@ Locked decisions for this project. Do not revisit these without the human.
   committer's environment can still let a commit through unjudged.
 - Overrides are `git commit --no-verify`, a deliberate `research/GATE_OFF`, and a
   repository-local `core.hooksPath` (silent by nature; detected by `doctor.mjs` and
-  preflight), all recorded in `research/overrides.log` and counted by `doctor.mjs`.
+  preflight). The last two are recorded in `research/overrides.log` and counted by
+  `doctor.mjs`; `--no-verify` skips the hook, and a hook git did not run records nothing.
   The third was added when the local-override path was found in 2026-09-13's
   hardening pass; it was always possible, it just had no detection.
 - The commit gate lives in a machine-wide `core.hooksPath` rather than per-repository

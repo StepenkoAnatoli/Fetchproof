@@ -60,7 +60,7 @@ every read, a manifest with a wrong one would have been that case.
 3. **`readEntry` checks the CRC-32 of each body** after its length, against the directory's, and
    refuses a body that does not match with `ZIP-READ`. It uses `zlib.crc32` where Node has it
    (22.2.0 and later) and the same sum from a 256-entry table where it does not: the kit's runtime
-   checks (`checkNode`, the doctor's `nodeLine`) admit Node 22.0 and 22.1, which lack it, and every
+   checks (`checkNode`, the doctor's `nodeLine`) admit Node 22.0 and 22.1 (since ADR-0230 the doctor's `nodeLine` fails both; `checkNode` still admits them), which lack it, and every
    read there would throw (found by the review of #442). The manifest's SHA-256s stay the integrity
    check; the CRC-32 is format conformance.
 4. **The validator reads `manifest.json` and `manifest.sha256` under a catch**: a `ZipError` there is
@@ -117,7 +117,7 @@ every read, a manifest with a wrong one would have been that case.
 - **The writer's `crc32` (`archive.mjs`) imported into the reader.** The module header keeps the
   writer and the reader apart; the reader carries its own table, used only where zlib has no `crc32`.
 - **`zlib.crc32` alone, with the floor `checkNode` and the doctor enforce raised to 22.2.** The
-  documented floor is 22.22.1+ or 24+, and neither check enforces it (both admit 22.0); which Node
+  documented floor is 22.22.1+ or 24+, and neither check enforces it (both admit 22.0; the doctor does since ADR-0230); which Node
   the kit refuses is a support decision of its own, not one for a ZIP reader to make in passing. Not
   taken here; the gap between the documented and the enforced floor is a follow-up.
 - **A local header's ZIP64 extra field read, and its sizes compared with the directory's.** That
@@ -158,7 +158,7 @@ every read, a manifest with a wrong one would have been that case.
 - The same holds for every ZIP this module opens: the GitHub artifact wrapper and `fi-validate`'s
   workbook (`WB-PACKAGE-UNTRUSTED`). A wrapper whose package does not read is still written and judged
   as it came, and `fetchCorpus` reports why: the reader's `ZIP-READ`, naming the entry, with a remedy to
-  download again with `--run-id`, in place of the `MANIFEST-MISSING` the validator gives the wrapper,
+  download again with `--run-id` (since ADR-0232 the library's remedy names no flag and each caller adds its way back), in place of the `MANIFEST-MISSING` the validator gives the wrapper,
   whose remedy is to regenerate the package. This sentence first said the validator "then names the
   fault", which was untrue, and a CRC-32 failure was newly among the reasons (review of #442,
   2026-11-06).

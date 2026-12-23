@@ -194,3 +194,14 @@ of decision 8 gain a name too long to be a file name, under the same ARTIFACT_NA
 list of artifacts is BAD_BODY, not NO_ARTIFACT, and so gets the way back. The rejected alternative "the
 download's way back added in `fetchCorpus`" stands: it adds nothing to an error. The rest of this
 record stands.
+
+## Amendment, 2026-12-23 - fetch keeps a listener of its own on the watch's signal until the request is collected
+
+The consequence "one abort listener per await of a poll, removed when it settles" holds for the
+listener `unlessAborted` adds, and for no other (review of #442). `fetch` given a signal adds one of
+its own for each request, and in Node 24.20.0, whose `fetch` is undici's, it stays on the signal after
+the response and its body have been read, until the request is garbage-collected: five requests to a
+local server on one signal left five listeners, still there 200 ms later, and none after forced
+collections (measured 2026-12-23). So on the watch's one signal they add up with the polls and fall
+only as the garbage collector runs. The signal is the watch's own, made for it, and is dropped with
+it. The code does not change, and the rest of this record stands.
