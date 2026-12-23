@@ -8,8 +8,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseFlags, listFiles, readText, refuseUnknownFlags, checkFlagValues, exists, kitCommand, tolerateClosedStdout, tempFreeSpace, exitAfterFlush, PATHSPEC_SWITCHES } from '../lib/core.mjs';
-import { runPending, TEST_TIMEOUT, importTestFiles, describe, test, dominantFailureCause, tempDir, scratchBase, systemName, createTempFolder, folderWindowsReadsAsAnother, gitRefusesScratch, findPython } from '../test/harness.mjs';
+import { parseFlags, listFiles, readText, refuseUnknownFlags, checkFlagValues, exists, kitCommand, tolerateClosedStdout, tempFreeSpace, exitAfterFlush, removeTree, PATHSPEC_SWITCHES } from '../lib/core.mjs';
+import { runPending, TEST_TIMEOUT, importTestFiles, describe, test, dominantFailureCause, tempDir, scratchBase, systemName, createTempFolder, folderWindowsReadsAsAnother, gitsShellMisreads, gitRefusesScratch, findPython } from '../test/harness.mjs';
 import { KIT_ROOT } from '../lib/scaffold.mjs';
 import { checkNode, REQUIRED_NODE_MAJOR } from '../lib/runtime.mjs';
 
@@ -118,6 +118,10 @@ if (missingAnchors.length) {
 // name, to such a folder passed the first (round 6, 2026-12-23, finding 8).
 // A name ending in a dot was mostly refused already - mkdtemp, which Windows hands the name
 // without its dot, answered ENOENT - in words that sent the operator to its permissions.
+// And a path that holds an apostrophe is refused there, as the tests that hand Git's own shell
+// a scratch path cannot pass (`gitsShellMisreads`; round 7, 2026-12-23, finding 6): by the
+// folder's spelling alone, which is what they hand it - under a junction to such a folder they
+// pass.
 const tempProblem = (() => {
   const base = scratchBase();
   for (const at of new Set([base, systemName(base)])) {
@@ -130,10 +134,14 @@ const tempProblem = (() => {
     return `the temp folder ${base} cannot be used: ${at === base ? 'its' : `it is ${at}, whose`} folder name ${JSON.stringify(name)} ${why}, so no test was run. `
       + 'Point TEMP and TMP at a folder whose names are not a device\'s and do not end in a dot or a space, and run again.';
   }
+  if (gitsShellMisreads(base)) {
+    return `the temp folder ${base} cannot be used: its path holds an apostrophe, and Git for Windows' shell, which many tests hand a path, misreads such a path, so no test was run. `
+      + 'Point TEMP and TMP at a folder whose path holds no apostrophe, and run again.';
+  }
   try {
     // Through the harness, which removes at exit whatever folder it had to create (and only that).
     createTempFolder(base);
-    fs.rmSync(fs.mkdtempSync(path.join(base, 'fp-selftest-')), { recursive: true, force: true });
+    removeTree(fs.mkdtempSync(path.join(base, 'fp-selftest-')));
     return null;
   } catch (err) {
     return `the temp folder ${base} cannot be used (${err.code ?? err.message}), so no test was run. `
@@ -172,6 +180,9 @@ const givesGitAConfig = (name) => GIT_CONFIG_NAMES.has(name) || name.startsWith(
 // and a glob are plain names and `git check-ignore` dies, exit 128. `git --literal-pathspecs commit`, as Magit commits,
 // hands it to the hook, so tests that name a pattern to git were red and the commit gate refused a kit commit that is
 // green by hand (round 6, 2026-12-23, finding 5; ADR-0123, amended 2026-12-23).
+// Git for Windows sends its output where GIT_REDIRECT_STDOUT and GIT_REDIRECT_STDERR say (git(1)): under a shell that sets
+// the second to `2>&1`, against PowerShell's red text for git's stderr, the tests that read git's errors were red (round 7,
+// 2026-12-23, finding 8).
 // A name is judged as Windows reads it - in any letter case - on every platform. There `serpapi_api_key` IS
 // SERPAPI_API_KEY, which `process.env.SERPAPI_API_KEY` reads, and the comparison by exact name kept it: the key reached
 // every test, and the one test that asks for the live collect turned it on, a false red or, with the Firecrawl key
@@ -180,7 +191,7 @@ const givesGitAConfig = (name) => GIT_CONFIG_NAMES.has(name) || name.startsWith(
 // nothing, so the rule is one rule everywhere (ADR-0123, amended 2026-11-13).
 for (const name of Object.keys(process.env)) {
   const asRead = name.toUpperCase();
-  if ((asRead.startsWith('FETCHPROOF_') && !describesTheRun(asRead)) || VENDOR_KEYS.has(asRead) || givesGitAConfig(asRead) || PATHSPEC_SWITCHES.includes(asRead)) delete process.env[name];
+  if ((asRead.startsWith('FETCHPROOF_') && !describesTheRun(asRead)) || VENDOR_KEYS.has(asRead) || givesGitAConfig(asRead) || PATHSPEC_SWITCHES.includes(asRead) || asRead.startsWith('GIT_REDIRECT_')) delete process.env[name];
 }
 // Python is found before the home moves, once, and the tests are given the interpreter's own path (`findPython`).
 // python.org's install manager, what its download page gives Windows, finds the Pythons it installed under

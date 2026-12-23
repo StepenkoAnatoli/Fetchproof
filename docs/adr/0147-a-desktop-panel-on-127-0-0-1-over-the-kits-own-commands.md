@@ -1,7 +1,7 @@
 # ADR-0147: A desktop panel on 127.0.0.1 over the kit's own commands
 
 - **Date:** 2026-10-07
-- **Status:** accepted
+- **Status:** accepted; amended by ADR-0296 (decision 5: no key is saved unless git says that no repository holds the config's folder)
 - **Area:** lifts the feature freeze (ADR-0117) for one item: **the desktop panel** - one
   command, `bin/panel.mjs` (flags `--project`, `--port`, `--no-open`), its module
   `lib/panel.mjs`, and the page under `fetchproof/panel/`. No transport, provider, check,

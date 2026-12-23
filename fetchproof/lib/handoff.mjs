@@ -16,7 +16,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { PATHS, HEADERS, resolve, exists, readText, kitCommand, ageInDays } from './core.mjs';
+import { PATHS, HEADERS, resolve, exists, readText, kitCommand, ageInDays, askingGit } from './core.mjs';
 import { readCorpus, captureOf, traceOf, misspelledCitation, misspellingFix, spellingKey, rawPath, TWO_SPELLINGS } from './corpus.mjs';
 import { verifyLedger } from './provenance.mjs';
 import { briefState, judgedSection, JUDGED_SECTIONS } from './brief.mjs';
@@ -728,7 +728,7 @@ export function insideRepository(root, options) {
  */
 export function repositoryState(root, { run = spawnSync } = {}) {
   const dir = path.resolve(root);
-  const answer = run('git', ['-C', dir, 'rev-parse', '--is-inside-work-tree'], { encoding: 'utf8', windowsHide: true });
+  const answer = run('git', ['-C', dir, 'rev-parse', '--is-inside-work-tree'], { env: askingGit(), encoding: 'utf8', windowsHide: true });
   if (answer?.error?.code === 'ENOENT') return { inside: gitEntryAbove(dir), refused: null };
   const inside = answer?.status === 0 && String(answer.stdout ?? '').trim() === 'true';
   if (inside) return { inside, refused: null };

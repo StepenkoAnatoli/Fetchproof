@@ -13,7 +13,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import http from 'node:http';
 import { pathToFileURL } from 'node:url';
-import { test, describe, assert, tempDir, fs, path, KIT_ROOT, makePassingProject, Unsupported, requireCapability, requireSymlink } from './harness.mjs';
+import { test, describe, assert, tempDir, fs, path, KIT_ROOT, makePassingProject, Unsupported, requireCapability, requireSymlink, gitsOwnShell } from './harness.mjs';
 import { rawZip } from './artifact-fixtures.mjs';
 import { resolveProgramPath } from '../lib/firecrawl.mjs';
 import { renderBrief } from '../lib/brief.mjs';
@@ -2882,9 +2882,7 @@ test('install names a mkdir through a dangling link, exits 2, and prints no stac
 // selftest.mjs and mcp-server.mjs install tolerateClosedStdout; install did not. A REAL pipe,
 // as the mcp test does it, because the kernel's EPIPE only exists on one; bash for PIPESTATUS.
 test('install whose reader leaves early still reports its deploy as done, with no stack', () => {
-  const candidates = ['bash', 'C:\\Program Files\\Git\\bin\\bash.exe', 'C:\\Program Files\\Git\\usr\\bin\\bash.exe'];
-  const BASH = candidates.find((candidate) => spawnSync(candidate, ['-c', 'echo ok'],
-    { encoding: 'utf8', timeout: 10_000, windowsHide: true }).stdout?.trim() === 'ok') ?? null;
+  const BASH = gitsOwnShell('bash');
   const headWorks = BASH !== null && spawnSync(BASH, ['-c', 'printf abc | head -c 1'],
     { encoding: 'utf8', timeout: 10_000, windowsHide: true }).stdout === 'a';
   if (!BASH || !headWorks) {

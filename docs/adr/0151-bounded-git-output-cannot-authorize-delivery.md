@@ -103,3 +103,19 @@ Rejected:
 - **Taking git's trace variables out of the cycle's environment.** A warning comes without one.
 - **Refusing an answer with anything beside it.** A host whose one fault is an unreadable ignore file would collect
   nothing, and the note would name git's output, not the file.
+
+## Amendment, 2026-12-23 - a program that did not start names its folder, and the cycle's git writes no trace
+
+The phase-2 review of the tests and harness, round 7 (2026-12-23), findings 7, 8 and 14. A bug fix under ADR-0117, done under
+the owner's instruction of 2026-11-06 and decisions of 2026-11-08: no command, option, key, result format or provider is
+added.
+
+1. **What is said of a program that did not start names the folder it was to start in, and its length** (finding 14). Item 3
+   of the amendment above left the reason to the child's own error, which names the program: `spawn node.exe ENOENT`, where
+   node.exe is there and the project's folder is too long for Windows to start anything in (258 characters start, 259 do not,
+   by run). The panel's button and the check's note both say it, and the note no longer calls such a project one that is in no
+   git repository.
+2. **git's traces and redirects are out of the cycle's environment** (findings 7 and 8; `askingGit`, ADR-0296). The amendment
+   above rejected that as the fix for a trace read as an answer, and the answer is still read from standard output alone. But
+   git's reason for a failure is quoted from both streams, where a trace stands before it, and GIT_REDIRECT_STDERR puts a
+   warning into the answer.

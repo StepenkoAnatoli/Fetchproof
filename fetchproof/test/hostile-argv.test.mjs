@@ -21,7 +21,7 @@
 //
 // So: their corpus, our semantics, our test.
 
-import { test, describe, assert, assertEqual } from './harness.mjs';
+import { test, describe, assert, assertEqual, tempDir, fs, path } from './harness.mjs';
 import {
   CMD_UNSAFE_CHARS, cmdSafeArg, unsafeCmdArgs, resolveInvocation, exec, PROGRAM, scrape, search, map,
 } from '../lib/firecrawl.mjs';
@@ -124,23 +124,20 @@ test('the denylist is exactly the characters that can break out of cmd quoting',
 
 // ---------------------------------------------------------------- the route
 
+// Each of these two found no program on the PATH it gave, a folder no host has or `/usr/bin` for a node that is elsewhere
+// there, and took "not installed" for its answer on every CI leg: the guard and the spawn their names speak of were not
+// reached (the phase-2 review of the tests and harness, round 7, 2026-12-23, finding 12). A stand-in program is on the PATH.
 test('a hostile argument is REFUSED on the cmd-shim route, never re-quoted', () => {
-  const env = { PATH: 'C:\\tools', PATHEXT: '.CMD;.EXE', ComSpec: 'C:\\Windows\\cmd.exe' };
+  const dir = tempDir('fetchproof-bin-');
+  fs.writeFileSync(path.join(dir, `${PROGRAM}.cmd`), '@echo off\r\n');
+  const route = { env: { PATH: dir, PATHEXT: '.CMD;.EXE', ComSpec: 'C:\\Windows\\cmd.exe' }, platform: 'win32', program: PROGRAM };
+  assertEqual(resolveInvocation(['scrape', 'https://example.com/docs'], route).route, 'cmd-shim', 'a safe argument does not take the route');
   for (const { caseId, value } of hostileCorpus({ count: 24 })) {
-    const invocation = resolveInvocation(['scrape', value], {
-      env, platform: 'win32', program: PROGRAM,
-    });
-    // Either the program is not resolvable in this synthetic env (not-installed), or the
-    // guard fired. What must never happen is a successful invocation carrying the value.
-    if (invocation.ok) {
-      assert(false, `${caseId} produced a runnable invocation for a hostile argument`);
-    }
-    assert(['unsafe-for-cmd-shim', 'not-installed'].includes(invocation.reason),
-      `${caseId} failed for an unexpected reason: ${invocation.reason}`);
-    if (invocation.reason === 'unsafe-for-cmd-shim') {
-      assert(invocation.detail.includes(value), `${caseId} did not name the offending argument`);
-      assert(invocation.remedy?.includes('http-keyless'), `${caseId} offered no route without an interpreter`);
-    }
+    const invocation = resolveInvocation(['scrape', value], route);
+    assertEqual(invocation.ok, false, `${caseId} produced a runnable invocation for a hostile argument`);
+    assertEqual(invocation.reason, 'unsafe-for-cmd-shim', caseId);
+    assert(invocation.detail.includes(value), `${caseId} did not name the offending argument`);
+    assert(invocation.remedy?.includes('http-keyless'), `${caseId} offered no route without an interpreter`);
   }
 });
 
@@ -150,23 +147,17 @@ test('exec never reaches a shell, and passes arguments through untouched', () =>
     seen.push({ file, args, options });
     return { status: 0, stdout: '', stderr: '' };
   };
-  // A POSIX route: the program resolves directly, so argv crosses unchanged.
-  const result = exec(['scrape', 'https://example.com/a b?x=1&y=2'], {
-    env: { PATH: '/usr/bin' },
-    platform: 'linux',
-    spawn,
-    program: 'node',            // something that exists on PATH in the test environment
-  });
-
-  if (seen.length) {
-    assertEqual(seen[0].options.shell, false, 'exec must never spawn through a shell');
-    assertEqual(JSON.stringify(seen[0].args), JSON.stringify(['scrape', 'https://example.com/a b?x=1&y=2']),
-      'arguments were rewritten on the way to spawn');
-  } else {
-    // The program was not resolvable here; the contract still holds, and says so.
-    assertEqual(result.ok, false);
-    assertEqual(result.invocation.reason, 'not-installed');
-  }
+  // The direct route of this host's own platform: a program with no shim before it, so argv crosses unchanged.
+  const dir = tempDir('fetchproof-bin-');
+  const program = path.join(dir, process.platform === 'win32' ? `${PROGRAM}.exe` : PROGRAM);
+  fs.writeFileSync(program, '');
+  const argv = ['scrape', 'https://example.com/a b?x=1&y=2'];
+  const result = exec(argv, { env: { PATH: dir, PATHEXT: '.EXE' }, platform: process.platform, spawn });
+  assertEqual(result.ok, true, result.stderr);
+  assertEqual(seen.length, 1, 'exec did not start the program once');
+  assertEqual(seen[0].file, program);
+  assertEqual(seen[0].options.shell, false, 'exec must never spawn through a shell');
+  assertEqual(JSON.stringify(seen[0].args), JSON.stringify(argv), 'arguments were rewritten on the way to spawn');
 });
 
 // ---------------------------------------------------------------- the positional

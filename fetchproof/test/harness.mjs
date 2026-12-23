@@ -23,7 +23,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createEmptyProject, scaffoldProject, KIT_ROOT } from '../lib/scaffold.mjs';
 import { appendFetch } from '../lib/provenance.mjs';
 import { writeRaw } from '../lib/collect.mjs';
-import { PATHS, resolve, writeText, appendLine, today, tempBase, kitCommand, WINDOWS_DEVICE_NAME } from '../lib/core.mjs';
+import { PATHS, resolve, writeText, appendLine, today, tempBase, kitCommand, askingGit, removeTree, WINDOWS_DEVICE_NAME } from '../lib/core.mjs';
 import { checkPython } from '../lib/runtime.mjs';
 
 // --- a test file runs only through the suite's runner ----------------------------------
@@ -101,7 +101,9 @@ if (directRun) {
 // "all tests passed" (the phase-2 review of the tests and harness, round 5, 2026-11-27,
 // finding 1). GIT_REFERENCE_BACKEND put a fixture's branch and its reflog into the folder it
 // names, and GIT_SHALLOW_FILE made a fixture read as shallow (by run, git 2.55.0.windows.5).
-// selftest-cli asks git for its list and gives the runner every name on it.
+// selftest-cli asks git for its list and gives the runner every name on it. The kit's own list,
+// REPOSITORY_NAMES in core.mjs, is shorter: it is what gives git another repository than the one
+// it is asked about, where a fixture must also read as if nobody had set any of these.
 export const LEAKED_GIT_CONTEXT = Object.freeze([
   'GIT_DIR',                       // redirects the repository itself
   'GIT_WORK_TREE',                 // redirects the working tree git operates on
@@ -252,6 +254,18 @@ export function requireGit(what) {
     gitProbe = !probe.error && probe.status === 0;
   }
   return requireCapability(gitProbe, 'GIT-NOT-FOUND', `git is not on PATH, so ${what} cannot be checked`);
+}
+
+/**
+ * Git for Windows' own `bash` or `sh` on Windows, else the one on PATH, or null. On Windows the bare name `bash` may be
+ * WSL's, which can open no path a test hands it, so Git's is asked first, found from the folder git runs its programs from
+ * (the phase-2 review of the tests and harness, round 7, 2026-12-23, finding 3). `run` and `platform` are for tests.
+ */
+export function gitsOwnShell(name, { run = spawnSync, platform = process.platform } = {}) {
+  const said = (program, args) => String(run(program, args, { encoding: 'utf8', timeout: 20_000, windowsHide: true }).stdout ?? '').trim();
+  const from = platform === 'win32' ? [said('git', ['--exec-path']), 'C:/Program Files/Git/mingw64/libexec/git-core'].filter(Boolean) : [];
+  const own = from.flatMap((folder) => ['bin', 'usr/bin'].map((bin) => path.win32.resolve(folder, '../../..', bin, `${name}.exe`)));
+  return [...own, name].find((candidate) => said(candidate, ['-c', 'echo ok']) === 'ok') ?? null;
 }
 
 /**
@@ -524,7 +538,7 @@ export function assertEqual(actual, expected, message) {
 
 /** Remove a temp directory a test made.  here tracks nothing, so this is the whole job. */
 export function cleanup(dir) {
-  fs.rmSync(dir, { recursive: true, force: true });
+  removeTree(dir);
 }
 
 // ---------------------------------------------------------------- fixtures
@@ -573,7 +587,7 @@ export function scratchBase() {
   }
   process.stderr.write(
     `the temp folder ${asked} is inside this checkout, so this run's scratch goes to ${fallback} instead. `
-    + 'Point TMPDIR outside the repository and this stops.\n');
+    + 'Point TMPDIR (TEMP and TMP on Windows) outside the repository and this stops.\n');
   scratchRoot = fallback;
   return fallback;
 }
@@ -666,6 +680,18 @@ export function folderWindowsReadsAsAnother(dir, { platform = process.platform }
 }
 
 /**
+ * Whether the shell of Git for Windows misreads a path in `dir`: one that holds an apostrophe. Its runtime drops the
+ * apostrophe from an argument that came without quotes, as Node gives it a path with no space, and leaves such a path as
+ * POSIX spells it when the shell starts a Windows program. The tests that hand it a scratch path - most of the commit hook's
+ * among them - were red under a temp folder like C:\Users\O'Brien\AppData\Local\Temp, on a healthy kit, and the commit gate
+ * refused every kit commit there (the phase-2 review of the tests and harness, round 7, 2026-12-23, finding 6). Only on
+ * Windows; `platform` is the tests' seam.
+ */
+export function gitsShellMisreads(dir, { platform = process.platform } = {}) {
+  return platform === 'win32' && String(dir).includes("'");
+}
+
+/**
  * `dir` by the name the system has for it, as git is given the folder it works in: the real path of its nearest folder that
  * is there - through a link or a junction, a short name written out - with the names below that as they are.
  */
@@ -684,22 +710,36 @@ export function systemName(dir) {
  * account's, and by a path written with the long-path prefix it makes none; the folder's names show neither, so every test
  * that made a repository failed, with no cause named in the red summary (round 6, 2026-12-23, finding 8). Only a line that
  * names the folder is git's refusal of it: a git that is not there, or broken for a cause of its own, stops no run here.
+ *
+ * What it asks and reads was too wide in four ways (round 7, 2026-12-23, findings 7, 8, 10 and 11). A trace of git's names
+ * the folder too, and GIT_REDIRECT_STDERR takes git's words elsewhere, so git is asked without either (`askingGit`). On a
+ * folder with no room git's line names it and not the cause, so a file larger than the repository is written first: where
+ * that fails the run goes on, to the summary that names the cause and the room there is (`dominantFailureCause`). git's reason
+ * can stand on the lines below the one that names the folder, down to a blank one, so those are quoted with it. And with
+ * `core.fsmonitor` on in the system config, `git status` left git's monitor running in the scratch home, which then could not
+ * be removed, so it is asked with the monitor off.
  */
 export function gitRefusesScratch() {
   const dir = tempDir('fp-selftest-git-');
+  try { fs.writeFileSync(path.join(dir, 'room'), Buffer.alloc(65_536)); } catch { return null; }
   const repo = path.join(dir, 'repo');
-  for (const [args, cwd] of [[fixtureInitArgs(repo), dir], [['status', '--porcelain'], repo]]) {
-    const asked = spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 20_000, windowsHide: true });
+  for (const [args, cwd] of [[fixtureInitArgs(repo), dir], [['-c', 'core.fsmonitor=false', 'status', '--porcelain'], repo]]) {
+    const asked = spawnSync('git', args, { cwd, env: askingGit(), encoding: 'utf8', timeout: 20_000, windowsHide: true });
     const said = asked.error || asked.status === 0 ? [] : String(asked.stderr).split(/\r?\n/);
-    const refusal = said.find((line) => line.includes(path.basename(dir)));
-    if (refusal) return refusal.trim();
+    const at = said.findIndex((line) => line.includes(path.basename(dir)));
+    if (at === -1) continue;
+    const refusal = said.slice(at, at + 6);
+    if (refusal.includes('')) refusal.length = refusal.indexOf('');
+    // The last line before the blank one is the head of git's advice ("... call:"), not of its reason.
+    if (refusal.length > 1 && refusal.at(-1).endsWith(':')) refusal.pop();
+    return refusal.map((line) => line.trim()).join(' ');
   }
   return null;
 }
 
 function removeScratch() {
   for (const dir of scratchDirs.splice(0)) {
-    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* a scratch dir that cannot be removed must not fail the run's own exit */ }
+    try { removeTree(dir); } catch { /* a scratch dir that cannot be removed must not fail the run's own exit */ }
   }
   // Deepest first, as recorded. rmdir is deliberately not recursive: a folder that holds
   // anything the run did not make stays, with what it holds.

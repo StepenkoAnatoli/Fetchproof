@@ -9,6 +9,8 @@
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { test, describe, assert, tempDir, fs, path, KIT_ROOT, importTestFiles, LEAKED_GIT_CONTEXT, stripLeakedGitContext, findPython, requirePython, errorCodeOf, dominantFailureCause, requireGit, fixtureInitArgs, folderWindowsReadsAsAnother } from './harness.mjs';
+// Read off the namespace, so a missing helper fails its own test, not the file.
+import * as harness from './harness.mjs';
 import { writeBytes } from '../lib/core.mjs';
 
 describe('harness');
@@ -226,8 +228,17 @@ console.log(dir);
 // writes: F26 went red on a machine that had merely exported an unusual temp folder. The
 // suite's scratch cannot live in the thing being judged, so it moves to the platform
 // default and says so.
+//
+// Where that default cannot be used - a read-only container, a Windows image whose users may
+// not write C:\Windows\Temp - the child can make no scratch at all, and this was red on a
+// healthy kit, after the operator had pointed TMPDIR elsewhere as the runner told them to. It
+// may say so there, naming the default, and still puts nothing in the checkout (the phase-2
+// review of the tests and harness, round 7, 2026-12-23, finding 9). And the notice names the
+// variables Windows reads: Node there takes TEMP and TMP, and no TMPDIR (finding 15).
 test('scratch never lands inside the checkout, whatever TMPDIR points at', () => {
   const repoRoot = path.resolve(KIT_ROOT, '..');
+  const listed = () => fs.readdirSync(repoRoot).sort();
+  const before = listed();
   const child = runChild(`
 import { tempDir, fs } from ${JSON.stringify(HARNESS)};
 const dir = tempDir('fp-inside-probe-');
@@ -235,7 +246,15 @@ fs.writeFileSync(dir + '/proof.txt', 'scratch');
 console.log(dir);
 `, { TMPDIR: repoRoot, TEMP: repoRoot, TMP: repoRoot });
 
-  assert.equal(child.status, 0, `the probe child failed:\n${child.stderr}`);
+  assert.deepEqual(listed(), before, 'something was left in the checkout');
+  const moved = /is inside this checkout, so this run's scratch goes to (.+) instead\. (.+)/.exec(child.stderr);
+  assert.ok(moved, `the move was silent, so nobody learns why their TMPDIR was not used:\n${child.stderr}`);
+  assert.equal(moved[2].trim(), 'Point TMPDIR (TEMP and TMP on Windows) outside the repository and this stops.');
+  if (child.status !== 0) {
+    const refused = /^\w*Error: [A-Z]+: .*?, \w+ '(.+)'/m.exec(child.stderr);
+    assert.ok(refused?.[1].startsWith(moved[1]), `the probe child failed, and not for the default temp folder:\n${child.stderr}`);
+    return;
+  }
   const dir = child.stdout.trim().split(/\r?\n/).pop();
   assert.ok(path.isAbsolute(dir) && dir.includes('fp-inside-probe-'), `the probe child did not report its scratch dir: ${child.stdout}`);
   // Not realpath'd: the child takes its scratch with it when it ends, so the directory is
@@ -244,7 +263,6 @@ console.log(dir);
   const rel = path.relative(repoRoot, dir);
   const inside = rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
   assert.equal(inside, false, `scratch went to ${dir}, inside the checkout the suite judges`);
-  assert.match(child.stderr, /inside this checkout/, 'the move was silent, so nobody learns why their TMPDIR was not used');
 });
 
 // Found 2026-10-04 (break-test pass 4, F3). A TMPDIR naming a folder that does not exist yet
@@ -356,6 +374,51 @@ test('a folder name Windows reads as another is found anywhere in the temp folde
     try { writeBytes(path.join(scratch, name), 'x', null, { platform: 'win32' }); } catch (err) { refused = err.code; }
     assert.equal(win(`E:${B}Temp${B}${name}`)?.code ?? null, refused, `${JSON.stringify(name)}: the temp check and writeBytes judge it apart`);
   }
+});
+
+// The phase-2 review of the tests and harness, round 7, 2026-12-23, finding 6: Git for Windows' shell drops an apostrophe
+// from a path Node hands it without quotes, so under a temp folder like C:\Users\O'Brien\AppData\Local\Temp the tests
+// that start a script there were red on a healthy kit. The runner refuses such a folder, on Windows alone.
+test("a temp folder whose path holds an apostrophe is one Git for Windows' shell misreads, on Windows alone", () => {
+  assert.equal(typeof harness.gitsShellMisreads, 'function', 'the harness cannot tell a folder that shell misreads');
+  for (const [dir, misread] of [["C:/Users/O'Brien/AppData/Local/Temp", true], ["E:/a b's/Temp", true], ['C:/Users/O Brien/AppData/Local/Temp', false], ['E:/Temp', false]]) {
+    assert.equal(harness.gitsShellMisreads(dir, { platform: 'win32' }), misread, dir);
+    for (const platform of ['linux', 'darwin']) assert.equal(harness.gitsShellMisreads(dir, { platform }), false, `${dir} on ${platform}`);
+  }
+});
+
+// The same round, finding 3: where WSL's `bash.exe` is on PATH, as Windows puts it in System32, four tests took it by the
+// bare name and handed it Windows paths, which it cannot open, and a fifth its scripts. Git for Windows' own is found first,
+// from the folder git runs its programs from, wherever it is installed; the bare name is what is left where it does not
+// answer.
+test("a test's bash on Windows is Git's own before the one on PATH, which may be WSL's", () => {
+  assert.equal(typeof harness.gitsOwnShell, 'function', 'the harness does not look for Git\'s own shell');
+  const B = String.fromCharCode(92);
+  const host = (execPath, ...works) => {
+    const asked = [];
+    const run = (program, args) => {
+      asked.push(program);
+      if (program === 'git' && args[0] === '--exec-path') return execPath ? { status: 0, stdout: `${execPath}\n` } : { status: null, stdout: null };
+      return works.includes(program) ? { status: 0, stdout: 'ok\n' } : { status: null, stdout: null };
+    };
+    return { run, asked };
+  };
+  const own = `D:${B}Tools${B}Git${B}bin${B}bash.exe`;
+  const usual = `C:${B}Program Files${B}Git${B}usr${B}bin${B}bash.exe`;
+  const at = 'D:/Tools/Git/mingw64/libexec/git-core';
+  for (const [what, { run }, found] of [
+    ["Git's own beside WSL's", host(at, own, 'bash'), own],
+    ['git not on PATH', host('', usual, 'bash'), usual],
+    ["no Git shell that answers", host(at, 'bash'), 'bash'],
+    ['no bash at all', host(at), null],
+  ]) assert.equal(harness.gitsOwnShell('bash', { run, platform: 'win32' }), found, what);
+  const elsewhere = host('/usr/libexec/git-core', 'bash');
+  assert.equal(harness.gitsOwnShell('bash', { run: elsewhere.run, platform: 'linux' }), 'bash');
+  assert.equal(elsewhere.asked.join(), 'bash', 'off Windows the bare name is asked, and nothing else');
+  // A 'bash' with a pattern after it is a label beside what is looked for in a text, as in support-policy.test.mjs: nothing is started.
+  const dir = path.join(KIT_ROOT, 'test');
+  const picks = fs.readdirSync(dir).filter((name) => name.endsWith('.test.mjs') && /(?:\[|Sync\(|spawn\()\s*'bash'(?!\s*,\s*\/)/.test(fs.readFileSync(path.join(dir, name), 'utf8')));
+  assert.deepEqual(picks, [], 'these take the bash on PATH by its bare name: ask gitsOwnShell');
 });
 
 // Found 2026-09-28 (Arena break test 7): findPython took the first of `python`, `python3`

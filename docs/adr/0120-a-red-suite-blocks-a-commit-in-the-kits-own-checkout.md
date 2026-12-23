@@ -213,3 +213,18 @@ Rejected:
   and the next program that reads a child's stderr would meet it again.
 - **The gate's own watchdog for the suite's tests, whatever the operator set.** What the Rejected list of 2026-11-27 says
   of dropping the name stands: a slow host would meet timeouts at the gate that a run by hand does not.
+
+## Amendment, 2026-12-23 - the scratch keeps its own refs, and the block says what the runner said
+
+The phase-2 review of the tests and harness, round 7 (2026-12-23), findings 4 and 6. A bug fix under ADR-0117, done under
+the owner's instruction of 2026-11-06 and decisions of 2026-11-08: no flag, check, code, exit or file format is added.
+
+1. **GIT_REFERENCE_BACKEND is one of the names that go** (finding 4). Item 2 of the amendment above took git's repository
+   names out in any letter case, and the list lacked this one, by which git keeps a repository's refs in another folder.
+   With it exported, the scratch's `git init` and `git update-ref` wrote the committer's own refs: HEAD went to git's
+   default branch, that branch to the commit's parent, and the commit landed there. The list is one for the kit now,
+   `REPOSITORY_NAMES` (ADR-0296).
+2. **The block quotes a runner that gave no result** (finding 6). It said that the runner's own output says why, and that
+   output went nowhere. The run's standard error goes to a file beside its result file, and the last line of it that is the
+   runner's refusal, or the error it ended on, stands in the block. Without such a line the words are as before. A file and
+   not a pipe: a program a test left running would hold a pipe open, and the gate would wait for its end.

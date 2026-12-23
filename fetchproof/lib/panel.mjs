@@ -25,10 +25,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { KIT_VERSION, readJson, readText, homeCommand, leadsOut } from './core.mjs';
-import { KIT_HOME, configPath, readMachineConfig, saveConfig, repoTopLevel } from './machine.mjs';
+import { KIT_VERSION, readJson, readText, homeCommand, leadsOut, envWithout, REPOSITORY_NAMES } from './core.mjs';
+import { KIT_HOME, configPath, readMachineConfig, saveConfig, runGit } from './machine.mjs';
 import { SEARCH_KEY } from './transport.mjs';
-import { createAutoCollect, execFile } from './auto-collect.mjs';
+import { createAutoCollect, execFile, notStarted } from './auto-collect.mjs';
 import { REQUESTS_DIR, saveAutoCollect } from './requests.mjs';
 import { printableLine } from './render.mjs';
 
@@ -164,10 +164,39 @@ function existingAncestor(dir) {
   }
 }
 
-/** Rule 6: the key is never written into a repository, whatever FETCHPROOF_CONFIG says. */
+/**
+ * Why no key is saved in the folder `dir`: a repository holds it, or git does not say that none does; '' where it does (Rule
+ * 6, ADR-0296).
+ *
+ * git is asked twice where the shell the panel was started from sets one of `REPOSITORY_NAMES`, and a repository by either
+ * answer refuses: without them, for the repository that holds the folder, and with them, for one the shell lays over it. A
+ * GIT_DIR naming a bare repository, or a folder that is not there, had answered for every folder on the machine, "none", and
+ * the key went into a config inside a repository (the phase-2 review of the tests and harness, round 7, 2026-12-23,
+ * finding 1). GIT_CEILING_DIRECTORIES goes from the first question too: it stops git's look above it, and the repository is
+ * there all the same. And a git that does not answer - none on PATH, a repository it will not read, a config it cannot - is
+ * not one that said "none". Asked in English, by `LC_ALL`, for its words are read.
+ */
+function repositoryOver(dir, env) {
+  const ask = (without) => runGit(['rev-parse', '--show-toplevel'], { cwd: dir, env: { ...envWithout(without, env), LC_ALL: 'C' } });
+  const unsaid = (answer) => `git did not say whether the machine config's folder, ${dir}, is in a repository (${answer.missing ? 'it could not be started there; it may not be on PATH' : answer.message}), and a key never goes into one (Rule 6), so it was not saved.`;
+  const own = ask([...REPOSITORY_NAMES, 'GIT_CEILING_DIRECTORIES']);
+  if (own.ok) return `the machine config is inside the repository at ${own.out}; a key never goes into a repository (Rule 6). Point FETCHPROOF_CONFIG outside it.`;
+  if (!/^fatal: not a git repository \(or any/i.test(own.message)) return unsaid(own);
+  const names = Object.keys(env).filter((name) => REPOSITORY_NAMES.includes(name.toUpperCase()));
+  if (!names.length) return '';
+  const theirs = ask([]);
+  if (theirs.ok) {
+    const them = names.length === 1 ? 'it' : 'them';
+    return `with ${names.join(' and ')} as the shell the panel was started from sets ${them}, git works from the machine config's folder in the repository whose work tree is ${theirs.out}; `
+      + `a key never goes into a repository (Rule 6). Start the panel from a shell without ${them}, and point FETCHPROOF_CONFIG outside that work tree if it holds the config.`;
+  }
+  return /^fatal: (?:not a git repository|this operation must be run in a work tree)/i.test(theirs.message) ? '' : unsaid(theirs);
+}
+
+/** Rule 6: the key is never written into a repository, whatever FETCHPROOF_CONFIG says: why it is not (`repositoryOver`), or ''. */
 export function configInsideRepository(env = process.env) {
   const file = configPath(env);
-  const parentRepo = repoTopLevel({ cwd: existingAncestor(path.dirname(file)), env });
+  const parentRepo = repositoryOver(existingAncestor(path.dirname(file)), env);
   if (parentRepo) return parentRepo;
   let target = file;
   const seen = new Set();
@@ -183,7 +212,7 @@ export function configInsideRepository(env = process.env) {
     } catch { break; }
   }
   try { target = fs.realpathSync.native(target); } catch { /* dangling destination: inspect its existing parent */ }
-  return repoTopLevel({ cwd: existingAncestor(path.dirname(target)), env }) || '';
+  return repositoryOver(existingAncestor(path.dirname(target)), env);
 }
 
 function sameCopy(a, b) {
@@ -315,18 +344,18 @@ export function createPanel({
       try {
         child = spawn(nodePath, [script, ...spec.args], { cwd: currentProject, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       } catch (err) {
-        resolve({ command: name, code: null, output: `could not start ${spec.script}: ${err.message}\n` });
+        resolve({ command: name, code: null, output: notStarted(spec.script, currentProject, err) });
         return;
       }
       const timer = setTimeout(() => { child.kill(); }, timeout);
       child.stdout.on('data', keep);
       child.stderr.on('data', keep);
       // As in auto-collect's `execFile`: the pipes of a program Windows would not start in this folder raise a read error
-      // each, which ended the panel; the child's own error says why it did not start.
+      // each, which ended the panel; what is said of it names the folder (`notStarted`).
       for (const stream of [child.stdout, child.stderr]) {
         stream.on('error', (err) => { if (child.pid !== undefined) output += `\n[the rest could not be read: ${err.message}]\n`; });
       }
-      child.on('error', (err) => { output += `could not start ${spec.script}: ${err.message}\n`; });
+      child.on('error', (err) => { output += notStarted(spec.script, currentProject, err); });
       child.on('close', (code, signal) => {
         clearTimeout(timer);
         if (truncated) output += '\n[output cut at 1 MB]\n';
@@ -370,8 +399,9 @@ export function createPanel({
     if (route === '/api/key/search') {
       const problem = keyProblem(body.key);
       if (problem) return refuse(res, 400, problem);
-      const inside = configInsideRepository(env);
-      if (inside) return refuse(res, 409, `the machine config is inside the repository at ${inside}; a key never goes into a repository (Rule 6). Point FETCHPROOF_CONFIG outside it.`);
+      // An empty key clears the saved one, and puts none anywhere.
+      const inside = body.key.trim() ? configInsideRepository(env) : '';
+      if (inside) return refuse(res, 409, inside);
       try { saveConfig({ [SEARCH_KEY.configKey]: body.key.trim() }, env); }
       catch (err) {
         // And a config another program will not let the save read (ADR-0252): refused with nothing written, its

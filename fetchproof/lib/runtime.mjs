@@ -779,14 +779,15 @@ export function checkPython({ run = spawnSync } = {}) {
  * it. Returns the resolved report so a caller can print it.
  *
  * Exit code 3 is distinct on purpose: a prerequisite failure is not a product failure and
- * a script should be able to tell them apart without reading prose.
+ * a script should be able to tell them apart without reading prose. `run` is the tests' seam, as
+ * `checkGit`'s and `checkPython`'s is.
  */
-export function requireRuntime({ node = true, git = false, python = false,
+export function requireRuntime({ node = true, git = false, python = false, run = spawnSync,
   exit = (code) => process.exit(code), write = (text) => process.stderr.write(text) } = {}) {
   const checks = [];
   if (node) checks.push(['node', checkNode()]);
-  if (git) checks.push(['git', checkGit()]);
-  if (python) checks.push(['python', checkPython()]);
+  if (git) checks.push(['git', checkGit({ run })]);
+  if (python) checks.push(['python', checkPython({ run })]);
 
   const failed = checks.filter(([, result]) => !result.ok);
   if (failed.length) {

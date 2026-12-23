@@ -928,10 +928,12 @@ test('a folder where the config should be is decided as an unreadable config whe
 });
 
 // The hook's posture reader alone, as the rows above run it: the hook's text before "can we run the gate", then the reader.
+// `standIns`, a folder of programs, is put first on PATH by the script itself: `Git\bin\sh.exe`, the sh found where Git's
+// `cmd` folder alone is on PATH, puts Git's own folders before the PATH it is given.
 function postureScript(dir) {
   const file = path.join(dir, 'posture.sh');
-  writeText(file, `${readText(HOOK).split('# --- can we run the gate')[0]}${CH(10)}posture_without_kit "$1"${CH(10)}exit $?${CH(10)}`);
-  return (config, env = process.env) => spawnSync(SH, [file, config], { encoding: 'utf8', timeout: 30_000, env });
+  writeText(file, `[ -z "$2" ] || PATH="$(cd "$2" && pwd):$PATH"${CH(10)}${readText(HOOK).split('# --- can we run the gate')[0]}${CH(10)}posture_without_kit "$1"${CH(10)}exit $?${CH(10)}`);
+  return (config, standIns = '') => spawnSync(SH, [file, config, standIns], { encoding: 'utf8', timeout: 30_000, env: process.env });
 }
 /** Whether SH is a Windows sh - Git for Windows, MSYS2, Cygwin - as the hook asks it: `uname -s` says *_NT*. */
 const windowsSh = () => SH !== null && String(spawnSync(SH, ['-c', 'uname -s'], { encoding: 'utf8' }).stdout).includes('_NT');
@@ -1110,6 +1112,9 @@ test('posture agreement (a config that is a link, edited since its snapshot): a 
 // a git that opens nothing for the hook. A sh that is no Windows sh asks nothing of git, and reads the file. Round 5
 // (2026-11-27), finding 7: the hook then named such a link as the cause of whatever git refused, where there was no link -
 // a file this user may not read, one another program holds - and said no snapshot parsed beside one that did (finding 4).
+// The stand-in git was put on the PATH the sh is given, which Git's `bin\sh.exe` puts after Git's own folders: started from
+// PowerShell the hook asked the real git, and the suite was red (the phase-2 review of the tests and harness, round 7,
+// 2026-12-23, finding 3).
 test('posture agreement (a config a Windows program cannot open): unreadable to both readers in a Windows sh', () => {
   requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
   const dir = tempDir('fetchproof-posture-unopened-');
@@ -1121,9 +1126,7 @@ test('posture agreement (a config a Windows program cannot open): unreadable to 
   const bin = tempDir('fp-hook-git-');
   writeText(path.join(bin, 'git'), `#!/bin/sh${CH(10)}exit 128${CH(10)}`);
   fs.chmodSync(path.join(bin, 'git'), 0o755);
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'PATH'));
-  env.PATH = `${bin}${path.delimiter}${process.env.PATH ?? ''}`;
-  const fromHook = shell(config, env);
+  const fromHook = shell(config, bin);
   if (!windowsSh()) {
     assert.equal(fromHook.status, 0, `a sh that is no Windows sh asked git: ${fromHook.stderr}`);
     return;
@@ -1393,6 +1396,27 @@ test('posture agreement (relative FETCHPROOF_CONFIG): the module from a subdirec
   const shell = spawnSync(SH, [scriptFile], { cwd: top, encoding: 'utf8', timeout: 30_000, env: { ...process.env, FETCHPROOF_CONFIG: 'fp.json' } });
   assert.equal(shell.status, 1, `the hook's reader, run from the top level as git runs it, disagreed: ${shell.stderr}`);
 });
+
+// Found beside the phase-2 review of the tests and harness, round 7, 2026-12-23: a config named relative to the repository
+// was joined to the working directory as the shell spells it, and Git for Windows' shell hands a Windows program such a path
+// unchanged where it holds an apostrophe. So below C:/Users/O'Brien git could open no config so named, and the hook failed
+// closed on a fail-open machine wherever it decides alone (ADR-0234, amended 2026-12-23).
+test("posture agreement (a relative FETCHPROOF_CONFIG or FETCHPROOF_HOME below a folder named with an apostrophe): the hook reads the file the module reads", () => {
+  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
+  const scriptFile = path.join(tempDir('fetchproof-posture-quoted-sh-'), 'posture.sh');
+  writeText(scriptFile, `${readText(HOOK).split('# --- can we run the gate')[0]}${CH(10)}posture_without_kit "$CONFIG"${CH(10)}exit $?${CH(10)}`);
+  const probe = `import(${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib', 'machine.mjs')).href)}).then((m) => process.stdout.write(String(m.posture(process.env).exitCode)));`;
+  for (const [name, named, file] of [["o'neil", { FETCHPROOF_CONFIG: 'fp.json' }, 'fp.json'], ["a b's", { FETCHPROOF_HOME: 'kits/fetchproof' }, 'kits/fetchproof.config.json']]) {
+    const top = path.join(tempDir('fetchproof-posture-quoted-'), name);
+    const env = { ...process.env, ...named };
+    if (!named.FETCHPROOF_CONFIG) delete env.FETCHPROOF_CONFIG;
+    writeText(path.join(top, file), '{"failOpen": true}');
+    const fromModule = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { cwd: top, encoding: 'utf8', windowsHide: true, env });
+    assert.equal(fromModule.stdout, '0', `lib/machine.mjs for ${JSON.stringify(named)} below ${name}: ${fromModule.stderr}`);
+    const fromHook = spawnSync(SH, [scriptFile], { cwd: top, encoding: 'utf8', timeout: 60_000, env });
+    assert.equal(fromHook.status, 0, `the hook's reader for ${JSON.stringify(named)} below ${name}: ${fromHook.error?.code ?? ''} ${fromHook.stderr}`);
+  }
+}, { periods: 2 });
 
 // The phase-2 review of the gates and hooks, round 3 (2026-11-15), finding 5: lib/machine.mjs resolves FETCHPROOF_CONFIG
 // and FETCHPROOF_HOME as text - path.resolve - and the hook took them as typed, so a `..` after a name that is not a

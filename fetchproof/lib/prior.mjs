@@ -38,7 +38,7 @@
 // characters of nothing"`, and it is not meant to.
 
 import fs from 'node:fs';
-import { resolve, exists, readText, writeText, sha256, PATHS, HEADERS, ownPath, leadsOut } from './core.mjs';
+import { resolve, exists, readText, writeText, sha256, removeFile, PATHS, HEADERS, ownPath, leadsOut } from './core.mjs';
 import { readLedger, readCaptures, parseTable, CAPTURE_MAX_BYTES } from './corpus.mjs';
 import { appendFetch, withLock } from './provenance.mjs';
 import { printableLine } from './render.mjs';
@@ -274,7 +274,7 @@ export function registerPrior(root, text, { at = null } = {}) {
       // leaving it behind would block a retry on a corpus that never got a prior at all. The
       // ledger refuses for real reasons - a torn tail, a damaged chain - so this has to unwind
       // rather than leave a half-registration that reads like hand-written prose.
-      try { fs.rmSync(abs, { force: true }); } catch { /* the thrown refusal is the report */ }
+      try { removeFile(abs); } catch { /* the thrown refusal is the report */ }
       throw err;
     }
   }, { outcome: 'No prior was registered.' });

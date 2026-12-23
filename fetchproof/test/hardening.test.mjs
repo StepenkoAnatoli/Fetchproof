@@ -2,11 +2,13 @@
 // each pinned here so it cannot return. One test per finding, named by its F-number, and
 // each one FAILS against the behaviour the review described.
 
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import os from 'node:os';
 import { test, describe, assert, makePassingProject, makeProject, corrupt, tempDir, fs, path, appendLine, KIT_ROOT, requireSymlink } from './harness.mjs';
 import { PATHS, HEADERS, resolve, readText, writeText, writeJson, tolerateClosedStdout, canonicalJson, sha256, tempBase, tempFreeSpace } from '../lib/core.mjs';
+// Read off the namespace, so a missing helper fails its own test, not the file.
+import * as core from '../lib/core.mjs';
 import { readCorpus, appendRow, upsertRow, alignToHeader } from '../lib/corpus.mjs';
 import { writeAudit, zipAudit, readManifest, readManifestState, fingerprintOf } from '../lib/audit.mjs';
 import { renderBrief } from '../lib/brief.mjs';
@@ -1752,4 +1754,124 @@ test('a reading another program refuses for a moment is tried again on Windows, 
     fs.readFileSync = real.readFileSync;
     fs.statSync = real.statSync;
   }
+});
+
+// The phase-2 review of the tests and harness, round 7, 2026-12-23, finding 5: where Windows refuses `fs.rmSync` a path
+// that holds a character its code page lacks, Node 24 before 24.22.0 words the error in that page and ends the process,
+// 3221226505, past every `catch` and with no message. So one program left standing in a scratch folder, under a Cyrillic
+// account name, ended a green suite as a failure and the commit gate with no verdict. The kit removes by `removeTree` and
+// `removeFile` (ADR-0297): what `rmSync` removed goes, no link is followed, and a refusal is an error a caller can catch.
+test('a tree is removed with its links and its read-only files, nothing a link leads to goes, and nothing there is no failure', () => {
+  const { removeTree, removeFile } = core;
+  assert.equal(typeof removeTree, 'function', 'core.mjs has no removal of its own');
+  const windows = process.platform === 'win32';
+  const away = tempDir('fp-remove-away-');
+  writeText(path.join(away, 'inner', 'keep.txt'), 'kept');
+  // A junction can spell its target by the volume's own name, and `lstat` calls that one a folder, not a link. A drive that
+  // has no such name - one `subst` makes - has no such junction either.
+  const volume = windows ? String(spawnSync('mountvol.exe', [path.parse(away).root, '/L'], { encoding: 'utf8', windowsHide: true }).stdout ?? '').trim() : '';
+  const targets = { folder: away, ...(volume.includes('Volume{') ? { byVolume: volume + away.slice(3) } : {}), nowhere: path.join(away, 'none') };
+  const plant = () => {
+    const dir = path.join(tempDir('fp-remove-'), 'tree');
+    fs.mkdirSync(path.join(dir, 'deep', 'er'), { recursive: true });
+    for (const [name, target] of Object.entries(targets)) fs.symlinkSync(target, path.join(dir, 'deep', name), 'junction');
+    fs.writeFileSync(path.join(dir, 'deep', 'er', 'read-only.txt'), 'x');
+    fs.chmodSync(path.join(dir, 'deep', 'er', 'read-only.txt'), 0o444);
+    return dir;
+  };
+  const tree = plant();
+  removeTree(tree);
+  assert.equal(fs.existsSync(tree), false, 'the tree is still there');
+  for (const [name, target] of Object.entries(targets)) {
+    const link = path.join(tempDir('fp-remove-link-'), name);
+    fs.symlinkSync(target, link, 'junction');
+    removeTree(link);
+    assert.deepEqual(fs.readdirSync(path.dirname(link)), [], `the link itself (${name}) is still there`);
+  }
+  if (windows) {
+    // Windows lists a folder that carries another program's mark as a link too: rmdir says that it holds something.
+    const marked = plant();
+    const list = fs.readdirSync;
+    fs.readdirSync = (at, options) => {
+      const entries = list(at, options);
+      return options?.withFileTypes ? entries.map((entry) => (String(entry.name) === 'deep' ? Object.assign(Object.create(entry), { isDirectory: () => false }) : entry)) : entries;
+    };
+    try { removeTree(marked); } finally { fs.readdirSync = list; }
+    assert.equal(fs.existsSync(marked), false, 'a folder listed as a link was left');
+  }
+  assert.equal(readText(path.join(away, 'inner', 'keep.txt')), 'kept', 'what a link led to was removed');
+  const lone = path.join(tempDir('fp-remove-file-'), 'a.txt');
+  for (const remove of [removeTree, removeFile]) {
+    writeText(lone, 'x');
+    remove(path.join(lone, 'below a file'));
+    remove(lone);
+    assert.equal(fs.existsSync(lone), false, `${remove.name} left the file`);
+    remove(lone);
+  }
+  assert.throws(() => removeFile(away), (err) => ['EPERM', 'EISDIR'].includes(err.code), 'removeFile took a folder');
+  // As `rmSync` takes them: an empty path is nothing there, not the folder the process works in, and no path is refused.
+  const work = path.join(tempDir('fp-remove-nowhere-'), 'work');
+  for (const file of ['keep.txt', 'undefined/keep.txt']) writeText(path.join(work, file), 'kept');
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+const { removeTree } = await import(${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib', 'core.mjs')).href)});
+removeTree('');
+try { removeTree(undefined); } catch (err) { console.log(err.code); }`], { cwd: work, encoding: 'utf8', windowsHide: true, timeout: 20_000 });
+  assert.equal(child.stdout.trim(), 'ERR_INVALID_ARG_TYPE', child.stderr);
+  assert.deepEqual(fs.readdirSync(work, { recursive: true }).map(String).sort(), ['keep.txt', 'undefined', path.join('undefined', 'keep.txt')], 'the folder the process works in was removed');
+});
+
+test('a refused entry is tried again as often as the caller allows, the rest of the tree goes, and the refusal is thrown with its code', () => {
+  const { removeTree } = core;
+  assert.equal(typeof removeTree, 'function', 'core.mjs has no removal of its own');
+  const unlink = fs.unlinkSync;
+  const refusing = (code, times, options = {}) => {
+    const dir = path.join(tempDir('fp-remove-held-'), 'tree');
+    for (const name of ['a.txt', 'held.txt', 'z.txt']) writeText(path.join(dir, 'sub', name), 'x');
+    const slept = [];
+    let met = 0;
+    let thrown = null;
+    fs.unlinkSync = (at) => {
+      if (String(at).endsWith('held.txt') && met < times) { met += 1; throw Object.assign(new Error(`${code}: held`), { code }); }
+      return unlink(at);
+    };
+    try { removeTree(dir, { ...options, sleep: (ms) => slept.push(ms) }); } catch (err) { thrown = err.code; } finally { fs.unlinkSync = unlink; }
+    return { thrown, slept, left: fs.existsSync(dir) ? fs.readdirSync(path.join(dir, 'sub')) : null };
+  };
+  assert.deepEqual(refusing('EBUSY', 2, { maxRetries: 3 }), { thrown: null, slept: [100, 200], left: null });
+  assert.deepEqual(refusing('EPERM', 2, { maxRetries: 3 }), { thrown: null, slept: [100, 200], left: null });
+  assert.deepEqual(refusing('EBUSY', Infinity, { maxRetries: 3 }), { thrown: 'EBUSY', slept: [100, 200, 300], left: ['held.txt'] });
+  assert.deepEqual(refusing('EBUSY', 1), { thrown: 'EBUSY', slept: [], left: ['held.txt'] }, 'tried again unasked');
+  assert.deepEqual(refusing('EACCES', 1, { maxRetries: 3 }), { thrown: 'EACCES', slept: [], left: ['held.txt'] }, 'a refusal of another kind was waited out');
+});
+
+test('a folder another program stands in is a refusal to catch, whatever it is named, and the process goes on', async () => {
+  const dir = path.join(tempDir('fp-remove-stood-in-'), String.fromCodePoint(0x418, 0x432, 0x430, 0x43d, 0x1f600));
+  writeText(path.join(dir, 'sub', 'b.txt'), 'x');
+  const standing = spawn(process.execPath, ['-e', "console.log('in'); setTimeout(() => {}, 50000)"], { cwd: path.join(dir, 'sub'), stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+  try {
+    await new Promise((resolve) => { standing.stdout.once('data', resolve); });
+    const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+const { removeTree } = await import(${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib', 'core.mjs')).href)});
+let said = 'removed';
+try { removeTree(${JSON.stringify(dir)}); } catch (err) { said = err.code; }
+console.log(said);`], { encoding: 'utf8', windowsHide: true, timeout: 20_000 });
+    assert.equal(child.status, 0, `the process ended in the removal: ${child.stderr}`);
+    // Windows keeps a folder a program stands in, and EBUSY says so; elsewhere it goes from under the program.
+    assert.equal(child.stdout.trim(), process.platform === 'win32' ? 'EBUSY' : 'removed');
+    assert.equal(fs.existsSync(path.join(dir, 'sub', 'b.txt')), false, 'what could go did not');
+  } finally {
+    const ended = new Promise((resolve) => { standing.once('close', resolve); });
+    standing.kill();
+    await ended;
+  }
+});
+
+test('neither the kit nor the test harness removes anything by fs.rmSync', () => {
+  const files = [...['lib', 'bin', 'hooks'].flatMap((folder) => mjsUnder(path.join(KIT_ROOT, folder))), path.join(KIT_ROOT, 'test', 'harness.mjs')];
+  assert.ok(files.length > 60, `only ${files.length} modules found - this test is vacuous`);
+  const found = files.flatMap((file) => readText(file).split('\n')
+    .map((line, i) => [line.trim(), `${path.relative(KIT_ROOT, file)}:${i + 1}`])
+    .filter(([line]) => /\brm(?:Sync)?\s*\(/.test(line.replace(/(^|\s)\/\/.*$/, '')) && !line.startsWith('*') && !line.startsWith('/*'))
+    .map(([line, where]) => `${where}: ${line}`));
+  assert.deepEqual(found.filter((line) => !/: rm\(dir, \{ recursive: true, force: true \}\);$/.test(line)), [], 'core.mjs has removeTree and removeFile, whose refusal cannot end the process');
 });

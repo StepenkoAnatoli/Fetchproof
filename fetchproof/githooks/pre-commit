@@ -116,6 +116,12 @@ fi
 # and the file node opens. Taken as written, git (`windows_reads`) could open no file so named, and `//./` lost its `.`
 # here and read as a share that is not there, so every such config, and a kit so named, read fail-closed whatever it said
 # (round 5, 2026-11-27, finding 5).
+#
+# There the working directory is taken as Windows spells it (`pwd -W`, which Git for Windows' sh has; else as `pwd -P`
+# spells it): the runtime hands a Windows program a path of its own spelling unconverted where it holds an apostrophe,
+# and git opened no config so named (`windows_reads`), so in a repository below C:/Users/O'Brien a relative
+# FETCHPROOF_CONFIG read fail-closed whatever it said (found beside the phase-2 review of the tests and harness, round 7,
+# 2026-12-23).
 resolve_text() {
   _p="$1" _win= _root=/ _out=
   if windows_sh; then
@@ -129,10 +135,14 @@ resolve_text() {
   fi
   case "$_p" in
     /*) ;;
-    [A-Za-z]:/*) if [ -n "$_win" ]; then _root="${_p%%/*}/"; else _p="$(pwd -P)/$_p"; fi ;;
-    *) _p="$(pwd -P)/$_p" ;;
+    [A-Za-z]:/*) [ -n "$_win" ] || _p="$(pwd -P)/$_p" ;;
+    *) _at=
+      [ -z "$_win" ] || _at=$(pwd -W 2>/dev/null) || _at=
+      _p="${_at:-$(pwd -P)}/$_p" ;;
   esac
-  case "$_p" in //*) [ -z "$_win" ] || _root=// ;; esac
+  if [ -n "$_win" ]; then
+    case "$_p" in [A-Za-z]:/*) _root="${_p%%/*}/" ;; //*) _root=// ;; esac
+  fi
   _p="${_p#"$_root"}"
   while [ -n "$_p" ]; do
     _seg="${_p%%/*}"

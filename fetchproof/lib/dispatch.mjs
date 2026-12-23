@@ -23,7 +23,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { writeBytes, tempBase } from './core.mjs';
+import { writeBytes, tempBase, removeTree } from './core.mjs';
 import { fetchFailure } from './runtime.mjs';
 import { openZip, ZipError, ZIP_LIMITS } from './artifact-zip.mjs';
 import { validateArtifact, MANIFEST_PATH } from './artifact-validator.mjs';
@@ -914,7 +914,7 @@ export function usableOutDir(dir, { create = true } = {}) {
     absolute = path.resolve(dir);
     const first = fs.mkdirSync(absolute, { recursive: true });
     try { fs.accessSync(absolute, fs.constants.W_OK); } finally {
-      if (!create && first) fs.rmSync(first, { recursive: true, force: true });
+      if (!create && first) removeTree(first);
     }
   } catch (err) {
     throw new DispatchError('OUT_DIR', `${dir} is not a folder this process can write (${err.code ?? err.message})`, {

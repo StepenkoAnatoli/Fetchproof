@@ -199,6 +199,25 @@ export function tempFreeSpace() {
 export const PATHSPEC_SWITCHES = Object.freeze(['GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS']);
 
 /**
+ * The names that give git another repository, or another part of one, than the folder it is asked in: its folder, its work
+ * tree, the folder its worktrees share, its index, its objects and its refs (git(1), "The Git Repository"), and the prefix git
+ * hands an alias or a hook. One list for the commit gate's scratch and its suite run, the edit hook, auto-collect and the
+ * panel's guard of a key (ADR-0296); each asks about a folder, and none of these is about that folder. The gate and the hook
+ * each kept a list of the same seven names, without GIT_REFERENCE_BACKEND, under which the gate's scratch wrote the
+ * committer's own refs - a commit made on one branch landed on another; auto-collect and the guard dropped none (the phase-2
+ * review of the tests and harness, round 7, 2026-12-23, findings 1 and 4).
+ *
+ * Left out, of the names git(1) documents there: GIT_CEILING_DIRECTORIES and GIT_DISCOVERY_ACROSS_FILESYSTEM, the operator's
+ * bounds on where git looks; GIT_INDEX_VERSION, GIT_DEFAULT_HASH and GIT_DEFAULT_REF_FORMAT, the format of what git makes; and
+ * GIT_NAMESPACE, which the far end of a push or a pull reads, as it does for the operator's own. Of those git lists as a
+ * repository's own (`git rev-parse --local-env-vars`): its config (`git -c` hands one on on purpose), and what changes how a
+ * repository's history is read, not which one it is. The harness drops all of git's list, as the suite's own repositories
+ * must read as nothing else says (`LEAKED_GIT_CONTEXT`, test/harness.mjs).
+ */
+export const REPOSITORY_NAMES = Object.freeze(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE',
+  'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_REFERENCE_BACKEND', 'GIT_PREFIX']);
+
+/**
  * A copy of `env` without `names`, which are given in upper case and removed in any letter case, as Windows reads a name.
  * A copy of the environment is a plain object, whose `delete` takes the one spelling it is given, and git there reads a
  * `git_dir` left in it as GIT_DIR: the commit gate built its scratch over the committer's own repository, and the
@@ -208,6 +227,17 @@ export const PATHSPEC_SWITCHES = Object.freeze(['GIT_LITERAL_PATHSPECS', 'GIT_GL
 export function envWithout(names, env = process.env) {
   const gone = new Set(names);
   return Object.fromEntries(Object.entries(env).filter(([name]) => !gone.has(name.toUpperCase())));
+}
+
+/**
+ * The environment git is asked in wherever the kit reads its answer or its words: `env` without `names`, and without git's
+ * traces and redirects, in any letter case. A trace (GIT_TRACE and its kin) stands on standard error beside git's reason, and
+ * was taken for it; and GIT_REDIRECT_STDERR, which Git for Windows reads - `2>&1` is the usual advice to a PowerShell that
+ * shows git's stderr as errors - puts the reason on standard output, where it was not looked for (the phase-2 review of the
+ * tests and harness, round 7, 2026-12-23, findings 7 and 8; ADR-0296).
+ */
+export function askingGit(names = [], env = process.env) {
+  return Object.fromEntries(Object.entries(envWithout(names, env)).filter(([name]) => !/^GIT_(?:TRACE|REDIRECT_)/i.test(name)));
 }
 
 /**
@@ -865,6 +895,108 @@ export function fileUnreadable(p, state) {
   return err;
 }
 
+/** The two answers for a path with nothing at it: no such name, and a name below a file. */
+const NOTHING_THERE = new Set(['ENOENT', 'ENOTDIR']);
+
+/**
+ * Remove the file or the link at `p` as `fs.rmSync(p, { force: true })` does: nothing there is no failure, and a folder is
+ * refused. By `unlink`, whose refusal Node reports whatever the path holds (`removeTree`).
+ */
+export function removeFile(p) {
+  try {
+    fs.unlinkSync(p);
+  } catch (err) {
+    if (!NOTHING_THERE.has(err?.code)) throw err;
+  }
+}
+
+/** The refusals `fs.rmSync` tries again where its `maxRetries` allows (Node's fs documentation). */
+const REMOVAL_RETRIED = new Set(['EBUSY', 'EMFILE', 'ENFILE', 'ENOTEMPTY', 'EPERM']);
+
+/**
+ * Remove what is at `dir` - a folder with everything in it, a file or a link - as `fs.rmSync(dir, { recursive: true, force:
+ * true, maxRetries })` does: nothing there is no failure, and a refusal is thrown, with its code, once it has been met
+ * `maxRetries` times more, each wait 100 ms longer than the one before.
+ *
+ * Not by `rmSync` itself. On Windows, Node 24 before 24.22.0 turns the path of a removal that was refused into the ANSI code
+ * page to word the error, and a character that page lacks - in a Cyrillic account name on an English Windows, or an emoji -
+ * makes that throw inside Node: the process ends, 3221226505, with no message, past every `catch` and exit handler. One
+ * scratch folder a program still held then ended a green run of the suite as a failure, and the commit gate with no verdict
+ * (the phase-2 review of the tests and harness, round 7, 2026-12-23, finding 5; ADR-0297). `rmdir`, `unlink` and `readdir`
+ * report theirs.
+ *
+ * No link is followed. What a folder holds is read from its listing, in which Windows marks every link as one, where `lstat`
+ * calls a junction whose target is spelled by its volume a folder: walked into, that is its target emptied. `dir` itself is
+ * asked to go before it is read: a junction goes alone, and a folder that holds something says so. A refused entry keeps the
+ * folders above it, and the rest goes. Names are read as bytes, so one that is not UTF-8 goes too.
+ */
+export function removeTree(dir, { maxRetries = 0, sleep = sleepSync } = {}) {
+  // An empty path is nothing there, as `rmSync` takes it; `resolve` would make it the folder the process works in.
+  if (dir === '') return;
+  const at = path.toNamespacedPath(path.resolve(dir));
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const folder = isFolder(at);
+      if (folder !== null && !(folder && emptyOrLink(at))) removeEntry(Buffer.from(at), folder);
+      return;
+    } catch (err) {
+      if (attempt >= maxRetries || !REMOVAL_RETRIED.has(err?.code)) throw err;
+      sleep(100 * (attempt + 1));
+    }
+  }
+}
+
+/** Whether `lstat` calls what is at `at` a folder, or null where nothing is. */
+function isFolder(at) {
+  try {
+    return fs.lstatSync(at).isDirectory();
+  } catch (err) {
+    if (NOTHING_THERE.has(err?.code)) return null;
+    throw err;
+  }
+}
+
+/**
+ * Whether the folder at `at`, as `lstat` calls it, went when asked: an empty one, or a junction. One that holds something
+ * did not; nor did one a program holds, which on Windows is walked into only where the folder above lists it as a folder.
+ */
+function emptyOrLink(at) {
+  try {
+    fs.rmdirSync(at);
+    return true;
+  } catch (err) {
+    if (err?.code === 'ENOENT') return true;
+    if (err?.code === 'ENOTEMPTY' || err?.code === 'EEXIST' || process.platform !== 'win32') return false;
+    const name = path.basename(at).toLowerCase();
+    if (fs.readdirSync(path.dirname(at), { withFileTypes: true }).some((entry) => entry.isDirectory() && entry.name.toLowerCase() === name)) return false;
+    throw err;
+  }
+}
+
+/** One entry of a tree, a `folder` or not as its listing marks it. The first refusal is thrown once the rest has gone. */
+function removeEntry(at, folder) {
+  let refused = null;
+  if (folder) {
+    let entries = [];
+    try { entries = fs.readdirSync(at, { withFileTypes: true, encoding: 'buffer' }); } catch (err) { refused = err; }
+    for (const entry of entries) {
+      try { removeEntry(Buffer.concat([at, Buffer.from(path.sep), entry.name]), entry.isDirectory()); } catch (err) { refused ??= err; }
+    }
+  }
+  try {
+    if (folder) fs.rmdirSync(at);
+    else fs.unlinkSync(at);
+  } catch (err) {
+    if (err?.code === 'ENOENT') return;
+    // A junction spelled by its volume is no file to unlink (EPERM), and rmdir takes it alone. A folder the listing marks as a
+    // link for another mark Windows put on it is none: rmdir refuses it for what it holds, and it is walked into.
+    if (!folder && process.platform === 'win32' && err?.code === 'EPERM') {
+      try { return void fs.rmdirSync(at); } catch (again) { if (again?.code === 'ENOTEMPTY') return removeEntry(at, true); }
+    }
+    throw refused ?? err;
+  }
+}
+
 /** How many times a held folder's removal is tried again before it is left. */
 export const REMOVE_RETRIES = 6;
 
@@ -880,7 +1012,7 @@ export const REMOVE_RETRIES = 6;
  * A folder that will not go is left: cleaning a temp folder never changes what a collection
  * found (ADR-0185).
  */
-export function removeRetrying(dir, { rm = fs.rmSync, sleep = sleepSync, platform = process.platform, retries = REMOVE_RETRIES } = {}) {
+export function removeRetrying(dir, { rm = removeTree, sleep = sleepSync, platform = process.platform, retries = REMOVE_RETRIES } = {}) {
   if (!dir) return true;
   for (let attempt = 0; ; attempt += 1) {
     try {
@@ -948,7 +1080,7 @@ export function writeBytes(p, data, encoding = null, { platform = process.platfo
     if (mode !== null) fs.chmodSync(scratch, mode);
     renameRetrying(scratch, target);
   } catch (err) {
-    try { fs.rmSync(scratch, { force: true }); } catch { /* already gone */ }
+    try { removeFile(scratch); } catch { /* left: the refusal below is the one to say */ }
     err.target = p;   // the file the caller asked for, not the scratch name a rename reports
     throw err;
   }

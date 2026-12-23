@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { PATHS, resolve, exists, isRegularFile, presence, readJson, readText, readTextOrAbsent, sha256File, tempBase, foldLineEndings, envWithout, PATHSPEC_SWITCHES } from './core.mjs';
+import { PATHS, resolve, exists, isRegularFile, presence, readJson, readText, readTextOrAbsent, sha256File, tempBase, foldLineEndings, envWithout, askingGit, PATHSPEC_SWITCHES, REPOSITORY_NAMES, removeFile, removeTree } from './core.mjs';
 import { GATE_MARKERS, TEMPLATE_DIR } from './scaffold.mjs';
 import { runPreflight, verdictContext, readGateState, fixCommand } from './preflight.mjs';
 import { readCorpus, ledgerOf, traceOf, rawPath } from './corpus.mjs';
@@ -453,15 +453,24 @@ export function suiteOwed(root, stagedPaths) {
 // git exports its repository location to a hook (GIT_DIR, GIT_INDEX_FILE - the index being
 // committed, or a temporary one for a partial commit - GIT_PREFIX, and their kin). A suite that
 // inherited them would run every scratch repository's `git add` against THIS commit's index.
-// The same list the edit hook strips before asking git where it is (2026-09-28).
-const REPOSITORY_LOCATION = Object.freeze(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE',
-  'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_PREFIX']);
+// So neither the suite's run nor the scratch is given `REPOSITORY_NAMES`, the list the edit hook
+// strips before asking git where it is (2026-09-28).
+
+/**
+ * The line a runner that left no result wrote of why, for a person to read: its refusal, or the error it ended on; '' for
+ * neither. Its output was thrown away, and the block said only that it "says why" (ADR-0120, amended 2026-12-23).
+ */
+function runnerSaid(file) {
+  const why = String(readText(file, '') ?? '').split(/\r?\n/).filter((line) => /^(?:selftest\b|FETCHPROOF_[A-Z_]+|[A-Za-z]*Error\b|FATAL ERROR\b)/.test(line));
+  return (why.at(-1) ?? '').slice(0, 900).replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
+}
 
 /**
  * Run the checkout's own suite and return its result (`{ passed, failures, unsupported, exit,
- * ... }`), `{ timedOut: true, seconds }` when it did not finish, or null when the runner
- * produced none. The result file is the contract, as in CI: stdout is for people, and a count
- * scraped from it cannot tell a red suite from one that never printed.
+ * ... }`), `{ timedOut: true, seconds }` when it did not finish, or, when the runner produced
+ * none, `{ noResult: true, said }` with its own word of why, or null. The result file is the
+ * contract, as in CI: stdout is for people, and a count scraped from it cannot tell a red suite
+ * from one that never printed.
  *
  * The runner's exit code is read with the gate's own definition of red: an unsupported test
  * (no Chromium, no Python - ADR-0108) is not red, so the run is given the local opt-in. The
@@ -469,7 +478,8 @@ const REPOSITORY_LOCATION = Object.freeze(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMM
  */
 export function runSuiteHere(root, { timeout = suiteBudgetMs() } = {}) {
   const resultFile = path.join(tempBase(), `fp-suite-${process.pid}-${Date.now()}.json`);
-  const env = { ...envWithout(REPOSITORY_LOCATION), FETCHPROOF_RESULT_FILE: resultFile, FETCHPROOF_ALLOW_UNSUP: '1' };
+  const wordsFile = `${resultFile}.stderr`;
+  const env = { ...envWithout(REPOSITORY_NAMES), FETCHPROOF_RESULT_FILE: resultFile, FETCHPROOF_ALLOW_UNSUP: '1' };
   // The harness's seams - FETCHPROOF_TEST_NO_PYTHON, FETCHPROOF_TEST_NO_SYMLINK, FETCHPROOF_TEST_NODE_VERSION - make a run
   // describe a host this one is not, and the runner keeps them for a run that asks (ADR-0123). One left in the
   // committer's shell reached this run: each test it covers - every Python test, or every file-symlink one - was UNSUP
@@ -484,22 +494,28 @@ export function runSuiteHere(root, { timeout = suiteBudgetMs() } = {}) {
     const asRead = name.toUpperCase();
     if ((asRead.startsWith('FETCHPROOF_TEST_') && asRead !== 'FETCHPROOF_TEST_TIMEOUT') || asRead.startsWith('GIT_TRACE')) delete env[name];
   }
+  let words = null;
   try {
+    // To a file, not a pipe: a program a test left running would hold a pipe open, and spawnSync waits for its end.
+    try { words = fs.openSync(wordsFile, 'wx', 0o600); } catch { /* the run is judged without its words */ }
     // SIGKILL, not spawnSync's SIGTERM: the runner's harness listens for SIGTERM to remove its
     // scratch, and a listener runs only when the event loop turns, so a runner blocked
     // synchronously outlived its budget on POSIX until the hook's watchdog killed the gate and the
     // posture decided (ADR-0142). Its scratch is left behind in the temp folder on a stop; Windows
     // terminates the process whatever the signal.
     const run = spawnSync(process.execPath, [resolve(root, `${KIT_DIR}/bin/selftest.mjs`)], {
-      cwd: root, stdio: 'ignore', timeout, killSignal: 'SIGKILL', windowsHide: true, env,
+      cwd: root, stdio: ['ignore', 'ignore', words ?? 'ignore'], timeout, killSignal: 'SIGKILL', windowsHide: true, env,
     });
     if (run.error?.code === 'ETIMEDOUT') return { timedOut: true, seconds: Math.round(timeout / 100) / 10 };
     const result = readJson(resultFile);
-    return result && typeof result === 'object' ? result : null;
+    if (result && typeof result === 'object') return result;
+    const said = runnerSaid(wordsFile);
+    return said ? { noResult: true, said } : null;
   } catch {
     return null;
   } finally {
-    try { fs.rmSync(resultFile, { force: true }); } catch { /* best effort */ }
+    if (words !== null) { try { fs.closeSync(words); } catch { /* best effort */ } }
+    for (const file of [resultFile, wordsFile]) { try { removeFile(file); } catch { /* best effort */ } }
   }
 }
 
@@ -526,7 +542,7 @@ export function sweepAbandonedScratches(tmp, { now = Date.now() } = {}) {
     try {
       const stat = fs.lstatSync(dir);
       if (!stat.isDirectory() || now - stat.mtimeMs < ABANDONED_SCRATCH_MS || !exists(path.join(dir, '.git'))) continue;
-      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+      removeTree(dir, { maxRetries: 3 });
     } catch { /* best effort */ }
   }
 }
@@ -627,7 +643,7 @@ export function runSuiteOnCommit(root, { top = null, git = gitCapture, tmp = tem
   // it is, and would return early - green, and silent.
   try { scratch = fs.realpathSync.native(scratch); } catch { /* the name as made */ }
   // The scratch is its own repository: the hook's GIT_DIR and GIT_INDEX_FILE must not reach it, in any letter case.
-  const env = envWithout(REPOSITORY_LOCATION);
+  const env = envWithout(REPOSITORY_NAMES);
   // checkout-index runs the smudge filters the machine's config defines. git-lfs, for an object the
   // clone does not hold, went to the network from the commit hook and then blocked; its own switch
   // leaves the pointer, as a clone made with it does (review of PR #430). The suite's env is its own.
@@ -669,7 +685,7 @@ export function runSuiteOnCommit(root, { top = null, git = gitCapture, tmp = tem
   } finally {
     // A suite stopped at its budget may leave a child holding a file here; the rest still goes,
     // and the next run's sweep takes what is left after a day.
-    try { fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 3 }); } catch { /* best effort */ }
+    try { removeTree(scratch, { maxRetries: 3 }); } catch { /* best effort */ }
   }
 }
 
@@ -692,8 +708,9 @@ export function suiteBreach(root, stagedPaths, { top = null, run = () => runSuit
   // Called right before the run, so what a caller says about the suite running is true.
   if (announce) announce();
   const result = run();
-  if (!result) {
-    return { rule: SUITE_RULE, detail: 'the suite was run and the runner produced no result - it refused to start, or crashed before reporting, and its own output says why', fix };
+  if (!result || result.noResult) {
+    const why = result?.said ? `it said: ${result.said}` : 'it refused to start, or crashed before reporting, and its own output says why';
+    return { rule: SUITE_RULE, detail: `the suite was run and the runner produced no result - ${why}`, fix };
   }
   if (result.unbuilt) {
     // As an index the gate cannot read blocks (ADR-0024): a suite not run on the commit is not green.
@@ -878,13 +895,13 @@ export function materializeIndex(root, { run = gitCapture, tmp = tempBase(), top
  * behind costs disk, a lost block costs the gate.
  */
 function removeScratch(dir) {
-  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
+  try { removeTree(dir); } catch { /* best effort */ }
 }
 
 // `errors`, when given, collects what git wrote to stderr on a failure, for a caller that names it.
 function gitCapture(args, { cwd, env = process.env, input = undefined, encoding = 'utf8', errors = null }) {
   try {
-    return execFileSync('git', args, { cwd, env, input, encoding, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', errors ? 'pipe' : 'ignore'], maxBuffer: 64 * 1024 * 1024 });
+    return execFileSync('git', args, { cwd, env: askingGit([], env), input, encoding, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', errors ? 'pipe' : 'ignore'], maxBuffer: 64 * 1024 * 1024 });
   } catch (error) {
     if (errors) errors.push(String(error?.stderr ?? ''));
     return null;
@@ -1002,7 +1019,7 @@ export function evaluate(root, { gate = 'commit', stagedPaths = undefined, corpu
       // only what got assigned. Every verdict on a gated project whose research/ is not
       // yet tracked, which is every fresh project's first commit, leaked one temp
       // directory (found 2026-09-28, break-test).
-      try { fs.rmSync(materialised.dir, { recursive: true, force: true }); } catch { /* best effort, matching the finally */ }
+      try { removeTree(materialised.dir); } catch { /* best effort, matching the finally */ }
       // Unless HEAD holds the evidence: then the commit removes it. `git rm -r research` leaves
       // the gate's own research/raw/.diagnostics.jsonl on disk, so the project is still gated
       // here, and "git add research/" was a fix that exits 128 (ADR-0184).
@@ -1072,7 +1089,7 @@ export function evaluate(root, { gate = 'commit', stagedPaths = undefined, corpu
   try {
     return commitVerdict();
   } finally {
-    if (scratch) { try { fs.rmSync(scratch, { recursive: true, force: true }); } catch { /* best effort */ } }
+    if (scratch) { try { removeTree(scratch); } catch { /* best effort */ } }
   }
 
   function commitVerdict() {

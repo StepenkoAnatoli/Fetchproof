@@ -348,7 +348,7 @@ test('it contains no write call at all', () => {
   // only prove the paths it happened to walk.
   for (const file of ['lib/evidence-context.mjs', 'bin/evidence-context.mjs']) {
     const source = fs.readFileSync(path.join(KIT_ROOT, file), 'utf8');
-    for (const write of ['writeFile', 'appendFile', 'mkdir', 'rm(', 'rmSync', 'unlink', 'rename', 'appendJsonLine']) {
+    for (const write of ['writeFile', 'appendFile', 'mkdir', 'rm(', 'rmSync', 'removeTree', 'removeFile', 'unlink', 'rename', 'appendJsonLine']) {
       assert(!source.includes(write), `${file} calls ${write}; this command must not change the corpus`);
     }
   }

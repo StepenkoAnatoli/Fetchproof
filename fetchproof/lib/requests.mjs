@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 import crypto from 'node:crypto';
-import { HEADERS, parseJson, readText, readFileState, readTextOrAbsent, writeJson, writeText, today, nowIso, ownPath } from './core.mjs';
+import { HEADERS, parseJson, readText, readFileState, readTextOrAbsent, writeJson, writeText, removeFile, today, nowIso, ownPath } from './core.mjs';
 import { duplicateKey, parseTable, appendRow, assertTablesWritable } from './corpus.mjs';
 import { DEPTH_SCRAPES, planFrom, taggedRequest } from './research-run.mjs';
 import { internalTarget, isInternal } from './http-transport.mjs';
@@ -599,7 +599,7 @@ function changeMeter(env, change) {
       writeAutoCollect(state, env);
       for (const { file, text } of waiting) {
         if (readText(file, null) !== text) continue;
-        try { fs.rmSync(file, { force: true }); } catch { /* left: the next write takes it in again, which changes nothing */ }
+        try { removeFile(file); } catch { /* left: the next write takes it in again, which changes nothing */ }
       }
       return result;
     }, { words: METER_WORDS, waitMs: METER_WAIT_MS });

@@ -211,6 +211,7 @@ test('the page never writes server text as HTML', () => {
 });
 
 test('saving a key refuses a broken unsnapshotted config without replacing or echoing it', async () => {
+  requireGit('a key saved to the machine config');
   const m = machine();
   const original = '{"role":"bui';
   writeText(m.configFile, original);
@@ -230,6 +231,7 @@ test('saving a key refuses a broken unsnapshotted config without replacing or ec
 // The save refuses a config it cannot read, FILE_UNREADABLE, and the panel shows its words, 409, with nothing written
 // (ADR-0252, amended). On the code before, the key was saved or the refusal said "does not parse".
 test('saving a key refuses a config another program will not let the save read, in its words, without replacing it or echoing the key', async () => {
+  requireGit('a key saved to the machine config');
   const m = machine();
   const original = '{"role":"builder","browserPath":"/opt/chrome/chrome"}';
   writeText(m.configFile, original);
@@ -248,6 +250,7 @@ test('saving a key refuses a config another program will not let the save read, 
 });
 
 test('saving the search key writes the machine config and never echoes the key', async () => {
+  requireGit('a key saved to the machine config');
   const m = machine();
   const ctx = await started({ machine: m, project: makeProject() });
   try {
@@ -329,6 +332,50 @@ test('the key is refused through a chain of dangling config symlinks into a repo
   } finally { await ctx.panel.close(); }
 });
 
+// The phase-2 review of the tests and harness, round 7, 2026-12-23, finding 1: the guard asked git with whatever the shell the
+// panel was started from sets, and a GIT_DIR naming a bare repository - a dotfiles one - or a folder that is not there
+// answered for every folder, "none": the key went into a config inside a repository. git is asked without those names too, and
+// without GIT_CEILING_DIRECTORIES, which stops its look below the repository that is there (ADR-0296).
+test("a repository the key would go into is found whatever the shell's git variables say", async () => {
+  requireGit('a machine config inside a repository');
+  const repo = fs.realpathSync.native(tempDir('fetchproof-panel-repo-'));
+  const bare = tempDir('fetchproof-panel-bare-');
+  for (const args of [[repo], [bare, '--bare']]) {
+    const init = spawnSync('git', fixtureInitArgs(...args.slice(1)), { cwd: args[0], encoding: 'utf8' });
+    assertEqual(init.status, 0, init.stderr);
+  }
+  fs.mkdirSync(path.join(repo, 'cfg'));
+  const configFile = path.join(repo, 'cfg', 'fetchproof.config.json');
+  for (const [shell, set] of [['a bare repository', { GIT_DIR: bare }], ['a folder that is not there', { GIT_DIR: path.join(bare, 'gone') }], ['a ceiling', { GIT_CEILING_DIRECTORIES: repo }]]) {
+    const ctx = await started({ machine: machine({ FETCHPROOF_CONFIG: configFile, ...set }), project: makeProject() });
+    try {
+      const res = await api(ctx, '/api/key/search', { key: KEY });
+      assertEqual(res.status, 409, `${shell}: ${res.text}`);
+      assert(/^the machine config is inside the repository at .*Rule 6/.test(res.json.error), `${shell}: ${res.json.error}`);
+      assert(!fs.existsSync(configFile), `${shell}: the key was written into the repository`);
+    } finally { await ctx.panel.close(); }
+  }
+});
+
+// The same finding: a git that cannot say is not one that said "none". And an empty key, which clears the saved one, puts none
+// anywhere, so it is saved whatever git says.
+test('no key is saved where git cannot say whether its folder is in a repository, and one is cleared there', async () => {
+  requireGit('what git says of a folder');
+  const m = machine();
+  writeText(path.join(m.dir, 'gitconfig'), '[user\n');
+  m.env.GIT_CONFIG_GLOBAL = path.join(m.dir, 'gitconfig');
+  const ctx = await started({ machine: m, project: makeProject() });
+  try {
+    const res = await api(ctx, '/api/key/search', { key: KEY });
+    assertEqual(res.status, 409, res.text);
+    assert(/^git did not say whether the machine config's folder, .*, is in a repository \(fatal: .*Rule 6/.test(res.json.error), res.json.error);
+    assert(!fs.existsSync(m.configFile), 'the key was saved');
+    writeText(m.configFile, JSON.stringify({ serpapiKey: KEY }));
+    assertEqual((await api(ctx, '/api/key/search', { key: '' })).status, 200, 'the saved key could not be cleared');
+    assert(!readText(m.configFile).includes(KEY), 'the key is still in the config');
+  } finally { await ctx.panel.close(); }
+});
+
 test('the panel never collects: research and decompose are not commands it runs', async () => {
   for (const name of ['research', 'decompose', 'collect', '__proto__', 'constructor']) {
     assert(!Object.hasOwn(PANEL_COMMANDS, name), `${name} is a panel command`);
@@ -367,11 +414,16 @@ test('doctor, handoff and preflight run in the project folder with no argument f
 });
 
 // Found beside the phase-2 review of the tests and harness, round 6, 2026-12-23, with auto-collect's `execFile`: Windows
-// starts no program in a folder of more than 260 characters it has no short name for, and there a command's pipes raised a
-// read error that nothing heard, so any button ended the panel. In a process of its own, as it ended that process.
-test("a command that cannot start in the project's folder is answered, and the panel goes on", () => {
-  const project = path.join(tempDir('fetchproof-panel-deep-'), 'a'.repeat(120), 'b'.repeat(120), 'project');
+// starts no program in a folder of more than 258 characters it has no short name for, and there a command's pipes raised a
+// read error that nothing heard, so any button ended the panel. In a process of its own, as it ended that process. The
+// answer named node.exe as missing and the check called the project no repository's, and neither named the folder, or how
+// long it is, which is the cause (round 7, finding 14).
+test("a command that cannot start in the project's folder is answered, naming the folder, and the panel goes on", () => {
+  // By its real name, as the check names it: a hosted Windows runner spells its temp folder by a short one.
+  const project = path.join(fs.realpathSync.native(tempDir('fetchproof-panel-deep-')), 'a'.repeat(120), 'b'.repeat(120), 'project');
   fs.mkdirSync(path.join(project, 'research'), { recursive: true });
+  const m = machine();
+  writeText(m.configFile, '{"role":"collector"}');
   const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
 import http from 'node:http';
 const { createPanel } = await import(${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib', 'panel.mjs')).href)});
@@ -388,12 +440,17 @@ const ask = (method, route, body) => new Promise((resolve, reject) => {
   req.end(body && JSON.stringify(body));
 });
 const run = await ask('POST', '/api/run', { command: 'doctor' });
-console.log(JSON.stringify({ run, state: (await ask('GET', '/api/state')).status }));
-await panel.close();`], { env: machine().env, encoding: 'utf8', windowsHide: true, timeout: 45_000 });
+const check = await ask('POST', '/api/requests/check', {});
+console.log(JSON.stringify({ run, notes: check.json.notes, state: (await ask('GET', '/api/state')).status }));
+await panel.close();`], { env: m.env, encoding: 'utf8', windowsHide: true, timeout: 45_000 });
   assertEqual(child.status, 0, child.stderr);
-  const { run, state } = JSON.parse(child.stdout);
+  const { run, notes, state } = JSON.parse(child.stdout);
   assertEqual(run.status, 200, child.stdout);
-  assert(run.json.code === 0 || /^could not start doctor\.mjs: /.test(run.json.output), child.stdout);
+  if (run.json.code !== 0) {
+    const where = `in ${project} (${project.length} characters): `;
+    assert(run.json.output.startsWith(`could not start doctor.mjs ${where}`), child.stdout);
+    assert(notes.at(-1).includes(`could not start git ${where}`) && !/is not in a git repository/.test(notes.at(-1)), child.stdout);
+  }
   assertEqual(state, 200, 'the panel stopped answering');
 });
 

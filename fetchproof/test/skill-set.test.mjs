@@ -11,7 +11,7 @@
 //   skill that collects (ADR-0010: a builder does not collect).
 
 import { spawnSync } from 'node:child_process';
-import { test, describe, assert, fs, path, KIT_ROOT, tempDir, Unsupported } from './harness.mjs';
+import { test, describe, assert, fs, path, KIT_ROOT, tempDir, Unsupported, gitsOwnShell } from './harness.mjs';
 import { writeText } from '../lib/core.mjs';
 
 describe('skill-set');
@@ -102,9 +102,7 @@ test('the router never sends a builder to a skill that collects', () => {
 });
 
 test('auto-build readiness script rejects a missing --base value', () => {
-  const candidates = ['bash', 'C:\\Program Files\\Git\\bin\\bash.exe', 'C:\\Program Files\\Git\\usr\\bin\\bash.exe'];
-  const bash = candidates.find((candidate) => spawnSync(candidate, ['-c', 'echo ok'],
-    { encoding: 'utf8', timeout: 10_000, windowsHide: true }).stdout?.trim() === 'ok');
+  const bash = gitsOwnShell('bash');
   if (!bash) throw new Unsupported('NO_BASH', 'bash is required to run the auto-build readiness script');
 
   const script = path.join(SET, 'auto-build', 'scripts', 'pr-readiness.sh');
@@ -120,9 +118,7 @@ test('auto-build readiness script rejects a missing --base value', () => {
 });
 
 test('auto-build readiness script accepts hyphen-leading base refs', () => {
-  const candidates = ['bash', 'C:\\Program Files\\Git\\bin\\bash.exe', 'C:\\Program Files\\Git\\usr\\bin\\bash.exe'];
-  const bash = candidates.find((candidate) => spawnSync(candidate, ['-c', 'echo ok'],
-    { encoding: 'utf8', timeout: 10_000, windowsHide: true }).stdout?.trim() === 'ok');
+  const bash = gitsOwnShell('bash');
   if (!bash) throw new Unsupported('NO_BASH', 'bash is required to run the auto-build readiness script');
 
   const script = path.join(SET, 'auto-build', 'scripts', 'pr-readiness.sh');

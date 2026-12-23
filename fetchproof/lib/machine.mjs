@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { exists, presence, readText, readFileState, readTextOrAbsent, writeText, ensureDir, readJson, nowIso, parseJson, homeDir, shownPath } from './core.mjs';
+import { exists, presence, readText, readFileState, readTextOrAbsent, writeText, ensureDir, readJson, nowIso, parseJson, homeDir, shownPath, askingGit } from './core.mjs';
 
 import { kitCommand } from './core.mjs';
 // ---------------------------------------------------------------- anchors (ADR-0012)
@@ -579,7 +579,7 @@ export function evidencePolicy(env = process.env) {
  */
 export function runGit(args, { cwd = process.cwd(), env = process.env } = {}) {
   try {
-    return { ok: true, out: execFileSync('git', args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim() };
+    return { ok: true, out: execFileSync('git', args, { cwd, env: askingGit([], env), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim() };
   } catch (err) {
     if (err.code === 'ENOENT') return { ok: false, missing: true, status: null, message: 'git is not on PATH' };
     // git's cause is its `fatal:` or `error:` line; a warning can come first (an unreadable

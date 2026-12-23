@@ -82,16 +82,20 @@ test('probeFirecrawl takes injected probes, so doctor\'s tests need no CLI', () 
 
 // --- no data reaches a shell -------------------------------------------------------
 
+// It gave exec a PATH with no program on it and asserted that nothing was spawned, so no CI leg held exec to shell:false
+// (the phase-2 review of the tests and harness, round 7, 2026-12-23, finding 12).
 test('exec carries an argv ARRAY and spawns with shell:false', () => {
+  const dir = tempDir('fetchproof-bin-');
+  fs.writeFileSync(path.join(dir, process.platform === 'win32' ? 'firecrawl.exe' : 'firecrawl'), '');
   let seen = null;
-  firecrawl.exec(['scrape', 'https://x.invalid/a b'], {
-    env: { PATH: '/usr/bin' },
-    platform: 'linux',
-    program: 'firecrawl',
-    spawn: (file, args, opts) => { seen = { file, args, opts }; return { status: 0, stdout: '{}', stderr: '' }; },
-  });
-  // No program on this synthetic PATH, so resolution refuses before spawning.
-  assert.equal(seen, null);
+  const spawn = (file, args, opts) => { seen = { file, args, opts }; return { status: 0, stdout: '{}', stderr: '' }; };
+  const none = firecrawl.exec(['scrape', 'https://x.invalid/a b'], { env: { PATH: tempDir('fetchproof-bin-none-') }, platform: process.platform, spawn });
+  assert.equal(none.invocation.reason, 'not-installed');
+  assert.equal(seen, null, 'a program was spawned from a PATH that has none');
+  const result = firecrawl.exec(['scrape', 'https://x.invalid/a b'], { env: { PATH: dir, PATHEXT: '.EXE' }, platform: process.platform, spawn });
+  assert.equal(result.ok, true, result.stderr);
+  assert.deepEqual(seen?.args, ['scrape', 'https://x.invalid/a b']);
+  assert.equal(seen.opts.shell, false);
 });
 
 test('a direct invocation is shell-free and passes the URL through untouched', () => {
@@ -155,11 +159,13 @@ test('the named cost: a percent-encoded URL is refused on the Windows shim route
 
 // On Windows the CLI is a .cmd shim, which cmd.exe runs: the test returned there and printed ok having
 // run nothing (independent audit 2026-11-04, FP-040 (C-3)). There a real stub shim answers a safe
-// argument through cmd.exe, and the injected one is refused before cmd.exe is started.
-test('a real stub CLI runs, and an injected $(touch ...) creates nothing', () => {
+// argument through cmd.exe, and the injected one is refused before cmd.exe is started. Elsewhere the injection is one a
+// shell needs no program for: `touch` is not on the stub's PATH, so a shell would have made no marker either, and the test
+// passed with exec made to use one (the phase-2 review of the tests and harness, round 7, 2026-12-23, finding 12).
+test('a real stub CLI runs, and an injected $(...) creates nothing', () => {
   const dir = tempDir('fetchproof-bin-');
   const marker = path.join(dir, 'pwned');
-  const injected = `https://x.invalid/?q=$(touch ${marker})`;
+  const injected = `https://x.invalid/?q=$(echo>'${marker}')`;
   if (process.platform === 'win32') {
     fs.writeFileSync(path.join(dir, 'firecrawl.cmd'), '@echo off\r\necho {"data":{"markdown":"hello"}}\r\n');
     const env = { PATH: dir, PATHEXT: '.CMD', ComSpec: process.env.ComSpec || 'cmd.exe', SystemRoot: process.env.SystemRoot };

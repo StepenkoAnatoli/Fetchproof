@@ -28,7 +28,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { sha256, tempBase, looksBinary, HEADERS, PATHS } from './core.mjs';
+import { sha256, tempBase, looksBinary, removeTree, HEADERS, PATHS } from './core.mjs';
 import { openZip, pathKey, nameKey, foldBound, forbiddenSegment, gitDirectories, windowsReadings, ZipError, ZIP_LIMITS, ENCODING_KIND } from './artifact-zip.mjs';
 import { recoveryClaimPrefix } from './provenance.mjs';
 import { parseJsonNoDuplicates } from './release/json.mjs';
@@ -868,7 +868,7 @@ export function validateArtifact({
       { remedy: 'report this package and its Fetchproof version' });
     return report();
   } finally {
-    if (workdir) { try { fs.rmSync(workdir, { recursive: true, force: true }); } catch { /* a temp dir that will not go is the OS's business */ } }
+    if (workdir) { try { removeTree(workdir); } catch { /* a temp dir that will not go is the OS's business */ } }
   }
 
   /** Called on both routes out - schema-refused and schema-clean - so the wording cannot drift. */

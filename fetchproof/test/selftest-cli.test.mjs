@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { test, describe, assert, tempDir, path, KIT_ROOT, fs, TEST_TIMEOUT, requireGit, requireCapability, fixtureInitArgs, fixtureCommitArgs } from './harness.mjs';
+import { suiteBreach } from '../lib/gate.mjs';
 
 describe('selftest-cli');
 
@@ -182,8 +183,9 @@ const ONE_TEST = ["import { test, describe } from './harness.mjs';", "describe('
 // 2026-11-13). On every platform: the rule is one rule. The same run is given the four switches that change how git reads
 // every pathspec (git(1)), which a hook's git hands on - `git --literal-pathspecs commit`, as Magit commits: under them
 // tests that name a pattern to git were red, and the commit gate refused a kit commit that is green by hand (round 6,
-// 2026-12-23, finding 5; ADR-0123, amended 2026-12-23).
-test("the runner removes a vendor key, a kit variable or one of git's pathspec switches spelled in any letter case, and keeps what describes the run", () => {
+// 2026-12-23, finding 5; ADR-0123, amended 2026-12-23). And the names by which Git for Windows sends its output elsewhere:
+// under GIT_REDIRECT_STDERR=2>&1 the tests that read git's errors were red (round 7, 2026-12-23, finding 8).
+test("the runner removes a vendor key, a kit variable or a name that changes how git reads or answers, spelled in any letter case, and keeps what describes the run", () => {
   const listing = ["import { test, describe } from './harness.mjs';", "describe('env');",
     "test('lists the names it was given', () => { console.log(JSON.stringify({ names: Object.keys(process.env) })); });", ''].join(LF);
   const repo = scratchSuite({ 'env.test.mjs': listing }, '# Kit\n\n1 tests, offline, no key and no network.\n');
@@ -192,6 +194,7 @@ test("the runner removes a vendor key, a kit variable or one of git's pathspec s
     fetchproof_config: path.join(tempDir('fp-scrub-cfg-'), 'none.json'), Fetchproof_Home: tempDir('fp-scrub-home-'),
     fetchproof_live: '1', fetchproof_test_standin: 'kept',
     GIT_LITERAL_PATHSPECS: '1', git_glob_pathspecs: '1', Git_NoGlob_Pathspecs: '1', GIT_ICASE_PATHSPECS: '1',
+    GIT_REDIRECT_STDERR: '2>&1', git_redirect_stdin: 'off',
   };
   const result = runWhole(repo, { ...withoutKeysOrKitVariables(process.env), ...given });
   assert.equal(result.status, 0, output(result));
@@ -199,7 +202,7 @@ test("the runner removes a vendor key, a kit variable or one of git's pathspec s
   assert.ok(line, `the scratch run listed no names:${LF}${output(result)}`);
   const left = JSON.parse(line).names.map((name) => name.toUpperCase());
   for (const name of ['SERPAPI_API_KEY', 'FIRECRAWL_API_KEY', 'TAVILY_API_KEY', 'FETCHPROOF_CONFIG', 'FETCHPROOF_HOME',
-    'GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS']) {
+    'GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS', 'GIT_REDIRECT_STDERR', 'GIT_REDIRECT_STDIN']) {
     assert.ok(!left.includes(name), `${name}, in some letter case, reached the run`);
   }
   for (const name of ['FETCHPROOF_LIVE', 'FETCHPROOF_TEST_STANDIN']) assert.ok(left.includes(name), `${name}, which describes the run, was removed`);
@@ -331,14 +334,17 @@ test('a temp folder named for a Windows device, or ending in a space, is refused
 // temp folder inside the checkout the harness makes every scratch folder in the platform default, and the check judged -
 // and, before it, made - the folder nothing uses, so `set TEMP=. & ...` at the checkout's root, which had run, was
 // refused. The check judges the folder the scratch goes in now, on every platform: the run goes on, says where its
-// scratch went, and makes no folder in the checkout.
+// scratch went, and makes no folder in the checkout. That folder is the platform's default, and where it cannot be used the
+// run is refused by its name, which this test took for a fault of the kit's (round 7, 2026-12-23, finding 9).
 test('a temp folder inside the checkout is not judged, or made, for the scratch goes elsewhere', () => {
   const repo = scratchSuite({ 'ran.test.mjs': RAN }, ONE_TEST_README);
   for (const name of ['tmp ', 'NUL']) {
     const folder = path.join(repo, name);
     const result = runWithTemp(repo, folder);
-    assertRefused(result, false, '', JSON.stringify(name));
-    assert.ok(result.stderr.includes(`the temp folder ${folder} is inside this checkout, so this run's scratch goes to `), output(result));
+    const moved = result.stderr.split(`the temp folder ${folder} is inside this checkout, so this run's scratch goes to `)[1]?.split(' instead. ')[0];
+    assert.ok(moved, output(result));
+    const why = `selftest: the temp folder ${moved} cannot be used (`;
+    assertRefused(result, result.stderr.includes(why), why, JSON.stringify(name));
     assert.deepEqual(fs.readdirSync(repo).sort(), ['.github', 'AGENTS.md', 'docs', 'fetchproof'], `${JSON.stringify(name)}: a folder was left in the checkout`);
   }
 });
@@ -379,15 +385,113 @@ test('a temp folder git refuses to work in is refused before any test, in git\'s
   const simulated = spawnSync('git', ['status'], { cwd: folder, env: { ...process.env, ...other }, encoding: 'utf8', windowsHide: true, timeout: 20_000 });
   requireCapability(simulated.status !== 0, 'GIT-OWNER-NOT-SIMULATED',
     'this git reads a repository under GIT_TEST_ASSUME_DIFFERENT_OWNER=1 with no config trusting it, so a folder git refuses cannot be made here');
-  const refused = runWithTemp(repo, folder, other);
-  assertRefused(refused, true, `selftest: the temp folder ${folder} cannot be used: git refuses to work in it, saying "fatal: detected dubious ownership in repository at `, "another account's folder");
-  if (process.platform === 'win32') {
-    const BS = String.fromCharCode(92);
-    const prefixed = `${BS}${BS}?${BS}${folder}`;
-    assertRefused(runWithTemp(repo, prefixed, { LC_ALL: 'C' }), true, `selftest: the temp folder ${prefixed} cannot be used: git refuses to work in it, saying "fatal: `, 'the long-path prefix');
+  // A trace names the folder on lines of its own, before git's words, and a redirect takes those elsewhere: the first refused
+  // a run for a git broken otherwise, or quoted the trace for the reason, and under the second no folder was refused (round
+  // 7, 2026-12-23, findings 7 and 8).
+  const noise = { GIT_TRACE: '1', GIT_TRACE2: '1', Git_Redirect_Stderr: '2>&1' };
+  for (const [more, how] of [[{}, ''], [noise, ', under a trace and a redirect']]) {
+    assertRefused(runWithTemp(repo, folder, { ...other, ...more }), true,
+      `selftest: the temp folder ${folder} cannot be used: git refuses to work in it, saying "fatal: detected dubious ownership in repository at `, `another account's folder${how}`);
+    if (process.platform === 'win32') {
+      const BS = String.fromCharCode(92);
+      const prefixed = `${BS}${BS}?${BS}${folder}`;
+      assertRefused(runWithTemp(repo, prefixed, { LC_ALL: 'C', ...more }), true, `selftest: the temp folder ${prefixed} cannot be used: git refuses to work in it, saying "fatal: `, `the long-path prefix${how}`);
+    }
   }
   const broken = answersFor(['git'], ["  return { status: 128, stdout: '', stderr: 'fatal: bad config line 1 in file /etc/gitconfig' };"]);
   assertRefused(runWithTemp(repo, folder, {}, broken), false, '', 'a git broken for a cause of its own');
+  assertRefused(runWithTemp(repo, folder, { GIT_DEFAULT_HASH: 'no-such-hash', GIT_TRACE: '1' }), false, '', 'a git broken for a cause of its own, under a trace');
+});
+
+/** `git init <folder>` answered as git answers where it cannot write the config: the line that names the folder, then its reason. */
+const CANNOT_WRITE_A_CONFIG = answersFor(['git'], ["  if (!args.includes('init')) return real(exe, args, options);",
+  "  return { status: 128, stdout: '', stderr: `error: failed to write new configuration file ${args.at(-1)}/.git/config.lock\\nfatal: could not set 'core.repositoryformatversion' to '0'\\n` };"]);
+
+// The phase-2 review of the tests and harness, round 7, 2026-12-23, finding 10: on a volume with no room git's first line
+// names the folder and not the cause, so the run was refused as one git will not work in, where it had gone on and ended
+// with ENOSPC and the room there is. A file is written first now, and a folder that takes none is the tests' to report. Where
+// the folder has room and git still cannot write its config there, the refusal quotes git's reason with that first line.
+test("a temp folder with no room is not said to be one git refuses, and git's reason is quoted with the line that names the folder", () => {
+  const writes = ["import { test, describe, tempDir, fs, path } from './harness.mjs';", "describe('writes');",
+    "for (const n of [1, 2, 3]) test(`writes a file, ${n}`, () => { fs.writeFileSync(path.join(tempDir('fp-writes-'), 'a.txt'), 'x'); });", ''].join(LF);
+  const repo = scratchSuite({ 'writes.test.mjs': writes }, ['# Kit', '', '3 tests, offline, no key and no network.', ''].join(LF));
+  const folder = tempDir('fp-temp-full-');
+  const preload = path.join(tempDir('fp-no-room-'), 'preload.mjs');
+  fs.writeFileSync(preload, ["import fs from 'node:fs';", "import path from 'node:path';", "import { syncBuiltinESMExports } from 'node:module';", 'const real = fs.writeFileSync;',
+    'fs.writeFileSync = (file, ...rest) => {',
+    `  if (!path.relative(${JSON.stringify(folder)}, path.resolve(String(file))).startsWith('..')) throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });`,
+    '  return real(file, ...rest);', '};', 'syncBuiltinESMExports();', ''].join(LF));
+  const full = runWithTemp(repo, folder, {}, [...CANNOT_WRITE_A_CONFIG, '--import', pathToFileURL(preload).href]);
+  assert.equal(full.status, 1, output(full));
+  assert.match(full.stdout, /Likely single cause: 3 of 3 failures \(100%\) open with ENOSPC\./, output(full));
+  assert.doesNotMatch(full.stderr, /git refuses to work in it/, output(full));
+  const roomy = runWithTemp(repo, folder, {}, CANNOT_WRITE_A_CONFIG);
+  assert.equal(roomy.status, 2, output(roomy));
+  assert.match(roomy.stderr, /git refuses to work in it, saying "error: failed to write new configuration file .+config\.lock fatal: could not set 'core\.repositoryformatversion' to '0'", so no test was run\./, output(roomy));
+});
+
+// The same round, finding 11: with `core.fsmonitor` on in the system config, which the run keeps, the runner's own
+// `git status` started git's file monitor, which stands in the scratch home from then on, so on Windows every start of the
+// runner left that folder behind. The status is asked with the monitor off.
+test("the runner's own git status starts no file monitor", () => {
+  const repo = scratchSuite({ 'ran.test.mjs': RAN }, ONE_TEST_README);
+  const calls = path.join(tempDir('fp-git-calls-'), 'calls.jsonl');
+  const records = answersFor(['git'], [`  fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + String.fromCharCode(10));`, '  return real(exe, args, options);']);
+  assertRefused(runWithTemp(repo, tempDir('fp-temp-monitor-'), {}, records), false, '', 'a recorded git');
+  const statuses = fs.readFileSync(calls, 'utf8').split(LF).filter(Boolean).map((line) => JSON.parse(line)).filter((args) => args.includes('status'));
+  assert.ok(statuses.length > 0, 'the runner asked git for no status, so this test asserts nothing');
+  for (const args of statuses) assert.equal(args.slice(0, args.indexOf('status')).join(' '), '-c core.fsmonitor=false', JSON.stringify(args));
+});
+
+// The same round, finding 6: Git for Windows' shell drops an apostrophe from a path Node hands it without quotes, so under
+// C:\Users\O'Brien\AppData\Local\Temp more than eighty tests that start a script there were red on a healthy kit, and the
+// commit gate refused every kit commit. The run is refused there before any test, saying why, and the gate, which runs this
+// runner, says the same. By the folder's spelling: under a junction to such a folder those tests pass.
+test("a temp folder whose path holds an apostrophe is refused on Windows before any test, and the commit gate says why", () => {
+  const repo = scratchSuite({ 'ran.test.mjs': RAN }, ONE_TEST_README);
+  fs.writeFileSync(path.join(repo, 'fetchproof', 'bin', 'gate.mjs'), `// a stand-in, so the gate knows a kit checkout${LF}`);
+  const parent = tempDir('fp-temp-apostrophe-');
+  const folder = path.join(parent, "o'neil");
+  const link = path.join(parent, 'link');
+  fs.mkdirSync(folder);
+  fs.symlinkSync(folder, link, 'junction');
+  const refused = process.platform === 'win32';
+  const why = `selftest: the temp folder ${folder} cannot be used: its path holds an apostrophe, and Git for Windows' shell, which many tests hand a path, misreads such a path, so no test was run. Point TEMP and TMP at a folder whose path holds no apostrophe, and run again.`;
+  assertRefused(runWithTemp(repo, folder), refused, why, folder);
+  assertRefused(runWithTemp(repo, link), false, '', link);
+  assert.deepEqual(fs.readdirSync(folder), [], 'the run left something in the folder');
+  const names = ['TEMP', 'TMP', 'TMPDIR'];
+  const saved = names.map((name) => process.env[name]);
+  let breach;
+  try {
+    for (const name of names) process.env[name] = folder;
+    breach = suiteBreach(repo, ['fetchproof/lib/core.mjs']);
+  } finally {
+    names.forEach((name, at) => { if (saved[at] === undefined) delete process.env[name]; else process.env[name] = saved[at]; });
+  }
+  assert.equal(breach?.detail, refused ? `the suite was run and the runner produced no result - it said: ${why}` : undefined);
+});
+
+// The same round, finding 5: Node 24 before 24.22.0 ends the process, past every handler, where `fs.rmSync` is refused a path
+// holding a character the Windows code page lacks. The run's scratch goes as the process exits, so one program a test had
+// left standing in it made a green run exit 3221226505. The folder it stands in is left, and the run ends as its tests did.
+test('a run whose scratch a program still stands in ends as its tests did, whatever its folder is named', () => {
+  const leaves = ["import { spawn } from 'node:child_process';", "import { test, describe, tempDir } from './harness.mjs';", "describe('leaves');",
+    "test('leaves a program standing in its scratch folder', async () => {",
+    '  const child = spawn(process.execPath, [\'-e\', "console.log(1); setTimeout(() => {}, 50000)"], { cwd: tempDir(\'fp-stood-in-\'), stdio: [\'ignore\', \'pipe\', \'ignore\'], windowsHide: true });',
+    "  await new Promise((resolve) => child.stdout.once('data', resolve));",
+    '  console.log(JSON.stringify({ left: child.pid }));',
+    '  child.stdout.destroy();', '  child.unref();', '});', ''].join(LF);
+  const repo = scratchSuite({ 'leaves.test.mjs': leaves }, ONE_TEST_README);
+  const folder = path.join(tempDir('fp-temp-stood-in-'), String.fromCodePoint(0x418, 0x432, 0x430, 0x43d, 0x1f600));
+  fs.mkdirSync(folder);
+  const result = runWithTemp(repo, folder);
+  const { left } = JSON.parse(result.stdout.split(LF).find((text) => text.startsWith('{"left":')) ?? '{}');
+  assert.ok(left, output(result));
+  try { process.kill(left); } catch { /* it has ended */ }
+  assert.equal(result.status, 0, output(result));
+  assert.match(result.stdout, /^all tests passed$/m, output(result));
+  assert.deepEqual(fs.readdirSync(folder).map((name) => name.replace(/.{6}$/, '')), process.platform === 'win32' ? ['fp-stood-in-'] : [], 'more than the folder stood in was left');
 });
 
 /** A POSIX sh, found as hook.test finds one: on PATH, else one of the two Git for Windows ships. */

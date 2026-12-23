@@ -1972,7 +1972,10 @@ test('a name past ASCII travels only flagged as UTF-8 and UTF-8, the one name ev
 
 // R4-F1's test asked of the review: the names the validator passes are the names a real extractor reads. Python's zipfile
 // reads both roads above - the Unicode Path field and code page 437 for an unflagged name - so each package it lists
-// otherwise than the reader must be one the validator refuses, and each it lists alike may pass.
+// otherwise than the reader must be one the validator refuses. The field it reads only from 3.12: an older one lists the
+// name the reader does, and the package is refused all the same. Every CI leg installs 3.11, the oldest the kit takes, and
+// there the test asked PASS of that package, so no leg could be green (the phase-2 review of the tests and harness, round 7,
+// 2026-12-23, finding 2). What each Python lists is asserted, by its own version.
 test('every package the validator passes is one whose names Python\'s zipfile lists as the reader does (the phase-2 review of the remote route, round 4, 2026-11-13, R4-F1)', () => {
   const NL = String.fromCharCode(10);
   const field = (header, named) => {
@@ -1999,19 +2002,22 @@ test('every package the validator passes is one whose names Python\'s zipfile li
   });
   const script = [
     'import json, sys, zipfile',
-    'print(json.dumps([zipfile.ZipFile(f).namelist() for f in sys.argv[1:]]))',
+    'print(json.dumps([sys.version_info[:2], [zipfile.ZipFile(f).namelist() for f in sys.argv[1:]]]))',
   ].join(NL);
-  const listed = JSON.parse(execFileSync(requirePython('the names an independent extractor writes'), ['-I', '-c', script, ...built.map((b) => b.file)], { encoding: 'utf8' }));
+  const [[major, minor], listed] = JSON.parse(execFileSync(requirePython('the names an independent extractor writes'), ['-I', '-c', script, ...built.map((b) => b.file)], { encoding: 'utf8' }));
+  const controls = ['approved', 'a field repeating its name', 'a flagged UTF-8 name'];
   const alike = [];
   built.forEach(({ label, bytes, file }, at) => {
     const same = JSON.stringify(listed[at]) === JSON.stringify(openZip(bytes).names);
     if (same) alike.push(label);
     const result = validateArtifact({ file, tempRoot: scratch });
     if (!same) assert.equal(result.status, 'FAIL', `${label}: Python lists other names than the reader, and the validator passed it`);
-    else assert.equal(result.status, 'PASS', `${label}: ${JSON.stringify(result.errors.slice(0, 2))}`);
+    assert.equal(result.status, controls.includes(label) ? 'PASS' : 'FAIL', `${label}: ${JSON.stringify(result.errors.slice(0, 2))}`);
   });
-  // The controls: Python reads the field and the code page, so the two hostile packages are listed otherwise.
-  assert.deepEqual(alike, ['approved', 'a field repeating its name', 'a flagged UTF-8 name'], 'the independent extractor moved, so the controls no longer say what they did');
+  // The controls: Python reads the code page, and from 3.12 the field, so the hostile packages are listed otherwise.
+  const readsTheField = major > 3 || minor >= 12;
+  assert.deepEqual(alike, readsTheField ? controls : [...controls, 'a field naming .git'],
+    `Python ${major}.${minor}, the independent extractor, moved, so the controls no longer say what they did`);
 });
 
 // The phase-2 review of the remote route, round 4, 2026-11-13, R4-F3 and R4-F4: NFKC orders a run of combining marks by

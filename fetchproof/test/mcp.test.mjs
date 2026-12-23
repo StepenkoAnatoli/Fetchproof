@@ -10,7 +10,7 @@
 import { PassThrough } from 'node:stream';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { test, describe, assert, tempDir, cleanup, fs, path, KIT_ROOT, Unsupported } from './harness.mjs';
+import { test, describe, assert, tempDir, cleanup, fs, path, KIT_ROOT, Unsupported, gitsOwnShell } from './harness.mjs';
 import {
   handle, versionProblem, validateArgs, resourceLink, createStdioLoop, exitWhenSettled,
   END_GRACE_MS, MAX_LINE,
@@ -1327,9 +1327,7 @@ test('--help still works, and the server still starts with no arguments at all',
 // session ends when stdin does, exit 0, silent. bash (not sh) because PIPESTATUS is
 // how the server's own code is read out of a pipeline.
 test('a client that drops mid-response ends the session quietly, not the server with a stack', async () => {
-  const candidates = ['bash', 'C:\\Program Files\\Git\\bin\\bash.exe', 'C:\\Program Files\\Git\\usr\\bin\\bash.exe'];
-  const BASH = candidates.find((candidate) => spawnSync(candidate, ['-c', 'echo ok'],
-    { encoding: 'utf8', timeout: 10_000, windowsHide: true }).stdout?.trim() === 'ok') ?? null;
+  const BASH = gitsOwnShell('bash');
   const headWorks = BASH !== null && spawnSync(BASH, ['-c', 'printf abc | head -c 1'],
     { encoding: 'utf8', timeout: 10_000, windowsHide: true }).stdout === 'a';
   if (!BASH || !headWorks) {

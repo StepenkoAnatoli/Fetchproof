@@ -5,6 +5,32 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a panel started from a shell that names another git repository collects into the project's own, and saves no
+  key inside a repository; one scratch folder a program still holds no longer ends a green suite as a crash on Windows;
+  two tests are no longer red on a healthy kit, one on Python 3.11 and one from PowerShell; and what the runner and the
+  commit gate say of a temp folder that cannot be used is the cause** (the phase-2 review of the tests and harness,
+  round 7, 2026-12-23, findings 1 to 15, and what was found beside them; ADR-0296 and ADR-0297; ADR-0120, ADR-0123,
+  ADR-0147, ADR-0148, ADR-0151, ADR-0214 and ADR-0234 amended). Under GIT_DIR and its kin, as a dotfiles shell exports
+  them, auto-collect pulled into the repository they name, or committed a collection there and pushed it to that
+  repository's remote under "pushed", and the panel saved a key in a config inside a repository. The project's
+  repository is found without those names now, once a check; they are kept only where they give the project a repository
+  of its own and git finds none without them, and there a new topic waits. A key is saved only where git says that no
+  repository holds the config's folder, so a machine without git, or whose git config does not parse, saves none, and
+  says so; a saved key can always be cleared. With GIT_REFERENCE_BACKEND exported, a kit commit made on one branch
+  landed on another. On Windows, Node 24 before 24.22.0 ends the process without a word where it is refused the removal
+  of a path that holds a character the system's code page lacks, such as a Cyrillic account name on an English Windows;
+  the kit and the test harness remove their files another way. A test that reads a package with Python's zipfile
+  expected what it does from 3.12: on 3.11, the version CI installs, it asserts what 3.11 lists. Started from
+  PowerShell, a hook test asked the real git for its stand-in, and a test's bash could be WSL's. On Windows the runner
+  refuses a temp folder whose path holds an apostrophe, which Git for Windows' shell misreads: some ninety tests were
+  red there, and the commit gate refused every kit commit without the cause; it quotes the runner now. A trace or a
+  redirect in the shell (GIT_TRACE, GIT_REDIRECT_STDERR) no longer changes what the runner, the edit gate or
+  auto-collect reads of git; a full temp volume is reported as that again; and git's file monitor no longer stays behind
+  in the run's scratch home. A command that does not start in the project's folder is answered with that folder and its
+  length, where the panel said that node.exe was missing. On Windows, in a repository below a path with an apostrophe,
+  the commit hook opens a relative `FETCHPROOF_CONFIG`. Preflight's verdicts do not move; the edit gate's does on a
+  fail-closed Windows machine with GIT_REDIRECT_STDERR set, and so does what the commit hook decides alone in such a
+  repository. Twenty-four tests more, offline.
 - **Fixed: a run that leaves pages names the run that fetches them and pays for nothing twice; the text of a reference
   nothing filled in is no token, key or address; a run its environment holds is said to be held; the adapter's live test
   asks for its own transport; and the pages, the workflows, the map and the ADRs say what holds of a PDF's price, a

@@ -482,3 +482,17 @@ of a capture, the ledger and GATE_OFF from a cwd outside it under hard-block and
 hard-block and on the default machine, of code from inside, and of its `.git/info/exclude`, still allowed (hook); a bare
 mirror below a passing gated project under `safe.bareRepository=explicit`, from outside it and from inside, and a gitdir
 that names its work tree there, still refused (hook).
+
+## Amendment, 2026-12-23 - the edit gate reads git's reason where git writes it
+
+The phase-2 review of the tests and harness, round 7 (2026-12-23), finding 8 (low, a false red; older). A bug fix under
+ADR-0117, done under the owner's instruction of 2026-11-06 and decisions of 2026-11-08: no flag, check, code, exit or file
+format is added.
+
+The edit gate tells "not a git repository" from a repository git would not name by git's words on standard error. Git for
+Windows writes them where GIT_REDIRECT_STDERR says, and `2>&1` is the usual advice to a PowerShell that shows a program's
+standard error as errors. Under it the gate read no reason, took the folder for one git would not name, and on a fail-closed
+machine denied a file of a gated project in no repository, asked about from outside it, that it allows without the variable.
+git is asked without that name and its kin, and without its traces, in any letter case (`askingGit`, ADR-0296).
+
+Pinned in `test/gate.test.mjs`.

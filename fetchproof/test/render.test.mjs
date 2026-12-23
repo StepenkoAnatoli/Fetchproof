@@ -393,6 +393,7 @@ const PRINTED = {
     ["git add -f ${ledger} failed: ${gitReason(r.output)}", WORDS],
     ["git index: ${gitReason(initialized.output)}", WORDS],
     ["git index: ${gitReason(staged.output)}", WORDS],
+    ["git names no repository for ${dir} (${said}", WORDS],
     ["git pull did not run cleanly (${gitReason(pulled.output)}", WORDS],
   ],
   'lib/browser-guard.mjs': [

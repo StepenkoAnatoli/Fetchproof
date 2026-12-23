@@ -184,17 +184,18 @@ test('a materialize that throws BLOCKS the commit gate as an unread index; it is
 // Review of #441 (2026-11-06), its A-1 note: both git-failed branches of materializeIndex removed
 // their scratch with a bare fs.rmSync. `force` covers ENOENT only; EPERM or EBUSY - a file in the
 // scratch held open, on Windows - threw out past the block the branch was returning, an internal
-// error the fail-open hook allows. The reviewer could not make one throw, so the call is made to.
+// error the fail-open hook allows. The reviewer could not make one throw, so the call is made to:
+// `rmdir`, by which core.mjs's `removeTree` takes a folder (ADR-0297).
 test('a scratch the git-failed branches cannot remove leaves their answer a block', () => {
   const root = tempDir('fp-index-rm-root-');
   const tmp = tempDir('fp-index-rm-tmp-');
   // isGitRepo reads the filesystem, so give it a .git to find; the injected run is all the git there is.
   fs.mkdirSync(path.join(root, '.git'), { recursive: true });
-  const realRm = fs.rmSync;
-  const held = [];
-  fs.rmSync = function heldOpen(target, options) {
-    if (path.dirname(path.resolve(String(target))) === path.resolve(tmp)) {
-      held.push(String(target));
+  const realRm = fs.rmdirSync;
+  const held = new Set();
+  fs.rmdirSync = function heldOpen(target, options) {
+    if (path.relative(path.toNamespacedPath(path.resolve(tmp)), path.dirname(String(target))) === '') {
+      held.add(String(target));
       throw Object.assign(new Error(`EBUSY: resource busy or locked, rmdir '${target}'`), { code: 'EBUSY' });
     }
     return realRm.call(this, target, options);
@@ -210,11 +211,11 @@ test('a scratch the git-failed branches cannot remove leaves their answer a bloc
       }
     }
   } finally {
-    fs.rmSync = realRm;
+    fs.rmdirSync = realRm;
     cleanup(root);
   }
   // The scratch left behind is inside `tmp`, which the run removes at exit.
-  assertEqual(held.length, 2, `the fixture did not make both removals fail, so this proves nothing: ${JSON.stringify(results)}`);
+  assertEqual(held.size, 2, `the fixture did not make both removals fail, so this proves nothing: ${JSON.stringify(results)}`);
   for (const [at, result] of results.entries()) {
     assertEqual(result.ok, false, `branch ${at + 1}: ${JSON.stringify(result)}`);
     assertEqual(result.reason, 'git-failed', `branch ${at + 1} did not report its git failure: ${JSON.stringify(result)}`);

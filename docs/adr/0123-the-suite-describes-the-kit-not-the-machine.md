@@ -402,3 +402,49 @@ Rejected:
   setting.
 - **Asking git on Windows only**, where the two cases were seen. A folder of another account's is refused on every
   platform, and the rule would have no test on the others.
+
+## Amendment, 2026-12-23 - a temp folder Git for Windows' shell misreads is refused, git is asked in its own words, and no test looks for Python by itself
+
+The phase-2 review of the tests and harness, round 7 (2026-12-23), findings 3, 6 to 13 and 15. **Freeze (ADR-0117):** item
+1 refuses a run in one more case of the refusal the amendment of 2026-11-14 lifted the freeze for - a run whose temp folder
+cannot be used - and the freeze is lifted for it by the owner's instruction of 2026-11-06 to do every fix the audits and the
+reviews found (`fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words") and the owner's decisions of 2026-11-08
+(`fetchproof-audit-rest-owner-decisions.md`, D4). The rest is a bug fix under ADR-0117.
+
+1. **On Windows, a temp folder whose path holds an apostrophe is refused before any test** (finding 6), exit 2, saying why
+   and to point TEMP and TMP elsewhere. Git for Windows' runtime drops the apostrophe from an argument that came without
+   quotes, as Node gives it a path with no space, and it hands a Windows program such a path in the shell's own spelling. So
+   under `C:\Users\O'Brien\AppData\Local\Temp` 86 of the commit hook's 146 tests and four others were red on a healthy kit
+   (the review's runs), and the commit gate refused every kit commit. The gate now shows the runner's reason (ADR-0120,
+   amended the same day). The folder's spelling is judged, not its real name: that is what the tests hand the shell, and
+   under a junction to such a folder twenty tests that start it pass, by run. Off Windows nothing is refused.
+2. **git is asked without a trace or a redirect** (findings 7 and 8; `askingGit`, ADR-0296). Item 4 of the amendment above
+   reads the line of git's that names the folder. A trace names it too, so with GIT_TRACE=1 a git broken for a cause of its
+   own stopped the run, and a right refusal quoted the trace. With GIT_REDIRECT_STDERR set no line came, and no folder was
+   refused; that name, and its kin, go in the scrub as well, as the tests that read git's errors were red under it. The
+   commit gate's list of git's repository names, which the amendment of 2026-11-27 declined to match, is the kit's one list
+   now, `REPOSITORY_NAMES`; the harness keeps its own, and a test holds that it has every name of that one.
+3. **A folder with no room is the tests' to report** (finding 10). git's line there names the folder and not the cause, so
+   the run was refused as one git will not work in, where it had gone on and ended with ENOSPC and the room there is. A file
+   is written first, larger than the repository, and where that fails git is not asked. git's reason can stand on the line
+   after the one that names the folder, and is quoted with it.
+4. **git's file monitor stays off for that question** (finding 11). With `core.fsmonitor` on in the system config, which a
+   run keeps, `git status` started the monitor, which then stood in the scratch home, and each start of the runner left
+   that folder behind.
+5. **A test's stand-in or shell is the one it means** (findings 3, 9 and 12). Git's `bin\sh.exe`, the shell found where Git's
+   `cmd` folder alone is on PATH, puts Git's own folders before the PATH it is given: started from PowerShell, a hook test
+   asked the real git and was red. The script it runs puts the stand-in first. A bash is Git's own before the one on PATH,
+   which on Windows may be WSL's (`gitsOwnShell`). Two tests that send a child's temp folder into the checkout take its
+   refusal of the platform's default for an answer, where that default cannot be used. And five tests could not have seen
+   the fault their names speak of - another exit than 3 for a missing prerequisite, an unsafe argument let through, a shell
+   started - and see it now.
+6. **No test looks for Python by itself** (finding 13). Item 1 of the amendment above says that nothing looks again once
+   the home has moved. One test did, by name, in every full run; it takes a stand-in now, and repo-hygiene reads every test
+   file for such a look.
+7. **The notice of a temp folder inside the checkout names TEMP and TMP** (finding 15), as Node on Windows reads no TMPDIR.
+
+Rejected:
+
+- **Hand the shell each path in its environment** (the review's fix for finding 6). It works, and it is a change to some
+  ninety tests, for an account whose TEMP can be pointed elsewhere.
+- **Judge the real name for an apostrophe too.** It would refuse a run whose tests pass (item 1).

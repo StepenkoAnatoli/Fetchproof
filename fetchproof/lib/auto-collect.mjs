@@ -22,7 +22,7 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { parseJson, readTextOrAbsent, today, urlKey, writeJson, envWithout, PATHSPEC_SWITCHES } from './core.mjs';
+import { parseJson, readTextOrAbsent, today, urlKey, writeJson, envWithout, askingGit, removeTree, PATHSPEC_SWITCHES, REPOSITORY_NAMES } from './core.mjs';
 import { collectionPolicy } from './machine.mjs';
 import { assertTablesWritable, readLedger } from './corpus.mjs';
 import { assertHeadersWritable } from './collect.mjs';
@@ -35,6 +35,7 @@ export const RUN_OUTPUT_BYTES = 64 * 1024;
 const LEDGER = 'research/raw/.fetches.jsonl';
 const USAGE = 'research/raw/.usage.jsonl';
 const NO_TOPICS_FOLDER = 'this collector has no folder approved for new topics; the operator sets one in the panel';
+const NAMED_REPOSITORY = (names) => `git finds this project's repository only by ${names.join(' and ')}, which the shell the panel was started from sets, and a new topic's project is not committed on a shell's word alone`;
 const DIRTY = 'research/ has uncommitted changes; auto-collect waits until they are committed, because its commit takes everything under research/';
 
 // The fixed research child sends this private packet, not a line a query/URL can print.
@@ -49,6 +50,14 @@ function accountingProblem(message, pages) {
   }
   return message.spent > pages ? 'collection accounting exceeds the admitted page allowance' : '';
 }
+
+/**
+ * What is said of a program that did not start in `cwd`: the folder with it, and how long its path is. Node's error names the
+ * program alone, "spawn node ENOENT", where it was the folder - one that is not there or, on Windows, one of more than 258
+ * characters it has no short name for - and sent the operator to a node.exe that is where it was (the phase-2 review of the
+ * tests and harness, round 7, 2026-12-23, finding 14).
+ */
+export const notStarted = (program, cwd, err) => `could not start ${program}${cwd ? ` in ${cwd} (${String(cwd).length} characters)` : ''}: ${err.message}\n`;
 
 /** `node`/`git` as a child: resolves `{ code, output, stdout }`, never rejects. `output` is what it wrote to both its
  * streams, for a person to read; `stdout` is its standard output alone, which is git's answer (not the research child's,
@@ -93,7 +102,7 @@ export function execFile(command, args, { cwd, env, timeout = 30 * 60 * 1000, ac
       child = spawn(command, args, { cwd, env, windowsHide: true,
         stdio: expectsAccounting ? ['ignore', 'pipe', 'pipe', 'ipc'] : ['ignore', 'pipe', 'pipe'] });
     } catch (err) {
-      keep(`could not start ${command}: ${err.message}\n`);
+      keep(notStarted(command, cwd, err));
       resolve(result(null));
       return;
     }
@@ -112,12 +121,12 @@ export function execFile(command, args, { cwd, env, timeout = 30 * 60 * 1000, ac
     if (!expectsAccounting) child.stdout.on('data', (chunk) => { stdout = Buffer.concat([stdout, chunk.subarray(0, outputLimit - stdout.length)]); });
     child.stdout.on('data', keep);
     child.stderr.on('data', keep);
-    // A program Windows will not start in its folder - one of more than 260 characters - has no pipe behind its output, and
+    // A program Windows will not start in its folder - one of more than 258 characters - has no pipe behind its output, and
     // the read error that raised (`ENOTCONN`), heard by nobody, ended the panel (found beside the phase-2 review of the
-    // tests and harness, round 6, 2026-12-23). The child's own error says why it did not start; a read that fails in one
+    // tests and harness, round 6, 2026-12-23). What is said of it names the folder (`notStarted`); a read that fails in one
     // that did start leaves what it wrote incomplete.
     for (const stream of [child.stdout, child.stderr]) stream.on('error', () => { if (child.pid !== undefined) truncated = true; });
-    child.on('error', (err) => keep(`could not start ${command}: ${err.message}\n`));
+    child.on('error', (err) => keep(notStarted(command, cwd, err)));
     // Receipt, not exit zero or the child's send callback, establishes the measurement.
     child.on('close', (code, signal) => { clearTimeout(timer); resolve(result(code, signal)); });
   });
@@ -238,13 +247,15 @@ export function createAutoCollect({
   const untilOf = (err) => (err?.code === 'LINK_OUT' && err.fix ? 'until then' : undefined);
   const waits = (err) => err?.code === 'FILE_UNREADABLE' || err?.code === 'LINK_OUT';
   const firstLine = (err) => String(err?.message ?? err).split('\n')[0];
-  const kit = (script, args, cwd, commandEnv = env, accountingPages = null) => exec(nodePath, [path.join(kitRoot, 'bin', script), ...args],
+  // What the cycle under way gives its git and the kit's commands (`repositoryOf`).
+  let cycleEnv = env;
+  const kit = (script, args, cwd, commandEnv = cycleEnv, accountingPages = null) => exec(nodePath, [path.join(kitRoot, 'bin', script), ...args],
     { cwd, env: commandEnv, ...(accountingPages === null ? {} : { accountingPages }) });
   // The cycle's own git: its pathspecs - `:(exclude)` among them - are read as written, whatever switch the collector's
   // environment holds, and its answer is what it wrote to standard output. A warning or a trace beside it was read as part
   // of the answer: the project's folder was not found, or a clean research/ read as uncommitted work (found beside the
   // phase-2 review of the tests and harness, round 6, 2026-12-23). An injected `exec` may give `output` alone.
-  const gitEnv = () => envWithout(PATHSPEC_SWITCHES, env);
+  const gitEnv = (from = cycleEnv) => askingGit(PATHSPEC_SWITCHES, from);
   const git = async (args, cwd) => {
     const r = await exec('git', args, { cwd, env: gitEnv() });
     return { ...r, stdout: r.stdout ?? r.output };
@@ -252,10 +263,40 @@ export function createAutoCollect({
 
   const cacheKey = (dir, id) => `${canonical(dir)}\0${id}`;
 
-  async function repoTop(dir) {
-    const r = await git(['rev-parse', '--show-toplevel'], dir);
-    if (r.truncated) { note('repository inspection was refused: Git output was truncated; inspect it manually'); return ''; }
-    return r.code === 0 ? canonical(r.stdout.trim()) : '';
+  /** The top level git names for `cwd` under the environment `from`, its real path, or '' with what git said (in English: `LC_ALL`). */
+  async function topFrom(cwd, from) {
+    const r = await exec('git', ['rev-parse', '--show-toplevel'], { cwd, env: { ...gitEnv(from), LC_ALL: 'C' } });
+    const said = String(r.stdout ?? r.output ?? '').trim();
+    return { ...r, top: r.code === 0 && !r.truncated && said ? canonical(said) : '' };
+  }
+
+  /**
+   * The repository the project at `dir` has its requests by - asked once, at the start of a cycle, with the environment the
+   * whole cycle then works in - as `{ top, env, names }`, or null with the reason noted (ADR-0296).
+   *
+   * git is asked without the names a shell can give it another repository by (`REPOSITORY_NAMES`). With them, a panel started
+   * from a shell that sets GIT_DIR pulled into, judged and delivered to the repository that names: one whose work tree held
+   * the project took the results, and a new topic's corpus, to its own remote under "pushed", and any other's files were
+   * written into the project (the phase-2 review of the tests and harness, round 7, 2026-12-23, finding 1).
+   *
+   * Only where git then finds none are they kept, and only where they give the project a repository of its own, whose work
+   * tree is this folder - `names`, for the one thing that is held back there, a new topic. That is asked in another folder:
+   * in the project itself a GIT_DIR alone answers this folder whatever it names, as git takes the folder it is in for the
+   * work tree.
+   */
+  async function repositoryOf(dir) {
+    const names = Object.keys(env).filter((name) => REPOSITORY_NAMES.includes(name.toUpperCase()));
+    const without = envWithout(REPOSITORY_NAMES, env);
+    const own = await topFrom(dir, without);
+    if (own.top) return { top: own.top, env: without, names: [] };
+    if (own.truncated) { note('repository inspection was refused: Git output was truncated; inspect it manually'); return null; }
+    if (names.length && (await topFrom(os.tmpdir(), env)).top === dir) return { top: dir, env, names };
+    const said = gitReason(own.output);
+    const why = /not a git repository/i.test(said) ? `${dir} is not in a git repository`
+      : said.startsWith('could not start git') ? said : `git names no repository for ${dir} (${said})`;
+    note(`${why}; requests travel by git${names.length
+      ? `. ${names.join(' and ')}, which the shell the panel was started from sets, ${names.length === 1 ? 'was set aside: it does' : 'were set aside: they do'} not give git this folder as its work tree` : ''}`);
+    return null;
   }
 
   // git reports the top level by its final path; the project may arrive by another spelling
@@ -335,7 +376,8 @@ export function createAutoCollect({
       if (pushed.code !== 0) return hasChanges ? `committed; push failed: ${gitReason(pushed.output)}` : `push failed: ${gitReason(pushed.output)}`;
       return hasChanges ? 'committed and pushed' : 'pushed';
     } finally {
-      fs.rmSync(scratch, { recursive: true, force: true });
+      // One that will not go is left: thrown from here, the removal's error took the place of what the delivery came to.
+      try { removeTree(scratch); } catch { /* the system's temp folder keeps it */ }
     }
   }
 
@@ -756,7 +798,7 @@ export function createAutoCollect({
     note(`collecting ${item.id}: up to ${pages} page(s) for ${applied.unknown}`);
 
     const usageBefore = byteSize(path.join(target, USAGE));
-    const requestEnv = { ...env, FETCHPROOF_ALLOW_INTERNAL_REDIRECTS: '0' };
+    const requestEnv = { ...cycleEnv, FETCHPROOF_ALLOW_INTERNAL_REDIRECTS: '0' };
     const run = await kit('research.mjs', ['--plan', applied.planFile], target, requestEnv, pages);
     // The child has run and may have spent: from here no refused meter write may lose its result.
     // `settle` and `trust` keep what the meter refuses and never throw it (F1).
@@ -1027,8 +1069,13 @@ export function createAutoCollect({
       lastCheck = new Date().toISOString();
       catchUp();
       const dir = canonical(project());
-      const top = await repoTop(dir);
-      if (!top) { note(`${dir} is not in a git repository; requests travel by git`); return status(); }
+      const repository = await repositoryOf(dir);
+      if (!repository) return status();
+      const { top } = repository;
+      cycleEnv = repository.env;
+      // A clean shell finds no repository here and collects nothing, so a new topic waits, and one collected before is not
+      // delivered: its folder and its captures would be committed on the shell's word alone (ADR-0296).
+      const heldTopic = repository.names.length ? NAMED_REPOSITORY(repository.names) : '';
       const pulled = await git(['pull', '--ff-only'], top);
       if (pulled.code !== 0) note(`git pull did not run cleanly (${gitReason(pulled.output)}); collection blocked until synchronization succeeds`);
       const requests = pulled.code === 0 ? listRequests(dir) : [];
@@ -1063,6 +1110,7 @@ export function createAutoCollect({
         }
         if (item.result && ['collected', 'failed', 'refused'].includes(item.result.status)) {
           const key = cacheKey(dir, item.id);
+          if (heldTopic && item.request?.topic && typeof item.result.project === 'string') { runs.set(key, { git: `delivery waits: ${heldTopic}` }); continue; }
           if (!delivered.has(key)) {
             const resultRelative = path.posix.join(relTo(top, dir), REQUESTS_DIR, `${item.id}.result.json`);
             // `delivered` is a cache that a restart empties; git says whether the result
@@ -1154,6 +1202,10 @@ export function createAutoCollect({
         // way back was for the builder to edit a request that was fine.
         if (item.request.topic && !current.settings.topicsFolder) {
           runs.set(cacheKey(dir, item.id), { status: 'waiting', detail: NO_TOPICS_FOLDER });
+          continue;
+        }
+        if (item.request.topic && heldTopic) {
+          runs.set(cacheKey(dir, item.id), { status: 'waiting', detail: `a new topic waits: ${heldTopic}` });
           continue;
         }
         let resume;

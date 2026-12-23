@@ -564,3 +564,27 @@ and a `FETCHPROOF_HOME` so written naming the kit, the gate running on a fail-cl
 stand-in git's refusal named with no link, and its snapshot named as one git could not open (hook); README's sentence
 (hook); doctor's words, fixes and the collect refusal for a config this user may not read and a folder at its name, and
 its words, fix and posture for a name the read finds no file at and one whose look meets a loop (doctor).
+
+## Amendment, 2026-12-23 - a relative path is joined to the working directory as Windows spells it
+
+Found beside the phase-2 review of the tests and harness, round 7 (2026-12-23). A bug fix under ADR-0117, done under the
+owner's instruction of 2026-11-06 and decisions of 2026-11-08: no flag, check, code, exit or file format is added.
+
+In a Windows sh the hook asks git whether a Windows program opens the config (`windows_reads`), and Git for Windows'
+runtime hands git the path in Windows' spelling - but not one that holds an apostrophe, which it hands on as the shell spells
+it. A relative `FETCHPROOF_CONFIG` or `FETCHPROOF_HOME` is joined to the working directory, and the shell's own spelling of
+that was used. So in a repository below `C:/Users/O'Brien` git could open no config so named, and wherever the hook decides
+alone - the kit not deployed, node missing - it failed closed on a fail-open machine. `resolve_text` takes the working
+directory from `pwd -W` there, which Git for Windows' sh has, and from `pwd -P` where a sh has it not, as before. An
+absolute path is as it was written. Off Windows nothing changes.
+
+By run, through `git commit` with Git for Windows: a config that says fail-open, one that says fail-closed, none, and one
+that does not parse, and a relative `FETCHPROOF_HOME` that names the kit, each below a plain folder, one with a space, one
+with an apostrophe and one with both. Each answered as below the plain one.
+
+A copy of the hook made before this - a deployed kit not updated, a project that keeps its own - gives the old answer: in
+such a repository, under a relative name, it refuses the commits it decides alone.
+
+Rejected: `cygpath -m` (one more program to find and to start for each commit).
+
+Pinned in `test/hook.test.mjs`.

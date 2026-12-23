@@ -12,7 +12,7 @@ import path from 'node:path';
 import {
   PATHS, HEADERS, resolve, today, nowIso, sha256, titleFromUrl, hostOf, urlDigest, writeText, readText, readTextOrAbsent, exists,
   sleepSync, urlKey, ageInDays, realInside, foldLineEndings, projectFile, NAMED_RUN_REFUSALS, readFileState, fileUnreadable,
-  writeFailure, shownPath, ownPath, leadsOut, leadsOutWords, RENAME_RETRIES,
+  writeFailure, shownPath, ownPath, leadsOut, leadsOutWords, removeFile, RENAME_RETRIES,
 } from './core.mjs';
 import { retryWaitMs } from './firecrawl.mjs';
 import { standingFailure } from './fetch-failure.mjs';
@@ -102,7 +102,7 @@ export function writeSource(root, captureFile, source, markdown) {
     // so that "not kept" is so. It stayed, recorded "not kept", and every later reading of the corpus named it a file
     // no fetch names, to be removed (the phase-2 review of the locks, round 7, 2026-11-13, F5). A removal another
     // program's hold refuses too is said: the sibling stands, written and not recorded.
-    try { fs.rmSync(abs, { force: true }); } catch { /* said below */ }
+    try { removeFile(abs); } catch { /* said below */ }
     return { omitted: exists(abs)
       ? `${file} ${why} - written, and not recorded: it cannot be read for its hash, so no entry vouches for it; remove it once it can be read`
       : `${file} ${why} - not kept` };

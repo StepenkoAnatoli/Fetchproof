@@ -16,7 +16,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { evaluate, isGated, gatedState, unreadableMarker, projectBelowTopState, isPhaseOneEdit, stdinIsReadable } from '../lib/gate.mjs';
 import { loadConfig } from '../lib/machine.mjs';
-import { PATHS, envWithout } from '../lib/core.mjs';
+import { PATHS, REPOSITORY_NAMES, askingGit } from '../lib/core.mjs';
 import { printableLine, printableJson, printsAsTyped } from '../lib/render.mjs';
 
 // An ask hands its reason to the agent too. By the kit's capture of the Claude Code hooks
@@ -111,10 +111,11 @@ const cwd = path.resolve(pathOf(payload.cwd) || pathOf(payload.project_dir) || p
 // carry them from wherever it was started: git then named another repository, whose top level
 // is no ancestor of the cwd, and the hook allowed code as "not a gated project" - the gate
 // failing open (found 2026-09-28, Arena break test 6). GIT_CEILING_DIRECTORIES is kept: it is
-// the operator's own limit on discovery, not another repository's name.
-const REPOSITORY_LOCATION = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE',
-  'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_PREFIX'];
-const discoveryEnv = () => envWithout(REPOSITORY_LOCATION);
+// the operator's own limit on discovery, not another repository's name. Nor is git's answer
+// taken from where GIT_REDIRECT_STDERR sends it: under `2>&1` "not a git repository" was read as
+// no reason at all, a repository git would not name, and a Write into a gated project that is in
+// no repository was denied on a fail-closed machine (the phase-2 review of the tests and harness,
+// round 7, 2026-12-23, finding 8; ADR-0296).
 // The repository top level `dir` is in, spelled as `dir` spells it, or null outside one. git
 // names the top level by its real path (macOS: /private/tmp for /tmp; Windows: the long name
 // where the cwd may carry an 8.3 one, C:\Users\RUNNER~1). Walk up from `dir` to the same
@@ -138,7 +139,7 @@ const discoveryEnv = () => envWithout(REPOSITORY_LOCATION);
 // git will not use a bare repository it finds ("cannot use bare repository", setup.c), which is no work tree where its
 // config names none (core.worktree): read as refused, a Write into a bare mirror below a passing gated project was denied
 // from outside it again (the same review, finding 6). A gitdir that names its work tree by core.worktree stays refused.
-const askGit = (dir, args) => execFileSync('git', args, { cwd: dir, env: { ...discoveryEnv(), LC_ALL: 'C' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 5000 });
+const askGit = (dir, args) => execFileSync('git', args, { cwd: dir, env: { ...askingGit(REPOSITORY_NAMES), LC_ALL: 'C' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 5000 });
 function noWorkTree(dir, said) {
   if (said.includes('must be run in a work tree')) {
     try { return askGit(dir, ['rev-parse', '--is-inside-git-dir']).trim() === 'true'; } catch { return false; }

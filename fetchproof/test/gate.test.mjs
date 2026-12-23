@@ -4,7 +4,7 @@
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { test, describe, assert, makePassingProject, makeProject, corrupt, tempDir, fs, path, KIT_ROOT, requireGit, fixtureInitArgs, fixtureCommitArgs } from './harness.mjs';
-import { PATHS, resolve, writeText, readText, writeJson, sha256File, today } from '../lib/core.mjs';
+import { PATHS, resolve, writeText, readText, writeJson, sha256File, tempBase, today } from '../lib/core.mjs';
 import { writeRaw } from '../lib/collect.mjs';
 import { appendFetch, rebuildLedger } from '../lib/provenance.mjs';
 import { evaluate, isGated, splitPathList, architectureMapBreach, loadGateConfig, DEFAULT_CODE_PATHS, suiteBreach, suiteOwed, runSuiteHere, isKitCheckout, SUITE_RULE, SUITE_TIMEOUT_MS } from '../lib/gate.mjs';
@@ -926,6 +926,13 @@ process.exit(red ? 1 : 0);
   const silent = suiteBreach(dir, ['fetchproof/lib/x.mjs']);
   assert.match(silent.detail, /produced no result - it refused to start, or crashed before reporting, and its own output says why$/);
   assert.match(silent.fix, /node fetchproof\/bin\/selftest\.mjs/);
+  // Where the runner says why, the block does: its words had gone nowhere (round 7, 2026-12-23, finding 6). The rest of what
+  // it writes there is not taken for them, and nothing of the run stays in the temp folder.
+  const words = 'selftest: the temp folder cannot be used, so no test was run.';
+  writeText(resolve(dir, 'fetchproof/bin/selftest.mjs'), `process.stderr.write(${JSON.stringify(`a test's own line\n${words}\nthe last line of another\n`)}); process.exit(2);\n`);
+  const told = suiteBreach(dir, ['fetchproof/lib/x.mjs']);
+  assert.equal(told.detail, `the suite was run and the runner produced no result - it said: ${words}`);
+  assert.deepEqual(fs.readdirSync(tempBase()).filter((name) => name.startsWith(`fp-suite-${process.pid}-`)), [], 'a file of the run was left behind');
 });
 
 // The phase-2 review of the tests and harness, round 5 (2026-11-27), finding 3: the suite's environment was the hook's
@@ -1107,6 +1114,26 @@ test("a repository name in any letter case does not point the suite's scratch at
   const before = own.map((file) => fs.readFileSync(file));
   const breach = withEnv({ git_dir: path.join(dir, '.git') }, () => suiteBreach(dir, ['fetchproof/lib/core.mjs']));
   own.forEach((file, at) => assert.deepEqual(fs.readFileSync(file), before[at], `the scratch's git wrote ${file}`));
+  assert.equal(breach, null, `a green commit was refused: ${JSON.stringify(breach)}`);
+});
+
+// Round 7, 2026-12-23, finding 4: GIT_REFERENCE_BACKEND, by which git keeps a repository's refs in a folder of its own, was
+// not on the gate's list, so for a committer who exports it the scratch's `git init` and `update-ref` wrote the refs of the
+// repository the commit is made in: HEAD went to git's default branch, that branch to the commit's parent, and the commit
+// landed there. A git that does not know the name passes this either way.
+test("a reference backend named in the committer's shell does not point the suite's scratch at the commit's own refs", () => {
+  const { dir, git } = makeKitRepo();
+  git(['checkout', '-q', '-b', 'feature']);
+  writeText(resolve(dir, 'fetchproof/lib/core.mjs'), '// stand-in, edited\n');
+  git(['add', 'fetchproof/lib/core.mjs']);
+  git(fixtureCommitArgs('on feature'));
+  writeText(resolve(dir, 'fetchproof/lib/core.mjs'), '// stand-in, edited again\n');
+  git(['add', 'fetchproof/lib/core.mjs']);
+  const refs = () => `${readText(path.join(dir, '.git', 'HEAD'))}${git(['for-each-ref'])}`;
+  const before = refs();
+  const own = `files://${path.join(dir, '.git').split(path.sep).join('/')}`;
+  const breach = withEnv({ GIT_REFERENCE_BACKEND: own }, () => suiteBreach(dir, ['fetchproof/lib/core.mjs']));
+  assert.equal(refs(), before, "the scratch's git moved the repository's own HEAD or branches");
   assert.equal(breach, null, `a green commit was refused: ${JSON.stringify(breach)}`);
 });
 
@@ -2175,6 +2202,21 @@ test('a leaked GIT_DIR does not make the edit gate judge another repository', ()
     const leaked = { [gitDir]: path.join(other, '.git'), [workTree]: other };
     const out = editGate(dir, { file_path: 'app.js' }, path.join(dir, 'src'), undefined, leaked);
     assert.equal(out.permissionDecision, 'ask', `${gitDir}: code edited from src/ was not judged: ${out.permissionDecisionReason}`);
+  }
+});
+
+// The phase-2 review of the tests and harness, round 7, 2026-12-23, finding 8: under GIT_REDIRECT_STDERR=2>&1, the usual
+// advice to a PowerShell that shows git's stderr as errors, Git for Windows writes "not a git repository" on standard
+// output, the hook took it for a git it could not ask, and a fail-closed machine denied an edit of a project in no
+// repository, made from outside it, that it allows without the variable. Elsewhere git reads no such name.
+test("the edit gate's question to git is not changed by where the shell sends git's errors", () => {
+  requireGit("finding that an edited file's folder is in no repository");
+  const dir = makePassingProject();
+  const closed = path.join(tempDir(), 'closed.json');
+  writeJson(closed, { failOpen: false, editGate: { mode: 'hard-block' } });
+  for (const name of ['', 'GIT_REDIRECT_STDERR', 'git_redirect_stderr']) {
+    const out = editGate(dir, { file_path: path.join(dir, 'src', 'app.js'), content: 'x' }, tempDir(), closed, name ? { [name]: '2>&1' } : {});
+    assert.equal(out.permissionDecision, 'allow', `${name || 'neither'}: ${out.permissionDecisionReason}`);
   }
 });
 

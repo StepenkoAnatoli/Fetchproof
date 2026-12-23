@@ -22,7 +22,7 @@
 
 import vm from 'node:vm';
 import { spawnSync } from 'node:child_process';
-import { test, describe, assert, fs, path, KIT_ROOT, requireCapability } from './harness.mjs';
+import { test, describe, assert, fs, path, KIT_ROOT, requireCapability, gitsOwnShell } from './harness.mjs';
 
 describe('workflow-embedded-scripts');
 
@@ -193,10 +193,7 @@ export function runBlocks(text, file) {
   return out;
 }
 
-const BASH = ['bash', 'C:\\Program Files\\Git\\bin\\bash.exe', 'C:\\Program Files\\Git\\usr\\bin\\bash.exe']
-  .find((candidate) => spawnSync(candidate, ['-c', 'echo ok'], {
-    encoding: 'utf8', timeout: 10_000, windowsHide: true,
-  }).stdout?.trim() === 'ok') ?? null;
+const BASH = gitsOwnShell('bash');
 
 function bashSyntax(body) {
   const r = spawnSync(BASH, ['-n'], { input: body, encoding: 'utf8', timeout: 20_000, windowsHide: true });

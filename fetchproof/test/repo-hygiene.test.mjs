@@ -17,8 +17,10 @@
 
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { test, describe, assert, fs, path, KIT_ROOT, requireGit, requireCapability, Unsupported, tempDir, fixtureInitArgs } from './harness.mjs';
+import { test, describe, assert, fs, path, KIT_ROOT, requireGit, requireCapability, Unsupported, tempDir, fixtureInitArgs, LEAKED_GIT_CONTEXT } from './harness.mjs';
 import { missingKitLines } from '../lib/scaffold.mjs';
+// Read off the namespace, so a missing name fails its own test, not the file.
+import * as core from '../lib/core.mjs';
 import { parseTable, splitRow } from '../lib/corpus.mjs';
 
 describe('repo-hygiene');
@@ -570,6 +572,64 @@ test('no test asks which platform this is as a capability, which every host of t
   }
   assert.ok(read > 50, `read ${read} capability questions - this test is vacuous`);
   assert.deepEqual(found, [], `these are UNSUP on every host of one platform, and CI never waives UNSUP - assert what that platform does, and return:\n  ${found.join('\n  ')}`);
+});
+
+/** The kit's own modules, each line as `{ where, code }` with its comment taken off. */
+function kitCode() {
+  return ['lib', 'bin', 'hooks'].flatMap((folder) => fs.readdirSync(path.join(KIT_ROOT, folder)).filter((name) => name.endsWith('.mjs')).sort()
+    .flatMap((name) => fs.readFileSync(path.join(KIT_ROOT, folder, name), 'utf8').split('\n')
+      .map((line, i) => ({ where: `${folder}/${name}:${i + 1}`, code: /^\s*(?:\*|\/\*)/.test(line) ? '' : line.replace(/(^|\s)\/\/.*$/, '') }))));
+}
+
+// The phase-2 review of the tests and harness, round 7, 2026-12-23, findings 1, 4, 7 and 8. The names by which a shell gives
+// git another repository were on two lists, in the gate and in the edit hook, both without GIT_REFERENCE_BACKEND, and
+// auto-collect and the panel's guard of a key had none: a panel started under a dotfiles GIT_DIR pushed a collection to the
+// dotfiles' remote. One list now, core.mjs's, and the harness's wider one holds it. And a trace of git's, or
+// GIT_REDIRECT_STDERR, changes what git writes, so every git whose words are read is asked in `askingGit`'s environment
+// (ADR-0296); the two that are not are judged by their exit status alone.
+test("the kit keeps one list of the names that give git another repository, and asks every git whose words it reads without a trace or a redirect", () => {
+  const { REPOSITORY_NAMES, askingGit } = core;
+  assert.ok(Array.isArray(REPOSITORY_NAMES) && typeof askingGit === 'function', 'core.mjs has no such list, or no environment to ask git in');
+  assert.deepEqual(REPOSITORY_NAMES.filter((name) => !LEAKED_GIT_CONTEXT.includes(name)), [], 'the harness leaves these to the suite');
+  const own = Object.fromEntries(REPOSITORY_NAMES.map((name, i) => [i % 2 ? name.toLowerCase() : name, 'x']));
+  const noise = { GIT_TRACE: '1', git_trace2_event: '1', Git_Redirect_Stderr: '2>&1' };
+  const kept = { PATH: 'x', GIT_AUTHOR_NAME: 'x', GIT_CEILING_DIRECTORIES: 'x' };
+  assert.deepEqual(askingGit(REPOSITORY_NAMES, { ...own, ...noise, ...kept }), kept);
+  assert.deepEqual(askingGit([], { ...own, ...noise, ...kept }), { ...own, ...kept }, 'a name nobody asked out was taken');
+
+  const lines = kitCode();
+  const lists = lines.filter(({ where, code }) => !where.startsWith('lib/core.mjs') && REPOSITORY_NAMES.some((name) => name !== 'GIT_DIR' && new RegExp(`['"\`]${name}['"\`]`).test(code)));
+  assert.deepEqual(lists.map(({ where, code }) => `${where}: ${code.trim()}`), [], 'a list of its own: take REPOSITORY_NAMES');
+  const byStatus = { 'lib/doctor.mjs': 'ls-files', 'lib/runtime.mjs': '--version' };
+  const asks = lines.filter(({ code }) => /\(\s*'git'\s*,/.test(code));
+  assert.ok(asks.length >= 8, `only ${asks.length} calls of git found - this test is vacuous`);
+  const loose = asks.filter(({ where, code }) => !/\b(?:askingGit|gitEnv)\(|\bindexEnv\b/.test(code) && !code.includes(`'${byStatus[where.split(':')[0]]}'`));
+  assert.deepEqual(loose.map(({ where, code }) => `${where}: ${code.trim()}`), [], 'git is asked here in whatever environment the shell gave: ask it in askingGit()');
+});
+
+// The phase-2 review of the tests and harness, round 7, 2026-12-23, finding 13: Python is looked for once, before the
+// runner's home moves, as an install manager asked under the scratch home has none there and could make one (ADR-0123,
+// amended 2026-12-23), and one test asked by name after that, in every full run. This reads every test file for a look of
+// its own: `checkPython`, or `requireRuntime` asked for a python, with no stand-in `run`, or a python started by its bare
+// name. `findPython` and `requirePython` answer from the one look.
+test('no test looks for a python of its own once the home has moved', () => {
+  const dir = path.join(KIT_ROOT, 'test');
+  const found = [];
+  let read = 0;
+  for (const name of fs.readdirSync(dir).filter((n) => n.endsWith('.test.mjs')).sort()) {
+    const text = fs.readFileSync(path.join(dir, name), 'utf8').split('\n').map((line) => line.replace(/(^|\s)\/\/.*$/, '')).join('\n');
+    for (const call of text.matchAll(/\b(checkPython|requireRuntime|spawn|spawnSync|execFile|execFileSync)\(/g)) {
+      let end = call.index + call[0].length;
+      for (let open = 1; open > 0 && end < text.length; end += 1) open += { '(': 1, ')': -1 }[text[end]] ?? 0;
+      const given = text.slice(call.index + call[0].length, end - 1);
+      const kitsOwn = /^(?:check|require)/.test(call[1]);
+      if (kitsOwn) read += 1;
+      const looks = kitsOwn ? !/\brun\b/.test(given) && (call[1] === 'checkPython' || /\bpython\b(?!: false)/.test(given)) : /^\s*['"`](?:python[\d.]*|py)(?:\.exe)?['"`]/.test(given);
+      if (looks) found.push(`${name}:${text.slice(0, call.index).split('\n').length}: ${call[0]}${given.split('\n').join(' ').slice(0, 80)}`);
+    }
+  }
+  assert.ok(read > 10, `read ${read} calls - this test is vacuous`);
+  assert.deepEqual(found, [], `give the check a stand-in \`run\`, or ask the harness (findPython, requirePython):\n  ${found.join('\n  ')}`);
 });
 
 // The phase-2 review of the tests and harness, round 2 (2026-11-13), finding 4: three scans of the workflows folder

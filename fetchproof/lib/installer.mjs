@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   exists, readText, writeText, ensureDir, readJson, today, sha256, sha256File, parseJson, isDirectory, readFileState, fileUnreadable,
-  leadsOut, leadsOutRefusal, relative,
+  leadsOut, leadsOutRefusal, relative, removeFile,
 } from './core.mjs';
 import {
   KIT_HOME, EDIT_GATE_HOOK, RETIRED_EDIT_GATE_HOOKS, RETIRED_KIT_FILES, SKILL_NAME,
@@ -455,7 +455,7 @@ export function removeEditGate({ env = process.env, dryRun = false } = {}) {
   const next = { ...read.settings, hooks };
   if (!Object.keys(hooks).length) delete next.hooks;
   if (!Object.keys(next).length) {
-    fs.rmSync(file, { force: true });
+    removeFile(file);
     return { ok: true, file, removed, deleted: true };
   }
   writeText(file, `${JSON.stringify(next, null, 2)}\n`);
@@ -633,7 +633,7 @@ function copyTree(from, to, { prune = [], mirror = false } = {}) {
   for (const rel of prune) {
     const target = path.join(to, ...rel.split('/'));
     if (!exists(target) || !reachedPlainly(rel)) continue;
-    fs.rmSync(target, { force: true });
+    removeFile(target);
     pruned.push(rel);
   }
 
@@ -641,7 +641,7 @@ function copyTree(from, to, { prune = [], mirror = false } = {}) {
     const shipped = new Set(written);
     for (const rel of before) {
       if (shipped.has(rel) || pruned.includes(rel) || !reachedPlainly(rel)) continue;
-      fs.rmSync(path.join(to, ...rel.split('/')), { force: true });
+      removeFile(path.join(to, ...rel.split('/')));
       pruned.push(rel);
     }
     // Directories the pruning emptied are removed too, deepest first.
