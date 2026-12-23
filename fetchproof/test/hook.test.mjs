@@ -1161,17 +1161,30 @@ test('posture agreement (a config a Windows program cannot open): unreadable to 
 // The same review, finding 3: a config on a network share that is not there - a share renamed, a server that cannot be
 // reached - is unreadable to lib/machine.mjs (libuv gives UNKNOWN, not ENOENT), and the hook walked up past the share to
 // a folder it could list and read it as absent, the fail-open default. The walk stops at the share, //server/share, and a
-// share that is not to be seen is unreadable (ADR-0234, amended 2026-11-26). A UNC path is Windows'.
+// share that is not to be seen is unreadable (ADR-0234, amended 2026-11-26). A UNC path is Windows': elsewhere two slashes
+// at the start are the root, so such a path names no share, and each reader reads the file it names or finds none. This
+// test and six more asked which platform the host is as a capability, and reported UNSUP on the other one, which CI never
+// waives, so no leg of it could pass (the phase-2 review of the tests and harness, round 6, 2026-12-23, finding 1): each
+// asserts on both now.
 test('posture agreement (a config on a network share that is not there): unreadable to both readers, not absent', () => {
   requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
-  requireCapability(windowsSh(), 'NO-WINDOWS-SH', 'a UNC path names a network share in a Windows sh alone');
+  const dir = tempDir('fetchproof-posture-share-');
   const share = `//localhost/fetchproof-no-such-share-${process.pid}`;
+  const config = `${share}/agents/fetchproof.config.json`;
+  const fromHook = postureScript(dir)(config);
+  if (!windowsSh()) {
+    assert.equal(fromHook.status, 0, `the hook read a path below the root as a share that cannot be reached: ${fromHook.stderr}`);
+    assert.equal(posture({ ...process.env, FETCHPROOF_CONFIG: config }).exitCode, 0, 'lib/machine.mjs for a path below the root that names nothing');
+    writeText(path.join(dir, 'fetchproof.config.json'), '{"failOpen": false}');
+    const twoSlashes = `/${dir}/fetchproof.config.json`;
+    assert.equal(postureScript(dir)(twoSlashes).status, 1, 'the hook did not read a fail-closed config named by two slashes at the start');
+    assert.equal(posture({ ...process.env, FETCHPROOF_CONFIG: twoSlashes }).exitCode, 1, 'lib/machine.mjs for the same config');
+    return;
+  }
   let seen = 'there';
   try { fs.statSync(share); } catch (error) { seen = error.code ?? error.message; }
   requireCapability(seen !== 'there' && seen !== 'ENOENT', 'SHARE-NOT-UNREADABLE',
     `this host reads a share that is not there as ${seen}, so there is no unreadable share to check`);
-  const config = `${share}/agents/fetchproof.config.json`;
-  const fromHook = postureScript(tempDir('fetchproof-posture-share-'))(config);
   assert.equal(fromHook.status, 2, `the hook read a config on a share that is not there as ${fromHook.status === 0 ? 'absent' : fromHook.status}: ${fromHook.stderr}`);
   assert.ok(fromHook.stderr.includes(`the share ${share} cannot be reached`), fromHook.stderr);
   assert.equal(posture({ ...process.env, FETCHPROOF_CONFIG: config }).exitCode, 2, `lib/machine.mjs for a share it reads as ${seen}`);
@@ -1189,10 +1202,12 @@ const driveRoot = (letter) => { try { fs.statSync(`${letter}:/`); return 'there'
 // no folder above it to list, and read the config there as absent, the fail-open default. The walk stops at a drive root
 // the runtime's mount table lists and the shell does not see (ADR-0234, amended 2026-11-27). On any Windows sh: a mount
 // table standing in for /proc/mounts lists a letter this host lacks, which the hook then reads as a drive that cannot be
-// reached; and the real table, which does not list it, leaves it absent to both readers, as node reads it (ENOENT).
+// reached; and the real table, which does not list it, leaves it absent to both readers, as node reads it (ENOENT). Where
+// the host has a drive it cannot reach, that one is asked too, and is unreadable to both. Elsewhere a letter and a colon
+// name a folder below the working one, whatever a table lists (the phase-2 review of the tests and harness, round 6,
+// 2026-12-23, finding 1: this and the test of a real drive, which this one holds now, were UNSUP there).
 test('the hook\'s reader stops at the root of a drive the mount table lists and the shell does not see', () => {
   requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
-  requireCapability(windowsSh(), 'NO-WINDOWS-SH', 'a drive letter names a drive in a Windows sh alone');
   const listed = mountedLetters();
   const lacking = [...'QRSTUVWXYZJKLMNOP'].find((letter) => !listed.includes(letter) && driveRoot(letter) === 'ENOENT');
   requireCapability(lacking, 'NO-FREE-DRIVE-LETTER', 'every letter this test tries names a drive on this host');
@@ -1204,24 +1219,27 @@ test('the hook\'s reader stops at the root of a drive the mount table lists and 
   writeText(table, `${lacking}: /${lacking.toLowerCase()} unknown binary,noacl,posix=0,user,noumount,auto 1 1${CH(10)}`);
   const standIn = path.join(dir, 'posture-stand-in.sh');
   writeText(standIn, `${parts.join(` "${table.split(CH(92)).join('/')}" 2>/dev/null`)}${CH(10)}posture_without_kit "$1"${CH(10)}exit $?${CH(10)}`);
-  const stopped = spawnSync(SH, [standIn, config], { encoding: 'utf8', timeout: 30_000 });
+  const stopped = spawnSync(SH, [standIn, config], { cwd: dir, encoding: 'utf8', timeout: 30_000 });
+  if (!windowsSh()) {
+    assert.equal(stopped.status, 0, `the hook read a folder below the working one as a drive that cannot be reached: ${stopped.stderr}`);
+    writeText(path.join(dir, config), '{"failOpen": false}');
+    assert.equal(spawnSync(SH, [standIn, config], { cwd: dir, encoding: 'utf8', timeout: 30_000 }).status, 1, 'the hook did not read the fail-closed config in that folder');
+    assert.equal(posture({ ...process.env, FETCHPROOF_CONFIG: path.join(dir, config) }).exitCode, 1, 'lib/machine.mjs for the same config');
+    return;
+  }
   assert.equal(stopped.status, 2, `the hook read a config on a drive the table lists and it cannot see as ${stopped.status}: ${stopped.stderr}`);
   assert.ok(stopped.stderr.includes(`the drive ${lacking}: cannot be reached`), stopped.stderr);
   assert.equal(postureScript(dir)(config).status, 0, 'the hook read a config on a drive letter Windows does not have as unreadable');
   assert.equal(posture({ ...process.env, FETCHPROOF_CONFIG: config }).exitCode, 0, 'lib/machine.mjs for a drive letter Windows does not have');
-});
-
-// The same finding on a drive this host has and cannot reach, where it has one: unreadable to both readers.
-test('posture agreement (a config on a drive that cannot be reached): unreadable to both readers, not absent', () => {
-  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
-  requireCapability(windowsSh(), 'NO-WINDOWS-SH', 'a drive letter names a drive in a Windows sh alone');
-  const unreachable = mountedLetters().find((letter) => !['there', 'ENOENT'].includes(driveRoot(letter)));
-  requireCapability(unreachable, 'NO-UNREACHABLE-DRIVE', 'this host lists no drive it cannot reach - a removable drive with no medium, a mapped drive whose server is gone');
-  const config = `${unreachable}:/agents/fetchproof.config.json`;
-  const fromHook = postureScript(tempDir('fetchproof-posture-drive-'))(config);
-  assert.equal(fromHook.status, 2, `the hook read a config on a drive it cannot reach as ${fromHook.status === 0 ? 'absent' : fromHook.status}: ${fromHook.stderr}`);
-  assert.ok(fromHook.stderr.includes(`the drive ${unreachable}: cannot be reached`), fromHook.stderr);
-  assert.equal(posture({ ...process.env, FETCHPROOF_CONFIG: config }).exitCode, 2, `lib/machine.mjs for a drive node reads as ${driveRoot(unreachable)}`);
+  // A drive this host has and cannot reach, where it has one: a removable drive with no medium, a mapped drive whose server is gone.
+  const unreachable = listed.find((letter) => !['there', 'ENOENT'].includes(driveRoot(letter)));
+  if (unreachable) {
+    const there = `${unreachable}:/agents/fetchproof.config.json`;
+    const fromHook = postureScript(dir)(there);
+    assert.equal(fromHook.status, 2, `the hook read a config on a drive it cannot reach as ${fromHook.status === 0 ? 'absent' : fromHook.status}: ${fromHook.stderr}`);
+    assert.ok(fromHook.stderr.includes(`the drive ${unreachable}: cannot be reached`), fromHook.stderr);
+    assert.equal(posture({ ...process.env, FETCHPROOF_CONFIG: there }).exitCode, 2, `lib/machine.mjs for a drive node reads as ${driveRoot(unreachable)}`);
+  }
 });
 
 // The phase-2 review of the gates and hooks, round 5 (2026-11-27), finding 4, a regression of round 4's `windows_reads`:
@@ -1277,22 +1295,29 @@ test('posture agreement (no config below a repository git cannot set up): absent
 // share stop: in a Windows sh a FETCHPROOF_CONFIG written with the prefix Windows reads to lift its length limit or name a
 // device - `\\?\` or `\\.\`, of either separator - read fail-closed whatever the file said: git opens no file so named,
 // and `//./` lost its `.` and read as a share that is not there. The prefix is read as lib/core.mjs's plainPath reads it,
-// and the file is the one node opens (ADR-0234, amended 2026-11-27).
+// and the file is the one node opens (ADR-0234, amended 2026-11-27). Elsewhere it is no prefix but names in a path: `//./`
+// leads back to the file from the root, and each other spelling names a file that is not there (the phase-2 review of the
+// tests and harness, round 6, 2026-12-23, finding 1: this was UNSUP there).
 test('posture agreement (FETCHPROOF_CONFIG written with a device prefix): the hook reads the file the module reads', () => {
   requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
-  requireCapability(windowsSh(), 'NO-WINDOWS-SH', 'a device prefix is read in a Windows sh alone');
   const B = CH(92);
   const dir = tempDir('fetchproof-posture-device-');
   const script = path.join(dir, 'posture.sh');
   writeText(script, `${readText(HOOK).split('# --- can we run the gate')[0]}${CH(10)}posture_without_kit "$CONFIG"${CH(10)}exit $?${CH(10)}`);
   const config = path.join(dir, 'fetchproof.config.json');
   const slashed = config.split(B).join('/');
-  // Each prefix in each separator once, a fail-open, a fail-closed and an absent config among them.
-  for (const [spelled, text, code] of [
+  // Each prefix in each separator once: in a Windows sh over a fail-open, a fail-closed and an absent config, elsewhere over
+  // a fail-closed one, which the one spelling that names it reads.
+  for (const [spelled, text, code] of windowsSh() ? [
     [`//?/${slashed}`, '{"failOpen": true}', 0],
     [`${B}${B}?${B}${config}`, '{"failOpen": false}', 1],
     [`//./${slashed}`, null, 0],
     [`${B}${B}.${B}${config}`, '{"failOpen": true}', 0],
+  ] : [
+    [`//./${config}`, '{"failOpen": false}', 1],
+    [`//?/${config}`, '{"failOpen": false}', 0],
+    [`${B}${B}?${B}${config}`, '{"failOpen": false}', 0],
+    [`${B}${B}.${B}${config}`, '{"failOpen": false}', 0],
   ]) {
     if (text === null) fs.rmSync(config, { force: true });
     else writeText(config, text);
@@ -1306,13 +1331,19 @@ test('posture agreement (FETCHPROOF_CONFIG written with a device prefix): the ho
 
 // The same finding end to end: FETCHPROOF_HOME so written named no kit the shell found (`//./` lost its `.`), or one node
 // could not start (`node --check` of a `//?/` main module: EISDIR), and every commit was decided by the posture - refused
-// on a fail-closed machine. The kit is the one the prefix names, and the gate runs.
+// on a fail-closed machine. The kit is the one the prefix names, and the gate runs. Elsewhere `//./` leads back to the kit
+// from the root, and `//?/` names a folder no kit is in (the phase-2 review of the tests and harness, round 6, 2026-12-23,
+// finding 1: this was UNSUP there).
 test('a FETCHPROOF_HOME written with a device prefix names the kit, and the gate runs', () => {
   requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
-  requireCapability(windowsSh(), 'NO-WINDOWS-SH', 'a device prefix is read in a Windows sh alone');
   const B = CH(92);
   const dir = plainRepo();
-  for (const home of [`${B}${B}.${B}${KIT_ROOT}`, `//?/${KIT_ROOT.split(B).join('/')}`]) {
+  if (!windowsSh()) {
+    const elsewhere = runHook(dir, { env: { FETCHPROOF_HOME: `//?/${KIT_ROOT}`, FETCHPROOF_CONFIG: isolatedConfig({ failOpen: false }) } });
+    assert.equal(elsewhere.status, 1, `the hook took //?/ for a prefix, where it names a folder: ${elsewhere.stdout}${elsewhere.stderr}`);
+    assert.ok(elsewhere.stderr.includes(`the kit is not deployed at /?${KIT_ROOT}`), elsewhere.stderr);
+  }
+  for (const home of windowsSh() ? [`${B}${B}.${B}${KIT_ROOT}`, `//?/${KIT_ROOT.split(B).join('/')}`] : [`//./${KIT_ROOT}`]) {
     const result = runHook(dir, { env: { FETCHPROOF_HOME: home, FETCHPROOF_CONFIG: isolatedConfig({ failOpen: false }) } });
     assert.equal(result.status, 0, `${home}: the gate did not run: ${result.stdout}${result.stderr}`);
     assert.ok(!result.stderr.includes('is not deployed'), `${home}: ${result.stderr}`);
@@ -1698,10 +1729,10 @@ test('a commit with HOME empty looks for the kit in the real home, not /.agents'
 // `HOME=.`, a `~` no shell expanded - named the kit and the config under the top level git runs the hook from, while
 // homeDir() names the account's own folder, so a kit or a config planted in the repository decided its commits. The
 // folder is node's answer there, as for an empty HOME; and node is asked in words either --input-type reads (finding 12's
-// neighbour). A Windows sh takes the folder from USERPROFILE, whatever HOME says (ADR-0242).
+// neighbour). A Windows sh takes the folder from USERPROFILE, whatever HOME says (ADR-0242), and is held to that here: it
+// was UNSUP there (the phase-2 review of the tests and harness, round 6, 2026-12-23, finding 1).
 test('a commit with HOME relative looks for the kit in the account\'s home, not in the repository', () => {
   requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
-  requireCapability(!windowsSh(), 'WINDOWS-SH', 'a Windows sh takes the home folder from USERPROFILE, so HOME decides nothing there');
   const dir = tempDir('fp-relhome-');
   git(dir, fixtureInitArgs());
   // A kit in the repository, under the relative HOME, whose gate refuses every commit.
@@ -1715,6 +1746,8 @@ test('a commit with HOME relative looks for the kit in the account\'s home, not 
     assert.ok(!result.stderr.includes('the planted kit ran') && !result.stderr.includes('rel-home'),
       `the hook took the kit under a relative HOME${options.NODE_OPTIONS ? ` (${options.NODE_OPTIONS})` : ''}:${CH(10)}${result.stderr}`);
     assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+    const profile = String(env.USERPROFILE).split(CH(92)).join('/');
+    if (windowsSh()) assert.ok(result.stderr.includes(`the kit is not deployed at ${profile}/.agents/fetchproof`), result.stderr);
   }
 });
 

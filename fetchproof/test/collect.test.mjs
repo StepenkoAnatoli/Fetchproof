@@ -3024,7 +3024,9 @@ test('a ledger that may be appended to and not otherwise written is collected in
 // run is refused `LINK_OUT` before anything is fetched, and nothing is written behind it. The system's answer is made
 // here as SMB gives it, each name at the link or under it named as it is spelled; the junction leads to a folder of the
 // suite's own. On Windows where the share answers; elsewhere, and where it does not, the project's own spelling, where
-// the link leads out by its real path and is refused the same way.
+// the link leads out by its real path and is refused the same way. The share is spelled by the system's own name for the
+// folder: Windows CI hands out its temp folder by a short name (`RUNNER~1`), and under a root so spelled the refusal is
+// the other one, so this test was red there (found beside round 6 of the review of the tests and harness, 2026-12-23).
 test('from a working folder spelled as the share of its drive, research/raw behind a link the system names by its own name is refused before a page is fetched, and nothing is written behind it', () => {
   const dir = makePassingProject();
   const away = path.join(tempDir('fp-collect-share-away-'), 'raw');
@@ -3033,8 +3035,10 @@ test('from a working folder spelled as the share of its drive, research/raw behi
   fs.rmSync(raw, { recursive: true, force: true });
   fs.symlinkSync(away, raw, process.platform === 'win32' ? 'junction' : 'dir');
   const BS = String.fromCharCode(92);
+  const native = fs.realpathSync.native;
+  const named = native(dir);
   const share = process.platform === 'win32'
-    ? [`${BS}${BS}localhost`, `${path.resolve(dir)[0]}${String.fromCharCode(36)}`, path.resolve(dir).slice(3)].join(BS) : '';
+    ? [`${BS}${BS}localhost`, `${named[0]}${String.fromCharCode(36)}`, named.slice(3)].join(BS) : '';
   const root = share && fs.existsSync(share) ? share : dir;
   const url = 'https://example.invalid/docs/behind-a-share-link';
   writeJson(resolve(root, PATHS.plan), { topic: 'Fixture topic', depth: 'quick', refreshDays: 30, limit: 8, perQuery: 1, maxScrapes: 10, prefer: [],
@@ -3047,7 +3051,6 @@ test('from a working folder spelled as the share of its drive, research/raw behi
     const rel = path.relative(linked, path.resolve(String(p)));
     return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
   };
-  const native = fs.realpathSync.native;
   if (root === share) fs.realpathSync.native = (p, ...rest) => (atOrUnder(p) ? path.resolve(String(p)) : native(p, ...rest));
   let fetched = 0;
   const adapter = { ...stubAdapter(), runScrape: (asked) => { fetched += 1; return stubAdapter().runScrape(asked); } };

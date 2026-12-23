@@ -523,7 +523,34 @@ test('no test returns early on a platform, or swallows a symlink the host refuse
       if (platformReturn || swallowedLink) found.push(`${name}:${i + 1}: ${line.trim()}`);
     });
   }
-  assert.deepEqual(found, [], `a test that cannot run its case here must say so - UNSUP (requireSymlink, requireCapability) or an assertion this platform can make:\n  ${found.join('\n  ')}`);
+  assert.deepEqual(found, [], `a test that cannot run its case here must say so - an assertion this platform can make, or UNSUP (requireSymlink, requireCapability) for what this host lacks:\n  ${found.join('\n  ')}`);
+});
+
+// The phase-2 review of the tests and harness, round 6, 2026-12-23, finding 1: seven tests asked which platform this is as
+// a capability - `requireCapability(windowsSh(), ...)`, `requireCapability(process.platform !== 'win32', ...)` - so each
+// reported UNSUP on its other platform, on every host of it. CI never waives UNSUP (ADR-0108), so no leg of it could pass
+// whatever the code did, and by hand no host got a full pass. A capability is what one host of a platform has and another
+// lacks; a test one platform alone can make asserts what the other does, and returns after that. This reads every test file
+// for the question, asked where it stands or through a name the file gives it, as requireCapability's first argument or as
+// the condition a thrown Unsupported stands under.
+test('no test asks which platform this is as a capability, which every host of the other one lacks', () => {
+  const dir = path.join(KIT_ROOT, 'test');
+  const question = /\bprocess\.platform\b|\bos\.(?:platform|type)\(|\buname\b/;
+  const found = [];
+  let read = 0;
+  for (const name of fs.readdirSync(dir).filter((n) => n.endsWith('.test.mjs')).sort()) {
+    const lines = fs.readFileSync(path.join(dir, name), 'utf8').split('\n').map((line) => line.replace(/(^|\s)\/\/.*$/, ''));
+    const names = lines.map((line) => /^\s*(?:const|let|function)\s+(\w+)\b(.*)$/.exec(line)).filter((m) => m && question.test(m[2])).map((m) => m[1]);
+    const asks = (text) => question.test(text) || names.some((alias) => new RegExp(`\\b${alias}\\b`).test(text));
+    lines.forEach((line, i) => {
+      const first = /\brequireCapability\((.*?), *['"`][\w-]+['"`]/.exec(line)?.[1] ?? /\bif\s*\((.*)\)\s*\{?\s*throw new Unsupported\(/.exec(line)?.[1];
+      if (first === undefined) return;
+      read += 1;
+      if (asks(first)) found.push(`${name}:${i + 1}: ${line.trim()}`);
+    });
+  }
+  assert.ok(read > 50, `read ${read} capability questions - this test is vacuous`);
+  assert.deepEqual(found, [], `these are UNSUP on every host of one platform, and CI never waives UNSUP - assert what that platform does, and return:\n  ${found.join('\n  ')}`);
 });
 
 // The phase-2 review of the tests and harness, round 2 (2026-11-13), finding 4: three scans of the workflows folder

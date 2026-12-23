@@ -16,7 +16,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { evaluate, isGated, gatedState, unreadableMarker, projectBelowTopState, isPhaseOneEdit, stdinIsReadable } from '../lib/gate.mjs';
 import { loadConfig } from '../lib/machine.mjs';
-import { PATHS } from '../lib/core.mjs';
+import { PATHS, envWithout } from '../lib/core.mjs';
 import { printableLine, printableJson, printsAsTyped } from '../lib/render.mjs';
 
 // An ask hands its reason to the agent too. By the kit's capture of the Claude Code hooks
@@ -114,11 +114,7 @@ const cwd = path.resolve(pathOf(payload.cwd) || pathOf(payload.project_dir) || p
 // the operator's own limit on discovery, not another repository's name.
 const REPOSITORY_LOCATION = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE',
   'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_PREFIX'];
-function discoveryEnv() {
-  const env = { ...process.env };
-  for (const name of REPOSITORY_LOCATION) delete env[name];
-  return env;
-}
+const discoveryEnv = () => envWithout(REPOSITORY_LOCATION);
 // The repository top level `dir` is in, spelled as `dir` spells it, or null outside one. git
 // names the top level by its real path (macOS: /private/tmp for /tmp; Windows: the long name
 // where the cwd may carry an 8.3 one, C:\Users\RUNNER~1). Walk up from `dir` to the same

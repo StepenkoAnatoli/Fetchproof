@@ -132,10 +132,12 @@ environments are test mechanics.
    was red, so its verdict held; what was untrue is this decision's "no machine config, deployed kit, CLI login or
    browser profile of the operator's is read", the runner's help, live-collect's UNSUP text and the kit README. The run
    is refused now, before any test, exit 2 - misuse, not a red suite, as for the runner's other refusals - naming the
-   folder, the error's code and the fix. The commit gate never meets it (its scratch is made in the same folder, and it
-   blocks unbuilt before the runner), and a CI run that met it would fail either way. The runner's comment of
-   2026-09-28, "The run still happens, so the count and the result file stay honest", goes with it: a refused run
-   writes no count and no result file, as none of the runner's other refusals does.
+   folder, the error's code and the fix. The commit gate meets it only under a folder git works in and the kit refuses,
+   such as one named COM0: its scratch is made in the same folder, and where git does not work there it blocks unbuilt
+   before the runner. The runner then refuses, and the gate blocks (corrected in place, 2026-12-23: this said it never
+   does). A CI run that met it would fail either way. The runner's comment of 2026-09-28, "The run still happens, so the
+   count and the result file stay honest", goes with it: a refused run writes no count and no result file, as none of
+   the runner's other refusals does.
    Rejected:
    - **A home that cannot exist** (HOME and the rest moved under the folder that failed; the review's other fix). The
      run would go on to report hundreds of failures with one cause, "cannot exist" holds for some ways a temp folder
@@ -221,9 +223,10 @@ CONTEXT.md's term were untrue on Windows.
 5. **The words** (finding 3). The runner's comments said the scratch home is made in the folder the temp check tried,
    and that no test runs in the operator's own home. When the temp folder is inside this checkout the harness makes
    the run's scratch, the home included, in the platform default (`scratchBase`), which the check does not try, and a
-   default that cannot be used stops the run at the home with a Node stack, exit 1; and item 3's folder is reached.
-   The comments say so now; the refusal names the folder, its error and the fix, and no longer that the scratch home is
-   made there; item 1 of the amendment of 2026-11-14 and the CHANGELOG's entry are corrected in place.
+   default that cannot be used stops the run at the home with a Node stack, exit 1 (it is the folder the check judges
+   and tries since the amendment of 2026-12-23); and item 3's folder is reached. The comments say so now; the refusal
+   names the folder, its error and the fix, and no longer that the scratch home is made there; item 1 of the amendment
+   of 2026-11-14 and the CHANGELOG's entry are corrected in place.
 
 Rejected:
 
@@ -271,21 +274,23 @@ were untrue in that state (finding 2, words only, new with the amendment of 2026
    GIT_REFERENCE_BACKEND, GIT_GRAFT_FILE, GIT_SHALLOW_FILE, GIT_REPLACE_REF_BASE, GIT_NO_REPLACE_OBJECTS and
    GIT_IMPLICIT_WORK_TREE. By run (git 2.55.0.windows.5): under GIT_REFERENCE_BACKEND a fixture's `git init` wrote
    `extensions.refStorage` naming the folder it names, and a fixture commit on a branch that repository lacked made the
-   branch there and wrote its reflog, after which git fsck there reported an invalid pointer; GIT_GRAFT_FILE made every
-   git of a fixture print git's grafts hint; GIT_SHALLOW_FILE made a fresh fixture read as shallow and its gc and prune
-   fail; GIT_REPLACE_REF_BASE at `refs/heads/` made git warn "bad replace ref name" for every branch.
-   GIT_NO_REPLACE_OBJECTS and GIT_IMPLICIT_WORK_TREE change only how a repository is read - the second only beside an
-   explicit GIT_DIR, which goes too - and go because git lists them. They are removed by their exact names, as before
-   (in any letter case on Windows, where `process.env` reads a name so), and announced; the announcement says what they
-   are. The words finding 2 named hold as written now; the CHANGELOG's entry of 2026-11-15 and the Rejected bullet of
-   that day say so in place.
+   branch there and wrote its reflog, after which git fsck there reported an invalid pointer; GIT_GRAFT_FILE, where the
+   file is there, made every git that parses a commit print git's grafts hint (corrected in place, 2026-12-23);
+   GIT_SHALLOW_FILE made a fresh fixture read as shallow and its gc and prune fail; GIT_REPLACE_REF_BASE at
+   `refs/heads/` made git warn "bad replace ref name" for every branch. GIT_NO_REPLACE_OBJECTS and
+   GIT_IMPLICIT_WORK_TREE change only how a repository is read - the second only beside an explicit GIT_DIR, which goes
+   too - and go because git lists them. They are removed by their exact names, as before (in any letter case on Windows,
+   where `process.env` reads a name so, though only one of two spellings held at once until the amendment of
+   2026-12-23), and announced; the announcement says what they are. The words finding 2 named hold as written now; the
+   CHANGELOG's entry of 2026-11-15 and the Rejected bullet of that day say so in place.
 2. **Pinned against git's own list** (`test/selftest-cli.test.mjs`): a scratch runner is given every name git lists on
    the host and GIT_REFERENCE_BACKEND, with GIT_COMMON_DIR and GIT_REFERENCE_BACKEND naming a stand-in repository whose
    config holds a key and whose pre-commit leaves a marker; its one test makes a fixture as the kit's tests make one and
    commits in it with hooks on. None of the names reaches the test, the fixture reads no stand-in key, no marker is
    written, and the stand-in's `.git` is byte for byte as it was; GIT_COMMON_DIR is first shown, on a copy, to be one
-   git honours. A name a later git adds to its list fails the test until the harness or the runner removes it.
-   harness.test's strip test holds the two names; its comment no longer says it pins the list against a name git adds.
+   git honours. A name on the host's list that this one lacks fails the test until the harness or the runner removes it:
+   one a later git adds, and one git 2.11 to 2.39 list, until the amendment of 2026-12-23. harness.test's strip test
+   holds the two names; its comment no longer says it pins the list against a name git adds.
 3. **A temp folder Windows reads under another name is refused** (finding 4). On Windows a temp folder named for a
    device - NUL, CON, COM1, CONOUT$, `aux.d` - or whose name ends in a space (cmd's `set TEMP=E:\Temp & ...` keeps the
    space) passed the check of 2026-11-14: Node makes such a folder through its long-path spelling, and mkdtemp and rm
@@ -322,4 +327,78 @@ Rejected:
 - **Refusing only the names git refuses.** A second device set beside ADR-0267's, and one a git release can move; the
   kit's one set is refused, and the words say "most such names".
 - **Asking git whether it can make a repository in the temp folder.** A git process the runner would start before its
-  scrub, reading the operator's config, and a refusal that could come from anything git refuses.
+  scrub, reading the operator's config, and a refusal that could come from anything git refuses. (Asked since the
+  amendment of 2026-12-23: after the scrub, in the run's own home, and a refusal only where git's line names the folder.)
+
+## Amendment, 2026-12-23 - Python is found before the home moves, the scratch folder is judged by its real name and by git, and more of git's names go
+
+The phase-2 review of the tests and harness, round 6 (2026-12-23), findings 2 to 5 and 7 to 10. **Freeze (ADR-0117):**
+item 4 refuses a run in two more cases of the refusal the amendment of 2026-11-14 lifted the freeze for - a run whose
+temp folder cannot be used - and the freeze is lifted for those two by the owner's instruction of 2026-11-06 to do every
+fix the audits and the reviews found (`fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words") and the owner's
+decisions of 2026-11-08 (`fetchproof-audit-rest-owner-decisions.md`, D4: keep the freeze, record the lift per item). The
+rest is a bug fix under ADR-0117. No flag, code or file format is added, and the exit is the runner's own 2.
+
+1. **Python is looked for once, before the home moves, and no look in a run may install one** (finding 2). The decision
+   moves LOCALAPPDATA, and python.org's install manager, what its download page gives Windows, finds the Pythons it
+   installed under `%LocalAppData%\Python` (docs.python.org/3/using/windows.html, read 2026-12-23): under the scratch
+   home its `python3` found none. At its default it then installed one - from the network, in a suite that says
+   "offline, no key and no network" - into the scratch home, with Start menu and registry entries for a folder the run
+   deletes, and the entries of the operator's other versions gone (the review's run of the manager's own source, tag
+   26.5, on a stand-in registry and Start menu). With automatic installs off, every test that needs Python was UNSUP "no
+   python on PATH", which was untrue and which the commit gate waives, so a commit with a red Python test was allowed.
+   The runner now sets PYTHON_MANAGER_AUTOMATIC_INSTALL to false and asks the harness's `findPython` once, before the
+   home moves, when a test file it is about to load names it; the harness gives each test that interpreter's own path
+   (`sys.executable`), so nothing looks again through a command that reads the home. Pinned: selftest-cli runs a scratch
+   runner whose `python3` is a stand-in that answers only under the home the run was started with - one look, its path
+   given to both tests, automatic installs off.
+2. **A repository name goes in every spelling of it, and the list is git's own at every release** (findings 3 and 4). An
+   MSYS sh can hand on `git_dir` and GIT_DIR both, and node's delete took one of the two: the run said GIT_DIR was
+   removed, git read the other, and a hook test that passed left a commit and an identity in the repository it named. The
+   strip deletes until the name is gone. And git 2.11 to 2.39 list GIT_INTERNAL_SUPER_PREFIX, which the harness's list
+   lacked, so there - Debian 12, Ubuntu 22.04 - the test of 2026-11-27 was red and the commit gate refused every kit
+   commit. The name is added; read in git's source (environment.c) at sixteen releases, 2.9.0 to 2.55.0, the harness's
+   list with the runner's two names holds every name git lists. Pinned: harness.test's strip, over a stand-in for such an
+   environment too; selftest-cli starts a scratch run from a sh that exports both spellings, and gives the run the
+   older name on every host.
+3. **git's four pathspec switches go with the names that give it a config** (finding 5), in any letter case:
+   GIT_LITERAL_PATHSPECS, GIT_GLOB_PATHSPECS, GIT_NOGLOB_PATHSPECS and GIT_ICASE_PATHSPECS (git(1)). `git
+   --literal-pathspecs commit`, as Magit commits, hands the first to the hook, and the gate's run kept it: `git
+   check-ignore` died, exit 128, `:(exclude)` was read as a file's name, and a kit commit that is green by hand was
+   refused, some of its red tests saying that the kit's .gitignore is broken.
+4. **The temp folder judged is the one the scratch goes in, by its spelling, by its real name and by git** (findings 7
+   and 8):
+   - It is the folder the harness makes the scratch in (`scratchBase`): the platform default when the temp folder is
+     inside this checkout. The check had judged, and made, the folder nothing uses, so `set TEMP=. & ...` at the
+     checkout's root, which had run, was refused for the space cmd keeps; and a default that could not be used stopped
+     the run at the home with a Node stack, where it is refused now as any other folder is.
+   - Its real name is judged with its spelling (`systemName`: the real path of the folder, or of the nearest folder above
+     it that is there). git takes the folder it works in from the system by that name, so through a junction to `con.d`,
+     or the short name CON~1.OLE of an account folder `con.oleary`, each fixture's git step failed, and the red summary
+     named no cause.
+   - And git is asked, once the home is the run's: to make a repository in a scratch folder by its path, as the fixtures
+     name one, and to read it. On a network share git refuses the repository it has just made ("detected dubious
+     ownership"), and by a path with the `\\?\` prefix it makes none; the folder's names show neither. Only a failure
+     whose line names that folder refuses the run, exit 2, before any test, in git's own line; a git that is missing, or
+     broken for a cause of its own, is the tests' to report, as before. On every platform: git's own switch for another
+     account's repository (GIT_TEST_ASSUME_DIFFERENT_OWNER) lets each of them test the rule.
+5. **The words** (findings 9 and 10). The refusal had said that Windows drops a trailing space, which it does in the last
+   name of a path and not in one on the way, and that Microsoft reserves `COM0.d` and `CON .txt`, which it does not. It
+   says that the name is a device's on Windows, or one the kit refuses with those, or that it ends in a space or a dot,
+   and that git refuses a path through it. Corrected in place: item 1 of 2026-11-14, item 5 of 2026-11-15, and items 1
+   and 2 and the last Rejected bullet of 2026-11-27.
+
+Rejected:
+
+- **The interpreter's folder first on the run's PATH** (the review's smallest fix for finding 2). On Linux and macOS that
+  is often `/usr/bin`, which would change the node and the git the tests find by name; and a runtime folder of the
+  manager holds `python.exe` and no `python3.exe`, so `python3` would still go to the manager's command.
+- **LOCALAPPDATA left at the operator's.** It is one of the folders the decision moves so that no test reads what the
+  operator keeps there.
+- **A look at every start.** The suite starts this runner some thirty times for tests that do not ask for Python.
+- **GIT_TRACE and its kin in the scrub.** In a run by hand a trace is what the operator asked git for, and they read it;
+  the commit gate, which reads nothing the run prints, drops it (ADR-0120, amended the same day).
+- **Refusing whenever git fails in the folder.** git fails for causes of its own, and the refusal would name the wrong
+  setting.
+- **Asking git on Windows only**, where the two cases were seen. A folder of another account's is refused on every
+  platform, and the rule would have no test on the others.

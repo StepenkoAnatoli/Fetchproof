@@ -4,6 +4,7 @@
 
 import http from 'node:http';
 import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { test, describe, assert, assertEqual, tempDir, fs, path, makeProject, requireGit, requireSymlink, fixtureInitArgs, KIT_ROOT } from './harness.mjs';
 import { writeText, readText } from '../lib/core.mjs';
 import { createPanel, PANEL_COMMANDS, PANEL_HOST, MAX_BODY_BYTES, keyProblem, projectTopic, builderInstructions } from '../lib/panel.mjs';
@@ -363,6 +364,37 @@ test('doctor, handoff and preflight run in the project folder with no argument f
       assertEqual(printed.key, '***REDACTED***');
     }
   } finally { await ctx.panel.close(); }
+});
+
+// Found beside the phase-2 review of the tests and harness, round 6, 2026-12-23, with auto-collect's `execFile`: Windows
+// starts no program in a folder of more than 260 characters it has no short name for, and there a command's pipes raised a
+// read error that nothing heard, so any button ended the panel. In a process of its own, as it ended that process.
+test("a command that cannot start in the project's folder is answered, and the panel goes on", () => {
+  const project = path.join(tempDir('fetchproof-panel-deep-'), 'a'.repeat(120), 'b'.repeat(120), 'project');
+  fs.mkdirSync(path.join(project, 'research'), { recursive: true });
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+import http from 'node:http';
+const { createPanel } = await import(${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib', 'panel.mjs')).href)});
+const panel = createPanel(${JSON.stringify({ project, kitRoot: standInKit(), kitHome: tempDir('fetchproof-panel-home-') })});
+const { port } = await panel.listen(0);
+const ask = (method, route, body) => new Promise((resolve, reject) => {
+  const headers = { host: '${PANEL_HOST}:' + port, 'x-panel-token': panel.token, 'content-type': 'application/json' };
+  const req = http.request({ host: '${PANEL_HOST}', port, method, path: route, headers }, (res) => {
+    let text = '';
+    res.on('data', (chunk) => { text += chunk; });
+    res.on('end', () => resolve({ status: res.statusCode, json: JSON.parse(text) }));
+  });
+  req.on('error', reject);
+  req.end(body && JSON.stringify(body));
+});
+const run = await ask('POST', '/api/run', { command: 'doctor' });
+console.log(JSON.stringify({ run, state: (await ask('GET', '/api/state')).status }));
+await panel.close();`], { env: machine().env, encoding: 'utf8', windowsHide: true, timeout: 45_000 });
+  assertEqual(child.status, 0, child.stderr);
+  const { run, state } = JSON.parse(child.stdout);
+  assertEqual(run.status, 200, child.stdout);
+  assert(run.json.code === 0 || /^could not start doctor\.mjs: /.test(run.json.output), child.stdout);
+  assertEqual(state, 200, 'the panel stopped answering');
 });
 
 test('update is refused when the panel runs from the installed copy, and runs install from a download otherwise', async () => {

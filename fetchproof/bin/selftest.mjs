@@ -8,8 +8,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseFlags, listFiles, refuseUnknownFlags, checkFlagValues, exists, kitCommand, tolerateClosedStdout, tempBase, tempFreeSpace, exitAfterFlush } from '../lib/core.mjs';
-import { runPending, TEST_TIMEOUT, importTestFiles, describe, test, dominantFailureCause, tempDir, createTempFolder, folderWindowsReadsAsAnother } from '../test/harness.mjs';
+import { parseFlags, listFiles, readText, refuseUnknownFlags, checkFlagValues, exists, kitCommand, tolerateClosedStdout, tempFreeSpace, exitAfterFlush, PATHSPEC_SWITCHES } from '../lib/core.mjs';
+import { runPending, TEST_TIMEOUT, importTestFiles, describe, test, dominantFailureCause, tempDir, scratchBase, systemName, createTempFolder, folderWindowsReadsAsAnother, gitRefusesScratch, findPython } from '../test/harness.mjs';
 import { KIT_ROOT } from '../lib/scaffold.mjs';
 import { checkNode, REQUIRED_NODE_MAJOR } from '../lib/runtime.mjs';
 
@@ -101,10 +101,11 @@ if (missingAnchors.length) {
 // in that folder, and the run that went on without its scratch home kept the operator's
 // real home, so the tests read the machine config and doctor ran the Firecrawl CLI's
 // `--status` under the operator's profile (the phase-2 review of the tests and harness,
-// round 3, 2026-11-14, finding 3; ADR-0123, amended 2026-11-14). Not when that folder is
-// inside this checkout: the harness then makes them in the platform default instead
-// (`scratchBase`), which this check does not try, and a default that cannot be used stops
-// the run at the home below, with a Node stack and exit 1 (round 4, 2026-11-15, finding 3).
+// round 3, 2026-11-14, finding 3; ADR-0123, amended 2026-11-14). The folder judged is the
+// one the harness makes them in (`scratchBase`): the platform default when the temp folder
+// is inside this checkout. The temp folder itself had been judged, and made, there, so one
+// nothing used refused the run by its name, and a default that could not be used stopped it
+// at the home below with a Node stack (round 6, 2026-12-23, finding 7).
 // On Windows a temp folder named for a device - NUL, CON, COM1 - or one whose name ends in a
 // space passed this try: Node makes such a folder through its long-path spelling, and mkdtemp
 // and rm work in it, while git refuses every path through it, so each test that made a
@@ -112,18 +113,21 @@ if (missingAnchors.length) {
 // red summary named none (round 5, 2026-11-27, finding 4). So each folder name is judged
 // first, by the kit's own rule for a name Windows reads as another (`folderWindowsReadsAsAnother`,
 // ADR-0267's set - COM0 and the superscript-digit forms, which git 2.55 takes, are refused
-// with the rest, as the kit's writers refuse them), and the refusal says which name and why.
+// with the rest, as the kit's writers refuse them), and the refusal says which name and why -
+// in the folder's spelling and in its real name, which git is given: a junction, or a short
+// name, to such a folder passed the first (round 6, 2026-12-23, finding 8).
 // A name ending in a dot was mostly refused already - mkdtemp, which Windows hands the name
 // without its dot, answered ENOENT - in words that sent the operator to its permissions.
 const tempProblem = (() => {
-  const base = tempBase();
-  const readAsAnother = folderWindowsReadsAsAnother(base);
-  if (readAsAnother) {
+  const base = scratchBase();
+  for (const at of new Set([base, systemName(base)])) {
+    const readAsAnother = folderWindowsReadsAsAnother(at);
+    if (!readAsAnother) continue;
     const { name, code } = readAsAnother;
     const why = code === 'WINDOWS_DEVICE_NAME'
-      ? `its folder name ${JSON.stringify(name)} is one Microsoft reserves for a device, and git refuses a path through most such names (NUL, CON and COM1 among them)`
-      : `its folder name ${JSON.stringify(name)} ends in ${name.endsWith(' ') ? 'a space' : 'a dot'}, which Windows drops, and git refuses a path through it`;
-    return `the temp folder ${base} cannot be used: ${why}, so no test was run. `
+      ? "is a device's on Windows, or one the kit refuses with those, and git refuses a path through most such names (NUL, CON and COM1 among them)"
+      : `ends in ${name.endsWith(' ') ? 'a space' : 'a dot'}, and git refuses a path through it`;
+    return `the temp folder ${base} cannot be used: ${at === base ? 'its' : `it is ${at}, whose`} folder name ${JSON.stringify(name)} ${why}, so no test was run. `
       + 'Point TEMP and TMP at a folder whose names are not a device\'s and do not end in a dot or a space, and run again.';
   }
   try {
@@ -164,6 +168,10 @@ const describesTheRun = (name) => RUN_VARIABLES.has(name) || name.startsWith('FE
 // 2026-11-15). They go as the keys do. The system config stays, as PATH does: it is the host's git as installed.
 const GIT_CONFIG_NAMES = new Set(['XDG_CONFIG_HOME', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_CONFIG', 'GIT_CONFIG_COUNT', 'GIT_TEMPLATE_DIR']);
 const givesGitAConfig = (name) => GIT_CONFIG_NAMES.has(name) || name.startsWith('GIT_CONFIG_KEY_') || name.startsWith('GIT_CONFIG_VALUE_');
+// And it reads every pathspec as its four switches say (`PATHSPEC_SWITCHES`): under GIT_LITERAL_PATHSPECS, `:(exclude)`
+// and a glob are plain names and `git check-ignore` dies, exit 128. `git --literal-pathspecs commit`, as Magit commits,
+// hands it to the hook, so tests that name a pattern to git were red and the commit gate refused a kit commit that is
+// green by hand (round 6, 2026-12-23, finding 5; ADR-0123, amended 2026-12-23).
 // A name is judged as Windows reads it - in any letter case - on every platform. There `serpapi_api_key` IS
 // SERPAPI_API_KEY, which `process.env.SERPAPI_API_KEY` reads, and the comparison by exact name kept it: the key reached
 // every test, and the one test that asks for the live collect turned it on, a false red or, with the Firecrawl key
@@ -172,8 +180,19 @@ const givesGitAConfig = (name) => GIT_CONFIG_NAMES.has(name) || name.startsWith(
 // nothing, so the rule is one rule everywhere (ADR-0123, amended 2026-11-13).
 for (const name of Object.keys(process.env)) {
   const asRead = name.toUpperCase();
-  if ((asRead.startsWith('FETCHPROOF_') && !describesTheRun(asRead)) || VENDOR_KEYS.has(asRead) || givesGitAConfig(asRead)) delete process.env[name];
+  if ((asRead.startsWith('FETCHPROOF_') && !describesTheRun(asRead)) || VENDOR_KEYS.has(asRead) || givesGitAConfig(asRead) || PATHSPEC_SWITCHES.includes(asRead)) delete process.env[name];
 }
+// Python is found before the home moves, once, and the tests are given the interpreter's own path (`findPython`).
+// python.org's install manager, what its download page gives Windows, finds the Pythons it installed under
+// %LocalAppData%\Python, and a version manager's shim its own under the home, so under the scratch home a host with
+// Python had none. The manager then installed one, as it does by default for a command that finds none: from the network,
+// into the scratch home, with entries in Windows for a folder this run removes and the operator's own versions' entries
+// gone. With automatic installs off, every test that needs Python was UNSUP "no python on PATH", which the commit gate
+// waives, a red one too (round 6, 2026-12-23, finding 2; ADR-0123, amended 2026-12-23). So no look in this run may
+// install one (PYTHON_MANAGER_AUTOMATIC_INSTALL, docs.python.org/3/using/windows.html), and the one look is made here,
+// when a chosen test file asks for Python: the suite starts this runner many times for tests that do not.
+process.env.PYTHON_MANAGER_AUTOMATIC_INSTALL = 'false';
+if (files.some((name) => /\b(?:find|require)Python\b/.test(readText(path.join(dir, name), '')))) findPython();
 // The scratch home, through the harness's tempDir, so the run removes it with its other scratch when it ends. Each name
 // that names it is written in upper case, every other spelling removed first: Node keeps the spelling an environment
 // holds when it sets a value, and a Windows sh reads HOME by its exact case, so under a `Home` it found none. And git,
@@ -196,6 +215,13 @@ for (const name of Object.keys(process.env)) {
   if (Object.hasOwn(homeNames, name.toUpperCase())) delete process.env[name];
 }
 for (const [name, value] of Object.entries(homeNames)) process.env[name] = value;
+// Last, whether git works in the temp folder, asked of git itself: now, not above, as its config is the run's own only now.
+const refusedByGit = gitRefusesScratch();
+if (refusedByGit) {
+  process.stderr.write(`selftest: the temp folder ${scratchBase()} cannot be used: git refuses to work in it, saying "${refusedByGit}", so no test was run. `
+    + 'Point TMPDIR (TEMP and TMP on Windows) at a folder of this user\'s own on a local disk, by its ordinary path, and run again.\n');
+  process.exit(2);
+}
 
 /**
  * How much room the temp folder actually has, in words - `tempFreeSpace()` in core.mjs,

@@ -321,6 +321,11 @@ export function createPanel({
       const timer = setTimeout(() => { child.kill(); }, timeout);
       child.stdout.on('data', keep);
       child.stderr.on('data', keep);
+      // As in auto-collect's `execFile`: the pipes of a program Windows would not start in this folder raise a read error
+      // each, which ended the panel; the child's own error says why it did not start.
+      for (const stream of [child.stdout, child.stderr]) {
+        stream.on('error', (err) => { if (child.pid !== undefined) output += `\n[the rest could not be read: ${err.message}]\n`; });
+      }
       child.on('error', (err) => { output += `could not start ${spec.script}: ${err.message}\n`; });
       child.on('close', (code, signal) => {
         clearTimeout(timer);

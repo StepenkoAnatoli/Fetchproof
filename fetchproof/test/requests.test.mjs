@@ -6,6 +6,7 @@
 // runs the stand-in Node scripts.
 
 import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { test, describe, assert, assertEqual, tempDir, fs, path, KIT_ROOT, makeProject, requireGit, requireSymlink, fixtureInitArgs } from './harness.mjs';
 import { writeText, readText, readJson, HEADERS, today } from '../lib/core.mjs';
 import { parseTable, appendRow } from '../lib/corpus.mjs';
@@ -1857,6 +1858,22 @@ test('mode off does nothing on the timer, and uncommitted work under research/ h
 test('execFile reports a missing program instead of throwing', async () => {
   const r = await execFile(path.join(tempDir(), 'no-such-program'), []);
   assert(r.code !== 0, 'a missing program succeeded');
+});
+
+// Found beside the phase-2 review of the tests and harness, round 6, 2026-12-23 (outside its task): Windows refuses a
+// working folder of more than 260 characters before the child's pipes are joined, so each pipe raised a read error of its
+// own (`read ENOTCONN`) that nothing heard, and it ended the panel. In a process of its own, as it ended that process.
+test('execFile reports a folder no program can be started in, and the process goes on', () => {
+  const module = pathToFileURL(path.join(KIT_ROOT, 'lib', 'auto-collect.mjs')).href;
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+const { execFile } = await import(${JSON.stringify(module)});
+const { code, output, stdout, truncated } = await execFile(process.execPath, ['--version'], { cwd: ${JSON.stringify(path.join(tempDir(), 'x'.repeat(300)))} });
+console.log(JSON.stringify({ ran: code === 0, output, stdout, truncated }));`], { encoding: 'utf8', windowsHide: true, timeout: 20_000 });
+  assertEqual(child.status, 0, child.stderr);
+  const said = JSON.parse(child.stdout);
+  assert(!said.ran && /^could not start /.test(said.output), child.stdout);
+  assertEqual(said.stdout, '', 'the refusal was given as the program\'s own output');
+  assertEqual(said.truncated, false, 'a program that never ran has no output cut short');
 });
 
 // ---------------------------------------------------------------- round 4 of the phase-2 review of the locks

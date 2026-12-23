@@ -1,6 +1,7 @@
 // The suite must run every requested group, or refuse before any tests start.
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
+import { pathToFileURL } from 'node:url';
 import { test, describe, assert, tempDir, path, KIT_ROOT, fs, TEST_TIMEOUT, requireGit, requireCapability, fixtureInitArgs, fixtureCommitArgs } from './harness.mjs';
 
 describe('selftest-cli');
@@ -152,11 +153,23 @@ function scratchSuite(tests, readme) {
   return repo;
 }
 
-/** The scratch repository's runner, run whole - no group named - with `env` as its environment. */
-function runWhole(repo, env) {
-  return spawnSync(process.execPath, [path.join(repo, 'fetchproof', 'bin', 'selftest.mjs')], {
+/** The scratch repository's runner, run whole - no group named - with `env` as its environment, and node's own `flags`. */
+function runWhole(repo, env, flags = []) {
+  return spawnSync(process.execPath, [...flags, path.join(repo, 'fetchproof', 'bin', 'selftest.mjs')], {
     cwd: tempDir('fp-scratch-suite-cwd-'), env, encoding: 'utf8', windowsHide: true, timeout: TEST_TIMEOUT,
   });
+}
+
+/**
+ * Node's flags that preload a stand-in for `programs`: the runner's spawnSync of one runs `body`, the lines of a function of
+ * `exe`, `args` and `options`, and every other program is started as it is. The same on every platform, where an executable
+ * standing in for one would be each platform's own.
+ */
+function answersFor(programs, body) {
+  const file = path.join(tempDir('fp-stand-in-'), 'preload.mjs');
+  fs.writeFileSync(file, ["import cp from 'node:child_process';", "import fs from 'node:fs';", "import { syncBuiltinESMExports } from 'node:module';", 'const real = cp.spawnSync;',
+    'cp.spawnSync = (exe, args, options) => {', `  if (!${JSON.stringify(programs)}.includes(exe)) return real(exe, args, options);`, ...body, '};', 'syncBuiltinESMExports();', ''].join(LF));
+  return ['--import', pathToFileURL(file).href];
 }
 
 const LF = String.fromCharCode(10);
@@ -166,8 +179,11 @@ const ONE_TEST = ["import { test, describe } from './harness.mjs';", "describe('
 // with the vendor keys and the kit's prefix exactly, and Windows reads a name in any letter case, so `serpapi_api_key`
 // was the SerpAPI key there and stayed. The run is given such names, stand-ins and not keys, and lists what it was
 // left: none of them in any letter case, and the names that describe the run, in any case, kept (ADR-0123, amended
-// 2026-11-13). On every platform: the rule is one rule.
-test('the runner removes a vendor key or a kit variable spelled in any letter case, and keeps what describes the run', () => {
+// 2026-11-13). On every platform: the rule is one rule. The same run is given the four switches that change how git reads
+// every pathspec (git(1)), which a hook's git hands on - `git --literal-pathspecs commit`, as Magit commits: under them
+// tests that name a pattern to git were red, and the commit gate refused a kit commit that is green by hand (round 6,
+// 2026-12-23, finding 5; ADR-0123, amended 2026-12-23).
+test("the runner removes a vendor key, a kit variable or one of git's pathspec switches spelled in any letter case, and keeps what describes the run", () => {
   const listing = ["import { test, describe } from './harness.mjs';", "describe('env');",
     "test('lists the names it was given', () => { console.log(JSON.stringify({ names: Object.keys(process.env) })); });", ''].join(LF);
   const repo = scratchSuite({ 'env.test.mjs': listing }, '# Kit\n\n1 tests, offline, no key and no network.\n');
@@ -175,16 +191,57 @@ test('the runner removes a vendor key or a kit variable spelled in any letter ca
     serpapi_api_key: 'a stand-in, not a key', Firecrawl_Api_Key: 'a stand-in, not a key', tavily_api_key: 'a stand-in, not a key',
     fetchproof_config: path.join(tempDir('fp-scrub-cfg-'), 'none.json'), Fetchproof_Home: tempDir('fp-scrub-home-'),
     fetchproof_live: '1', fetchproof_test_standin: 'kept',
+    GIT_LITERAL_PATHSPECS: '1', git_glob_pathspecs: '1', Git_NoGlob_Pathspecs: '1', GIT_ICASE_PATHSPECS: '1',
   };
   const result = runWhole(repo, { ...withoutKeysOrKitVariables(process.env), ...given });
   assert.equal(result.status, 0, output(result));
   const line = result.stdout.split(LF).find((text) => text.startsWith('{"names":'));
   assert.ok(line, `the scratch run listed no names:${LF}${output(result)}`);
   const left = JSON.parse(line).names.map((name) => name.toUpperCase());
-  for (const name of ['SERPAPI_API_KEY', 'FIRECRAWL_API_KEY', 'TAVILY_API_KEY', 'FETCHPROOF_CONFIG', 'FETCHPROOF_HOME']) {
-    assert.ok(!left.includes(name), `${name}, spelled in another letter case, reached the run`);
+  for (const name of ['SERPAPI_API_KEY', 'FIRECRAWL_API_KEY', 'TAVILY_API_KEY', 'FETCHPROOF_CONFIG', 'FETCHPROOF_HOME',
+    'GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS']) {
+    assert.ok(!left.includes(name), `${name}, in some letter case, reached the run`);
   }
   for (const name of ['FETCHPROOF_LIVE', 'FETCHPROOF_TEST_STANDIN']) assert.ok(left.includes(name), `${name}, which describes the run, was removed`);
+});
+
+// The phase-2 review of the tests and harness, round 6, 2026-12-23, finding 2: python.org's install manager - what its
+// download page gives Windows - finds the Pythons it installed under %LocalAppData%\Python, and the first look at Python
+// came after the runner had moved that folder to the scratch home. So on a host with Python the manager's `python3` found
+// none and at its default installed one, from the network and into the scratch home, and Windows was left entries for a
+// folder the run then removed, the operator's own versions' entries gone; with automatic installs off each Python test
+// was UNSUP "no python on PATH", and the commit gate waived it, a red one too. Python is looked for before the home moves
+// now, once, no look may install, and the tests are given the interpreter's own path (ADR-0123, amended 2026-12-23). A
+// preload stands in for what `python3` and `python` answer, there only under the home the run was started with, and
+// writes down each look: every platform asks the same, and nothing here can start an install.
+test('Python is looked for once, under the home the run was started with, and no look may install one', () => {
+  const given = tempDir('fp-python-home-');
+  const looks = path.join(tempDir('fp-python-looks-'), 'looks.jsonl');
+  const standIn = answersFor(['python3', 'python'], [
+    '  const env = options?.env ?? process.env;',
+    `  const there = [env.HOME, env.USERPROFILE].every((home) => home === ${JSON.stringify(given)});`,
+    `  fs.appendFileSync(${JSON.stringify(looks)}, JSON.stringify({ exe, there, install: env.PYTHON_MANAGER_AUTOMATIC_INSTALL ?? null, args }) + String.fromCharCode(10));`,
+    "  if (!there) return { status: 1, stdout: '', stderr: 'No runtimes are installed.' };",
+    "  return { status: 0, stdout: args[0] === '--version' ? 'Python 3.12.1' : JSON.stringify(process.execPath), stderr: '' };",
+  ]);
+  const asks = ["import { spawnSync } from 'node:child_process';", "import { test, describe, requirePython } from './harness.mjs';", "describe('python');",
+    "for (const name of ['one test', 'another']) {",
+    '  test(`${name} runs the interpreter it is given`, () => {',
+    "    const python = requirePython('the stand-in');",
+    "    console.log(JSON.stringify({ python, home: process.env.HOME, said: spawnSync(python, ['-p', '6 * 7'], { encoding: 'utf8', windowsHide: true }).stdout.trim() }));",
+    '  });', '}', ''].join(LF);
+  const repo = scratchSuite({ 'python.test.mjs': asks }, ['# Kit', '', '2 tests, offline, no key and no network.', ''].join(LF));
+  const set = { HOME: given, USERPROFILE: given, APPDATA: path.join(given, 'AppData', 'Roaming'), LOCALAPPDATA: path.join(given, 'AppData', 'Local') };
+  const env = { ...withoutKeysOrKitVariables(process.env, [...Object.keys(set), 'PYTHON_MANAGER_AUTOMATIC_INSTALL']), ...set };
+  const result = runWhole(repo, env, standIn);
+  assert.equal(result.status, 0, output(result));
+  const ran = result.stdout.split(LF).filter((text) => text.startsWith('{"python":')).map((text) => JSON.parse(text));
+  assert.deepEqual(ran.map(({ python, said }) => [python, said]), [[process.execPath, '42'], [process.execPath, '42']], 'the tests were not given the interpreter\'s own path');
+  assert.ok(ran.every(({ home }) => home !== given), 'the premise: a test ran in the home the run was started with');
+  const made = fs.readFileSync(looks, 'utf8').split(LF).filter(Boolean).map((text) => JSON.parse(text));
+  assert.deepEqual(made.filter((look) => !look.there), [], 'Python was looked for under the scratch home, where an install manager has none');
+  assert.deepEqual(made.filter((look) => look.install !== 'false'), [], 'a look at Python could have installed one');
+  assert.equal(made.filter((look) => look.args[0] === '--version').length, 1, `Python was looked for more than once: ${JSON.stringify(made)}`);
 });
 
 // The phase-2 review of the tests and harness, round 2 (2026-11-13), finding 5: the count check read the README with
@@ -233,27 +290,104 @@ test('a run whose temp folder cannot be used is refused before any test, and no 
 // check: Node makes such a folder, and git refuses every path through it, so each test that made a repository in the
 // scratch failed and the red summary named no cause. The run is refused there now, exit 2, before any test, naming the
 // folder and why (ADR-0123, amended 2026-11-27). Off Windows such a name is a folder like any other, and the run goes
-// on. On every platform no folder of that name is left behind.
-test('a temp folder named for a Windows device, or ending in a space, is refused there before any test, naming why', () => {
-  const printsRan = ["import { test, describe } from './harness.mjs';", "describe('ran');",
-    "test('says it ran', () => { console.log('the one test ran'); });", ''].join(LF);
-  const repo = scratchSuite({ 'ran.test.mjs': printsRan }, ['# Kit', '', '1 tests, offline, no key and no network.', ''].join(LF));
-  const parent = tempDir('fp-temp-device-');
-  for (const [name, why] of [['NUL', 'is one Microsoft reserves for a device'], ['x ', 'ends in a space, which Windows drops']]) {
-    const folder = path.join(parent, name);
-    const set = { TEMP: folder, TMP: folder, TMPDIR: folder };
-    const result = runWhole(repo, { ...withoutKeysOrKitVariables(process.env, Object.keys(set)), ...set });
-    if (process.platform === 'win32') {
-      assert.equal(result.status, 2, `${JSON.stringify(name)}: ${output(result)}`);
-      assert.ok(result.stderr.includes(`selftest: the temp folder ${folder} cannot be used: its folder name ${JSON.stringify(name)} ${why}`), output(result));
-      assert.ok(result.stderr.includes('so no test was run. Point TEMP and TMP at a folder whose names are not a device'), output(result));
-      assert.doesNotMatch(result.stdout, /the one test ran|passed, \d+ failed|all tests passed/, `a test ran: ${output(result)}`);
-    } else {
-      assert.equal(result.status, 0, `${JSON.stringify(name)} is an ordinary folder name off Windows: ${output(result)}`);
-      assert.match(result.stdout, /^the one test ran$/m, output(result));
-    }
-    assert.equal(fs.existsSync(folder), false, `${JSON.stringify(name)}: a folder of that name was left behind`);
+// on. On every platform no folder of that name is left behind. The words claim no more than is so (round 6, 2026-12-23,
+// finding 9): Windows drops a last name's space and keeps it in a name on the way, and git refuses both.
+const RAN = ["import { test, describe } from './harness.mjs';", "describe('ran');", "test('says it ran', () => { console.log('the one test ran'); });", ''].join(LF);
+const ONE_TEST_README = ['# Kit', '', '1 tests, offline, no key and no network.', ''].join(LF);
+/** The scratch run of `repo` with `folder` as its temp folder, under every name the platform reads. */
+function runWithTemp(repo, folder, more = {}, flags = []) {
+  const set = { TEMP: folder, TMP: folder, TMPDIR: folder, ...more };
+  return runWhole(repo, { ...withoutKeysOrKitVariables(process.env, Object.keys(set)), ...set }, flags);
+}
+/** The run was refused, exit 2, saying `why`, and its one test did not run; else that it ran whole. */
+function assertRefused(result, refused, why, label) {
+  if (!refused) {
+    assert.equal(result.status, 0, `${label}: ${output(result)}`);
+    assert.match(result.stdout, /^the one test ran$/m, `${label}: ${output(result)}`);
+    return;
   }
+  assert.equal(result.status, 2, `${label}: ${output(result)}`);
+  assert.ok(result.stderr.includes(why), `${label}: ${output(result)}`);
+  assert.doesNotMatch(result.stdout, /the one test ran|passed, \d+ failed|all tests passed/, `${label}: a test ran: ${output(result)}`);
+}
+test('a temp folder named for a Windows device, or ending in a space, is refused there before any test, naming why', () => {
+  const repo = scratchSuite({ 'ran.test.mjs': RAN }, ONE_TEST_README);
+  const parent = tempDir('fp-temp-device-');
+  for (const [name, rest, why] of [['NUL', [], "is a device's on Windows, or one the kit refuses with those,"], ['x ', [], 'ends in a space, and git refuses a path through it'],
+    ['y ', ['inner'], 'ends in a space, and git refuses a path through it']]) {
+    const folder = path.join(parent, name, ...rest);
+    const result = runWithTemp(repo, folder);
+    const label = `${JSON.stringify(name)}${rest.length ? ' on the way' : ''}`;
+    assertRefused(result, process.platform === 'win32', `selftest: the temp folder ${folder} cannot be used: its folder name ${JSON.stringify(name)} ${why}`, label);
+    if (process.platform === 'win32') {
+      assert.ok(result.stderr.includes('so no test was run. Point TEMP and TMP at a folder whose names are not a device'), output(result));
+      assert.doesNotMatch(result.stderr, /Windows drops/, `${label}: Windows keeps the space of a name that is not the last`);
+    }
+    assert.equal(fs.existsSync(path.join(parent, name)), false, `${label}: a folder of that name was left behind`);
+  }
+});
+
+// The phase-2 review of the tests and harness, round 6, 2026-12-23, finding 7, a regression of round 5's check above: for a
+// temp folder inside the checkout the harness makes every scratch folder in the platform default, and the check judged -
+// and, before it, made - the folder nothing uses, so `set TEMP=. & ...` at the checkout's root, which had run, was
+// refused. The check judges the folder the scratch goes in now, on every platform: the run goes on, says where its
+// scratch went, and makes no folder in the checkout.
+test('a temp folder inside the checkout is not judged, or made, for the scratch goes elsewhere', () => {
+  const repo = scratchSuite({ 'ran.test.mjs': RAN }, ONE_TEST_README);
+  for (const name of ['tmp ', 'NUL']) {
+    const folder = path.join(repo, name);
+    const result = runWithTemp(repo, folder);
+    assertRefused(result, false, '', JSON.stringify(name));
+    assert.ok(result.stderr.includes(`the temp folder ${folder} is inside this checkout, so this run's scratch goes to `), output(result));
+    assert.deepEqual(fs.readdirSync(repo).sort(), ['.github', 'AGENTS.md', 'docs', 'fetchproof'], `${JSON.stringify(name)}: a folder was left in the checkout`);
+  }
+});
+
+// The same round, finding 8, the gap round 5's finding 4 left: the check read the temp folder's spelling, and git takes the
+// folder it works in from the system by its real name. A temp folder reached through a junction - or a short name, an
+// account folder `con.oleary` handed over as CON~1.OLE - to a name git refuses passed it, and one on a share, or written
+// with the long-path prefix, holds no such name, so every test that made a repository failed and the red summary named no
+// cause. The folder's real name is judged with its spelling, and git itself is asked, once the run has its scratch home,
+// whether it makes a repository in the folder and reads it: where git refuses the folder by name, the run is refused, in
+// git's own words (ADR-0123, amended 2026-12-23).
+test('a temp folder that leads to a name git refuses is refused there before any test, by its real name', () => {
+  const repo = scratchSuite({ 'ran.test.mjs': RAN }, ONE_TEST_README);
+  const parent = tempDir('fp-temp-real-name-');
+  fs.mkdirSync(path.join(parent, 'con.d'));
+  const link = path.join(parent, 'link');
+  fs.symlinkSync(path.join(parent, 'con.d'), link, 'junction');
+  for (const folder of [link, path.join(link, 'not-made-yet')]) {
+    const result = runWithTemp(repo, folder);
+    const real = folder.replace(link, () => path.join(fs.realpathSync.native(parent), 'con.d'));
+    assertRefused(result, process.platform === 'win32', `selftest: the temp folder ${folder} cannot be used: it is ${real}, whose folder name "con.d" is a device's on Windows`, folder);
+  }
+  assert.deepEqual(fs.readdirSync(path.join(parent, 'con.d')), [], 'the run left something in the folder');
+});
+
+// The same finding, asked of git: another account's folder, as git's own switch for it stands in for one on every
+// platform - what git makes of a share - and, on Windows, a folder written with the long-path prefix, which git cannot make
+// a repository in by its path. No system config is read for the first: GitHub's hosted runners' trusts every folder
+// (`safe.directory = *`, actions/runner-images, install-git), so git would refuse none there, and the test would be UNSUP
+// on every leg of CI. A git that fails for a cause of its own names no folder of the run's, and stops nothing.
+test('a temp folder git refuses to work in is refused before any test, in git\'s own words, and a git broken otherwise is not', () => {
+  requireGit('what git says of the temp folder');
+  const repo = scratchSuite({ 'ran.test.mjs': RAN }, ONE_TEST_README);
+  const folder = tempDir('fp-temp-git-asked-');
+  const owned = spawnSync('git', fixtureInitArgs(), { cwd: folder, encoding: 'utf8', windowsHide: true, timeout: 20_000 });
+  assert.equal(owned.status, 0, owned.stderr);
+  const other = { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1', GIT_CONFIG_NOSYSTEM: '1', LC_ALL: 'C' };
+  const simulated = spawnSync('git', ['status'], { cwd: folder, env: { ...process.env, ...other }, encoding: 'utf8', windowsHide: true, timeout: 20_000 });
+  requireCapability(simulated.status !== 0, 'GIT-OWNER-NOT-SIMULATED',
+    'this git reads a repository under GIT_TEST_ASSUME_DIFFERENT_OWNER=1 with no config trusting it, so a folder git refuses cannot be made here');
+  const refused = runWithTemp(repo, folder, other);
+  assertRefused(refused, true, `selftest: the temp folder ${folder} cannot be used: git refuses to work in it, saying "fatal: detected dubious ownership in repository at `, "another account's folder");
+  if (process.platform === 'win32') {
+    const BS = String.fromCharCode(92);
+    const prefixed = `${BS}${BS}?${BS}${folder}`;
+    assertRefused(runWithTemp(repo, prefixed, { LC_ALL: 'C' }), true, `selftest: the temp folder ${prefixed} cannot be used: git refuses to work in it, saying "fatal: `, 'the long-path prefix');
+  }
+  const broken = answersFor(['git'], ["  return { status: 128, stdout: '', stderr: 'fatal: bad config line 1 in file /etc/gitconfig' };"]);
+  assertRefused(runWithTemp(repo, folder, {}, broken), false, '', 'a git broken for a cause of its own');
 });
 
 /** A POSIX sh, found as hook.test finds one: on PATH, else one of the two Git for Windows ships. */
@@ -373,13 +507,14 @@ test('git under the runner reads no config or template the environment names, an
 
 /**
  * The names git ties to a repository: what `git rev-parse --local-env-vars` prints - "the GIT_* environment variables that
- * are local to the repository" (git-rev-parse(1)) - and GIT_REFERENCE_BACKEND, which git(1) documents beside GIT_COMMON_DIR
- * under "The Git Repository" and git 2.55 does not print.
+ * are local to the repository" (git-rev-parse(1)) - GIT_REFERENCE_BACKEND, which git(1) documents beside GIT_COMMON_DIR
+ * under "The Git Repository" and git 2.55 does not print, and GIT_INTERNAL_SUPER_PREFIX, which git 2.11 to 2.39 print, so
+ * every host gives it to the run (round 6, 2026-12-23, finding 4).
  */
 function gitRepositoryNames() {
   const listed = spawnSync('git', ['rev-parse', '--local-env-vars'], { cwd: tempDir('fp-git-local-names-'), encoding: 'utf8', windowsHide: true, timeout: 20_000 });
   const names = String(listed.stdout ?? '').split(LF).map((line) => line.trim()).filter(Boolean);
-  return { status: listed.status, names: [...new Set([...names, 'GIT_REFERENCE_BACKEND'])] };
+  return { status: listed.status, names: [...new Set([...names, 'GIT_REFERENCE_BACKEND', 'GIT_INTERNAL_SUPER_PREFIX'])] };
 }
 
 /** Every file under `dir` with the hash of its bytes, in order: what a repository holds, to compare before and after. */
@@ -414,10 +549,10 @@ function makesAFixture() {
 // its objects there - under "all tests passed", while the runner's words said no variable gave the tests' git a config,
 // hook or template of its own. GIT_REFERENCE_BACKEND, documented beside it, put a fixture's branch and reflog into the
 // repository it names. The harness removes every name git lists as local to a repository, but the two config names the
-// runner removes, and that one (ADR-0123, amended 2026-11-27). The scratch run is given every name git lists here and
-// GIT_REFERENCE_BACKEND, with GIT_COMMON_DIR and GIT_REFERENCE_BACKEND naming a stand-in repository whose config holds a
-// key and whose pre-commit leaves a marker; GIT_COMMON_DIR is first shown, on a copy of the stand-in, to be one git
-// honours, so the test cannot pass on a git that ignores it.
+// runner removes, and that one (ADR-0123, amended 2026-11-27). The scratch run is given every name git lists here and the
+// two gitRepositoryNames adds, with GIT_COMMON_DIR and GIT_REFERENCE_BACKEND naming a stand-in repository whose config
+// holds a key and whose pre-commit leaves a marker; GIT_COMMON_DIR is first shown, on a copy of the stand-in, to be one
+// git honours, so the test cannot pass on a git that ignores it.
 test("git under the runner keeps a fixture's repository its own: no name git ties to a repository reaches the run", () => {
   requireGit("which repository a fixture's git uses under the runner");
   const { status, names } = gitRepositoryNames();
@@ -465,4 +600,41 @@ test("git under the runner keeps a fixture's repository its own: no name git tie
   assert.equal(fs.existsSync(marker), false, 'the stand-in\'s pre-commit ran for the fixture\'s commit');
   assert.deepEqual(snapshot(path.join(target, '.git')), before, 'the stand-in repository changed: git wrote a fixture\'s config, refs or objects into it');
   assert.match(result.stderr, /GIT_COMMON_DIR.* found in the environment and removed for this run/, 'the harness did not say what it removed');
+});
+
+// The phase-2 review of the tests and harness, round 6, 2026-12-23, finding 3: on Windows a program holds a name twice when
+// the sh that started it exported it in two spellings, which no node, cmd or PowerShell can hand a child, and the harness
+// removed one of them: the run said GIT_DIR was removed, git read `git_dir`, and a fixture's commit and identity went into
+// the repository it names, under "all tests passed". The scratch run is started from the sh with both, each naming a
+// stand-in repository, and a child of that sh is first shown to hold them as this platform does: two entries of one name
+// on Windows, two names elsewhere, where git reads GIT_DIR alone.
+test("a repository name exported in two spellings leaves the run in both, and a fixture's commit stays its own", () => {
+  requireGit("which repository a fixture's git uses under the runner");
+  const sh = findSh();
+  requireCapability(sh, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
+  const target = tempDir('fp-git-two-spellings-');
+  for (const args of [fixtureInitArgs(), ['config', 'fetchproof.standin', 'the stand-in repository']]) {
+    const made = spawnSync('git', args, { cwd: target, encoding: 'utf8', windowsHide: true, timeout: 20_000 });
+    assert.equal(made.status, 0, `git ${args.join(' ')} failed in the stand-in: ${made.stderr}`);
+  }
+  const slashed = (p) => p.split(path.sep).join('/');
+  const underSh = (args) => spawnSync(sh, ['-c', 'git_dir=$1 GIT_DIR=$1; export git_dir GIT_DIR; shift; exec "$@"', 'sh',
+    slashed(path.join(target, '.git')), slashed(process.execPath), ...args], {
+    cwd: tempDir('fp-scratch-suite-cwd-'), env: withoutKeysOrKitVariables(process.env), encoding: 'utf8', windowsHide: true, timeout: TEST_TIMEOUT,
+  });
+  const inAnyCase = (names) => names.filter((name) => name.toUpperCase() === 'GIT_DIR').sort();
+  const held = underSh(['-e', 'console.log(JSON.stringify(Object.keys(process.env)))']);
+  assert.equal(held.status, 0, output(held));
+  assert.deepEqual(inAnyCase(JSON.parse(held.stdout)), ['GIT_DIR', 'git_dir'], 'the sh did not hand its child both spellings, so this test asserts nothing');
+  const before = snapshot(path.join(target, '.git'));
+  const repo = scratchSuite({ 'fixture.test.mjs': makesAFixture() }, ['# Kit', '', '1 tests, offline, no key and no network.', ''].join(LF));
+  const result = underSh([slashed(path.join(repo, 'fetchproof', 'bin', 'selftest.mjs'))]);
+  assert.equal(result.status, 0, output(result));
+  const line = result.stdout.split(LF).find((text) => text.startsWith('{"report":'));
+  assert.ok(line, `the scratch run reported nothing:${LF}${output(result)}`);
+  const { report } = JSON.parse(line);
+  assert.deepEqual(inAnyCase(report.names), process.platform === 'win32' ? [] : ['git_dir'], 'a name git reads as GIT_DIR reached the run');
+  assert.deepEqual(report.steps.filter((step) => step.status !== 0), [], 'a step of the fixture failed in the scratch run');
+  assert.deepEqual([report.asked.status, report.asked.said], [1, ''], 'the fixture read the stand-in\'s key');
+  assert.deepEqual(snapshot(path.join(target, '.git')), before, 'the stand-in repository changed: git wrote a fixture\'s commit or identity into it');
 });

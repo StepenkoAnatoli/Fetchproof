@@ -22,7 +22,7 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { parseJson, readTextOrAbsent, today, urlKey, writeJson } from './core.mjs';
+import { parseJson, readTextOrAbsent, today, urlKey, writeJson, envWithout, PATHSPEC_SWITCHES } from './core.mjs';
 import { collectionPolicy } from './machine.mjs';
 import { assertTablesWritable, readLedger } from './corpus.mjs';
 import { assertHeadersWritable } from './collect.mjs';
@@ -50,12 +50,14 @@ function accountingProblem(message, pages) {
   return message.spent > pages ? 'collection accounting exceeds the admitted page allowance' : '';
 }
 
-/** `node`/`git` as a child: resolves `{ code, output }`, never rejects.
- * `accountingPages` is private to the fixed research child; other commands have no IPC.
+/** `node`/`git` as a child: resolves `{ code, output, stdout }`, never rejects. `output` is what it wrote to both its
+ * streams, for a person to read; `stdout` is its standard output alone, which is git's answer (not the research child's,
+ * whose accounting comes by its own packet). `accountingPages` is private to that child; other commands have no IPC.
  */
 export function execFile(command, args, { cwd, env, timeout = 30 * 60 * 1000, accountingPages = null } = {}) {
   return new Promise((resolve) => {
     let output = Buffer.alloc(0);
+    let stdout = Buffer.alloc(0);
     let truncated = false;
     let timedOut = false;
     let accounting = null;
@@ -83,7 +85,8 @@ export function execFile(command, args, { cwd, env, timeout = 30 * 60 * 1000, ac
     const result = (code, signal = null) => ({
       code, signal, timedOut, truncated,
       output: `${truncated ? `[... ${expectsAccounting ? 'earlier' : 'later'} output truncated ...]\n` : ''}${output.toString('utf8')}`,
-      ...(expectsAccounting ? { accounting, accountingError: accountingError || (messages === 0 ? 'missing collection accounting message' : '') } : {}),
+      ...(expectsAccounting ? { accounting, accountingError: accountingError || (messages === 0 ? 'missing collection accounting message' : '') }
+        : { stdout: stdout.toString('utf8') }),
     });
     let child;
     try {
@@ -105,8 +108,15 @@ export function execFile(command, args, { cwd, env, timeout = 30 * 60 * 1000, ac
       if (!accountingError) accounting = { type: message.type, spent: message.spent, stoppedOn: message.stoppedOn };
     });
     const timer = setTimeout(() => { timedOut = true; child.kill(); }, timeout);
+    // Cut where `output` is, at the latest: an answer that is not whole is `truncated`, which every reader of one refuses.
+    if (!expectsAccounting) child.stdout.on('data', (chunk) => { stdout = Buffer.concat([stdout, chunk.subarray(0, outputLimit - stdout.length)]); });
     child.stdout.on('data', keep);
     child.stderr.on('data', keep);
+    // A program Windows will not start in its folder - one of more than 260 characters - has no pipe behind its output, and
+    // the read error that raised (`ENOTCONN`), heard by nobody, ended the panel (found beside the phase-2 review of the
+    // tests and harness, round 6, 2026-12-23). The child's own error says why it did not start; a read that fails in one
+    // that did start leaves what it wrote incomplete.
+    for (const stream of [child.stdout, child.stderr]) stream.on('error', () => { if (child.pid !== undefined) truncated = true; });
     child.on('error', (err) => keep(`could not start ${command}: ${err.message}\n`));
     // Receipt, not exit zero or the child's send callback, establishes the measurement.
     child.on('close', (code, signal) => { clearTimeout(timer); resolve(result(code, signal)); });
@@ -230,14 +240,22 @@ export function createAutoCollect({
   const firstLine = (err) => String(err?.message ?? err).split('\n')[0];
   const kit = (script, args, cwd, commandEnv = env, accountingPages = null) => exec(nodePath, [path.join(kitRoot, 'bin', script), ...args],
     { cwd, env: commandEnv, ...(accountingPages === null ? {} : { accountingPages }) });
-  const git = (args, cwd) => exec('git', args, { cwd, env });
+  // The cycle's own git: its pathspecs - `:(exclude)` among them - are read as written, whatever switch the collector's
+  // environment holds, and its answer is what it wrote to standard output. A warning or a trace beside it was read as part
+  // of the answer: the project's folder was not found, or a clean research/ read as uncommitted work (found beside the
+  // phase-2 review of the tests and harness, round 6, 2026-12-23). An injected `exec` may give `output` alone.
+  const gitEnv = () => envWithout(PATHSPEC_SWITCHES, env);
+  const git = async (args, cwd) => {
+    const r = await exec('git', args, { cwd, env: gitEnv() });
+    return { ...r, stdout: r.stdout ?? r.output };
+  };
 
   const cacheKey = (dir, id) => `${canonical(dir)}\0${id}`;
 
   async function repoTop(dir) {
     const r = await git(['rev-parse', '--show-toplevel'], dir);
     if (r.truncated) { note('repository inspection was refused: Git output was truncated; inspect it manually'); return ''; }
-    return r.code === 0 ? canonical(r.output.trim()) : '';
+    return r.code === 0 ? canonical(r.stdout.trim()) : '';
   }
 
   // git reports the top level by its final path; the project may arrive by another spelling
@@ -259,22 +277,22 @@ export function createAutoCollect({
     if (upstreamBefore.code === 0) {
       const ahead = await git(['rev-list', '--count', '@{u}..HEAD'], top);
       if (ahead.truncated) return 'could not inspect local commits: Git output was truncated; deliver manually';
-      const count = Number(ahead.output.trim());
+      const count = Number(ahead.stdout.trim());
       if (ahead.code !== 0) return `could not inspect local commits: ${gitReason(ahead.output)}`;
-      if (!/^\d+$/.test(ahead.output.trim()) || !Number.isSafeInteger(count)) {
+      if (!/^\d+$/.test(ahead.stdout.trim()) || !Number.isSafeInteger(count)) {
         return 'could not inspect local commits: invalid Git ahead count; deliver manually';
       }
       if (count > 0) {
         if (count !== 1) return 'local commits are ahead of the upstream; push them manually before auto-collect delivery';
         const subject = await git(['log', '-1', '--format=%s'], top);
         if (subject.truncated) return 'could not inspect pending commit subject: Git output was truncated; deliver manually';
-        if (subject.code !== 0 || subject.output.trim() !== report.subject) {
+        if (subject.code !== 0 || subject.stdout.trim() !== report.subject) {
           return 'an unrelated local commit is ahead of the upstream; push it manually before auto-collect delivery';
         }
         const changed = await git(['diff-tree', '--no-commit-id', '--name-only', '-r', '-z', 'HEAD'], top);
         if (changed.truncated) return 'could not inspect pending commit paths: Git output was truncated; deliver manually';
         if (changed.code !== 0) return `could not inspect pending delivery commit: ${gitReason(changed.output)}`;
-        const allowed = changed.output.split('\0').filter(Boolean).every((file) => paths.some((base) => (
+        const allowed = changed.stdout.split('\0').filter(Boolean).every((file) => paths.some((base) => (
           file === base || file.startsWith(`${base.replace(/\/$/, '')}/`)
         )));
         if (!allowed) return 'the pending auto-collect commit contains paths outside this request; push it manually';
@@ -284,7 +302,7 @@ export function createAutoCollect({
       if (pushOnly) return 'delivery blocked: no delivery commit is ahead of the upstream; inspect it manually';
     }
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fetchproof-autocollect-index-'));
-    const indexEnv = { ...env, GIT_INDEX_FILE: path.join(scratch, 'index') };
+    const indexEnv = { ...gitEnv(), GIT_INDEX_FILE: path.join(scratch, 'index') };
     const isolatedGit = (args) => exec('git', args, { cwd: top, env: indexEnv });
     try {
       const initialized = await isolatedGit(['read-tree', 'HEAD']);
@@ -370,7 +388,7 @@ export function createAutoCollect({
     const gitDir = await git(['rev-parse', '--absolute-git-dir'], top);
     if (gitDir.truncated) return { problem: 'could not inspect Git metadata: Git output was truncated; inspect the target manually' };
     if (gitDir.code !== 0) return { problem: `could not inspect Git metadata: ${gitReason(gitDir.output)}` };
-    if (gitDir.code === 0 && inside(canonical(gitDir.output.trim()), physical)) {
+    if (gitDir.code === 0 && inside(canonical(gitDir.stdout.trim()), physical)) {
       return { problem: 'new topics cannot be created in Git metadata' };
     }
     if (topicsFolder) {
@@ -408,12 +426,12 @@ export function createAutoCollect({
     if (status.truncated) throw new Error('could not inspect pending delivery: Git output was truncated; deliver manually');
     if (status.code !== 0) throw new Error(`could not inspect pending delivery: ${gitReason(status.output)}`);
     const hash = crypto.createHash('sha256');
-    hash.update(status.output);
+    hash.update(status.stdout);
     const diff = await git(['diff', '--binary', 'HEAD', '--', ...pathspecs], top);
     if (diff.truncated) throw new Error('could not fingerprint pending delivery: Git output was truncated; deliver manually');
     if (diff.code !== 0) throw new Error(`could not fingerprint pending delivery: ${gitReason(diff.output)}`);
-    hash.update(diff.output);
-    for (const record of status.output.split('\0')) {
+    hash.update(diff.stdout);
+    for (const record of status.stdout.split('\0')) {
       if (!record.startsWith('?? ')) continue;
       const file = record.slice(3);
       const absolute = path.resolve(top, file);
@@ -439,7 +457,7 @@ export function createAutoCollect({
     const status = await git(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', resultRelative], top);
     if (status.truncated) return { problem: 'delivery blocked: Git output was truncated while inspecting the result; deliver manually' };
     if (status.code !== 0) return { problem: `could not inspect pending delivery: ${gitReason(status.output)}` };
-    if (status.output) return { state: 'uncommitted' };
+    if (status.stdout) return { state: 'uncommitted' };
     const upstream = await git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], top);
     if (upstream.truncated) return { problem: 'could not inspect upstream: Git output was truncated; deliver manually' };
     if (upstream.code !== 0) return { state: 'delivered' };
@@ -462,9 +480,9 @@ export function createAutoCollect({
     if (ancestor.code !== 0) return { problem: `could not compare HEAD with the upstream: ${gitReason(ancestor.output)}` };
     const count = await git(['rev-list', '--count', '@{u}..HEAD'], top);
     if (count.truncated) return { problem: 'could not inspect local commits: Git output was truncated; deliver manually' };
-    const ahead = Number(count.output.trim());
+    const ahead = Number(count.stdout.trim());
     if (count.code !== 0) return { problem: `could not inspect local commits: ${gitReason(count.output)}` };
-    if (!/^\d+$/.test(count.output.trim()) || !Number.isSafeInteger(ahead)) {
+    if (!/^\d+$/.test(count.stdout.trim()) || !Number.isSafeInteger(ahead)) {
       return { problem: 'could not inspect local commits: invalid Git ahead count; deliver manually' };
     }
     return { ahead };
@@ -1080,7 +1098,7 @@ export function createAutoCollect({
                 ...pendingPaths, `:(exclude)${resultRelative}`], top);
               let blocked = others.truncated ? 'delivery blocked: Git output was truncated while inspecting research/; deliver manually'
                 : others.code !== 0 ? `could not inspect pending delivery: ${gitReason(others.output)}` : '';
-              if (!blocked && others.output) {
+              if (!blocked && others.stdout) {
                 let now = '';
                 try { now = await deliveryFingerprint(top, pendingPaths, resultRelative); } catch (err) { blocked = `delivery blocked: ${err.message}`; }
                 if (!blocked && (typeof item.result.deliveryFingerprint !== 'string' || now !== item.result.deliveryFingerprint)) {
@@ -1169,7 +1187,7 @@ export function createAutoCollect({
             runs.set(key, { status: 'partial', detail: 'delivery is pending; no further pages were collected', git: `delivery blocked: ${err.message}` });
             continue;
           }
-          if (pendingStatus.output && (typeof item.result.deliveryFingerprint !== 'string' || fingerprint !== item.result.deliveryFingerprint)) {
+          if (pendingStatus.stdout && (typeof item.result.deliveryFingerprint !== 'string' || fingerprint !== item.result.deliveryFingerprint)) {
             runs.set(key, { status: 'partial', detail: 'research/ changed since the failed delivery; review and commit it manually', git: 'delivery blocked by unexpected changes' });
             note(`partial delivery for ${item.id} was not staged because research/ changed after the failed attempt`);
             continue;
@@ -1203,7 +1221,7 @@ export function createAutoCollect({
           runs.set(key, { status: 'waiting', detail: 'collection blocked: Git output was truncated while inspecting research/; inspect it manually' });
           continue;
         }
-        if (dirty.code !== 0 || dirty.output.trim()) {
+        if (dirty.code !== 0 || dirty.stdout.trim()) {
           runs.set(key, { status: 'waiting', detail: DIRTY });
           continue;
         }

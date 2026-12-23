@@ -442,7 +442,7 @@ const PRINTED = {
     ["git restore --staged -- ${part.join(' ')}", RESTORE],
     ["git clean -f -d -x -- ${RESEARCH}", KIT],
     ["git does not track${named}", WORDS],
-    ["node ${KIT_DIR}", KIT, 2],
+    ["node ${KIT_DIR}", KIT, 3],
   ],
   'lib/handoff.mjs': [
     // The names file in place of `-- <file>` in the steps for a file of the project and the committed case, words with no

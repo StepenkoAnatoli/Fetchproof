@@ -19,7 +19,10 @@ function fixture() {
     HOME: home, USERPROFILE: home, APPDATA: home, FETCHPROOF_CONFIG: path.join(home, 'config.json') };
   saveAutoCollect({ mode: 'auto', perRequestPages: 1, dailyPages: 1 }, env);
   const projects = ['first', 'other'].map((name) => {
-    const dir = makeProject(path.join(base, name), { content: true, topic: 'offline reservation' });
+    // By the system's own name, as the collector names a project: Windows CI hands out its temp folder by a short name
+    // (`RUNNER~1`), and two tests of its words were red there (found beside round 6 of the review of the tests and harness,
+    // 2026-12-23).
+    const dir = fs.realpathSync.native(makeProject(path.join(base, name), { content: true, topic: 'offline reservation' }));
     fs.mkdirSync(path.join(dir, 'research/requests'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'research/requests/attempt.json'), JSON.stringify({
       fact: 'Offline attempt accounting', blocks: 'daily admission', queries: ['offline synthetic query'], maxPages: 1,

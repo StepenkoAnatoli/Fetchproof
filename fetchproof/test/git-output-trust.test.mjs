@@ -119,6 +119,49 @@ test('truncated pending status or diff blocks a partial retry without collecting
   assertEqual(git(w.project, w.env, 'rev-parse', 'HEAD').trim(), before);
 });
 
+// Found beside the phase-2 review of the tests and harness, round 6, 2026-12-23 (outside its task): git's answer was read
+// with what it wrote to stderr beside it. Under GIT_TRACE=1 the project's folder was the trace and the path together, and a
+// warning with exit 0, as of an unreadable ~/.config/git/ignore under every `git status`, made a clean research/ read as
+// uncommitted work. Here each git writes a line of its own to stderr, through a collection whose commit and then whose push
+// is refused once: the folder, the count, the subject, the paths and the fingerprint are read from standard output alone.
+test('what git writes to stderr beside its answer is not read as the answer', async () => {
+  const w = world({ partial: true });
+  w.env.GIT_TRACE_PERFORMANCE = '1';
+  const traced = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: w.project, env: w.env, encoding: 'utf8', windowsHide: true });
+  assert(traced.status === 0 && traced.stderr.trim() !== '', 'git wrote nothing beside its answer, so this test asserts nothing');
+  const refusals = new Set(['commit', 'push']);
+  const auto = loop(w, (command, args) => (command === 'git' && refusals.delete(args[0])
+    ? Promise.resolve({ code: 1, output: `the ${args[0]} is refused once\n` }) : null));
+  const said = [];
+  for (let check = 0; check < 3; check += 1) {
+    const status = await auto.cycle();
+    said.push(status.requests[0]?.git ?? JSON.stringify(status.notes));
+  }
+  assertEqual(JSON.stringify(said), JSON.stringify(['commit refused: the commit is refused once', 'committed; push failed: the push is refused once', 'pushed']));
+  assertEqual(w.calls(), 1, 'a delivery retry collected again');
+  assertEqual(git(w.project, w.env, 'rev-parse', '@{u}'), git(w.remote, w.env, 'rev-parse', 'main'));
+  assertEqual(git(w.project, w.env, 'status', '--porcelain', '--', 'research'), '');
+});
+
+// The same place: a delivery asks git what changed beside its result by a pathspec, `:(exclude)`, and where the collector's
+// environment holds GIT_LITERAL_PATHSPECS - set so that a name is only a name - git read that as a file's name. So the
+// result was the change beside itself, and a refusal whose commit had failed once was never delivered: the builder was told
+// nothing, and the panel that "something else under research/ changed". The cycle's own git is given none of the switches.
+test("a pathspec switch in the collector's environment does not hold a pending refusal back", async () => {
+  const w = world();
+  writeText(path.join(w.project, 'research', 'requests', 'limit.json'), '{ not json');
+  git(w.project, w.env, 'commit', '-q', '-a', '-m', 'a request that does not parse');
+  git(w.project, w.env, 'push', '-q');
+  w.env.GIT_LITERAL_PATHSPECS = '1';
+  let refusals = 1;
+  const auto = loop(w, (command, args) => (command === 'git' && args[0] === 'commit' && refusals-- > 0
+    ? Promise.resolve({ code: 1, output: 'the commit is refused once\n' }) : null));
+  assertEqual((await auto.cycle()).requests[0].git, 'commit refused: the commit is refused once');
+  assertEqual((await auto.cycle()).requests[0].git, 'committed and pushed');
+  assertEqual(git(w.remote, w.env, 'show', '--pretty=', '--name-only', 'main').trim(), 'research/requests/limit.result.json');
+  assertEqual(w.calls(), 0);
+});
+
 test('a truncated repository root refuses the cycle before synchronization', async () => {
   const w = world();
   let pulls = 0;

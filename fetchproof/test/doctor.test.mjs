@@ -1265,7 +1265,9 @@ test('gateHealth from a project below a root whose gate markers it cannot look a
   writeText(env.FETCHPROOF_INSTALL_STATE, JSON.stringify({ kitHome: KIT_ROOT }));
   const gitEnv = { ...env, GIT_CONFIG_GLOBAL: path.join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
   writeText(gitEnv.GIT_CONFIG_GLOBAL, `[core]\n hooksPath = ${JSON.stringify(path.join(KIT_ROOT, 'githooks').replace(/\\/g, '/'))}\n`);
-  const top = tempDir('fp-doctor-mono-unreadable-');
+  // By the system's own name, as doctor asks of it: under the short name Windows CI hands out (`RUNNER~1`) the folder made
+  // unreadable below was not the one it looks at (found beside round 6 of the review of the tests and harness, 2026-12-23).
+  const top = fs.realpathSync.native(tempDir('fp-doctor-mono-unreadable-'));
   assert.equal(spawnSync('git', fixtureInitArgs(), { cwd: top, env: gitEnv }).status, 0);
   const project = makeProject(path.join(top, 'packages', 'a'), { content: true });
   assert.equal(spawnSync('git', ['add', 'packages/a/research/DISCOVERY.md'], { cwd: top, env: gitEnv }).status, 0);
@@ -1467,9 +1469,9 @@ test('doctor asks pre-merge-commit and pre-applypatch for their executable bit t
 
 // The same finding, the install's half: install-hooks made pre-commit executable alone, so the hooks of a merge and of git
 // am stayed as a backup restore left them. It makes all three executable (installer.mjs, JUDGING_HOOKS). Real modes:
-// Windows has no executable bit to set.
+// Windows has no executable bit to set, and git runs a hook there whatever its mode, so there the install says so and
+// doctor asks for no chmod (the phase-2 review of the tests and harness, round 6, 2026-12-23, finding 1: this was UNSUP there).
 test('install-hooks makes all three judging hooks executable', () => {
-  requireCapability(process.platform !== 'win32', 'NO-EXECUTABLE-BIT', 'Windows has no executable bit for the install to set');
   requireGit('an install of the commit gate');
   const { env } = machine();
   const kitHome = tempDir('fetchproof-home-chmod-');
@@ -1482,6 +1484,11 @@ test('install-hooks makes all three judging hooks executable', () => {
   const gitPaths = { env: { ...process.env, GIT_CONFIG_GLOBAL: path.join(kitHome, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' } };
   const installed = installCommitGate({ kitHome, env, gitPaths, cwd: kitHome });
   assert.equal(installed.ok, true, installed.reason);
+  if (process.platform === 'win32') {
+    assert.equal(installed.executable.reason, 'no-executable-bit-on-this-platform');
+    assert.equal(doctorLib.commitGateState({ hooksPath: installed.hooksPath, kitHome }).state, 'current', 'doctor called hooks git runs unusable');
+    return;
+  }
   for (const name of names) {
     assert.ok(fs.statSync(path.join(kitHome, 'githooks', name)).mode & 0o111, `${name} was left without its executable bit`);
   }

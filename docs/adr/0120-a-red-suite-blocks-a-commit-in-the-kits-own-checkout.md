@@ -160,10 +160,56 @@ Rejected:
 - **The three seams by name** (the review's smallest fix). A seam added to the harness later would reach the gate's run
   as these did; the watchdog is the one name with the prefix an operator sets for the host.
 - **The watchdog too.** An operator who raised it for a slow host would meet timeouts at the gate that a hand run does
-  not; a watchdog set too short or too long fails closed either way.
+  not; one set too short fails the tests it cuts, which blocks, and one set too long waives no assertion (corrected in
+  place, 2026-12-23: this said that both fail closed; see that day's amendment, item 4).
 - **The runner ignoring the opt-in under a seam.** support-policy's test of the opt-in runs under the no-Python seam,
   and a hand run that reproduces a host without Python is what the seam is for.
 - **The runner writing the seams into the result file, and the gate blocking on them.** A new field in a format and a
   new block, where dropping the names leaves the gate's run describing this host.
 - **The hook removing them.** `bin/gate.mjs` is run by hand too, and `runSuiteHere` is where the suite's environment is
   built.
+
+## Amendment, 2026-12-23 - what the gate's suite run and its scratch are given, and what the gate says of a run that is no pass
+
+The phase-2 review of the tests and harness, round 6 (2026-12-23), findings 1, 3, 5 and 9, and what was found beside them.
+A bug fix under ADR-0117, done under the owner's instruction of 2026-11-06 and decisions of 2026-11-08: no flag, check,
+code, exit or file format is added.
+
+1. **A git trace the committer asked for does not reach the suite** (finding 5). `runSuiteHere` drops every name whose
+   upper case begins `GIT_TRACE`: the gate reads nothing the run prints. On Windows, with GIT_TRACE=1 in the committer's
+   shell, one of auto-collect's tests ended the runner on a read error nothing heard, and the gate refused the commit,
+   saying the runner had crashed. That cause is fixed too (ADR-0151, amended the same day).
+2. **git's repository names go in any letter case, from the suite's run and from its scratch** (found beside finding 3).
+   They were taken out of a copy of the environment by their exact names. A copy is a plain object, whose `delete` takes
+   the one spelling it is given, and git on Windows reads a `git_dir` left in it as GIT_DIR; git hands a hook the name as
+   the shell spelled it. With `git_dir` in the committer's shell the scratch's `git init` and `update-index` (ADR-0183)
+   worked on the committer's own repository: it was left with `core.bare` true, so git would not work in it, and its
+   index was written over. The pathspec switches the listing of nested projects drops (ADR-0182) stayed the same way, so
+   under `git_literal_pathspecs` no project below the top level was judged; and so did the names the edit hook drops, so
+   a file was judged by the repository they named and allowed. One function, `envWithout` in `lib/core.mjs`, takes a list
+   of names out in any letter case for each of them - on every platform, as the runner judges a name (ADR-0123, amended
+   2026-11-13).
+3. **The gate's words for a run that is no pass** (findings 1 and 9). With CI set in the committer's shell the runner
+   ignores the opt-in, and a run with unsupported tests and no failure was refused as "every test passed and the runner
+   still exited 1", naming the README's count. The gate says how many tests could not run here, that this is no pass while
+   CI is set, and to unset CI for the commit. Of a runner that gave no result it says that it refused to start, or
+   crashed before reporting: the runner refuses a temp folder it cannot use (ADR-0123), and the gate said "crashed" of
+   that too.
+4. **The watchdog, corrected in place.** The Rejected list of 2026-11-27 said that a watchdog set too short or too long
+   fails closed either way. One set too short fails the tests it cuts, which blocks. One set too long waives no
+   assertion, and a hang still ends at the gate's budget (ADR-0142); but what a test bounds by time alone - a search in a
+   child process given half a watchdog - may take longer than at the default and pass. The name still reaches the gate's
+   run: it is the operator's setting for this host, a run by hand reads it too, and CI runs the suite at the default.
+
+Pinned in `test/gate.test.mjs` - the trace beside the seams; a kit commit with `git_dir` naming its own repository, whose
+config, index and HEAD stay as they are; the edit hook under both spellings; the words - and in
+`test/gate-staged-scope.test.mjs`, a nested project judged, and a move below the top level read as one, under a switch in
+lower case. No host but Windows reads such a name; elsewhere the same tests pass as they did.
+
+Rejected:
+
+- **Folding names on Windows alone.** Two rules where one does: elsewhere such a name is one nothing reads.
+- **Leaving the trace, its one known cause fixed.** The gate discards the run's output, so the trace serves nobody there,
+  and the next program that reads a child's stderr would meet it again.
+- **The gate's own watchdog for the suite's tests, whatever the operator set.** What the Rejected list of 2026-11-27 says
+  of dropping the name stands: a slow host would meet timeouts at the gate that a run by hand does not.

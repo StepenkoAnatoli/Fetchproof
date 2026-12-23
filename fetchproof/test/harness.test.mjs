@@ -150,7 +150,10 @@ test('a test file that throws at import is returned as broken, not thrown', asyn
 // written. It said it pinned the list against a variable git adds, and the list lacked
 // GIT_COMMON_DIR, under which git took every fixture's config, hooks and objects from the
 // repository it names (the phase-2 review of the tests and harness, round 5, 2026-11-27,
-// finding 1): selftest-cli's test of a fixture's repository asks git for its own list.
+// finding 1): selftest-cli's test of a fixture's repository asks git for its own list. That
+// list differs by git: 2.11 to 2.39 print GIT_INTERNAL_SUPER_PREFIX, which the harness's lacked,
+// so on such a git every full run was red and the commit gate refused every kit commit (round 6,
+// 2026-12-23, finding 4).
 test('the suite strips a leaked git context, and only that', () => {
   const env = {
     PATH: '/usr/bin',
@@ -160,11 +163,12 @@ test('the suite strips a leaked git context, and only that', () => {
     GIT_COMMON_DIR: '/elsewhere/.git',
     GIT_REFERENCE_BACKEND: 'files:///elsewhere/.git',
     GIT_CONFIG_PARAMETERS: "'core.hooksPath=/elsewhere'",
+    GIT_INTERNAL_SUPER_PREFIX: 'elsewhere/',
     UNRELATED: 'kept',
   };
   const removed = stripLeakedGitContext(env);
   assert.deepEqual(removed.sort(),
-    ['GIT_COMMON_DIR', 'GIT_CONFIG_PARAMETERS', 'GIT_DIR', 'GIT_INDEX_FILE', 'GIT_REFERENCE_BACKEND', 'GIT_WORK_TREE'],
+    ['GIT_COMMON_DIR', 'GIT_CONFIG_PARAMETERS', 'GIT_DIR', 'GIT_INDEX_FILE', 'GIT_INTERNAL_SUPER_PREFIX', 'GIT_REFERENCE_BACKEND', 'GIT_WORK_TREE'],
     "the names removed are not the list's names this environment holds: one is missing from the list, or one absent from the environment was reported");
   for (const name of LEAKED_GIT_CONTEXT) {
     assert.equal(name in env, false, `${name} survived the strip`);
@@ -178,6 +182,22 @@ test('the suite strips a leaked git context, and only that', () => {
     assert.equal(name in process.env, false,
       `${name} is still in this process's environment: the strip at module scope did not run`);
   }
+});
+
+// The phase-2 review of the tests and harness, round 6, 2026-12-23, finding 3: a Windows sh hands a program a name it
+// exported in two spellings - `git_dir` and GIT_DIR - as two entries, and node's delete takes one, so the strip said
+// GIT_DIR was removed while git read the other: a fixture's commit and identity landed in the repository it named. Such an
+// environment is stood in for here as process.env answers for one on Windows - a name in any letter case, one entry a
+// delete - so every host asks it; selftest-cli's test makes the real one through a Windows sh.
+test('the strip removes every spelling of a name Windows holds twice, and reports the name once', () => {
+  const held = [['git_dir', '/elsewhere/.git'], ['PATH', '/usr/bin'], ['GIT_DIR', '/elsewhere/.git'], ['Git_Common_Dir', '/elsewhere/.git']];
+  const at = (name) => held.findIndex(([spelled]) => spelled.toUpperCase() === String(name).toUpperCase());
+  const env = new Proxy({}, {
+    has: (_, name) => at(name) !== -1,
+    deleteProperty: (_, name) => { if (at(name) !== -1) held.splice(at(name), 1); return true; },
+  });
+  assert.deepEqual(stripLeakedGitContext(env), ['GIT_DIR', 'GIT_COMMON_DIR']);
+  assert.deepEqual(held, [['PATH', '/usr/bin']], 'a spelling git reads as the name is still there');
 });
 
 // Found 2026-09-28 (break-test): a full run made ~1,400 scratch directories - about
@@ -302,7 +322,9 @@ try {
 // spelling, and git refuses every path through it - so each test that made a repository in the scratch failed, and the
 // red summary named no cause. The check judges each folder name first, by the kit's own rule for a name Windows reads
 // as another (ADR-0267): asked here as Windows on every platform, as writeBytes' tests ask it, and held to writeBytes'
-// answer for a last name, so the two cannot part.
+// answer for a last name, so the two cannot part. Asked of a fixed folder, not the host's: there it was red off Windows
+// where the temp folder's path holds such a name, `/aux/tmp`, though the run goes on there (round 6, 2026-12-23,
+// finding 6) - so the names are written below a folder of such a name, on every host.
 test('a folder name Windows reads as another is found anywhere in the temp folder, by the rule the kit writes by', () => {
   const B = String.fromCharCode(92);
   const win = (dir) => folderWindowsReadsAsAnother(dir, { platform: 'win32' });
@@ -327,11 +349,12 @@ test('a folder name Windows reads as another is found anywhere in the temp folde
   for (const dir of [`E:${B}Temp`, 'E:/Temp/nulx/con-x', `E:${B}Temp${B}.hidden`, `E:${B}Temp${B}a.b`, `E:${B}`, `${B}${B}server${B}share`, `${B}${B}?${B}E:${B}Temp`]) {
     assert.equal(win(dir), null, `${JSON.stringify(dir)} asked as Windows`);
   }
-  const scratch = tempDir('fp-temp-names-');
+  const scratch = path.join(tempDir('fp-temp-names-'), 'aux.d');
+  fs.mkdirSync(scratch);
   for (const name of ['NUL', 'nul.txt', 'CON .txt', 'COM0', 'conout$', 'x ', 'dot.', 'ordinary', 'nulx', '.hidden']) {
     let refused = null;
     try { writeBytes(path.join(scratch, name), 'x', null, { platform: 'win32' }); } catch (err) { refused = err.code; }
-    assert.equal(win(path.join(scratch, name))?.code ?? null, refused, `${JSON.stringify(name)}: the temp check and writeBytes judge it apart`);
+    assert.equal(win(`E:${B}Temp${B}${name}`)?.code ?? null, refused, `${JSON.stringify(name)}: the temp check and writeBytes judge it apart`);
   }
 });
 

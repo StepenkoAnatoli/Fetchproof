@@ -489,14 +489,18 @@ test('a mirror removes no file through a link that stays inside the folder it mi
 // failed, and the files the link names are as they were, its preview too. The system's answer is made here as SMB gives
 // it, each name at the link or under it named as it is spelled; the junction leads to a folder of the suite's own. On
 // Windows where the share answers; elsewhere, and where it does not, the project's own spelling, where the link leads out
-// by its real path and the project is named as failed the same way.
+// by its real path and the project is named as failed the same way. The share is spelled by the system's own name for the
+// folder: Windows CI hands out its temp folder by a short name (`RUNNER~1`), and under a root so spelled the reason is
+// the other one, so this test was red there (found beside round 6 of the review of the tests and harness, 2026-12-23).
 test('a project bound by the share spelling of its drive whose set skill holds a link the system names by its own name is not written, is named as failed, and the files the link names are kept', () => {
   const f = fixture();
   writeText(path.join(f.from, 'skills', 'demo', 'SKILL.md'), '# demo v1\n');
   const [project] = projectsIn(f, ['share-bound']);
   const BS = String.fromCharCode(92);
+  const native = fs.realpathSync.native;
+  const named = native(project);
   const share = process.platform === 'win32'
-    ? [`${BS}${BS}localhost`, `${path.resolve(project)[0]}${String.fromCharCode(36)}`, path.resolve(project).slice(3)].join(BS) : '';
+    ? [`${BS}${BS}localhost`, `${named[0]}${String.fromCharCode(36)}`, named.slice(3)].join(BS) : '';
   const into = share && fs.existsSync(share) ? share : project;
   assert.equal(deploy({ ...f, into }).ok, true);
   const mine = path.join(f.home, 'operator-notes');
@@ -511,7 +515,6 @@ test('a project bound by the share spelling of its drive whose set skill holds a
     const rel = path.relative(refs, path.resolve(String(p)));
     return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
   };
-  const native = fs.realpathSync.native;
   if (into === share) fs.realpathSync.native = (p, ...rest) => (atOrUnder(p) ? path.resolve(String(p)) : native(p, ...rest));
   const words = (what, fix) => `.claude/skills/demo/refs/my-notes.md ${what}. The kit reads and writes only the project's own files, so nothing was `
     + `read from it or written to it: ${fix}, then run again.`;

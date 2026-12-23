@@ -775,6 +775,30 @@ test('the architecture-map rule: a declared code path stages the map with it', (
   assert.equal(verdict.breach.rule, 'architecture-map-same-commit');
 });
 
+// Found 2026-12-23, as the documents of the map rule were checked: the rule took a leading `./` off a staged path and not off
+// the declared folder, so a project that declared `.` or `./src` had no map rule, and nothing said so. A declared folder is
+// read as the path it spells, and `.` is the whole project (ADR-0294).
+test('a declared code path is the folder it spells, and "." is the whole project', () => {
+  const dir = makePassingProject();
+  const B = String.fromCharCode(92);
+  const staged = ['src/a.js', 'src/sub/b.js', 'srcs/c.js', 'd.js'];
+  const guarded = (codePath) => {
+    writeJson(resolve(dir, PATHS.kit), { architecture: { codePaths: [codePath] } });
+    return architectureMapBreach(dir, staged)?.touched ?? [];
+  };
+  for (const src of ['src', 'src/', './src', './src/', 'src//', '././src', 'lib/../src', `.${B}src`, `src${B}`]) {
+    assert.deepEqual(guarded(src), ['src/a.js', 'src/sub/b.js'], `declared as ${JSON.stringify(src)}`);
+  }
+  for (const sub of ['./src/sub', `src${B}sub`]) assert.deepEqual(guarded(sub), ['src/sub/b.js'], `declared as ${JSON.stringify(sub)}`);
+  for (const root of ['.', './', `.${B}`, 'src/..']) assert.deepEqual(guarded(root), staged, `declared as ${JSON.stringify(root)}`);
+  // A folder outside the project, and no folder at all, hold no path a commit stages.
+  for (const none of ['..', '../src', '/', '/src', path.resolve(dir, 'src'), '']) assert.deepEqual(guarded(none), [], `declared as ${JSON.stringify(none)}`);
+  assert.equal(architectureMapBreach(dir, []), null);
+  writeJson(resolve(dir, PATHS.kit), { architecture: { codePaths: ['.'] } });
+  assert.equal(evaluate(dir, { gate: 'commit', stagedPaths: ['d.js'] }).breach?.rule, 'architecture-map-same-commit');
+  assert.equal(evaluate(dir, { gate: 'commit', stagedPaths: ['d.js', PATHS.architecture] }).allow, true);
+});
+
 // ADR-0120 (2026-10-01). "A red suite stops work" was a prose rule, and in one afternoon an
 // agent committed twice while the suite was red - a chain that read the result through a pipe,
 // then one whose `set -e` did not stop. In the kit's own checkout, a commit touching
@@ -805,6 +829,13 @@ test('the suite rule: in the kit\'s checkout a commit touching fetchproof/ needs
   assert.equal(suiteBreach(dir, ['fetchproof/lib/x.mjs'], { run: runner({ failures: 0, passed: 1418, unsupported: 1, exit: 0 }) }), null, 'an unsupported test is not red (ADR-0108)');
   // Green tests and a non-zero exit: the runner's README-count check. Not a pass.
   assert.match(suiteBreach(dir, ['fetchproof/lib/x.mjs'], { run: runner({ failures: 0, passed: 1422, unsupported: 0, exit: 1 }) }).detail, /still exited 1/);
+  // And with CI set in the committer's shell, where the runner waives no unsupported test: the gate said "every test passed"
+  // of that run, and named the test count (the phase-2 review of the tests and harness, round 6, 2026-12-23, finding 1).
+  const inCi = suiteBreach(dir, ['fetchproof/lib/x.mjs'], { run: runner({ failures: 0, passed: 1420, unsupported: 2, unsupportedWaived: false, blocking: 2, exit: 1 }) });
+  assert.match(inCi.detail, /^no test failed, and 2 tests could not run on this host, which is no pass while CI is set, as it is in this shell \(ADR-0108\)$/);
+  assert.match(inCi.fix, /unset CI for the commit/);
+  const counted = suiteBreach(dir, ['fetchproof/lib/x.mjs'], { run: runner({ failures: 0, passed: 1420, unsupported: 2, unsupportedWaived: true, blocking: 0, exit: 1 }) });
+  assert.match(counted.detail, /^no test failed and the runner still exited 1 .*test count/, 'two tests did not run, so not every test passed');
   assert.match(suiteBreach(dir, ['fetchproof/lib/x.mjs'], { run: runner({ timedOut: true, seconds: 1200 }) }).detail, /did not finish within 1200 s/);
   assert.equal(suiteOwed(dir, ['fetchproof/lib/x.mjs']), true);
   assert.equal(suiteOwed(dir, ['docs/ARCHITECTURE.md']), false);
@@ -889,9 +920,12 @@ process.exit(red ? 1 : 0);
   assert.equal(fs.existsSync(given.FETCHPROOF_RESULT_FILE), false, 'the scratch result file was left behind');
   fs.rmSync(resolve(dir, 'RED'));
   assert.equal(suiteBreach(dir, ['fetchproof/lib/x.mjs']), null);
-  // A runner that crashes before reporting.
+  // A runner that crashes before reporting, or refuses to start, as it does for a temp folder it cannot use: the gate said
+  // "crashed" of both, and only the runner's own output says which (round 6, 2026-12-23, beside finding 9).
   writeText(resolve(dir, 'fetchproof/bin/selftest.mjs'), 'process.exit(70);\n');
-  assert.match(suiteBreach(dir, ['fetchproof/lib/x.mjs']).detail, /produced no result/);
+  const silent = suiteBreach(dir, ['fetchproof/lib/x.mjs']);
+  assert.match(silent.detail, /produced no result - it refused to start, or crashed before reporting, and its own output says why$/);
+  assert.match(silent.fix, /node fetchproof\/bin\/selftest\.mjs/);
 });
 
 // The phase-2 review of the tests and harness, round 5 (2026-11-27), finding 3: the suite's environment was the hook's
@@ -899,8 +933,10 @@ process.exit(red ? 1 : 0);
 // reproduce a run without Python - reached the gate's run: every Python test was UNSUP for an untrue reason, the opt-in
 // waived it, and the commit was allowed with those tests unrun. The seams go, in any letter case - Windows reads a
 // lower-case name as the seam - and the watchdog, the operator's setting for this host, stays (ADR-0120, amended
-// 2026-11-27). A stand-in runner records the names it was given.
-test("a harness seam in the committer's environment does not reach the gate's suite run, and the watchdog does", () => {
+// 2026-11-27). A stand-in runner records the names it was given. Nor does a git trace the committer asked for, GIT_TRACE
+// and its kin (git(1)): the gate reads nothing the suite prints, and on Windows the trace on a test's git stderr ended the
+// runner before it reported, so the gate said it "crashed" and refused the commit (round 6, 2026-12-23, finding 5).
+test("a harness seam or a git trace in the committer's environment does not reach the gate's suite run, and the watchdog does", () => {
   const dir = makePassingProject();
   for (const rel of ['fetchproof/lib/core.mjs', 'fetchproof/bin/gate.mjs', 'fetchproof/test/.keep']) {
     fs.mkdirSync(path.dirname(resolve(dir, rel)), { recursive: true });
@@ -911,7 +947,8 @@ import fs from 'node:fs';
 fs.writeFileSync(new URL('../../NAMES.json', import.meta.url), JSON.stringify(Object.keys(process.env)));
 fs.writeFileSync(process.env.FETCHPROOF_RESULT_FILE, JSON.stringify({ passed: 1, failures: 0, failed: [], unsupported: 0, exit: 0 }));
 `);
-  const seams = { FETCHPROOF_TEST_NO_PYTHON: '1', fetchproof_test_no_symlink: '1', Fetchproof_Test_Node_Version: '20.11.0', FETCHPROOF_TEST_TIMEOUT: '90000' };
+  const seams = { FETCHPROOF_TEST_NO_PYTHON: '1', fetchproof_test_no_symlink: '1', Fetchproof_Test_Node_Version: '20.11.0', FETCHPROOF_TEST_TIMEOUT: '90000',
+    GIT_TRACE: '0', git_trace_setup: '0', GIT_TRACE2_EVENT: '0' };
   const saved = Object.fromEntries(Object.keys(seams).map((name) => [name, process.env[name]]));
   Object.assign(process.env, seams);
   let result;
@@ -925,6 +962,7 @@ fs.writeFileSync(process.env.FETCHPROOF_RESULT_FILE, JSON.stringify({ passed: 1,
   for (const seam of ['FETCHPROOF_TEST_NO_PYTHON', 'FETCHPROOF_TEST_NO_SYMLINK', 'FETCHPROOF_TEST_NODE_VERSION']) {
     assert.equal(given.includes(seam), false, `${seam} reached the gate's suite run, in some letter case`);
   }
+  assert.deepEqual(given.filter((name) => name.startsWith('GIT_TRACE')), [], "a git trace reached the gate's suite run");
   assert.equal(given.includes('FETCHPROOF_TEST_TIMEOUT'), true, "the watchdog, the operator's setting, did not reach the gate's suite run");
 });
 
@@ -1055,6 +1093,21 @@ test('a partial commit\'s suite runs the temporary index git hands the hook', ()
   git(['read-tree', 'HEAD'], { GIT_INDEX_FILE: partial });
   const green = withEnv(hookEnv, () => suiteBreach(dir, ['fetchproof/bin/selftest.mjs']));
   assert.equal(green, null, `a green partial commit was judged by .git/index: ${JSON.stringify(green)}`);
+});
+
+// Found beside finding 3 of the phase-2 review of the tests and harness, round 6, 2026-12-23: git on Windows reads `git_dir`
+// as GIT_DIR, and hands a hook the name as the shell spelled it. The gate dropped git's repository names from the scratch's
+// environment by their exact spelling, so a lower-case one left the scratch's `git init` and `update-index` at work on the
+// repository the commit is made in: bare afterwards, and its index written over. Elsewhere git reads no such name.
+test("a repository name in any letter case does not point the suite's scratch at the commit's own repository", () => {
+  const { dir, git } = makeKitRepo();
+  writeText(resolve(dir, 'fetchproof/lib/core.mjs'), '// stand-in, edited\n');
+  git(['add', 'fetchproof/lib/core.mjs']);
+  const own = ['config', 'index', 'HEAD'].map((name) => path.join(dir, '.git', name));
+  const before = own.map((file) => fs.readFileSync(file));
+  const breach = withEnv({ git_dir: path.join(dir, '.git') }, () => suiteBreach(dir, ['fetchproof/lib/core.mjs']));
+  own.forEach((file, at) => assert.deepEqual(fs.readFileSync(file), before[at], `the scratch's git wrote ${file}`));
+  assert.equal(breach, null, `a green commit was refused: ${JSON.stringify(breach)}`);
 });
 
 test('a scratch the suite cannot be built in is a block, and leaves nothing behind', () => {
@@ -2109,7 +2162,8 @@ test('the edit gate judges a subfolder cwd by the repository it is in', () => {
 // Found 2026-09-28 (Arena break test 6, remaining risk 1): an editor process carrying an
 // exported GIT_DIR/GIT_WORK_TREE made the subfolder discovery above ask git about THAT
 // repository. Its top level is not an ancestor of the cwd, so the hook fell back to src/,
-// found no markers and allowed code as "not a gated project" - the gate failing open.
+// found no markers and allowed code as "not a gated project" - the gate failing open. In any letter case: Windows reads
+// `git_dir` as GIT_DIR (found beside the phase-2 review of the tests and harness, round 6, 2026-12-23, finding 3).
 test('a leaked GIT_DIR does not make the edit gate judge another repository', () => {
   requireGit('finding the repository a subfolder is in, under a leaked GIT_DIR');
   const dir = makeProject();
@@ -2117,9 +2171,11 @@ test('a leaked GIT_DIR does not make the edit gate judge another repository', ()
   fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
   const other = tempDir('fp-other-repo-');
   spawnSync('git', fixtureInitArgs(), { cwd: other });
-  const leaked = { GIT_DIR: path.join(other, '.git'), GIT_WORK_TREE: other };
-  const out = editGate(dir, { file_path: 'app.js' }, path.join(dir, 'src'), undefined, leaked);
-  assert.equal(out.permissionDecision, 'ask', `code edited from src/ was not judged: ${out.permissionDecisionReason}`);
+  for (const [gitDir, workTree] of [['GIT_DIR', 'GIT_WORK_TREE'], ['git_dir', 'git_work_tree']]) {
+    const leaked = { [gitDir]: path.join(other, '.git'), [workTree]: other };
+    const out = editGate(dir, { file_path: 'app.js' }, path.join(dir, 'src'), undefined, leaked);
+    assert.equal(out.permissionDecision, 'ask', `${gitDir}: code edited from src/ was not judged: ${out.permissionDecisionReason}`);
+  }
 });
 
 test('undeclared code paths fall back to the documented defaults', () => {

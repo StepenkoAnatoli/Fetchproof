@@ -162,8 +162,9 @@ test('a project below the repository root is judged by the commit gate run at th
   assert.equal(hooked.status, 1, `the hook's own staged list let code through:\n${hooked.stdout}${hooked.stderr}`);
   assert.match(hooked.stderr, /BLOCKED in packages\/a/);
   // The committer's environment does not switch the lookup off: under GIT_LITERAL_PATHSPECS the
-  // contract listing's glob had matched nothing, and nothing below the root was judged.
-  for (const variable of ['GIT_LITERAL_PATHSPECS', 'GIT_NOGLOB_PATHSPECS']) {
+  // contract listing's glob had matched nothing, and nothing below the root was judged. In any letter case, as Windows
+  // reads a name (found beside the phase-2 review of the tests and harness, round 6, 2026-12-23, findings 3 and 5).
+  for (const variable of ['GIT_LITERAL_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'git_literal_pathspecs']) {
     const literal = gateCli(top, [], undefined, { [variable]: '1' });
     assert.equal(literal.status, 1, `${variable}=1 let code through:\n${literal.stdout}${literal.stderr}`);
   }
@@ -598,7 +599,7 @@ test('ADR-0184: at the top level, git mv research below the top is a move - allo
   assert.doesNotMatch(r.stdout + r.stderr, /being deleted|restore it|BLOCKED/);
   assert.equal(JSON.parse(gateCli(top, ['--json']).stdout).allow, true);
   // Read literally, whatever pathspec settings the committer's environment carries.
-  for (const variable of ['GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS']) {
+  for (const variable of ['GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS', 'git_glob_pathspecs']) {
     const under = gateCli(top, [], undefined, { [variable]: '1' });
     assert.equal(under.status, 0, `${variable}=1 turned the move into a removal:\n${under.stdout}${under.stderr}`);
     assert.match(under.stdout, /research gate: allow in packages\/x - /);

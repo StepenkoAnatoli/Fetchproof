@@ -84,10 +84,13 @@ if (directRun) {
 // opposite case: it judges this checkout and its own scratch repositories, never a
 // repository named by the environment it happened to be started in.
 //
-// The list is git's own: every name `git rev-parse --local-env-vars` prints - "the GIT_*
-// environment variables that are local to the repository" (git-rev-parse(1)), the ones git
-// clears itself when it runs in another repository - but GIT_CONFIG and GIT_CONFIG_COUNT,
-// which bin/selftest.mjs removes with git's other config names, in any letter case. Beside
+// The list is git's own: every name `git rev-parse --local-env-vars` prints on any git from
+// 2.9, the oldest doctor accepts, to 2.55 - "the GIT_* environment variables that are local to
+// the repository" (git-rev-parse(1)), the ones git clears itself when it runs in another
+// repository - but GIT_CONFIG and GIT_CONFIG_COUNT, which bin/selftest.mjs removes with git's
+// other config names, in any letter case. Git 2.55's list alone lacks GIT_INTERNAL_SUPER_PREFIX,
+// which 2.11 to 2.39 print, so on Debian 12 and Ubuntu 22.04 the test that asks git for its list
+// was red and the commit gate refused every kit commit (round 6, 2026-12-23, finding 4). Beside
 // git's list it holds GIT_REFERENCE_BACKEND, which git(1) documents with GIT_COMMON_DIR under
 // "The Git Repository" and git 2.55 does not print, and GIT_CEILING_DIRECTORIES. It held
 // eight names, and GIT_COMMON_DIR was not one: git took every fixture's config, hooks and
@@ -107,24 +110,27 @@ export const LEAKED_GIT_CONTEXT = Object.freeze([
   'GIT_ALTERNATE_OBJECT_DIRECTORIES',
   'GIT_COMMON_DIR',                // redirects the config, the hooks and the objects (gitrepository-layout(5))
   'GIT_REFERENCE_BACKEND',         // redirects the refs and their logs (git(1), extensions.refStorage)
-  'GIT_GRAFT_FILE',                // redirects info/grafts: every git child then prints git's grafts hint
+  'GIT_GRAFT_FILE',                // redirects info/grafts: every git that parses a commit, when the file is there, prints git's grafts hint
   'GIT_SHALLOW_FILE',              // redirects the shallow file: a fixture reads as shallow
   'GIT_REPLACE_REF_BASE',          // moves the replace refs: under refs/heads/ every branch warns
   'GIT_NO_REPLACE_OBJECTS',        // turns the replace refs off
   'GIT_IMPLICIT_WORK_TREE',        // git's note to a child it gives GIT_DIR, read only beside one
+  'GIT_INTERNAL_SUPER_PREFIX',     // git 2.11 to 2.39's note to a child it runs in a submodule
   'GIT_PREFIX',                    // a hook's cwd prefix, wrong for every scratch spawn
   'GIT_CEILING_DIRECTORIES',       // can stop discovery of the very checkout being judged
   'GIT_CONFIG_PARAMETERS',         // an outer `git -c ...` speaking to its own children
 ]);
 
-/** Remove the leaked git context from `env`, returning the names that were there. */
+/**
+ * Remove the leaked git context from `env`, returning the names that were there. Until the name is gone: Windows holds one
+ * twice when a Windows sh exported it in two spellings, `git_dir` and GIT_DIR, and one delete took one of them, so git
+ * read the other and a fixture's commit landed in the repository it named (round 6, 2026-12-23, finding 3).
+ */
 export function stripLeakedGitContext(env) {
   const removed = [];
   for (const name of LEAKED_GIT_CONTEXT) {
-    if (name in env) {
-      delete env[name];
-      removed.push(name);
-    }
+    if (name in env) removed.push(name);
+    while (name in env) delete env[name];
   }
   return removed;
 }
@@ -204,7 +210,29 @@ export function requireCapability(value, code, reason) {
   throw new Unsupported(code, reason);
 }
 
-let pythonProbe;
+let pythonLook;
+/**
+ * What `checkPython` says of this host, asked once, with the interpreter's own path as its `exe`: `python3` on PATH may be
+ * an install manager's command or a version manager's shim, which finds its runtimes under the home, and the runner moves
+ * the home after this look (bin/selftest.mjs). In isolated mode (`-I`), so nothing beside the checkout is imported, and as
+ * JSON, so a path past ASCII arrives whole. An interpreter that cannot name itself keeps the name that found it.
+ */
+function lookForPython() {
+  // Test fixture only: a host with no Python, simulated on every platform, so the
+  // FETCHPROOF_ALLOW_UNSUP test needs no PATH surgery (ADR-0108).
+  if (process.env.FETCHPROOF_TEST_NO_PYTHON === '1') return { ok: false, detail: 'no python on PATH' };
+  if (pythonLook === undefined) {
+    pythonLook = checkPython();
+    if (pythonLook.exe) {
+      const asked = spawnSync(pythonLook.exe, ['-I', '-S', '-c', 'import json, sys; print(json.dumps(sys.executable))'], { encoding: 'utf8', timeout: 20_000, windowsHide: true });
+      let own = null;
+      try { own = asked.status === 0 ? JSON.parse(asked.stdout) : null; } catch { /* not an answer */ }
+      if (typeof own === 'string' && path.isAbsolute(own) && fs.existsSync(own)) pythonLook.exe = own;
+    }
+  }
+  return pythonLook;
+}
+
 /**
  * The Python interpreter the conformance runners need on this host, or null: whichever
  * `checkPython` chooses - `python3` first, then `python`, each only at 3.11 or newer. Stock
@@ -213,12 +241,7 @@ let pythonProbe;
  * old `python` alias hid a usable `python3` (Arena break test 7). `run` is for tests.
  */
 export function findPython({ run } = {}) {
-  if (run) return checkPython({ run }).exe ?? null;
-  // Test fixture only: a host with no Python, simulated on every platform, so the
-  // FETCHPROOF_ALLOW_UNSUP test needs no PATH surgery (ADR-0108).
-  if (process.env.FETCHPROOF_TEST_NO_PYTHON === '1') return null;
-  if (pythonProbe === undefined) pythonProbe = checkPython().exe ?? null;
-  return pythonProbe;
+  return (run ? checkPython({ run }) : lookForPython()).exe ?? null;
 }
 
 let gitProbe;
@@ -239,10 +262,8 @@ export function requireGit(what) {
  * checkPython's own, so the suite and the kit describe the host in the same words.
  */
 export function requirePython(what, { run } = {}) {
-  const found = findPython(run ? { run } : {});
-  if (found) return found;
-  const probe = process.env.FETCHPROOF_TEST_NO_PYTHON === '1' && !run ? { detail: 'no python on PATH' } : checkPython(run ? { run } : {});
-  return requireCapability(null, 'PYTHON-NOT-FOUND', `${probe.detail}, so ${what} cannot be checked`);
+  const look = run ? checkPython({ run }) : lookForPython();
+  return requireCapability(look.exe, 'PYTHON-NOT-FOUND', `${look.detail}, so ${what} cannot be checked`);
 }
 
 /**
@@ -523,13 +544,12 @@ export function cleanup(dir) {
  * silently ignored is a variable nobody learns to unset.
  */
 let scratchRoot;
-function scratchBase() {
+export function scratchBase() {
   if (scratchRoot !== undefined) return scratchRoot;
 
   const repoRoot = path.resolve(KIT_ROOT, '..');
-  const real = (p) => { try { return fs.realpathSync(p); } catch { return p; } };
   const asked = tempBase();
-  const rel = path.relative(real(repoRoot), real(asked));
+  const rel = path.relative(systemName(repoRoot), systemName(asked));
   const insideRepo = rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 
   if (!insideRepo) {
@@ -624,14 +644,15 @@ export function createTempFolder(dir, { mkdir = (p) => fs.mkdirSync(p) } = {}) {
 }
 
 /**
- * The first folder name of `dir` that Windows reads as another, as `{ name, code }`, or null: one Microsoft reserves for
- * a device (`WINDOWS_DEVICE_NAME`, the one set the kit's writers and its ZIP reader refuse, ADR-0267) or one that ends in
- * a dot or a space, which Windows drops (`WINDOWS_TRAILING_DOT`) - the rule writeBytes asks of a last name, asked here of
- * every name after the root. Node makes such a folder through its long-path spelling, so createTempFolder, mkdtemp and
- * rm all worked in a temp folder named NUL, CON or `x `, and git refused every path through it (core.protectNTFS): the
- * tests that make a repository in the scratch failed, and the red summary named no cause (the phase-2 review of the
- * tests and harness, round 5, 2026-11-27, finding 4). The runner's temp check asks this first. Only on Windows;
- * `platform` is the tests' seam, and `dir` is read as Windows reads a path, so the rule is checked on every platform.
+ * The first folder name of `dir` that Windows reads as another, as `{ name, code }`, or null: a device's name, or one the
+ * kit refuses with those (`WINDOWS_DEVICE_NAME`, the one set the kit's writers and its ZIP reader refuse, ADR-0267), or
+ * one that ends in a dot or a space (`WINDOWS_TRAILING_DOT`), which Windows drops from a last name - the rule writeBytes
+ * asks of a last name, asked here of every name after the root, as git refuses such a name anywhere in a path. Node makes
+ * such a folder through its long-path spelling, so createTempFolder, mkdtemp and rm all worked in a temp folder named NUL,
+ * CON or `x `, and git refused every path through it (core.protectNTFS): the tests that make a repository in the scratch
+ * failed, and the red summary named no cause (the phase-2 review of the tests and harness, round 5, 2026-11-27, finding
+ * 4). The runner's temp check asks this first. Only on Windows; `platform` is the tests' seam, and `dir` is read as
+ * Windows reads a path, so the rule is checked on every platform.
  */
 export function folderWindowsReadsAsAnother(dir, { platform = process.platform } = {}) {
   if (platform !== 'win32') return null;
@@ -640,6 +661,38 @@ export function folderWindowsReadsAsAnother(dir, { platform = process.platform }
   for (const name of normal.slice(root.length).split(path.win32.sep)) {
     if (WINDOWS_DEVICE_NAME.test(name)) return { name, code: 'WINDOWS_DEVICE_NAME' };
     if (name !== '.' && name !== '..' && /[. ]$/.test(name)) return { name, code: 'WINDOWS_TRAILING_DOT' };
+  }
+  return null;
+}
+
+/**
+ * `dir` by the name the system has for it, as git is given the folder it works in: the real path of its nearest folder that
+ * is there - through a link or a junction, a short name written out - with the names below that as they are.
+ */
+export function systemName(dir) {
+  const below = [];
+  for (let at = path.resolve(dir); ; at = path.dirname(at)) {
+    try { return path.join(fs.realpathSync.native(at), ...below); } catch { /* not there: the folder above it */ }
+    if (path.dirname(at) === at) return dir;
+    below.unshift(path.basename(at));
+  }
+}
+
+/**
+ * What git says when it refuses to work in the scratch folder, or null: asked to make a repository in a folder of it, by its
+ * path as the fixtures name one, and to read it. On a network share git refuses a repository it made there as another
+ * account's, and by a path written with the long-path prefix it makes none; the folder's names show neither, so every test
+ * that made a repository failed, with no cause named in the red summary (round 6, 2026-12-23, finding 8). Only a line that
+ * names the folder is git's refusal of it: a git that is not there, or broken for a cause of its own, stops no run here.
+ */
+export function gitRefusesScratch() {
+  const dir = tempDir('fp-selftest-git-');
+  const repo = path.join(dir, 'repo');
+  for (const [args, cwd] of [[fixtureInitArgs(repo), dir], [['status', '--porcelain'], repo]]) {
+    const asked = spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 20_000, windowsHide: true });
+    const said = asked.error || asked.status === 0 ? [] : String(asked.stderr).split(/\r?\n/);
+    const refusal = said.find((line) => line.includes(path.basename(dir)));
+    if (refusal) return refusal.trim();
   }
   return null;
 }

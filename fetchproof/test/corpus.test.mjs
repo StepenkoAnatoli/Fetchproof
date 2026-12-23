@@ -6544,7 +6544,10 @@ test('captures behind a junction Node reads as a folder are outside: the corpus 
 // named as it is spelled, since no other volume is the suite's to link to: for a junction `lstat` sees as a link, and for
 // one whose target is spelled in the device form - which Node reads as a plain folder, and which, led to another volume,
 // `stat` finds on another volume than the folder above it. On Windows where the share answers; elsewhere, and where it
-// does not, the project's own spelling, where the link leads out by its real path and the same is asked of it.
+// does not, the project's own spelling, where the link leads out by its real path and the same is asked of it. The share
+// is spelled by the system's own name for the folder: Windows CI hands out its temp folder by a short name (`RUNNER~1`),
+// and under a root so spelled the link's name as spelled is not the system's, so it is `outside` - refused as well, and
+// this test was red there (found beside round 6 of the review of the tests and harness, 2026-12-23).
 test('from a working folder spelled as the share of its drive, a link the system names by its own name is not known: the corpus indexes no capture behind it, evidence-context reads none, packaging refuses them, and the rule calls it unresolved', async () => {
   const { leadsOut } = await import('../lib/core.mjs');
   const { evidenceContext } = await import('../lib/evidence-context.mjs');
@@ -6571,7 +6574,8 @@ test('from a working folder spelled as the share of its drive, a link the system
     fs.cpSync(raw, path.join(away, 'raw'), { recursive: true });
     fs.rmSync(raw, { recursive: true, force: true });
     fs.symlinkSync(spell(path.join(away, 'raw')), raw, windows ? 'junction' : 'dir');
-    const share = windows ? [`${BS}${BS}localhost`, `${path.resolve(dir)[0]}${String.fromCharCode(36)}`, path.resolve(dir).slice(3)].join(BS) : '';
+    const named = native(dir);
+    const share = windows ? [`${BS}${BS}localhost`, `${named[0]}${String.fromCharCode(36)}`, named.slice(3)].join(BS) : '';
     const root = share && fs.existsSync(share) ? share : dir;
     const linked = resolve(root, PATHS.raw);
     const atOrUnder = (p) => {

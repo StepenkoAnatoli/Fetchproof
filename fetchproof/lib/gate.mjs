@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { PATHS, resolve, exists, isRegularFile, presence, readJson, readText, readTextOrAbsent, sha256File, tempBase, foldLineEndings } from './core.mjs';
+import { PATHS, resolve, exists, isRegularFile, presence, readJson, readText, readTextOrAbsent, sha256File, tempBase, foldLineEndings, envWithout, PATHSPEC_SWITCHES } from './core.mjs';
 import { GATE_MARKERS, TEMPLATE_DIR } from './scaffold.mjs';
 import { runPreflight, verdictContext, readGateState, fixCommand } from './preflight.mjs';
 import { readCorpus, ledgerOf, traceOf, rawPath } from './corpus.mjs';
@@ -282,10 +282,7 @@ export function trackedContracts(top, { run = gitCapture } = {}) {
   // The pattern is magic on purpose. GIT_LITERAL_PATHSPECS=1 (or GIT_NOGLOB_PATHSPECS) in the
   // committer's environment made it match nothing - an empty list, not a failure - and judging
   // below the top level turned itself off (second review of #309, 2026-10-18).
-  const env = { ...process.env };
-  delete env.GIT_LITERAL_PATHSPECS;
-  delete env.GIT_NOGLOB_PATHSPECS;
-  const text = run(['ls-files', '-z', '--', `:(glob)**/${PATHS.discovery}`], { cwd: top, env });
+  const text = run(['ls-files', '-z', '--', `:(glob)**/${PATHS.discovery}`], { cwd: top, env: envWithout(PATHSPEC_SWITCHES) });
   if (typeof text !== 'string') return null;
   return text.split('\0').filter((name) => name.endsWith(`/${PATHS.discovery}`))
     .map((name) => name.slice(0, -(PATHS.discovery.length + 1)));
@@ -317,9 +314,19 @@ export function loadGateConfig(root) {
   };
 }
 
+/**
+ * Whether a staged path is one of `dirs` or below one. A declared folder is read as the path it spells - `./src`, `src/` and
+ * `src` are one folder, and `.` is the whole project - as the staged path is; left as declared, `.` and `./src` matched
+ * nothing, and the map rule was off without a word (found 2026-12-23; ADR-0294). A folder outside the project
+ * (`..`, an absolute path) holds no staged path, and an empty string names no folder.
+ */
 function withinAny(pathName, dirs) {
-  const normalized = String(pathName).split('\\').join('/').replace(/^\.\//, '');
-  return dirs.some((dir) => normalized === dir || normalized.startsWith(`${dir.replace(/\/$/, '')}/`));
+  const slashed = (name) => name.split('\\').join('/');
+  const staged = slashed(String(pathName)).replace(/^\.\//, '');
+  return dirs.some((dir) => {
+    const folder = dir === '' ? dir : path.posix.normalize(slashed(dir)).replace(/\/$/, '');
+    return folder === '.' || staged === folder || staged.startsWith(`${folder}/`);
+  });
 }
 
 /**
@@ -462,8 +469,7 @@ const REPOSITORY_LOCATION = Object.freeze(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMM
  */
 export function runSuiteHere(root, { timeout = suiteBudgetMs() } = {}) {
   const resultFile = path.join(tempBase(), `fp-suite-${process.pid}-${Date.now()}.json`);
-  const env = { ...process.env, FETCHPROOF_RESULT_FILE: resultFile, FETCHPROOF_ALLOW_UNSUP: '1' };
-  for (const name of REPOSITORY_LOCATION) delete env[name];
+  const env = { ...envWithout(REPOSITORY_LOCATION), FETCHPROOF_RESULT_FILE: resultFile, FETCHPROOF_ALLOW_UNSUP: '1' };
   // The harness's seams - FETCHPROOF_TEST_NO_PYTHON, FETCHPROOF_TEST_NO_SYMLINK, FETCHPROOF_TEST_NODE_VERSION - make a run
   // describe a host this one is not, and the runner keeps them for a run that asks (ADR-0123). One left in the
   // committer's shell reached this run: each test it covers - every Python test, or every file-symlink one - was UNSUP
@@ -471,10 +477,12 @@ export function runSuiteHere(root, { timeout = suiteBudgetMs() } = {}) {
   // phase-2 review of the tests and harness, round 5, 2026-11-27, finding 3; ADR-0120, amended 2026-11-27). Every
   // FETCHPROOF_TEST_* name goes, in any letter case - Windows reads `fetchproof_test_no_python` as the seam - but the
   // watchdog, FETCHPROOF_TEST_TIMEOUT, the operator's setting for how long a test may take on this host. A test that
-  // needs a seam sets it for its own child.
+  // needs a seam sets it for its own child. A git trace the committer asked for - GIT_TRACE and its kin - goes the same
+  // way: nothing here reads what this run prints, and on Windows the trace on a test's git stderr ended the runner before
+  // it reported, "crashed" to this gate (round 6, 2026-12-23, finding 5; ADR-0120, amended 2026-12-23).
   for (const name of Object.keys(env)) {
     const asRead = name.toUpperCase();
-    if (asRead.startsWith('FETCHPROOF_TEST_') && asRead !== 'FETCHPROOF_TEST_TIMEOUT') delete env[name];
+    if ((asRead.startsWith('FETCHPROOF_TEST_') && asRead !== 'FETCHPROOF_TEST_TIMEOUT') || asRead.startsWith('GIT_TRACE')) delete env[name];
   }
   try {
     // SIGKILL, not spawnSync's SIGTERM: the runner's harness listens for SIGTERM to remove its
@@ -618,9 +626,8 @@ export function runSuiteOnCommit(root, { top = null, git = gitCapture, tmp = tem
   // git reports the long one, so repo-hygiene's tests would not know the scratch for the repository
   // it is, and would return early - green, and silent.
   try { scratch = fs.realpathSync.native(scratch); } catch { /* the name as made */ }
-  // The scratch is its own repository: the hook's GIT_DIR and GIT_INDEX_FILE must not reach it.
-  const env = { ...process.env };
-  for (const name of REPOSITORY_LOCATION) delete env[name];
+  // The scratch is its own repository: the hook's GIT_DIR and GIT_INDEX_FILE must not reach it, in any letter case.
+  const env = envWithout(REPOSITORY_LOCATION);
   // checkout-index runs the smudge filters the machine's config defines. git-lfs, for an object the
   // clone does not hold, went to the network from the commit hook and then blocked; its own switch
   // leaves the pointer, as a clone made with it does (review of PR #430). The suite's env is its own.
@@ -686,7 +693,7 @@ export function suiteBreach(root, stagedPaths, { top = null, run = () => runSuit
   if (announce) announce();
   const result = run();
   if (!result) {
-    return { rule: SUITE_RULE, detail: 'the suite was run and the runner produced no result - it crashed before reporting', fix };
+    return { rule: SUITE_RULE, detail: 'the suite was run and the runner produced no result - it refused to start, or crashed before reporting, and its own output says why', fix };
   }
   if (result.unbuilt) {
     // As an index the gate cannot read blocks (ADR-0024): a suite not run on the commit is not green.
@@ -714,11 +721,20 @@ export function suiteBreach(root, stagedPaths, { top = null, run = () => runSuit
       fix,
     };
   }
-  // No failure, and still not a pass: the runner's own last check (the README's test count
-  // against the run) exits 1 with the suite green. Its output names what to fix.
+  // No failure, and still not a pass: tests this host could not run, which the runner waives for this run unless CI is
+  // set (ADR-0108), or its own last check (the README's test count against the run), which exits 1 with no test failed.
+  // Of the first the gate had said "every test passed", and named the count (the phase-2 review of the tests and harness,
+  // round 6, 2026-12-23, finding 1). The runner's output names what to fix.
   const exit = result.exit === undefined ? 0 : Number(result.exit);
   if (exit !== 0) {
-    return { rule: SUITE_RULE, detail: `every test passed and the runner still exited ${exit} - run it and read its last lines (a stale test count in ${KIT_DIR}/README.md exits 1 on a green run)`, fix };
+    if (unsupported && Number(result.blocking) > 0) {
+      return {
+        rule: SUITE_RULE,
+        detail: `no test failed, and ${unsupported} test${unsupported === 1 ? '' : 's'} could not run on this host, which is no pass while CI is set, as it is in this shell (ADR-0108)`,
+        fix: `unset CI for the commit, or give this host what those tests need (node ${KIT_DIR}/bin/selftest.mjs names it), then commit again; git commit --no-verify overrides, and records nothing - say so in your reply`,
+      };
+    }
+    return { rule: SUITE_RULE, detail: `no test failed and the runner still exited ${exit} - run it and read its last lines (a stale test count in ${KIT_DIR}/README.md exits 1 with no test failed)`, fix };
   }
   // Green, on an index that is no longer the commit's: what was staged during the run was not tested.
   if (result.indexChanged) {
@@ -1576,9 +1592,7 @@ function evidenceMovedTo(root, stagedPaths, headText, { run = gitCapture } = {})
  * that folder; git cannot combine literal with the other three, so they are dropped.
  */
 function literalPathspecs() {
-  const env = { ...process.env, GIT_LITERAL_PATHSPECS: '1' };
-  for (const name of ['GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS']) delete env[name];
-  return env;
+  return { ...envWithout(PATHSPEC_SWITCHES), GIT_LITERAL_PATHSPECS: '1' };
 }
 
 /**

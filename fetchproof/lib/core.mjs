@@ -195,6 +195,21 @@ export function tempFreeSpace() {
   }
 }
 
+/** git's four switches for how it reads every pathspec (git(1)): under the first, `:(exclude)` and a glob are plain names. */
+export const PATHSPEC_SWITCHES = Object.freeze(['GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS']);
+
+/**
+ * A copy of `env` without `names`, which are given in upper case and removed in any letter case, as Windows reads a name.
+ * A copy of the environment is a plain object, whose `delete` takes the one spelling it is given, and git there reads a
+ * `git_dir` left in it as GIT_DIR: the commit gate built its scratch over the committer's own repository, and the
+ * scratch's `git init` made that repository bare (found beside finding 3 of the phase-2 review of the tests and harness,
+ * round 6, 2026-12-23). Elsewhere such a name is one nothing reads, so the rule is one rule everywhere.
+ */
+export function envWithout(names, env = process.env) {
+  const gone = new Set(names);
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !gone.has(name.toUpperCase())));
+}
+
 /**
  * Does `abs` REALLY land inside `root`, with every symlink on both sides resolved?
  * (ADR-0076.) `isInside` compares spellings; git stores symlinks, so a cloned corpus can

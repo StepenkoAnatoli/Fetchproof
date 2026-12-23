@@ -5,6 +5,35 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: seven tests that one platform alone could run, which left no CI leg able to pass, assert on the other
+  platform too; the suite finds the Python that python.org's install manager put in the operator's profile, and never
+  installs one; more of git's names leave the run, in every spelling Windows holds; a temp folder git will not work in
+  is refused by its real name or in git's own words; under a lower-case `git_dir` the commit gate no longer builds its
+  scratch over the committer's own repository; auto-collect reads git's answer from its standard output alone; and a
+  code path declared as `.` or `./src` is guarded** (the phase-2 review of the tests and harness, round 6, 2026-12-23,
+  findings 1 to 10, and what was found beside them; ADR-0123, ADR-0120, ADR-0108 and ADR-0151 amended, ADR-0294). Six
+  hook tests and a doctor test reported UNSUP on every Linux leg or on the Windows one, and CI never waives that; each
+  makes an assertion its other platform can make now, and a test refuses the next one that asks which platform this is
+  as a capability. Six tests expected the temp folder by its long name and were red where Windows hands it out by a
+  short one, as CI does. The run moves LOCALAPPDATA, where that install manager finds its Pythons: at its default the
+  suite installed one into the scratch home, and with that off every Python test was UNSUP "no python on PATH", which
+  the commit gate waives, so a commit with a red Python test was allowed. Python is looked for once, before the home
+  moves, and each test is given its own path. A name exported in two spellings was removed in one, and a fixture's
+  commit went into the repository the other named; git 2.11 to 2.39 list GIT_INTERNAL_SUPER_PREFIX, so there the suite
+  was red; and `git --literal-pathspecs commit`, as Magit commits, had a kit commit refused for tests that are green by
+  hand. The temp folder is judged where the scratch goes - the platform default, for one inside the checkout - and by
+  its real name too, and git is asked to make a repository there and read it: through a junction, a short name, a
+  network share or a long-path prefix the fixtures' git steps failed, and no cause was named. The gate dropped git's
+  repository names from a copy of the environment by their exact spelling, and git on Windows reads `git_dir`: the
+  scratch's `git init` left the committer's repository bare. The gate also says how many tests could not run where CI
+  is set, where it said that every test passed, and that a runner with no result may have refused to start. A trace or
+  a warning git wrote beside its answer hid the project from auto-collect, or made a clean `research/` read as
+  uncommitted work; a project folder of more than 260 characters ended the panel on Windows; and under
+  GIT_LITERAL_PATHSPECS a refusal whose commit had failed once was never delivered. The map rule took a leading `./`
+  off a staged path and not off the declared folder. Preflight's verdicts do not move; the commit gate's do, for a
+  project that declares `.` or such a spelling, and on Windows under one of git's names in lower case. Twelve tests
+  more, offline.
+
 - **Docs: the operator pages, the map and the ADR records say what the code does** (the phase-2 review of the docs,
   2026-12-23, findings 1 to 38). The GitHub token's permission is said to allow what GitHub's page lists for it, not only
   to start a run and read it. A re-run pays again for a capture older than `refreshDays` and for each search whose
