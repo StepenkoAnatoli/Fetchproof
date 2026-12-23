@@ -31,7 +31,7 @@ The role is machine config - `role: "collector" | "builder"` in
 | holds | the Firecrawl key when using that route; none for a chosen keyless route | no collection key required, no Firecrawl egress |
 | runs | `decompose.mjs`, `research.mjs` | `handoff.mjs`, `preflight.mjs`, the build |
 | absent Firecrawl CLI/auth is | a **FAIL** for an unchosen or Firecrawl route; passes those findings for an explicitly chosen keyless route | expected: this machine does not collect |
-| must | push `research/`, with the ledger `research/raw/.fetches.jsonl` added by name | **not collect** - the collection CLIs refuse (exit 2) |
+| must | push `research/`, with the ledger `research/raw/.fetches.jsonl` added by name, and the files the scaffold wrote beside it (`.gitattributes`, `.gitignore`, `AGENTS.md`, `START_HERE.md`, `docs/ARCHITECTURE.md`) | **not collect** - the collection CLIs refuse (exit 2) |
 
 **If you are on a builder machine and there is no brief: you do not collect.** A page
 fetched by hand is not evidence in this kit, and a builder that "re-collects" a missing
@@ -45,9 +45,10 @@ node "{{KIT}}/bin/handoff.mjs"
 
 The remedy depends on the cause, and the command says which: something that did not
 travel is the collector's to push (`git add research/` then `git add -f research/raw/.fetches.jsonl`,
-the ledger by name - `-f` on the whole folder also commits the machine-local logs);
-a corpus that travelled whole and was rewritten on checkout here is fixed **here**, with
-`.gitattributes`, and costs no credits.
+the ledger by name - `-f` on the whole folder also commits the machine-local logs - and the
+scaffold's files beside it); a corpus that travelled whole and was rewritten on checkout here
+is fixed **here**, with the commands handoff prints, and costs no credits. The
+`.gitattributes` line is only the first step: alone it rewrites nothing.
 
 A Git builder-request result marked `collected` delivers captures, not completed
 review. The builder reads and judges; the collector records Findings, unknown closures,
@@ -71,12 +72,14 @@ something else. An existing corpus about another topic is the signal doing its j
 
 ## Resuming after an interruption: resume, do not restart
 
-The gate is a pure function of repository state, so orient from disk before touching
-anything. `doctor.mjs` and preflight answer *where this project is*; the last commit
-report and `docs/ARCHITECTURE.md` say *what was happening and why*; `git status` answers
-what is unfinished, and its uncommitted changes are the interrupted task - partial and
-unverified, work in progress, never state to trust. The corpus is already collected and
-spent credits are not spent again.
+The gate judges the project's files, not what a session remembers, so orient from disk
+before touching anything. `doctor.mjs` and preflight answer *where this project is*; the
+last commit report and `docs/ARCHITECTURE.md` say *what was happening and why*; `git
+status` answers what is unfinished, and its uncommitted changes are the interrupted task -
+partial and unverified, work in progress, never state to trust. The corpus is already
+collected, and a capture no older than the plan's `refreshDays` (30 unless changed) is
+reused. A search is not: it is asked again on every run, and Firecrawl charges for it
+again, until every unknown its `why` names is `CLOSED`.
 
 ## Rule 1 - research first, then build
 

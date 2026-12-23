@@ -1,6 +1,6 @@
 # ADR-0190 - The kit vendors lead-orchestrator 2.0, and break-test's parallel-shell lesson
 
-- **Date:** 2026-10-22
+- **Date:** 2026-10-22 (amended 2026-12-23, below)
 - **Status:** accepted
 - **Area:** `fetchproof/skills/lead-orchestrator/` (`SKILL.md` and its references),
   `fetchproof/skills/break-test/SKILL.md` and `references/probe-recipes.md`, one pointer in
@@ -179,3 +179,23 @@ break-test):
   auto-build before ADR-0146 fixed it.
 - The owner prefers to ship 2.0's own integration reference. Its content is in the 2026-10-22
   backup.
+
+## Amendment, 2026-12-23 - five received files say what a second run pays for again, or print a command on one line
+
+lead-orchestrator's `SKILL.md`, `references/agent-briefs.md` and `references/run-ledger.md`, and
+subproject-discovery's `SKILL.md`, said that credits spent are never paid for twice, or that cached pages are
+never fetched twice. The kit reuses a capture no older than the plan's `refreshDays`, and asks a search again,
+for which Firecrawl charges again, until every unknown its `why` names is `CLOSED` (ADR-0127): the words were
+untrue of a resume and of a second run alike (the phase-2 review of the docs, round 2, 2026-12-23, finding 2).
+They say now what is reused and what is paid for again. The researcher's brief also names the files the
+scaffold writes beside `research/` among what is committed (finding 18).
+
+subproject-discovery's and gap-audit's `SKILL.md` printed `new-project.mjs` over two lines joined by a backslash,
+which continues a line in an sh alone; it is one line (finding 6's class).
+
+Decision 1's "Nothing else is changed" and its "The other three are byte-identical to the account copy and carry
+none" no longer hold for `references/run-ledger.md`, which carries a notice now. Each of the five files' notices,
+and `NOTICE`, name the change; the baselines recorded above stand.
+
+Rejected: leaving the received words to the kit's own note beside lead-orchestrator. An agent reads the sentence
+where it stands.

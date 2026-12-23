@@ -74,6 +74,13 @@ export function satisfies(adapter, shape) {
 // `isSearchOnly` because both are a transport's own capability, asked of any provider.
 export const canSearch = (provider) => typeof provider?.search === 'function' && provider?.name !== firecrawl.ANONYMOUS_NAME;
 
+/**
+ * Who answers the searches of a run that fetches with this transport: the transport itself, or the keyless route for
+ * one that cannot search (ADR-0088). One rule for `selectSearch`, which picks a run's search side, and for a run that
+ * goes on with a fallback after its credits ran out (`credits.mjs`, ADR-0295).
+ */
+export const searcherFor = (transport) => (canSearch(transport) ? transport : httpKeyless);
+
 export function isSearchOnly(adapter) {
   if (Array.isArray(adapter?.CONTRACTS)) {
     return adapter.CONTRACTS.includes('search') && !adapter.CONTRACTS.includes('fetch');
@@ -181,9 +188,11 @@ export const SEARCH_KEY = Object.freeze({
  * The SEARCH side, resolved independently and by the same ladder: explicit flag,
  * environment, machine config, then auto-detect.
  *
- * Auto-detect has exactly one rule, and it is the conservative one (FR-5): a SerpAPI key
- * wins, otherwise the search side IS the fetch provider. With no key configured, nothing
- * about a run changes. An opt-in that alters the default is not an opt-in.
+ * Auto-detect has exactly one rule, and it is the conservative one (FR-5): with a SerpAPI
+ * key each search is asked of SerpAPI AND of the fetch provider, without one of the fetch
+ * provider alone. With no key configured, nothing about a run changes. An opt-in that
+ * alters the default is not an opt-in. A fetch provider that cannot search hands its
+ * share to the keyless route (`searcherFor`).
  */
 export function selectSearch({ explicit = '', env = process.env, config = null, fetchSide = null,
   probe = probeFirecrawl } = {}) {
@@ -194,8 +203,9 @@ export function selectSearch({ explicit = '', env = process.env, config = null, 
   // CLI with no key, which Firecrawl still lets scrape but no longer lets search ("Alexandria
   // requires a Firecrawl API key with access enabled.", CLI 1.24.6, found 2026-10-01 by a cold
   // trial: every search of a fresh keyless project failed). The keyless route searches for it.
-  const searchless = typeof side.adapter?.search !== 'function' ? `${side.name} does not search`
-    : side.name === firecrawl.ANONYMOUS_NAME ? `${side.name} cannot search without a key` : '';
+  const searcher = searcherFor(side.adapter);
+  const searchless = searcher === side.adapter ? ''
+    : typeof side.adapter?.search !== 'function' ? `${side.name} does not search` : `${side.name} cannot search without a key`;
 
   if (asked) {
     const adapter = Object.hasOwn(SEARCH_PROVIDERS, asked) ? SEARCH_PROVIDERS[asked] : undefined;
@@ -252,12 +262,11 @@ export function selectSearch({ explicit = '', env = process.env, config = null, 
     // The partner must be able to search: a fetch-only transport (the browser) hands its
     // share to the keyless route, as the no-key branch below does. Put on the search side,
     // it crashed the first live browser run (2026-09-29).
-    const partner = searchless ? httpKeyless : side.adapter;
-    const partnerName = partner === side.adapter ? side.name : httpKeyless.name;
+    const partnerName = searchless ? searcher.name : side.name;
     return {
       name: serpapi.name,
       adapter: serpapi,
-      adapters: [serpapi, partner],
+      adapters: [serpapi, searcher],
       why: `a SerpAPI key is configured - searching on its own meter AND with ${partnerName}, merged by rank`,
       searchOnly: true,
       merged: true,
@@ -267,9 +276,9 @@ export function selectSearch({ explicit = '', env = process.env, config = null, 
   // A fetch provider that cannot search hands its searches to the keyless route.
   if (searchless) {
     return {
-      name: httpKeyless.name,
-      adapter: httpKeyless,
-      why: `${searchless} - searching with ${httpKeyless.name}`,
+      name: searcher.name,
+      adapter: searcher,
+      why: `${searchless} - searching with ${searcher.name}`,
       searchOnly: false,
     };
   }

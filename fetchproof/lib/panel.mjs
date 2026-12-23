@@ -92,7 +92,8 @@ export function projectTopic(project) {
  * The builder is any AI agent or a person, on another machine; this text is
  * pasted to it. It restates the kit's rule, not a new one: the collector collects, the
  * builder builds, and a missing fact goes back to the collector (AGENTS.md, ADR-0010).
- * Commands are spelled for the standard install, because the text travels (ADR-0050).
+ * Commands are spelled for the standard install, because the text travels (ADR-0050), and each is one line with no
+ * comment after it, which cmd.exe would hand to the command.
  *
  * The topic is plan.json's, which a builder's request (`topic`, through auto-collect) or a clone writes, and it is named
  * as `printableLine` prints it, as every other printer of a topic does. It was named raw, so a topic holding U+2028
@@ -108,17 +109,16 @@ export function builderInstructions({ topic = '', brief = false } = {}) {
     'On the collector (this machine), verify handoff, preflight PASS, and reviewed research:',
     `  ${homeCommand('handoff.mjs')}`,
     `  ${homeCommand('preflight.mjs')}`,
-    `  ${homeCommand('brief.mjs', '--state')}  # must say authored; inspect its judged sections and current inputs`,
+    `  ${homeCommand('brief.mjs', '--state')}`,
+    '  The last must say authored; inspect its judged sections and current inputs.',
     '  Check that the map is classified, Findings are rewritten, and the authored brief is complete.',
     '  A stamped brief must match the current corpus; the existing unstamped compatibility still applies.',
     'After those checks succeed, commit and push the corpus, with the files new-project.mjs wrote beside it (leave out any the project does not have). Replace the report placeholders with observed results:',
     '  git add .gitattributes .gitignore AGENTS.md START_HERE.md docs/ARCHITECTURE.md research/',
     '  git add -f research/raw/.fetches.jsonl',
-    '  git commit -m "research: corpus and brief" \\',
-    '    -m "what changed: collected corpus and builder brief" \\',
-    '    -m "why: complete the phase-one handoff" \\',
-    '    -m "what you verified: <actual commands/results, labeled verified, untested or expected>" \\',
-    '    -m "what you got wrong: <record the correction and proof, or nothing to report>"',
+    // One line, for PowerShell, cmd.exe and sh alike: a backslash continues a line in an sh alone, and over five lines
+    // the other two committed nothing, then pushed nothing (the phase-2 review of the docs, round 2, 2026-12-23, finding 6).
+    '  git commit -m "research: corpus and brief" -m "what changed: collected corpus and builder brief" -m "why: complete the phase-one handoff" -m "what you verified: <actual commands/results, labeled verified, untested or expected>" -m "what you got wrong: <record the correction and proof, or nothing to report>"',
     '  git push',
   ];
   const builder = [

@@ -75,10 +75,13 @@ This file is the reference: every command, the artifact format, the transports.
 ## Install
 
 ```
-node fetchproof/bin/install.mjs          # deploy to ~/.agents/fetchproof + the skill root(s)
-node fetchproof/bin/install-hooks.mjs    # the commit gate and the edit-time gate
-node fetchproof/bin/doctor.mjs           # stop at READY
+node fetchproof/bin/install.mjs
+node fetchproof/bin/install-hooks.mjs
+node fetchproof/bin/doctor.mjs
 ```
+
+The first deploys the kit to `~/.agents/fetchproof` and the skill root(s), the second installs the
+commit gate and the edit-time gate, and the third says what is missing: stop at `READY`.
 
 On a machine that builds rather than collects, say so once:
 
@@ -94,23 +97,37 @@ skills may run here - a builder is never routed to one that collects.
 
 The project is the **current working directory**. The kit takes no project argument.
 
-```
-node "$HOME/.agents/fetchproof/bin/new-project.mjs" . --topic "<topic>"                # the canonical shape
-node "$HOME/.agents/fetchproof/bin/decompose.mjs"                                     # phase 0: the map of the project's topic, statuses blank
-                                                             # then YOU mark COVERED/DISMISSED/GAP,
-                                                             # write the unknowns into research/DISCOVERY.md
-                                                             # and the queries/urls into research/plan.json
-node "$HOME/.agents/fetchproof/bin/prior.mjs" "<what you expect>"                      # optional, and only possible NOW
-node "$HOME/.agents/fetchproof/bin/research.mjs"                                       # collect (spends credits)
-node "$HOME/.agents/fetchproof/bin/preflight.mjs"                                      # do not build until PASS
-node "$HOME/.agents/fetchproof/bin/brief.mjs"                                          # the phase-1 -> phase-2 handoff
-node "$HOME/.agents/fetchproof/bin/audit.mjs" --zip                                    # one pasteable attachment
-```
-
-On a builder machine, the first command is instead:
+The canonical shape, then phase 0, the map of the project's topic with its statuses blank:
 
 ```
-node "$HOME/.agents/fetchproof/bin/handoff.mjs"     # did the corpus arrive whole?
+node "$HOME/.agents/fetchproof/bin/new-project.mjs" . --topic "<topic>"
+node "$HOME/.agents/fetchproof/bin/decompose.mjs"
+```
+
+Then **you** mark every row COVERED, DISMISSED or GAP, and write the unknowns into
+`research/DISCOVERY.md` and the queries and urls into `research/plan.json`. Registering what you
+expect is optional, and only possible now, before the first page. The second line collects, and
+spends credits:
+
+```
+node "$HOME/.agents/fetchproof/bin/prior.mjs" "<what you expect>"
+node "$HOME/.agents/fetchproof/bin/research.mjs"
+```
+
+Do not build until the gate says `PASS`. Then draft the phase-1 to phase-2 handoff, and, when you
+want one, a single attachment to paste:
+
+```
+node "$HOME/.agents/fetchproof/bin/preflight.mjs"
+node "$HOME/.agents/fetchproof/bin/brief.mjs"
+node "$HOME/.agents/fetchproof/bin/audit.mjs" --zip
+```
+
+On a builder machine the first command is instead the one that asks whether the corpus arrived
+whole:
+
+```
+node "$HOME/.agents/fetchproof/bin/handoff.mjs"
 ```
 
 ## Every command
@@ -134,7 +151,7 @@ node "$HOME/.agents/fetchproof/bin/handoff.mjs"     # did the corpus arrive whol
 | `install.mjs` | deploy (`--dry-run`, `--into <project>`) |
 | `install-hooks.mjs` | the two gates and the machine's role and posture |
 | `panel.mjs` | the desktop panel: a page on 127.0.0.1 for keys, doctor, update, the topic and the builder hand-off (`--project`, `--port`, `--no-open`); collects only a builder's request, by auto-collect, on a collector (ADR-0147, ADR-0148) |
-| `researcher-release.mjs` | release evidence (`validate`, `conform`, `fi-validate`), read-only |
+| `researcher-release.mjs` | release evidence (`validate`, `conform`, `fi-validate`), read-only but for `fi-validate --report` |
 | `path-authority.mjs` | Git-origin path-authority snapshots (`conform`, `validate`), read-only |
 | `ledger-conformance.mjs` + `.py` | qualification-ledger vectors, in two languages |
 | `fi-sidecar-conformance.mjs` + `.py` | FI sidecar and manifest vectors, in two languages |
@@ -229,9 +246,7 @@ person with an unzip tool all read the same way. See
 [ADR-0032](https://github.com/StepenkoAnatoli/Fetchproof/blob/main/docs/adr/0032-one-artifact-contract-for-every-consumer.md).
 
 ```
-node fetchproof/bin/artifact.mjs create --root . \
-  --repository OWNER/REPO --ref main --commit <sha40> \
-  --workflow collect.yml --run-id <workflow_run_id>
+node fetchproof/bin/artifact.mjs create --root . --repository OWNER/REPO --ref main --commit <sha40> --workflow collect.yml --run-id <workflow_run_id>
 
 node fetchproof/bin/artifact.mjs validate --file fetchproof-corpus-v1-<ref>.zip --json
 ```
@@ -352,9 +367,11 @@ end, where the corpus exists, and is carried by `buildAuthorized` - not by a but
 required reviewer would also make autonomous dispatch impossible, which is the point of
 having a collector at all.
 
-**What bounds the spend instead:** `max_pages` (1-25 per run), the depth tier, and the
-vendor account cap, which returns HTTP 402 at zero rather than billing over. Worst case is
-a month's allowance, not an open-ended bill.
+**What bounds the spend instead:** `max_pages` (1-25 per run) and the depth tier for the pages,
+and the vendor account cap, which returns HTTP 402 at zero rather than billing over. Searches
+come on top, one for each query: two credits for every ten results, and the run asks for three
+times `max_pages`, ten at least, so up to 16 credits a search at 25. Worst case is a month's
+allowance, not an open-ended bill.
 
 **What you accept:** anyone with write access - or any token carrying `actions: write` -
 can spend credits unattended, up to that cap. If that trade stops being right, add required
@@ -396,8 +413,9 @@ keyless route (`transport: http-keyless`) needs neither.
 
 **A missing credential refuses; it never degrades.** A keyless corpus would be a measurably
 worse one under the same artifact name. An account that runs out of credits mid-run is
-different: `collect.yml` passes `--fallback` (ADR-0129), the remaining pages come through a
-free transport, each capture's ledger entry names its transport, and preflight warns.
+different: `collect.yml` passes `--fallback` (ADR-0129), so what Firecrawl then refuses goes to a
+free route, a search to `http-keyless` and a page to `browser` or `http-keyless` (ADR-0295). Each
+capture's ledger entry names its transport, and preflight warns.
 
 **`client_ref` is public.** If you pass one it becomes the run name *and* the artifact
 name, both readable by anyone who can read the repository. Use an opaque job id
@@ -462,15 +480,17 @@ it vanishes with the run that produced it. Anything that must persist gets commi
 Three adapters behind one seam, chosen by `--transport`, `FETCHPROOF_TRANSPORT`, the machine
 config, or a probe:
 
-- **`firecrawl-cli`** — metered, spawned as an argv array with no shell.
+- **`firecrawl-cli`** — metered, spawned as an argv array with no shell. The `.cmd` npm installs on Windows runs under `cmd.exe`, and an argument holding a character `cmd.exe` acts on is refused first.
 - **`http-keyless`** — no key, no credits, grades its own capture completeness honestly. A page on the web may not redirect it into this machine's network - loopback, private or link-local addresses - unless the URL you asked for was internal itself; `FETCHPROOF_ALLOW_INTERNAL_REDIRECTS=1` lifts that (ADR-0110).
 - **`browser`** — a local Chromium or Chrome renders the page (`--transport browser`); free, reads pages built by JavaScript or refused to non-browser clients; fetch only (ADR-0088).
 
 When Firecrawl's credits run out mid-run, a local run stops, reports what is left as
 `uncollected`, prints the decision and exits 2 (ADR-0129): top up and run the same command,
-or run it with `--fallback`, which switches the rest of the run to `browser` when a browser
-is installed, else `http-keyless`, each capture's ledger entry naming the transport that
-fetched it (ADR-0086). The unattended collectors pass `--fallback`. Tavily is not a fallback: its terms
+or run it with `--fallback`, which fetches the rest through `browser` when a browser is
+installed, else `http-keyless`, each capture's ledger entry naming the transport that fetched it
+(ADR-0086). The searches Firecrawl would have answered go to `http-keyless`, since `browser` does
+not search (ADR-0295); SerpAPI and SearXNG are asked as before. The unattended collectors pass
+`--fallback`. Tavily is not a fallback: its terms
 reserve training on what is sent (C-6, re-checked 2026-09-28). A Firecrawl scrape is a live fetch: the adapter passes `--max-age 0`, because the vendor otherwise answers from a copy up to two days old; a cached answer, if one is sent anyway, is recorded in the capture's front matter and the ledger entry as `cacheState` and `cachedAt` (ADR-0139). Beside each capture the collector keeps the text it was converted from, `<capture>.source.html`, named and hashed in the same ledger entry (ADR-0140), so a conversion can be checked or redone later; it is never cited or graded itself.
 
 ## What is built
@@ -498,9 +518,10 @@ be on this machine, and it was ported module by module under
 
 Every one of them is **read-only and offline**. No validator opens a socket, spawns a
 shell, calls `eval`, or reads an environment variable — so none of them can use a
-credential even by accident. The single exception is deliberate and narrow:
-`property-replay` writes a captured failure with `flag: 'wx'` (`O_EXCL`), so a second
-failure on the same seed cannot overwrite the first.
+credential even by accident. Two writes exist, each deliberate and narrow. `fi-validate
+--report` writes its report where you say. And the property suite, when a seed fails, writes
+that seed with `flag: 'wx'` (`O_EXCL`), so a second failure on it cannot overwrite the first;
+`property-replay` only reads it back.
 
 ```
 node fetchproof/bin/researcher-release.mjs validate --root <records> --package R29 …
@@ -579,11 +600,13 @@ that a reviewer has to be able to re-run.
 ## Tests
 
 ```
-node fetchproof/bin/selftest.mjs            # all of it
-node fetchproof/bin/selftest.mjs gate hook  # just these files
+node fetchproof/bin/selftest.mjs
+node fetchproof/bin/selftest.mjs gate hook
 ```
 
-3208 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
+The first runs all of it, the second only the test files whose names hold `gate` or `hook`.
+
+3226 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
 the assertions settled (ADR-0021), and each test is raced against a watchdog
 (`FETCHPROOF_TEST_TIMEOUT`, default 60s; a test that says so is given up to ten periods). A
 child process the quote-search and lock-attempt tests wait for is given half of one, in whole

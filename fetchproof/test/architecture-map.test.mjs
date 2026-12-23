@@ -73,6 +73,34 @@ test('the map names no module that does not exist', () => {
     `the map names these files, and none of them exist:\n  ${phantom.join('\n  ')}`);
 });
 
+// The phase-2 review of the docs, round 2, 2026-12-23, finding 13: the map called lib/release/canonical.mjs optional, and
+// without it artifact.mjs, collect-remote.mjs and mcp-server.mjs do not load.
+test('the release files the map calls required are those a command outside the release layer loads', () => {
+  const importsOf = (file) => {
+    const code = fs.readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    // Static imports, and the list bin/gate.mjs loads inside its try.
+    return [...code.matchAll(/(?:\bfrom\s*|\bimport\s*|[[,]\s*)['"](\.\.?\/[^'"]+\.mjs)['"]/g)]
+      .map((m) => path.resolve(path.dirname(file), m[1])).filter((target) => fs.existsSync(target));
+  };
+  const loadedBy = (entry) => {
+    const seen = new Set([entry]);
+    for (const file of seen) for (const target of importsOf(file)) seen.add(target);
+    return [...seen].map((file) => path.relative(path.join(KIT_ROOT, 'lib'), file).split(path.sep).join('/'));
+  };
+  const commands = ['bin', 'hooks'].flatMap((dir) => fs.readdirSync(path.join(KIT_ROOT, dir)).filter((name) => name.endsWith('.mjs'))
+    .map((name) => ({ name, loads: loadedBy(path.join(KIT_ROOT, dir, name)) }))).filter(({ loads }) => !loads.includes('release-validator.mjs'));
+  const who = (file) => commands.filter(({ loads }) => loads.includes(file)).map(({ name }) => name);
+  assert.ok(commands.length >= 20 && who('gate.mjs').includes('gate.mjs'), `walked ${commands.length} commands - this test is looking in the wrong place`);
+
+  const text = map().replace(/\r\n/g, '\n');
+  const required = text.slice(text.indexOf('Release validation is a **separate path**')).split('The rest is')[0];
+  const named = [...new Set([...required.matchAll(/lib\/(release\/\w+\.mjs)/g)].map((m) => m[1]))].sort();
+  assert.deepEqual(named, libModules().filter((file) => file.startsWith('release/') && who(file).length).sort());
+  assert.deepEqual(who('release/order.mjs').length, commands.length, 'the map says every command loads release/order.mjs');
+  assert.deepEqual(commands.map(({ name }) => name).filter((name) => !who('release/json.mjs').includes(name)), ['disclosure.mjs']);
+  assert.deepEqual(who('release/schema.mjs').filter((name) => !required.includes(`\`${name}\``)), [], 'the map does not name who loads release/schema.mjs');
+});
+
 test('the inventory counts match the filesystem', () => {
   // Every number in the inventory is checkable, so it is checked. The test count is
   // deliberately absent from the map - selftest.mjs owns that one, because it is the only

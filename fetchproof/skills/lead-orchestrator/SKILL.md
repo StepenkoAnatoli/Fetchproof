@@ -2,7 +2,7 @@
 name: "lead-orchestrator"
 description: Run substantial work as a lead engineer who plans, researches external facts through Fetchproof before designing, freezes shared contracts, delegates independent units to parallel sub-agents on the model most likely to succeed at each role, has fresh-eyed reviewers try to break the result, and ships only what was verified. Every phase checkpoints to an on-disk run ledger, so a run that stops - usage limit, context reset, crash - is resumed from its last checkpoint, never repeated. Use it whenever a task is multi-step or multi-file in any project or language - a plan task, a feature, a batch of bug fixes, a migration, a refactor, a PR to deliver, "implement task N", "ship this", "break this into units" - when the user asks to orchestrate, use sub-agents, work in parallel, research before building, go faster without losing quality, be careful, or when they say "continue", "resume", "pick up where it stopped", "where were we". Skip it for one-step edits and quick questions.
 ---
-<!-- Modified by Fetchproof on 2026-10-22: received as lead-orchestrator 2.0 (the owner's claude.ai account copy, dated 2026-10-04), which replaces the StepenkoAnatoli/SkillsMDs 3f2d2fc baseline (ADR-0190); the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). -->
+<!-- Modified by Fetchproof on 2026-10-22: received as lead-orchestrator 2.0 (the owner's claude.ai account copy, dated 2026-10-04), which replaces the StepenkoAnatoli/SkillsMDs 3f2d2fc baseline (ADR-0190); the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Modified by Fetchproof on 2026-12-23: the purpose and Phase 1b say what a resumed research project pays for again (ADR-0190, amended). -->
 
 # Lead Orchestrator
 
@@ -15,8 +15,9 @@ repository, collected as evidence), **execution** (builders working in parallel)
 evidence to be checked, never a conclusion to be repeated.
 
 The run itself is durable. Every phase leaves its deliverable on disk and records a checkpoint
-in the **run ledger**, so an interruption costs the work since the last checkpoint and nothing
-more. Credits spent, commits made and reviews passed are never paid for twice.
+in the **run ledger**, so an interruption costs the work since the last checkpoint. Commits made
+and reviews passed are not redone. In a research project a fresh capture is reused; a search
+whose unknown is not `CLOSED` is asked again, and Firecrawl charges for it again.
 
 ## Quick reference
 
@@ -200,7 +201,8 @@ failure. Re-measure it only when the base commit has moved; otherwise reuse it.
     (dry run first), rewrite every finding with a quote, pass `preflight`, write the brief.
   - Give every researcher a page budget. Researchers share one collection budget and the kit's
     cache; they do not share folders. A researcher resuming a partial project spends nothing on
-    pages already cached.
+    captures still fresh (the plan's `refreshDays`); a search whose unknown is not `CLOSED` is
+    asked again, and Firecrawl charges for it again.
   - The lead reads each `BRIEF.md`, confirms `preflight` passes with exit 0, and checks that every
     blocking unknown is CLOSED with evidence or marked KNOWN-UNKNOWN with a day-one verification
     step. A brief that rests on an unproven unknown is returned to its researcher.

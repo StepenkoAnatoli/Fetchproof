@@ -32,12 +32,16 @@ and read the result; GitHub also lets it cancel, re-run, approve and delete that
 workflow runs, delete their logs, artifacts and caches, turn workflows on and off, and start
 the other workflows that take a manual start. Give it an expiry.
 
-Paste it into the agent's own settings file, the one place it lives. Never into a
-repository, never on a command line.
+Paste it into the agent's own settings file in your home folder (`~`), the one place it
+lives. Never into a repository, never on a command line.
 
-Claude Code: a file named `.mcp.json` in the folder you open Claude Code in.
-Gemini CLI: `~/.gemini/settings.json`.
-The block is the same in both:
+- Claude Code: `~/.claude.json`. Claude Code writes to this file itself, so close Claude Code
+  before you edit it.
+- Gemini CLI: `~/.gemini/settings.json`.
+
+Do not use `.mcp.json` in a project folder, which Claude Code reads too: that file is meant to
+be committed. Add this block to what the file already holds. It is the same in both, and where
+the file has an `mcpServers` already, only the `fetchproof` entry goes into it:
 
 ```json
 {
@@ -57,7 +61,8 @@ clients do not expand `~` or `$HOME`.
 
 **3. The Firecrawl key lives in the repository that runs the collector, not with the
 agent.** If that repository is this one, and you own it, this is already done. For your
-own fork, it is three clicks, once: **Settings → Environments → New environment** named
+own fork, once: open its **Actions** tab and enable workflows, which GitHub leaves off in a
+fork. Then **Settings → Environments → New environment** named
 `research-collection`, with the secret `FIRECRAWL_API_KEY` and the variable
 `FETCHPROOF_COLLECTION_ENV` set to `research-collection`. The README section
 [Run the collector on GitHub](README.md#run-the-collector-on-github) has the detail and
@@ -87,11 +92,14 @@ Your part in all of this is reading `research/BRIEF.md` when the agent says it p
 
 ## What it costs, and what it refuses
 
-- A run costs about one Firecrawl credit a page and two a search; the defaults (8 pages,
-  depth `quick`) come to roughly ten. A targeted follow-up with three `urls` is about
-  three. The free tier is 1,000 a month and stops at zero rather than billing; a run that
-  reaches it fetches the rest through a free transport, and the package's ledger names the
-  transport of each page.
+- A run costs about one Firecrawl credit a page, and two for every ten results a search asks
+  for. The collector asks for three times `max_pages`, ten at least: up to 6 credits a search
+  at the default 8 pages, up to 16 at 25. Depth `quick` collects at most 4 pages, so the defaults
+  come to about ten. A follow-up with three `urls` and no `queries` is about three.
+- The free tier is 1,000 a month and stops at zero rather than billing. What Firecrawl then
+  refuses goes to a free route: a search to DuckDuckGo, a page to a browser or a plain request.
+  The package's ledger names the transport of each page. A free search can find nothing; the
+  run then fails, or its package holds no page.
 - `buildAuthorized` is `false` for every freshly collected package, on purpose. The review
   in step 3 is what turns research into something a build may rest on, and the agent does
   it, not the collector.
@@ -106,7 +114,7 @@ Your part in all of this is reading `research/BRIEF.md` when the agent says it p
 | You see | Do |
 |---|---|
 | the agent says the server refuses: "no GitHub token in the environment" | the `env` block is missing or the agent was not restarted after you saved the settings |
-| `collect` answers 403 or 404 | the token lacks **Actions: Read and write** on that repository, or the repository name is wrong |
+| `collect` answers 403 or 404 | the token lacks **Actions: Read and write** on that repository, or the repository name is wrong. In a fork, check too that its workflows are enabled, in its **Actions** tab |
 | `fetch_corpus` says the run finished `failure` | open the run link it gives; the first failing step names the cause, most often the Firecrawl environment not yet set up in that repository |
 | the agent wants to build and the package says `buildAuthorized: false` | it skipped step 3; tell it to review first |
 

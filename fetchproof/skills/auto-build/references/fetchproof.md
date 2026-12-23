@@ -236,8 +236,9 @@ A builder cannot re-check a fact itself, so a stale one is a `fact-request` for 
 ## Resuming: "continue the auto-build"
 
 Start with `resume-from-disk`: `RUN.md`, then `doctor`, `preflight`, `git status`, and the
-last commit report. Uncommitted changes are the interrupted unit, unverified. Facts already
-collected are reused (`--refresh-days`), never paid for twice.
+last commit report. Uncommitted changes are the interrupted unit, unverified. A capture no older
+than `refreshDays` is reused; a search is asked again, and Firecrawl charges for it again, until
+every unknown its `why` names is `CLOSED`.
 
 ## What this file does not change
 

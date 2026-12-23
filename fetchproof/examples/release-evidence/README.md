@@ -32,12 +32,7 @@ relationships from error messages. These six packages are the shortcut.
 Validate it:
 
 ```bash
-node fetchproof/bin/researcher-release.mjs validate \
-  --root fetchproof/examples/release-evidence/01-minimal-pass \
-  --package R28 \
-  --registry fetchproof/examples/release-evidence/01-minimal-pass/artifact-registry.json \
-  --roles fetchproof/examples/release-evidence/01-minimal-pass/role-roster.json \
-  --pointers fetchproof/examples/release-evidence/01-minimal-pass/pointers
+node fetchproof/bin/researcher-release.mjs validate --root fetchproof/examples/release-evidence/01-minimal-pass --package R28 --registry fetchproof/examples/release-evidence/01-minimal-pass/artifact-registry.json --roles fetchproof/examples/release-evidence/01-minimal-pass/role-roster.json --pointers fetchproof/examples/release-evidence/01-minimal-pass/pointers
 ```
 
 ### How the four files refer to each other

@@ -27,8 +27,8 @@ runs it on one branch only:
 ## What `--no-verify` records
 
 ADR-0007's item 3 says of the three overrides that they are "recorded, never silent", `--no-verify`
-first among them. git does not run the hook under `--no-verify`, so nothing records it: the commit
-report is what says it was used (AGENTS.md, ADR-0225). A use of `research/GATE_OFF` is recorded in
+first among them. git does not run the hook under `--no-verify`, so nothing records it: its
+author's reply is what says it was used (AGENTS.md, ADR-0081). A use of `research/GATE_OFF` is recorded in
 `research/overrides.log`. A repository-local `core.hooksPath` is detected by doctor and preflight, and
 doctor records it there.
 

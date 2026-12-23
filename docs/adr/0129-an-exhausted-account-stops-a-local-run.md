@@ -2,6 +2,8 @@
 
 Date: 2026-10-02
 Status: accepted. Supersedes the default of ADR-0086; its detection, switch and reporting stand.
+Amended 2026-12-23, below (what a second run pays for again), and by ADR-0295 (who searches after
+the switch).
 
 ## Context
 
@@ -53,3 +55,14 @@ could not be expressed any other way: the former default had no spelling for "st
   turns a paid run into an artifact with nothing to read, which ADR-0033 refuses.
 - **Keep trying each remaining page on the exhausted account.** Every attempt is a refused
   call that teaches nothing; the ledger keeps the one refusal that mattered.
+
+## Amendment, 2026-12-23 - what a second run pays for again
+
+The decision's second point says of topping up and running the same command that "the cache means
+only what is left is paid for". That holds for a page whose capture is no older than the plan's
+`refreshDays`. A search is asked, and paid for, again until every unknown its `why` names is
+`CLOSED` (ADR-0127), and it may find pages the first run did not. Under `--force`, which ignores
+the cache, nothing is reused: the same command starts over. Of `--fallback` the point says that
+what is left is fetched free: that covers the pages, and the searches go to a free route since
+ADR-0295. What `research.mjs` prints, and the pages that repeated these words, say so now (the
+phase-2 review of the docs, round 2, 2026-12-23, findings 2, 3 and 5). The decision stands.

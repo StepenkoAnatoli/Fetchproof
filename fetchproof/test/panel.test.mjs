@@ -611,6 +611,21 @@ test('connecting a builder hands it the phase-2 steps of the kit: handoff, prefl
   } finally { await ctx.panel.close(); }
 });
 
+// The phase-2 review of the docs, round 2 (2026-12-23), finding 6: the commit was printed over five lines joined by
+// backslashes, which continue a line in an sh alone. PowerShell and cmd.exe ran `git commit` with a stray argument, took each
+// `-m` line for a command of its own, and `git push` then said "Everything up-to-date": nothing was committed or sent. A
+// comment after a command is no comment in cmd.exe, which hands its words to the command.
+test('the panel prints its commit on one line, for PowerShell, cmd.exe and sh alike, and no comment after a command', () => {
+  const lines = builderInstructions({ topic: 'T', brief: true }).split('\n');
+  assert.deepEqual(lines.filter((line) => /[\\^`]\s*$/.test(line)), [], 'a command goes on in the next line');
+  assert.deepEqual(lines.filter((line) => /^\s+(?:git|node) .*\s#/.test(line)), [], 'a comment follows a command');
+  const commits = lines.filter((line) => line.trim().startsWith('git commit '));
+  assert.equal(commits.length, 1, 'one commit');
+  assert.equal(commits[0].match(/ -m "[^"]+"/g)?.length, 5, commits[0]);
+  assert.doesNotMatch(commits[0], /[$`%!\\]/, 'a character one of the three shells acts on inside double quotes');
+  assert.ok(lines.indexOf(commits[0]) < lines.findIndex((line) => line.trim() === 'git push'), 'the push follows the commit');
+});
+
 // The phase-2 review of the CLI output and escaping, round 4, 2026-11-15, finding 9: the text the operator copies into a
 // builder agent named plan.json's topic raw - a topic a builder's request can carry through auto-collect - so one holding
 // U+2028 set a line of its own among the numbered steps for a reader that ends a line there, and tag characters carried

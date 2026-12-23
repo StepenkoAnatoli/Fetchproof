@@ -2,6 +2,7 @@
 
 Date: 2026-10-03
 Status: accepted. Lifts the freeze (ADR-0117) for this one check. Refines ADR-0112 (the hand-on).
+Superseded in part by ADR-0141 (one rejection: the install does skip recording a kit folder).
 
 ## Context
 

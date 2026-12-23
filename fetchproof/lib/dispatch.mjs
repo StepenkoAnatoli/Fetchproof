@@ -401,7 +401,8 @@ async function dispatchOnce({ url, ref, inputs, token, doFetch, api, workflow, r
       status: 404,
       // 404 is what GitHub returns for "exists but you may not" as well as "does not
       // exist", so the remedy has to name both rather than guess which one happened.
-      remedy: 'the workflow file must be on the DEFAULT branch, and the token needs Actions: read and write on this repository',
+      remedy: 'the workflow file must be on the DEFAULT branch, and the token needs Actions: read and write on this repository; '
+        + 'in a fork, the workflows must first be enabled in its Actions tab',
     });
   }
   if (response.status === 403) {

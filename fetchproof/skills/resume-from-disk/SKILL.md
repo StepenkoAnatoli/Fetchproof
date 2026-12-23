@@ -1,12 +1,12 @@
 ---
 name: resume-from-disk
-description: Resumes a Fetchproof project after an interruption - a reset sandbox, a cut turn, a new agent - by reading where it stands from disk (doctor, handoff, preflight, git status, the last commit report, docs/ARCHITECTURE.md) instead of starting over and paying for collected pages twice. Use at the start of any session that continues earlier work, when the user says "continue", "pick up where you left off" or "resume", or when the state is unclear.
+description: Resumes a Fetchproof project after an interruption - a reset sandbox, a cut turn, a new agent - by reading where it stands from disk (doctor, handoff, preflight, git status, the last commit report, docs/ARCHITECTURE.md) instead of starting over. Use at the start of any session that continues earlier work, when the user says "continue", "pick up where you left off" or "resume", or when the state is unclear.
 ---
 
 # Resume from disk
 
-The repository survives; the session does not. The gate is a pure function of
-repository state, so the state can be read rather than remembered.
+The repository survives; the session does not. The gate judges the project's files, so the
+state can be read rather than remembered.
 
 ## Read, in this order
 
@@ -23,8 +23,9 @@ repository state, so the state can be read rather than remembered.
 
 ## Then
 
-- Continue the interrupted task from where the disk says it is. Collected pages are not
-  collected again; credits already spent are not spent twice.
+- Continue the interrupted task from where the disk says it is. A capture no older than the
+  plan's `refreshDays` (30 unless changed) is reused. A search is asked again on every run, and
+  Firecrawl charges for it again, until every unknown its `why` names is `CLOSED`.
 - Re-verify anything the uncommitted work claims before building on it.
 - Use `skill-router` to pick the next skill from the state just read.
 - If the task cannot be finished, say plainly which state it was left in.

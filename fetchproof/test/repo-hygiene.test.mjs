@@ -362,6 +362,25 @@ test('the ADR log has one file per number, and the index names them all', () => 
   assert.deepEqual(brokenBodyLinks, [], 'the ADRs link files that do not exist:\n  ' + brokenBodyLinks.join('\n  '));
 });
 
+// The phase-2 review of the docs, round 2, 2026-12-23, finding 17: a reviewer reads the index before suggesting a decision,
+// and seven rows did not name the later ADR that had decided otherwise.
+test('the index row of an ADR that another supersedes names the other', () => {
+  const dir = path.join(path.resolve(KIT_ROOT, '..'), 'docs', 'adr');
+  const read = (name) => fs.readFileSync(path.join(dir, name), 'utf8').replace(/\r\n/g, '\n');
+  const rows = new Map(read('README.md').split('\n').map((line) => [/^\| \[(\d{4})\]/.exec(line)?.[1], line]));
+  const pairs = new Set();
+  for (const name of fs.readdirSync(dir).filter((f) => /^\d{4}-.*\.md$/.test(f))) {
+    const id = name.slice(0, 4);
+    // The head: the title, the status and what stands beside them, each a line again where it was wrapped.
+    const head = read(name).split('\n## ')[0].replace(/\n(?:[ \t]+|(?=[A-Za-z`"([]))/g, ' ');
+    for (const [, older] of head.matchAll(/\bsupersedes?(?: in part)?\b[^.;]*?ADR-(\d{4})/gi)) if (older !== id) pairs.add(`${older} ${id}`);
+    for (const [, later] of head.matchAll(/\bsuperseded(?: in part)? by \[?ADR-(\d{4})/gi)) if (later !== id) pairs.add(`${id} ${later}`);
+  }
+  assert.ok(pairs.size >= 20, `found ${pairs.size} superseding pairs - this test is looking in the wrong place`);
+  const silent = [...pairs].map((pair) => pair.split(' ')).filter(([older, later]) => !new RegExp(`(?:ADR-|\\[)${later}\\b`).test(rows.get(older) ?? ''));
+  assert.deepEqual(silent.map(([older, later]) => `row ${older} does not name ADR-${later}`), []);
+});
+
 // The phase-2 review of the docs, 2026-12-23, finding 22: a raw `|` in a row of the map's tables starts a new cell,
 // and GitHub drops the cells past the header's, so sixteen rows showed part of their text or lost their ADR list.
 test('no table row in docs/ARCHITECTURE.md has more cells than its header', () => {

@@ -12,7 +12,7 @@ import { collectionPolicy, collectionRefusal, loadConfig } from '../lib/machine.
 import { findBrowser } from '../lib/browser-transport.mjs';
 import { upstreamRefusal } from '../lib/browser-guard.mjs';
 import { internalRedirectsSetting } from '../lib/runtime.mjs';
-import { selectTransport, TRANSPORTS, TRANSPORT_NAMES, SEARCH_PROVIDER_NAMES, unusedKeyNote } from '../lib/transport.mjs';
+import { selectTransport, searcherFor, firecrawl, TRANSPORTS, TRANSPORT_NAMES, SEARCH_PROVIDER_NAMES, unusedKeyNote } from '../lib/transport.mjs';
 import { runResearch, searchSummaryLine, readPlan, planFrom, planProblems, planWarnings, contractUnknownIds, usageSummary, topicMatch, DEPTHS, DEPTH_SCRAPES } from '../lib/research-run.mjs';
 import { parseCapture, readLedger, duplicateKey } from '../lib/corpus.mjs';
 import { readPrior } from '../lib/prior.mjs';
@@ -42,9 +42,11 @@ if (flags.help) {
   --transport <name>   ${TRANSPORT_NAMES.join(' | ')}
   --search-transport <name>
                        ${SEARCH_PROVIDER_NAMES.join(' | ')} - the SEARCH side only.
-                       Default: the fetch transport, unless a SerpAPI key is configured.
-  --fallback           when Firecrawl's credits run out, switch the rest of the run to
-                       browser (when one is installed) or http-keyless instead of stopping.
+                       Default: the fetch transport, and SerpAPI too when its key is set.
+  --fallback           when Firecrawl's credits run out, finish the run on a free route
+                       instead of stopping: pages through browser (when one is
+                       installed) or http-keyless, and the searches Firecrawl would
+                       have answered through http-keyless.
                        The GitHub collector passes it: nobody is there to decide. Without
                        it the run stops, says what is left, and exits 2 so the operator
                        chooses between topping up and the free transports (ADR-0129).
@@ -53,7 +55,7 @@ if (flags.help) {
                        closest snapshot and record it in research/witnesses.jsonl. Sends
                        each collected URL to the Internet Archive; off by default.
 
-Every scrape spends a credit. Plan the queries before collecting.
+With a Firecrawl account, pages and searches both spend credits. Plan the queries before collecting.
 `);
   process.exit(0);
 }
@@ -243,7 +245,12 @@ const canExhaust = typeof chosen.adapter?.creditsExhausted === 'function';
 const fallbackAdapter = flags.fallback && !flags['no-fallback'] && canExhaust
   ? (findBrowser({ config: loadConfig(process.env) }) && !upstreamRefusal(process.env) ? TRANSPORTS.browser : TRANSPORTS['http-keyless'])
   : null;
-if (fallbackAdapter) process.stdout.write(`fallback:  ${fallbackAdapter.name} if credits run out (--fallback)\n`);
+// Who answers the searches the exhausted transport would have, when the fallback does not search (ADR-0295) - said only
+// where that transport is asked to search at all: another search provider the operator named keeps its searches.
+const searchesToo = [chosen.search.adapter, ...(chosen.search.adapters ?? [])].includes(chosen.adapter);
+const searchesGoTo = fallbackAdapter && searchesToo && searcherFor(fallbackAdapter) !== fallbackAdapter
+  ? `; it does not search, so ${chosen.name}'s searches go to ${searcherFor(fallbackAdapter).name}` : '';
+if (fallbackAdapter) process.stdout.write(`fallback:  ${fallbackAdapter.name} if credits run out (--fallback)${searchesGoTo}\n`);
 else if (canExhaust) process.stdout.write('fallback:  none - if credits run out the run stops and says what is left (--fallback to switch to browser or http-keyless instead)\n');
 let run;
 try {
@@ -377,19 +384,32 @@ function budgetCap({ depth, budget, maxScrapes }) {
  * Pages are bounded by the budget - search results fill whatever the named pages leave.
  */
 function dryRunTotal(run) {
-  const credits = /^firecrawl/.test(run.transport)
-    ? ' - on Firecrawl at least 1 credit a page' + (/^firecrawl/.test(run.searchTransport) ? ', about 2 a search' : '')
-    : '';
-  return `at most    ${run.budget} page fetch(es) and ${run.wouldSearch ?? 0} search(es) on ${run.searchTransport}${credits}; a cached page costs nothing`;
+  // A search is priced by the results it asks for, wherever Firecrawl is asked it, beside SerpAPI too: it read "about 2 a
+  // search" whatever the plan's `limit`, and the collector's default plan asks for 24 (the phase-2 review of the docs,
+  // round 2, 2026-12-23, finding 4). The CLI without a key spends no credit, so its route is priced by neither.
+  const credits = [
+    run.transport === firecrawl.name && 'at least 1 credit a page',
+    run.searchMeter.split(' + ').includes(firecrawl.name) && `up to ${firecrawl.searchCredits(run.searchLimit)} credits a search (${run.searchLimit} results asked for)`,
+  ].filter(Boolean).join(', ');
+  return `at most    ${run.budget} page fetch(es) and ${run.wouldSearch ?? 0} search(es) on ${run.searchMeter}${credits && ` - on Firecrawl ${credits}`}; a cached page costs nothing`;
 }
 
+// What running again does, said of the run that was asked for. `--force` ignores the cache, so a forced run starts over, pays for
+// each page again and stops at the same budget: both lines told its operator too that a page captured within refreshDays is not
+// fetched again (the phase-2 review of the docs, round 2, 2026-12-23, finding 2).
+const reachTheRest = flags.force
+  ? 'raise the budget to fetch them: with --force a run again starts over, every page and search again'
+  : 'run again to fetch them; a page captured within refreshDays is not fetched again, but each search whose unknown is not CLOSED is asked again, and Firecrawl charges for it again';
+const toppedUp = flags.force
+  ? 'with --force it starts over, and every page and search is paid again'
+  : 'a page captured within refreshDays is not fetched again, but each search whose unknown is not CLOSED is paid again and may bring new pages';
 process.stdout.write(`${heading('run')}
 depth      ${run.depth} (budget ${run.budget} scrapes)
-${run.fellBack ? `fell back  ${run.fellBack.from} -> ${run.fellBack.to} (${run.fellBack.reason}); pages after that were fetched by ${run.fellBack.to}, and the ledger says which\n` : ''}${run.stopped ? `stopped    credits ran out on ${run.stopped.provider} during ${printable(run.stopped.during)}; ${run.stopped.uncollected} page(s) and ${run.stopped.skippedSearches} search(es) were not attempted\n` : ''}collected  ${run.collected}
+${run.fellBack ? `fell back  ${run.fellBack.from} -> ${run.fellBack.to} (${run.fellBack.reason}); pages after that were fetched by ${run.fellBack.to}, and the ledger says which${run.fellBack.searches ? `; the searches ${run.fellBack.from} could no longer answer went to ${run.fellBack.searches}` : ''}\n` : ''}${run.stopped ? `stopped    credits ran out on ${run.stopped.provider} during ${printable(run.stopped.during)}; ${run.stopped.uncollected} page(s) and ${run.stopped.skippedSearches} search(es) were not attempted\n` : ''}collected  ${run.collected}
 cached     ${run.cached}
 failed     ${run.failed}
 spent      ${run.spent} (budget consumed: collected + failed)
-${flags['dry-run'] ? `${dryRunTotal(run)}\n` : ''}${run.overBudget ? `left       ${run.overBudget} over the budget - run again to fetch them; a page captured within refreshDays is not fetched again, but each search whose unknown is not CLOSED is paid again\n${budgetCap(run)}` : ''}`);
+${flags['dry-run'] ? `${dryRunTotal(run)}\n` : ''}${run.overBudget ? `left       ${run.overBudget} over the budget - ${reachTheRest}\n${budgetCap(run)}` : ''}`);
 
 // The topic signal, printed at the one moment it helps: the pages are on disk and nobody
 // has read them yet. It decides nothing - see `topicMatch` for the two thresholds that were
@@ -421,8 +441,8 @@ if (run.searchTransport !== run.transport) {
 // script or an agent that only reads the code.
 if (run.stopped) {
   process.stdout.write(`\nDecide before running again - ${run.stopped.uncollected} page(s) are still uncollected:
-  - top up ${run.stopped.provider} and run the same command: a page captured within refreshDays is not fetched again, but each search whose unknown is not CLOSED is paid again and may bring new pages
-  - or run it with --fallback: what is left is fetched through browser or http-keyless, free, and the ledger records which transport fetched each page
+  - top up ${run.stopped.provider} and run the same command: ${toppedUp}
+  - or run it with --fallback: when ${run.stopped.provider} refuses again, its searches go to http-keyless and its pages to browser or http-keyless, free. A search asked again may find other pages, and the ledger records which transport fetched each page
 `);
   process.exit(2);
 }

@@ -5,6 +5,29 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: with `--fallback`, a run whose Firecrawl credits run out has its searches answered too; the dry run prices a
+  search by the results the plan asks for; the secret scan knows GitHub's fine-grained token, and no page has one
+  written into a project any more; the panel's commit runs in PowerShell and cmd.exe; and the pages, the map and the ADR
+  index say what the code does** (the phase-2 review of the docs, round 2, 2026-12-23, findings 1 to 29; ADR-0295;
+  ADR-0024, ADR-0129 and ADR-0190 amended). The browser, the fallback where one is installed, fetches and does not
+  search, so a search Firecrawl refused was asked of nobody: a collector dispatched to search with no credits left made
+  no package, and the `--fallback` a stopped run names collected none of the pages it had found. Those searches go to
+  `http-keyless` now, as in a run on the browser, and the log, the summary and the remedy say so; SerpAPI beside
+  Firecrawl, or another provider the operator chose, is asked as before. The dry run said "about 2 a search" whatever
+  the plan asked for; a search is 2 credits for every 10 results, as QUICKSTART, both READMEs and `collect.yml` say now,
+  so one of the collector's costs up to 6 by default and up to 16 at 25 pages. QUICKSTART and README had the token
+  pasted into `.mcp.json`, a file meant to be committed, and neither `doctor` nor the package validator knew the
+  `github_pat_` form they ask for: QUICKSTART names `~/.claude.json`, README a `${FETCHPROOF_GITHUB_TOKEN}` reference,
+  and both scans find the form, so a package holding one now fails. The panel printed its commit over five lines joined
+  by backslashes, which only an sh continues, and the push after it sent nothing; each command the panel and `handoff`
+  print is one line. Twelve shipped files, the START_HERE and AGENTS.md of every new project among them, no longer say
+  that nothing is paid for twice: a capture no older than `refreshDays` is reused, and a search is asked again until its
+  unknown is `CLOSED`, and Firecrawl charges for it again; a run with `--force`, which ignores the cache, is told that
+  running it again starts over. The scaffolded AGENTS.md names handoff's commands for a line-ending rewrite; what a
+  collector must push includes the files beside `research/`; README names `npm.cmd` for a PowerShell that runs no
+  scripts, what splits a topic into searches, and the brief's two sections before its commit; QUICKSTART has a fork
+  enable its workflows. Eighteen tests more, offline. Preflight's and the gates' verdicts do not move.
+
 - **Fixed: seven tests that one platform alone could run, which left no CI leg able to pass, assert on the other
   platform too; the suite finds the Python that python.org's install manager put in the operator's profile, and never
   installs one; more of git's names leave the run, in every spelling Windows holds; a temp folder git will not work in
@@ -35,24 +58,24 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   more, offline.
 
 - **Docs: the operator pages, the map and the ADR records say what the code does** (the phase-2 review of the docs,
-  2026-12-23, findings 1 to 38). The GitHub token's permission is said to allow what GitHub's page lists for it, not only
-  to start a run and read it. A re-run pays again for a capture older than `refreshDays` and for each search whose
+  2026-12-23, findings 1 to 38). The GitHub token's permission is said to allow what GitHub's page lists for it, not
+  only to start a run and read it. A re-run pays again for a capture older than `refreshDays` and for each search whose
   unknown is not `CLOSED`, decompose's searches cost credits, and a SerpAPI key leaves the fetch side's searches in
   place. README's line-ending remedy, its commit step (with the panel's printed lines) and its PowerShell token command
   work as written. `strict` is said to fail three checks' warnings, and `preflight --strict` every warning. The message
-  `research` prints when an account runs out says a re-run searches again. In `docs/ARCHITECTURE.md` the release
-  layer's two required files are named and broken passages are rejoined; `docs/adr/README.md` is one table again, its
-  superseded rows say so, and ADRs that later work overtook say so where they stood. Four tests hold the map's
-  and the index's tables, the artifact's retention figure and the token and `strict` sentences. Only printed text
+  `research` prints when an account runs out says a re-run searches again. In `docs/ARCHITECTURE.md` the release layer's
+  required files are named and broken passages are rejoined; `docs/adr/README.md` is one table again, its superseded
+  rows say so, and so do the ADRs themselves, but for the received ones ADR-0028 keeps as they are. Four tests hold the
+  map's and the index's tables, the artifact's retention figure and the token and `strict` sentences. Only printed text
   changes in the code.
 
 - **Docs: the records say what the code does** (independent audit 2026-11-04, FP-003 (A-3) and FP-031 (A-4), its
-  architecture-drift note, and a review of #442). ADR-0024 is amended: only a project with no repository is judged by its
-  working tree, and an index that cannot be read blocks with `judged: 'nothing'`. ADR-0201 is amended: `fetch` keeps a
-  listener of its own on the watch's signal until the request is collected. ADR-0292 corrects ADR-0007, which stays
-  byte-identical: the map rule runs only where the verdict passes, and `--no-verify` records nothing, which
-  `research/DISCOVERY.md` now says too. In `docs/ARCHITECTURE.md` the diagram counts thirteen checks, and table rows whose
-  unescaped pipes made GitHub drop text have their cells again. No behaviour changes.
+  architecture-drift note, and a review of #442). ADR-0024 is amended: the commit gate judges the working tree only
+  where git runs with no `.git` beside it, and an index that cannot be read blocks with `judged: 'nothing'`. ADR-0201 is
+  amended: `fetch` keeps a listener of its own on the watch's signal until the request is collected. ADR-0292 corrects
+  ADR-0007, which stays byte-identical: the map rule runs only where the verdict passes, and `--no-verify` records
+  nothing, which `research/DISCOVERY.md` now says too. In `docs/ARCHITECTURE.md` the diagram counts thirteen checks, and
+  table rows whose unescaped pipes made GitHub drop text have their cells again. No behaviour changes.
 
 - **Fixed: no variable git ties to a repository reaches the suite's tests, so a fixture's git writes into no repository
   of the operator's; a harness seam left in the committer's shell no longer lets the commit gate waive tests this host

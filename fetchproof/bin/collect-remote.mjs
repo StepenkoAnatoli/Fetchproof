@@ -59,8 +59,9 @@ const HELP = `collect-remote - run the collector on GitHub Actions and bring the
   --prior "<text>"          optional. What you EXPECT to find, chained ahead of the first
                             page. Only possible now; refused once collection starts.
   --max-pages <1-25>        default 8. Each page costs at least one credit. --depth caps it.
-  --search-transport <name> auto | serpapi | firecrawl-cli. Default auto: a SerpApi key
-                            wins, else the fetch provider. Pin one to compare them.
+  --search-transport <name> auto | serpapi | firecrawl-cli. Default auto: SerpApi and
+                            Firecrawl both when the repository has a SerpApi key, else
+                            Firecrawl alone. Pin one to compare them.
   --depth probe|quick|normal|deep  default quick. The most pages a run collects:
                             probe 2, quick 4, normal 10, deep 25.
   --client-ref <id>         optional. PUBLIC: it becomes the run and artifact name.

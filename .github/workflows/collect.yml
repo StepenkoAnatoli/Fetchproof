@@ -171,7 +171,7 @@ on:
         required: false
         default: ''
       search_transport:
-        description: 'Which provider performs the SEARCH. auto follows the ladder - a SerpApi key wins, else the fetch provider. Pin one to compare them on the same topic.'
+        description: 'Which provider performs the SEARCH. auto asks SerpApi and Firecrawl both when a SerpApi key is set, else Firecrawl alone. Pin one to compare them on the same topic.'
         required: true
         default: 'auto'
         type: choice
@@ -479,9 +479,10 @@ jobs:
             // firecrawl-cli 8 -> 8 distinct", max_pages 8, and all 8 were collected
             // including seven that were off topic.
             //
-            // Widening costs nothing. A search is billed per search, not per result - so
-            // this changes what the ranking gets to choose FROM, and spend stays bounded by
-            // maxScrapes and perQuery exactly as before.
+            // Widening is not free: Firecrawl bills a search 2 credits for every 10 results,
+            // rounded up, so the 24 asked for at the default max_pages cost up to 6 credits and
+            // the 75 at 25 pages up to 16. The dry run below prints that price. The pages stay
+            // bounded by maxScrapes and perQuery exactly as before.
             plan.limit = Math.max(Number(process.env.MAX_PAGES) * 3, 10);
             // Preferred domains - prefer the page that OWNS the fact - restored on
             // the path everyone actually uses. Applied to every query - runResearch unions
@@ -560,12 +561,10 @@ jobs:
       - name: collect
         env:
           FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
-          # The SEARCH side is a separate seam and a separate meter (ADR-0027). Supplying
-          # this key is what makes the documented auto-detect rule - "a SerpAPI key wins,
-          # otherwise the search side IS the fetch provider" - able to fire at all. Without
-          # it every search was billed to Firecrawl credits, which is the meter the page
-          # budget is for. Absent on a fork, collection degrades to the old behaviour rather
-          # than failing, because the ladder's last rung is the fetch provider.
+          # The SEARCH side is a separate seam and a separate meter (ADR-0027). With this key
+          # each search is asked of SerpAPI, on its own meter, AND of Firecrawl, for credits,
+          # and the two lists are merged by rank; search_transport pins one of them. Absent on
+          # a fork, each search is asked of Firecrawl alone rather than failing.
           SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
           FETCHPROOF_TRANSPORT: firecrawl-cli
           # NOT a ${{ cond && '' || value }} ternary. In GitHub Actions the empty string
@@ -582,23 +581,23 @@ jobs:
           cd "$SCRATCH"
           # 'auto' means "no explicit choice": leave the variable unset so the ladder
           # falls through to its own detection. Any other value pins the provider.
+          # Who is asked, recorded in the log before anything is spent. A run that
+          # silently changed meters would be the kind of thing nobody notices until a bill.
           if [ "${SEARCH_TRANSPORT_INPUT:-auto}" != "auto" ]; then
             export FETCHPROOF_SEARCH_TRANSPORT="$SEARCH_TRANSPORT_INPUT"
             echo "search side: pinned to $SEARCH_TRANSPORT_INPUT by dispatch input"
-          fi
-          # Which side won, recorded in the log before anything is spent. A run that
-          # silently changed meters would be the kind of thing nobody notices until a bill.
-          if [ -n "${SERPAPI_API_KEY:-}" ]; then
-            echo "search side: a SerpAPI key is present, so search is metered separately from fetch"
+          elif [ -n "${SERPAPI_API_KEY:-}" ]; then
+            echo "search side: a SerpAPI key is present, so each search is asked of SerpAPI, on its own meter, and of Firecrawl, for credits"
           else
-            echo "search side: no SerpAPI key, so search falls back to the fetch provider and spends its credits"
+            echo "search side: no SerpAPI key, so each search is asked of Firecrawl and spends its credits"
           fi
           node "$KIT/bin/research.mjs" --dry-run --depth "$DEPTH"
           # NOT --max-scrapes: research.mjs has no such flag and silently ignored it until
           # 2026-09-22. The page bound is real and is set above, as plan.maxScrapes.
           # --fallback: nobody is here to decide when the credits run out, so the rest of
-          # the run switches to a free transport and the ledger says which (ADR-0129). A
-          # local run stops instead and asks the operator.
+          # the run goes on free - pages through a browser or http-keyless, searches through
+          # http-keyless (ADR-0295) - and the ledger says which (ADR-0129). A local run stops
+          # instead and asks the operator.
           node "$KIT/bin/research.mjs" --depth "$DEPTH" --fallback
 
       # NOT the whole preflight verdict, and this was found by RUNNING it rather than by

@@ -146,8 +146,8 @@ test('the candidate pool is WIDER than the page budget, or ranking decides nothi
   // raised to max_pages to fix a different bug - a fix that widened breadth and destroyed
   // selection in the same line.
   //
-  // Widening costs nothing: a search is billed per search, not per result. Spend stays
-  // bounded by maxScrapes and perQuery.
+  // Widening is not free: Firecrawl bills 2 credits for every 10 results (the phase-2 review of
+  // the docs, round 2, 2026-12-23, finding 4). The pages stay bounded by maxScrapes and perQuery.
   const limit = body.match(/plan\.limit\s*=\s*([^;]+);/);
   const perQuery = body.match(/plan\.perQuery\s*=\s*([^;]+);/);
   assert.ok(limit && perQuery, 'the workflow no longer writes both plan.limit and plan.perQuery');
@@ -155,6 +155,20 @@ test('the candidate pool is WIDER than the page budget, or ranking decides nothi
     `plan.limit must be a MULTIPLE of the page budget, or the funnel is flat: ${limit[1].trim()}`);
   assert.ok(!/^\s*Number\(process\.env\.MAX_PAGES\)\s*$/.test(limit[1]),
     'plan.limit equals the page budget, which is the flat funnel this test exists to prevent');
+});
+
+// The phase-2 review of the docs, round 2, 2026-12-23, finding 4: QUICKSTART gave two credits a search, whatever the
+// collector asked for. The numbers come from collect.yml's own line and the kit's estimator, so neither can move alone.
+test('QUICKSTART and the kit README price a search of the collector as the kit estimates it', async () => {
+  const { searchCredits } = await import('../lib/firecrawl.mjs');
+  const asks = body.match(/plan\.limit\s*=\s*([^;]+);/)?.[1];
+  const most = (pages) => searchCredits(new Function('process', `return ${asks}`)({ env: { MAX_PAGES: String(pages) } }));
+  const usual = Number(yaml.match(/      max_pages:\r?\n(?:        .*\r?\n)*?        default: '(\d+)'/)?.[1]);
+  const ceiling = Number(body.match(/"\$MAX_PAGES" -gt (\d+)/)?.[1]);
+  assert.ok(usual > 0 && ceiling > usual && most(ceiling) > most(usual), `read ${usual} and ${ceiling} pages from collect.yml`);
+  const page = (rel) => fs.readFileSync(path.join(REPO, rel), 'utf8').replace(/\s+/g, ' ');
+  assert.match(page('QUICKSTART.md'), new RegExp(`up to ${most(usual)} credits a search at the default ${usual} pages, up to ${most(ceiling)} at ${ceiling}\\b`));
+  assert.match(page('fetchproof/README.md'), new RegExp(`up to ${most(ceiling)} credits a search at ${ceiling}\\b`));
 });
 
 test('the dispatcher can supply the real queries, and nothing guesses how to split a topic', () => {

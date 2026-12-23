@@ -1,7 +1,7 @@
 # ADR-0112 — The kit's hooks directory hands every hook on to the repository's own
 
 - **Date:** 2026-10-01 (amended 2026-11-15, below)
-- **Status:** accepted
+- **Status:** accepted; superseded in part by ADR-0113 (the "global hooks directory" bullet: the hooks folder the install replaced runs)
 - **Area:** `githooks/` (`pre-commit` and one pass-on file per git hook name)
 
 ## Context

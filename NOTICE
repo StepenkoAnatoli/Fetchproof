@@ -50,13 +50,18 @@ as 1.x. It was received on 2026-10-22 from the owner's claude.ai account copy (d
 2026-10-04), under the Apache License 2.0 like the rest of the set; ADR-0190 records each
 received file's sha256. The kit's rename changed its SKILL.md, references/agent-briefs.md,
 references/changelog.md and references/project-facts-template.md; its
-references/careful-execution.md, references/report-templates.md and references/run-ledger.md
-are as received. The skill's own integration reference is not shipped.
+references/careful-execution.md and references/report-templates.md are as received. The
+skill's own integration reference is not shipped.
+
+On 2026-12-23 (ADR-0190, amended) five files changed so they say what a second run of a
+research project pays for again and what a researcher commits, or give a command on one line:
+lead-orchestrator's SKILL.md, references/agent-briefs.md and references/run-ledger.md, and
+subproject-discovery's and gap-audit's SKILL.md.
 
 Each changed file says so at its top. The adaptations are listed in
 docs/adr/0146-the-kit-ships-a-skill-set-and-a-role-aware-router.md, the complete-review
 clarification in docs/adr/0150-complete-review-and-git-corpus-ownership-in-builder-handoffs.md,
-and the 2026-10-22 changes in
+and the 2026-10-22 and 2026-12-23 changes in
 docs/adr/0190-the-kit-vendors-lead-orchestrator-2-and-break-tests-parallel-shell-lesson.md.
 Receipt hashes remain historical evidence, not digests of the subsequently adapted files. The
 other skills under fetchproof/skills/, and the two references/fetchproof.md files beside

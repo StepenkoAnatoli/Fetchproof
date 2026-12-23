@@ -249,12 +249,14 @@ and the git setting; the folder under `~/.agents` can then be deleted. The skill
 wrote stay: delete `research-first` and the shipped skill set (`skill-router` among them) from
 `~/.claude/skills`, and from the `.claude/skills` of each project bound with `--into`.
 
-**Windows.** The commands in this file work in PowerShell and Git Bash as written, with
-`$HOME` expanding to `C:\Users\<you>`. In `cmd.exe` write `%USERPROFILE%` instead. Windows
-PowerShell 5.1 does not accept `&&` between commands: run them one per line. Two commands
-differ. `export` is not a PowerShell command: the token step under
-[Run the collector on GitHub](#run-the-collector-on-github) gives both forms. And in `cmd.exe`
-write `--kit $HOME/.agents/fetchproof` without the single quotes: `cmd.exe` would keep them in
+**Windows.** The commands in this file work as written in Git Bash and, with two exceptions, in
+PowerShell; in both, `$HOME` is your `C:\Users\<you>` folder. `export` is not a PowerShell command:
+the token step under [Run the collector on GitHub](#run-the-collector-on-github) gives both
+forms. And if PowerShell answers that running scripts is disabled on this system, it refuses
+`npm` and the commands npm installs, which it runs from `.ps1` files: write `npm.cmd`,
+`firecrawl.cmd` and `gemini.cmd`. Windows PowerShell 5.1 does not accept `&&` between commands:
+run them one per line. In `cmd.exe` write `set` for `export` and `%USERPROFILE%` for `$HOME`, but
+write `--kit $HOME/.agents/fetchproof` without its single quotes: `cmd.exe` would keep them in
 the path, and it leaves `$HOME` as written.
 
 ### Upgrading from Research-Kit
@@ -334,8 +336,9 @@ so its files spell the kit's location portably, single-quoted so your shell leav
 auth, rate limits, terms and legality, schema stability, freshness, cost at volume, runtime
 limits, and whether the output can be obtained at all.
 
-It spends credits: four searches, or, for a topic that lists several questions, one per
-question up to six. The first line previews them.
+It spends credits: four searches, or, when commas or semicolons separate several questions in
+the topic, one for each, up to six. A question mark separates nothing. The first line previews
+the searches.
 
 ```bash
 node "$HOME/.agents/fetchproof/bin/decompose.mjs" --dry-run
@@ -369,7 +372,7 @@ node "$HOME/.agents/fetchproof/bin/research.mjs"
 A capture no older than the plan's `refreshDays` (30 unless you change it) is reused. An older
 one is fetched and paid for again, and gets a new evidence row: preflight then fails a `CLOSED`
 unknown that still rests on an old row with no quote the new capture holds. A search
-is not cached: it runs on every run, and a metered provider charges for it, unless every unknown
+is not cached: it runs on every run, and Firecrawl charges for it each time, unless every unknown
 its `why` names is `CLOSED`. `--status` shows the budget and what the corpus holds.
 
 **5. Review the findings.** Rewrite each auto-extracted `Finding` cell in
@@ -392,22 +395,28 @@ remedy. Do not build before `PASS`.
 
 ```bash
 node "$HOME/.agents/fetchproof/bin/brief.mjs"
+```
+
+This drafts `research/BRIEF.md`, the handoff: intent, verified claims with sources,
+contradictions and how they were resolved, known unknowns with their verification steps, and
+the first build step. It leaves two sections as **TODO**, because no tool can answer them:
+Contradictions and Decision. Answer both and set the line `Reviewed by: agent`, then commit:
+
+```bash
 git add .gitattributes .gitignore AGENTS.md START_HERE.md docs/ARCHITECTURE.md research/
 git add -f research/raw/.fetches.jsonl
 git commit -m "research: <topic>"
 ```
 
-`research/BRIEF.md` is the handoff: intent, verified claims with sources, contradictions
-and how they were resolved, known unknowns with their verification steps, and the first
-build step. The ledger is added by name because it is a dotfile, and a dotfile rule can
-hide it; it is evidence, not a byproduct. The files beside `research/` travel too:
-`.gitattributes` keeps a Windows checkout from rewriting the captures, and `AGENTS.md` is what
-the builder's agent reads. Leave out any the project does not have: `git add` adds nothing when
-one of its paths is missing.
+The ledger is added by name because it is a dotfile, and a dotfile rule can hide it; it is
+evidence, not a byproduct. The files beside `research/` travel too: `.gitattributes` keeps a
+Windows checkout from rewriting the captures, and `AGENTS.md` is what the builder's agent reads.
+Leave out any the project does not have: `git add` adds nothing when one of its paths is missing.
 
-**Cost.** About one Firecrawl credit per page and two per search. Decompose runs four
-searches, or up to six for a topic that lists several questions. A project of twenty pages costs roughly thirty credits; the free tier is 1,000 a
-month and stops at zero rather than billing.
+**Cost.** About one Firecrawl credit per page, and two for every ten results a search asks for:
+two a search at the scaffolded plan's `limit` of 8. `research.mjs --dry-run` says what a search
+of your plan can cost. A project of twenty pages costs roughly thirty credits; the free tier is
+1,000 a month and stops at zero rather than billing.
 
 ## Working with an AI agent
 
@@ -492,10 +501,11 @@ gemini
 ```
 
 Give it the Gemini prompt above. When it reports a passing preflight and a brief, read
-`research/BRIEF.md`, then commit the project including the ledger:
+`research/BRIEF.md`. Then go back to MoonAliza's root, which the paths below start at, and
+commit the project including the ledger:
 
 ```bash
-cd ../../..        # back to MoonAliza's root, which the paths below start at
+cd ../../..
 git add docs/research/2026-10-03-payment-provider
 git add -f docs/research/2026-10-03-payment-provider/research/raw/.fetches.jsonl
 git commit -m "research: payment provider"
@@ -509,7 +519,10 @@ root, which has no corpus.
 
 If collection runs on GitHub ([below](#run-the-collector-on-github)), an agent that speaks
 the Model Context Protocol can have it as a tool. Claude Code reads this from `.mcp.json`
-in the project; Gemini CLI from `mcpServers` in `~/.gemini/settings.json`.
+in the project; Gemini CLI from `mcpServers` in `~/.gemini/settings.json`. Set the token in
+the environment you start the agent from: both put its value in the place of
+`${FETCHPROOF_GITHUB_TOKEN}`. Never write the token itself into `.mcp.json`, which is meant to
+be committed.
 
 ```json
 {
@@ -517,7 +530,7 @@ in the project; Gemini CLI from `mcpServers` in `~/.gemini/settings.json`.
     "fetchproof": {
       "command": "node",
       "args": ["/home/you/.agents/fetchproof/bin/mcp-server.mjs"],
-      "env": { "FETCHPROOF_GITHUB_TOKEN": "github_pat_..." }
+      "env": { "FETCHPROOF_GITHUB_TOKEN": "${FETCHPROOF_GITHUB_TOKEN}" }
     }
   }
 }
@@ -543,7 +556,7 @@ machine config, default `collector`).
 | holds | the Firecrawl key when using that route; none for a chosen keyless route | no collection key required |
 | runs | `decompose.mjs`, `research.mjs` | `handoff.mjs`, `preflight.mjs`, then the build |
 | `doctor` says | absent Firecrawl CLI/auth fails for an unchosen or Firecrawl route; a chosen keyless route passes those findings (ADR-0095) | absent Firecrawl CLI/auth is expected |
-| must | push `research/` including the ledger | not collect; `research.mjs` and `decompose.mjs` refuse there |
+| must | push `research/` including the ledger, and the files the scaffold wrote beside it (`.gitattributes`, `.gitignore`, `AGENTS.md`, `START_HERE.md`, `docs/ARCHITECTURE.md`) | not collect; `research.mjs` and `decompose.mjs` refuse there |
 
 The corpus travels through git. The builder's first command, inside the project:
 
@@ -600,7 +613,7 @@ the environment or from `~/.agents/fetchproof.config.json`, never from a project
 
 | Transport | Cost | What it gives |
 |---|---|---|
-| `firecrawl-cli` (default when logged in) | about 1 credit a page, 2 a search | the fullest capture; the gate's preferred evidence |
+| `firecrawl-cli` (default when logged in) | about 1 credit a page, 2 for every 10 results a search asks for | the fullest capture; the gate's preferred evidence |
 | `http-keyless` | free | a direct fetch; captures are graded `partial` when the page needed a browser |
 | `browser` | free | a local Chromium renders the page; reads JavaScript-built pages and pages that refuse plain clients |
 
@@ -617,15 +630,17 @@ Pick one per run with `--transport`, or per machine with `transport` in the conf
 Firecrawl's credits run out mid-run, the run stops and says what is left, and you decide:
 top up and run the same command, which pays for the pages still missing, and again for each
 search whose unknown is not `CLOSED` (so it may take new pages too), or run it
-with `--fallback`, which fetches them through `browser` where one is installed, else
-`http-keyless`. The GitHub collector passes `--fallback` on its own, since nobody is there
-to decide. Each capture's ledger entry names the transport that fetched it.
+with `--fallback`, which goes on without credits: pages through `browser` where one is
+installed, else `http-keyless`, and Firecrawl's searches through `http-keyless`, which asks
+DuckDuckGo. A search asked again there may find other pages. The GitHub collector passes
+`--fallback` on its own, since nobody is there to decide. Each capture's ledger entry names the
+transport that fetched it.
 
 **Search providers**
 
 | Provider | Cost | How to enable |
 |---|---|---|
-| Firecrawl (default) | 2 credits a search | the same login |
+| Firecrawl (default) | 2 credits for every 10 results, rounded up | the same login |
 | SerpAPI | 250 free searches a month | `SERPAPI_API_KEY` in the environment, or `serpapiKey` in the config; each search is then asked on SerpAPI and the fetch transport both, unless a search transport is chosen |
 | SearXNG | free, an instance you run | `SEARXNG_URL`, or `searxngUrl` in the config, then `--search-transport searxng` |
 

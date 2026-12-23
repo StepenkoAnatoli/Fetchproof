@@ -1,7 +1,7 @@
 # ADR-0110 — A redirect may not lead the collector into this machine's network
 
 - **Date:** 2026-09-30
-- **Status:** accepted
+- **Status:** accepted; both deferrals are over: ADR-0114 supersedes the "DNS rebinding" bullet, and ADR-0115, then ADR-0118, the "browser transport" one
 - **Area:** `lib/http-transport.mjs` (`internalTarget`, the child's redirect loop)
 
 ## Context

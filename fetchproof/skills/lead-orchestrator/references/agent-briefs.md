@@ -1,6 +1,6 @@
 # Sub-agent Brief Templates
 
-<!-- Modified by Fetchproof on 2026-10-22: received as lead-orchestrator 2.0 (the owner's claude.ai account copy, dated 2026-10-04), which replaces the StepenkoAnatoli/SkillsMDs 3f2d2fc baseline (ADR-0190); the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). -->
+<!-- Modified by Fetchproof on 2026-10-22: received as lead-orchestrator 2.0 (the owner's claude.ai account copy, dated 2026-10-04), which replaces the StepenkoAnatoli/SkillsMDs 3f2d2fc baseline (ADR-0190); the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Modified by Fetchproof on 2026-12-23: the researcher brief and its resume clause say what a second run pays for again, and the brief names what the scaffold wrote among what is committed (ADR-0190, amended). -->
 
 Sub-agents start without any knowledge of the conversation, the plan, prior decisions or this
 skill. A brief must therefore be complete on its own: real file paths, real commands, real
@@ -84,14 +84,17 @@ SCOPE        Create and edit files only inside <research-dir>. Write no product 
              edit captures, kit-generated evidence rows or the ledger by hand.
 BUDGET       At most <n> pages and <m> searches. Run `research.mjs --dry-run` and report the
              plan before collecting anything metered. If the folder already holds a corpus,
-             run `research.mjs --status` first: cached pages cost nothing and are not re-fetched.
+             run `research.mjs --status` first: a capture no older than the plan's `refreshDays` is
+             reused; a search whose unknown is not CLOSED is asked again, and Firecrawl charges
+             for it again.
 PROTOCOL     Follow references/fetchproof.md section 3 and the scaffolded AGENTS.md:
              scaffold, decompose, classify every map row, write the contract (U-1, U-2, ...)
              and the plan, collect, rewrite every finding with a word-for-word [quote: ...],
              mark unreachable facts KNOWN-UNKNOWN with a day-one verification step, pass
-             preflight (exit 0), write the brief, commit research/ and
-             `git add -f research/raw/.fetches.jsonl`. Commit after the contract and after
-             collection, not only at the end, so an interruption keeps the corpus.
+             preflight (exit 0), write the brief, commit research/, the files the scaffold
+             wrote beside it and `git add -f research/raw/.fetches.jsonl`. Commit after the
+             contract and after collection, not only at the end, so an interruption keeps the
+             corpus.
 QUESTIONS    Ask the lead at most three questions about intent, all at once, before collecting.
 REPORT       Maximum 400 words. A report missing any item below is returned:
              - Research folder path (as cwd) and commit ID
@@ -307,5 +310,6 @@ RESUME       This unit was started and interrupted. Do not start over.
 ```
 
 For a researcher: the research folder, the unknowns already CLOSED with their evidence rows, the
-output of `research.mjs --status`, and the protocol step to resume at. Cached pages are never
-fetched twice.
+output of `research.mjs --status`, and the protocol step to resume at. A capture no older than the
+plan's `refreshDays` is reused; a search whose unknown is not `CLOSED` is asked again, and
+Firecrawl charges for it again.

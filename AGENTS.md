@@ -35,7 +35,7 @@ role is machine config - `role: "collector" | "builder"` in
 | holds | the Firecrawl key when that route is used; none is needed for a chosen keyless route | no collection key required, no Firecrawl egress |
 | runs | `decompose.mjs`, `research.mjs` - it produces the corpus | `handoff.mjs`, `preflight.mjs`, the build - it consumes it |
 | `doctor.mjs` says | missing Firecrawl CLI/auth fails with an unchosen or Firecrawl route; an explicitly chosen keyless route passes those findings (ADR-0095) | missing Firecrawl CLI/auth is expected: this machine does not collect |
-| must | push `research/`, with the ledger `research/raw/.fetches.jsonl` added by name, so the builder can receive the corpus | **not collect** - `research.mjs` and `decompose.mjs` refuse (exit 2) |
+| must | push `research/`, with the ledger `research/raw/.fetches.jsonl` added by name, and the files the scaffold wrote beside it (`.gitattributes`, `.gitignore`, `AGENTS.md`, `START_HERE.md`, `docs/ARCHITECTURE.md`), so the builder can receive the corpus | **not collect** - `research.mjs` and `decompose.mjs` refuse (exit 2) |
 
 **If you are on a builder machine and there is no brief: you do not collect.** You are in
 phase 2, and your input is a corpus somebody else collected. `research.mjs` and
@@ -45,8 +45,8 @@ transport - a page fetched by hand is not evidence in this kit, and a builder th
 missing, say which one and let it be collected on the collector machine; `--dry-run` and
 `--status` still work here, because they spend nothing.
 
-**The handoff.** The corpus travels through git: `research/` including the dotfiles under
-`research/raw/` - `.fetches.jsonl` is the hash-chained ledger that proves every cached page
+**The handoff.** The corpus travels through git: `research/` with its ledger.
+`research/raw/.fetches.jsonl` is the hash-chained ledger that proves every cached page
 was actually fetched, and it is evidence, not a byproduct. Zip tools, sync tools, and some
 git filters drop dotfiles; this repository lost its ledger exactly that way once. So a
 builder's first command is:
@@ -65,7 +65,8 @@ machine:
 - *Something did not travel.* Then it is the collector's to push: **`git add research/`
   and `git add -f research/raw/.fetches.jsonl`** - the ledger by name, because a dotfile
   rule can hide it; not the whole folder with `-f`, which also commits the machine-local
-  logs and lock the repository ignores - then the builder pulls or re-clones.
+  logs and lock the repository ignores - and, if they are missing too, the files the
+  scaffold wrote beside `research/`; then the builder pulls or re-clones.
 - *Everything travelled, and this machine rewrote it on checkout.* Then the body hashes
   fail only on line endings - `core.autocrlf=true`, the default on Windows, smudges every
   text file leaving the object store, and the hashes were taken over LF bytes. The corpus
@@ -151,19 +152,20 @@ Two things this rule exists to prevent, both of which have already happened once
 ## Resuming after an interruption: resume, do not restart
 
 A session can die mid-task - the sandbox resets, the turn is cut, the working tree is
-lost. What survives is the repository, and the gate is a pure function of repository
-state, so a fresh agent should orient from disk before touching anything rather than
+lost. What survives is the repository, and the gate judges its files, not what a session
+remembers, so a fresh agent should orient from disk before touching anything rather than
 assume it must start over. `doctor.mjs` and preflight answer *where this project is*
-without asking anyone - what is gated, what the corpus holds, which machine this is -
-and the last commit report and `docs/ARCHITECTURE.md` say *what was happening and why*:
-the report names the task and how it was verified, the map names the seams it touched.
-`git status` answers what is unfinished, and its uncommitted changes are the
-interrupted task itself, possibly partial and unverified - read them as work in
-progress, never as state to trust. Resume from there: the corpus is already collected
-and credits already spent are not spent again, so a restart would pay for both twice,
-and if you cannot finish what was interrupted, say plainly what state you left it in.
-There is no check for this, deliberately: whether an agent oriented before acting is
-not something a gate can judge.
+without asking anyone - what is gated, what the corpus holds, which machine this is - and
+the last commit report and `docs/ARCHITECTURE.md` say *what was happening and why*: the
+report names the task and how it was verified, the map names the seams it touched. `git
+status` answers what is unfinished, and its uncommitted changes are the interrupted task
+itself, possibly partial and unverified - read them as work in progress, never as state to
+trust. Resume from there, never from the start: the corpus is already collected, and a
+capture no older than the plan's `refreshDays` (30 unless changed) is reused. A search is
+not: it is asked again on every run, and Firecrawl charges for it again, until every
+unknown its `why` names is `CLOSED`. If you cannot finish what was interrupted, say
+plainly what state you left it in. There is no check for this, deliberately: whether an
+agent oriented before acting is not something a gate can judge.
 
 ## Rule 1 - research first, then build
 

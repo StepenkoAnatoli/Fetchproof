@@ -1,5 +1,7 @@
 # The Run Ledger
 
+<!-- Modified by Fetchproof on 2026-12-23: received as lead-orchestrator 2.0 (the owner's claude.ai account copy, dated 2026-10-04) and, until this change, shipped as received (ADR-0190); section 6 says what a resumed research project pays for again (ADR-0190, amended). -->
+
 The run ledger is what makes an orchestrated task survive an interruption. It is a folder on disk,
 committed with the work, whose `RUN.md` always answers three questions: what is done, what is in
 flight, and what the lead does next. A fresh session that can answer those three from disk resumes;
@@ -203,8 +205,9 @@ RESUME       This unit was started and interrupted. Do not start over.
 ```
 
 For a researcher: name the research folder, the unknowns already CLOSED, the pages already cached
-(`research.mjs --status`), and the step of the protocol to resume at. Cached pages are never
-fetched twice, so resuming spends nothing on what was already collected.
+(`research.mjs --status`), and the step of the protocol to resume at. A capture no older than the
+plan's `refreshDays` is reused; a search whose unknown is not `CLOSED` is asked again, and
+Firecrawl charges for it again.
 
 ## 7. Committing the ledger
 

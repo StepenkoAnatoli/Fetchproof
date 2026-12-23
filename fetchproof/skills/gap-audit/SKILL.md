@@ -4,7 +4,7 @@ description: Rigorous, answer-only audit of an existing project to find the gaps
 metadata:
   version: "1.0"
 ---
-<!-- Modified by Fetchproof on 2026-10-20: the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
+<!-- Modified by Fetchproof on 2026-10-20: the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Modified by Fetchproof on 2026-12-23: the `new-project.mjs` command is on one line (ADR-0190, amended). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
 
 # Gap Audit
 
@@ -84,8 +84,7 @@ node "$HOME/.agents/fetchproof/bin/doctor.mjs"
 Keep the corpus out of the project root. Scaffold a nested research project and run every kit command from inside it, and tell the user what will be written before writing it:
 
 ```bash
-node "$HOME/.agents/fetchproof/bin/new-project.mjs" docs/research/YYYY-MM-DD-gap-audit \
-  --topic "Gap audit comparison sets for <project>" --kit '$HOME/.agents/fetchproof'
+node "$HOME/.agents/fetchproof/bin/new-project.mjs" docs/research/YYYY-MM-DD-gap-audit --topic "Gap audit comparison sets for <project>" --kit '$HOME/.agents/fetchproof'
 cd docs/research/YYYY-MM-DD-gap-audit
 ```
 

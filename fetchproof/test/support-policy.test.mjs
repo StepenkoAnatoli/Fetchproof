@@ -341,7 +341,7 @@ test('every node command in the operator docs has balanced quotes', () => {
 test('the README walkthrough writes the plan before it collects', () => {
   // research.mjs refuses an empty plan, and the README went from classifying the map straight
   // to collecting without ever naming research/plan.json.
-  for (const [rel, step] of [['README.md', 'research.mjs" --dry-run'], ['fetchproof/README.md', 'research.mjs"  ']]) {
+  for (const [rel, step] of [['README.md', 'research.mjs" --dry-run'], ['fetchproof/README.md', 'research.mjs"\n']]) {
     const text = readDoc(rel);
     const collect = text.indexOf(step);
     assert.ok(collect > 0, `${rel} no longer shows the collect step`);
@@ -359,6 +359,107 @@ test('README gives the token command for PowerShell too, and names every check s
   for (const check of EVIDENCE_POLICY_CHECKS) {
     assert.ok(strict.includes(`\`${check}\``), `README.md's sentence on strict does not name ${check}`);
   }
+});
+
+// The phase-2 review of the docs, round 2, 2026-12-23: what a page that ships said, or left out, against what the code does.
+const flat = (rel) => readDoc(rel).replace(/\s+/g, ' ');
+const markdownUnder = (dir) => fs.readdirSync(path.join(REPO, dir), { withFileTypes: true }).flatMap((entry) => (entry.isDirectory()
+  ? (entry.name === 'test' ? [] : markdownUnder(`${dir}/${entry.name}`))
+  : (entry.name.endsWith('.md') ? [`${dir}/${entry.name}`] : [])));
+
+// Finding 2. Round 1 corrected README, and twelve other shipped files still promised it. A capture is reused while it is
+// fresh; a search is asked, and paid for, again until its unknown is CLOSED (ADR-0127).
+test('no shipped page says that a second run pays for nothing twice, and each page on resuming names both rules', () => {
+  const pages = ['README.md', 'QUICKSTART.md', 'START_HERE.md', 'AGENTS.md', 'CONTEXT.md', ...markdownUnder('fetchproof')];
+  assert.ok(pages.length >= 60, `read ${pages.length} pages - this test is looking in the wrong place`);
+  const promise = /\b(?:never|not) (?:paid for|fetched|collected|spent) (?:twice|again)\b|\bcached pages cost nothing\b/i;
+  assert.deepEqual(pages.filter((rel) => promise.test(flat(rel))), [], 'these say that what was paid for is not paid for again');
+  for (const rel of ['START_HERE.md', 'fetchproof/START_HERE.md', 'fetchproof/template/START_HERE.md', 'AGENTS.md', 'fetchproof/template/AGENTS.md',
+    'fetchproof/skills/resume-from-disk/SKILL.md', 'fetchproof/skills/lead-orchestrator/references/run-ledger.md']) {
+    assert.ok(/resum/i.test(flat(rel)), `${rel} says nothing of resuming - this test is looking in the wrong place`);
+    assert.ok(readDoc(rel).split(/\r?\n[ \t]*\r?\n/).some((passage) => /refreshDays/.test(passage) && /\bCLOSED\b/.test(passage)),
+      `${rel} does not say what a second run reuses (refreshDays) and what it pays for again (until CLOSED)`);
+  }
+});
+
+// Finding 1. Claude Code reads .mcp.json from the folder it is opened in, and its documentation says to commit that file.
+test('no .mcp.json example holds a token, and QUICKSTART gives Claude Code a file outside every project', () => {
+  for (const rel of ['README.md', 'fetchproof/bin/mcp-server.mjs']) {
+    const values = [...readDoc(rel).matchAll(/"FETCHPROOF_GITHUB_TOKEN": "([^"]*)"/g)].map((m) => m[1]);
+    assert.ok(values.length, `${rel} has no example of the env block - this test is vacuous there`);
+    assert.deepEqual(values.filter((value) => value !== '${FETCHPROOF_GITHUB_TOKEN}'), [], `${rel} shows a value where a reference belongs`);
+  }
+  const quickstart = flat('QUICKSTART.md');
+  assert.match(quickstart, /Claude Code: `~\/\.claude\.json`/);
+  assert.match(quickstart, /Do not use `\.mcp\.json`/);
+});
+
+// Finding 7. git believes such files unchanged, so a checkout after the .gitattributes line rewrites none of them.
+test('both AGENTS.md files send a line-ending rewrite to the commands handoff prints, not to .gitattributes alone', () => {
+  for (const rel of ['AGENTS.md', 'fetchproof/template/AGENTS.md']) {
+    assert.match(flat(rel), /fix(?:ed| it) \*\*here\*\*,? with the commands handoff prints/, rel);
+  }
+});
+
+// Findings 8 and 9. Windows PowerShell runs no .ps1 file, and so no npm, until its policy is changed; and GitHub keeps
+// a fork's workflows off until its owner enables them.
+test('README names the .cmd commands for a PowerShell that runs no scripts, and QUICKSTART has a fork enable its workflows', () => {
+  const windows = readDoc('README.md').split(/\r?\n\r?\n/).find((passage) => passage.startsWith('**Windows.**')) ?? '';
+  for (const shim of ['npm.cmd', 'firecrawl.cmd', 'gemini.cmd']) assert.ok(windows.includes(`\`${shim}\``), `the Windows paragraph does not name ${shim}`);
+  assert.match(flat('QUICKSTART.md'), /own fork, once: open its \*\*Actions\*\* tab and enable workflows/);
+});
+
+// Findings 6 and 11. cmd.exe hands the words after a # to the command, and a backslash continues a line in an sh alone.
+test('every command these pages print is one line, with no comment after it', () => {
+  const offenders = [];
+  let seen = 0;
+  for (const rel of ['README.md', 'QUICKSTART.md', 'START_HERE.md', 'AGENTS.md', 'fetchproof/README.md', 'fetchproof/START_HERE.md',
+    'fetchproof/template/START_HERE.md', 'fetchproof/template/AGENTS.md', 'fetchproof/examples/release-evidence/README.md',
+    'fetchproof/skills/gap-audit/SKILL.md', 'fetchproof/skills/subproject-discovery/SKILL.md']) {
+    let fence = null;
+    for (const [n, line] of readDoc(rel).split(/\r?\n/).entries()) {
+      const mark = /^\s*```(\w*)/.exec(line);
+      if (mark) { fence = fence === null ? mark[1] : null; continue; }
+      if (fence === null || !/^(?:bash|sh|powershell|)$/.test(fence) || !/^\s*(?:node|git|npm|cd|mkdir|export|firecrawl|gemini)\b/.test(line)) continue;
+      seen += 1;
+      if (/\s#|\\\s*$/.test(line)) offenders.push(`${rel}:${n + 1}: ${line.trim()}`);
+    }
+  }
+  assert.ok(seen >= 40, `read ${seen} commands - this test is looking in the wrong place`);
+  assert.deepEqual(offenders, [], 'put the comment in the text and the command on one line:\n  ' + offenders.join('\n  '));
+});
+
+// Finding 12. README promised one search per question; three questions with question marks make four of the whole topic.
+test('README says what splits a topic into searches, as topicQueries splits it', async () => {
+  const { topicQueries } = await import('../lib/decompose.mjs');
+  assert.equal(topicQueries('Is fetch a global? Does it follow redirects? What does it cache?').length, 4);
+  assert.equal(topicQueries('how fetch follows redirects, what it caches; which proxies it reads').length, 3);
+  assert.match(flat('README.md'), /four searches, or, when commas or semicolons separate several questions in the topic, one for each, up to six\. A question mark separates nothing/);
+});
+
+// Finding 18. Pushed by the words "push research/", a project left behind the file that keeps a Windows checkout from
+// rewriting its captures, and the AGENTS.md its builder reads.
+test('every table of what a collector must push names what the scaffold writes beside research/', async () => {
+  const { templateFiles } = await import('../lib/scaffold.mjs');
+  const beside = templateFiles().map((file) => file.rel ?? file).filter((rel) => !rel.startsWith('research/'));
+  assert.ok(beside.includes('.gitattributes') && beside.includes('AGENTS.md'), `the template's files read wrong: ${beside}`);
+  for (const rel of ['README.md', 'AGENTS.md', 'fetchproof/template/AGENTS.md']) {
+    const row = readDoc(rel).split(/\r?\n/).find((line) => line.startsWith('| must | push ')) ?? '';
+    assert.deepEqual(beside.filter((name) => !row.includes(`\`${name}\``)), [], `${rel}'s row leaves these out`);
+  }
+});
+
+// Finding 20. Committed as step 7 printed it, the brief still held both of its TODO sections, and the builder's handoff
+// called it a draft.
+test('README has the brief\'s judged sections answered before it commits the brief', async () => {
+  const { BRIEF_SECTIONS } = await import('../lib/brief.mjs');
+  const readme = readDoc('README.md');
+  const step = readme.slice(readme.indexOf('**7. Write the brief and commit.**'));
+  const before = step.slice(0, step.indexOf('git add '));
+  for (const { heading } of BRIEF_SECTIONS.filter((section) => section.judged)) {
+    assert.ok(before.includes(heading.split(' ')[0]), `step 7 commits before it names the section "${heading}"`);
+  }
+  assert.ok(before.includes('Reviewed by: agent'), 'step 7 commits before it says to declare the review');
 });
 
 test('the builder is told to run handoff from the installed kit', () => {

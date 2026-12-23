@@ -1697,13 +1697,78 @@ test('a fetch-only transport is never asked to search, and the real search failu
   assert.ok(searched.some((f) => f.provider === 'http-keyless' && /bot check/.test(f.error)), JSON.stringify(searched));
   assert.ok(!searched.some((f) => f.provider === 'browser'), `the browser was asked to search: ${JSON.stringify(searched)}`);
 
-  // Credits run out on the search; the fallback fetches but cannot search.
+  // Credits run out on the search, and the fallback cannot search: each query is asked of the route a run on that
+  // fallback searches with (ADR-0295), and a failure there is that route's.
   const spent = makeProject();
   writeJson(resolve(spent, PATHS.plan), { ...plan, queries: [{ q: 'rate limits plan' }, { q: 'quota per minute' }] });
-  runResearch(spent, { adapter: exhaustingAdapter({ searchExhausted: true }), fallbackAdapter: browser });
+  runResearch(spent, { adapter: exhaustingAdapter({ searchExhausted: true }), fallbackAdapter: browser, fallbackSearcher: bot });
   const after = failuresOf(spent);
-  assert.ok(after.some((f) => f.op === 'credits-exhausted'), JSON.stringify(after));
-  assert.equal(after.filter((f) => f.op === 'search').length, 2, `each query's search failure is recorded: ${JSON.stringify(after)}`);
+  assert.equal(after.filter((f) => f.op === 'credits-exhausted').length, 1, JSON.stringify(after));
+  assert.deepEqual(after.filter((f) => f.op === 'search').map((f) => [f.query, f.provider, f.error]),
+    [['rate limits plan', 'http-keyless', 'DuckDuckGo served its bot check'], ['quota per minute', 'http-keyless', 'DuckDuckGo served its bot check']],
+    'each query\'s failure is recorded on the route that was asked');
+});
+
+// The phase-2 review of the docs, round 2 (2026-12-23), findings 3 and 5: with a browser installed `--fallback` switched the
+// searches to a transport that cannot search, so a run whose credits were gone when it searched found nothing, and the
+// remedy a stopped run prints fetched none of the pages it had left - on a runner and on almost every Windows machine, since
+// Edge counts as a browser. A run ON the browser has always searched through the keyless route (ADR-0088).
+test('a fallback that cannot search has its searches answered by the route a run on it searches with, and each record names who searched', async () => {
+  const { selectSearch, searcherFor, TRANSPORTS } = await import('../lib/transport.mjs');
+  const row = (n) => ({ url: `https://docs.example.com/rate-limits-plan-${n}`, title: 'Rate limits plan', description: 'rate limits for each plan' });
+  const page = stubAdapter();
+  const browser = { name: 'browser', runScrape: (url) => ({ ...page.runScrape(url), transport: 'browser' }) };
+  const start = (queries) => {
+    const dir = makeProject();
+    writeJson(resolve(dir, PATHS.plan), { topic: 'Fixture', depth: 'normal', refreshDays: 30, limit: 8, perQuery: 1, maxScrapes: 10, prefer: [], urls: [], queries });
+    return dir;
+  };
+  const queries = [{ q: 'rate limits plan one', why: 'U-01' }, { q: 'rate limits plan two', why: 'U-01' }, { q: 'rate limits plan three', why: 'U-01' }];
+  const asked = [];
+  const keyless = { name: 'http-keyless', search: (query) => { asked.push(query); return { ok: true, query, results: [row(asked.length)] }; }, runScrape: () => { throw new Error('the pages are the browser\'s to fetch'); } };
+  const rows = (dir) => readText(resolve(dir, PATHS.failures), '').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+
+  // Nothing left at the first search: all three are answered, and their pages fetched.
+  const empty = start(queries);
+  const lines = [];
+  const run = runResearch(empty, { adapter: exhaustingAdapter({ searchExhausted: true }), fallbackAdapter: browser, fallbackSearcher: keyless, log: (l) => lines.push(l) });
+  assert.deepEqual(asked, queries.map((query) => query.q), 'each query was asked once');
+  assert.equal(run.collected, 3, JSON.stringify(run.results, null, 1));
+  assert.deepEqual(run.fellBack, { from: 'firecrawl-cli', to: 'browser', searches: 'http-keyless', reason: 'credits exhausted' });
+  assert.deepEqual(run.discovered.map((d) => d.provider), ['http-keyless', 'http-keyless', 'http-keyless']);
+  assert.equal(run.searchFailures, 0, 'a search the fallback answered is no failed search');
+  assert.deepEqual(rows(empty).map((f) => [f.op, f.provider, f.fallback]), [['credits-exhausted', 'firecrawl-cli', 'browser']]);
+  assert.equal(lines.filter((l) => /credits ran out on firecrawl-cli.* - browser takes its place/.test(l)).length, 1, lines.join('\n'));
+  assert.equal(lines.filter((l) => /browser does not search - http-keyless answers firecrawl-cli's searches/.test(l)).length, 1, lines.join('\n'));
+  const kept = readCorpus(empty).ledger.entries.filter((e) => e.op === 'scrape');
+  assert.deepEqual(kept.map((e) => [e.transport, e.discoveredBy]), Array(3).fill(['browser', 'http-keyless']), 'the ledger names who fetched and who searched');
+
+  // Credits gone at the second search: the first answer stays Firecrawl's, and what it found is fetched.
+  asked.length = 0;
+  let paid = 0;
+  const once = { ...exhaustingAdapter({ afterScrapes: 0 }), search: (query) => (paid++ ? { ok: false, query, error: EXHAUSTED, results: [] } : { ok: true, query, results: [row(9)] }) };
+  const midway = runResearch(start(queries), { adapter: once, fallbackAdapter: browser, fallbackSearcher: keyless });
+  assert.equal(paid, 2, 'the empty account was asked again');
+  assert.deepEqual(midway.discovered.map((d) => d.provider), ['firecrawl-cli', 'http-keyless', 'http-keyless']);
+  assert.equal(midway.collected, 3, JSON.stringify(midway.results, null, 1));
+
+  // A search the operator pointed elsewhere stays there; under a merge only the exhausted side's share moves.
+  asked.length = 0;
+  const own = { name: 'searxng', search: (query) => ({ ok: true, query, results: [row(20)] }) };
+  const chosen = runResearch(start(queries.slice(0, 1)), { adapter: exhaustingAdapter({ afterScrapes: 0 }), searchAdapter: own, searchExplicit: true, fallbackAdapter: browser, fallbackSearcher: keyless });
+  assert.deepEqual([asked, chosen.discovered.map((d) => d.provider), chosen.collected], [[], ['searxng'], 1], 'a search provider the operator chose was replaced');
+  assert.deepEqual(chosen.fellBack, { from: 'firecrawl-cli', to: 'browser', reason: 'credits exhausted' }, 'a switch that moved no search says so of none');
+  const serp = { name: 'serpapi', search: (query) => ({ ok: true, query, results: [row(30)] }) };
+  const spent = exhaustingAdapter({ searchExhausted: true });
+  const merged = runResearch(start(queries.slice(0, 1)), { adapter: spent, searchAdapter: serp, searchAdapters: [serp, spent], fallbackAdapter: browser, fallbackSearcher: keyless });
+  assert.deepEqual(merged.discovered.map((d) => d.provider), ['serpapi+http-keyless']);
+
+  // The route is the one selection gives a run on that transport, so the two cannot drift apart.
+  const none = { env: {}, config: {} };
+  for (const name of Object.keys(TRANSPORTS)) {
+    assert.equal(searcherFor(TRANSPORTS[name]), selectSearch({ ...none, fetchSide: { name, adapter: TRANSPORTS[name] } }).adapter, name);
+  }
+  assert.equal(searcherFor(TRANSPORTS.browser), TRANSPORTS['http-keyless']);
 });
 
 // Found 2026-10-01 (break-test, PR #180): the capture's own path was trusted. A corpus checked

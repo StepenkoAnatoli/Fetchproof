@@ -23,7 +23,8 @@ The brief is phase 1's deliverable and the only file phase 2 is required to read
    did the review steps (ADR-0074, ADR-0107).
 5. `node "$HOME/.agents/fetchproof/bin/brief.mjs" --state` - `authored`.
 6. `node "$HOME/.agents/fetchproof/bin/handoff.mjs"` - exit 0 - then commit the corpus
-   **with** `research/raw/.fetches.jsonl` (`git add -f` it by name if a dotfile rule hides it).
+   **with** `research/raw/.fetches.jsonl` (`git add -f` it by name if a dotfile rule hides it)
+   and the files the scaffold wrote beside `research/`.
 
 ## Rules
 

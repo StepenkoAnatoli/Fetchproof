@@ -1,9 +1,7 @@
 // checks.mjs - the ordered contract-check registry (ADR-0004).
 //
 // Thirteen checks, in reporting order. Every check is a function of the corpus
-// snapshot plus options, and reads only files the snapshot names: `citations` asks that each
-// capture is on disk and reads each quoted one, `provenance` reads the ledger's lines, and
-// `readPrior` reads the one file the ledger points at.
+// snapshot plus options, and reads only files the snapshot names.
 //
 // A check emits findings. It never decides what a finding MEANS for the build - that is
 // the verdict's single judgement, in lib/preflight.mjs.

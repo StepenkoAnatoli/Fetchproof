@@ -607,6 +607,8 @@ export const SECRET_PATTERNS = Object.freeze([
   { name: 'firecrawl-key', re: /\bfc-[A-Za-z0-9]{16,}\b/ },
   { name: 'openai-style-key', re: /\bsk-[A-Za-z0-9_-]{16,}\b/ },
   { name: 'github-token', re: /\bgh[pousr]_[A-Za-z0-9]{16,}\b/ },
+  // The form the kit's own pages ask for, as `redact` (dispatch.mjs) spells it.
+  { name: 'github-fine-grained-token', re: /\bgithub_pat_[A-Za-z0-9_]{20,}\b/ },
   { name: 'aws-access-key-id', re: /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/ },
   { name: 'google-api-key', re: /\bAIza[A-Za-z0-9_-]{20,}\b/ },
   { name: 'slack-token', re: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/ },

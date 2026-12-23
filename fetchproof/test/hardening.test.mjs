@@ -437,6 +437,24 @@ test('F26: several credential shapes are recognised, and the coverage is stated'
   assert.match(scan.coverage, /credential patterns over \d+ text file/);
 });
 
+// The phase-2 review of the docs, round 2 (2026-12-23), finding 1: the docs ask for a fine-grained GitHub token, and no
+// pattern of the scan knew its prefix, so one pasted into a project file was "no match" to doctor and to the package
+// validator, which reads the same list. dispatch.mjs's redactor knew it. What the pages print in its place is no hit.
+test('F26: a fine-grained GitHub token, the form the docs ask for, is a hit; a reference to one is not', async () => {
+  const { redact } = await import('../lib/dispatch.mjs');
+  const dir = makeProject();
+  const file = resolve(dir, '.mcp.json');
+  const config = (value) => `${JSON.stringify({ mcpServers: { fetchproof: { command: 'node', env: { FETCHPROOF_GITHUB_TOKEN: value } } } }, null, 2)}\n`;
+  const token = fixtureKey(`github${'_pat_'}`, `${'A1b2C3d4E5'.repeat(2)}_${'f6G7h8I9j0'.repeat(5)}`);
+  writeText(file, config(token));
+  assert.deepEqual(scanForSecrets(dir).hits.map((h) => [h.file, h.line, h.pattern]), [['.mcp.json', 6, 'github-fine-grained-token']]);
+  assert.ok(!redact(`the server echoed ${token}`).includes('A1b2C3d4E5'), 'the redactor and the scan know the same forms');
+  for (const said of ['${FETCHPROOF_GITHUB_TOKEN}', `github${'_pat_'}...your token...`]) {
+    writeText(file, config(said));
+    assert.deepEqual(scanForSecrets(dir).hits, [], said);
+  }
+});
+
 // Found 2026-10-04 by CI on the second gap audit's corpora: the scan skipped `research/raw`
 // at the ROOT only (`SECRET_SKIP_DIRS` matched the relative path `research/raw`), so a
 // nested decision project's captures were scanned - and a Google page's source sibling

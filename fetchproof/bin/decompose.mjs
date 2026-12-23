@@ -61,7 +61,7 @@ if (flags.help || resolved?.error) {
   --transport <name> ${TRANSPORT_NAMES.join(' | ')}
   --search-transport <name>
                      ${SEARCH_PROVIDER_NAMES.join(' | ')} - the SEARCH side only.
-                     Default: the fetch transport, unless a SerpAPI key is configured.
+                     Default: the fetch transport, and SerpAPI too when its key is set.
 
 The ${UNIVERSAL_DIMENSIONS.length} universal dimensions are always seeded. A recipe adds to them; nothing
 replaces them - a recipe that silently dropped legality would be worse than no recipe.

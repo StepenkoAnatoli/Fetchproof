@@ -413,6 +413,86 @@ test('--fallback names http-keyless, not the browser, behind a proxy the browser
   assert.equal(fallback({ HTTPS_PROXY: 'https://proxy.corp:8443', NO_PROXY: '*' }), 'browser', 'under NO_PROXY=* the guard reads no proxy');
 });
 
+// The phase-2 review of the docs, round 2 (2026-12-23), findings 3 and 5: `--fallback` to a browser left the searches with
+// nobody to answer them, and nothing the run printed said so. The run says before it starts who would search, and a stopped
+// run says where the switch sends its searches and its pages, and that a search asked again may find other pages. The stub
+// CLI refuses as an empty account does, so nothing is searched or fetched.
+function emptyAccount() {
+  const bin = tempDir('fp-empty-account-');
+  const refusal = 'Insufficient credits to perform this request.';
+  if (process.platform === 'win32') {
+    fs.writeFileSync(path.join(bin, 'firecrawl.cmd'), ['@echo off', 'if "%1"=="--version" (echo 1.25.3& exit /b 0)', `echo ${refusal} 1>&2`, 'exit /b 1', ''].join('\r\n'));
+  } else {
+    fs.writeFileSync(path.join(bin, 'firecrawl'), ['#!/bin/sh', 'if [ "$1" = --version ]; then echo 1.25.3; exit 0; fi', `echo '${refusal}' >&2`, 'exit 1', ''].join('\n'), { mode: 0o755 });
+  }
+  const browserFile = path.join(tempDir('fp-fallback-browser-'), 'chrome');
+  fs.writeFileSync(browserFile, '');
+  return { PATH: bin, ComSpec: process.env.ComSpec, FETCHPROOF_BROWSER: browserFile };
+}
+
+test('research says who searches under --fallback, and a stopped run says where the switch sends its searches and pages', () => {
+  const root = planned('an empty account');
+  const env = emptyAccount();
+  const dry = run('research.mjs', ['--dry-run', '--transport', 'firecrawl-cli', '--fallback'], { root, env });
+  assert.match(dry.out, /^fallback: +browser if credits run out \(--fallback\); it does not search, so firecrawl-cli's searches go to http-keyless$/m, dry.all);
+  const keyless = run('research.mjs', ['--dry-run', '--transport', 'firecrawl-cli', '--fallback'], { root, env: { ...env, HTTPS_PROXY: 'https://proxy.corp:8443' } });
+  assert.match(keyless.out, /^fallback: +http-keyless if credits run out \(--fallback\)$/m, 'a fallback that searches needs no such words');
+  const own = run('research.mjs', ['--dry-run', '--transport', 'firecrawl-cli', '--search-transport', 'http-keyless', '--fallback'], { root, env });
+  assert.match(own.out, /^fallback: +browser if credits run out \(--fallback\)$/m, 'a search provider the operator named keeps its searches');
+
+  const stopped = run('research.mjs', ['--transport', 'firecrawl-cli'], { root, env });
+  assert.equal(stopped.status, 2, stopped.all);
+  assert.match(stopped.out, /^stopped +credits ran out on firecrawl-cli during search "a planned query"; 1 page\(s\) and 0 search\(es\) were not attempted$/m, stopped.all);
+  const remedy = /^ +- or run it with --fallback: (.*)$/m.exec(stopped.out)?.[1] ?? '';
+  assert.match(remedy, /its searches go to http-keyless and its pages to browser or http-keyless, free/, stopped.all);
+  assert.match(remedy, /may find other pages/, 'the pages a refused search had found are not promised');
+});
+
+// The same review, finding 2's class, in what the run prints: both lines on running again say a page captured within
+// refreshDays is not fetched again, and `--force` ignores the cache. Such a run starts over: it pays for each page again,
+// and at the same budget stops where it stopped.
+test('a forced run is told that running it again starts over, where any other is told what is reused', () => {
+  const root = planned('a forced run');
+  const env = emptyAccount();
+  const file = path.join(root, 'research', 'plan.json');
+  const plan = JSON.parse(fs.readFileSync(file, 'utf8'));
+  fs.writeFileSync(file, JSON.stringify({ ...plan, urls: ['one', 'two', 'three'].map((page) => `https://docs.example.com/${page}`) }));
+  const reused = /a page captured within refreshDays is not fetched again/;
+  for (const [flags, forced] of [[[], false], [['--force'], true]]) {
+    const dry = run('research.mjs', ['--dry-run', '--depth', 'probe', '--transport', 'firecrawl-cli', ...flags], { root, env });
+    const left = /^left .*$/m.exec(dry.out)?.[0] ?? `no line on what is left:\n${dry.all}`;
+    const stopped = run('research.mjs', ['--depth', 'probe', '--transport', 'firecrawl-cli', ...flags], { root, env });
+    const topUp = /^ +- top up .*$/m.exec(stopped.out)?.[0] ?? `no line on topping up:\n${stopped.all}`;
+    for (const line of [left, topUp]) {
+      assert.equal(reused.test(line), !forced, line);
+      assert.equal(/with --force .*starts over/.test(line), forced, line);
+    }
+  }
+});
+
+// The same review, finding 4: the dry run priced a search at "about 2" credits whatever the plan asks of it, and named no
+// price where a SerpAPI key has each search asked on Firecrawl as well. Firecrawl bills two credits for each ten results
+// (docs.firecrawl.dev/billing, read 2026-12-23), and the GitHub collector's plan asks for 24 at its defaults and 75 at 25
+// pages. The CLI is not on this PATH, and a dry run searches nothing.
+test('the dry run prices a Firecrawl search by the results the plan asks for, under a merge too', async () => {
+  const { searchCredits } = await import('../lib/firecrawl.mjs');
+  assert.deepEqual([0, 1, 8, 10, 11, 24, 75].map((n) => searchCredits(n)), [2, 2, 2, 2, 4, 6, 16]);
+  const root = planned('the price of a search');
+  const file = path.join(root, 'research', 'plan.json');
+  const plan = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const none = tempDir('fp-price-path-');
+  const price = (limit, env = {}) => {
+    fs.writeFileSync(file, JSON.stringify({ ...plan, limit }));
+    const r = run('research.mjs', ['--dry-run', '--transport', 'firecrawl-cli'], { root, env: { PATH: none, ...env } });
+    assert.equal(r.status, 0, r.all);
+    return /^at most .*$/m.exec(r.out)?.[0] ?? `no price line:\n${r.all}`;
+  };
+  for (const [limit, credits] of [[8, 2], [24, 6], [75, 16]]) {
+    assert.match(price(limit), new RegExp(`1 search\\(es\\) on firecrawl-cli - on Firecrawl at least 1 credit a page, up to ${credits} credits a search \\(${limit} results asked for\\);`));
+  }
+  assert.match(price(24, { SERPAPI_API_KEY: 'fp-fake-search-key' }), /1 search\(es\) on serpapi \+ firecrawl-cli - .*, up to 6 credits a search/);
+});
+
 // The same review, F1, end to end: a carriage return after a credentialed HTTP_PROXY - a CRLF env
 // file, PowerShell's Get-Content -Raw - and `research` recorded Node's refusal of it, the password
 // quoted whole, as the fetch's error in the ledger, which is never edited and travels with git; the
@@ -2393,6 +2473,10 @@ test('handoff on a collector with nothing collected says so, and names the comma
   assert.doesNotMatch(r.all, /did not travel/, r.all);
   assert.match(r.all, /nothing has been collected/);
   assert.match(r.all, /research\.mjs/);
+  // It said to commit "research/raw/ and its dotfiles", which are the machine-local logs too; the ledger alone is named (the
+  // phase-2 review of the docs, round 2, 2026-12-23, finding 21).
+  assert.doesNotMatch(r.all, /dotfiles/, r.all);
+  assert.deepEqual(r.out.split('\n').filter((line) => line.startsWith('  git ')), ['  git add research/', '  git add -f research/raw/.fetches.jsonl'], r.all);
 
   fs.writeFileSync(config, JSON.stringify({ role: 'builder' }));
   assert.match(run('handoff.mjs', [], { root: project(), env }).all, /did not travel/, 'a builder keeps the arrival remedy');

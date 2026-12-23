@@ -390,8 +390,11 @@ export function runResearch(root, {
   // The operator named the search provider: a failure on it is not degraded (#317).
   searchExplicit = false,
   // Taken once, when the fetch adapter reports its credits are exhausted (ADR-0086): the
-  // rest of the run searches and fetches through it. Null means no fallback.
+  // rest of the run fetches through it, and the searches that adapter would have answered
+  // go to `fallbackSearcher` - left out, to the route a run on that fallback searches with
+  // (`searcherFor`, ADR-0295). Null means no fallback.
   fallbackAdapter = null,
+  fallbackSearcher = null,
   plan = null,
   depth = '',
   refreshDays = null,
@@ -420,6 +423,7 @@ export function runResearch(root, {
   const credits = creditsPolicy({
     adapter,
     fallbackAdapter,
+    fallbackSearcher,
     ask,
     record: (row) => appendJsonLine(root, PATHS.failures, row),
     log,
@@ -557,9 +561,9 @@ ${compatibility.remedy}`);
   }
 
   // The contract's answer to "is this search still needed": a query whose `why` names
-  // unknowns that are all CLOSED is a search for an answered question. Credits already spent
-  // are not spent again (the resume rule); a search is paid on every run, so it is skipped and
-  // said - `--force` means "spend again", for a search as for a page (ADR-0127). Found
+  // unknowns that are all CLOSED is a search for an answered question. A search is paid on
+  // every run, unlike a page still fresh, so this one is skipped and said - `--force` means
+  // "spend again", for a search as for a page (ADR-0127). Found
   // 2026-10-02 running the kit five times over MoonAliza's finished projects: one plan's query
   // named U-01 and U-04, both closed, and every run would have paid it.
   const statusOf = new Map(corpus.unknowns.map((u) => [String(u.id).toUpperCase(), u.status]));
@@ -811,8 +815,10 @@ ${compatibility.remedy}`);
     // "collected" told the operator they had pages they did not have.
     collected: spent - failed,
     searchesUsed, searchesOn, searchCreditsEstimate, searchFailures, searchFailuresOn, degraded,
-    ...(dryRun ? { wouldSearch } : {}),
-    // { from, to, reason } once the run switched transports (ADR-0086), else null.
+    // What a preview prices its searches by: every provider each would be asked of, and how many results it asks for.
+    ...(dryRun ? { wouldSearch, searchMeter: session.meter, searchLimit: settings.limit } : {}),
+    // { from, to, reason } once the run switched transports (ADR-0086), and `searches` where
+    // another route answered its searches (ADR-0295), else null.
     fellBack: credits.fellBack,
     // { reason, provider, during, uncollected, skippedSearches } once exhaustion stopped the
     // run (ADR-0129), else null.

@@ -214,6 +214,9 @@ test('404 and 403 get remedies that name the real cause', async () => {
       // 404 means "absent" OR "you may not see it", so the remedy must cover both.
       assert.match(err.remedy, /DEFAULT branch/);
       assert.match(err.remedy, /Actions: read and write/);
+      // GitHub keeps a fork's workflows off until they are enabled there, and QUICKSTART left the step out (the phase-2
+      // review of the docs, round 2, 2026-12-23, finding 9). What GitHub answers such a dispatch was not seen.
+      assert.match(err.remedy, /in a fork.*Actions tab/);
       return true;
     });
 

@@ -131,7 +131,7 @@ the refusal this record lifted the freeze for, under its own code, and the rest 
      device's name with its colon, which Windows reads as the device, is refused here, so the trigger's EINVAL is taken up
      for that spelling alone. `NUL:x`, which met the same EINVAL, is refused with it.
    - The ZIP entry rule (ADR-0197) is not changed here: it refuses every colon already, and CONIN$ and CONOUT$ are not in
-     its set (changed by ADR-0197's amendments of 2026-11-15 and 2026-11-26). Decision 1's "the set ADR-0197 refuses for a ZIP entry" reads: that set, and CONIN$ and CONOUT$.
+     its set (changed by ADR-0197's amendment of 2026-11-15). Decision 1's "the set ADR-0197 refuses for a ZIP entry" reads: that set, and CONIN$ and CONOUT$.
    - Decision 1's "No name the kit derives is one" was untrue of one (the review's coverage): a request's plan and result
      files are named by its id, which REQUEST_ID lets be nul, con, aux, prn, com0 to com9 or lpt0 to lpt9, and on Windows
      those are refused as an operator's name is.

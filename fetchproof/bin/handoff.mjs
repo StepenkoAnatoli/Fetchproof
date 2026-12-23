@@ -5,7 +5,7 @@
 // the machine that asks cannot collect the missing bytes.
 
 import { parseFlags, refuseUnknownFlags, checkFlagValues, kitCommand, exitAfterFlush } from '../lib/core.mjs';
-import { verifyHandoff, handoffRemedy } from '../lib/handoff.mjs';
+import { verifyHandoff, handoffRemedy, CORPUS_ADD } from '../lib/handoff.mjs';
 import { machineRole } from '../lib/machine.mjs';
 import { heading, printableLine, printableLines, printableJson } from '../lib/render.mjs';
 
@@ -61,7 +61,8 @@ if (report.ok) {
 // has not been collected yet, on this very machine (the doctor says the same).
 if (report.nothingCollected && machineRole() === 'collector') {
   process.stdout.write(`handoff: nothing to hand off yet - nothing has been collected in this project.\n\n`
-    + `Collect it here, then commit research/ including research/raw/ and its dotfiles:\n  ${kitCommand('research.mjs')}\n`);
+    + `Collect it here, then commit the corpus and push it, with the files new-project.mjs wrote beside research/:\n`
+    + `${[kitCommand('research.mjs'), ...CORPUS_ADD].map((line) => `  ${line}\n`).join('')}`);
   process.exit(1);
 }
 

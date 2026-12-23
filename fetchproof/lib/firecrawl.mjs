@@ -526,6 +526,15 @@ export function scrape(url, { execFn = exec, ...opts } = {}) {
   return { ok: true, cmd: command(argv), ...page };
 }
 
+/**
+ * What a search returning this many results costs, by the documented rule: 2 credits per 10 results, rounded up
+ * (E-03, E-14). An empty one is counted at 2: the rule does not price it, and an under-count is the defect the count
+ * was added for. Of the limit a search asks for, it is the most the search can cost - the dry run's price.
+ */
+export function searchCredits(results) {
+  return 2 * Math.max(1, Math.ceil(results / 10));
+}
+
 export function search(query, { limit = 8, execFn = exec, ...opts } = {}) {
   const argv = ['search', String(query), '--limit', String(limit), '--json'];
   const refused = optionShaped(query, 'query');
@@ -534,13 +543,12 @@ export function search(query, { limit = 8, execFn = exec, ...opts } = {}) {
   if (!result.ok) return { ok: false, query, error: result.stderr || `firecrawl exited ${result.status}`, cmd: command(argv), results: [] };
   const results = normalizeSearch(result.stdout);
   // Counted, as the SerpAPI adapter counts its own (found 2026-09-27: Firecrawl searches cost
-  // about 2 credits each and the kit recorded none). The cost is an ESTIMATE by the documented
-  // rule, 2 credits per 10 results rounded up (E-03, E-14); an empty result is counted at 2,
-  // because the rule does not price it and an under-count is the defect this fixes.
+  // credits and the kit recorded none). The cost is an ESTIMATE (`searchCredits`), by the
+  // results that came back.
   return {
     ok: true, query, cmd: command(argv), results,
     searchesUsed: 1,
-    creditsEstimate: 2 * Math.max(1, Math.ceil(results.length / 10)),
+    creditsEstimate: searchCredits(results.length),
   };
 }
 

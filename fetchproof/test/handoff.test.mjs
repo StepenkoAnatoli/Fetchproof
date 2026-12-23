@@ -1260,6 +1260,14 @@ test('every command the line-ending remedy prints is a plain git command a Windo
   assert.doesNotMatch(remedy, /printf/);
 });
 
+// The phase-2 review of the docs, round 2 (2026-12-23), finding 6's class: Windows PowerShell 5.1 refuses `&&`, and the push
+// remedy ended `git commit && git push`, so typed there it added the corpus and then neither committed nor pushed it.
+test('the push remedy is one command to a line, none joined to the next', () => {
+  assert.doesNotMatch(HANDOFF_REMEDY, /&&/);
+  const commands = HANDOFF_REMEDY.split('\n').filter((line) => line.startsWith('    ')).map((line) => line.trim());
+  assert.deepEqual(commands, ['git add research/', 'git add -f research/raw/.fetches.jsonl', 'git commit', 'git push']);
+});
+
 // Found 2026-09-28, end-to-end run: the push remedy said `git add -f research/raw/`, and the
 // commit gate's fix said `git add -f research/`. -f forces EVERY ignored file in, so run as
 // printed they committed the machine-local byproducts the repository ignores on purpose

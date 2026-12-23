@@ -52,8 +52,10 @@ git log --oneline -5
 git status
 ```
 
-Then tell the agent to resume. Nothing committed is ever lost, and credits already spent
-are not spent again.
+Then tell the agent to resume. Nothing committed is ever lost. A page it collected is
+reused while it is no older than `refreshDays` in `research/plan.json` (30 days unless you
+change it). A search is asked again on every run, and Firecrawl charges for it again,
+until every unknown it is for is `CLOSED`.
 
 ---
 
