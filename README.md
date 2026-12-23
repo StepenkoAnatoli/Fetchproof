@@ -250,12 +250,12 @@ wrote stay: delete `research-first` and the shipped skill set (`skill-router` am
 `~/.claude/skills`, and from the `.claude/skills` of each project bound with `--into`.
 
 **Windows.** The commands in this file work as written in Git Bash and, with two exceptions, in
-PowerShell; in both, `$HOME` is your `C:\Users\<you>` folder. `export` is not a PowerShell command:
-the token step under [Run the collector on GitHub](#run-the-collector-on-github) gives both
-forms. And if PowerShell answers that running scripts is disabled on this system, it refuses
+PowerShell; in both, `$HOME` is your `C:\Users\<you>` folder. The token step under
+[Run the collector on GitHub](#run-the-collector-on-github) gives each shell its own line. And if
+PowerShell answers that running scripts is disabled on this system, it refuses
 `npm` and the commands npm installs, which it runs from `.ps1` files: write `npm.cmd`,
 `firecrawl.cmd` and `gemini.cmd`. Windows PowerShell 5.1 does not accept `&&` between commands:
-run them one per line. In `cmd.exe` write `set` for `export` and `%USERPROFILE%` for `$HOME`, but
+run them one per line. In `cmd.exe` write `%USERPROFILE%` for `$HOME`, but
 write `--kit $HOME/.agents/fetchproof` without its single quotes: `cmd.exe` would keep them in
 the path, and it leaves `$HOME` as written.
 
@@ -352,7 +352,8 @@ automates.
 **3. Write the contract and the plan.** In `research/DISCOVERY.md`, state the build intent
 and list the blocking unknowns, each tracing back to a map row. In `research/plan.json`,
 list the searches and pages that close them. Prefer the page that owns the fact: official
-docs, the repository, the pricing page, the statute.
+docs, the repository, the pricing page, the statute. Firecrawl charges a PDF by its pages: where
+the same text stands on a web page too, name that one.
 
 ```json
 {
@@ -372,8 +373,10 @@ node "$HOME/.agents/fetchproof/bin/research.mjs"
 A capture no older than the plan's `refreshDays` (30 unless you change it) is reused. An older
 one is fetched and paid for again, and gets a new evidence row: preflight then fails a `CLOSED`
 unknown that still rests on an old row with no quote the new capture holds. A search
-is not cached: it runs on every run, and Firecrawl charges for it each time, unless every unknown
-its `why` names is `CLOSED`. `--status` shows the budget and what the corpus holds.
+is not cached: it runs on every run, unless every unknown its `why` names is `CLOSED`, and where
+Firecrawl answers it, each run pays for it. A run that leaves pages over its budget names the run
+that fetches them. `--status` shows how many pages a run may take and what the corpus holds;
+`doctor` shows the Firecrawl balance.
 
 **5. Review the findings.** Rewrite each auto-extracted `Finding` cell in
 `research/EVIDENCE.md` into the claim the page supports. Where a claim rests on one
@@ -413,10 +416,11 @@ evidence, not a byproduct. The files beside `research/` travel too: `.gitattribu
 Windows checkout from rewriting the captures, and `AGENTS.md` is what the builder's agent reads.
 Leave out any the project does not have: `git add` adds nothing when one of its paths is missing.
 
-**Cost.** About one Firecrawl credit per page, and two for every ten results a search asks for:
-two a search at the scaffolded plan's `limit` of 8. `research.mjs --dry-run` says what a search
-of your plan can cost. A project of twenty pages costs roughly thirty credits; the free tier is
-1,000 a month and stops at zero rather than billing.
+**Cost.** About one Firecrawl credit per page, one more for each page of a PDF, which counts as one
+page of the budget, and two for every ten results a search asks for: two a search at the scaffolded
+plan's `limit` of 8. `research.mjs --dry-run` says what a search of your plan can cost. A project of
+twenty web pages costs roughly thirty credits; the free tier is 1,000 a month and, with no
+automatic top-up set, stops at zero rather than billing.
 
 ## Working with an AI agent
 
@@ -430,18 +434,19 @@ how each one finds `AGENTS.md`, and whether it gets the edit-time gate.
 The install puts the `research-first` skill under `~/.claude/skills`, so Claude Code starts
 the protocol on its own when a task depends on external facts, and is interrupted by the
 edit-time gate if it tries to write product code while the gate fails. The rules are in
-`AGENTS.md`, and Claude Code reads `CLAUDE.md`: by the kit's capture of the Claude Code hooks
-reference (E-23 in [`research/EVIDENCE.md`](research/EVIDENCE.md)), it reads `AGENTS.md`
-directly through its **Project instructions** setting, whose default the kit has not checked,
-and `new-project.mjs` writes no `CLAUDE.md`. So tell it where the rules are, as for Gemini.
-Either is enough: turn that setting on, or leave a one-line `CLAUDE.md` in the project folder:
+`AGENTS.md`. There is nothing to add where no `CLAUDE.md`, `.claude/CLAUDE.md` or
+`CLAUDE.local.md` stands in the project folder or above it, and `new-project.mjs` writes none:
+Claude Code then reads `AGENTS.md` itself, from version 2.1.281
+([its memory page](https://code.claude.com/docs/en/memory), read 2026-12-23). Where one stands,
+Claude Code reads that instead, and an older version may not read `AGENTS.md` at all. There, import
+the rules: put this line in the project folder's `CLAUDE.md`, or in a new one there.
 
 ```
-Read AGENTS.md in this folder and follow it exactly.
+@AGENTS.md
 ```
 
-By the same reference, a `CLAUDE.md` that imports `AGENTS.md`, or is a symlink to it, loads
-`AGENTS.md` itself. Then open the project folder and ask:
+A `CLAUDE.md` that only says in words to read `AGENTS.md` keeps it from being loaded. Then open the
+project folder and ask:
 
 > Research this before we design anything: `<the question>`. Follow AGENTS.md. Ask me at
 > most three questions about intent, fetch every fact, and stop at a passing preflight and
@@ -484,8 +489,8 @@ node "$HOME/.agents/fetchproof/bin/install-hooks.mjs" --role builder
 ### Codex, Cursor and others
 
 Codex reads `AGENTS.md` natively. For a tool that reads a differently named file
-(`CLAUDE.md`, `.cursorrules`, a custom instructions setting), the one-line pointer above
-works everywhere: a file in its name that says to read `AGENTS.md` and follow it.
+(`.cursorrules`, a custom instructions setting), leave the one-line pointer given for Gemini: a
+file in its name that says to read `AGENTS.md` and follow it.
 
 ### Example: a research project inside MoonAliza
 
@@ -521,8 +526,9 @@ If collection runs on GitHub ([below](#run-the-collector-on-github)), an agent t
 the Model Context Protocol can have it as a tool. Claude Code reads this from `.mcp.json`
 in the project; Gemini CLI from `mcpServers` in `~/.gemini/settings.json`. Set the token in
 the environment you start the agent from: both put its value in the place of
-`${FETCHPROOF_GITHUB_TOKEN}`. Never write the token itself into `.mcp.json`, which is meant to
-be committed.
+`${FETCHPROOF_GITHUB_TOKEN}`. Where the server finds neither it nor a `GITHUB_TOKEN`, both tools
+send nothing and name the two. Never write the token itself into `.mcp.json`, which is meant to be
+committed.
 
 ```json
 {
@@ -613,7 +619,7 @@ the environment or from `~/.agents/fetchproof.config.json`, never from a project
 
 | Transport | Cost | What it gives |
 |---|---|---|
-| `firecrawl-cli` (default when logged in) | about 1 credit a page, 2 for every 10 results a search asks for | the fullest capture; the gate's preferred evidence |
+| `firecrawl-cli` (default when logged in) | about 1 credit a page, 1 more for each page of a PDF, 2 for every 10 results a search asks for | the fullest capture; the gate's preferred evidence |
 | `http-keyless` | free | a direct fetch; captures are graded `partial` when the page needed a browser |
 | `browser` | free | a local Chromium renders the page; reads JavaScript-built pages and pages that refuse plain clients |
 
@@ -628,13 +634,11 @@ conversion can be checked or redone later
 
 Pick one per run with `--transport`, or per machine with `transport` in the config. When
 Firecrawl's credits run out mid-run, the run stops and says what is left, and you decide:
-top up and run the same command, which pays for the pages still missing, and again for each
-search whose unknown is not `CLOSED` (so it may take new pages too), or run it
-with `--fallback`, which goes on without credits: pages through `browser` where one is
+top up, or add `--fallback`, which goes on without credits: pages through `browser` where one is
 installed, else `http-keyless`, and Firecrawl's searches through `http-keyless`, which asks
-DuckDuckGo. A search asked again there may find other pages. The GitHub collector passes
-`--fallback` on its own, since nobody is there to decide. Each capture's ledger entry names the
-transport that fetched it.
+DuckDuckGo. The stopped run names the command that then does what is left and repeats nothing, and
+prints a plan for it where it needs one. The GitHub collector passes `--fallback` on its own, since
+nobody is there to decide. Each capture's ledger entry names the transport that fetched it.
 
 **Search providers**
 
@@ -680,12 +684,13 @@ website, for a person who installs nothing.
    **Environments** → **New environment** named `research-collection`. Add the secret
    `FIRECRAWL_API_KEY` and the variable `FETCHPROOF_COLLECTION_ENV` with the value
    `research-collection`. Both are needed: the variable proves the environment exists,
-   because GitHub silently creates an unprotected one when a workflow names a missing name.
+   because GitHub silently creates an empty one when a workflow names a missing name.
    Do not put the key under repository secrets, where every workflow can read it; the
    collector refuses to run if it finds it there.
 4. **Run a collection.** **Actions** → **collect** → **Run workflow**. Type the topic and
-   start small: `max_pages: 1` and `depth: probe` costs about three credits. Download the
-   ZIP under **Artifacts** when it finishes: the collector keeps it 7 days.
+   start small: `max_pages: 1` and `depth: probe` costs about three credits, and one more for
+   each page of a PDF if the page is one. Download the ZIP under **Artifacts** when it finishes:
+   the collector keeps it 7 days.
 5. **Read `README-FIRST.md`** in the ZIP. It says the corpus is collected and the review is
    required. That is the correct result: the three review steps remain, and the agent does
    them. `manifest.json` says `"buildAuthorized": false` until then.
@@ -698,14 +703,21 @@ write**. Collecting only needs to start a run and read its result, but GitHub gr
 that permission: the token can also cancel, re-run, approve and delete that repository's
 workflow runs, delete their logs and artifacts and its caches, turn its workflows on and off,
 start any of them that takes a manual start, and read every run's logs and artifacts. Grant it
-no other permission and give it an expiry. Set it in the environment, never on a command line:
+no other permission and give it an expiry.
+
+Set it in the environment, never on a command line, which the shell keeps in its history. This
+line waits for the token: paste it, which shows nothing, and press Enter.
 
 ```bash
-export FETCHPROOF_GITHUB_TOKEN=github_pat_...
-node "$HOME/.agents/fetchproof/bin/collect-remote.mjs" --repository OWNER/REPO --topic "<topic>" --max-pages 5 --json
+read -rs FETCHPROOF_GITHUB_TOKEN && export FETCHPROOF_GITHUB_TOKEN
 ```
 
-In PowerShell, set it with `$env:FETCHPROOF_GITHUB_TOKEN = "github_pat_..."` instead of `export`.
+In PowerShell the line is `$env:FETCHPROOF_GITHUB_TOKEN = Read-Host`, and in `cmd.exe`
+`set /p FETCHPROOF_GITHUB_TOKEN=`; both show the token on screen. Then, in the same window:
+
+```bash
+node "$HOME/.agents/fetchproof/bin/collect-remote.mjs" --repository OWNER/REPO --topic "<topic>" --max-pages 5 --json
+```
 
 | Exit | Meaning |
 |---|---|
@@ -717,7 +729,9 @@ In PowerShell, set it with `$env:FETCHPROOF_GITHUB_TOKEN = "github_pat_..."` ins
 
 **Privacy.** The topic never appears in a run name or an artifact name. It does appear in
 the job log, which anyone signed in to GitHub can read on a public repository. To research
-something you would not publish, use a private repository or collect locally. The details,
+something you would not publish, collect locally, or use a private repository on GitHub Pro, Team
+or Enterprise: on GitHub Free a private repository has no environments, which the collector takes
+its key from, and a fork of a public repository stays public. The details,
 measured rather than assumed, are in the
 [kit reference](fetchproof/README.md#collecting-from-github-actions).
 
@@ -828,7 +842,7 @@ about the hooks installed for you. `FETCHPROOF_GITHUB_TOKEN` belongs to the coll
 | `preflight` fails with `discovery-contract/no-unknowns` | the contract lists no unknowns yet | add `U-` rows to `research/DISCOVERY.md` |
 | `research.mjs` refuses the plan | `research/plan.json` has neither queries nor urls | fill it in; the shape is under [Run it on a real project](#run-it-on-a-real-project) |
 | `preflight` or `handoff` fails with `ledger-missing` | `research/raw/.fetches.jsonl` did not travel; zip and sync tools drop dotfiles | on the collector: `git add -f research/raw/.fetches.jsonl` and push |
-| the run stops with `credits ran out` and exits 2 | the Firecrawl account is empty | top up and run the same command, or run it with `--fallback` to finish on the free transports; `research --status` shows the budget |
+| the run stops with `credits ran out` and exits 2 | the Firecrawl account is empty; `doctor` shows its balance | top up, or add `--fallback` to finish on the free transports, and do the run that the stopped one names |
 | `research.mjs` or `decompose.mjs` exits 2 with "builder" | this machine is declared a builder | collect on the collector, or `install-hooks.mjs --role collector` |
 | tests print `UNSUP PYTHON-NOT-FOUND` and block | no Python 3.11+ | install it; a green suite without it would claim two languages agree while testing one |
 | Windows: `git clone`, `checkout` or `add` fails with `Filename too long` | `MAX_PATH` (260): the clone's folder plus the repository's longest paths, under `docs/decisions/`, pass it | clone into a short folder, or `git clone -c core.longpaths=true ...`; in an existing clone, `git config core.longpaths true` |
@@ -838,10 +852,7 @@ about the hooks installed for you. `FETCHPROOF_GITHUB_TOKEN` belongs to the coll
 
 **Linux and Windows are supported. macOS is best-effort and untested.** "Supported" means
 one thing: the full offline suite runs on that platform in CI on every commit
-([`offline-suite.yml`](.github/workflows/offline-suite.yml)). Until GitHub's
-`ubuntu-latest` finishes moving to Ubuntu 26.04 (2026-11-19), Linux is checked on both
-images, 24.04 and 26.04
-([ADR-0043](docs/adr/0043-the-suite-runs-on-ubuntu-26-04-through-the-migration.md)).
+([`offline-suite.yml`](.github/workflows/offline-suite.yml)).
 
 | | Linux | Windows | macOS |
 |---|---|---|---|

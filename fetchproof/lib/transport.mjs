@@ -13,7 +13,7 @@ import * as httpKeyless from './http-transport.mjs';
 import * as serpapi from './serpapi.mjs';
 import * as searxng from './searxng.mjs';
 import browser from './browser-transport.mjs';
-import { loadConfig } from './machine.mjs';
+import { loadConfig, unfilledReference } from './machine.mjs';
 
 export const TRANSPORTS = Object.freeze({
   'firecrawl-cli': firecrawl,
@@ -160,10 +160,14 @@ export function selectTransport({ explicit = '', env = process.env, probe = prob
  * on PATH, auto-detect falls back to the keyless adapter, capped per IP, and the run said
  * only "no CLI on PATH" (found 2026-09-27). Only doctor named the unused key. A fallback
  * the operator asked for by name (`--transport http-keyless`) is their choice, not news.
+ *
+ * So is a search key or address that is only the text of a reference: this run searches without it (`unfilledReference`).
  */
 export function unusedKeyNote(chosen, env = process.env) {
-  if (!env.FIRECRAWL_API_KEY || !chosen?.probe || chosen.probe.installed) return '';
-  return `note:      FIRECRAWL_API_KEY is set, but the Firecrawl CLI is not on PATH - the key is unused and this run is keyless, capped per IP.\n`
+  const passedOver = [serpapi.KEY_ENV, searxng.URL_ENV].map((name) => unfilledReference(env, name)).filter(Boolean)
+    .map((what) => `note:      ${what}. It is not used.\n`).join('');
+  if (!env.FIRECRAWL_API_KEY || !chosen?.probe || chosen.probe.installed) return passedOver;
+  return `${passedOver}note:      FIRECRAWL_API_KEY is set, but the Firecrawl CLI is not on PATH - the key is unused and this run is keyless, capped per IP.\n`
     + `           To use the key: npm install -g ${firecrawl.cliInstallSpec()}\n`;
 }
 
@@ -177,9 +181,8 @@ export const SEARCH_KEY = Object.freeze({
   configKey: serpapi.CONFIG_KEY,
   read: (env = process.env, config = null) => serpapi.readKey({ env, config }),
   state(env = process.env, config = null) {
-    const fromEnv = typeof env[serpapi.KEY_ENV] === 'string' && env[serpapi.KEY_ENV].trim() !== '';
     const key = serpapi.readKey({ env, config });
-    return { set: Boolean(key), source: fromEnv ? 'environment' : (key ? 'config' : '') };
+    return { set: Boolean(key), source: serpapi.readKey({ env }) ? 'environment' : (key ? 'config' : '') };
   },
   redact: (text, key) => serpapi.redact(text, key),
 });
@@ -243,6 +246,9 @@ export function selectSearch({ explicit = '', env = process.env, config = null, 
         + `Set ${searxng.URL_ENV}, or put ${searxng.CONFIG_KEY} in ~/.agents/fetchproof.config.json, `
         + 'to the URL of a SearXNG instance you run with json in its search.formats.';
     }
+    // A variable that holds only the text of a reference is set, so the message says what it holds.
+    const held = notReady && unfilledReference(env, adapter === searxng ? searxng.URL_ENV : serpapi.KEY_ENV);
+    if (held) notReady += ` ${held}.`;
     // `explicit`: the operator named this provider, so it is where their queries may go. The
     // session keeps a failure on it rather than degrading the query to the fetch provider's
     // own search (#317) - for SearXNG that was DuckDuckGo-lite, the route it exists to avoid.

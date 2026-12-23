@@ -91,7 +91,8 @@ that `judged` is `'index' | 'working-tree'`. The words are corrected here; the b
 change (independent audit 2026-11-04, FP-003 (A-3)). The commit gate's `evaluate` has these outcomes:
 
 - **The index is read:** `judged: 'index'`. An index holding no part of `research/` is a block, also
-  `'index'`, unless a project below the top level goes whole (ADR-0184), which is `not-gated`.
+  `'index'`, unless a project below the top level goes whole, or the top level's moves whole below it and
+  leaves no `research/` on disk (ADR-0184), which is `not-gated`.
 - **There is no `.git` where git runs**: `judged: 'working-tree'`, and `indexNote` says so. There is no
   repository, or one kept apart from its work tree, which ADR-0214 names as not covered. This is the
   one fallback.

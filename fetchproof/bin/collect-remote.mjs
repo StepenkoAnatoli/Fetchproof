@@ -58,7 +58,8 @@ const HELP = `collect-remote - run the collector on GitHub Actions and bring the
                             can read the repository, like --topic: never a signed URL.
   --prior "<text>"          optional. What you EXPECT to find, chained ahead of the first
                             page. Only possible now; refused once collection starts.
-  --max-pages <1-25>        default 8. Each page costs at least one credit. --depth caps it.
+  --max-pages <1-25>        default 8. Each page costs at least one credit, a PDF one more
+                            for each of its pages. --depth caps it.
   --search-transport <name> auto | serpapi | firecrawl-cli. Default auto: SerpApi and
                             Firecrawl both when the repository has a SerpApi key, else
                             Firecrawl alone. Pin one to compare them.
@@ -290,8 +291,9 @@ try {
     dispatched: !pickUp,
     onStatus: (r) => say(r.status === 'waiting'
       // Worth naming rather than showing as a bare status: it means a protection rule is
-      // holding the job, which is a person's decision and not a stall to retry through.
-      ? 'status: waiting - a deployment protection rule is holding this run for approval'
+      // holding the job - where that is a required reviewer, a person's decision - and not a
+      // stall to retry through.
+      ? 'status: waiting - a protection rule of its environment holds this run, for one until somebody approves it'
       : `status: ${printable(redact(r.status))}`),
     // A failed poll the watch survives is still worth a line: a silent retry and a hang look alike.
     // Its error can quote a piece of the body V8 could not parse - a proxy's page.

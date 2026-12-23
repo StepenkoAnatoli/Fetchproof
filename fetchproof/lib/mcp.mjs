@@ -130,7 +130,7 @@ export const TOOLS = Object.freeze([
         queries: { type: 'array', items: { type: 'string' }, description: 'Optional. The actual search queries. Without them the topic is used verbatim, which matches the words rather than the subject when the topic is made of common ones.' },
         urls: { type: 'array', items: { type: 'string' }, description: 'Optional. Pages you already know (http or https), fetched directly instead of searched - an API response, a changelog post. Each counts against max_pages. With urls and no queries, nothing is searched. Visible to anyone who can read that repository, like the topic: never a signed or token-bearing URL.' },
         prior: { type: 'string', description: 'Optional. What you EXPECT the evidence to say, and what you know you cannot know yet. Registered on the runner and chained ahead of the first page, so it can only be supplied now. Nothing grades it - being wrong is the point (ADR-0039).' },
-        max_pages: { type: 'integer', minimum: 1, maximum: 25, description: 'Pages to collect, at most what depth allows. Each costs at least one credit. Default 8.' },
+        max_pages: { type: 'integer', minimum: 1, maximum: 25, description: 'Pages to collect, at most what depth allows. Each costs at least one credit, a PDF one more for each of its pages. Default 8.' },
         // Every tier research.mjs has, as collect.yml and collect-remote offer them: without deep a
         // remote run collected at most normal's 10 pages, whatever max_pages said (independent audit
         // 2026-11-04, FP-055 (F-8); ADR-0232).
@@ -402,9 +402,15 @@ async function callTool(message, deps) {
       });
     }
     if (state.status !== 'completed') {
+      // GitHub's `waiting` is a run a protection rule of its environment holds, which a call a moment later does not
+      // change: where the rule is a required reviewer, a person has to act (the phase-2 review of the docs, round 3,
+      // 2026-12-23, finding 6).
+      const next = state.status === 'waiting'
+        ? `a protection rule of its environment on GitHub holds it, for one until somebody approves it. Open ${shown(state.htmlUrl ?? 'the run')} to see which; call again once it runs.`
+        : 'call again shortly.';
       return ok(message.id, {
         structuredContent: { status: state.status, workflowRunId: args.workflow_run_id, ready: false },
-        content: [text(`The run is ${shown(state.status)}. Nothing to fetch yet - call again shortly.`)],
+        content: [text(`The run is ${shown(state.status)}. Nothing to fetch yet - ${next}`)],
       });
     }
     if (state.conclusion !== 'success') {

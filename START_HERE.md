@@ -25,7 +25,8 @@ where a command says `$HOME`.
 ## Starting new research
 
 1. **Open the project folder** - the actual project, never the kit's own folder.
-2. **Say what I want researched.** The agent reads the skill automatically and starts.
+2. **Say what I want researched.** Claude Code reads the skill and starts. To another agent I
+   say "Read AGENTS.md and follow it" first.
 3. **When it's done, ask for the audit** - that's my one file:
    ```
    node "$HOME/.agents/fetchproof/bin/audit.mjs"
@@ -54,8 +55,8 @@ git status
 
 Then tell the agent to resume. Nothing committed is ever lost. A page it collected is
 reused while it is no older than `refreshDays` in `research/plan.json` (30 days unless you
-change it). A search is asked again on every run, and Firecrawl charges for it again,
-until every unknown it is for is `CLOSED`.
+change it). A search is asked again on every run, and charged again where Firecrawl
+answers it, until every unknown it is for is `CLOSED`.
 
 ---
 
@@ -72,12 +73,13 @@ Stop at READY.
 
 ## Budget
 
-1,000 Firecrawl credits a month. Resets monthly. Stops cleanly at zero - no surprise
-charges. A research cycle is roughly 40 credits.
+1,000 Firecrawl credits a month on the free plan. Resets monthly. Stops cleanly at zero while
+the account's automatic top-up is off - no surprise charges. A page costs at least one credit,
+and a PDF one more for each of its pages. A research cycle of web pages is roughly 40 credits.
 
 ---
 
 ## The rules the AI follows
 
 Live in `AGENTS.md` inside the kit and every project it touches. I don't need to know
-them - any AI that opens the repo is bound by them.
+them. An AI can follow them only once it has read that file; the commit gate applies to every one.

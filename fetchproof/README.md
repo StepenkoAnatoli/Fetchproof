@@ -367,16 +367,24 @@ end, where the corpus exists, and is carried by `buildAuthorized` - not by a but
 required reviewer would also make autonomous dispatch impossible, which is the point of
 having a collector at all.
 
-**What bounds the spend instead:** `max_pages` (1-25 per run) and the depth tier for the pages,
-and the vendor account cap, which returns HTTP 402 at zero rather than billing over. Searches
-come on top, one for each query: two credits for every ten results, and the run asks for three
-times `max_pages`, ten at least, so up to 16 credits a search at 25. Worst case is a month's
-allowance, not an open-ended bill.
+**What bounds the spend instead:** `max_pages` (1-25 per run) and the depth tier bound the pages:
+at least one credit each, and a PDF costs one credit more for each of its pages, though it counts
+as one page of `max_pages`. Searches come on top, one for each query: two credits for every ten
+results, and the run asks for three times `max_pages`, ten at least, so up to 16 credits a search
+at 25.
+
+Nothing here bounds a PDF's length or the number of runs. The Firecrawl account does. With its
+automatic top-up off it answers HTTP 402 at zero, so runs can spend the credits on it and no more.
+With top-up on, Firecrawl charges the card and requests go on, up to the monthly limit where a
+paid plan sets one. Turn it off, set that limit, or give this key a spend limit of its own
+([Firecrawl's billing page](https://docs.firecrawl.dev/billing), read 2026-12-23).
 
 **What you accept:** anyone with write access - or any token carrying `actions: write` -
-can spend credits unattended, up to that cap. If that trade stops being right, add required
-reviewers to the environment; nothing in the workflow depends on their absence. A **wait
-timer** is the middle option: a cancellation window with no human required.
+can spend credits unattended, as far as the account lets them. If that trade stops being right,
+add required reviewers to the environment: nothing in the workflow depends on their absence, but
+every run then waits for one of them, an agent's too. A **wait timer** is the middle option: a
+cancellation window with no human required. On GitHub Free, Pro and Team both are offered for a
+public repository only.
 
 If a reviewer is ever added, note that it must be a real principal - a user or a team - and
 teams exist only inside an organization. Nothing in this repository names a reviewer, and
@@ -389,13 +397,12 @@ nothing should.
 
 **Put the secret in the environment, not in repository secrets.** A repository secret
 resolves too, and collection would work - but any workflow in the repository could read
-it without a reviewer ever being asked. A `scope-check` job declaring no environment
-fails the run if it can see the credential at all, which is how that is caught rather
-than assumed.
+it. A `scope-check` job declaring no environment fails the run if it can see the credential
+at all, which is how that is caught rather than assumed.
 
 The variable is not ceremony. A workflow naming an environment that does **not** exist does
-not fail — GitHub creates one, with no protection rules and no secrets. A typo in the name
-would remove the approval gate silently, so the collector requires a marker only a
+not fail — GitHub creates one, with no protection rules and no secrets. After a typo in the
+name the run would go on in that empty one, so the collector requires a marker only a
 configured environment can supply.
 
 **The adapter test, `live-collection.yml`, has its own environment and needs the same two
@@ -463,8 +470,10 @@ keeps them out of a shell, and routing around the log would mean routing around 
 quietly authenticated would answer a different question. Read a clean report as **"a
 stranger learns the shape"**, never as "nobody learns the subject".
 
-**So: to research something you would not publish, do not use this route.** Use a private
-repository, or collect locally.
+**So: to research something you would not publish, do not use this route in a public
+repository.** Use a private repository on GitHub Pro, Team or Enterprise, or collect locally. On
+GitHub Free a private repository has no environments, where the collector takes its key from, and
+a fork of a public repository stays public.
 
 **Going private is not the reflex fix.** On a GitHub Free plan — which this account is on —
 converting a repository to private makes its protection rules and environment secrets
@@ -485,11 +494,12 @@ config, or a probe:
 - **`browser`** — a local Chromium or Chrome renders the page (`--transport browser`); free, reads pages built by JavaScript or refused to non-browser clients; fetch only (ADR-0088).
 
 When Firecrawl's credits run out mid-run, a local run stops, reports what is left as
-`uncollected`, prints the decision and exits 2 (ADR-0129): top up and run the same command,
-or run it with `--fallback`, which fetches the rest through `browser` when a browser is
-installed, else `http-keyless`, each capture's ledger entry naming the transport that fetched it
+`uncollected`, prints the decision and exits 2 (ADR-0129): top up, or add `--fallback`, which
+fetches the rest through `browser` when a browser is installed, else `http-keyless`, each
+capture's ledger entry naming the transport that fetched it
 (ADR-0086). The searches Firecrawl would have answered go to `http-keyless`, since `browser` does
-not search (ADR-0295); SerpAPI and SearXNG are asked as before. The unattended collectors pass
+not search (ADR-0295); SerpAPI and SearXNG are asked as before. Either way it names the run that
+does what is left without paying again for what is done. The unattended collectors pass
 `--fallback`. Tavily is not a fallback: its terms
 reserve training on what is sent (C-6, re-checked 2026-09-28). A Firecrawl scrape is a live fetch: the adapter passes `--max-age 0`, because the vendor otherwise answers from a copy up to two days old; a cached answer, if one is sent anyway, is recorded in the capture's front matter and the ledger entry as `cacheState` and `cachedAt` (ADR-0139). Beside each capture the collector keeps the text it was converted from, `<capture>.source.html`, named and hashed in the same ledger entry (ADR-0140), so a conversion can be checked or redone later; it is never cited or graded itself.
 
@@ -606,7 +616,7 @@ node fetchproof/bin/selftest.mjs gate hook
 
 The first runs all of it, the second only the test files whose names hold `gate` or `hook`.
 
-3226 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
+3239 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
 the assertions settled (ADR-0021), and each test is raced against a watchdog
 (`FETCHPROOF_TEST_TIMEOUT`, default 60s; a test that says so is given up to ten periods). A
 child process the quote-search and lock-attempt tests wait for is given half of one, in whole

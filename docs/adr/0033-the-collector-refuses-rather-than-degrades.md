@@ -69,6 +69,13 @@ anyone with write access, or any token carrying `actions: write`, can spend up t
 allowance unattended. That is a bounded, deliberate trade rather than an inherited default,
 and adding required reviewers later needs no change to the workflow.
 
+> **Dated note, 2026-12-23.** The vendor's account is that cap only while its automatic top-up is off.
+> With it on, Firecrawl charges the card at zero and requests go on: on a paid plan up to the monthly
+> limit set there, and with that limit blank without one (docs.firecrawl.dev/billing, read that day).
+> Nothing here bounds the number of runs either. So "up to a month's allowance" holds with top-up off;
+> with it on, the bound is that limit, or a spend limit on the key. And a reviewer, if one is added,
+> holds every run, an agent's too (the phase-2 review of the docs, round 3, findings 4 and 6).
+
 ### Correction, 2026-09-21 — the limit above was real but the conclusion was too weak
 
 The paragraph above is correct that GitHub tells a job nothing about where a resolved
@@ -84,6 +91,11 @@ asked and before a credit is spent.
 
 What remains genuinely undecidable is **repository versus organization**, and that
 distinction does not matter here: neither is behind the approval gate.
+
+> **Dated note, 2026-12-23.** There is no approval gate: the amendment above dropped the reviewer. What a
+> key at either scope stands outside of is the environment, and any workflow of the repository can read
+> it. The job, its steps and their messages spoke of an approval until this date, and the fix the marker
+> step prints told the owner to "add the required reviewers" (the same review, finding 6).
 
 This was found the way the rest of this file's defects were — by running it. The first
 real configuration put both keys in as *repository* secrets. Collection would have
@@ -212,6 +224,11 @@ settings, or reach any other repository. Revoking it is one click and breaks not
 That is a better control than the reviewer was, because it bounds *what* rather than
 gating *when*, and it does not require a person to be awake.
 
+> **Dated note, 2026-12-23.** "A token that can do one thing" is too narrow. The permission also lets it
+> cancel, re-run, approve and delete the repository's workflow runs, delete their logs, artifacts and
+> caches, turn workflows off and on, and start the other workflows that take a manual start (GitHub's
+> list of the permissions of fine-grained tokens, read that day; the same review, finding 16).
+
 `lib/dispatch.mjs` and `bin/collect-remote.mjs` are that seam. Three properties are
 enforced rather than documented:
 
@@ -252,6 +269,9 @@ vulnerability: the substitution happens before the validation can run.
   `FETCHPROOF_COLLECTION_ENV=research-collection` as an environment **variable**. The
   workflow refuses to spend until all of that exists. Creating it is the owner's decision
   and is deliberately not automated.
+  > **Dated note, 2026-12-23.** Not the reviewers: the amendment above dropped them, no step looks for one,
+  > and with the secret and the variable in place a run spends. Adding them holds every run until a person
+  > approves it (the same review, finding 16).
 - `collect.yml` is `workflow_dispatch`-only: ordinary CI can never trigger a paid run, and
   a test asserts `push`, `pull_request` and `schedule` do not appear.
 - `live-collection.yml` loses four shell interpolations and gains four `env:` blocks.

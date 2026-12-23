@@ -1,7 +1,8 @@
 # ADR-0295 — A fallback that cannot search hands the searches to the route a run on it searches with
 
 - **Date:** 2026-12-23
-- **Status:** accepted
+- **Status:** accepted; decision 4, what pins it, the consequences and the last rejected alternative were
+  reworded the same day (the phase-2 review of the docs, round 3, 2026-12-23, findings 3 and 8 to 10)
 - **Area:** `lib/credits.mjs` (`askInstead`, `fellBack.searches`), `lib/transport.mjs` (`searcherFor`),
   `lib/research-run.mjs` (`fallbackSearcher`), `bin/research.mjs` (what it prints of `--fallback`)
 - **Amends:** ADR-0086 (every later search "goes to the fallback instead"), ADR-0088 (the browser is the
@@ -36,9 +37,11 @@ it asked the empty account again, collected none of the pages the first run had 
    as that provider's. The `credits-exhausted` row of the failure log is as it was, and a page's ledger
    entry names its transport and who found it, as before.
 4. **The stopped run's remedy says what the switch does**: when the account refuses again, searches go to
-   `http-keyless` and pages to the browser or `http-keyless`, and a search asked again may find other pages.
+   `http-keyless` and pages to the browser or `http-keyless`; and, where the same command would ask an
+   answered search again, that it may find other pages.
 
-Pinned in `test/collect.test.mjs` and `test/cli.test.mjs`.
+Pinned in `test/collect.test.mjs`, and through the command, which names no `fallbackSearcher`, in
+`test/cli.test.mjs`.
 
 ## Consequences
 
@@ -46,7 +49,11 @@ Pinned in `test/collect.test.mjs` and `test/cli.test.mjs`.
   lines above say so, and a machine without a Firecrawl key searches there by default.
 - DuckDuckGo can refuse, or find nothing. Then the run ends as it did before, and the failure names
   `http-keyless`.
-- A stopped run keeps no list of the pages it had found and not fetched, so the run after it searches again.
+- The run after a stopped one does not read the pages that one had found, though its usage row lists them,
+  so the same command searches again. The stopped run prints them as a plan (ADR-0129, amended).
+- The adapter's live test, which passes `--fallback`, can finish with no answer from Firecrawl. So
+  `live-collection.yml` asks for a page fetched by the transport it was dispatched for (the same review,
+  round 3, finding 8).
 - No verdict moves: the gates read the captures, and these are recorded as before.
 
 ## Rejected alternatives
@@ -56,8 +63,8 @@ Pinned in `test/collect.test.mjs` and `test/cli.test.mjs`.
   it would still end with nothing.
 - **Fall back to `http-keyless` for pages too while searches remain.** The pages would lose the browser, which
   ADR-0088 prefers because it reads pages the keyless route cannot.
-- **Keep the found URLs of a stopped run for the next one.** A new record, which the freeze holds; and a search
-  asked again is what every run does for an unknown that is not `CLOSED` (ADR-0127).
+- **Have the next run read the pages a stopped run had found.** A search asked again is what every run does
+  for an unknown that is not `CLOSED` (ADR-0127).
 
 ## Trigger to revisit
 

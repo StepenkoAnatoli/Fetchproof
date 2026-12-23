@@ -5,6 +5,32 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a run that leaves pages names the run that fetches them and pays for nothing twice; the text of a reference
+  nothing filled in is no token, key or address; a run its environment holds is said to be held; the adapter's live test
+  asks for its own transport; and the pages, the workflows, the map and the ADRs say what holds of a PDF's price, a
+  second run, a private repository, a reviewer and an exit code** (the phase-2 review of the docs, round 3, 2026-12-23,
+  findings 1 to 25; ADR-0024, ADR-0043, ADR-0129, ADR-0190 and ADR-0295 amended, dated notes in ADR-0033, ADR-0035,
+  ADR-0044 and ADR-0045). `research.mjs` said "run again to fetch them" of every page over the budget, and told a forced
+  run to raise the budget: a second run fetched one of five pages left, for ten credits, and no depth goes above 25
+  pages. A run that leaves something, stopped or at its budget, now ends with the run that does it and repeats nothing:
+  the same command, that one without `--force`, or that one with a plan of what is left, which it prints. A charge is
+  named only where Firecrawl is asked to search. The `left` line says what bounds the run, a dry run says that a PDF
+  costs a credit more for each of its pages and that `--force` fetches a cached page again, and `--status` gives
+  SerpAPI's caps only where SerpAPI searches. A variable that holds only the text `${NAME}`, which Claude Code gives a
+  server where that variable is not set, was taken for the GitHub token, the SerpAPI key or the SearXNG address ahead of
+  a good value elsewhere; it is passed over, and named. `fetch_corpus` and `collect-remote` say of a waiting run that a
+  protection rule of its environment holds it, for one until somebody approves it. `live-collection.yml` passed on pages
+  its fallback had fetched; it asks for one by the transport dispatched. `collect.yml` told an owner whose environment
+  was not set up to add required reviewers, who would hold an agent's runs too; its names, messages and fix speak of the
+  environment and of the two values it needs. A clean `disclosure` report says that anyone signed in to GitHub can read
+  the topic in a public repository's job log. The pages say that a PDF costs one credit more for each of its pages; that
+  the account stops at zero only with its automatic top-up off; that a private repository has environments on GitHub
+  Pro, Team or Enterprise alone; that a missing fact takes a new run of every page the brief rests on, a package being
+  one corpus; and that Claude Code reads `AGENTS.md` itself where no `CLAUDE.md` stands, and needs `@AGENTS.md` in one
+  that does. README reads the token at a prompt, which keeps it out of the shell's history; QUICKSTART has a row for a
+  refused one; START_HERE no longer says that any AI reads the skill and the rules by itself; three skills give
+  preflight's own exit codes. The suite's temporary Ubuntu 26.04 leg is gone, `ubuntu-latest` being that image. Thirteen
+  tests more, offline. Preflight's and the gates' verdicts do not move.
 - **Fixed: with `--fallback`, a run whose Firecrawl credits run out has its searches answered too; the dry run prices a
   search by the results the plan asks for; the secret scan knows GitHub's fine-grained token, and no page has one
   written into a project any more; the panel's commit runs in PowerShell and cmd.exe; and the pages, the map and the ADR

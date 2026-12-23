@@ -27,6 +27,7 @@ import { writeBytes, tempBase } from './core.mjs';
 import { fetchFailure } from './runtime.mjs';
 import { openZip, ZipError, ZIP_LIMITS } from './artifact-zip.mjs';
 import { validateArtifact, MANIFEST_PATH } from './artifact-validator.mjs';
+import { readVariable, unfilledReference } from './machine.mjs';
 // The words for what remains after a PASS live with the package's states, so a command that never fetches
 // (bin/artifact.mjs) can say them without importing this module, whose functions default to the network.
 export { whatRemains } from './artifact-state.mjs';
@@ -36,7 +37,7 @@ export const API_VERSION = '2026-03-10';
 
 const GITHUB_API = 'https://api.github.com';
 
-/** Environment names checked, in order. The first non-empty one wins. */
+/** Environment names checked, in order. The first that is set wins; one that holds only the text of a reference is not (`tokenFromEnv`). */
 export const TOKEN_VARS = Object.freeze(['FETCHPROOF_GITHUB_TOKEN', 'GITHUB_TOKEN']);
 
 export class DispatchError extends Error {
@@ -67,8 +68,9 @@ export function redact(text) {
  * The `queries` workflow input: search queries and pages to fetch, one per line.
  *
  * collect.yml reads a line that is an http(s) URL as a page to fetch and any other line as a
- * search (2026-09-27). Both travel in this one input because collect.yml already uses 9 of
- * the 10 inputs GitHub allows. A URL that is not http(s), or does not parse, is refused here
+ * search (2026-09-27). Both travel in this one input because GitHub was then taken to allow a
+ * workflow ten; it documents 25 (its workflow-syntax page, read 2026-12-23).
+ * A URL that is not http(s), or does not parse, is refused here
  * instead of being dispatched: on the runner it would quietly become a search for its own
  * text. `value` is undefined when there is nothing to send, so a dispatch without either
  * looks exactly like one from before these options existed.
@@ -111,18 +113,23 @@ export function queriesInput({ queries = [], urls = [] } = {}) {
   return { value: lines.length ? lines.join('\n') : undefined, error: '' };
 }
 
-/** The token, from the environment only. Never an argument, never a file. */
+/**
+ * The token, from the environment only. Never an argument, never a file. A variable holding a reference nothing filled in is
+ * passed over for the next, and `detail` says so.
+ */
 export function tokenFromEnv(env = process.env) {
-  for (const name of TOKEN_VARS) {
-    const value = env[name];
-    if (typeof value === 'string' && value.trim() !== '') return { token: value.trim(), from: name };
-  }
+  const passedOver = TOKEN_VARS.map((name) => unfilledReference(env, name)).filter(Boolean).join('; ');
+  const from = TOKEN_VARS.find((name) => readVariable(env, name)) ?? null;
+  if (from) return { token: readVariable(env, from), from, detail: passedOver };
   return {
     token: null,
-    from: null,
-    detail: `no GitHub token in the environment. Set one of: ${TOKEN_VARS.join(', ')}`,
+    from,
+    detail: `no GitHub token in the environment${passedOver && ` (${passedOver})`}. Set one of: ${TOKEN_VARS.join(', ')}`,
   };
 }
+
+/** The way on from a 401, which does not say what is wrong with the token. */
+const TOKEN_REFUSED = 'the token was refused - it is expired or mistyped; create a new one';
 
 function headers(token) {
   return {
@@ -416,7 +423,10 @@ async function dispatchOnce({ url, ref, inputs, token, doFetch, api, workflow, r
     });
   }
   if (!response.ok) {
-    throw new DispatchError('HTTP', `dispatch failed: HTTP ${response.status}. ${(await readError(response, signal)) ?? ''}`, { status: response.status });
+    throw new DispatchError('HTTP', `dispatch failed: HTTP ${response.status}. ${(await readError(response, signal)) ?? ''}`, {
+      status: response.status,
+      remedy: response.status === 401 ? TOKEN_REFUSED : null,
+    });
   }
 
   // A 200 is GitHub accepting the dispatch, unless something answered in its place, so no remedy below
@@ -530,7 +540,7 @@ export async function getRun({ repository, runId, token, fetch: doFetch = global
     const remedy = response.status === 404
       ? `no run ${runId} on ${repository} that the token can see - open ${page}: if it shows a run, the token cannot see it, and needs `
         + `"Actions" set to read and write on ${repository}; if not, ${runId} is no run of ${repository}: pick up the run meant by the number its own page's address ends with`
-      : response.status === 401 ? 'the token was refused - it is expired or mistyped; create a new one'
+      : response.status === 401 ? TOKEN_REFUSED
         : response.status === 403 ? 'the token may not read this repository\'s runs - it needs "Actions" set to read and write'
           : null;
     const refusal = new DispatchError('HTTP', `could not read run ${runId}: HTTP ${response.status}`, { status: response.status, remedy });

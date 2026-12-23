@@ -162,7 +162,7 @@ status` answers what is unfinished, and its uncommitted changes are the interrup
 itself, possibly partial and unverified - read them as work in progress, never as state to
 trust. Resume from there, never from the start: the corpus is already collected, and a
 capture no older than the plan's `refreshDays` (30 unless changed) is reused. A search is
-not: it is asked again on every run, and Firecrawl charges for it again, until every
+not: it is asked again on every run, and charged again where Firecrawl answers it, until every
 unknown its `why` names is `CLOSED`. If you cannot finish what was interrupted, say
 plainly what state you left it in. There is no check for this, deliberately: whether an
 agent oriented before acting is not something a gate can judge.
@@ -284,7 +284,8 @@ If a fact is genuinely unreachable (login-walled, private, paywalled), mark the 
 Firecrawl collection spends credits; chosen keyless transports do not spend Firecrawl
 credits, but still use the planned page allowance and carry transport/policy warnings.
 Plan the queries in `research/plan.json` before collecting, reuse the cache
-(`--refresh-days`), and check the budget with:
+(`--refresh-days`), and check how many pages a run may take with the command below;
+`doctor.mjs` shows the Firecrawl balance.
 
 ```
 node fetchproof/bin/research.mjs --status
@@ -293,7 +294,9 @@ node fetchproof/bin/research.mjs --status
 When the account runs out mid-run, the run stops and exits 2 with what is left (ADR-0129).
 That decision is the operator's, not the agent's: report the balance and the uncollected
 pages, and ask whether to top up or to finish on the free transports with `--fallback`.
-Never pass `--fallback` on your own initiative.
+Never pass `--fallback` on your own initiative. A stopped run, and one that leaves pages over its
+budget, names the command that does what is left and pays for nothing twice; after a stop, run it
+once the operator has decided.
 
 Write the one-page handoff for a builder in `research/BRIEF.md` when discovery is done -
 that file is the phase-1 deliverable and the only thing phase 2 is required to read.
@@ -409,9 +412,10 @@ what has gone stale).
   `node fetchproof/bin/doctor.mjs` (READY). The commit gate runs the suite for any commit
   that stages `fetchproof/` and refuses a stale or missing "N tests, offline" line in
   `fetchproof/README.md` and a missing `docs/ARCHITECTURE.md` beside a `lib/`, `bin/`,
-  `hooks/` or `githooks/` change. CI runs the same suite on ubuntu, ubuntu-26.04 and windows,
-  on Node 24 and 26, plus an archive-tree check: seven jobs, all required.
-- **Baseline.** `main` is green on all seven jobs. One intermittent failure is on record: on
+  `hooks/` or `githooks/` change. CI runs the same suite on ubuntu and windows, on Node 24 and
+  26 too, and from an archive tree: six jobs, of which `suite` waits for the others and is the one
+  that workflow is built to have required.
+- **Baseline.** `main` is green on all of them. One intermittent failure is on record: on
   2026-10-11 the `node (24)` job's LIVE `browser-guard` meta-refresh test failed once on a
   documents-only commit (Chromium never made a request in 45 s, with D-Bus errors) and passed
   on re-run and in every sibling job. On 2026-10-26 the `panel` test "an oversized POST receives

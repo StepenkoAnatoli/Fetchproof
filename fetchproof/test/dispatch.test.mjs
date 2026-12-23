@@ -125,6 +125,28 @@ test('the token comes from the environment, in a declared order', () => {
   assert.match(tokenFromEnv({}).detail, /FETCHPROOF_GITHUB_TOKEN/);
 });
 
+// The phase-2 review of the docs, round 3, 2026-12-23, finding 15: started where the variable is not set, Claude Code hands the MCP
+// server the text of the reference in its config. It was sent to GitHub as the token, ahead of a good GITHUB_TOKEN, and a refused
+// dispatch named no way on.
+test('a reference nothing filled in is not a token: the next variable is read, and what is said names the one that holds it', async () => {
+  const unfilled = '${FETCHPROOF_GITHUB_TOKEN}';
+  const next = tokenFromEnv({ FETCHPROOF_GITHUB_TOKEN: unfilled, GITHUB_TOKEN: TOKEN });
+  assert.deepEqual([next.token, next.from], [TOKEN, 'GITHUB_TOKEN']);
+  const none = tokenFromEnv({ FETCHPROOF_GITHUB_TOKEN: unfilled, GITHUB_TOKEN: ` ${unfilled} ` });
+  assert.deepEqual([none.token, none.from], [null, null]);
+  for (const { detail } of [next, none]) assert.ok(detail.includes(`FETCHPROOF_GITHUB_TOKEN holds the text ${unfilled}`), detail);
+  assert.equal(tokenFromEnv({ GITHUB_TOKEN: TOKEN }).detail, '', 'nothing was passed over');
+
+  // A token pasted between the braces is passed over too, and no part of it is shown.
+  const pasted = tokenFromEnv({ FETCHPROOF_GITHUB_TOKEN: `\${${TOKEN}}` });
+  assert.equal(pasted.token, null);
+  assert.match(pasted.detail, /FETCHPROOF_GITHUB_TOKEN holds/);
+  assert.ok(!pasted.detail.includes(TOKEN.slice(0, 16)), 'the token is shown');
+
+  await assert.rejects(() => dispatchCollection({ repository: REPO, token: TOKEN, fetch: stubFetch([jsonResponse(401, { message: 'Bad credentials' })]) }),
+    (err) => { assert.match(err.remedy ?? '', /^the token was refused/); return true; });
+});
+
 test('there is no way to pass a token as an argument', () => {
   // Asserted against the SOURCE, because the property is the absence of a feature and an
   // absence cannot be called.

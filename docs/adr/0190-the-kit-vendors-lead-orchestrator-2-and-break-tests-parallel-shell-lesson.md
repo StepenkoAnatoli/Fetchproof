@@ -180,7 +180,7 @@ break-test):
 - The owner prefers to ship 2.0's own integration reference. Its content is in the 2026-10-22
   backup.
 
-## Amendment, 2026-12-23 - five received files say what a second run pays for again, or print a command on one line
+## Amendment, 2026-12-23 - six received files say what a second run pays for again, give a command on one line, or give preflight's own exit codes
 
 lead-orchestrator's `SKILL.md`, `references/agent-briefs.md` and `references/run-ledger.md`, and
 subproject-discovery's `SKILL.md`, said that credits spent are never paid for twice, or that cached pages are
@@ -193,8 +193,14 @@ scaffold writes beside `research/` among what is committed (finding 18).
 subproject-discovery's and gap-audit's `SKILL.md` printed `new-project.mjs` over two lines joined by a backslash,
 which continues a line in an sh alone; it is one line (finding 6's class).
 
+Round 3 of that review, the same day: the words on a second run say that a search is charged again where
+Firecrawl answers it (finding 7), and subproject-discovery's `SKILL.md` says what a PDF costs and that with a
+SerpAPI key each search counts on its plan (findings 1 and 13). Its step 6 and break-test's
+`references/fetchproof.md` gave preflight the release validators' exit codes; they give its own, 0 where
+nothing was judged among them (finding 19).
+
 Decision 1's "Nothing else is changed" and its "The other three are byte-identical to the account copy and carry
-none" no longer hold for `references/run-ledger.md`, which carries a notice now. Each of the five files' notices,
+none" no longer hold for `references/run-ledger.md`, which carries a notice now. Each of the six files' notices,
 and `NOTICE`, name the change; the baselines recorded above stand.
 
 Rejected: leaving the received words to the kit's own note beside lead-orchestrator. An agent reads the sentence

@@ -53,10 +53,11 @@ references/changelog.md and references/project-facts-template.md; its
 references/careful-execution.md and references/report-templates.md are as received. The
 skill's own integration reference is not shipped.
 
-On 2026-12-23 (ADR-0190, amended) five files changed so they say what a second run of a
-research project pays for again and what a researcher commits, or give a command on one line:
-lead-orchestrator's SKILL.md, references/agent-briefs.md and references/run-ledger.md, and
-subproject-discovery's and gap-audit's SKILL.md.
+On 2026-12-23 (ADR-0190, amended) six files changed so they say what a second run of a
+research project pays for again and what a researcher commits, give a command on one line, or
+give preflight's own exit codes: lead-orchestrator's SKILL.md, references/agent-briefs.md and
+references/run-ledger.md, subproject-discovery's and gap-audit's SKILL.md, and break-test's
+references/fetchproof.md.
 
 Each changed file says so at its top. The adaptations are listed in
 docs/adr/0146-the-kit-ships-a-skill-set-and-a-role-aware-router.md, the complete-review

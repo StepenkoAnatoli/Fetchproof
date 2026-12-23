@@ -104,6 +104,29 @@ export const CONFIG_KEY_HOLDS = Object.freeze({
   skillRoots: 'a list of paths', maxAgeDays: 'a number',
 });
 
+// ---------------------------------------------------------------- a value from the environment
+
+/**
+ * What to say of a variable that holds a reference nothing filled in, `${NAME}` whole; '' for any other value.
+ *
+ * Claude Code hands an MCP server the text of a reference whose variable is not set, and gives its programs the `env` of its
+ * settings as written, so a token, a key or an address read from the environment can be that text. It was taken for one, ahead
+ * of a good value in the next place the kit looks: GitHub was sent `${FETCHPROOF_GITHUB_TOKEN}` and answered 401 (the phase-2
+ * review of the docs, round 3, 2026-12-23, finding 15). The reference is quoted only where what it names is spelled as such a
+ * variable is, so a token pasted between the braces is not shown.
+ */
+export function unfilledReference(env, name) {
+  const value = String(env[name] ?? '').trim();
+  if (!/^\$\{[^{}]*\}$/.test(value)) return '';
+  const shown = /^\$\{[A-Z][A-Z0-9_]{0,63}\}$/.test(value) ? `the text ${value}` : 'the text of a reference';
+  return `${name} holds ${shown}, which nothing filled in: the variable is not set where the agent was started, or its config does not fill in references`;
+}
+
+/** The variable's value, trimmed; '' where it is not set or holds a reference nothing filled in. */
+export function readVariable(env, name) {
+  return unfilledReference(env, name) ? '' : String(env[name] ?? '').trim();
+}
+
 // ---------------------------------------------------------------- config, in three states
 
 /**

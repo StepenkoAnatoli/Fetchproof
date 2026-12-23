@@ -14,7 +14,7 @@ import { collectOne, recentlyGone, assertHeadersWritable, DEFAULT_SOURCE_TYPE } 
 import { creditsPolicy } from './credits.mjs';
 import { searchSession, searchPatiently, mergeByRank } from './search-session.mjs';
 import * as wayback from './witness.mjs';
-import { printableLine } from './render.mjs';
+import { printableLine, printableJson } from './render.mjs';
 
 // The asking of the search providers moved to `search-session.mjs` (ADR-0135); both names
 // stay importable from here.
@@ -526,6 +526,11 @@ ${compatibility.remedy}`);
   let cached = 0;
   let failed = 0;
   let overBudget = 0;
+  // What the run leaves undone, for the run that does the rest (`restOfRun`): each page over the budget or uncollected, as a
+  // plan names it, and each search a stopped run got no answer to. `apart` counts the pages the same plan would not fetch
+  // without `--force` - a search found them, or the cache holds them - `asked` the searches put to a provider, and
+  // `asksAgain` those of them the plan asks on every run.
+  const rest = { urls: [], queries: [], apart: 0, asked: 0, asksAgain: 0 };
   const { exhausted, live, onExhaustion, countUncollected, countSkippedSearch } = credits;
 
   const seen = new Set();
@@ -591,6 +596,7 @@ ${compatibility.remedy}`);
     const prefer = uniq([...preferList(settings.prefer), ...preferList(typeof query === 'object' ? query?.prefer : null)]);
     if (credits.stopped) {
       countSkippedSearch();
+      if (force || !closedUnknowns(why).length) rest.queries.push(query);
       discovered.push({ query: text, results: [], note: 'not run - credits exhausted, the run stopped' });
       log(`  skipped   search "${text}" - credits exhausted, the run stopped`);
       continue;
@@ -644,6 +650,11 @@ ${compatibility.remedy}`);
       log(`  skipped   search "${text}" - ${reason}; its results ranked for this entry`);
     } else {
       found = session.ask(text);
+      if (credits.stopped && !found.ok) rest.queries.push(query);
+      else {
+        rest.asked += 1;
+        if (!closedUnknowns(why).length) rest.asksAgain += 1;
+      }
       if (!found.ok) {
         searchOutcomes.push({ query: text.slice(0, 200), failed: true });
         continue;
@@ -674,12 +685,14 @@ ${compatibility.remedy}`);
         url: candidate.url,
         type: DEFAULT_SOURCE_TYPE,
         usedFor: why,
+        why,
         from: 'search',
         rankedBy: (candidate.providers ?? [candidate.provider]).filter(Boolean).join('+'),
       } : {
         url: candidate.url,
         type: DEFAULT_SOURCE_TYPE,
         usedFor: why || text,
+        why,
         from: `query: ${text} (via ${found.provider})`,
         rankedBy: found.provider,
       });
@@ -689,9 +702,21 @@ ${compatibility.remedy}`);
     }
   }
 
+  // A page left, named as a plan names one. One the cache holds, or the ledger remembers as gone, is left by a forced run alone.
+  const leave = (target) => {
+    const seenAs = { refreshDays: freshness, now, ledger: corpus.ledger.entries, rows: corpus.evidence };
+    const held = cacheDecision(corpus.captures, target.url, seenAs).hit
+      || recentlyGone(root, target.url, { refreshDays: freshness, now, transport: live(adapter).name, entries: corpus.ledger.entries }) !== null;
+    if (held && !force) return;
+    const why = target.from === 'plan.urls' ? target.usedFor : target.why;
+    rest.urls.push({ url: target.url, type: target.type, ...(why ? { why } : {}) });
+    if (held || target.from !== 'plan.urls') rest.apart += 1;
+  };
+
   for (const target of targets) {
     if (credits.stopped) {
       countUncollected();
+      leave(target);
       const reason = 'not attempted - credits exhausted, the run stopped';
       results.push({ ...target, status: 'uncollected', reason });
       log(`  uncollected ${target.url} - ${reason}`);
@@ -725,6 +750,7 @@ ${compatibility.remedy}`);
       // down were left out without a word.
       log(`  skipped   ${target.url} - ${reason}`);
       overBudget += 1;
+      leave(target);
       continue;
     }
     if (!decision.hit) attempts += 1;
@@ -767,6 +793,7 @@ ${compatibility.remedy}`);
       onExhaustion(outcome.reason, `fetch ${target.url}`);
       if (credits.stopped) {
         countUncollected();
+        leave(target);
         outcome = { status: 'uncollected', reason: 'credits exhausted - the run stopped here' };
       } else {
         outcome = fetchWith(fallbackAdapter);
@@ -808,15 +835,17 @@ ${compatibility.remedy}`);
     transport: adapter.name,
     searchTransport: session.name,
     depth: tier, budget, maxScrapes: settings.maxScrapes, attempts, spent, cached, failed,
-    // Pages the budget left out this run; the next run reaches them, a cached page being free.
+    // Pages the budget left out this run, and what the run that fetches them needs to know (`restOfRun`).
     overBudget,
+    rest,
     // What actually landed on disk, as distinct from what the run cost. `spent` is
     // collected + failed, because a failed fetch can still consume budget; reporting it as
     // "collected" told the operator they had pages they did not have.
     collected: spent - failed,
     searchesUsed, searchesOn, searchCreditsEstimate, searchFailures, searchFailuresOn, degraded,
-    // What a preview prices its searches by: every provider each would be asked of, and how many results it asks for.
-    ...(dryRun ? { wouldSearch, searchMeter: session.meter, searchLimit: settings.limit } : {}),
+    // What a search is priced by: every provider each is asked of, and how many results it asks for.
+    searchMeter: session.meter, searchLimit: settings.limit,
+    ...(dryRun ? { wouldSearch } : {}),
     // { from, to, reason } once the run switched transports (ADR-0086), and `searches` where
     // another route answered its searches (ADR-0295), else null.
     fellBack: credits.fellBack,
@@ -846,6 +875,47 @@ export function searchSummaryLine(run) {
   const failed = Number(run.searchFailuresOn?.[name] ?? 0);
   if (!failed) return line;
   return `${line} - ${failed} attempt${failed === 1 ? '' : 's'} failed, reasons in ${PATHS.failures}`;
+}
+
+/**
+ * The run that does what this one left and pays for nothing twice: `{ plan, force }`, or null where nothing is left. A `plan`
+ * of null is the plan this run had, run again, under `--force` where `force` says so; else it is a plan of what is left
+ * alone: the pages over the budget or uncollected, and the searches a stopped run got no answer to.
+ *
+ * The same command does that only where it repeats nothing. Run again it asks each search whose unknown is not CLOSED, takes
+ * new results of an earlier search before the pages left of a later one, tries a failed page before a page left, and under
+ * `--force` starts over. One sentence was printed for all of these - "run again to fetch them", for a forced run "raise the
+ * budget to fetch them" - and for some it was false, for others the dearer way (the phase-2 review of the docs, round 3,
+ * 2026-12-23, findings 2 and 3).
+ */
+export function restOfRun(run, plan, { force = false } = {}) {
+  const { urls, queries, apart, asked, asksAgain } = run.rest;
+  if (!urls.length && !queries.length) return null;
+  const again = run.budget > 0 || !urls.length;
+  const repeated = run.failed + asksAgain + apart;
+  if (again && !(force ? run.collected + run.failed + asked : repeated)) return { plan: null, force };
+  if (again && force && !repeated && !queries.length) return { plan: null, force: false };
+  return { plan: { ...plan, depth: run.depth, maxScrapes: run.budget ? plan.maxScrapes : urls.length, queries, urls }, force };
+}
+
+/**
+ * That run in words, for the summary: the command, and the plan to save where it needs one of its own. A price is named only
+ * where Firecrawl is asked to search: "Firecrawl charges for it again" was printed on every route (the same review, finding 7).
+ */
+export function restLines(run, plan, { force = false, only = false } = {}) {
+  const rest = restOfRun(run, plan, { force });
+  if (!rest) return '';
+  const { urls, queries, asksAgain } = run.rest;
+  const left = [urls.length && `fetch the ${urls.length} page(s) left`, queries.length && `ask the ${queries.length} search(es) left`].filter(Boolean).join(' and ');
+  const budget = Math.min((rest.plan ?? plan).maxScrapes, DEPTH_SCRAPES[run.depth]);
+  const each = urls.length > budget ? `, up to ${budget} page(s) a run` : '';
+  if (!rest.plan) return `To ${left}, run the same command again${force && !rest.force ? ' without --force' : ''}${each}.\n`;
+  const price = run.searchMeter.split(' + ').includes(firecrawl.name) ? `, at up to ${firecrawl.searchCredits(run.searchLimit)} Firecrawl credits each` : '';
+  const alone = force ? ' The same command alone starts over.'
+    : asksAgain ? ` The same command alone asks ${asksAgain} search(es) on ${run.searchMeter} again${price}, and may find other pages.` : '';
+  return `To ${left} and nothing else, save this plan to a file and run the same command with --plan <that file>${only && !queries.length ? ' and without --only' : ''}${each}.${alone}
+${printableJson(JSON.stringify(rest.plan)).replace(/\{"(?:url|q)":/g, '\n  $&')}
+`;
 }
 
 /** What has been spent, read from the run log the collector keeps. */
@@ -929,7 +999,9 @@ export function searchUsage(root, { now = new Date(), provider = '' } = {}) {
     perMonthCap: FREE_TIER_PER_MONTH,
     // Named so nobody reads these numbers as the vendor's.
     // Per project: the usage file lives in research/raw/ (Found 2026-09-27: this said "this box").
-    caveat: 'counted from this project\'s own runs on this machine; a repeat served from the provider\'s free cache is counted here but not billed',
+    caveat: 'counted from this project\'s own runs on this machine',
+    // Of a provider that answers a repeat from a cache of its own, free - SerpAPI (E-09).
+    cacheCaveat: 'a repeat served from the provider\'s free cache is counted here but not billed',
   };
 }
 

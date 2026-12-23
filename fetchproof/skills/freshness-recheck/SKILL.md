@@ -10,8 +10,8 @@ check the day has not moved on.
 
 ## Steps (collector only - a builder refuses to collect)
 
-1. `node "$HOME/.agents/fetchproof/bin/research.mjs" --status` - the budget, and the
-   corpus's age.
+1. `node "$HOME/.agents/fetchproof/bin/research.mjs" --status` - how many pages a run may take,
+   and what the corpus holds. `doctor.mjs` shows the Firecrawl balance.
 2. `node "$HOME/.agents/fetchproof/bin/research.mjs" --refresh-days <n> --dry-run` -
    which captures are older than `n` days and would be re-collected. Choose `n` from how
    fast the fact goes stale (the map's D-6 row), not from habit. For the rows a
@@ -25,8 +25,9 @@ check the day has not moved on.
    search again, those for closed unknowns included, keeping up to `perQuery` pages each
    within the run's scrape budget; the dry run lists what it would spend. `--only <text>`
    narrows the searches it runs again, not the plan's pages.
-3. Run it without `--dry-run`. Every re-collection spends a credit; when the account runs
-   out the run stops and asks - never pass `--fallback` on your own initiative.
+3. Run it without `--dry-run`. On Firecrawl each page collected again costs at least one credit,
+   a PDF one more for each of its pages, and a search asked again is charged again. When the
+   account runs out the run stops and asks - never pass `--fallback` on your own initiative.
 4. `node "$HOME/.agents/fetchproof/bin/preflight.mjs"` - a row superseded by a fresher
    capture **fails the gate** where an unknown still cites it, unless its quoted words
    survived the refresh (ADR-0193: `quote-survived-refresh`, shown with `--show-pass`). Either

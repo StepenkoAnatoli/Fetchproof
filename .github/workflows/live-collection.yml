@@ -17,7 +17,8 @@ name: live-collection
 #
 #   1. the vendor CLI is a major this adapter supports
 #   2. the collection command exited 0
-#   3. a ledger was written, and it parses
+#   3. a ledger was written, it parses, and the transport dispatched fetched a page in it: the
+#      run may finish on its fallback, which is no answer about the transport
 #   4. handoff exits 0                  - the corpus arrived whole
 #   5. the INTEGRITY checks pass        - provenance, corpus-shape, citations,
 #                                         transport-provenance, hygiene
@@ -46,7 +47,7 @@ on:
   workflow_dispatch:
     inputs:
       max_pages:
-        description: 'Pages to collect (each costs at least one credit)'
+        description: 'Pages to collect (each costs at least one credit, a PDF one more for each of its pages)'
         required: true
         default: '2'
       transport:
@@ -280,10 +281,13 @@ jobs:
           # every dispatch failed here with exit 2. It also now previews the real plan.
           node "$kit/bin/research.mjs" --dry-run --depth quick
           # --fallback: unattended, so an exhausted account finishes the run on a free
-          # transport rather than stopping to ask (ADR-0129).
+          # transport rather than stopping to ask (ADR-0129). The step below then asks that
+          # the transport dispatched fetched at least one of the pages.
           node "$kit/bin/research.mjs" --depth quick --fallback
 
-      - name: a ledger was written, and it parses
+      - name: a ledger was written, it parses, and the transport dispatched fetched a page
+        env:
+          TRANSPORT: ${{ inputs.transport }}
         run: |
           set -e
           cd "$RUNNER_TEMP/live-project"
@@ -298,7 +302,10 @@ jobs:
             const parsed = rows.map((line, i) => { try { return JSON.parse(line); } catch { throw new Error(`ledger line ${i + 1} does not parse`); } });
             const fetched = parsed.filter((r) => r.op !== "fail");
             if (!fetched.length) throw new Error("the ledger records no successful fetch");
-            console.log(`${parsed.length} ledger entries, ${fetched.length} successful`);
+            const by = process.env.TRANSPORT;
+            const own = fetched.filter((r) => r.transport === by);
+            if (!own.length) throw new Error(`${by} fetched none of the ${fetched.length} page(s): the run finished on its fallback, so it says nothing of ${by}`);
+            console.log(`${parsed.length} ledger entries, ${fetched.length} successful, ${own.length} of them by ${by}`);
           ' "$ledger"
 
       - name: the corpus arrived whole, and passes its integrity checks

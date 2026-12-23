@@ -54,27 +54,43 @@ test('the collector workflow exists', () => {
   assert.ok(yaml !== null, '.github/workflows/collect.yml is missing; every test below is vacuous without it');
 });
 
-// ---------------------------------------------------------------- the spend gate
+// ---------------------------------------------------------------- the environment
 
-test('collection is gated on a protected environment', () => {
+test('collection runs in the environment that holds its key', () => {
   assert.ok(/^\s*environment:\s*research-collection\s*$/m.test(body),
-    'the job must declare `environment: research-collection` - its protection rules are the '
-    + 'only enforcement in the file that does not depend on a step behaving');
+    'the job must declare `environment: research-collection` - it keeps the key from every job that does not, '
+    + 'and any protection rule its owner sets is there');
 });
 
 test('a missing or auto-created environment stops the run BEFORE it spends', () => {
   // GitHub does not fail a workflow that names an environment which does not exist: it
-  // CREATES one, with no protection rules and no secrets. So a typo in the environment
-  // name, or a deleted environment, silently removes the approval gate. The marker
+  // CREATES one, with no protection rules and no secrets. So after a typo in the environment
+  // name, or with the environment deleted, the run would go on in an empty one. The marker
   // variable is what notices - an auto-created environment has no variables.
   assert.ok(body.includes('vars.FETCHPROOF_COLLECTION_ENV'),
-    'nothing checks that the environment actually exists, so a typo in its name would '
-    + 'produce an UNPROTECTED environment and a run that spends credits without approval');
+    'nothing checks that the environment actually exists, so after a typo in its name the run '
+    + 'would go on in an empty one GitHub created, without the rules its owner set');
 
   const marker = lineOf(body, /vars\.FETCHPROOF_COLLECTION_ENV/);
   const spends = lineOf(body, /bin\/research\.mjs/);
   assert.ok(marker !== -1 && spends !== -1 && marker < spends,
     'the environment check must run before the first step that can spend a credit');
+});
+
+// The phase-2 review of the docs, round 3, 2026-12-23, finding 6: the environment step's fix ended "and add the required
+// reviewers", and the steps before it spoke of an approval gate. The kit sets none: with one, every dispatched run waits for a
+// person, an agent's too.
+test('no line a workflow prints, and no name it shows, asks for a reviewer or speaks of an approval that is not there', () => {
+  for (const name of fs.readdirSync(WORKFLOWS).filter((file) => /\.ya?ml$/.test(file))) {
+    const shown = executable(fs.readFileSync(path.join(WORKFLOWS, name), 'utf8')).split('\n')
+      .filter((line) => /\becho\b|console\.|\bname:/.test(line));
+    assert.ok(shown.length, `${name}: read no line it prints, so this proves nothing`);
+    assert.deepEqual(shown.filter((line) => /reviewer|approval gate|without approval|\bapproved this\b/i.test(line)), [], name);
+  }
+  const fix = body.slice(body.indexOf('did not supply FETCHPROOF_COLLECTION_ENV'), body.indexOf('environment marker present'));
+  for (const needed of ['FIRECRAWL_API_KEY', 'FETCHPROOF_COLLECTION_ENV = research-collection']) {
+    assert.ok(fix.includes(needed), `the fix it prints for an environment that is not set up leaves out ${needed}`);
+  }
 });
 
 test('the credential is required, and required before anything is spent', () => {
@@ -189,15 +205,15 @@ test('the dispatcher can supply the real queries, and nothing guesses how to spl
     'without supplied queries the topic must still be used, or old dispatches break');
 });
 
-test('the dispatch input budget is not spent without noticing', () => {
-  // `workflow_dispatch` refuses at dispatch above ten inputs - loudly, which is the good
-  // case, but the whole workflow fails for every caller the moment it is exceeded. This
-  // stands at nine. The next addition should be a decision, not a surprise.
+test('collect.yml counts its own dispatch inputs, and stays under the most GitHub documents', () => {
+  // Above that number a dispatch fails for every caller, so the next input should be a decision, not a surprise.
+  // The comment counted seven under a ceiling of "probably ten" with nine declared, and this test held them to the
+  // ten (the phase-2 review of the docs, round 3, 2026-12-23, finding 21).
   const inputs = body.slice(body.indexOf('    inputs:'), body.indexOf('run-name:'))
-    .split('\n').filter((line) => /^      [a-z_]+:$/.test(line));
-  assert.ok(inputs.length <= 9,
-    `collect.yml declares ${inputs.length} dispatch inputs and the observed ceiling is 10: `
-    + `${inputs.map((l) => l.trim()).join(' ')}`);
+    .split('\n').filter((line) => /^      [a-z_]+:$/.test(line)).map((line) => line.trim());
+  const [, said, most] = yaml.match(/# (\d+) INPUTS OF (\d+)\b/) ?? [];
+  assert.equal(Number(said), inputs.length, `collect.yml's comment does not count the inputs it declares: ${inputs.join(' ')}`);
+  assert.ok(inputs.length <= Number(most), `${inputs.length} dispatch inputs, and GitHub allows ${most}`);
 });
 
 test('a dispatched prior is registered BEFORE the collect step, or it is worthless', () => {
@@ -259,14 +275,14 @@ test('the step summary reports hosts and counts, never URLs', () => {
     'the summary prints a whole URL; a path or query string discloses what was being researched');
 });
 
-/** The summary step's script, as the shell hands it to node. */
-function summaryScript() {
-  const lines = yaml.split('\n');
+/** The script in a workflow's text that holds `phrase`, as the shell hands it to node, or null. */
+function scriptHolding(text, phrase) {
+  const lines = text.split('\n');
   for (let i = 0; i < lines.length; i += 1) {
     if (!/node\s+-e\s+'\s*$/.test(lines[i])) continue;
     const end = lines.findIndex((line, j) => j > i && (line.trim() === "'" || /^\s*'\s*\S/.test(line)));
     const script = lines.slice(i + 1, end).join('\n');
-    if (script.includes('GITHUB_STEP_SUMMARY')) return script;
+    if (script.includes(phrase)) return script;
   }
   return null;
 }
@@ -277,7 +293,7 @@ function summaryScript() {
  * shell hands the script to node.
  */
 function summaryOf(pkg, outcomes = {}) {
-  const script = summaryScript();
+  const script = scriptHolding(yaml, 'GITHUB_STEP_SUMMARY');
   assert.ok(script, 'the summary script was not found in collect.yml - this test is vacuous');
   const dir = tempDir('collect-summary-');
   const file = path.join(dir, 'fetchproof-corpus-v1-run-123.zip');
@@ -614,9 +630,9 @@ test('every third-party action is pinned to a commit SHA', () => {
 test('a credential reachable WITHOUT the environment fails the run', () => {
   // The property that makes "never fall back to repository secrets" enforceable rather
   // than aspirational. A job with no `environment:` can see only repository and
-  // organization secrets, so if the key resolves there, it is not behind the approval
-  // gate - and the question GitHub refuses to answer directly is answered by asking from
-  // a context that can only see one scope.
+  // organization secrets, so if the key resolves there, it is not kept in the
+  // environment - and the question GitHub refuses to answer directly is answered by asking
+  // from a context that can only see one scope.
   assert.ok(canaryJob().includes('scope-check'), 'there is no job proving the credential is scoped');
   assert.ok(!/environment:/.test(canaryJob()),
     'the scope canary declares an environment, which defeats it entirely - it must be able to see ONLY the unscoped secrets');
@@ -624,9 +640,9 @@ test('a credential reachable WITHOUT the environment fails the run', () => {
   assert.ok(/exit 1/.test(canaryJob()), 'the canary reports but does not fail the run');
 });
 
-test('the canary runs before anything is approved or spent', () => {
+test('the canary runs before anything is spent', () => {
   assert.ok(/needs:\s*scope-check/.test(body),
-    'collection does not depend on the scope check, so a misplaced credential would cost a reviewer\'s time and then credits');
+    'collection does not depend on the scope check, so a run would spend credits with a misplaced credential');
 });
 
 test('the canary never prints the credential, only whether it resolved', () => {
@@ -636,7 +652,7 @@ test('the canary never prints the credential, only whether it resolved', () => {
 
 test('the limit that genuinely remains is still stated honestly', () => {
   // Repository versus organization is undecidable from inside a job, and it does not
-  // matter: neither is behind the approval gate. Saying so is the difference between a
+  // matter: neither is kept in the environment. Saying so is the difference between a
   // documented boundary and an overstated guarantee.
   assert.ok(/undecidable is repository versus organization/i.test(yaml),
     'the workflow should say which distinction it still cannot make, and why that one does not matter');
@@ -744,19 +760,8 @@ test('no failure elsewhere can cancel a platform leg, the Windows one included',
 // a page to fetch. These tests RUN the plan-writing script the way the shell hands it to
 // node, because its behaviour - not its text - is the property.
 
-function planScript() {
-  const lines = yaml.split('\n');
-  for (let i = 0; i < lines.length; i += 1) {
-    if (!/node\s+-e\s+'\s*$/.test(lines[i])) continue;
-    const end = lines.findIndex((line, j) => j > i && (line.trim() === "'" || /^\s*'\s*\S/.test(line)));
-    const body = lines.slice(i + 1, end).join('\n');
-    if (body.includes('plan written:')) return body;
-  }
-  return null;
-}
-
 function runPlan(queries, { topic = 'a topic', maxPages = '3', prefer = '' } = {}) {
-  const script = planScript();
+  const script = scriptHolding(yaml, 'plan written:');
   assert.ok(script, 'the plan-writing script was not found in collect.yml - these tests are vacuous');
   const dir = tempDir('collect-plan-');
   fs.mkdirSync(path.join(dir, 'research'));
@@ -808,6 +813,26 @@ test('the unattended collectors pass --fallback on the run that spends', () => {
     const runs = text.split('\n').filter((line) => /bin\/research\.mjs"/.test(line) && !/--dry-run/.test(line) && !/--status/.test(line));
     assert.ok(runs.length >= 1, `${name} has no collecting run of research.mjs`);
     for (const line of runs) assert.match(line, /--fallback/, `${name} runs the collector without --fallback: ${line.trim()}`);
+  }
+});
+
+// The same review, round 3 (2026-12-23), finding 8: with --fallback, an empty account's one search went to http-keyless and
+// its pages to a browser, every check passed, and the live test of the Firecrawl adapter was green without an answer from
+// Firecrawl. Its ledger step is run here as the shell hands it to node.
+test('the live test fails where the transport it was dispatched for fetched nothing, and passes where one page fell back', () => {
+  const script = scriptHolding(fs.readFileSync(path.join(WORKFLOWS, 'live-collection.yml'), 'utf8'), 'the ledger records no successful fetch');
+  assert.ok(script, 'the ledger script was not found in live-collection.yml - this test is vacuous');
+  const judged = (dispatched, by) => {
+    const ledger = path.join(tempDir('live-ledger-'), 'fetches.jsonl');
+    fs.writeFileSync(ledger, by.map((transport) => `${JSON.stringify({ op: 'scrape', transport })}\n`).join(''));
+    return spawnSync(process.execPath, ['-e', script, ledger], { encoding: 'utf8', env: { PATH: process.env.PATH, TRANSPORT: dispatched } });
+  };
+  const fallback = judged('firecrawl-cli', ['browser', 'browser']);
+  assert.notEqual(fallback.status, 0, `green on pages Firecrawl did not fetch: ${fallback.stdout}`);
+  assert.match(fallback.stderr, /firecrawl-cli fetched none of the 2 page/, fallback.stderr);
+  for (const [dispatched, by] of [['firecrawl-cli', ['firecrawl-cli', 'browser']], ['http-keyless', ['http-keyless']], ['browser', ['browser']]]) {
+    const run = judged(dispatched, by);
+    assert.equal(run.status, 0, `${dispatched}, pages by ${by}: ${run.stderr}`);
   }
 });
 

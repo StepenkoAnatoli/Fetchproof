@@ -27,7 +27,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { loadConfig } from './machine.mjs';
+import { loadConfig, readVariable } from './machine.mjs';
 import { fetchEnv, CHILD_OUTPUT_LIMIT, boundedText, outputOverflow, fetchFailureWithin, withoutSecrets, childEnded } from './runtime.mjs';
 
 export const name = 'serpapi';
@@ -73,7 +73,7 @@ const SELF = fileURLToPath(import.meta.url);
  * kit knows to leave the search side on the fetch provider (FR-5).
  */
 export function readKey({ env = process.env, config = null } = {}) {
-  const fromEnv = typeof env[KEY_ENV] === 'string' ? env[KEY_ENV].trim() : '';
+  const fromEnv = readVariable(env, KEY_ENV);
   if (fromEnv) return fromEnv;
   const fromConfig = config && typeof config[CONFIG_KEY] === 'string' ? config[CONFIG_KEY].trim() : '';
   return fromConfig;

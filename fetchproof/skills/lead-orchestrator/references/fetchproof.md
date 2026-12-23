@@ -62,8 +62,9 @@ when this task's run folder already exists; it does not stand in for that readin
 
 The section `references/agent-briefs.md` sends a researcher to.
 
-The `research-first` skill and the project's `AGENTS.md`. Exit codes: `PASS` 0,
-`FAIL`/`REOPEN` 1, `INCOMPLETE` 2, `BLOCKED` 3 - read the code, not the prose.
+The `research-first` skill and the project's `AGENTS.md`. `preflight` exits 0 on `PASS`, and on
+"not gated", where nothing was judged: read its last line too. 1 is `FAIL`; 2 is a wrong call, or
+a gate marker it cannot read.
 
 ## 4. The project's conventions first
 

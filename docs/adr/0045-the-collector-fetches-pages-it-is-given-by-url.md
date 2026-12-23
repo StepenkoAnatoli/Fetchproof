@@ -39,6 +39,7 @@ supported `urls`, fetched directly, but no dispatch input reached them.
 - **A separate `urls` dispatch input.** `collect.yml` uses 9 of the 10 inputs GitHub
   allows, and a test says the next one must be a decision. One newline-separated input
   already carries a list, and an http(s) URL cannot be mistaken for a search query.
+  [2026-12-23: GitHub documents 25 inputs, not ten; the second reason stands without the first.]
 - **Typing dispatched pages `P`.** Naming a page is not reading it. The collector may not
   claim a page is primary; only the reviewer may, after reading it.
 - **Accepting any scheme.** Anything other than http(s) stays text to search, so no line
@@ -55,3 +56,8 @@ supported `urls`, fetched directly, but no dispatch input reached them.
 
 GitHub raising the dispatch input limit, which would make a dedicated `urls` input free.
 Or a need to fetch something that is not an http(s) page.
+
+**Fired, 2026-12-23, and the decision stands.** GitHub's workflow-syntax page, read that day, documents
+25 inputs and 65,535 characters for them together. The one input serves: `collect-remote --url` and the
+MCP tool's `urls` already take pages apart from queries (the phase-2 review of the docs, round 3,
+2026-12-23, finding 21).

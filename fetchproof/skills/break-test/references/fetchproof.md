@@ -1,6 +1,6 @@
 # Fetchproof in a break test
 
-<!-- Modified by Fetchproof on 2026-10-20: the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186); this file was received as references/research-kit.md. Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
+<!-- Modified by Fetchproof on 2026-10-20: the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186); this file was received as references/research-kit.md. Modified by Fetchproof on 2026-12-23: the last section gives preflight's own exit codes (ADR-0190, amended). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
 
 How the kit was actually used on 2026-10-03 to close the facts the probes could not observe, with the parts that cost time written down so they cost it once. The kit's own `README.md` and the `research-first` skill it installs are the reference for anything not covered here.
 
@@ -66,4 +66,4 @@ Commit the corpus before the report commit that cites its `E-nn` rows.
 
 ## Exit codes
 
-`PASS` 0 (checked, correct), `FAIL`/`REOPEN` 1 (checked, wrong), `INCOMPLETE` 2 (could not be checked), `BLOCKED` 3 (refused to start). Read the code, not the prose; `INCOMPLETE` is not a pass.
+`preflight` exits 0 on `PASS`, and on "not gated", where nothing was judged: read its last line too. 1 is `FAIL`; 2 is a wrong call, or a gate marker it cannot read.

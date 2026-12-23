@@ -13,7 +13,7 @@ import { findBrowser } from '../lib/browser-transport.mjs';
 import { upstreamRefusal } from '../lib/browser-guard.mjs';
 import { internalRedirectsSetting } from '../lib/runtime.mjs';
 import { selectTransport, searcherFor, firecrawl, TRANSPORTS, TRANSPORT_NAMES, SEARCH_PROVIDER_NAMES, unusedKeyNote } from '../lib/transport.mjs';
-import { runResearch, searchSummaryLine, readPlan, planFrom, planProblems, planWarnings, contractUnknownIds, usageSummary, topicMatch, DEPTHS, DEPTH_SCRAPES } from '../lib/research-run.mjs';
+import { runResearch, searchSummaryLine, restLines, readPlan, planFrom, planProblems, planWarnings, contractUnknownIds, usageSummary, topicMatch, DEPTHS, DEPTH_SCRAPES } from '../lib/research-run.mjs';
 import { parseCapture, readLedger, duplicateKey } from '../lib/corpus.mjs';
 import { readPrior } from '../lib/prior.mjs';
 import { heading, printable, printableLine, printableLines, printsAsTyped } from '../lib/render.mjs';
@@ -38,7 +38,7 @@ if (flags.help) {
   --only <text>        run only the plan queries containing this text (repeatable)
   --force              ignore the cache, and run a search whose unknowns are all closed
   --dry-run            say what would be collected; spend nothing
-  --status             budget and corpus state; spend nothing
+  --status             how many pages a run may take, and what the corpus holds; spend nothing
   --transport <name>   ${TRANSPORT_NAMES.join(' | ')}
   --search-transport <name>
                        ${SEARCH_PROVIDER_NAMES.join(' | ')} - the SEARCH side only.
@@ -89,6 +89,10 @@ if (flags.status) {
     process.stderr.write(`${printableLine(err.message)}\n`);
     process.exit(2);
   }
+  // The caps and the free cache are SerpAPI's, so they are said where it searches, which is where the adapter has notes on
+  // its meter: a machine on Firecrawl alone, or on no account at all, read "50/hour and 250/month" as its own (the phase-2
+  // review of the docs, round 3, 2026-12-23, finding 20).
+  const capped = Boolean(transport.search.adapter?.METER_NOTES);
   // The search providers are the names research/raw/.usage.jsonl gives - a key of a row's searchesOn, or an older row's
   // searchTransport - and that file can be one the kit did not write (a synced folder, a zip, a clone that forced it in):
   // they printed raw, an ESC sequence and a line beginning PASS among them, in the status AGENTS.md has an agent read
@@ -108,7 +112,7 @@ role               ${policy.role}${policy.mayCollect ? '' : ' - this machine mus
 transport          ${transport.name} (${transport.why})
 search transport   ${transport.search.name}${transport.search.sameAsFetch ? ' - same meter as fetch' : ` (${transport.search.why})`}
 searches (this project) ${usage.search.lastHour} in the last hour, ${usage.search.thisMonth} this month${usage.search.providers.length ? ` (${printableLine(usage.search.providers.join(', '))})` : ''}
-                   free-tier caps are ${usage.search.perHourCap}/hour and ${usage.search.perMonthCap}/month; ${usage.search.caveat}
+                   ${capped ? `free-tier caps are ${usage.search.perHourCap}/hour and ${usage.search.perMonthCap}/month; ` : ''}${usage.search.caveat}${capped ? `; ${usage.search.cacheCaveat}` : ''}
 ${usage.search.creditsEstimate ? `                   ≈${usage.search.creditsEstimate} credits this month on search, as the adapter estimated them - doctor shows the real balance\n` : ''}${(transport.search.adapter?.METER_NOTES ?? [])
   // The selected search adapter says what the numbers mean for its vendor (U-9, U-10). A
   // machine with no separate search provider selects none that has notes, so it is told
@@ -365,17 +369,17 @@ async function refuseUnspent(text) {
   process.exit(2);
 }
 
-// Which cap bound the run, and what lifts it (found 2026-09-28): a scaffolded plan says depth
+// Which cap bound the run, and what allows more (found 2026-09-28): a scaffolded plan says depth
 // quick and maxScrapes 10, and a run that stopped at 4 did not say the 10 needs a deeper --depth.
+// It says what bounds a run, and not that a higher cap fetches the pages left: `restLines` says what
+// does. At 25 pages no tier is deeper and no maxScrapes helps, and it named both (the phase-2 review of
+// the docs, round 3, 2026-12-23, finding 2).
 function budgetCap({ depth, budget, maxScrapes }) {
-  const deeper = Object.entries(DEPTH_SCRAPES).find(([, n]) => n > budget);
-  if (maxScrapes < (DEPTH_SCRAPES[depth] ?? budget)) return `           the plan's maxScrapes ${maxScrapes} caps this run; raise it in research/plan.json\n`;
-  if (maxScrapes === budget) {
-    return `           depth ${depth} and the plan's maxScrapes both cap this run at ${budget} - raise maxScrapes`
-      + (deeper ? ` and pass --depth ${deeper[0]} (${deeper[1]})` : '') + '\n';
-  }
-  return `           depth ${depth} caps this run at ${budget}; the plan's maxScrapes ${maxScrapes} applies from a deeper tier`
-    + (deeper ? ` - --depth ${deeper[0]} allows ${Math.min(deeper[1], maxScrapes)}` : '') + '\n';
+  const [deeper, more] = Object.entries(DEPTH_SCRAPES).find(([, n]) => n > budget) ?? [];
+  if (maxScrapes < DEPTH_SCRAPES[depth]) return `the plan's maxScrapes ${maxScrapes} caps this run; depth ${depth} allows ${DEPTH_SCRAPES[depth]}`;
+  if (!deeper) return `${budget} is the most one run fetches, at any depth`;
+  if (maxScrapes === budget) return `depth ${depth} and the plan's maxScrapes both cap this run at ${budget}; --depth ${deeper} with a maxScrapes of ${more} allows ${more}`;
+  return `depth ${depth} caps this run at ${budget}; the plan's maxScrapes ${maxScrapes} applies from a deeper tier - --depth ${deeper} allows ${Math.min(more, maxScrapes)}`;
 }
 
 /**
@@ -386,30 +390,22 @@ function budgetCap({ depth, budget, maxScrapes }) {
 function dryRunTotal(run) {
   // A search is priced by the results it asks for, wherever Firecrawl is asked it, beside SerpAPI too: it read "about 2 a
   // search" whatever the plan's `limit`, and the collector's default plan asks for 24 (the phase-2 review of the docs,
-  // round 2, 2026-12-23, finding 4). The CLI without a key spends no credit, so its route is priced by neither.
+  // round 2, 2026-12-23, finding 4). The CLI without a key spends no credit, so its route is priced by neither. A PDF is
+  // charged by its pages besides, and counts as one page fetch here (round 3, 2026-12-23, finding 1).
   const credits = [
-    run.transport === firecrawl.name && 'at least 1 credit a page',
+    run.transport === firecrawl.name && 'at least 1 credit a page and 1 more for each page of a PDF',
     run.searchMeter.split(' + ').includes(firecrawl.name) && `up to ${firecrawl.searchCredits(run.searchLimit)} credits a search (${run.searchLimit} results asked for)`,
   ].filter(Boolean).join(', ');
-  return `at most    ${run.budget} page fetch(es) and ${run.wouldSearch ?? 0} search(es) on ${run.searchMeter}${credits && ` - on Firecrawl ${credits}`}; a cached page costs nothing`;
+  return `at most    ${run.budget} page fetch(es) and ${run.wouldSearch ?? 0} search(es) on ${run.searchMeter}${credits && ` - on Firecrawl ${credits}`}; ${flags.force ? '--force fetches a cached page again' : 'a cached page costs nothing'}`;
 }
 
-// What running again does, said of the run that was asked for. `--force` ignores the cache, so a forced run starts over, pays for
-// each page again and stops at the same budget: both lines told its operator too that a page captured within refreshDays is not
-// fetched again (the phase-2 review of the docs, round 2, 2026-12-23, finding 2).
-const reachTheRest = flags.force
-  ? 'raise the budget to fetch them: with --force a run again starts over, every page and search again'
-  : 'run again to fetch them; a page captured within refreshDays is not fetched again, but each search whose unknown is not CLOSED is asked again, and Firecrawl charges for it again';
-const toppedUp = flags.force
-  ? 'with --force it starts over, and every page and search is paid again'
-  : 'a page captured within refreshDays is not fetched again, but each search whose unknown is not CLOSED is paid again and may bring new pages';
 process.stdout.write(`${heading('run')}
 depth      ${run.depth} (budget ${run.budget} scrapes)
 ${run.fellBack ? `fell back  ${run.fellBack.from} -> ${run.fellBack.to} (${run.fellBack.reason}); pages after that were fetched by ${run.fellBack.to}, and the ledger says which${run.fellBack.searches ? `; the searches ${run.fellBack.from} could no longer answer went to ${run.fellBack.searches}` : ''}\n` : ''}${run.stopped ? `stopped    credits ran out on ${run.stopped.provider} during ${printable(run.stopped.during)}; ${run.stopped.uncollected} page(s) and ${run.stopped.skippedSearches} search(es) were not attempted\n` : ''}collected  ${run.collected}
 cached     ${run.cached}
 failed     ${run.failed}
 spent      ${run.spent} (budget consumed: collected + failed)
-${flags['dry-run'] ? `${dryRunTotal(run)}\n` : ''}${run.overBudget ? `left       ${run.overBudget} over the budget - ${reachTheRest}\n${budgetCap(run)}` : ''}`);
+${flags['dry-run'] ? `${dryRunTotal(run)}\n` : ''}${run.overBudget ? `left       ${run.overBudget} over the budget\n           ${budgetCap(run)}\n` : ''}`);
 
 // The topic signal, printed at the one moment it helps: the pages are on disk and nobody
 // has read them yet. It decides nothing - see `topicMatch` for the two thresholds that were
@@ -436,16 +432,21 @@ if (run.searchTransport !== run.transport) {
     process.stdout.write(`degraded   ${run.degraded} quer${run.degraded === 1 ? 'y' : 'ies'} fell back to ${run.transport} - those spent FETCH credits\n`);
   }
 }
+// What the run left, and the run that does it for the fewest credits, built from the facts of this one (`restOfRun`). A dry run
+// has left nothing yet: the run it previews says how to fetch what it leaves.
+const rest = flags['dry-run'] ? '' : restLines(run, planned, { force: Boolean(flags.force), only: flags.only !== undefined });
 // A stopped run is not a finished one (ADR-0129). The decision is the operator's, and it is
 // printed where the summary is, with both ways forward; exit 2 says "not finished" to a
 // script or an agent that only reads the code.
 if (run.stopped) {
-  process.stdout.write(`\nDecide before running again - ${run.stopped.uncollected} page(s) are still uncollected:
-  - top up ${run.stopped.provider} and run the same command: ${toppedUp}
-  - or run it with --fallback: when ${run.stopped.provider} refuses again, its searches go to http-keyless and its pages to browser or http-keyless, free. A search asked again may find other pages, and the ledger records which transport fetched each page
-`);
+  const free = `${run.rest.queries.length ? 'its searches go to http-keyless and its pages to browser or http-keyless' : 'its pages go to browser or http-keyless'}, free`;
+  process.stdout.write(rest ? `\nDecide before running again:
+  - top up ${run.stopped.provider}, or
+  - add --fallback: when ${run.stopped.provider} refuses again, ${free}, and the ledger records which transport fetched each page
+${rest}` : '\nNothing else of this plan is left to search or fetch.\n');
   process.exit(2);
 }
+if (rest) process.stdout.write(`\n${rest}`);
 if (run.spent) {
   process.stdout.write(`\nNext: rewrite each auto-extracted Finding cell into a real claim, then run\n  ${kitCommand('preflight.mjs')}\n`);
 }

@@ -2,8 +2,8 @@
 
 Date: 2026-10-02
 Status: accepted. Supersedes the default of ADR-0086; its detection, switch and reporting stand.
-Amended 2026-12-23, below (what a second run pays for again), and by ADR-0295 (who searches after
-the switch).
+Amended 2026-12-23, below (what a second run pays for again; the run that does what is left), and by
+ADR-0295 (who searches after the switch).
 
 ## Context
 
@@ -66,3 +66,36 @@ the cache, nothing is reused: the same command starts over. Of `--fallback` the 
 what is left is fetched free: that covers the pages, and the searches go to a free route since
 ADR-0295. What `research.mjs` prints, and the pages that repeated these words, say so now (the
 phase-2 review of the docs, round 2, 2026-12-23, findings 2, 3 and 5). The decision stands.
+
+## Amendment, 2026-12-23 - the run that does what is left is printed
+
+"Run the same command" does what is left and nothing else only where that command repeats nothing. It
+also asks each search again whose unknown is not `CLOSED`, takes the new results of an earlier search
+before the pages left of a later one, tries a failed page before a page left, and under `--force` starts
+over. So a run that leaves something, stopped or at its budget, ends with the run that does the rest and
+pays for nothing twice (`restOfRun` and `restLines` in `lib/research-run.mjs`):
+
+- the same command, where it repeats nothing;
+- the same command without `--force`, where a forced run left only pages a plain run fetches and that one
+  repeats nothing;
+- else the same command with `--plan` and a plan the summary prints: this run's settings, the pages left
+  as its `urls`, each with its type and the unknown it is for, and as its `queries` the searches a stopped
+  run got no answer to.
+
+A stopped run still leaves the choice to the operator - top up, or add `--fallback` - and either is taken
+with that run. Which pages a run takes is as it was, and a price is named only where Firecrawl is asked
+to search.
+
+One sentence had served every run: "run again to fetch them", and for a forced one "raise the budget to
+fetch them". Three searches at `quick` left five pages, of which a second run fetched one for ten credits;
+and a forced run of 27 pages at `deep` was told to raise a budget no depth goes above (the phase-2 review
+of the docs, round 3, 2026-12-23, findings 2, 3 and 7).
+
+Rejected:
+
+- **A deeper tier as the way on.** `--depth normal` fetched those five pages for 15 credits, with three
+  searches and four other pages; the printed plan costs five.
+- **The pages in words.** A page a search found is typed `S`; written into a plan by hand with no type it
+  is `P`, and a plan without the project's `refreshDays` takes a stale page for a fresh one.
+- **Have the next run read what this one left.** A run would then fetch pages its plan does not name; the
+  printed plan names them.

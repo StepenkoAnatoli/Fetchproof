@@ -17,7 +17,7 @@ evidence to be checked, never a conclusion to be repeated.
 The run itself is durable. Every phase leaves its deliverable on disk and records a checkpoint
 in the **run ledger**, so an interruption costs the work since the last checkpoint. Commits made
 and reviews passed are not redone. In a research project a fresh capture is reused; a search
-whose unknown is not `CLOSED` is asked again, and Firecrawl charges for it again.
+whose unknown is not `CLOSED` is asked again, and charged again where Firecrawl answers it.
 
 ## Quick reference
 
@@ -202,7 +202,7 @@ failure. Re-measure it only when the base commit has moved; otherwise reuse it.
   - Give every researcher a page budget. Researchers share one collection budget and the kit's
     cache; they do not share folders. A researcher resuming a partial project spends nothing on
     captures still fresh (the plan's `refreshDays`); a search whose unknown is not `CLOSED` is
-    asked again, and Firecrawl charges for it again.
+    asked again, and charged again where Firecrawl answers it.
   - The lead reads each `BRIEF.md`, confirms `preflight` passes with exit 0, and checks that every
     blocking unknown is CLOSED with evidence or marked KNOWN-UNKNOWN with a day-one verification
     step. A brief that rests on an unproven unknown is returned to its researcher.

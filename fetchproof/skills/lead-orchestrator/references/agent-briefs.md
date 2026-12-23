@@ -85,8 +85,8 @@ SCOPE        Create and edit files only inside <research-dir>. Write no product 
 BUDGET       At most <n> pages and <m> searches. Run `research.mjs --dry-run` and report the
              plan before collecting anything metered. If the folder already holds a corpus,
              run `research.mjs --status` first: a capture no older than the plan's `refreshDays` is
-             reused; a search whose unknown is not CLOSED is asked again, and Firecrawl charges
-             for it again.
+             reused; a search whose unknown is not CLOSED is asked again, and charged again
+             where Firecrawl answers it.
 PROTOCOL     Follow references/fetchproof.md section 3 and the scaffolded AGENTS.md:
              scaffold, decompose, classify every map row, write the contract (U-1, U-2, ...)
              and the plan, collect, rewrite every finding with a word-for-word [quote: ...],
@@ -312,4 +312,4 @@ RESUME       This unit was started and interrupted. Do not start over.
 For a researcher: the research folder, the unknowns already CLOSED with their evidence rows, the
 output of `research.mjs --status`, and the protocol step to resume at. A capture no older than the
 plan's `refreshDays` is reused; a search whose unknown is not `CLOSED` is asked again, and
-Firecrawl charges for it again.
+charged again where Firecrawl answers it.

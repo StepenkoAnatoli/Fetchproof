@@ -56,9 +56,7 @@ function matrixPlatforms() {
 
 test('the CI matrix is exactly the platforms the README calls supported', () => {
   const platforms = matrixPlatforms();
-  // ubuntu-26.04 is a second LINUX image, not a third platform: it runs through the
-  // ubuntu-latest migration (2026-10-19..11-19) and then goes (ADR-0043).
-  assertEqual(JSON.stringify(platforms), JSON.stringify(['ubuntu-latest', 'ubuntu-26.04', 'windows-latest']),
+  assertEqual(JSON.stringify(platforms), JSON.stringify(['ubuntu-latest', 'windows-latest']),
     'the CI matrix changed. That may be correct - but README.md states a support policy in '
     + 'terms of what CI runs, so update the policy in the same commit and then update this '
     + `test deliberately. Matrix is now: ${platforms.join(', ')}`);
@@ -350,11 +348,15 @@ test('the README walkthrough writes the plan before it collects', () => {
 });
 
 // The phase-2 review of the docs, 2026-12-23, findings 7 and 8: README said its commands work in PowerShell as written
-// and printed the collector's token with `export` alone, and it named one of the three checks `strict` fails.
-test('README gives the token command for PowerShell too, and names every check strict fails', () => {
+// and printed the collector's token with `export` alone, and it named one of the three checks `strict` fails. Round 3, finding 11:
+// "never on a command line", over a command line that held the token, which bash writes to its history file.
+test('README reads the token at a prompt, in PowerShell and cmd.exe too, and names every check strict fails', () => {
   const readme = fs.readFileSync(ROOT_README, 'utf8').replace(/\r\n/g, '\n');
-  assert.ok(readme.includes('export FETCHPROOF_GITHUB_TOKEN='), 'the export form is gone - this test is vacuous');
-  assert.ok(readme.includes('$env:FETCHPROOF_GITHUB_TOKEN = '), 'README.md gives no PowerShell form of the token command');
+  const forms = [...readme.matchAll(/^.*FETCHPROOF_GITHUB_TOKEN(?: ?=|`?$| &&).*$/gm)].map((m) => m[0]);
+  for (const [shell, form] of [['bash', /\bread -rs FETCHPROOF_GITHUB_TOKEN\b/], ['PowerShell', /\$env:FETCHPROOF_GITHUB_TOKEN = Read-Host\b/], ['cmd.exe', /\bset \/p FETCHPROOF_GITHUB_TOKEN=`/]]) {
+    assert.ok(forms.some((line) => form.test(line)), `README.md does not read the token at a prompt in ${shell}:\n${forms.join('\n')}`);
+  }
+  assert.doesNotMatch(readme, /FETCHPROOF_GITHUB_TOKEN ?= ?["']?(?:github_pat_|\.\.\.|<)/, 'README.md types the token on a command line');
   const strict = readme.split('**What the gate accepts**')[1]?.split('\n\n')[0] ?? '';
   for (const check of EVIDENCE_POLICY_CHECKS) {
     assert.ok(strict.includes(`\`${check}\``), `README.md's sentence on strict does not name ${check}`);
@@ -460,6 +462,44 @@ test('README has the brief\'s judged sections answered before it commits the bri
     assert.ok(before.includes(heading.split(' ')[0]), `step 7 commits before it names the section "${heading}"`);
   }
   assert.ok(before.includes('Reviewed by: agent'), 'step 7 commits before it says to declare the review');
+});
+
+// The phase-2 review of the docs, round 3, 2026-12-23. Each rule below was broken on more pages than the one it was found on, so it
+// is held on every page that ships, on the map, and in the words the remote commands and the workflows show, a passage at a time.
+const passages = (rel) => readDoc(rel).split(/\r?\n(?:[ \t]*#?[ \t]*\r?\n)+/).map((passage) => passage.replace(/^[ \t]*#[ \t]/gm, '').replace(/\s+/g, ' '));
+const SHIPPED = () => ['README.md', 'QUICKSTART.md', 'START_HERE.md', 'AGENTS.md', 'CONTEXT.md', 'docs/ARCHITECTURE.md', ...markdownUnder('fetchproof'),
+  '.github/workflows/collect.yml', '.github/workflows/live-collection.yml', 'fetchproof/lib/mcp.mjs', 'fetchproof/bin/collect-remote.mjs'];
+const passagesThat = (what) => SHIPPED().flatMap((rel) => passages(rel).filter((passage) => what.test(passage)).map((passage) => [rel, passage]));
+
+// Finding 1. A follow-up of three PDFs was priced at "about three" credits: Firecrawl charges one more for each page of a PDF.
+test('whoever is told what a page costs on Firecrawl is told what a PDF costs', () => {
+  const priced = passagesThat(/\b(?:one|1|a)(?: Firecrawl)? credits? (?:a|per|each)\b|\b(?:page|each) (?:costs|collected again costs)(?: at least)? (?:one|1|a) credit\b|\bone credit each\b/i);
+  assert.ok(priced.length >= 7, `found the price of a page ${priced.length} times - this test is looking in the wrong place`);
+  const pdf = /\b(?:one|1)(?: credit)? more for each (?:of its pages|page of a PDF)\b/i;
+  assert.deepEqual(priced.filter(([, passage]) => !pdf.test(passage)), []);
+});
+
+// Finding 5. On GitHub Free a private repository has no environments, and the collector takes its key and its marker from one.
+test('whoever is told to use a private repository is told which plans give it environments', () => {
+  const told = passagesThat(/\buse a private repository\b/i);
+  assert.ok(told.length >= 4, `found the advice ${told.length} times - this test is looking in the wrong place`);
+  assert.deepEqual(told.filter(([, passage]) => !/\bPro, Team or Enterprise\b/.test(passage)), []);
+});
+
+// Finding 7, and finding 12, on the map: raising a plan's `limit` from 10 to 50 takes a search on Firecrawl from 2 credits to 10.
+test('no page says that Firecrawl charges for a search whoever answers it, or that asking for more results costs nothing', () => {
+  assert.deepEqual(passagesThat(/\bFirecrawl charges for it\b/i), []);
+  assert.deepEqual(passagesThat(/\bwiden[^.;]{0,60}\b(?:costs? nothing|is free)\b/i), []);
+  assert.ok(passagesThat(/\bcharged again where Firecrawl answers it\b/i).length >= 10, 'the pages on a second run no longer say when a search is charged again');
+});
+
+// Finding 19. Three skills gave preflight the release validators' exit codes; it exits 0 where nothing was judged, too.
+test('no skill gives preflight an exit code it does not have, and each that lists its codes says 0 is not always a pass', () => {
+  const skills = markdownUnder('fetchproof/skills');
+  assert.deepEqual(skills.filter((rel) => /`(?:INCOMPLETE|BLOCKED)`\W{1,3}[23]\b/.test(flat(rel))), []);
+  const listed = skills.filter((rel) => passages(rel).some((passage) => /\bpreflight\b/.test(passage) && /\b1 is `FAIL`/.test(passage)));
+  assert.ok(listed.length >= 3, `${listed.length} skills list preflight's codes - this test is looking in the wrong place`);
+  assert.deepEqual(listed.filter((rel) => !/"not gated"/.test(flat(rel))), []);
 });
 
 test('the builder is told to run handoff from the installed kit', () => {

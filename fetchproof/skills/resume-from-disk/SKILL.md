@@ -15,7 +15,7 @@ state can be read rather than remembered.
 2. `node "$HOME/.agents/fetchproof/bin/handoff.mjs"` - whether the corpus is whole here.
 3. `node "$HOME/.agents/fetchproof/bin/preflight.mjs"` - which unknowns are proven.
 4. `node "$HOME/.agents/fetchproof/bin/research.mjs" --status` - what is collected and
-   what the budget is (spends nothing).
+   how many pages a run may take (spends nothing).
 5. `git status` and `git log -3` - uncommitted changes are the interrupted task itself,
    possibly partial and unverified: read them as work in progress, never as state to
    trust. The last commit report names the task and how it was verified.
@@ -25,7 +25,7 @@ state can be read rather than remembered.
 
 - Continue the interrupted task from where the disk says it is. A capture no older than the
   plan's `refreshDays` (30 unless changed) is reused. A search is asked again on every run, and
-  Firecrawl charges for it again, until every unknown its `why` names is `CLOSED`.
+  charged again where Firecrawl answers it, until every unknown its `why` names is `CLOSED`.
 - Re-verify anything the uncommitted work claims before building on it.
 - Use `skill-router` to pick the next skill from the state just read.
 - If the task cannot be finished, say plainly which state it was left in.

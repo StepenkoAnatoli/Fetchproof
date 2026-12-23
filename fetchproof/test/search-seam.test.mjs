@@ -715,7 +715,7 @@ test('RR-5: the count is honest about what it cannot see', () => {
   const root = project();
   const usage = searchUsage(root);
   assert.match(usage.caveat, /this machine/, 'the report does not admit it is machine-local');
-  assert.match(usage.caveat, /cache/, 'the report does not admit it over-counts cached repeats');
+  assert.match(usage.cacheCaveat, /cache/, 'the report does not admit it over-counts cached repeats');
   assert.equal(usage.lastHour, 0, 'an empty project should report no spend, not NaN');
   assert.equal(usage.thisMonth, 0);
 });

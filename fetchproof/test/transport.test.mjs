@@ -7,7 +7,7 @@ import { test, describe, assert, tempDir, fs, path, KIT_ROOT } from './harness.m
 import { readText, writeText } from '../lib/core.mjs';
 import * as firecrawl from '../lib/firecrawl.mjs';
 import * as httpKeyless from '../lib/http-transport.mjs';
-import { TRANSPORTS, TRANSPORT_NAMES, selectTransport, selectSearch, probeFirecrawl, unusedKeyNote, canSearch } from '../lib/transport.mjs';
+import { TRANSPORTS, TRANSPORT_NAMES, selectTransport, selectSearch, probeFirecrawl, unusedKeyNote, canSearch, SEARCH_KEY } from '../lib/transport.mjs';
 import { mergeByRank } from '../lib/research-run.mjs';
 import * as regexExtract from './fixtures/regex-extract.mjs';
 
@@ -1344,6 +1344,29 @@ test('a key with no CLI to use it is named at collection time, with the install 
   assert.equal(unusedKeyNote(selectTransport({ env: key, probe: installed, config: {} }), key), '', 'the CLI uses the key');
   assert.equal(unusedKeyNote(selectTransport({ explicit: 'http-keyless', env: key, probe: absent, config: {} }), key), '',
     'keyless was asked for by name: the operator chose it');
+});
+
+// The phase-2 review of the docs, round 3, 2026-12-23, finding 15's class: a search key and address are read from the environment
+// ahead of the machine config too, and Claude Code gives its programs the `env` of its settings as written, so a reference there
+// selected SerpAPI with no key, or a SearXNG instance with no address.
+test('a search key or address that is only the text of a reference is passed over for the machine config, and the run says so', () => {
+  const env = { SERPAPI_API_KEY: '${SERPAPI_API_KEY}', SEARXNG_URL: '${SEARXNG_URL}' };
+  const probe = () => ({ installed: false, authenticated: false, version: null, credits: null });
+  const key = 'e'.repeat(64);
+  const chosen = selectTransport({ env, probe, config: {} });
+  assert.equal(chosen.search.name, 'http-keyless', 'SerpAPI was selected with no key');
+  assert.deepEqual(SEARCH_KEY.state(env, {}), { set: false, source: '' });
+  assert.equal(SEARCH_KEY.read(env, { serpapiKey: key }), key);
+  assert.deepEqual(SEARCH_KEY.state(env, { serpapiKey: key }), { set: true, source: 'config' });
+  const note = unusedKeyNote(chosen, env);
+  for (const name of ['serpapi', 'searxng']) {
+    const variable = { serpapi: 'SERPAPI_API_KEY', searxng: 'SEARXNG_URL' }[name];
+    const said = `${variable} holds the text \${${variable}}`;
+    assert.ok(note.includes(said), note);
+    const asked = (config) => selectSearch({ explicit: name, env, probe, config }).notReady;
+    assert.ok(asked({}).includes(said), asked({}));
+    assert.equal(asked({ serpapiKey: key, searxngUrl: 'http://127.0.0.1:8080' }), '', name);
+  }
 });
 
 // ADR-0086: the text the Firecrawl API sends with its 402, as the CLI prints it on stderr

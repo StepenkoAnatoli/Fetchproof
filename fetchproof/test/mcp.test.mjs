@@ -368,6 +368,16 @@ test('a missing credential is a TOOL error, not a protocol error', async () => {
   assert.match(r.result.content[0].text, /no token parameter/);
 });
 
+// The phase-2 review of the docs, round 3, 2026-12-23, finding 15: the text of a reference was sent as the token, and the 401 that
+// came back named no variable.
+test('a token variable that holds the text of a reference is named, and nothing is sent', async () => {
+  const d = deps({ env: { FETCHPROOF_GITHUB_TOKEN: '${FETCHPROOF_GITHUB_TOKEN}' } });
+  const r = await handle(call('collect', { repository: 'o/r', topic: 'x' }), d);
+  assert.equal(r.result.isError, true);
+  assert.equal(d.seen.dispatch, undefined, 'the reference was sent as a token');
+  assert.match(r.result.content[0].text, /FETCHPROOF_GITHUB_TOKEN holds the text \$\{FETCHPROOF_GITHUB_TOKEN\}.*no token parameter/);
+});
+
 test('an unfinished run is reported, not waited on', async () => {
   // A server cannot announce completion later (E-03), and blocking a tool call for
   // several minutes risks the client timing out on a healthy run.
@@ -376,6 +386,20 @@ test('an unfinished run is reported, not waited on', async () => {
   assert.equal(r.result.structuredContent.ready, false);
   assert.equal(r.result.isError, undefined, 'still running is not a failure');
   assert.match(r.result.content[0].text, /call again shortly/);
+});
+
+// The same review, finding 6: "The run is waiting. Nothing to fetch yet - call again shortly." for a run a required reviewer
+// holds, which no later call changes.
+test('a run its environment holds is said to be held, with an approval as one cause and the page that names it', async () => {
+  const page = 'https://github.com/o/r/actions/runs/42';
+  const d = deps({ summary: async () => ({ status: 'waiting', conclusion: null, htmlUrl: page, runId: 42 }) });
+  const r = await handle(call('fetch_corpus', { repository: 'o/r', workflow_run_id: 42 }), d);
+  assert.equal(r.result.isError, undefined, 'held is not failed');
+  assert.deepEqual(r.result.structuredContent, { status: 'waiting', workflowRunId: 42, ready: false });
+  const said = r.result.content[0].text;
+  assert.match(said, /approve/);
+  assert.ok(said.includes(page), said);
+  assert.doesNotMatch(said, /shortly/);
 });
 
 test('a failed run is an error that names where to look', async () => {

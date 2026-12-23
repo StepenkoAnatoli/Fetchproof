@@ -116,12 +116,13 @@ private ones only on Pro or Team. So a Free repository converted to private lose
 `FETCHPROOF_COLLECTION_ENV` as well as `FIRECRAWL_API_KEY`.
 
 This ADR predicted the collector would stop at the **credential** check. It would in fact
-stop one step earlier, at "the protected environment is the one that approved this run",
+stop one step earlier, at "the protected environment is the one that approved this run"
+[since 2026-12-23 "this run is in the environment that was set up for it"],
 reporting that the environment did not supply its marker — which reads as a missing or
 auto-created environment rather than as a plan limitation. Still a refusal rather than a
 silent spend, and a worse diagnostic than expected. The step's message already names the
 right fix for the wrong reason; anybody hitting it on a Free private repository should read
-this paragraph first.
+this paragraph first. [Since 2026-12-23 the message names the plans that have environments there.]
 
 ### The unmeasured half, measured — 2026-09-21, later the same day
 

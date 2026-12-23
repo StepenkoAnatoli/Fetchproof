@@ -289,7 +289,25 @@ test('a run capped by its depth below the plan\'s maxScrapes says which flag rai
     urls: Array.from({ length: 11 }, (_, i) => ({ url: `https://x.invalid/page-${i}`, type: 'P', why: `page ${i}` })),
   }));
   const both = run('research.mjs', ['--plan', 'research/plan.json', '--dry-run', '--transport', 'http-keyless'], { root });
-  assert.match(both.out, /depth normal and the plan's maxScrapes both cap this run at 10 - raise maxScrapes and pass --depth deep/, both.out);
+  assert.match(both.out, /depth normal and the plan's maxScrapes both cap this run at 10; --depth deep with a maxScrapes of 25 allows 25/, both.out);
+});
+
+// The phase-2 review of the docs, round 3 (2026-12-23), findings 2 and 7: at 25 pages, the most any depth allows, the same lines
+// said "raise maxScrapes" and that a higher one "applies from a deeper tier", and a run on a free route was told that Firecrawl
+// charges for its searches again.
+test('a dry run at the deepest tier names nothing that raises its cap, and on a free route no charge', () => {
+  const root = project('the most a run fetches');
+  const plan = { topic: 'the most a run fetches', depth: 'deep', refreshDays: 30, limit: 8, perQuery: 3, prefer: [], queries: [{ q: 'a planned query', why: 'U-1' }],
+    urls: Array.from({ length: 27 }, (_, i) => `https://x.invalid/page-${i}`) };
+  for (const [maxScrapes, flags] of [[25, []], [40, ['--force']]]) {
+    fs.writeFileSync(path.join(root, 'research', 'plan.json'), JSON.stringify({ ...plan, maxScrapes }));
+    const dry = run('research.mjs', ['--dry-run', '--transport', 'http-keyless', ...flags], { root });
+    const left = /^left .*\n.*$/m.exec(dry.out)?.[0] ?? `no line on what is left:\n${dry.all}`;
+    assert.match(left, /^left +2 over the budget\n +25 is the most one run fetches, at any depth$/, `maxScrapes ${maxScrapes} ${flags}`);
+    assert.doesNotMatch(dry.out, /Firecrawl|raise|charges/, dry.out);
+    // Said of a forced run too, a cached page "costs nothing", which --force fetches again.
+    assert.match(dry.out, flags.length ? /^at most .*; --force fetches a cached page again$/m : /^at most .*; a cached page costs nothing$/m, dry.out);
+  }
 });
 
 // Found 2026-09-29 (DeepSeek review): --dry-run listed each search and page it would make, and
@@ -415,8 +433,8 @@ test('--fallback names http-keyless, not the browser, behind a proxy the browser
 
 // The phase-2 review of the docs, round 2 (2026-12-23), findings 3 and 5: `--fallback` to a browser left the searches with
 // nobody to answer them, and nothing the run printed said so. The run says before it starts who would search, and a stopped
-// run says where the switch sends its searches and its pages, and that a search asked again may find other pages. The stub
-// CLI refuses as an empty account does, so nothing is searched or fetched.
+// run says where the switch sends its searches and its pages. The stub CLI refuses as an empty account does, so nothing is
+// searched or fetched.
 function emptyAccount() {
   const bin = tempDir('fp-empty-account-');
   const refusal = 'Insufficient credits to perform this request.';
@@ -443,30 +461,76 @@ test('research says who searches under --fallback, and a stopped run says where 
   const stopped = run('research.mjs', ['--transport', 'firecrawl-cli'], { root, env });
   assert.equal(stopped.status, 2, stopped.all);
   assert.match(stopped.out, /^stopped +credits ran out on firecrawl-cli during search "a planned query"; 1 page\(s\) and 0 search\(es\) were not attempted$/m, stopped.all);
-  const remedy = /^ +- or run it with --fallback: (.*)$/m.exec(stopped.out)?.[1] ?? '';
+  const remedy = /^ +- add --fallback: (.*)$/m.exec(stopped.out)?.[1] ?? '';
   assert.match(remedy, /its searches go to http-keyless and its pages to browser or http-keyless, free/, stopped.all);
-  assert.match(remedy, /may find other pages/, 'the pages a refused search had found are not promised');
+  // Nothing was searched or fetched, so the same command repeats nothing (round 3, 2026-12-23, finding 3).
+  assert.match(stopped.out, /^To fetch the 1 page\(s\) left and ask the 1 search\(es\) left, run the same command again\.$/m, stopped.all);
 });
 
-// The same review, finding 2's class, in what the run prints: both lines on running again say a page captured within
-// refreshDays is not fetched again, and `--force` ignores the cache. Such a run starts over: it pays for each page again,
-// and at the same budget stops where it stopped.
-test('a forced run is told that running it again starts over, where any other is told what is reused', () => {
-  const root = planned('a forced run');
-  const env = emptyAccount();
-  const file = path.join(root, 'research', 'plan.json');
-  const plan = JSON.parse(fs.readFileSync(file, 'utf8'));
-  fs.writeFileSync(file, JSON.stringify({ ...plan, urls: ['one', 'two', 'three'].map((page) => `https://docs.example.com/${page}`) }));
-  const reused = /a page captured within refreshDays is not fetched again/;
-  for (const [flags, forced] of [[[], false], [['--force'], true]]) {
-    const dry = run('research.mjs', ['--dry-run', '--depth', 'probe', '--transport', 'firecrawl-cli', ...flags], { root, env });
-    const left = /^left .*$/m.exec(dry.out)?.[0] ?? `no line on what is left:\n${dry.all}`;
-    const stopped = run('research.mjs', ['--depth', 'probe', '--transport', 'firecrawl-cli', ...flags], { root, env });
-    const topUp = /^ +- top up .*$/m.exec(stopped.out)?.[0] ?? `no line on topping up:\n${stopped.all}`;
-    for (const line of [left, topUp]) {
-      assert.equal(reused.test(line), !forced, line);
-      assert.equal(/with --force .*starts over/.test(line), forced, line);
+// The same review, round 3 (2026-12-23), finding 9: the CLI hands the run no `fallbackSearcher`, so a shipped run rests on
+// the policy's own answer to who searches after the switch, and every test with a browser fallback handed it one. Undone, the
+// run found nothing and exited 0 again with those tests green, as they were with the summary's clause cut. The proxy is a dead
+// port, so the search that goes to http-keyless fails there and nothing leaves the machine.
+test('a run that finishes with --fallback on an empty account has its searches answered by http-keyless, and its summary says so', () => {
+  const root = planned('an empty account, finished');
+  const env = { ...emptyAccount(), HTTP_PROXY: 'http://127.0.0.1:9', HTTPS_PROXY: 'http://127.0.0.1:9' };
+  const r = run('research.mjs', ['--transport', 'firecrawl-cli', '--fallback'], { root, env });
+  assert.match(r.out, /^fell back +firecrawl-cli -> browser .*; the searches firecrawl-cli could no longer answer went to http-keyless$/m, r.all);
+  const log = path.join(root, 'research', 'raw', '.failures.jsonl');
+  const asked = fs.readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line)).filter((row) => row.op === 'search');
+  assert.deepEqual(asked.map((row) => row.provider), ['http-keyless'], 'the refused search was asked of the keyless route');
+});
+
+// The same review, finding 2's class, and round 3 (2026-12-23), findings 2 and 3, in what the run prints of the pages it left.
+// "Run again to fetch them" was false where searches found them: a run again takes the earlier searches' next results first,
+// and pays for each search again. A forced run was told to raise the budget, which pays for every page again and at 25 pages
+// cannot be done. What the summary names is done here on a CLI that counts: it fetches the pages left, for a credit each.
+function countingAccount() {
+  const bin = tempDir('fp-counting-account-');
+  const cli = path.join(bin, 'cli.mjs');
+  const log = path.join(bin, 'asked.jsonl');
+  fs.writeFileSync(cli, [
+    "import fs from 'node:fs';",
+    'const [op, what] = process.argv.slice(2);',
+    "if (op === '--version') { console.log('1.25.3'); process.exit(0); }",
+    `fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify([op, what]) + String.fromCharCode(10));`,
+    "const text = 'The free plan allows 10 requests a minute. '.repeat(60);",
+    "const web = [1, 2, 3, 4].map((n) => ({ url: 'https://' + what.replaceAll(' ', '-') + '.example.com/' + n, title: what, description: what }));",
+    "const page = { markdown: '# ' + what + ' ' + text, metadata: { title: what, sourceURL: what, statusCode: 200 } };",
+    "console.log(JSON.stringify(op === 'search' ? { success: true, data: { web } } : page));",
+  ].join('\n'));
+  if (process.platform === 'win32') fs.writeFileSync(path.join(bin, 'firecrawl.cmd'), `@"${process.execPath}" "${cli}" %*\r\n`);
+  else fs.writeFileSync(path.join(bin, 'firecrawl'), `#!/bin/sh\nexec "${process.execPath}" "${cli}" "$@"\n`, { mode: 0o755 });
+  const asked = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : []);
+  return { env: { PATH: bin, ComSpec: process.env.ComSpec }, asked };
+}
+
+test('the run a summary names for the pages left fetches them, and nothing is paid for twice', () => {
+  const plan = { topic: 'pages left over', depth: 'probe', maxScrapes: 10, refreshDays: 30, limit: 4, perQuery: 2, prefer: [], queries: [], urls: [] };
+  const cases = [
+    ['a forced run of three pages', ['--force'], { urls: ['one', 'two', 'three'].map((page) => `https://docs.example.com/${page}`) }],
+    ['two searches of two pages each', [], { queries: [{ q: 'rate limits free', why: 'U-1' }, { q: 'rate limits paid', why: 'U-2' }] }],
+  ];
+  for (const [name, flags, own] of cases) {
+    const root = project(name);
+    fs.writeFileSync(path.join(root, 'research', 'plan.json'), JSON.stringify({ ...plan, ...own }));
+    const account = countingAccount();
+    const first = run('research.mjs', ['--transport', 'firecrawl-cli', ...flags], { root, env: account.env });
+    const left = [...first.out.matchAll(/^ +skipped +(\S+) - budget exhausted/gm)].map((m) => m[1]);
+    assert.ok(left.length, `${name}: the premise, pages over the budget:\n${first.all}`);
+    const paid = account.asked().length;
+
+    // The words, followed: the plan they print is saved and named with --plan, and --force is dropped where they say so.
+    const words = /^To fetch the .*$/m.exec(first.out)?.[0] ?? `no line says how to fetch them:\n${first.all}`;
+    assert.match(words, /run the same command/, name);
+    const again = ['--transport', 'firecrawl-cli', ...(/without --force/.test(words) ? [] : flags)];
+    if (/save this plan to a file .* --plan/.test(words)) {
+      fs.writeFileSync(path.join(root, 'research', 'rest.json'), first.out.slice(first.out.indexOf('\n{"topic"')).split('\n\n')[0]);
+      again.push('--plan', 'research/rest.json');
     }
+    const second = run('research.mjs', again, { root, env: account.env });
+    assert.equal(second.status, 0, `${name}: ${second.all}`);
+    assert.deepEqual(account.asked().slice(paid), left.map((url) => ['scrape', url]), `${name}: asked for the pages left, and for nothing else`);
   }
 });
 
@@ -488,7 +552,8 @@ test('the dry run prices a Firecrawl search by the results the plan asks for, un
     return /^at most .*$/m.exec(r.out)?.[0] ?? `no price line:\n${r.all}`;
   };
   for (const [limit, credits] of [[8, 2], [24, 6], [75, 16]]) {
-    assert.match(price(limit), new RegExp(`1 search\\(es\\) on firecrawl-cli - on Firecrawl at least 1 credit a page, up to ${credits} credits a search \\(${limit} results asked for\\);`));
+    // A PDF is charged by its pages besides (round 3, 2026-12-23, finding 1).
+    assert.match(price(limit), new RegExp(`1 search\\(es\\) on firecrawl-cli - on Firecrawl at least 1 credit a page and 1 more for each page of a PDF, up to ${credits} credits a search \\(${limit} results asked for\\);`));
   }
   assert.match(price(24, { SERPAPI_API_KEY: 'fp-fake-search-key' }), /1 search\(es\) on serpapi \+ firecrawl-cli - .*, up to 6 credits a search/);
 });
@@ -676,12 +741,19 @@ test('a dry run names every query it would search, and on which provider', () =>
   assert.match(dry.out, /would search\s+"second query text"/, dry.out);
 });
 
-test('RR-5: --status reports the search meter, with its caveat', () => {
-  const r = run('research.mjs', ['--status'], { root: project() });
+// The caps and the free cache are SerpAPI's, and were printed for every machine: a run on Firecrawl alone, or on no account, read
+// "50/hour and 250/month" as its own (the phase-2 review of the docs, round 3, 2026-12-23, finding 20).
+test('RR-5: --status reports the search meter with its caveat, and the caps of the provider that has them', () => {
+  const root = project();
+  const PATH = pathWithoutFirecrawl();
+  const r = run('research.mjs', ['--status'], { root, env: { PATH } });
   assert.match(r.out, /searches \(this project\)/, 'the count is one project on this machine, not the box');
   assert.match(r.out, /in the last hour/);
-  assert.match(r.out, /50\/hour and 250\/month/, 'the free-tier caps are not stated');
-  assert.match(r.out, /not billed/, 'the over-count caveat is missing from the display');
+  assert.match(r.out, /own runs on this machine/, 'the count does not say what it counts');
+  assert.doesNotMatch(r.out, /250\/month|free-tier caps|not billed/, 'SerpAPI does not search here');
+  const capped = run('research.mjs', ['--status'], { root, env: { PATH, SERPAPI_API_KEY: FAKE_KEY } });
+  assert.match(capped.out, /50\/hour and 250\/month/, 'the free-tier caps are not stated');
+  assert.match(capped.out, /not billed/, 'the over-count caveat is missing from the display');
 });
 
 test('RR-5 / U-9 / U-10: with SerpAPI as the meter, --status labels the caps and the month', () => {

@@ -13,7 +13,7 @@
 // UNAUTHENTICATED BY CONSTRUCTION.
 //
 // Every request here goes out with no Authorization header, because the question is
-// precisely "what can somebody with no relationship to this repository see". A probe that
+// precisely "what can somebody who is not signed in to GitHub see". A probe that
 // quietly used the operator's token would answer a different question and look like this
 // one. There is no token parameter, and `headers()` is the only place headers are built.
 
@@ -202,9 +202,14 @@ export function render(report) {
       lines.push(`The run metadata was refused with ${run?.status ?? 'no answer'}; this probe cannot say why.`);
     }
   } else {
-    lines.push('Only the SHAPE of the run is public: names, sizes, timings, step titles.',
+    // This probe asks as a stranger. A signed-in reader sees more (ADR-0035, amended 2026-09-22), and "only the SHAPE is
+    // public", with nothing after it, read as the topic being private (the phase-2 review of the docs, round 3, 2026-12-23,
+    // finding 23's class).
+    lines.push('Only the SHAPE of the run is public to a stranger: names, sizes, timings, step titles.',
       'That is why the collector keeps the topic out of the run name and the artifact name -',
-      'those names are the disclosure surface, and they are the part it controls.');
+      'those names are the disclosure surface, and they are the part it controls.',
+      'On a public repository anyone signed in to GitHub can also read the job log, which prints',
+      'what each step was given: the topic of a collection is there.');
   }
   return lines.join('\n');
 }

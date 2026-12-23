@@ -77,8 +77,9 @@ name: collect
 # Nothing here is the place to fix that - passing an input through `env:` is exactly the
 # rule that keeps it out of a shell (see below), and routing it around the log would mean
 # routing it around that protection. What changes is the CLAIM: do not read "the topic
-# appeared in none of the readable responses" as "the topic is private". Research a subject
-# you would not publish, and use a private repository or a different route.
+# appeared in none of the readable responses" as "the topic is private". For a subject you
+# would not publish, use a private repository on GitHub Pro, Team or Enterprise, or collect
+# locally.
 #
 # bin/disclosure.mjs cannot see this and should not: it probes unauthenticated on purpose,
 # because a probe that quietly authenticated would answer a different question. A clean
@@ -109,43 +110,27 @@ name: collect
 
 on:
   workflow_dispatch:
-    # SEVEN INPUTS, AND THE CEILING IS PROBABLY TEN.
+    # 9 INPUTS OF 25, AND 65,535 CHARACTERS FOR ALL OF THEM TOGETHER.
     #
-    # Checked after `prior` became the seventh, using this collector (run 35757458056).
-    # `workflow_dispatch` refuses at dispatch with ``you may only define up to 10 `inputs`
-    # for a `workflow_dispatch` event`` - which is the reassuring half, because exceeding it
-    # fails loudly rather than dropping an input silently.
+    # Both limits are GitHub's workflow-syntax page, read 2026-12-23. This comment used to
+    # give a ceiling of ten, from a community discussion quoting a dispatch refused above it,
+    # when that page named none.
     #
-    # Held to the weaker claim it deserves: the only witness is a GitHub community
-    # discussion quoting that runtime error, and it calls the figure a SOFT limit while
-    # asking for it to be raised to 25. The official workflow-syntax page says nothing about
-    # it - its own "10"s are about concurrency and background steps. So treat three as the
-    # remaining budget, not as a guarantee, and expect a loud failure rather than a quiet one.
+    # NOTHING TRUNCATES. MEASURED 2026-09-22.
     #
-    # PER-INPUT LENGTH: NOTHING TRUNCATES. MEASURED 2026-09-22, after the corpus failed.
-    #
-    # This was recorded as unknown, and search could not close it. The one on-topic capture
-    # was a 2024 community question asserting "its length is limited to 1024 characters",
-    # whose only reply is a dormancy bot - nobody ever confirmed it. So it was measured
-    # instead, by dispatching a payload of known length with a marker at the very end:
+    # A 2024 community question put an input at 1024 characters, unconfirmed, so a payload of
+    # known length was dispatched with a marker at the very end:
     #
     #   1200 chars  run 35762363585  accepted, arrived as 1200, PROBE-END intact
     #   8000 chars  run 35762574315  accepted, arrived as 8000, PROBE-END intact
     #
-    # The 1024 figure is NOT what this repository observes, and the dangerous case does not
-    # occur: no silent truncation, so a registered prior cannot be quietly corrupted while
-    # still looking intact.
-    #
-    # What is still unknown, stated rather than rounded off: WHERE the ceiling is. It is
-    # above 8000, and locating it costs one dispatch per probe, so it was not bisected. A
-    # realistic prior is a few hundred characters, which is an order of magnitude inside
-    # what has actually been shown to work.
+    # So a registered prior cannot be quietly corrupted while still looking intact.
     inputs:
       topic:
         description: 'What to research. Visible to anyone who can read this repository.'
         required: true
       max_pages:
-        description: 'Pages to collect. Each costs at least one credit.'
+        description: 'Pages to collect. Each costs at least one credit, a PDF one more for each of its pages.'
         required: true
         default: '8'
       depth:
@@ -203,27 +188,26 @@ permissions:
 cache-mode: none
 
 jobs:
-  # THE SCOPE CANARY. This job proves the credential is NOT reachable without approval.
+  # THE SCOPE CANARY. This job proves that no copy of the credential stands outside the environment.
   #
   # It declares NO environment, deliberately. A job without `environment:` cannot see
   # environment secrets - it sees only repository and organization ones. So if
   # `secrets.FIRECRAWL_API_KEY` resolves to anything HERE, the credential exists at a
-  # scope that no protection rule guards, and any workflow in the repository can read it
-  # without a reviewer ever being asked.
+  # scope that no environment keeps, and any workflow in the repository can read it.
   #
   # This supersedes what ADR-0033 originally recorded as an unprovable limit. It is true
   # that GitHub tells a job nothing about where a resolved secret CAME from - but it does
   # not have to. Asking from a context that can only see one scope answers the question by
   # construction. What remains genuinely undecidable is repository versus organization,
-  # and that distinction does not matter here: neither is behind the approval gate.
+  # and that distinction does not matter here: neither is kept in the environment.
   #
-  # It runs FIRST so a misplaced credential costs no reviewer's time and no credits.
+  # It runs FIRST so a misplaced credential costs no credits.
   scope-check:
-    name: the credential is not reachable without approval
+    name: the credential is kept in the environment alone
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: a credential visible without an environment is a credential without a gate
+      - name: a credential visible without an environment is one any workflow can read
         env:
           # If either resolves, it did NOT come from the environment.
           UNSCOPED_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
@@ -232,18 +216,19 @@ jobs:
           if [ -n "${UNSCOPED_SEARCH_KEY:-}" ]; then
             echo "::error::SERPAPI_API_KEY is readable by a job with NO environment, so it exists as a repository or organization secret."
             echo ""
-            echo "The same argument as for the fetch credential: a key reachable without an"
-            echo "environment is a key the approval gate does not protect. Move it to"
+            echo "The same argument as for the fetch credential: any workflow in this repository can"
+            echo "read a key kept outside the environment. Move it to"
             echo "Settings > Environments > research-collection > Environment secrets, and"
             echo "delete the repository-level copy."
+            echo "A private repository has environments only on GitHub Pro, Team or Enterprise."
             exit 1
           fi
           if [ -n "${UNSCOPED_KEY:-}" ]; then
             echo "::error::FIRECRAWL_API_KEY is readable by a job with NO environment, so it exists as a repository or organization secret."
             echo ""
-            echo "Collection would still work - and the approval gate would be protecting nothing."
+            echo "Collection would still work - and the environment would be protecting nothing."
             echo "Any workflow in this repository, including one added in a pull request, could read"
-            echo "this credential without a reviewer ever being asked."
+            echo "this credential."
             echo ""
             echo "Fix, in this order:"
             echo "  1. Settings > Environments > research-collection > Environment secrets"
@@ -251,9 +236,10 @@ jobs:
             echo "  2. Settings > Secrets and variables > Actions > Repository secrets"
             echo "     DELETE FIRECRAWL_API_KEY."
             echo "  3. Re-run. This job will go green when the only copy is the scoped one."
+            echo "A private repository has environments only on GitHub Pro, Team or Enterprise."
             exit 1
           fi
-          echo "no unscoped copy: the credential is reachable only through the protected environment"
+          echo "no unscoped copy: only a job that names the environment can read the credential"
 
   collect:
     name: collect
@@ -261,9 +247,9 @@ jobs:
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
     # THE CREDENTIAL SCOPE. Naming an environment is what lets the Firecrawl key live
-    # somewhere only this job can read it; a repository secret is readable by every
+    # where only a job that names it can read it; a repository secret is readable by every
     # workflow in the repository, including one added in a pull request. The `scope-check`
-    # job above proves that is where it actually lives.
+    # job above proves that no copy stands outside it.
     #
     # It is ALSO where protection rules would go - required reviewers, a wait timer - and
     # this repository deliberately has NONE configured. A reviewer approving a dispatch is
@@ -272,11 +258,15 @@ jobs:
     # the end, where the corpus exists, and is carried by `buildAuthorized` rather than by
     # a button.
     #
-    # So what bounds the spend is not approval. It is `max_pages` (1..25), the depth tier,
-    # and the vendor's own account cap, which returns 402 at zero rather than billing over.
-    # Worst case is a month's allowance, not an open-ended bill. Add required reviewers
-    # here if that trade ever stops being the right one - nothing in the workflow depends
-    # on their absence.
+    # So what bounds the spend is not approval. `max_pages` (1..25) and the depth tier bound
+    # the pages of one run. Nothing here bounds a PDF's length, which Firecrawl charges for
+    # by the page, or the number of runs: the Firecrawl account does. With its automatic
+    # top-up off, a request at zero is refused with 402. With it on, Firecrawl charges the
+    # card and requests go on, up to the monthly limit where a paid plan sets one, so turn it
+    # off, set that limit, or give this key a spend limit of its own
+    # (docs.firecrawl.dev/billing, read 2026-12-23). Add required reviewers here if that
+    # trade ever stops being the right one - nothing in the workflow depends on their absence,
+    # but every run then waits for a person, an agent's too.
     environment: research-collection
     defaults:
       run:
@@ -341,13 +331,13 @@ jobs:
       # CREATES it, with no protection rules and no secrets (E-06, verbatim: "Running a
       # workflow that references an environment that does not exist will create an
       # environment with the referenced name ... the newly created environment will not
-      # have any protection rules or secrets configured"). So a typo in the name above,
-      # or a deleted environment, silently removes the approval gate and this job would
-      # otherwise run straight past it.
+      # have any protection rules or secrets configured"). So after a typo in the name above,
+      # or with the environment deleted, this job would run in an empty one: without the key,
+      # and without any rule its owner had set.
       #
       # `FETCHPROOF_COLLECTION_ENV` is a VARIABLE set on the environment itself. An
-      # auto-created environment has none, so an absent or wrong value means the gate that
-      # was supposed to guard this run is not there - and the run stops before spending.
+      # auto-created environment has none, so an absent or wrong value means this run is not in
+      # the environment that was set up for it - and the run stops before spending.
       #
       # HONEST LIMIT, STATED RATHER THAN IMPLIED: GitHub does not tell a workflow which
       # SCOPE a secret or variable came from. `secrets.X` resolves environment-first and
@@ -355,19 +345,20 @@ jobs:
       # available to this job that distinguishes them. So this check proves the
       # environment was configured for this purpose; it cannot prove a repository-level
       # value did not serve the request. Setting a repository-level variable of this name
-      # would defeat it - which is why it is a deliberate act, and why the enforcement
-      # that matters is the environment's own protection rules rather than this step.
-      - name: the protected environment is the one that approved this run
+      # would defeat it - which is why it is a deliberate act, and why what keeps the key
+      # from other workflows is its scope, checked above, rather than this step.
+      - name: this run is in the environment that was set up for it
         env:
           DECLARED_ENV: ${{ vars.FETCHPROOF_COLLECTION_ENV }}
         run: |
           expected='research-collection'
           if [ -z "${DECLARED_ENV:-}" ]; then
             echo "::error::the research-collection environment did not supply FETCHPROOF_COLLECTION_ENV"
-            echo "Either the environment does not exist - in which case GitHub created an UNPROTECTED one"
-            echo "with that name and there is no approval gate on this run - or its variables are unset."
-            echo "Fix: Settings > Environments > research-collection > add variable"
-            echo "     FETCHPROOF_COLLECTION_ENV = research-collection, and add the required reviewers."
+            echo "Either the environment did not exist - then GitHub has just created an empty one with"
+            echo "that name, with no secrets and no rules - or its variable is not set."
+            echo "Fix: Settings > Environments > research-collection: add the secret FIRECRAWL_API_KEY"
+            echo "     and the variable FETCHPROOF_COLLECTION_ENV = research-collection."
+            echo "A private repository has environments only on GitHub Pro, Team or Enterprise."
             exit 1
           fi
           if [ "$DECLARED_ENV" != "$expected" ]; then
@@ -388,7 +379,7 @@ jobs:
             exit 1
           fi
           # Presence only. The value is never echoed, never written to a file, and never
-          # put on a command line - the CLI reads it from its own config.
+          # put on a command line - the CLI reads it from the collect step's environment.
           echo "credential present"
 
       - name: install the vendor CLI, pinned to the tested version

@@ -1771,6 +1771,90 @@ test('a fallback that cannot search has its searches answered by the route a run
   assert.equal(searcherFor(TRANSPORTS.browser), TRANSPORTS['http-keyless']);
 });
 
+// The phase-2 review of the docs, round 3 (2026-12-23), findings 2, 3 and 7. The summary said one thing of every run that left pages:
+// "run again to fetch them", or "raise the budget" to a forced one, and "Firecrawl charges for it again" on every route. Each was
+// false, or the dearer way, for some of the runs it was printed for. So its words are followed here, in each state they speak of, on
+// an account that counts: until they name nothing more, each page and each search left is paid for once, and nothing else is.
+test('what the summary says of the pages and searches a run left does them, and nothing else, in every state it is printed in', async () => {
+  const { restLines, planFrom, planProblems: refused } = await import('../lib/research-run.mjs');
+  const account = (credits, broken = '') => {
+    const paid = { pages: [], searches: [] };
+    const charge = (price, list, what) => { if (paid.left < price) return false; paid.left -= price; list.push(what); return true; };
+    paid.left = credits;
+    paid.adapter = {
+      ...exhaustingAdapter(),
+      runScrape: (url) => (!charge(1, paid.pages, url) ? { ok: false, url, error: EXHAUSTED, transport: 'firecrawl-cli', cmd: 'stub' }
+        : url === broken ? { ok: false, url, error: 'HTTP 500', transport: 'firecrawl-cli', cmd: 'stub' }
+          : { ...stubAdapter().runScrape(url), transport: 'firecrawl-cli' }),
+      search: (query) => (!charge(2, paid.searches, query) ? { ok: false, query, error: EXHAUSTED, results: [] }
+        : { ok: true, query, results: (query === 'finds nothing' ? [] : [1, 2, 3, 4]).map((n) => ({ url: `https://${query.replaceAll(' ', '-')}.example/${n}`, title: query, description: query })) }),
+    };
+    return paid;
+  };
+  const urls = ['one', 'two', 'three'].map((page) => `https://docs.example/${page}`);
+  const queries = [{ q: 'rate limits free', why: 'U-1' }, { q: 'rate limits paid', why: 'U-2' }];
+  const again = /, run the same command again\.$/;
+  const plain = /, run the same command again without --force\.$/;
+  const alone = / and nothing else, save this plan to a file and run the same command with --plan <that file>/;
+  const states = [
+    // what the run is, its plan, how it is run, and the words
+    ['pages the plan names', { urls }, {}, again],
+    ['pages the plan names, forced', { urls }, { force: true }, plain],
+    ['forced, and the page left has a capture', { urls }, { force: true, captured: urls[2] }, alone],
+    ['a page failed, and is tried again before the one left', { urls }, { broken: urls[0] }, alone],
+    ['pages the plan names, beside a search that would be asked again', { urls, queries: [{ q: 'finds nothing', why: 'U-3' }] }, {}, alone],
+    ['pages searches found', { queries }, {}, alone],
+    ['pages searches found, forced', { queries }, { force: true }, alone],
+    ['one search of two', { queries }, { only: ['paid'], perQuery: 3 }, / and without --only\./],
+    ['a plan that fetches no page', { queries: queries.slice(1), maxScrapes: 0 }, {}, alone],
+    ['stopped at the first search', { urls, queries }, { credits: 0 }, /^To fetch the 3 page\(s\) left and ask the 2 search\(es\) left, run the same command again/],
+    ['stopped at the first search, forced', { queries }, { credits: 1, force: true }, again],
+    ['stopped at the second search', { urls, queries }, { credits: 2 }, alone],
+    ['stopped at a page', { queries }, { credits: 5 }, alone],
+    ['stopped at a page the plan names, forced', { urls }, { credits: 1, force: true }, plain],
+  ];
+  for (const [name, own, { force = false, only = [], credits = 100, captured = '', broken = '', perQuery = 2 }, said] of states) {
+    const dir = makeProject();
+    const paid = account(credits, broken);
+    if (captured) collectOne(dir, captured, { runScrape: stubAdapter().runScrape, corpus: readCorpus(dir), transportName: 'stub-transport' });
+    const go = (plan, forced, needles) => runResearch(dir, { adapter: paid.adapter, plan, force: forced, only: needles, sleep: () => {} });
+    let turn = { plan: planFrom({ topic: 'left over', depth: 'probe', maxScrapes: 10, refreshDays: 7, limit: 4, perQuery, ...own }), force, only };
+    const run = go(turn.plan, force, only);
+    const { urls: pages, queries: searches } = structuredClone(run.rest);
+    const words = restLines(run, turn.plan, { force, only: only.length > 0 });
+    assert.match(words.split('\n')[0], said, name);
+    const before = { pages: paid.pages.length, searches: paid.searches.length };
+    paid.left = 100;
+    for (let more = words, turns = 0; more; turns += 1) {
+      assert.ok(turns < 9, `${name}: still left after ${turns} runs: ${more}`);
+      const [line, ...plan] = more.split('\n');
+      if (plan.join('')) {
+        assert.deepEqual(refused(JSON.parse(plan.join('\n'))), [], name);
+        turn = { ...turn, plan: planFrom(JSON.parse(plan.join('\n'))) };
+      }
+      if (line.includes('without --force')) turn.force = false;
+      if (line.includes('without --only')) turn.only = [];
+      more = restLines(go(turn.plan, turn.force, turn.only), turn.plan, { force: turn.force, only: turn.only.length > 0 });
+    }
+    const after = { pages: paid.pages.slice(before.pages), searches: paid.searches.slice(before.searches) };
+    assert.deepEqual(after.searches, searches.map((query) => query.q), `${name}: the searches left were asked, once each`);
+    assert.equal(new Set(after.pages).size, after.pages.length, `${name}: a page was paid for twice: ${after.pages}`);
+    assert.deepEqual(pages.map((page) => page.url).filter((url) => !after.pages.includes(url)), [], `${name}: left, and never fetched`);
+    if (!searches.length) assert.equal(after.pages.length, pages.length, `${name}: paid for ${after.pages}`);
+  }
+
+  // The printed plan is the run's own, less what it did: a page a search found keeps the type the kit gives one, and its reason.
+  const dir = makeProject();
+  const plan = planFrom({ topic: 'left over', depth: 'probe', maxScrapes: 10, refreshDays: 7, limit: 4, perQuery: 2, queries });
+  const run = runResearch(dir, { adapter: account(100).adapter, plan });
+  const { topic, depth, refreshDays, ...rest } = JSON.parse(restLines(run, plan).split('\n').slice(1).join(''));
+  assert.deepEqual([topic, depth, refreshDays, rest.queries], ['left over', 'probe', 7, []]);
+  assert.deepEqual(rest.urls, [1, 2].map((n) => ({ url: `https://rate-limits-paid.example/${n}`, type: 'S', why: 'U-2' })));
+  // A price is named where Firecrawl is asked to search, beside another provider too, and on no other route.
+  for (const meter of ['firecrawl-cli', 'serpapi + firecrawl-cli']) assert.match(restLines({ ...run, searchMeter: meter }, plan), /at up to 2 Firecrawl credits each/, meter);
+  for (const meter of ['http-keyless', 'searxng', 'serpapi']) assert.doesNotMatch(restLines({ ...run, searchMeter: meter }, plan), /Firecrawl|credit/, meter);
+});
+
 // Found 2026-10-01 (break-test, PR #180): the capture's own path was trusted. A corpus checked
 // out from someone else can carry a link at the name the collector will generate - dangling,
 // it was followed and the page was CREATED outside the project; pointing at a file, that file

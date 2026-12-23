@@ -161,6 +161,9 @@ test('every probe answered and nothing readable beyond the shape: conclusive, ex
   assert.deepEqual(report.unmeasured, []);
   assert.equal(exitCode(report), 0);
   assert.match(render(report), /Only the SHAPE/);
+  // A clean report said that only the shape is public, and nothing of the reader who is signed in, who can read the topic in the
+  // job log (the phase-2 review of the docs, round 3, 2026-12-23, finding 23's class; ADR-0035, amended 2026-09-22).
+  assert.match(render(report), /signed in to GitHub can also read the job log/);
 });
 
 test('the rendering names the control it is arguing for', async () => {

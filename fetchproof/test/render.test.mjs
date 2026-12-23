@@ -504,8 +504,8 @@ const PRINTED = {
     ["--topic \"${asked}\"", WORDS],
   ],
   'bin/research.mjs': [
-    ["--depth ${deeper[0]} (${deeper[1]}", KIT],
-    ["--depth ${deeper[0]} allows ${Math.min(deeper[1], maxScrapes)}", KIT],
+    ["--depth ${deeper} allows ${Math.min(more, maxScrapes)}", KIT],
+    ["--depth ${deeper} with a maxScrapes of ${more} allows ${more}", KIT],
   ],
 };
 // What the scan cannot see, held by hand: each line as its file holds it, with why every shell reads its value as

@@ -23,7 +23,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { loadConfig } from './machine.mjs';
+import { loadConfig, readVariable } from './machine.mjs';
 import { fetchEnv, CHILD_OUTPUT_LIMIT, boundedText, outputOverflow, fetchFailureWithin, withoutSecrets, childEnded } from './runtime.mjs';
 
 export const name = 'searxng';
@@ -39,7 +39,7 @@ const SELF = fileURLToPath(import.meta.url);
 
 /** The instance URL: the environment wins over the machine config, as the SerpAPI key does. */
 export function readUrl({ env = process.env, config = null } = {}) {
-  const fromEnv = typeof env[URL_ENV] === 'string' ? env[URL_ENV].trim() : '';
+  const fromEnv = readVariable(env, URL_ENV);
   if (fromEnv) return fromEnv;
   return config && typeof config[CONFIG_KEY] === 'string' ? config[CONFIG_KEY].trim() : '';
 }

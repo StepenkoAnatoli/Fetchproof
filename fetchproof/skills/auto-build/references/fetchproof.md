@@ -237,8 +237,8 @@ A builder cannot re-check a fact itself, so a stale one is a `fact-request` for 
 
 Start with `resume-from-disk`: `RUN.md`, then `doctor`, `preflight`, `git status`, and the
 last commit report. Uncommitted changes are the interrupted unit, unverified. A capture no older
-than `refreshDays` is reused; a search is asked again, and Firecrawl charges for it again, until
-every unknown its `why` names is `CLOSED`.
+than `refreshDays` is reused; a search is asked again, and charged again where Firecrawl answers
+it, until every unknown its `why` names is `CLOSED`.
 
 ## What this file does not change
 

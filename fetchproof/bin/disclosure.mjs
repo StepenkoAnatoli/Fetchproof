@@ -25,8 +25,8 @@ const HELP = `disclosure - what can a stranger see of a workflow run?
   --topic "<text>"          the subject whose appearance would mean it leaked
   --json                    machine-readable report
 
-Every request is UNAUTHENTICATED, on purpose: the question is what somebody with no
-relationship to the repository can read. There is no token flag.
+Every request is UNAUTHENTICATED, on purpose: the question is what somebody who is not
+signed in to GitHub can read. There is no token flag.
 
 Exit: 0 shape only, 1 content readable, 2 subject leaked, 3 could not measure.
 `;

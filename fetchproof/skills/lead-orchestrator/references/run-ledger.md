@@ -207,7 +207,7 @@ RESUME       This unit was started and interrupted. Do not start over.
 For a researcher: name the research folder, the unknowns already CLOSED, the pages already cached
 (`research.mjs --status`), and the step of the protocol to resume at. A capture no older than the
 plan's `refreshDays` is reused; a search whose unknown is not `CLOSED` is asked again, and
-Firecrawl charges for it again.
+charged again where Firecrawl answers it.
 
 ## 7. Committing the ledger
 

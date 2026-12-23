@@ -78,8 +78,8 @@ last commit report and `docs/ARCHITECTURE.md` say *what was happening and why*; 
 status` answers what is unfinished, and its uncommitted changes are the interrupted task -
 partial and unverified, work in progress, never state to trust. The corpus is already
 collected, and a capture no older than the plan's `refreshDays` (30 unless changed) is
-reused. A search is not: it is asked again on every run, and Firecrawl charges for it
-again, until every unknown its `why` names is `CLOSED`.
+reused. A search is not: it is asked again on every run, and charged again where Firecrawl
+answers it, until every unknown its `why` names is `CLOSED`.
 
 ## Rule 1 - research first, then build
 
@@ -137,12 +137,15 @@ hint, never proof. Never invent a citation. Flag contradictions instead of avera
 
 Firecrawl collection spends credits; chosen keyless pages still use the planned page
 allowance and carry policy warnings. Plan queries in `research/plan.json` first, reuse the
-cache (`--refresh-days`), and check the budget with `node "{{KIT}}/bin/research.mjs" --status`.
+cache (`--refresh-days`), and check how many pages a run may take with
+`node "{{KIT}}/bin/research.mjs" --status`; `doctor.mjs` shows the Firecrawl balance.
 
 When the account runs out mid-run, the run stops and exits 2 with what is left (ADR-0129).
 That decision is the operator's, not the agent's: report the balance and the uncollected
 pages, and ask whether to top up or to finish on the free transports with `--fallback`.
-Never pass `--fallback` on your own initiative.
+Never pass `--fallback` on your own initiative. A stopped run, and one that leaves pages over its
+budget, names the command that does what is left and pays for nothing twice; after a stop, run it
+once the operator has decided.
 
 ## Rule 6 - secrets
 

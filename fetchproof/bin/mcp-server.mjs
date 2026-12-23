@@ -104,7 +104,7 @@ await honourEnvProxy();
 // so at the top of the log the client already captures.
 const { token, from, detail } = tokenFromEnv();
 process.stderr.write(token
-  ? `fetchproof mcp: protocols ${SUPPORTED_VERSIONS.join(", ")}, token from ${from}\n`
+  ? `fetchproof mcp: protocols ${SUPPORTED_VERSIONS.join(", ")}, token from ${from}${detail && ` (${detail})`}\n`
   : `fetchproof mcp: ${detail}. Tools will refuse until it is set.\n`);
 
 // One connection, one session. A stdio server serves exactly one client, so this object
