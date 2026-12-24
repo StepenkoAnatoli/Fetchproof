@@ -1,7 +1,7 @@
 # ADR-0297 — Files are removed by unlink and rmdir, not by fs.rmSync
 
 - **Date:** 2026-12-23
-- **Status:** accepted; amended 2026-12-24 (what the test on `fs.rmSync` reads)
+- **Status:** accepted; amended 2026-12-24 (what the test on `fs.rmSync` reads; what is said of a link, decision 2)
 - **Area:** `lib/core.mjs` (`removeTree`, `removeFile`), every module of `lib/` and `bin/` that removes a file, and
   `test/harness.mjs`
 - **Amends:** ADR-0185 (decision 4: what `removeRetrying` removes by)
@@ -29,9 +29,11 @@ gate removes its scratch by the same call, and would have ended with no verdict.
 1. **`removeTree` and `removeFile` in `lib/core.mjs` take the place of `fs.rmSync`** in the kit and in the harness. As
    before, nothing there is no failure, a read-only file goes, and a refusal is thrown with its code, after as many more
    tries as the caller asks for.
-2. **No link is followed.** What a folder holds is read from its listing, in which Node marks every reparse point of
-   Windows as a link. `lstat` calls a junction whose target is spelled by its volume a folder, and walked into, that is
-   its target emptied. A plain folder with such a mark is one `rmdir` refuses as not empty, and it is walked into.
+2. **A link that stands there is removed as a link.** What a folder holds is read from its listing, in which Node marks
+   every reparse point of Windows as a link. `lstat` calls a junction whose target is spelled by its volume a folder, and
+   walked into, that is its target emptied. A plain folder with such a mark is one `rmdir` refuses as not empty, and it is
+   walked into. (Corrected 2026-12-24: "no link is followed" was more than is held. One put in a folder's place between its
+   listing and its removal is not guarded against.)
 3. **A refused entry keeps the folders above it, and the rest goes.**
 
 Pinned in `test/hardening.test.mjs` and `test/selftest-cli.test.mjs`. A test holds that no module of `lib/`, `bin/` or

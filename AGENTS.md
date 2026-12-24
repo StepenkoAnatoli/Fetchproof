@@ -407,8 +407,8 @@ reviews under `docs/`, and the terms the rules are named in, in
 For an agent that plans and delegates work on this repository (recorded 2026-10-03; correct
 what has gone stale).
 
-- **Gate.** `node fetchproof/bin/selftest.mjs` (the offline suite, about 150 s on CI and 25 to
-  30 minutes on the operator's Windows PC - 1409 to 1825 s measured, ADR-0142; a group by file name, e.g. `selftest.mjs checks transport`), `node fetchproof/bin/preflight.mjs`
+- **Gate.** `node fetchproof/bin/selftest.mjs` (the offline suite, about 150 s on CI and 45 to
+  90 minutes on the operator's Windows PC - 2633 to 5470 s measured, ADR-0142; a group by file name, e.g. `selftest.mjs checks transport`), `node fetchproof/bin/preflight.mjs`
   (the research gate on the root corpus: PASS), `node fetchproof/bin/handoff.mjs` (exit 0),
   `node fetchproof/bin/doctor.mjs` (READY). The commit gate runs the suite for any commit
   that stages `fetchproof/` and refuses a stale or missing "N tests, offline" line in

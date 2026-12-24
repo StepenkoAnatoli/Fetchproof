@@ -668,6 +668,17 @@ function resultTrustKey(project, id) {
 }
 
 /**
+ * Whether the record `key` is of request `id` in this very folder by another spelling: both have one real path. A folder that is
+ * not there has none.
+ */
+function sameRequest(key, project, id) {
+  try {
+    const [folder, its] = JSON.parse(key);
+    return its === id && fs.realpathSync.native(folder) === fs.realpathSync.native(project);
+  } catch { return false; }
+}
+
+/**
  * Request `id` and its result as they are now, read once each: `{ hashes: { requestHash, resultHash } }`;
  * `{ absent: true }` when either is not there; or `{ unreadable, notFile }`, naming the file and why it
  * cannot be read - `notFile` when something other than a file stands in its place, otherwise a reading
@@ -738,6 +749,10 @@ export function recordTrustedResult(project, id, env = process.env, { besideOnly
  * cycle collected an answered request again (round 3 of the phase-2 review of the locks, 2026-11-10,
  * F1). Something other than a file where a record would wait beside the meter is no record: none can be
  * written there.
+ *
+ * A record goes by the folder as it was spelled, and a folder renamed in letter case alone, or one above it, had none any more:
+ * each request it had answered was collected and paid for again (the phase-2 review of the tests and harness, round 9,
+ * 2026-12-24, finding 3). So a record of the same hashes holds too where its folder is this one (`sameRequest`).
  */
 export function resultTrust(project, id, env = process.env) {
   const now = resultState(project, id);
@@ -745,10 +760,13 @@ export function resultTrust(project, id, env = process.env) {
   const key = resultTrustKey(project, id);
   const matches = (trusted) => Boolean(trusted && trusted.requestHash === now.hashes.requestHash && trusted.resultHash === now.hashes.resultHash);
   const meter = readStoredMeter(env);
-  if (matches(shapeMeter(meter).trustedResults[key])) return { trusted: true, unreadable: '' };
+  const { trustedResults } = shapeMeter(meter);
+  if (matches(trustedResults[key])) return { trusted: true, unreadable: '' };
   const beside = pendingTrustPath(env, key);
   const waiting = readState(beside);
   if (waiting.text !== undefined && matches(trustRecords(waiting.text)?.[key])) return { trusted: true, unreadable: '' };
+  const respelled = [trustedResults, ...waitingTrust(env).map(({ records }) => records)].flatMap((records) => Object.entries(records));
+  if (respelled.some(([other, record]) => matches(record) && sameRequest(other, project, id))) return { trusted: true, unreadable: '' };
   if (meter.unreadable) return { trusted: false, unreadable: meter.unreadable.line };
   if (waiting.unreadable && !waiting.notFile) return { trusted: false, unreadable: `the record beside the daily page meter ${beside} ${waiting.unreadable}` };
   return { trusted: false, unreadable: '' };

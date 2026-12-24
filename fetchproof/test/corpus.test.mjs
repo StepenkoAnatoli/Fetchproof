@@ -6707,6 +6707,7 @@ test('every call that writes or removes a file is pinned, and each that can reac
     'lib/gate.mjs evaluate removeTree': [2, TEMPORARY],
     'lib/gate.mjs materializeIndex mkdtempSync': [1, TEMPORARY],
     'lib/gate.mjs materializeIndex removeScratch': [2, TEMPORARY],
+    'lib/gate.mjs removeCommitScratch emptyOrLink': [1, HANDS],
     'lib/gate.mjs removeCommitScratch removeTree': [2, HANDS],
     'lib/gate.mjs removeScratch removeTree': [1, HANDS],
     'lib/gate.mjs runSuiteHere openSync': [1, TEMPORARY],

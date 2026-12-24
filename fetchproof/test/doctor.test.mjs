@@ -610,6 +610,13 @@ test("doctor's gate section is of the project's own repository, whichever one th
   const clean = section(below, {});
   assert.match(find(clean, 'gate-commit').detail, /judges the staged paths under this project by this project's gate/, 'the fixture is not a project the gate judges below its top level');
   assert.deepEqual(section(below, dotfiles), clean, 'from the dotfiles shell');
+  // Nor is a second store laid over the project's very folder the project's, while the repository around it tracks the project; and an
+  // index git lent the editor of a commit, gone since, is no index of the shell's (round 9, 2026-12-24, findings 9 and 1).
+  const second = { GIT_DIR: tempDir('fp-doctor-second-'), GIT_WORK_TREE: below };
+  git(second.GIT_DIR, {}, ...fixtureInitArgs('--bare'));
+  git(below, second, 'config', 'core.hooksPath', '.private-hooks');
+  assert.deepEqual(section(below, second), clean, "from the shell of a second store over the project's folder");
+  assert.deepEqual(section(below, { GIT_INDEX_FILE: path.join(top, '.git', 'next-index-1.lock') }), clean, "from the terminal of a commit's editor");
   assert.equal(readText(resolve(below, PATHS.overrides)), null, "another repository's setting was recorded in this project's log");
 
   // The project's own store, moved out of the repository and named by the shell alone, with a hooks folder of its own.
@@ -620,7 +627,7 @@ test("doctor's gate section is of the project's own repository, whichever one th
   const said = section(below, { GIT_DIR: own, GIT_WORK_TREE: top });
   assert.match(find(said, 'gate-local-override')?.detail ?? '', /this repository sets core\.hooksPath=\.husky/, JSON.stringify(said));
   assert.match(find(said, 'gate-commit')?.detail ?? '', /this project is below the repository root/, JSON.stringify(said));
-});
+}, { periods: 2 });
 
 // Independent audit 2026-11-04, FP-050 (E-7): a line of research/overrides.log with no tab was an
 // override of kind `undefined`, and doctor printed "GATE_OFF x1, undefined x1". It counts records only,

@@ -214,7 +214,9 @@ and the folder that stayed where a program stood in the scratch, as its `.git` h
    by it to a later sweep.
 3. **A sweep takes, past a day, only what has the gate's own names:** a scratch that holds a `.git`, an empty folder of a
    scratch's name, and the two files of a suite run, `fp-suite-<process>-<time>.json` and the same with `.stderr`, once that
-   process has ended.
+   process has ended. A link with a scratch's name goes as a link, and what it leads to stays: a junction whose target is
+   spelled by its volume, a folder to `lstat`, was read before it was asked to go, and the project it led to was emptied (the
+   same review, round 9, 2026-12-24, finding 5). A link put in a scratch's place while the sweep runs is not guarded against.
 
 A number the system has since given to another process keeps a leftover until that process ends. A scratch made by an older
 kit's gate has no number, and off Windows its age alone decides, as before. The folder the corpus verdict is read from,

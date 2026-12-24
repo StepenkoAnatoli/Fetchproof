@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { exists, presence, readText, readFileState, readTextOrAbsent, writeText, ensureDir, readJson, nowIso, parseJson, homeDir, shownPath, isInside, askingGit, envWithout, REPOSITORY_NAMES, repositoryChosenBy } from './core.mjs';
+import { PATHS, exists, presence, readText, readFileState, readTextOrAbsent, writeText, ensureDir, readJson, nowIso, parseJson, homeDir, shownPath, isInside, askingGit, envWithout, ownIndex, PATHSPEC_SWITCHES, REPOSITORY_NAMES, repositoryChosenBy } from './core.mjs';
 
 import { kitCommand } from './core.mjs';
 // ---------------------------------------------------------------- anchors (ADR-0012)
@@ -638,6 +638,21 @@ export function previousHooksPath(opts = {}) {
   return git(['config', '--global', '--type=path', '--get', PREVIOUS_HOOKS_KEY], opts) || null;
 }
 
+/** git's question whether it takes two letter cases of a name for one, as on Windows and macOS: `true` where it does. */
+export const ANY_CASE = Object.freeze(['config', '--type=bool', '--get', 'core.ignorecase']);
+
+/**
+ * git's question whether the repository whose top is `top` tracks a project at one of `dirs`: its answer names what it tracks of
+ * each one's contract and requests. Not any file of research/: a second store laid over a project's folder can keep one private
+ * file there, and by that file it was taken for the project's (the phase-2 review of the tests and harness, round 9, 2026-12-24,
+ * finding 2; ADR-0296). `anyCase` is what `ANY_CASE` says there: git goes on spelling a folder as it did before a rename in letter
+ * case alone (finding 7).
+ */
+export function tracksQuestion(top, dirs, anyCase) {
+  const spelled = (dir, rel) => `:(literal${anyCase ? ',icase' : ''})${path.relative(top, path.join(dir, rel)).split(path.sep).join('/')}`;
+  return ['ls-files', '--', ...dirs.flatMap((dir) => [spelled(dir, PATHS.discovery), spelled(dir, 'research/requests')])];
+}
+
 /**
  * The environment in which git is asked about the repository of the folder `cwd`: `env`, or, where its shell chooses another
  * repository (`repositoryChosenBy`), `env` without the shell's names. From a shell set up for a dotfiles repository a relative
@@ -648,9 +663,11 @@ export function previousHooksPath(opts = {}) {
  * The names stay where the repository they choose is this folder's: its work tree is this very folder; or, of two whose work
  * trees hold the folder, it is the nearer, as git takes the nearest `.git` above one; or it is the only one, and its last commit
  * has the folder. So a project whose store only the shell names keeps it, in the folder of another repository too, and asked
- * from a folder of its own. The shell's work tree is asked from the temp folder, where a GIT_DIR alone, or a relative path,
- * does not tell it: such names are left out where git finds without them a repository whose top is this folder, or whose last
- * commit has it, and stay where it does not. `asked` says that `env` is such an answer already.
+ * from a folder of its own. Of two, though, the one git finds without the names is the folder's where it alone tracks the project
+ * (`tracksQuestion`), as auto-collect's `repositoryOf` has it: a second store laid over a project's folder had its core.hooksPath
+ * recorded in the project's overrides.log (round 9, finding 9). The shell's work tree is asked from the temp folder, where a
+ * GIT_DIR alone, or a relative path, does not tell it: such names are left out where git finds without them a repository whose
+ * top is this folder, or whose last commit has it, and stay where it does not. `asked` says that `env` is such an answer already.
  */
 export function askedOf({ cwd = process.cwd(), env = process.env, asked = false } = {}) {
   if (asked || !repositoryChosenBy(env).length) return env;
@@ -662,10 +679,14 @@ export function askedOf({ cwd = process.cwd(), env = process.env, asked = false 
   const at = real(cwd);
   const elsewhere = real(os.tmpdir());
   const chosen = top(elsewhere, env);
-  if (chosen === at) return env;
   const own = top(cwd, without);
   if (!chosen || chosen === elsewhere) return own && (own === at || has(without)) ? without : env;
-  return holds(chosen, at) && (own ? holds(own, chosen) : has(env)) ? env : without;
+  if (!holds(chosen, at) || (own ? !holds(own, chosen) : chosen !== at && !has(env))) return without;
+  const tracked = (from, seen) => {
+    const there = { cwd: from, env: envWithout(PATHSPEC_SWITCHES, seen) };
+    return git(tracksQuestion(from, [at, chosen], git(ANY_CASE, there) === 'true'), there);
+  };
+  return own && tracked(own, without) && !tracked(chosen, ownIndex(env, chosen)) ? without : env;
 }
 
 /** The repository's top level from `cwd`, or null outside one: where git runs its hooks from. */

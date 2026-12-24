@@ -464,7 +464,8 @@ reviews found (`fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words")
    profile folder, which some keep in git. A repository git refuses for its owner is named from that refusal, as the run's own
    home hides the config that trusts it. A git that says anything else stops no run. The commit gate's own run is no such run:
    its scratch repository is in the temp folder, not the temp folder in it. Nor is one whose temp folder is inside the
-   checkout: its scratch goes to the platform's default.
+   checkout under test: its scratch goes to the platform's default. At a commit that checkout is the gate's scratch
+   (ADR-0183), so there a temp folder in the committer's own checkout is refused.
 2. **On Windows, a temp folder whose path holds a brace and no space is refused as one with an apostrophe is** (finding 5). Git
    for Windows' shell reads `{x}` as `x` in an argument that came without quotes, as Node gives it a path with no space. In
    one with a space it reads the brace as it is. One rule in `lib/core.mjs` (`gitsShellMisreads`) serves this refusal, the

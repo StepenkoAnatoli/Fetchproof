@@ -1,10 +1,12 @@
 # ADR-0142: The suite's budget follows the gate's watchdog
 
 Date: 2026-10-05
-Status: accepted. Amends ADR-0120 in two numbers and one sentence: the suite's budget (was 20
-minutes), the hook's watchdog in the kit's checkout (was 1500 s), and "unless the operator set
-`FETCHPROOF_GATE_TIMEOUT`, which is theirs" - it is still theirs, and now reaches the suite. A
-bug fix under the freeze (ADR-0117): no new command, flag, key or check.
+Status: accepted; amended 2026-12-24 (the budget is 185 minutes and the hook's watchdog 11220 s,
+by a new slowest run, whose count of tests the guarding test keeps). Amends ADR-0120 in two
+numbers and one sentence: the suite's budget (was 20 minutes), the hook's watchdog in the
+kit's checkout (was 1500 s), and "unless the operator set `FETCHPROOF_GATE_TIMEOUT`, which is
+theirs" - it is still theirs, and now reaches the suite. A bug fix under the freeze (ADR-0117):
+no new command, flag, key or check.
 
 ## Context
 
@@ -122,3 +124,25 @@ A supported host whose honest run passes half the budget: re-measure, and raise 
 to twice the new slowest run. If a hang inside the suite is ever observed to wait out the
 budget in practice, the remedy is in the runner - its per-test watchdog cannot interrupt a
 test blocked in a synchronous child - not a shorter budget here.
+
+## Amendment, 2026-12-24 - the budget is measured again, and the test that guards it notices when the suite has outgrown the measure
+
+The phase-2 review of the tests and harness, round 9 (2026-12-24), finding 10. A bug fix under ADR-0117.
+
+The trigger above had fired. The suite had grown from about 1600 tests to 3301, and the operator's PC, the host the budget was
+set by, took 2633 to 5470 s for each of its 28 green commit hooks since 2026-11-14: all more than half the budget, and three
+more than all of it. One of those commits had first been blocked at 3900 s, and passed with a longer allowance. The test that
+pins the budget passed throughout: it compares the budget with the run written beside it, and nothing said that the run was of
+half the tests.
+
+1. **The default budget is 185 minutes** (11100 s): twice 5470 s, the hook of 2026-11-26, rounded up to five minutes. The hook's
+   watchdog in the kit's checkout is 11220 s. The times are of the whole hook, from the commit's date to the last line of its
+   log, so the suite's own are a little shorter.
+2. **The test keeps the measured run's count of tests beside its seconds** - 3075, by the kit README of that commit - and is red
+   once the README's count is more than half again that, saying to time a run and what to change.
+
+Rejected:
+
+- **Leave out a run on a loaded machine.** That is how this PC commits: other work runs beside the hook. A budget that is too
+  long only tells of a hang later; one too short blocks a green tree.
+- **Time the suite in the test.** The hook's own run would judge itself, on whatever host it is on.

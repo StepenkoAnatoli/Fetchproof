@@ -1,8 +1,8 @@
 # ADR-0120 — A red suite blocks a commit in the kit's own checkout
 
 - **Date:** 2026-10-01
-- **Status:** accepted; amended by ADR-0142 (the suite's budget is 65 minutes, the hook's
-  watchdog in the kit's checkout is 4020 s, and `FETCHPROOF_GATE_TIMEOUT` governs both);
+- **Status:** accepted; amended by ADR-0142 (the suite's budget is 185 minutes, the hook's
+  watchdog in the kit's checkout is 11220 s, and `FETCHPROOF_GATE_TIMEOUT` governs both);
   superseded in part by ADR-0183 (the runner is the commit's, run in a scratch repository built
   from the index being committed, not the checkout's working tree)
 - **Area:** `lib/gate.mjs` (the suite rule), `bin/gate.mjs` (the block's wording),

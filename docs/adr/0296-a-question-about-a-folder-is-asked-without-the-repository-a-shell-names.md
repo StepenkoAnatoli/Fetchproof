@@ -2,10 +2,11 @@
 
 - **Date:** 2026-12-23
 - **Status:** accepted; amended 2026-12-24 (whose repository is the project's where a shell names one, in auto-collect and
-  in `lib/machine.mjs`; which names are set aside)
-- **Area:** `lib/core.mjs` (`REPOSITORY_NAMES`, `repositoryChosenBy`, `askingGit`), `lib/auto-collect.mjs`
-  (`repositoryOf`), `lib/panel.mjs` (the guard of a saved key), `lib/gate.mjs`, `hooks/edit-gate.mjs`,
-  `lib/machine.mjs` (`askedOf`), `lib/doctor.mjs`, `lib/handoff.mjs`
+  in `lib/machine.mjs`; which names are set aside) and again that day (what tracks a project, two repositories over one
+  folder, an index git lent, a folder git spells in another letter case)
+- **Area:** `lib/core.mjs` (`REPOSITORY_NAMES`, `repositoryChosenBy`, `ownIndex`, `askingGit`), `lib/auto-collect.mjs`
+  (`repositoryOf`), `lib/requests.mjs` (`resultTrust`), `lib/panel.mjs` (the guard of a saved key), `lib/gate.mjs`,
+  `hooks/edit-gate.mjs`, `lib/machine.mjs` (`askedOf`, `tracksQuestion`), `lib/doctor.mjs`, `lib/handoff.mjs`
 - **Amends:** ADR-0147 (decision 5: what "inside a git repository" asks of git), ADR-0148 (where a new topic's
   project is committed) and ADR-0151 (its amendment's rejected bullet on git's trace)
 - **Prompted by:** the phase-2 review of the tests and harness, round 7, 2026-12-23, findings 1, 4, 7 and 8
@@ -51,11 +52,11 @@ edit hook did not look for it.
    redirects, in any letter case, and without the names its caller asks out. A git judged by its exit status alone
    is asked as before.
 3. **Auto-collect decides once a cycle which repository is the project's, and the whole cycle works in it.** (How it
-   decides is item 1 of the amendment of 2026-12-24.)
+   decides is item 2 of the second amendment.)
    - git is asked in the project without the names. The repository it finds is the project's.
    - Where it finds none and the shell sets such a name, git is asked with them, from the temp folder. A work tree
      that is the project's folder, by its real name, is the project's, as it was before.
-   - Otherwise there is none, and the requests wait, as before. The note says which names were set aside.
+   - Otherwise there is none, and the requests wait, as before.
 4. **A new topic is not committed on a shell's word alone.** In a repository only the shell names, a topic request
    waits, and so does the delivery of one collected before. The request says which names those are. From a shell
    without them git finds no repository there, so nothing is collected.
@@ -72,11 +73,10 @@ Pinned in `test/git-output-trust.test.mjs`, `test/panel.test.mjs`, `test/gate.te
 - A panel started from any shell collects into the project's own repository, or collects nothing and says why.
 - A project inside another repository, whose own store only the shell names, keeps that store (corrected 2026-12-24: it
   was taken for the outer one's, and collected there).
-- Under a shell that chooses a repository, a project whose own repository tracks nothing of its `research/` yet - not
-  committed, or a clone older than it - waits, and the note says to start the panel from a shell without the names
-  (2026-12-24).
-- A project below the top level of a repository only the shell names is not collected, and the note says so: nothing
-  tells such a repository from a dotfiles one.
+- Under a shell that chooses another repository, a project whose own does not track it yet - `research/` not committed, or a
+  clone older than it - waits, and the note says to pull it there, or to commit and push it (2026-12-24).
+- A project below the top level of a repository only the shell names is not collected: nothing tells such a repository from a
+  dotfiles one.
 - No key is saved on a machine where git is missing or cannot parse its own config, and the refusal says so.
 - A question that is about the shell's own git keeps its names: the commit gate reads the index git names to its
   hook, and `handoff` asks whether the git commands it prints would run in the shell it was started in.
@@ -119,18 +119,20 @@ reviews found (`fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words")
    - Where the shell chooses no repository (item 3), the project's is the one git finds from the project, as before.
    - Where it does, git is asked with the shell's names from the temp folder. A work tree that is the project's folder, by
      its real name, is said of this very folder, so that repository is the project's, whatever else the folder holds or
-     lies in - unless it tracks nothing of the project's `research/` and the one git finds without the names does.
-   - Else the one git finds without the names is, if it tracks a file of the project's `research/`.
-   - Else there is none, and the requests wait. The note names the shell's names, the repository found and not taken where
-     there was one, and what to do: set GIT_DIR and GIT_WORK_TREE as full paths, or start the panel from a shell without
-     them. A relative GIT_DIR names another store, and a GIT_DIR alone another work tree, in each folder git is asked from.
+     lies in - unless it does not track the project and the one git finds without the names does.
+   - Else the one git finds without the names is, if it tracks the project.
+   - Else there is none, and the requests wait. A relative GIT_DIR names another store, and a GIT_DIR alone another work
+     tree, in each folder git is asked from.
+
+   What tracks the project, and what is taken where neither of two does, is in the second amendment.
 
    Nothing is pulled, committed or pushed in a repository that is not taken.
 2. **A new topic waits, by decision 4, where only the shell's names give the repository.** Where they name the one git finds
    without them - the project's own in full, or a submodule's, which git hands an alias typed there - it is collected. And a
    topic's result that has reached the remote is no longer said to wait (finding 13).
 3. **A shell chooses a repository by GIT_DIR, GIT_WORK_TREE or GIT_COMMON_DIR** (finding 6). The other names move a part of
-   one, and a shell that sets such a part alone means the repository it stands in, so auto-collect keeps them there. With an
+   one, and a shell that sets such a part alone means the repository it stands in, so auto-collect keeps them there, but for
+   an index git only lent (the second amendment, item 3). With an
    index or an objects folder of the shell's taken out, the project waited for ever, or was given a commit that shell's git
    could not read. A part of another repository is used too, then, as by any git typed in that shell. Beside one of the three
    they all go, as before; and the commit gate's scratch and suite run, the edit hook and the panel's guard drop the whole
@@ -144,7 +146,7 @@ reviews found (`fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words")
    its panel collected; and doctor wrote the dotfiles repository's hooks folder into the project's `research/overrides.log`.
    The names are left out (`askedOf`) unless the repository they choose is the folder's: its work tree is this very folder, or
    is the nearer of two that hold it, as git takes the nearest `.git` above a folder, or is the only one that does, and its
-   last commit has the folder. Names that do not say which folder they mean - a GIT_DIR alone, which takes any for its work
+   last commit has the folder. (Of two, not where the other alone tracks the project: the second amendment, item 2.) Names that do not say which folder they mean - a GIT_DIR alone, which takes any for its work
    tree, or a relative path - are left out where git finds without them a repository whose top is this folder, or whose last
    commit has it. doctor's gate section asks all its questions so. A folder below a work tree that only the shell names is
    taken for one in no repository until it is committed there: nothing tells that work tree from a dotfiles one.
@@ -159,3 +161,56 @@ Rejected:
 - **Leave the names out of `lib/machine.mjs`'s questions always** (the review's smallest fix for finding 3). A project whose
   store only the shell names then had its config looked for at the top of a repository around it, or in the folder asked
   from, and its own core.hooksPath, which displaces the gate, was no longer reported.
+
+## Second amendment, 2026-12-24 - what tracks a project, two repositories over one folder, an index git lent, and a folder git spells in another letter case
+
+The phase-2 review of the tests and harness, round 9 (2026-12-24), findings 1 to 4 and 6 to 9. **Freeze (ADR-0117):** by item 2
+the requests wait in one more state, where two repositories hold the project's folder and neither is known to track the
+project. The freeze is lifted for it by the owner's instruction of 2026-11-06 to do every fix the audits and the reviews found
+(`fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words") and the owner's decisions of 2026-11-08
+(`fetchproof-audit-rest-owner-decisions.md`, D4). The rest is a bug fix under ADR-0117.
+
+1. **A repository tracks the project where it tracks `research/DISCOVERY.md` or a file below `research/requests`** (finding 2),
+   in any letter case where its git takes two for one (finding 7). Any file of `research/` had counted, so a private store
+   laid over the project's folder was taken for the project's by one private note there: it was pulled at every check, and
+   the page paid for was never delivered.
+2. **Which repository is the project's, where the shell chooses one.** The shell's is one whose work tree is the project's very
+   folder; the other is the one git finds without the shell's names.
+   - Where both are one store, it is that one, whatever it tracks yet (finding 6).
+   - Of two, it is the one that alone tracks the project. Where both do, it is the shell's, as both names in full are said of
+     this very folder. That costs a project kept in two stores: it is collected into the one the shell names, and a new topic
+     waits there (decision 4).
+   - Where neither of two is known to, there is none, and the requests wait. (One whose files git cannot list is not known to.)
+     The shell's was taken there, so a second store was pulled at every check, and nothing said so (finding 4).
+   - The shell's alone is taken as it is, and the other alone only where it tracks the project, as before.
+
+   `askedOf` goes by the same rule where the shell's work tree is, or holds, the folder asked about: by a second store over the
+   project's folder doctor had recorded that store's hooks folder in the project's `research/overrides.log`, and a declared
+   builder was read as a collector (finding 9). Where neither tracks the project it goes by the shell's, as it only reads. One
+   table in `test/git-output-trust.test.mjs` holds the two together, and says why where they differ.
+3. **An index git lent is not the shell's own** (finding 1). `git commit -a` and `git commit <path>` hand their editor and
+   their hooks an index that is gone once the commit is over, by its full path, and in a main checkout with no GIT_DIR beside
+   it. A panel started in that editor's terminal read every file as deleted; its pull staged each new request as deleted, or
+   left an `index.lock` that stops every later `git add`. So GIT_INDEX_FILE goes where its value ends in `.lock` or names no file, a relative one read from the
+   work tree's top, as git reads it (`ownIndex`): for every git of a cycle that reads or writes an index, and for doctor's
+   question whether the index holds the contract. The commit gate reads the lent one on purpose: it is the commit being made.
+4. **A check that takes no repository says what git answered, and a step for each repository that can be the project's** (finding
+   8), and never asks for what is set already. It had asked for both names as full paths where both were, and with the work
+   tree then set to the project, the change left to try, the next pull wrote into the wrong folder.
+5. **The cycle names a path in any letter case where git does** (finding 3). A folder above the project renamed in letter case
+   alone, on the disk or by a pull, goes on in git by its old spelling, or by both. Named as the disk spells it, a delivery left
+   every changed table out and its new files staged as deleted, and an unfinished edit held nothing back. So where
+   `core.ignorecase` is true, asked once a cycle, each git that is given a path is given `GIT_ICASE_PATHSPECS` too. A commit, a
+   pull and a push are given neither, as their hooks would inherit it. And the record of an answered request holds under another
+   spelling of the project's folder, where both have one real path: it had gone by the spelling, and each request was
+   collected and paid for again.
+
+Rejected:
+
+- **One spelling for a cycle, git's own, worked out once.** By run it is right but where the index holds both spellings
+  already: the new files then stood staged as deleted.
+- **`:(icase)` on the staging, the reset and the status question alone** (the review's first fix for finding 3). By run, a
+  delivery whose push had failed once was then taken for delivered by a panel started since.
+- **Where neither of two tracks the project, the one git finds without the names** (the review's first fix for finding 4). By
+  run, where the shell's store is the project's own and older than `research/`, a refusal then went to the remote of the code
+  repository in the folder.

@@ -996,11 +996,6 @@ function allowanceFixture() {
       assert(path.basename(path.dirname(file)).startsWith('fetchproof-autocollect-index-') && fs.existsSync(path.dirname(file)));
       return file;
     };
-    if (exact('status', '--porcelain', '--untracked-files=normal', '--', '.')) {
-      assertEqual(options.cwd, path.join(collector, 'research'));
-      external();
-      return complete();
-    }
     assertEqual(options.cwd, collector);
     if (exact('read-tree', 'HEAD')) {
       indexes.add(index());
@@ -1023,6 +1018,7 @@ function allowanceFixture() {
       return complete();
     }
     external();
+    if (exact('status', '--porcelain', '--untracked-files=normal', '--', 'research') || exact('config', '--type=bool', '--get', 'core.ignorecase')) return complete();
     if (exact('rev-parse', '--show-toplevel')) return complete(0, `${collector}\n`);
     if (exact('rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}')) return complete(0, 'origin/main\n');
     if (exact('rev-list', '--count', '@{u}..HEAD')) return complete(0, '0\n');

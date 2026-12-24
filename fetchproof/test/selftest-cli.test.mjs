@@ -420,8 +420,11 @@ test('a temp folder in a git repository is refused before any test, naming the r
   const says = (at, named) => `selftest: the temp folder ${at} cannot be used: it is inside the repository at ${named}, and the tests that need a folder in no repository make theirs there, so no test was run. Point TMPDIR (TEMP and TMP on Windows) at a folder in no repository, and run again.`;
   assertRefused(runWithTemp(repo, folder), true, says(folder, fs.realpathSync.native(around).split(path.sep).join('/')), 'a folder in a repository');
   assert.deepEqual(fs.readdirSync(folder), [], 'the run left something in the folder');
+  // Its words are read, so it is asked in English, as a git set to another language has others (round 9, 2026-12-24, finding 11).
   const another = answersFor(['git'], ["  if (!args.includes('--show-toplevel')) return real(exe, args, options);",
-    `  return { status: 128, stdout: '', stderr: ${JSON.stringify(`fatal: detected dubious ownership in repository at 'C:/Users/another'${LF}To add an exception for this directory, call:${LF}`)} };`]);
+    `  const said = options?.env?.LC_ALL === 'C' ? ${JSON.stringify(`fatal: detected dubious ownership in repository at 'C:/Users/another'${LF}To add an exception for this directory, call:${LF}`)}`,
+    `    : ${JSON.stringify(`Schwerwiegend: Zweifelhafte Eigentumsverhältnisse im Repository unter 'C:/Users/another' entdeckt${LF}`)};`,
+    "  return { status: 128, stdout: '', stderr: said };"]);
   const plain = tempDir('fp-temp-in-anothers-');
   assertRefused(runWithTemp(repo, plain, {}, another), true, says(plain, 'C:/Users/another'), "a folder in another account's repository");
 });

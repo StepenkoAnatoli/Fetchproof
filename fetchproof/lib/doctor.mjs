@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { PATHS, resolve, exists, isDirectory, readText, tempBase, looksBinary } from './core.mjs';
+import { PATHS, resolve, exists, isDirectory, readText, tempBase, looksBinary, ownIndex } from './core.mjs';
 import { verdictContext, runPreflight } from './preflight.mjs';
 import { isGated, gatedState, unreadableMarker, isProjectBelowTop, gateTimeoutSeconds, GATE_REST_S, SUITE_TIMEOUT_MS } from './gate.mjs';
 import { verifyHandoff, handoffRemedy } from './handoff.mjs';
@@ -388,11 +388,14 @@ function topLevelAbove(root, gitPaths) {
   return fold(top) === fold(root) ? null : path.resolve(top);
 }
 
-/** Whether the index holds this project's contract: tracked, or staged in the commit to come. */
-function contractInIndex(root, gitPaths) {
+/**
+ * Whether the index holds this project's contract: tracked, or staged in the commit to come. Not asked of an index git lent
+ * the editor of a commit (`ownIndex`).
+ */
+function contractInIndex(root, top, gitPaths) {
   try {
     execFileSync('git', ['ls-files', '--error-unmatch', '--', PATHS.discovery], {
-      cwd: root, env: gitPaths.env ?? process.env, stdio: 'ignore', windowsHide: true, timeout: 10_000,
+      cwd: root, env: ownIndex(gitPaths.env ?? process.env, top), stdio: 'ignore', windowsHide: true, timeout: 10_000,
     });
     return true;
   } catch {
@@ -490,7 +493,7 @@ export function gateHealth(root, { env = process.env, gitPaths: given = {}, reco
         out.push(f('warn', 'gate-commit',
           `${global} (pre-commit ${state.mode.reason}) - but this project is below the repository root (${below}), where git runs the commit gate, and it is not recognised there: below the root the commit gate judges a folder holding ${PATHS.discovery} together with ${PATHS.raw}/ or the contract new-project writes`,
           kitCommand('new-project.mjs', '.')));
-      } else if (below && !contractInIndex(root, gitPaths)) {
+      } else if (below && !contractInIndex(root, below, gitPaths)) {
         // The commit gate finds a project below the root by its tracked contract (ADR-0182); a
         // scaffold nobody has committed yet is judged only once its contract is staged.
         out.push(f('warn', 'gate-commit',

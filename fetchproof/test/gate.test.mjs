@@ -1316,6 +1316,32 @@ test('a commit scratch a killed gate left a day ago is removed by the next run, 
   assert.deepEqual(fs.readdirSync(tmp).sort(), ['fetchproof-commit-Fresh1', 'fetchproof-commit-NoRepo', 'fetchproof-commit-longer7', 'fetchproof-commit-Empty2', 'fp-commit-1.txt', ...stay].sort());
 });
 
+// The phase-2 review of the tests and harness, round 9, 2026-12-24, finding 5: a junction whose target is spelled by the volume is a
+// folder to lstat, and one with an old scratch's name was read before it was asked to go: the project it led to was emptied, but
+// its .git, by a commit that said nothing. It goes alone; and where its own removal is refused it stays, and what it leads to too.
+test('a sweep takes a link that has an old scratch\'s name alone, never what it leads to', () => {
+  const tmp = tempDir();
+  const project = path.join(tempDir(), 'project');
+  for (const rel of ['.git/HEAD', 'notes.md', 'src/a.js']) writeText(resolve(project, rel), 'mine');
+  // Where the drive is a volume of its own; on another, and elsewhere, lstat calls the link one, and no sweep looks at it.
+  const { root } = path.parse(project);
+  const named = process.platform === 'win32' ? String(spawnSync('mountvol.exe', [root, '/L'], { encoding: 'utf8', windowsHide: true }).stdout ?? '').trim() : '';
+  const volume = named.includes('Volume{') ? named : '';
+  fs.symlinkSync(volume ? volume + project.slice(root.length) : project, path.join(tmp, 'fetchproof-commit-Link01'), 'junction');
+  fs.utimesSync(project, TWO_DAYS_AGO(), TWO_DAYS_AGO());
+  const whole = () => assert.deepEqual(fs.readdirSync(project).sort(), ['.git', 'notes.md', 'src'], 'the sweep took what the link leads to');
+  const { rmdirSync } = fs;
+  fs.rmdirSync = (at, ...rest) => {
+    if (path.basename(String(at)) === 'fetchproof-commit-Link01') throw Object.assign(new Error('EPERM: refused'), { code: 'EPERM' });
+    return rmdirSync(at, ...rest);
+  };
+  try { gateLib.sweepAbandonedScratches(tmp); } finally { fs.rmdirSync = rmdirSync; }
+  whole();
+  gateLib.sweepAbandonedScratches(tmp);
+  whole();
+  assert.deepEqual(fs.readdirSync(tmp), volume ? [] : ['fetchproof-commit-Link01']);
+});
+
 // The same finding, its other half: a machine that slept during a run has a scratch of more than a day in use, and the sweep of
 // a commit in another checkout emptied it, so the first commit, green, was refused as red. The gate leaves its number in it.
 test('the scratch of a gate that still runs is left whole by the sweep of another, however old it is', () => {
@@ -1558,10 +1584,20 @@ test('the suite rule stops a suite that does not finish, and says so', () => {
 // blocked every commit touching fetchproof/ on that green tree. The only way through was
 // --no-verify. A budget is a backstop for a hang; one below an honest run on a supported host is
 // a gate that teaches the override.
-const SLOWEST_MEASURED_SUITE_S = 1825;
-test('the default suite budget is at least twice the slowest run measured on a supported host', () => {
-  assert.ok(SUITE_TIMEOUT_MS >= 2 * SLOWEST_MEASURED_SUITE_S * 1000,
-    `a ${SUITE_TIMEOUT_MS / 1000} s budget blocks a green suite that took ${SLOWEST_MEASURED_SUITE_S} s on the operator's PC`);
+//
+// The number written here was compared with the budget and with nothing that grows, so with twice the tests three green commits on
+// that PC took longer than the whole budget, and this test passed (the phase-2 review of the tests and harness, round 9,
+// 2026-12-24, finding 10). The run's own count stands beside its seconds now: once the kit README's is more than half again above
+// it, the run is no measure any more. A run beside other work counts too: it is how that PC commits, and a budget that is too long
+// only tells of a hang later.
+const SLOWEST_MEASURED_SUITE = { seconds: 5470, tests: 3075 };   // the operator's PC, the hook of 2026-11-26
+test('the default suite budget is at least twice the slowest run measured on a supported host, and that run is of about this suite', () => {
+  const { seconds, tests } = SLOWEST_MEASURED_SUITE;
+  assert.ok(SUITE_TIMEOUT_MS >= 2 * seconds * 1000,
+    `a ${SUITE_TIMEOUT_MS / 1000} s budget blocks a green suite that took ${seconds} s on the operator's PC`);
+  const now = Number(/^(\d+) tests, offline/m.exec(readText(path.join(KIT_ROOT, 'README.md')))?.[1]);
+  assert.ok(now <= 1.5 * tests, `fetchproof/README.md says ${now} tests, more than half again the ${tests} of the run the suite's budget goes by. `
+    + 'Time a green run on a supported host and write its seconds and its count here; if twice its seconds is more than SUITE_TIMEOUT_MS in lib/gate.mjs, raise that, and GATE_TIMEOUT in githooks/pre-commit with it (ADR-0142)');
 });
 
 // The same day: FETCHPROOF_GATE_TIMEOUT reached the hook's watchdog and not the suite's budget,

@@ -2,13 +2,16 @@
 // offline child scripts exercise delivery and continuation; nothing reaches a provider.
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
+import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { test, describe, assert, assertEqual, tempDir, fs, path, KIT_ROOT, makeProject, requireGit, fixtureInitArgs } from './harness.mjs';
-import { writeText, readJson, readText } from '../lib/core.mjs';
+import * as core from '../lib/core.mjs';
 import { createAutoCollect, execFile, RUN_OUTPUT_BYTES } from '../lib/auto-collect.mjs';
+import { askedOf } from '../lib/machine.mjs';
 import { saveAutoCollect, applyRequest, writeResult, recordTrustedResult, isTrustedResult } from '../lib/requests.mjs';
 
 describe('git-output-trust');
+const { writeText, readJson, readText } = core;
 const GOOD = { fact: 'What is the endpoint limit?', blocks: 'the retry design', urls: ['https://docs.example.com/limits'] };
 
 function git(cwd, env, ...args) {
@@ -17,7 +20,7 @@ function git(cwd, env, ...args) {
   return result.stdout;
 }
 
-function world({ partial = false, large = false, topic = false } = {}) {
+function world({ partial = false, large = false, topic = false, below = '' } = {}) {
   requireGit('bounded Git delivery');
   const machine = tempDir('fp-git-trust-machine-');
   const config = path.join(machine, 'config.json');
@@ -28,11 +31,12 @@ function world({ partial = false, large = false, topic = false } = {}) {
   const remote = tempDir('fp-git-trust-remote-');
   git(remote, env, ...fixtureInitArgs('--bare', '-b', 'main'));
   // Match the listener's project identity when TMP names a Windows short path or junction. In a folder of its own, which a
-  // test can lay a repository of the operator's over.
-  const project = path.join(fs.realpathSync.native(tempDir('fp-git-trust-house-')), 'project');
-  fs.mkdirSync(project);
+  // test can lay a repository of the operator's over. The project is at its repository's top, or `below` it.
+  const top = path.join(fs.realpathSync.native(tempDir('fp-git-trust-house-')), 'project');
+  const project = path.join(top, below);
+  fs.mkdirSync(project, { recursive: true });
   makeProject(project, { topic: 'Git output trust', content: true });
-  git(project, env, ...fixtureInitArgs('-b', 'main'));
+  git(top, env, ...fixtureInitArgs('-b', 'main'));
   git(project, env, 'config', 'core.hooksPath', path.join(machine, 'no-hooks'));
   writeText(path.join(project, 'research', 'a.txt'), 'base\n');
   writeText(path.join(project, 'research', 'z.txt'), 'base\n');
@@ -56,7 +60,7 @@ process.exit(${partial ? 2 : 0});
   writeText(path.join(kit, 'bin', 'new-project.mjs'), `await import(${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'bin', 'new-project.mjs')).href)});\n`);
   writeText(path.join(kit, 'bin', 'decompose.mjs'), "console.log('mapped');\n");
   saveAutoCollect({ mode: 'auto', ...(topic ? { topicsFolder: 'projects' } : {}) }, env);
-  return { project, remote, env, kit, calls: () => readText(env.FP_TEST_CALLS, '').trim().split('\n').filter(Boolean).length };
+  return { top, project, remote, env, kit, calls: () => readText(env.FP_TEST_CALLS, '').trim().split('\n').filter(Boolean).length };
 }
 
 function loop(w, intercept = () => null) {
@@ -194,9 +198,9 @@ function keptApart(w, spell = (names) => names) {
  * A repository of the operator's beside the project's, with a remote that is a commit ahead of it: `{ store, remote, before,
  * now }`, its folder of git's own, the hashes of the two as they were, and as they are. Over the work tree `over` its store
  * is kept apart, as dotfiles setups keep one, or is the `.git` there where `inTree`. It shows no untracked file, or, given
- * `ignores`, ignores what that names.
+ * `ignores`, ignores what that names. It tracks a file of its own, and `tracks`.
  */
-function operators(w, over = null, { inTree = false, ignores = '' } = {}) {
+function operators(w, over = null, { inTree = false, ignores = '', tracks = [] } = {}) {
   const tree = over ?? tempDir('fp-git-trust-other-');
   const apart = over !== null && !inTree;
   const store = apart ? tempDir('fp-git-trust-store-') : path.join(tree, '.git');
@@ -207,17 +211,27 @@ function operators(w, over = null, { inTree = false, ignores = '' } = {}) {
   if (ignores) writeText(path.join(store, 'info', 'exclude'), `${ignores}\n`);
   else git(tree, env, 'config', 'status.showUntrackedFiles', 'no');
   writeText(path.join(tree, 'theirs.txt'), 'one\n');
-  git(tree, env, 'add', 'theirs.txt');
+  git(tree, env, 'add', '-f', 'theirs.txt', ...tracks);
   git(tree, env, 'commit', '-q', '-m', 'one');
   git(tree, env, 'remote', 'add', 'origin', remote);
   git(tree, env, 'push', '-q', '-u', 'origin', 'main');
   writeText(path.join(tree, 'pulled.txt'), 'two\n');
-  git(tree, env, 'add', 'pulled.txt');
+  git(tree, env, 'add', '-f', 'pulled.txt');
   git(tree, env, 'commit', '-q', '-m', 'two');
   git(tree, env, 'push', '-q');
   git(tree, env, 'reset', '-q', '--hard', 'HEAD~1');
   const now = () => `${held(store)}\n${held(remote)}`;
   return { store, remote, before: now(), now };
+}
+
+/** Whether git takes two letter cases of a name for one on this disk, as `git init` finds out. */
+const takesAnyCase = (w) => spawnSync('git', ['config', '--type=bool', '--get', 'core.ignorecase'], { cwd: w.top, env: w.env, encoding: 'utf8', windowsHide: true }).stdout.trim() === 'true';
+
+/** Rename the folder `from` at the repository's top, which holds the project, in letter case alone. */
+function respell(w, from, to) {
+  fs.renameSync(path.join(w.top, from), path.join(w.top, 'between'));
+  fs.renameSync(path.join(w.top, 'between'), path.join(w.top, to));
+  w.project = path.join(w.top, to, path.basename(w.project));
 }
 
 // The phase-2 review of the tests and harness, round 7, 2026-12-23, finding 1: the cycle's git kept GIT_DIR, GIT_WORK_TREE
@@ -329,12 +343,12 @@ for (const [where, around] of [
 
 // The same finding, wider, and finding 14: a store the shell names by a relative path, or without its work tree, is not known
 // from another folder for the project's, and the repository around it was taken again. That one is taken only where it tracks
-// the project's research/; here nothing is, and the check names the repository, the names, and what to set. It had said that
-// the names do not give git this folder, where typed in the folder they do.
-test('a repository around the project that tracks none of its research/ is not taken for it, and the check says what to name', async () => {
-  for (const [spelled, spell, says] of [
-    ['a relative GIT_DIR', (w) => (names) => ({ ...names, GIT_DIR: path.relative(w.project, names.GIT_DIR) }), /\. GIT_DIR and GIT_WORK_TREE, which the shell the panel was started from sets, were set aside: asked from another folder, they do not give git this one as its work tree\. If they name this project's repository, set both GIT_DIR and GIT_WORK_TREE, as full paths; if not, start the panel from a shell without them$/],
-    ['a GIT_DIR alone', () => ({ GIT_DIR }) => ({ GIT_DIR }), /\. GIT_DIR, which the shell the panel was started from sets, was set aside: asked from another folder, it does not give git this one as its work tree\. If it names this project's repository, set both GIT_DIR and GIT_WORK_TREE, as full paths; if not, start the panel from a shell without it$/],
+// the project; here nothing is, and the check names the repository and what to set, which ends the wait (round 9, 2026-12-24,
+// finding 8: it asked for both names as full paths, whichever was one already).
+test('a repository around the project that does not track it is not taken for it, and what the check says to set ends the wait', async () => {
+  for (const [spelled, spell, shell, lacks] of [
+    ['a relative GIT_DIR', (w) => (names) => ({ ...names, GIT_DIR: path.relative(w.project, names.GIT_DIR) }), 'GIT_DIR and GIT_WORK_TREE name', 'GIT_DIR'],
+    ['a GIT_DIR alone', () => ({ GIT_DIR }) => ({ GIT_DIR }), 'GIT_DIR names', 'GIT_WORK_TREE'],
   ]) {
     const w = world();
     const apart = { ...w.env };
@@ -344,37 +358,311 @@ test('a repository around the project that tracks none of its research/ is not t
     const before = held(store);
     const files = held(w.project);
     const status = await loop(w).cycle();
-    const note = status.notes.at(-1) ?? '';
     const around = path.dirname(w.project);
-    assert(note.includes(` ${w.project} is in the repository at ${around}, which tracks no file of this project's research/; requests travel by git. `) && says.test(note), `${spelled}: ${JSON.stringify(status.notes)}`);
+    const note = `${w.project} is in the repository at ${around}, which tracks neither its research/DISCOVERY.md nor a request; requests travel by git. `
+      + `If the project's repository is that one, pull its research/ there, or commit and push it, from a shell without ${shell.replace(/ names?$/, '')}; `
+      + `if it is the one ${shell} in the shell the panel was started from, set ${lacks} as a full path; if it is neither, start the panel in a clone of it`;
+    assert((status.notes.at(-1) ?? '').endsWith(` ${note}`), `${spelled}: ${JSON.stringify(status.notes)}`);
     // Nor is one whose files git cannot list.
     const unread = await loop(w, (command, args) => (command === 'git' && args[0] === 'ls-files' ? Promise.resolve({ code: 128, output: 'fatal: index file corrupt\n' }) : null)).cycle();
-    assert((unread.notes.at(-1) ?? '').includes(` is in the repository at ${around}, whose list of files could not be read (fatal: index file corrupt); requests travel by git. `), `${spelled}: ${JSON.stringify(unread.notes)}`);
+    assert((unread.notes.at(-1) ?? '').endsWith(` git could not list what ${path.join(around, '.git')} tracks (fatal: index file corrupt); requests travel by git. Once it can, the next check goes on`), `${spelled}: ${JSON.stringify(unread.notes)}`);
     assertEqual(w.calls(), 0, `${spelled}: a page was paid for`);
-    assertEqual(theirs.now(), theirs.before, `${spelled}: the repository around the project, or its remote, changed`);
     assertEqual(held(store), before, `${spelled}: the project's own store changed`);
     assertEqual(held(w.project), files, `${spelled}: the project's files changed`);
+    Object.assign(w.env, { GIT_DIR: store, GIT_WORK_TREE: w.project });
+    assertEqual((await loop(w).cycle()).requests[0]?.git, 'committed and pushed', `${spelled}: set as the check says`);
+    assertEqual(theirs.now(), theirs.before, `${spelled}: the repository around the project, or its remote, changed`);
   }
-}, { periods: 2 });
+}, { periods: 3 });
 
-// The other way round: a repository the shell lays over the project's very folder, and that knows nothing of its research/, is
-// not the project's while the folder's own repository tracks it. And the project's own, named in full by the shell, is the one
-// any shell finds, so a new topic goes there as from any other.
-test("a repository the shell lays over the project's folder is not taken for it while the folder's own tracks research/", async () => {
-  const w = world();
-  const theirs = operators(w, w.project);
-  const clean = { ...w.env };
-  Object.assign(w.env, { GIT_DIR: theirs.store, GIT_WORK_TREE: w.project });
-  const status = await loop(w).cycle();
-  assertEqual(status.requests[0]?.git, 'committed and pushed', JSON.stringify(status));
-  assert(git(w.remote, clean, 'ls-tree', '-r', '--name-only', 'main').includes('research/requests/limit.result.json'), "the builder's remote has no result");
-  assertEqual(theirs.now(), theirs.before, 'the repository the shell names, or its remote, changed');
+// The other way round: a repository the shell lays over the project's very folder is not the project's while the folder's own
+// repository tracks it. By any file of research/ it was taken for it, so one private file there was enough (round 9,
+// 2026-12-24, finding 2): it was pulled at every check, and the page paid for was never delivered, or every request waited on
+// what that repository does not track. And the project's own, named in full by the shell, is the one any shell finds, so a new
+// topic goes there as from any other.
+test("a repository the shell lays over the project's folder, with a private file in research/, is not taken for it while the folder's own tracks the project", async () => {
+  for (const ignores of ['', '*']) {
+    const w = world();
+    const clean = { ...w.env };
+    writeText(path.join(w.project, '.git', 'info', 'exclude'), '/research/private.txt\n/theirs.txt\n');
+    writeText(path.join(w.project, 'research', 'private.txt'), 'mine alone\n');
+    const theirs = operators(w, w.project, { ignores, tracks: ['research/private.txt'] });
+    Object.assign(w.env, { GIT_DIR: theirs.store, GIT_WORK_TREE: w.project });
+    const status = await loop(w).cycle();
+    assertEqual(status.requests[0]?.git, 'committed and pushed', JSON.stringify(status));
+    assertEqual(w.calls(), 1);
+    assert(git(w.remote, clean, 'ls-tree', '-r', '--name-only', 'main').includes('research/requests/limit.result.json'), "the builder's remote has no result");
+    assertEqual(theirs.now(), theirs.before, 'the repository the shell names, or its remote, changed');
+  }
 
   const own = world({ topic: true });
   Object.assign(own.env, { GIT_DIR: path.join(own.project, '.git'), GIT_WORK_TREE: own.project });
   const said = await loop(own).cycle();
   assertEqual(said.requests[0]?.git, 'committed and pushed', JSON.stringify(said));
-}, { periods: 2 });
+}, { periods: 3 });
+
+// Which of two repositories is the project's is asked in two places: in auto-collect's `repositoryOf`, which pulls, commits and
+// pushes by the answer, and in machine.mjs's `askedOf`, by which doctor, preflight and a relative FETCHPROOF_CONFIG read. Round 9
+// of the review, 2026-12-24: the first took a store the shell lays over the folder where neither tracks the project (finding 4),
+// and set the project's own aside where only GIT_DIR named it (finding 6) or git spells the folder in another letter case
+// (finding 7); the second took a second store wherever the first had stopped to (finding 9). One table holds both. Where they
+// differ, it says why.
+test('auto-collect and what only reads take one repository for the project, whatever the shell names', async () => {
+  const w = world({ below: path.join('docs', 'one') });
+  const clean = { ...w.env };
+  const house = path.dirname(w.top);
+  const stores = { own: path.join(w.top, '.git'), second: operators(w, w.project).store, dotfiles: operators(w, house).store };
+  const over = (store, tree) => ({ GIT_DIR: stores[store], GIT_WORK_TREE: tree });
+  /** Make the repository of `names` track of the project what `what` says, and nothing else of its research/. */
+  const tracks = (names, what) => {
+    const env = { ...clean, ...names };
+    git(w.project, env, 'rm', '-r', '-q', '--cached', '--ignore-unmatch', '--', 'research');
+    const file = { contract: 'research/DISCOVERY.md', request: 'research/requests/limit.json', private: 'research/a.txt' }[what];
+    if (file) git(w.project, env, 'add', '-f', '--', file);
+  };
+  const storeOf = (cwd, env) => {
+    const at = fs.realpathSync.native(path.resolve(cwd, git(cwd, env, 'rev-parse', '--git-dir').trim()));
+    return Object.keys(stores).find((name) => stores[name] === at) ?? at;
+  };
+  const answers = async (names) => {
+    const env = { ...clean, ...names };
+    let cycle = 'none';
+    await loop({ ...w, env }, (command, args, options) => {
+      if (command !== 'git' || args[0] !== 'pull') return null;
+      cycle = storeOf(options.cwd, options.env);
+      return Promise.resolve({ code: 1, output: 'fatal: not pulled in this test\n' });
+    }).cycle();
+    return [cycle, storeOf(w.project, askedOf({ cwd: w.project, env }))];
+  };
+  const waits = 'a check would write into the repository it took, so it waits and says so';
+  const second = () => over('second', w.project);
+  for (const [shell, names, own, seconds, cycle, reads = cycle, why = ''] of [
+    ['no name', {}, 'contract', '', 'own'],
+    ['a second store over the project', second(), 'contract', '', 'own'],
+    ['a second store that keeps a private file in research/', second(), 'request', 'private', 'own'],
+    ['a second store that tracks the project too', second(), 'contract', 'contract', 'second'],
+    ['the same, by the index git lent the editor of a commit there', { ...second(), GIT_INDEX_FILE: path.join(stores.second, 'next-index-1.lock') }, 'contract', 'contract', 'second'],
+    ['a second store, in a shell where git reads each path as written', { ...second(), GIT_LITERAL_PATHSPECS: '1' }, 'contract', 'private', 'own'],
+    ['a second store that alone tracks the project', second(), 'private', 'request', 'second'],
+    ['a second store, where neither tracks the project', second(), 'private', 'private', 'none', 'second', waits],
+    ["the project's own GIT_DIR, which does not track it yet", { GIT_DIR: stores.own }, '', '', 'own'],
+    ["the project's own by both names, which does not track it yet", over('own', w.top), '', '', 'own'],
+    ['a dotfiles store over the folder above', over('dotfiles', house), 'contract', '', 'own'],
+    ['the same, before the project is tracked', over('dotfiles', house), '', '', 'none', 'own', waits],
+    ["another repository's GIT_DIR alone", { GIT_DIR: stores.dotfiles }, 'contract', '', 'own'],
+    ["another repository's GIT_COMMON_DIR", { GIT_COMMON_DIR: stores.dotfiles }, 'contract', '', 'own'],
+    ['a second store by a relative GIT_DIR', { ...second(), GIT_DIR: path.relative(w.project, stores.second) }, '', 'contract', 'none', 'own', waits],
+  ]) {
+    tracks({}, own);
+    tracks(second(), seconds);
+    assertEqual(JSON.stringify(await answers(names)), JSON.stringify([cycle, reads]), `${shell}: what a check takes, and what reads alone${why && ` (${why})`}`);
+  }
+  // Of a store git cannot list it is not known that it tracks the project.
+  tracks({}, 'contract');
+  const [index, kept] = [path.join(stores.second, 'index'), fs.readFileSync(path.join(stores.second, 'index'))];
+  fs.writeFileSync(index, 'no index');
+  assertEqual(JSON.stringify(await answers(second())), JSON.stringify(['own', 'own']), 'a second store git cannot list');
+  fs.writeFileSync(index, kept);
+  // Renamed on the disk in letter case alone, where git takes both spellings for one name.
+  if (takesAnyCase(w)) {
+    tracks(second(), 'private');
+    respell(w, 'docs', 'Docs');
+    for (const names of [second(), over('dotfiles', house)]) assertEqual(JSON.stringify(await answers(names)), JSON.stringify(['own', 'own']), `the folder renamed in letter case, under ${JSON.stringify(names)}`);
+  }
+  fs.renameSync(stores.own, path.join(tempDir('fp-git-trust-away-'), 'gone.git'));
+  tracks(second(), '');
+  assertEqual(JSON.stringify(await answers(second())), JSON.stringify(['second', 'second']), 'the only repository there is');
+}, { periods: 4 });
+
+// Round 9, finding 8: a check that takes no repository said the same of every shell, to set both names as full paths, also where
+// both were; followed by the one change left to try, the next pull wrote into the wrong folder. Every state it can say it in is
+// here, by git's own words, and each has a step of its own that ends it.
+test('a check that takes no repository says what git answered, and a step for each repository that can be the project\'s', async () => {
+  const w = world();
+  const clean = { ...w.env };
+  const at = w.project;
+  const above = path.dirname(at);
+  const elsewhere = path.dirname(clean.FETCHPROOF_CONFIG);
+  const temp = fs.realpathSync.native(os.tmpdir());
+  const [ours, theirs] = [path.join(at, '.git'), path.join(elsewhere, 'second.git')];
+  const none = 'fatal: not a git repository (or any of the parent directories): .git\n';
+  const unowned = `fatal: detected dubious ownership in repository at '${at}'\nTo add an exception for this directory, call:\n`;
+  const both = { GIT_DIR: theirs, GIT_WORK_TREE: at };
+  const top = (dir) => ({ code: 0, output: `${dir}\n` });
+  const fails = (output) => ({ code: 128, output });
+  // What git answers without the shell's names, what it says by them from the temp folder, and what it lists by either.
+  const note = async (names, own, shells = fails(none), lists = [top(''), top('')]) => {
+    const env = { ...clean, ...names };
+    const status = await loop({ ...w, env }, (command, args, options) => {
+      const named = Object.keys(options.env).some((name) => /^GIT_(?:DIR|WORK_TREE|COMMON_DIR)$/i.test(name));
+      if (args.includes('--show-toplevel')) return Promise.resolve(options.cwd === at ? own : shells);
+      if (args.includes('--git-dir')) return Promise.resolve(top(named ? theirs : ours));
+      if (args[0] === 'ls-files') return Promise.resolve(lists[named ? 1 : 0]);
+      assertEqual(args[0], 'config', `asked of a repository that is not taken: ${args.join(' ')}`);
+      return Promise.resolve(fails(''));
+    }).cycle();
+    return status.notes.at(-1).replace(/^\S+ /, '');
+  };
+  const clone = "Start the panel in a clone of the project's repository";
+  const mine = "If the project's repository is that one, pull its research/ there, or commit and push it, from a shell without";
+  const nothing = `${at} is not in a git repository`;
+  const untracked = `${at} is in the repository at ${at}, which tracks neither its research/DISCOVERY.md nor a request`;
+  const unstarted = `could not start git in ${at} (${at.length} characters): spawn git ENOENT`;
+  for (const [state, given, found, step] of [
+    ['no git', [{}, fails(`${unstarted}\n`)], unstarted, 'Start the panel from a shell that finds git'],
+    ['no repository', [{}, fails(none)], nothing, clone],
+    ['one git will not read', [{}, fails(unowned)], `git names no repository for ${at} (fatal: detected dubious ownership in repository at '${at}')`, 'Once git status typed there answers, the next check goes on'],
+    ['the same, under names', [{ GIT_DIR: theirs }, fails(unowned)], `git names no repository for ${at} (fatal: detected dubious ownership in repository at '${at}')`, 'Once git status typed there from a shell without GIT_DIR answers, the next check goes on'],
+    ['the names are of another folder', [{ ...both, GIT_WORK_TREE: elsewhere }, fails(none), top(elsewhere)], nothing, clone],
+    ['the names are of the folder above', [{ ...both, GIT_WORK_TREE: above }, fails(none), top(above)], `${nothing} but for the one GIT_DIR and GIT_WORK_TREE name in the shell the panel was started from, ${above}, below whose top no project is collected`, clone],
+    ['the names are of the temp folder, by both in full', [{ ...both, GIT_WORK_TREE: temp }, fails(none), top(temp)], `${nothing} but for the one GIT_DIR and GIT_WORK_TREE name in the shell the panel was started from, ${temp}, below whose top no project is collected`, clone],
+    ['GIT_DIR alone', [{ GIT_DIR: theirs }, fails(none), top(os.tmpdir())], nothing, "If the project's repository is the one GIT_DIR names in the shell the panel was started from, set GIT_WORK_TREE as a full path; if it is not, start the panel in a clone of it"],
+    ['both relative, in lower case', [{ git_dir: '.git', git_work_tree: '.' }, fails(none), fails("fatal: not a git repository: '.git'\n")], nothing, "If the project's repository is the one git_dir and git_work_tree name in the shell the panel was started from, set GIT_DIR and GIT_WORK_TREE as full paths; if it is not, start the panel in a clone of it"],
+    ['both in full, and not there', [both, fails(none), fails(`fatal: not a git repository: '${theirs}'\n`)], nothing, `If the project's repository is the one GIT_DIR and GIT_WORK_TREE name in the shell the panel was started from, set right what git says of it: fatal: not a git repository: '${theirs}'; if it is not, start the panel in a clone of it`],
+    ['its own does not track it, the names are of the folder above', [{ ...both, GIT_WORK_TREE: above }, top(at), top(above)], untracked, `${mine} GIT_DIR and GIT_WORK_TREE; if it is not, start the panel in a clone of it`],
+    ['its own does not track it, GIT_DIR alone', [{ GIT_DIR: theirs }, top(at), top(os.tmpdir())], untracked, `${mine} GIT_DIR; if it is the one GIT_DIR names in the shell the panel was started from, set GIT_WORK_TREE as a full path; if it is neither, start the panel in a clone of it`],
+    ['two over the folder, neither tracks it', [both, top(at), top(at)], `${at} is in two repositories, and neither tracks its research/DISCOVERY.md or a request`,
+      `If the project's repository is the one at ${at}, pull its research/ there, or commit and push it, from a shell without GIT_DIR and GIT_WORK_TREE; if it is the one GIT_DIR and GIT_WORK_TREE name in the shell the panel was started from, ${theirs}, pull its research/ there, or commit and push it, from that shell; if it is neither, start the panel in a clone of it`],
+    ['two, and the second cannot be listed', [both, top(at), top(at), [top(''), fails('fatal: index file corrupt\n')]], `git could not list what ${theirs} tracks (fatal: index file corrupt)`, 'Once it can, the next check goes on'],
+    ['two, and the first cannot be listed', [both, top(at), top(at), [fails('fatal: index file corrupt\n'), top('')]], `git could not list what ${ours} tracks (fatal: index file corrupt)`, 'Once it can, the next check goes on'],
+  ]) assertEqual(await note(...given), `${found}; requests travel by git. ${step}`, state);
+});
+
+// Round 9, finding 1: `git commit -a` and `git commit <path>` hand their editor an index of that one commit's, and it is gone once
+// the commit is over. A panel started in that editor's terminal kept it as the shell's own: every request waited on uncommitted
+// changes there were none of, and the pull staged each new request as deleted, which the operator's next commit took from the
+// remote, or left an index.lock that stops every later git add. `git commit` alone gives ".git/index", and in a linked worktree
+// .git is a file.
+test("the index git lends the editor of a commit is not taken for the shell's own", async () => {
+  const w = world();
+  const clean = { ...w.env };
+  const main = w.project;
+  const scratch = tempDir('fp-git-trust-editor-');
+  const [editor, given] = [path.join(scratch, 'editor.mjs'), path.join(scratch, 'given.json')];
+  writeText(editor, ["import fs from 'node:fs';",
+    `fs.writeFileSync(${JSON.stringify(given)}, JSON.stringify(Object.fromEntries(Object.entries(process.env).filter(([name]) => /^GIT_(?:DIR|WORK_TREE|INDEX_FILE|PREFIX)$/i.test(name)))));`,
+    "fs.writeFileSync(process.argv[2], 'a commit of the operator');", ''].join('\n'));
+  const spelled = (file) => `"${file.split(path.sep).join('/')}"`;
+  /** The names a commit typed in `at` with `args` hands its editor. */
+  const lent = (at, ...args) => {
+    fs.appendFileSync(path.join(at, 'mine.txt'), 'x\n');
+    git(at, clean, 'add', 'mine.txt');
+    git(at, { ...clean, GIT_EDITOR: `${spelled(process.execPath)} ${spelled(editor)}` }, 'commit', '-q', ...args);
+    return readJson(given);
+  };
+  const builder = path.join(scratch, 'builder');
+  git(scratch, clean, 'clone', '-q', w.remote, builder);
+  const other = path.dirname(operators(w).store);
+  let asked = 0;
+  const collects = async (what, at, ...args) => {
+    const names = lent(at, ...args);
+    if (at === main) git(main, clean, 'push', '-q');
+    asked += 1;
+    const id = `request-${asked}`;
+    git(builder, clean, 'pull', '-q', '--ff-only');
+    writeText(path.join(builder, 'research', 'requests', `${id}.json`), JSON.stringify(GOOD));
+    git(builder, clean, 'add', '-A');
+    git(builder, clean, 'commit', '-q', '-m', id);
+    git(builder, clean, 'push', '-q');
+    const status = await loop({ ...w, env: { ...clean, ...names } }).cycle();
+    assertEqual(status.requests.find((r) => r.id === id)?.git, 'committed and pushed', `${what}, under ${JSON.stringify(names)}: ${JSON.stringify(status)}`);
+    assertEqual(git(w.project, clean, 'status', '--porcelain'), '', `${what}: git status in a clean shell`);
+    assert(!fs.existsSync(path.join(at, '.git', 'index.lock')), `${what}: the panel left an index.lock`);
+  };
+  await collects('git commit -a', main, '-a');
+  await collects('git commit <path> in another repository', other, '--', 'mine.txt');
+  // The worktree has no request, so its check pulls and does no more.
+  git(main, clean, 'rm', '-rq', 'research/requests');
+  git(main, clean, 'commit', '-q', '-m', 'no request');
+  git(main, clean, 'checkout', '-q', '--detach');
+  w.project = path.join(path.dirname(main), 'linked');
+  git(main, clean, 'worktree', 'add', '-q', w.project, 'main');
+  const names = lent(main);
+  assertEqual(names.GIT_INDEX_FILE, '.git/index', 'what git commit hands its editor in a main checkout');
+  assertEqual(JSON.stringify((await loop({ ...w, env: { ...clean, ...names } }).cycle()).notes), '[]', 'the pull of a linked worktree under the index of the main checkout');
+}, { periods: 3 });
+
+// Round 9, finding 3: a folder above the project renamed in letter case alone, on the disk or by a pull, which git on Windows and
+// macOS goes on tracking by its old spelling. The delivery named it as the disk does, so it left out every changed table - the
+// builder got a page and no row - and left the new files staged as deleted, for the operator's next commit to remove; an edit of
+// a tracked file did not hold a collection back; and the record of an answered request went by the old spelling, so each was
+// collected and paid for again.
+test('a project whose folder git spells in another letter case is delivered whole, and paid for once', async () => {
+  const w = world({ below: path.join('docs', 'one') });
+  const clean = { ...w.env };
+  respell(w, 'docs', 'Docs');
+  const status = () => git(w.top, clean, 'status', '--porcelain');
+  if (!takesAnyCase(w)) {   // two folders to git there, and nothing is collected over what it calls uncommitted
+    assertEqual((await loop(w).cycle()).requests[0].status, 'waiting', status());
+    return;
+  }
+  const sources = path.join(w.project, 'research', 'SOURCES.md');
+  const kept = readText(sources);
+  writeText(sources, `${kept}an unfinished edit\n`);
+  const held = (await loop(w).cycle()).requests[0];
+  assert(held.status === 'waiting' && /^research\/ has uncommitted changes/.test(held.detail), JSON.stringify(held));
+  assertEqual(w.calls(), 0, "a page was collected over the operator's edit");
+  writeText(sources, kept);
+
+  let refusals = 1;
+  const once = loop(w, (command, args) => (command === 'git' && args[0] === 'push' && refusals-- > 0 ? Promise.resolve({ code: 1, output: 'the push is refused once\n' }) : null));
+  assertEqual((await once.cycle()).requests[0].git, 'committed; push failed: the push is refused once');
+  respell(w, 'Docs', 'DOCS');
+  assertEqual((await loop(w).cycle()).requests[0].git, 'pushed', 'a panel started since, the folder renamed again');
+  const [contract, result] = ['DISCOVERY.md', 'requests/limit.result.json'].map((rel) => git(w.remote, clean, 'show', `main:docs/one/research/${rel}`));
+  assert(contract.includes(GOOD.fact) && JSON.parse(result).status === 'collected', `the builder has no row for the fact:\n${contract}`);
+  assertEqual(status(), '', 'left in the checkout');
+
+  respell(w, 'DOCS', 'docs');
+  const again = await loop(w).cycle();
+  assertEqual(JSON.stringify([again.requests[0].status, again.notes.length, w.calls()]), JSON.stringify(['collected', 0, 1]), 'renamed once more, the answered request was taken again');
+
+  // And a run the credits stopped goes on with what it left.
+  const stopped = world({ partial: true, below: path.join('docs', 'one') });
+  assertEqual((await loop(stopped).cycle()).requests[0].status, 'partial');
+  respell(stopped, 'docs', 'Docs');
+  const resumed = loop(stopped);
+  resumed.resume();
+  const after = await resumed.cycle();
+  assertEqual(stopped.calls(), 2, `a run left partial does not go on: ${JSON.stringify(after)}`);
+}, { periods: 4 });
+
+// The record itself: it goes by the folder's real path where the spelling is another, and by no other folder's.
+test("a result is this collector's by another spelling of the project's folder, and in no other folder", () => {
+  const env = { ...process.env, FETCHPROOF_CONFIG: path.join(tempDir('fp-git-trust-machine-'), 'config.json') };
+  const house = fs.realpathSync.native(tempDir('fp-git-trust-house-'));
+  const [project, link, copy] = ['project', 'link', 'copy'].map((name) => path.join(house, name));
+  for (const id of ['taken-in', 'waiting']) {
+    writeText(path.join(project, 'research', 'requests', `${id}.json`), JSON.stringify(GOOD));
+    writeResult(project, id, { status: 'collected', pages: 1, unknown: 'U-1' });
+  }
+  fs.symlinkSync(project, link, 'junction');
+  fs.cpSync(project, copy, { recursive: true });
+  recordTrustedResult(link, 'taken-in', env);
+  recordTrustedResult(link, 'waiting', env, { besideOnly: true });
+  for (const id of ['taken-in', 'waiting']) {
+    assertEqual(JSON.stringify([link, project, copy].map((dir) => isTrustedResult(dir, id, env))), '[true,true,false]', `${id}: under the spelling recorded, another, and in a copy`);
+  }
+  fs.rmSync(link);
+  assert(!isTrustedResult(project, 'taken-in', env), 'a record whose folder is not there was believed');
+});
+
+// Round 9, finding 11: three parts of the code above that no test held. By which names a shell chooses a repository, in any letter
+// case, as Windows reads a name; and, beside it, which index of its own is one (finding 1).
+test('the names by which a shell chooses a repository, and the index it has of its own, are known in any letter case', () => {
+  const { repositoryChosenBy, ownIndex } = core;
+  for (const [names, chosen] of [
+    [{ GIT_COMMON_DIR: 'x' }, ['GIT_COMMON_DIR']],
+    [{ git_dir: 'x', Git_Work_Tree: 'x' }, ['git_dir', 'Git_Work_Tree']],
+    [{ GIT_INDEX_FILE: 'x', GIT_OBJECT_DIRECTORY: 'x', GIT_PREFIX: 'x' }, []],
+  ]) assertEqual(JSON.stringify(repositoryChosenBy({ PATH: 'x', ...names })), JSON.stringify(chosen));
+  assert(typeof ownIndex === 'function', 'core.mjs does not tell an index git lent from the shell\'s own');
+  const top = tempDir('fp-git-trust-index-');
+  for (const file of ['mine', 'index.lock']) writeText(path.join(top, file), 'x');
+  for (const [value, stays] of [['mine', true], [path.join(top, 'mine'), true], ['index.lock', false], [path.join(top, 'gone'), false], ['.', false], ['', false]]) {
+    for (const name of ['GIT_INDEX_FILE', 'git_index_file']) assertEqual(name in ownIndex({ PATH: 'x', [name]: value }, top), stays, `${name}=${value}`);
+  }
+});
 
 // The phase-2 review of the tests and harness, round 8, 2026-12-24, finding 2: an operator whose git config hides untracked
 // files - `status.showUntrackedFiles=no`, git's own advice for a large work tree - had a new file of his in research/ taken for
@@ -454,7 +742,7 @@ test("a GIT_DIR that is not this project's is set aside where the project is in 
   assertEqual(theirs.now(), theirs.before, 'the repository GIT_DIR names changed');
   assertEqual(held(w.project), files, "the other repository's files were written into the project");
   const note = status.notes.at(-1) ?? '';
-  assert(/is not in a git repository; requests travel by git\. GIT_DIR, which the shell the panel was started from sets, was set aside/.test(note), JSON.stringify(status.notes));
+  assert(/ is not in a git repository; requests travel by git\. If the project's repository is the one GIT_DIR names in the shell the panel was started from, set GIT_WORK_TREE as a full path; if it is not, start the panel in a clone of it$/.test(note), JSON.stringify(status.notes));
   assertEqual(w.calls(), 0);
 });
 

@@ -228,7 +228,7 @@ const CHOOSING_NAMES = Object.freeze(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DI
  * repository is a folder's leaves the environment as it is (`repositoryOf`, lib/auto-collect.mjs; `askedOf`, lib/machine.mjs):
  * with the part taken out, a project whose index the shell keeps elsewhere waited for ever, and one whose objects it keeps
  * elsewhere was given a commit that shell's git could not read (the phase-2 review of the tests and harness, round 8,
- * 2026-12-24, finding 6).
+ * 2026-12-24, finding 6). An index git only lent is the exception (`ownIndex`).
  */
 export function repositoryChosenBy(env = process.env) {
   return Object.keys(env).filter((name) => CHOOSING_NAMES.includes(name.toUpperCase()));
@@ -244,6 +244,24 @@ export function repositoryChosenBy(env = process.env) {
 export function envWithout(names, env = process.env) {
   const gone = new Set(names);
   return Object.fromEntries(Object.entries(env).filter(([name]) => !gone.has(name.toUpperCase())));
+}
+
+/**
+ * `env` without an index git only lent: a GIT_INDEX_FILE, in any letter case, whose value ends in `.lock` or names no file. A
+ * relative value is read from `top`, the top of the work tree, as git reads it from any folder of one. `git commit -a` and
+ * `git commit <path>` hand their editor and their hooks such an index, and it is gone once the commit is over: a panel started in
+ * that editor's terminal read every file as deleted and waited for ever, and its pull left the builder's requests staged as
+ * deleted (the phase-2 review of the tests and harness, round 9, 2026-12-24, finding 1; ADR-0296).
+ */
+export function ownIndex(env, top) {
+  const lent = (name, value) => name.toUpperCase() === 'GIT_INDEX_FILE' && (value.endsWith('.lock') || !isRegularFile(path.resolve(top, value)));
+  return Object.fromEntries(Object.entries(env).filter(([name, value]) => !lent(name, String(value))));
+}
+
+/** Which of GIT_DIR and GIT_WORK_TREE `env` gives as no full path. By both in full, git says from any folder whose work tree it is. */
+export function notInFull(env) {
+  const given = new Map(Object.entries(env).map(([name, value]) => [name.toUpperCase(), String(value)]));
+  return ['GIT_DIR', 'GIT_WORK_TREE'].filter((name) => !path.isAbsolute(given.get(name) ?? ''));
 }
 
 /**
@@ -977,7 +995,7 @@ function isFolder(at) {
  * Whether the folder at `at`, as `lstat` calls it, went when asked: an empty one, or a junction. One that holds something
  * did not; nor did one a program holds, which on Windows is walked into only where the folder above lists it as a folder.
  */
-function emptyOrLink(at) {
+export function emptyOrLink(at) {
   try {
     fs.rmdirSync(at);
     return true;

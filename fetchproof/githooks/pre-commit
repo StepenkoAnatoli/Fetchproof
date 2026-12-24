@@ -524,7 +524,7 @@ command -v node >/dev/null 2>&1 || decide_without_gate "node is not on PATH"
 # (the suite rule, ADR-0120), and the suite takes minutes, not seconds: the default watchdog
 # would kill it and report an internal error on every such commit. So the checkout is
 # recognised here, by the same markers lib/gate.mjs uses, and the watchdog widened to the
-# suite's budget (SUITE_TIMEOUT_MS there, 65 minutes) plus the 120 s this hook gives a gate that
+# suite's budget (SUITE_TIMEOUT_MS there, 185 minutes) plus the 120 s this hook gives a gate that
 # runs no suite (GATE_REST_S there): the gate stops a suite that overruns and blocks it, before
 # this watchdog could kill it and leave the verdict to the posture (ADR-0142). An operator's
 # FETCHPROOF_GATE_TIMEOUT is theirs to set, and governs both layers: lib/gate.mjs gives the
@@ -548,7 +548,7 @@ kit_below_top() {
   done
 }
 if [ -z "$OPERATOR_TIMEOUT" ] && { kit_checkout_at "" || [ -n "$(kit_below_top)" ]; }; then
-  GATE_TIMEOUT=4020
+  GATE_TIMEOUT=11220
 fi
 
 # --- the watchdog -----------------------------------------------------------------

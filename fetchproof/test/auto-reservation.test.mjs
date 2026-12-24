@@ -86,13 +86,14 @@ test('Git failure notes quote the first fatal or error cause instead of the advi
       assertEqual(command, 'git', 'a failed pull must not start collection');
       calls.push(args);
       if (args[0] === 'rev-parse') return { code: 0, output: dir };
+      if (args[0] === 'config') return { code: 1, output: '' };
       assertEqual(args[0], 'pull');
       return { code: 1, output };
     };
     const collector = createAutoCollect({ project: () => dir, env, kitRoot: KIT_ROOT, exec });
     const status = await collector.cycle();
     assert(status.notes.some((note) => note.includes(`git pull did not run cleanly (${reason}); collection blocked`)), JSON.stringify(status.notes));
-    assertEqual(calls.length, 2, 'synchronization failure must block all further commands');
+    assertEqual(calls.map(([name]) => name).join(' '), 'rev-parse config pull', 'synchronization failure must block all further commands');
   }
 });
 

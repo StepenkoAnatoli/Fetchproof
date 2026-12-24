@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { PATHS, resolve, exists, isRegularFile, presence, readJson, readText, readTextOrAbsent, sha256File, tempBase, foldLineEndings, envWithout, askingGit, PATHSPEC_SWITCHES, REPOSITORY_NAMES, removeFile, removeTree, gitsShellMisreads } from './core.mjs';
+import { PATHS, resolve, exists, isRegularFile, presence, readJson, readText, readTextOrAbsent, sha256File, tempBase, foldLineEndings, envWithout, askingGit, PATHSPEC_SWITCHES, REPOSITORY_NAMES, removeFile, removeTree, emptyOrLink, gitsShellMisreads } from './core.mjs';
 import { GATE_MARKERS, TEMPLATE_DIR } from './scaffold.mjs';
 import { runPreflight, verdictContext, readGateState, fixCommand } from './preflight.mjs';
 import { readCorpus, ledgerOf, traceOf, rawPath } from './corpus.mjs';
@@ -378,12 +378,14 @@ export const SUITE_RULE = 'suite-green-before-commit';
 
 /**
  * The suite's budget (ADR-0142) is a backstop for a hang, never a forecast of a run. The default
- * is twice the slowest honest run measured on a supported host - 1825 s, the operator's Windows
- * PC, 2026-10-05 - rounded up to five minutes. It was 20 minutes, and that PC's green suite met
+ * is twice the slowest honest run measured on a supported host - 5470 s, the operator's Windows
+ * PC, 2026-11-26 - rounded up to five minutes. It was 20 minutes, and that PC's green suite met
  * it on every commit touching fetchproof/: a budget below an honest run blocks a green tree,
- * and the only way through it is the override the rule exists to make rare.
+ * and the only way through it is the override the rule exists to make rare. Then 65 minutes, by a
+ * run of half as many tests, and three of that PC's green runs took longer (the phase-2 review of
+ * the tests and harness, round 9, 2026-12-24, finding 10).
  */
-export const SUITE_TIMEOUT_MS = 65 * 60_000;
+export const SUITE_TIMEOUT_MS = 185 * 60_000;
 
 /**
  * The rest of the gate's allowance: what the hook's own default watchdog gives a gate that runs
@@ -554,8 +556,14 @@ function scratchInUse(dir) {
   }
 }
 
-/** Remove the scratch at `dir`, its .git last, and only once the rest is gone: what is left of it keeps what a sweep knows it by. */
+/**
+ * Remove the scratch at `dir`, its .git last, and only once the rest is gone: what is left of it keeps what a sweep knows it by.
+ * It is asked to go before it is read, as `removeTree` asks: a junction in its place, which `lstat` calls a folder where its target
+ * is spelled by the volume, goes alone, and one that is refused is left. Read first, the folder it led to was emptied (the phase-2
+ * review of the tests and harness, round 9, 2026-12-24, finding 5).
+ */
 function removeCommitScratch(dir) {
+  if (emptyOrLink(dir)) return;
   let held = false;
   for (const name of fs.readdirSync(dir)) {
     if (name === '.git') continue;

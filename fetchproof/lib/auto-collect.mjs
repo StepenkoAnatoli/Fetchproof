@@ -22,8 +22,8 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { parseJson, readTextOrAbsent, today, urlKey, writeJson, envWithout, askingGit, removeTree, PATHSPEC_SWITCHES, REPOSITORY_NAMES, repositoryChosenBy } from './core.mjs';
-import { collectionPolicy } from './machine.mjs';
+import { parseJson, readTextOrAbsent, today, urlKey, writeJson, envWithout, ownIndex, notInFull, isInside, askingGit, removeTree, PATHSPEC_SWITCHES, REPOSITORY_NAMES, repositoryChosenBy } from './core.mjs';
+import { collectionPolicy, ANY_CASE, tracksQuestion } from './machine.mjs';
 import { assertTablesWritable, readLedger } from './corpus.mjs';
 import { assertHeadersWritable } from './collect.mjs';
 import {
@@ -255,9 +255,15 @@ export function createAutoCollect({
   // environment holds, and its answer is what it wrote to standard output. A warning or a trace beside it was read as part
   // of the answer: the project's folder was not found, or a clean research/ read as uncommitted work (found beside the
   // phase-2 review of the tests and harness, round 6, 2026-12-23). An injected `exec` may give `output` alone.
-  const gitEnv = (from = cycleEnv) => askingGit(PATHSPEC_SWITCHES, from);
+  //
+  // Where git takes two letter cases of a name for one (`ANY_CASE`, asked once a cycle), so do the pathspecs. A folder renamed in
+  // letter case alone goes on in git by its old spelling, or by both: by the disk's, a delivery left out every changed table and
+  // its new files stood staged as deleted, for the operator's next commit to remove (round 9 of that review, 2026-12-24,
+  // finding 3; ADR-0296). A commit, a pull or a push is given no such switch, which its hooks would inherit.
+  let anyCase = false;
+  const gitEnv = (from = cycleEnv, args = []) => ({ ...askingGit(PATHSPEC_SWITCHES, from), ...(anyCase && args.includes('--') ? { GIT_ICASE_PATHSPECS: '1' } : {}) });
   const git = async (args, cwd) => {
-    const r = await exec('git', args, { cwd, env: gitEnv() });
+    const r = await exec('git', args, { cwd, env: gitEnv(cycleEnv, args) });
     return { ...r, stdout: r.stdout ?? r.output };
   };
 
@@ -276,9 +282,17 @@ export function createAutoCollect({
     return r.code === 0 ? canonical(path.resolve(cwd, String(r.stdout ?? r.output).trim())) : '';
   }
 
-  /** git's list of what it tracks under the project's research/, in the repository the environment `from` gives it there. */
-  const trackedResearch = (dir, from) => exec('git', ['ls-files', '--', 'research'], { cwd: dir, env: gitEnv(from) });
-  const lists = (r) => r.code === 0 && String(r.stdout ?? r.output).trim() !== '';
+  /** Whether git takes two letter cases of a name for one in the repository at `top`, under the environment `from`. */
+  async function anyCaseIn(top, from) {
+    const r = await exec('git', [...ANY_CASE], { cwd: top, env: gitEnv(from) });
+    return r.code === 0 && String(r.stdout ?? r.output).trim() === 'true';
+  }
+
+  /** Whether the repository at `top`, under the environment `from`, tracks the project at `dir` (`tracksQuestion`), or why git did not say. */
+  async function tracks(top, from, dir) {
+    const r = await exec('git', tracksQuestion(top, [dir], await anyCaseIn(top, from)), { cwd: top, env: gitEnv(from) });
+    return r.code === 0 ? { yes: String(r.stdout ?? r.output).trim() !== '' } : { yes: false, unread: gitReason(r.output) };
+  }
 
   /**
    * The repository the project at `dir` has its requests by - asked once, at the start of a cycle, with the environment the
@@ -287,38 +301,70 @@ export function createAutoCollect({
    * Where the shell chooses no repository (`repositoryChosenBy`) it is the one git finds from the project. Where it does, there
    * can be two. One is the shell's, where its work tree is this very folder; that is asked from another folder, as in the
    * project itself a GIT_DIR alone answers this folder whatever it names. The other is the one git finds without the shell's
-   * names. The shell's is taken, unless the other alone tracks the project's research/; the other only where it tracks it.
-   * Nothing is pulled, committed or pushed in a repository that is not taken.
+   * names, and where both are one store, it is that one. Of two, the shell's is taken where it tracks the project
+   * (`tracksQuestion`), else the other where that does; where neither is known to, none is. The shell's alone is taken as it is,
+   * the other alone only where it tracks the project. Nothing is pulled, committed or pushed in a repository that is not taken.
    *
    * The first rule asked git with the shell's names alone, and a panel started from a dotfiles shell collected into the
    * dotfiles repository (the phase-2 review of the tests and harness, round 7, 2026-12-23, finding 1). The second asked
    * without them first and took what it found, so a project whose store only the shell names was collected by any repository
-   * around it, to that one's remote, or paid for and not delivered (round 8, 2026-12-24, finding 1).
+   * around it, to that one's remote, or paid for and not delivered (round 8, 2026-12-24, finding 1). The third took any file of
+   * research/ for the project, and the shell's where neither tracked any: a private store laid over the folder was pulled and paid
+   * for (round 9, findings 2 and 4).
    *
    * `names` are the shell's where only they give the repository, for the one thing that is held back there, a new topic.
    */
   async function repositoryOf(dir) {
     const names = repositoryChosenBy(env);
     const without = names.length ? envWithout(REPOSITORY_NAMES, env) : env;
+    const taken = (top, from, by = []) => ({ top, env: ownIndex(from, top), names: by });
     const own = await topFrom(dir, without);
     if (own.truncated) { note('repository inspection was refused: Git output was truncated; inspect it manually'); return null; }
-    if (own.top && !names.length) return { top: own.top, env, names };
-    const given = names.length > 0 && (await topFrom(os.tmpdir(), env)).top === dir;
-    if (given && own.top === dir && (await storeFrom(dir, env)) === (await storeFrom(dir, without))) return { top: dir, env, names: [] };
-    const listed = own.top ? await trackedResearch(dir, without) : null;
-    const tracked = listed !== null && lists(listed);
-    if (given && !(tracked && !lists(await trackedResearch(dir, env)))) return { top: dir, env, names };
-    if (tracked) return { top: own.top, env: without, names: [] };
-    const said = gitReason(own.output);
-    const unstarted = said.startsWith('could not start git');
-    const why = listed ? `${dir} is in the repository at ${own.top}, ${listed.code === 0 ? "which tracks no file of this project's research/" : `whose list of files could not be read (${gitReason(listed.output)})`}`
-      : unstarted ? said
-        : /not a git repository/i.test(said) ? `${dir} is not in a git repository` : `git names no repository for ${dir} (${said})`;
-    const one = names.length === 1;
-    note(`${why}; requests travel by git${names.length && !unstarted
-      ? `. ${names.join(' and ')}, which the shell the panel was started from sets, ${one ? 'was set aside: asked from another folder, it does' : 'were set aside: asked from another folder, they do'} not give git this one as its work tree. `
-        + `If ${one ? 'it names' : 'they name'} this project's repository, set both GIT_DIR and GIT_WORK_TREE, as full paths; if not, start the panel from a shell without ${one ? 'it' : 'them'}` : ''}`);
+    if (own.top && !names.length) return taken(own.top, env);
+    const shells = names.length ? await topFrom(os.tmpdir(), env) : { top: '' };
+    const given = shells.top === dir;
+    if (given && !own.top) return taken(dir, env, names);
+    const stores = own.top ? [await storeFrom(dir, without), await storeFrom(dir, env)] : [];
+    if (stores[0] && stores[0] === stores[1]) return given && own.top === dir ? taken(dir, env) : taken(own.top, without);
+    const theirs = given ? await tracks(dir, ownIndex(env, dir), dir) : {};
+    if (theirs.yes) return taken(dir, env, names);
+    const its = own.top ? await tracks(own.top, without, dir) : {};
+    if (its.yes) return taken(own.top, without);
+    const unread = theirs.unread ? [stores[1], theirs.unread] : its.unread ? [stores[0], its.unread] : null;
+    note(noRepository(dir, names, { own, shells, given, store: stores[1], unread }));
     return null;
+  }
+
+  /**
+   * The note of a check that takes no repository for the project at `dir` (`repositoryOf`): what git answered, and the step that
+   * ends the wait. Which repository is the project's only the operator knows, so each that can be has a step of its own, and
+   * none asks for what is set already: a store named in full, of the folder above, was to be named in full, and with its work
+   * tree moved to the project, the change left to try, the next pull wrote into the wrong folder (the phase-2 review of the
+   * tests and harness, round 9, 2026-12-24, finding 8).
+   */
+  function noRepository(dir, names, { own, shells, given, store, unread }) {
+    const said = gitReason(own.output);
+    const without = names.length ? ` from a shell without ${names.join(' and ')}` : '';
+    const because = (found, step) => `${found}; requests travel by git. ${step}`;
+    if (said.startsWith('could not start git')) {
+      return because(said, process.platform === 'win32' && dir.length > 258 ? 'Move the project to a shorter path' : 'Start the panel from a shell that finds git');
+    }
+    if (unread) return because(`git could not list what ${unread[0]} tracks (${unread[1]})`, 'Once it can, the next check goes on');
+    if (!own.top && !/not a git repository/i.test(said)) return because(`git names no repository for ${dir} (${said})`, `Once git status typed there${without} answers, the next check goes on`);
+    const theirs = `the one ${names.join(' and ')} ${names.length === 1 ? 'names' : 'name'} in the shell the panel was started from`;
+    const lacks = notInFull(env);
+    const tree = lacks.length && shells.top === canonical(os.tmpdir()) ? '' : shells.top;
+    const butFor = tree && isInside(tree, dir) ? ` but for ${theirs}, ${tree}, below whose top no project is collected` : '';
+    const could = [];
+    const bring = 'pull its research/ there, or commit and push it,';
+    if (own.top) could.push(`${given ? `the one at ${own.top}` : 'that one'}, ${bring}${without}`);
+    if (given) could.push(`${theirs}, ${store}, ${bring} from that shell`);
+    else if (names.length && !tree) could.push(`${theirs}, ${lacks.length ? `set ${lacks.join(' and ')} as ${lacks.length === 1 ? 'a full path' : 'full paths'}` : `set right what git says of it: ${gitReason(shells.output)}`}`);
+    return because(given ? `${dir} is in two repositories, and neither tracks its research/DISCOVERY.md or a request`
+      : own.top ? `${dir} is in the repository at ${own.top}, which tracks neither its research/DISCOVERY.md nor a request`
+        : `${dir} is not in a git repository${butFor}`,
+    could.length ? `If the project's repository is ${could.join('; if it is ')}; if it is ${could.length === 1 ? 'not' : 'neither'}, start the panel in a clone of it`
+      : "Start the panel in a clone of the project's repository");
   }
 
   // git reports the top level by its final path; the project may arrive by another spelling
@@ -355,7 +401,8 @@ export function createAutoCollect({
         const changed = await git(['diff-tree', '--no-commit-id', '--name-only', '-r', '-z', 'HEAD'], top);
         if (changed.truncated) return 'could not inspect pending commit paths: Git output was truncated; deliver manually';
         if (changed.code !== 0) return `could not inspect pending delivery commit: ${gitReason(changed.output)}`;
-        const allowed = changed.stdout.split('\0').filter(Boolean).every((file) => paths.some((base) => (
+        const spelled = (name) => (anyCase ? name.toLowerCase() : name);
+        const allowed = changed.stdout.split('\0').filter(Boolean).map(spelled).every((file) => paths.map(spelled).some((base) => (
           file === base || file.startsWith(`${base.replace(/\/$/, '')}/`)
         )));
         if (!allowed) return 'the pending auto-collect commit contains paths outside this request; push it manually';
@@ -365,8 +412,7 @@ export function createAutoCollect({
       if (pushOnly) return 'delivery blocked: no delivery commit is ahead of the upstream; inspect it manually';
     }
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fetchproof-autocollect-index-'));
-    const indexEnv = { ...gitEnv(), GIT_INDEX_FILE: path.join(scratch, 'index') };
-    const isolatedGit = (args) => exec('git', args, { cwd: top, env: indexEnv });
+    const isolatedGit = (args) => exec('git', args, { cwd: top, env: { ...gitEnv(cycleEnv, args), GIT_INDEX_FILE: path.join(scratch, 'index') } });
     try {
       const initialized = await isolatedGit(['read-tree', 'HEAD']);
       if (initialized.code !== 0) return `could not initialize isolated git index: ${gitReason(initialized.output)}`;
@@ -575,8 +621,10 @@ export function createAutoCollect({
       const safe = await requestTopicTarget(top, target, settings.topicsFolder, item.id);
       if (safe.problem) throw new Error(safe.problem);
       target = safe.target;
-    } else if (target !== path.resolve(dir)) {
-      throw new Error('partial request target does not match this project');
+    } else {
+      // By real path: the result of a run before the folder was renamed in letter case names it as it was spelled then.
+      target = canonical(target);
+      if (target !== dir) throw new Error('partial request target does not match this project');
     }
     if (!fs.existsSync(path.join(target, `${REQUESTS_DIR}/${item.id}.plan.json`))) {
       throw new Error('partial request plan is missing');
@@ -1095,8 +1143,9 @@ export function createAutoCollect({
       if (!repository) return status();
       const { top } = repository;
       cycleEnv = repository.env;
-      // A clean shell finds no repository here and collects nothing, so a new topic waits, and one collected before is not
-      // delivered: its folder and its captures would be committed on the shell's word alone (ADR-0296).
+      anyCase = await anyCaseIn(top, cycleEnv);
+      // A clean shell does not find this repository here, so a new topic waits, and one collected before is not delivered: its
+      // folder and its captures would be committed on the shell's word alone (ADR-0296).
       const heldTopic = repository.names.length ? NAMED_REPOSITORY(repository.names) : '';
       const pulled = await git(['pull', '--ff-only'], top);
       if (pulled.code !== 0) note(`git pull did not run cleanly (${gitReason(pulled.output)}); collection blocked until synchronization succeeds`);
@@ -1153,13 +1202,14 @@ export function createAutoCollect({
             if (heldDelivery) { runs.set(key, { git: heldDelivery }); continue; }
             let pendingPaths = [resultRelative];
             if (typeof item.result.project === 'string' && ['collected', 'failed', 'refused'].includes(item.result.status)) {
-              const target = path.resolve(top, item.result.project);
+              const written = path.resolve(top, item.result.project);
+              const target = canonical(written);
               const settings = readAutoCollect(env).settings;
               const safe = item.request?.topic
                 ? settings.topicsFolder
-                  ? await requestTopicTarget(top, target, settings.topicsFolder, item.id)
+                  ? await requestTopicTarget(top, written, settings.topicsFolder, item.id)
                   : { target: '', problem: 'no approved topic folder is configured' }
-                : { target: target === path.resolve(dir) ? target : '', problem: '' };
+                : { target: target === dir ? target : '', problem: '' };
               if (!safe.problem && safe.target && path.resolve(safe.target) === target) {
                 pendingPaths = collectionPaths(top, dir, target);
               }
@@ -1296,8 +1346,9 @@ export function createAutoCollect({
           continue;
         }
         // Untracked files are asked for by name: the commit takes them, and `status.showUntrackedFiles=no` hid them (round 8 of
-        // the phase-2 review of the tests and harness, 2026-12-24, finding 2).
-        const dirty = await git(['status', '--porcelain', '--untracked-files=normal', '--', '.'], path.join(dir, 'research'));
+        // the phase-2 review of the tests and harness, 2026-12-24, finding 2). Asked from the top: git reads the folder it is asked in
+        // by exact case, whatever its pathspecs do.
+        const dirty = await git(['status', '--porcelain', '--untracked-files=normal', '--', path.posix.join(relTo(top, dir), 'research')], top);
         if (dirty.truncated) {
           runs.set(key, { status: 'waiting', detail: 'collection blocked: Git output was truncated while inspecting research/; inspect it manually' });
           continue;

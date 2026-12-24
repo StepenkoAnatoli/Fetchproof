@@ -386,6 +386,13 @@ test("a relative FETCHPROOF_CONFIG is read in the project's own repository, whic
   const kept = project('around', 'kept');
   run(['init', '-q'], path.join(base, 'around'));
   const store = apart('kept.git', kept, 'docs/a.txt');
+  // A second store laid over a project whose repository tracks it, below that one's top: it is the nearer, and not the project's
+  // (round 9, 2026-12-24, finding 9).
+  const below = project('mono', 'app');
+  writeText(path.join(base, 'mono', 'fp.json'), '{"role":"builder"}');
+  writeText(path.join(below, 'research', 'DISCOVERY.md'), '# A contract\n');
+  for (const args of [['init', '-q'], ['add', '-A'], ['commit', '-q', '-m', 'one']]) run(args, path.join(base, 'mono'));
+  const second = apart('second.git', below, 'docs/a.txt');
   const probe = `import(${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib', 'machine.mjs')).href)}).then((m) => { process.stdout.write(m.configPath({ FETCHPROOF_CONFIG: 'fp.json' })); });`;
   for (const [shell, names, cwd, dir] of [
     ['a dotfiles shell', dotfiles, own, own],
@@ -396,6 +403,8 @@ test("a relative FETCHPROOF_CONFIG is read in the project's own repository, whic
     ['the same shell, one folder down', store, path.join(kept, 'docs'), kept],
     ['one that names it by GIT_DIR alone', { GIT_DIR: store.GIT_DIR }, kept, kept],
     ['one that names it by a relative path', { ...store, GIT_DIR: path.relative(kept, store.GIT_DIR) }, kept, kept],
+    ["the shell of a second store over the project's folder", second, below, path.join(base, 'mono')],
+    ['the same shell, one folder down', second, path.join(below, 'docs'), path.join(base, 'mono')],
   ]) {
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', cwd, windowsHide: true, env: { ...env, ...names } });
     assert.equal(r.status, 0, r.stderr);
@@ -412,7 +421,7 @@ test("a relative FETCHPROOF_CONFIG is read in the project's own repository, whic
   for (const [dir, names] of [[plain, dotfiles], [own, dotfiles], [own, { GIT_DIR: dotfiles.GIT_DIR }]]) {
     assert.equal(localHooksPathOverride(dir, { env: { ...env, ...names } }), null, `${path.basename(dir)}, by ${Object.keys(names).join(' and ')}`);
   }
-});
+}, { periods: 2 });
 
 // The retired flat `"claudeGate": "hard-block"`, renamed by hand to `"editGate": "hard-block"`,
 // has no mode to read; it resolved to `ask` with nothing named (ADR-0121, ADR-0180).

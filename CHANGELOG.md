@@ -5,6 +5,22 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a panel started from the terminal of a commit's editor no longer stages every new request as deleted; a
+  project in a folder renamed in letter case alone is delivered whole and paid for once; a private store laid over a
+  project's folder is no longer taken for the project's; a check that waits says a step that ends the wait; and the
+  sweep before a kit commit leaves alone what a link with a scratch's name leads to** (the phase-2 review of the tests
+  and harness, round 9, 2026-12-24, findings 1 to 11; ADR-0123, ADR-0142, ADR-0183, ADR-0296 and ADR-0297 amended).
+  `git commit -a` and `git commit <path>` lend their editor an index that is gone once the commit is over; a panel
+  started there read every file by it. Where the shell names a repository, a repository is known for the project's by
+  `research/DISCOVERY.md` or a request it tracks, where any file of `research/` did: of two over one folder it is the
+  one that alone tracks the project, and the shell's where both do; where neither does the requests wait, where the
+  shell's was pulled at every check. A relative `FETCHPROOF_CONFIG` and doctor's gate section go by the same rule. On a
+  disk that ignores letter case, git may spell a folder otherwise than the disk does: a delivery left the changed tables
+  out and staged its new files as deleted, and the request was collected again. The commit gate allows the kit's suite
+  185 minutes, where it allowed 65 and three green commits had taken longer; its watchdog in the kit's checkout is
+  11220 s. Beyond that, the verdicts of preflight and of the gates move only under a shell that lays a second store over
+  the project's folder: where a relative `FETCHPROOF_CONFIG` meets it, and in `--strict`'s
+  `gate-integrity/local-hooks-path`. Seven tests more, offline.
 - **Fixed: a search the kit refuses for its text is named to be reworded, under no command; a SerpAPI search that
   finds nothing is an answer; the remedy for a stale citation keeps the page's grade, and says where the last refresh
   was refused; searches set to a provider that cannot run are refused before the run; and the pages, the collectors'
