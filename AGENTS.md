@@ -296,7 +296,8 @@ That decision is the operator's, not the agent's: report the balance and the unc
 pages, and ask whether to top up or to finish on the free transports with `--fallback`.
 Never pass `--fallback` on your own initiative. A run that leaves pages or searches - stopped, over
 its budget, or with a search that got no answer - names the command for them; after a stop, run it
-once the operator has decided.
+once the operator has decided. A search it cannot ask as written it names apart: reword it in the
+plan.
 
 Write the one-page handoff for a builder in `research/BRIEF.md` when discovery is done -
 that file is the phase-1 deliverable and the only thing phase 2 is required to read.

@@ -482,6 +482,21 @@ test('a map drafted after every search failed says so, and names the failure', (
   assert.ok(!/run without `--dry-run`/.test(map), 'the map blames a dry run that never happened');
 });
 
+// The phase-2 review of the docs, round 5, 2026-12-24, finding 1's class: every search of a topic the kit refuses for its text - a
+// quoted phrase or a parenthesis on Windows, a leading "-" anywhere - was an outage to the map and the summary, "re-run once the
+// provider answers", and each re-run refused it again.
+test('a map whose every search was refused for its text asks for another topic, not for another run of this one', () => {
+  const only = (refuses) => ({ ...failing('HTTP 503'), search: (query) => (refuses(query)
+    ? { ok: false, query, textRefused: true, results: [], error: 'reword it' } : { ok: false, query, results: [], error: 'HTTP 503' }) });
+  const drafted = (adapter) => { const dir = makeProject(); const out = decompose(dir, { topic: 'Example', adapter }); return `${readText(resolve(dir, PATHS.map))}\n${searchSummary(out)}`; };
+  const refused = drafted(only(() => true));
+  assert.equal(refused.match(/reword the topic, then re-run/g)?.length, 2, refused);
+  assert.doesNotMatch(refused, /once the provider answers/);
+  const some = drafted(only((query) => query === 'Example'));
+  assert.equal(some.match(/re-run once the provider answers/gi)?.length, 2, some);
+  assert.doesNotMatch(some, /reword the topic/);
+});
+
 test('a quiet topic and a dry run are still told apart from an outage', () => {
   const quiet = makeProject();
   decompose(quiet, { topic: 'Example', adapter: stubAdapter([]) });

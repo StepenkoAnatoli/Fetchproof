@@ -5,6 +5,33 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a search the kit refuses for its text is named to be reworded, under no command; a SerpAPI search that
+  finds nothing is an answer; the remedy for a stale citation keeps the page's grade, and says where the last refresh
+  was refused; searches set to a provider that cannot run are refused before the run; and the pages, the collectors'
+  workflows, the map and the ADRs say from when a closed fact is checked again, what a run with no page failed for,
+  and what the website route needs** (the phase-2 review of the docs, round 5, 2026-12-24, findings 1 to 16, and what
+  was seen beside them; ADR-0095 and ADR-0129 amended, a note in ADR-0033). Since the entry of round 4 below, a run
+  names each search with no answer as left. One that the kit refuses for its text - a quoted phrase on Windows, where
+  the CLI is npm's `.cmd` shim, or a leading `-` - was among them, and the command printed for it had it refused again
+  on every run. It is named apart, with the reason; and what a failed search failed for is printed before the command
+  that asks it again. SerpAPI answers a question Google has no results for with an `error` beside the status
+  "Success": read as a failure, it was bought again by each run, and the kit's meter did not count it. Preflight's
+  warning on an old citation asked for the page's URL in the plan's `urls`, where an entry with no type is `P`: a page
+  graded S or L came back as a primary source, and the warning on it was gone. The warning prints the whole entry,
+  with the type of the row, to add, or to change where the plan gives the page another type; and of a page whose last
+  refresh was refused, or found it gone, it says so, where the flag it named left the page alone. A stopped run no
+  longer says that `--fallback` sends the searches of SerpAPI or SearXNG to http-keyless. `decompose.mjs`, and
+  `research.mjs` where the plan has queries, refuse to run with searches set to `firecrawl-cli` and no CLI or no
+  login, or to a SearXNG address that is no http(s) URL, where every search failed; `doctor` says so too, and no
+  longer that a collector whose searches are set to the CLI does not need it. In the GitHub collector's log a run no
+  longer asks for a prior, nor ends with preflight, by their paths on the runner, where nobody can run them. The
+  previews of both collectors name the fallback the run has, and a run that recorded no page fails with that, where
+  the step said to collect here and push. A builder is told that a request without `unknown` has a closed fact checked
+  again once its capture is older than the plan's `refreshDays`, and to ask for a `freshness-recheck` until then: such
+  a request fetched nothing and was answered "collected". README says that the review after a run on GitHub needs the
+  kit, that README-FIRST.md is in the ZIP inside the download, and that a page collected again fails its old citation,
+  changed or not. Preflight's, the commit gate's and the edit gate's verdicts do not move; `doctor`'s lines on such a
+  provider go from pass to info. Fifteen tests more, offline.
 - **Fixed: a project whose git store only the shell names is collected by that store, and not by a repository around
   it; auto-collect waits for an unfinished file in `research/` that git's config hides; under a shell set up for
   dotfiles a relative `FETCHPROOF_CONFIG` and doctor's gate section are of the project's own repository; a temp folder
@@ -25,8 +52,9 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   path holds an apostrophe that TEMP does not show - Windows' short name for `Patrick O'Brien` - where a red run named
   tests that pass by hand and no cause. A machine that slept during a run had its scratch emptied by the next kit
   commit's sweep, and a green commit was refused; the files of a stopped run, and the empty folder of its scratch, are
-  swept after a day as well. Preflight's and the edit gate's verdicts move only where a relative `FETCHPROOF_CONFIG`
-  meets such a shell. Nineteen tests more, offline.
+  swept after a day as well. Preflight's and the edit gate's verdicts move only under such a shell: where a relative
+  `FETCHPROOF_CONFIG` meets it, and in `--strict`'s `gate-integrity/local-hooks-path`, which reads the project's own
+  `core.hooksPath` now. Nineteen tests more, offline.
 - **Fixed: a run says what it left whatever kept a search from its answer, and its plan asks no answered question again;
   the remedy for a stale citation reaches the page; a refused token is named; and the pages, the workflows, the map and
   the ADRs say what holds of a reviewed package, a second run, a new project's folder and the tools that set a hooks

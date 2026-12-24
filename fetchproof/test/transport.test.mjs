@@ -145,6 +145,27 @@ test('a Windows .cmd shim validates every argument and REFUSES rather than re-qu
   assert.match(hostile.remedy, /http-keyless/, 'the interpreter-free escape hatch is named');
 });
 
+// The phase-2 review of the docs, round 5, 2026-12-24, finding 1: a quoted phrase in a planned query is refused on this route before
+// the CLI is started, and the run's words had it asked again, as written, for ever. The refusal is marked and says what to leave
+// out; the same text on a route with no shim is asked, and a search that failed is no refusal.
+test('a search refused on the Windows shim route is marked as refused for its text, and says what to leave out', () => {
+  const dir = tempDir('fetchproof-bin-');
+  fs.writeFileSync(path.join(dir, 'firecrawl.cmd'), '@echo off\r\n');
+  const spawned = [];
+  const env = { PATH: dir, PATHEXT: '.CMD', ComSpec: 'cmd.exe' };
+  const ask = (query, answer = { status: 0, stdout: '{"success":true,"data":{"web":[]}}', stderr: '' }) => firecrawl.search(query, {
+    env, platform: 'win32', spawn: (file, args) => { spawned.push(args); return answer; } });
+  for (const query of ['"rate limits" free plan', 'rate limits (free plan)', 'terms & conditions', '50% uptime', 'a|b', 'a <b>', 'a^b', `a ${String.fromCharCode(96)}b`, 'a\tb', 'a\nb']) {
+    const refused = ask(query);
+    assert.deepEqual([refused.ok, refused.textRefused, refused.query], [false, true, query]);
+    assert.ok(refused.error.endsWith('leave out % & | < > ^ ( ) ", backticks, tabs and line breaks'), refused.error);
+  }
+  assert.deepEqual(spawned, [], 'a refused text reached cmd.exe');
+  assert.equal(ask('rate limits free plan').ok, true);
+  assert.equal(ask('rate limits free plan', { status: 1, stdout: '', stderr: 'Error: Unauthorized' }).textRefused, undefined, 'a failed search is not a refused text');
+  assert.equal(firecrawl.search('"rate limits"', { env: { PATH: tempDir('fetchproof-none-') }, platform: 'win32' }).textRefused, undefined, 'nor is one with no CLI to ask');
+});
+
 test('the named cost: a percent-encoded URL is refused on the Windows shim route', () => {
   const dir = tempDir('fetchproof-bin-');
   fs.writeFileSync(path.join(dir, 'firecrawl.cmd'), '@echo off\r\n');
@@ -1298,6 +1319,24 @@ test('a search provider named by flag, environment or machine config is marked e
   assert.equal(selectSearch({ env: url, config: { searchTransport: 'searxng' }, probe }).explicit, true);
   assert.notEqual(selectSearch({ env: {}, config: {}, probe }).explicit, true);
   assert.notEqual(selectSearch({ env: { SERPAPI_API_KEY: ['4', '7'].join('') + 'd'.repeat(62) }, config: {}, probe }).explicit, true);
+});
+
+// The phase-2 review of the docs, round 5, 2026-12-24, finding 12: the CLI is asked for its state where it is the provider named, with the
+// probe the caller gave, and nowhere else.
+test('a selection asks for the Firecrawl CLI\'s state where the searches are set to it by name, and only there', () => {
+  let asked = 0;
+  const probe = () => { asked += 1; return { installed: false, authenticated: false, version: null, credits: null }; };
+  const pick = (explicitSearch) => selectTransport({ explicit: 'http-keyless', explicitSearch, env: {}, config: {}, probe }).search;
+  assert.equal(pick('http-keyless').notReady, '');
+  assert.equal(pick('').name, 'http-keyless');
+  assert.equal(asked, 0, 'a route that does not use the CLI asked for its state');
+  assert.match(pick('firecrawl-cli').notReady, /^firecrawl-cli was selected by --search-transport, but the Firecrawl CLI is not on PATH\./);
+  assert.equal(asked, 1);
+  // A status check that says "Not authenticated" and one that exits with an error are read as one state, so the words hold for both.
+  for (const status of [{ ok: true, authenticated: false }, { ok: false, authenticated: false, error: 'the configuration file could not be read' }]) {
+    const said = selectSearch({ explicit: 'firecrawl-cli', env: {}, config: {}, probe: () => probeFirecrawl({ cache: false, cliVersion: () => '1.25.3', status: () => status }) }).notReady;
+    assert.match(said, /^firecrawl-cli was selected by --search-transport, but the Firecrawl CLI does not say that it is logged in\b.* Run firecrawl --status to see what it says, and firecrawl login if /);
+  }
 });
 
 // Found 2026-09-27: four decompose searches cost about 7 credits and one plan query about 2,

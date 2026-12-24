@@ -373,8 +373,7 @@ jobs:
         run: |
           if [ -z "${FIRECRAWL_API_KEY:-}" ]; then
             echo "::error::FIRECRAWL_API_KEY is not set for the research-collection environment"
-            echo "This collector has no keyless route on purpose: a beginner asking for research"
-            echo "should get the metered quality or a clear refusal, not a silently worse corpus."
+            echo "Without a key this collector refuses: no keyless route stands in for a missing credential."
             echo "Fix: Settings > Environments > research-collection > Environment secrets."
             exit 1
           fi
@@ -582,7 +581,8 @@ jobs:
           else
             echo "search side: no SerpAPI key, so each search is asked of Firecrawl and spends its credits"
           fi
-          node "$KIT/bin/research.mjs" --dry-run --depth "$DEPTH"
+          # With --fallback, as the run below: the log said "fallback: none" of a run that has one.
+          node "$KIT/bin/research.mjs" --dry-run --depth "$DEPTH" --fallback
           # NOT --max-scrapes: research.mjs has no such flag and silently ignored it until
           # 2026-09-22. The page bound is real and is set above, as plan.maxScrapes.
           # --fallback: nobody is here to decide when the credits run out, so the rest of
@@ -600,6 +600,12 @@ jobs:
         run: |
           set -e
           cd "$SCRATCH"
+          # Searches that found nothing, or all failed, leave no ledger entry. This step fails then, and says why: handoff's
+          # advice for it is to collect here and push, and the line below it is that the corpus did not arrive whole.
+          if [ ! -s research/raw/.fetches.jsonl ]; then
+            echo "::error::the run collected no page: the collect step's log says what each search and page gave"
+            exit 1
+          fi
           if ! node "$KIT/bin/handoff.mjs"; then
             echo "::error::handoff failed: the collected corpus did not arrive whole"
             exit 1

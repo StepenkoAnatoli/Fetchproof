@@ -52,6 +52,11 @@ function instanceUrl(value) {
   } catch { return null; }
 }
 
+/** Why an address is no instance's, in words, or ''. The one rule of `search` and of the selection that says so before a run (`selectSearch`). */
+export function addressProblem(instance) {
+  return instanceUrl(instance) ? '' : `${URL_ENV}/${CONFIG_KEY} must be an http(s) URL; got "${shownInstance(instance)}"`;
+}
+
 /**
  * The instance as it may be shown: the credential in it - the whole of what stands before the
  * host's `@`, whatever its shape - replaced by `***`. An instance behind basic auth is written
@@ -177,9 +182,8 @@ export function search(query, {
   const instance = readUrl({ env, config: config === undefined ? loadConfig(env) : config });
   const base = { query: text, results: [], cmd: command(text), provider: name };
   if (!instance) return { ok: false, ...base, error: NOT_CONFIGURED };
-  if (!instanceUrl(instance)) {
-    return { ok: false, ...base, error: `${URL_ENV}/${CONFIG_KEY} must be an http(s) URL; got "${shownInstance(instance)}"` };
-  }
+  const problem = addressProblem(instance);
+  if (problem) return { ok: false, ...base, error: problem };
 
   const answer = job({ kind: 'searxng-search', query: text, instance, timeout }, { timeout, env });
   if (!answer?.ok) return { ok: false, ...base, error: explain(answer ?? {}, instance) };

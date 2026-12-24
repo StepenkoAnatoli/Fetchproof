@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { test, describe, assert, tempDir, fs, path, KIT_ROOT } from './harness.mjs';
 import { scaffoldProject } from '../lib/scaffold.mjs';
-import { runResearch, searchUsage, searchSummaryLine, matchesQuery, queryTerms, isPreferred, FREE_TIER_PER_HOUR, FREE_TIER_PER_MONTH } from '../lib/research-run.mjs';
+import { runResearch, searchUsage, searchSummaryLine, restLines, matchesQuery, queryTerms, isPreferred, FREE_TIER_PER_HOUR, FREE_TIER_PER_MONTH } from '../lib/research-run.mjs';
 import { decompose, searchSummary } from '../lib/decompose.mjs';
 import * as serpapi from '../lib/serpapi.mjs';
 import { readLedger, readCorpus } from '../lib/corpus.mjs';
@@ -484,6 +484,15 @@ test('RR-7: a partial failure is reported beside the successes, and plurals are 
   assert.doesNotMatch(line, /firecrawl/, 'the line is about the search meter only');
 });
 
+// The phase-2 review of the docs, round 5, 2026-12-24, finding 13: with the credits gone the failures are those of the route that
+// searched in the account's place, and a summary that left them out passed every test.
+test('RR-7: after a switch the line names the failures of the route that searched in its place', () => {
+  const run = { searchesUsed: 1, searchesAnswered: { 'firecrawl-cli': 1 }, searchTransport: 'firecrawl-cli', searchFailuresOn: { 'http-keyless': 2 } };
+  const said = 'searches   1 on firecrawl-cli - 2 attempts failed on http-keyless, reasons in research/raw/.failures.jsonl';
+  assert.equal(searchSummaryLine({ ...run, fellBack: { from: 'firecrawl-cli', to: 'browser', searches: 'http-keyless' } }), said, 'the browser does not search');
+  assert.equal(searchSummaryLine({ ...run, fellBack: { from: 'firecrawl-cli', to: 'http-keyless' } }), said);
+});
+
 test('RR-7: a clean run prints exactly the line it always printed', () => {
   assert.equal(searchSummaryLine({ searchesUsed: 4, searchTransport: 'serpapi', searchFailuresOn: {} }), 'searches   4 on serpapi');
   assert.equal(searchSummaryLine({ searchesUsed: 4, searchTransport: 'serpapi' }), 'searches   4 on serpapi',
@@ -884,6 +893,26 @@ test('RR-8: each search says what it found, and one that found nothing is record
   const found = [];
   runResearch(project(), { adapter: fetchStub(), searchAdapter: searchStub(), plan: plan(), log: (l) => found.push(l) });
   assert.ok(found.some((l) => /found 1\b/.test(l)), `a search that found something is not reported:\n${found.join('\n')}`);
+});
+
+// The phase-2 review of the docs, round 5, 2026-12-24, finding 3: SerpAPI's answer to a search Google has nothing for carries an
+// `error` beside the status "Success". Read as a failure, it was left, and the command printed for it bought the same answer again,
+// which the kit's meter did not count. The meter, the failure log, a merge and the words treat it as any other empty answer.
+test('RR-8: a SerpAPI search with no results is answered: counted once, logged as empty, and not left', () => {
+  const payload = { search_metadata: { id: 'x', status: 'Success' }, search_information: { organic_results_state: 'Fully empty' }, error: "Google hasn't returned any results for this query." };
+  const serp = { name: 'serpapi', search: (query, opts) => serpapi.search(query, { ...opts, key: 'k'.repeat(64), job: () => ({ ok: true, statusCode: 200, payload }) }) };
+  const go = (searchers) => {
+    const root = project();
+    const lines = [];
+    const run = runResearch(root, { adapter: fetchStub(), searchAdapter: serp, searchAdapters: searchers, searchExplicit: !searchers, plan: plan(), log: (l) => lines.push(l) });
+    return { run, lines, log: jsonLines(root, '.failures.jsonl').map((row) => row.op), left: restLines(run, plan()), summary: searchSummaryLine(run) };
+  };
+  const alone = go(null);
+  assert.deepEqual([alone.run.searchesOn, alone.run.searchFailures, alone.log, alone.left], [{ serpapi: 1 }, 0, ['search-empty'], '']);
+  assert.ok(alone.lines.includes('  search found nothing: a query (serpapi)'), alone.lines.join('\n'));
+  assert.equal(alone.summary, 'searches   1 on serpapi');
+  const merged = go([serp, searchStub({ name: 'other' })]);
+  assert.deepEqual([merged.run.searchesOn, merged.run.searchFailures, merged.log, merged.left, merged.run.collected], [{ serpapi: 1, other: 1 }, 0, [], '', 1]);
 });
 
 // Found 2026-09-27: SerpAPI returned only generic "postgres" pages (home page, Reddit,

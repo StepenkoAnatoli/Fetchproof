@@ -111,7 +111,7 @@ if (!spends) {
   // An explicit search provider that cannot run is refused here too, as the real run refuses
   // it (#311): the preview named searches on it that would never happen, and exited 0.
   if (chosen?.search.notReady) {
-    process.stderr.write(`${chosen.search.notReady}\n`);
+    process.stderr.write(`${printableLine(chosen.search.notReady)}\n`);
     process.exit(2);
   }
 }
@@ -131,7 +131,7 @@ if (spends) {
     // without this, each search failed and fell back to the fetch provider's own search,
     // which on Firecrawl spends credits (found 2026-09-30).
     if (chosen.search.notReady) {
-      process.stderr.write(`${chosen.search.notReady}\n`);
+      process.stderr.write(`${printableLine(chosen.search.notReady)}\n`);
       process.exit(2);
     }
     process.stdout.write(`transport: ${chosen.name} - ${chosen.why}\n`);

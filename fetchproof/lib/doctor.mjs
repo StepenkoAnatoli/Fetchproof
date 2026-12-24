@@ -236,7 +236,11 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
   // Nothing chosen stays a fail: that is the silent degradation this check exists to catch.
   const chosen = env.FETCHPROOF_TRANSPORT || loadConfig(env).transport || '';
   const keylessByChoice = role !== 'builder' && chosen && chosen !== 'firecrawl-cli';
-  const firecrawlSeverity = role === 'builder' || keylessByChoice ? 'pass' : 'fail';
+  // Both sides are asked before a collector is told that it does not need the CLI: its searches can be set to it alone (the
+  // phase-2 review of the docs, round 5, 2026-12-24, finding 12). Said, not failed, as `search-transport` below says it.
+  const searchesOnIt = (env.FETCHPROOF_SEARCH_TRANSPORT || loadConfig(env).searchTransport || '') === 'firecrawl-cli';
+  const byChoice = `${chosen} was chosen${searchesOnIt ? ' to fetch, but searches are set to firecrawl-cli' : ' - this collector does not need it'}`;
+  const firecrawlSeverity = role === 'builder' ? 'pass' : !keylessByChoice ? 'fail' : searchesOnIt ? 'info' : 'pass';
   // The no-account route is named beside the Firecrawl fix, as the SETTING that makes this
   // check pass (ADR-0095) - a per-run --transport flag would leave doctor red next time.
   const keylessRoute = `or collect without an account: set "transport": "http-keyless" in ${configPath(env)}`;
@@ -245,7 +249,7 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
       role === 'builder'
         ? 'the Firecrawl CLI is absent, which is expected on a builder - this machine does not collect'
         : keylessByChoice
-          ? `the Firecrawl CLI is absent, and ${chosen} was chosen - this collector does not need it`
+          ? `the Firecrawl CLI is absent, and ${byChoice}`
           : 'the Firecrawl CLI is not on PATH',
       role === 'builder' || keylessByChoice ? '' : `npm install -g ${cliInstallSpec()}   (${keylessRoute})`));
   } else {
@@ -267,7 +271,7 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
         role === 'builder'
           ? `${unknown} - which does not matter on a builder, as this machine does not collect`
           : keylessByChoice
-            ? `${unknown} - and ${chosen} was chosen, so this collector does not need it`
+            ? `${unknown} - and ${byChoice}`
             : unknown,
         role === 'builder' || keylessByChoice ? '' : `run firecrawl --status to see why   (${keylessRoute})`));
     } else if (!state.authenticated) {
@@ -275,7 +279,7 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
         role === 'builder'
           ? 'not authenticated, which is expected on a builder - this machine does not collect'
           : keylessByChoice
-            ? `not authenticated, and ${chosen} was chosen - this collector does not need it`
+            ? `not authenticated, and ${byChoice}`
             : 'not authenticated - a collector that cannot collect is broken',
         role === 'builder' || keylessByChoice ? '' : `firecrawl login   (${keylessRoute})`));
     } else {
@@ -294,7 +298,8 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
     } else if (side?.notReady) {
       // A provider chosen by name whose key or address is not set passed here, and every run with it was then refused, a dry
       // run too (the phase-2 review of the docs, round 4, 2026-12-24, finding 17). Said, not failed: a builder does not collect.
-      out.push(f('info', 'search-transport', `${side.notReady} Until then research.mjs and decompose.mjs refuse to run with it, before anything is spent.`));
+      const refusing = side.pagesRun ? 'decompose.mjs, and research.mjs with a plan that has queries,' : 'research.mjs and decompose.mjs';
+      out.push(f('info', 'search-transport', `${side.notReady} Until then ${refusing} refuse to run with it, before anything is spent.`));
     } else {
       out.push(f('pass', 'search-transport', `${side.name} (${side.why})`));
     }

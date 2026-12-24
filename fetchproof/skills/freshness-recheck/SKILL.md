@@ -14,8 +14,8 @@ check the day has not moved on.
    and what the corpus holds. `doctor.mjs` shows the Firecrawl balance.
 2. `node "$HOME/.agents/fetchproof/bin/research.mjs" --refresh-days <n> --dry-run` -
    which captures older than `n` days would be re-collected: `--refresh-days` reaches the pages
-   `research/plan.json` names in `urls`. A search for a closed unknown is not run again, so first put
-   into `urls` the URL of each cited page a search found; its row in `research/EVIDENCE.md` holds it.
+   `research/plan.json` names in `urls`. A search for a closed unknown is not run again, so first see
+   that `urls` names each cited page, with the `type` its row has; `research/EVIDENCE.md` holds both.
    Choose `n` from how fast the fact goes stale (the map's D-6 row), not from habit. For the rows a
    **volatile** requirement rests on (a price, rate limit, quota, API or schema version,
    plan or tier boundary - auto-build marks them), `n` is the project's `refreshDays`

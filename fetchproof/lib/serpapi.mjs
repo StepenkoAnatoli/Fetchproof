@@ -172,7 +172,17 @@ export function searchId(payload) {
  * on a repeat. Over-counting a free tier is the safe direction to be wrong in.
  */
 export function searchesUsed(payload) {
-  return payload && !payload.error ? 1 : 0;
+  return payload && !searchFailed(payload) ? 1 : 0;
+}
+
+/**
+ * Whether the vendor says this search failed. `error` alone does not: it is set for a failed search and for one Google has
+ * no results for alike, and the second is a success, status "Success", which costs a search
+ * (serpapi.com/api-status-and-error-codes and /faq, read 2026-12-24). Read as a failure, it was a search left to ask again,
+ * and each repeat bought the same empty answer, uncounted (the phase-2 review of the docs, round 5, 2026-12-24, finding 3).
+ */
+function searchFailed(payload) {
+  return Boolean(payload?.error) && payload.search_metadata?.status !== 'Success';
 }
 
 /**
@@ -348,7 +358,8 @@ export function search(query, {
   // thing to do is stop it leaving the machine and say so.
   if (apiKey.length >= 8 && text.includes(apiKey)) {
     return {
-      ok: false, query: '[query withheld: it contained your API key]', results: [], cmd,
+      // Refused for its text, as a query the Firecrawl CLI cannot take is (`textRefused` in firecrawl.mjs).
+      ok: false, textRefused: true, query: '[query withheld: it contained your API key]', results: [], cmd,
       provider: name, searchId: null,
       error: 'refusing to search for a string that contains your SerpAPI key. '
         + 'Sending it would store your credential as a search term on the vendor\'s systems. '
@@ -365,9 +376,8 @@ export function search(query, {
   }
 
   const payload = answer.payload;
-  // Documented: "If a search has failed, `error` will contain an error message." This is
-  // also how an exhausted monthly allowance arrives - a normal outcome, not a crash.
-  if (payload && typeof payload.error === 'string' && payload.error) {
+  // This is also how an exhausted monthly allowance arrives - a normal outcome, not a crash.
+  if (typeof payload?.error === 'string' && searchFailed(payload)) {
     return { ok: false, query: text, results: [], cmd, provider: name, searchId: searchId(payload),
       error: scrub(payload.error) };
   }

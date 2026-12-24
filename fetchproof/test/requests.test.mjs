@@ -8,7 +8,7 @@
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { test, describe, assert, assertEqual, tempDir, fs, path, KIT_ROOT, makeProject, makePassingProject, requireGit, requireSymlink, fixtureInitArgs } from './harness.mjs';
-import { writeText, readText, readJson, HEADERS, today } from '../lib/core.mjs';
+import { writeText, readText, readJson, writeJson, HEADERS, today } from '../lib/core.mjs';
 import { parseTable, appendRow } from '../lib/corpus.mjs';
 import { planProblems, contractUnknownIds, runResearch } from '../lib/research-run.mjs';
 import {
@@ -449,19 +449,32 @@ test('a request is refused, writing nothing, below raw HTML holding a filtered t
 });
 
 // The phase-2 review of the docs, round 4, 2026-12-24, finding 11: a builder's request for a stale fact that named the fact's own row, CLOSED, was
-// refused with "cannot add searches", one page asked for or not, and no word of the request that is taken.
-test('a request that names a closed unknown is refused, and the one its refusal describes has the page collected again', () => {
-  const project = makePassingProject(undefined, { date: '2020-01-01' });
+// refused with "cannot add searches", one page asked for or not, and no word of the request that is taken. Round 5, finding 4: the request it then
+// described fetched nothing while the page's capture was no older than the plan's refreshDays, and was answered "collected". Both halves of the
+// refusal are followed here, on each side of that age, for two plans.
+test('a request that names a closed unknown is refused, and what its refusal says has the page collected again, whatever the capture\'s age', () => {
   const page = 'https://example.invalid/docs/limits';
   const asked = { ...GOOD, urls: [page] };
-  assert.throws(() => applyRequest(project, 'stale-fact', { ...asked, unknown: 'U-1' }, 1),
-    /^Error: U-1 is already CLOSED; a request cannot add pages or searches to a closed unknown\. To have its fact checked again, send the request under a new id without "unknown"$/);
-  assertEqual(readJson(path.join(project, 'research', 'plan.json')).urls.length, 0);
-  const applied = applyRequest(project, 'stale-fact-2', asked, 1);
-  assertEqual(applied.unknown, 'U-2');
   const adapter = { name: 'stub', runScrape: (url) => ({ ok: true, url, title: 'Limits', markdown: 'The free plan allows 5 requests per minute. '.repeat(60), statusCode: 200, transport: 'stub', completeness: 'full', cmd: `stub scrape ${url}` }) };
-  const run = runResearch(project, { adapter, plan: applied.plan, log: () => {} });
-  assertEqual(JSON.stringify([run.collected, run.cached]), '[1,0]', 'the page of 2020 was not fetched again');
+  for (const [age, refreshDays] of [[2000, 30], [31, 30], [30, 30], [5, 30], [5, 4]]) {
+    const label = `a capture ${age} days old, refreshDays ${refreshDays}`;
+    const project = makePassingProject(undefined, { date: new Date(Date.now() - age * 86400000).toISOString().slice(0, 10) });
+    const planFile = path.join(project, 'research', 'plan.json');
+    writeJson(planFile, { ...readJson(planFile), refreshDays });
+    let said = '';
+    try { applyRequest(project, 'stale-fact', { ...asked, unknown: 'U-1' }, 1); } catch (err) { said = err.message; }
+    assert(said.startsWith('U-1 is already CLOSED; a request cannot add pages or searches to a closed unknown. '), said);
+    assertEqual(/ older than the plan's refreshDays \((\d+)\)/.exec(said)?.[1], String(refreshDays), said);
+    assertEqual(readJson(planFile).urls.length, 0);
+    const applied = applyRequest(project, 'stale-fact-2', asked, 1);
+    assertEqual(applied.unknown, 'U-2');
+    const run = runResearch(project, { adapter, plan: applied.plan, log: () => {} });
+    assertEqual(JSON.stringify([run.collected, run.cached]), age > refreshDays ? '[1,0]' : '[0,1]', label);
+    if (age > refreshDays) continue;
+    // Until then it is the collector's freshness-recheck: the page in `urls`, and --refresh-days below the capture's age.
+    const again = runResearch(project, { adapter, plan: { ...readJson(planFile), queries: [], urls: [{ url: page, type: 'P', why: 'U-1' }] }, refreshDays: age - 1, log: () => {} });
+    assertEqual(again.collected, 1, label);
+  }
 });
 
 test('a request cannot add searches to a closed unknown', () => {

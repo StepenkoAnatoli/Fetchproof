@@ -22,7 +22,8 @@
 
 import vm from 'node:vm';
 import { spawnSync } from 'node:child_process';
-import { test, describe, assert, fs, path, KIT_ROOT, requireCapability, gitsOwnShell } from './harness.mjs';
+import { test, describe, assert, fs, path, KIT_ROOT, requireCapability, gitsOwnShell, tempDir } from './harness.mjs';
+import { writeText } from '../lib/core.mjs';
 
 describe('workflow-embedded-scripts');
 
@@ -217,6 +218,34 @@ test('every run block in every workflow is valid bash', () => {
   const broken = runs.map((r) => ({ ...r, error: bashSyntax(r.body) })).filter((r) => r.error)
     .map((r) => `${r.file}:${r.line}  ${r.error.split('\n')[0]}`);
   assert.deepEqual(broken, [], 'these run blocks will fail on the runner before doing anything:\n  ' + broken.join('\n  '));
+});
+
+// The phase-2 review of the docs, round 5, 2026-12-24, finding 9: a dispatch whose only search found nothing failed in the integrity step, which
+// said that the corpus "did not arrive whole", under handoff's advice to collect here, commit and push. A ledger that holds an entry, a failed
+// page's too, goes on to handoff as before: that run is packaged as COLLECTION_FAILED, with its reasons.
+test('the collector\'s integrity step says that a run collected no page, and still fails; what the ledger holds goes to handoff', () => {
+  requireCapability(BASH, 'BASH-NOT-FOUND', 'no bash on this host to run the step with');
+  const [step] = runs.filter((r) => r.file === 'collect.yml' && r.body.includes('bin/handoff.mjs'));
+  const dir = tempDir('fp-integrity-');
+  const kit = path.join(dir, 'kit');
+  for (const [name, code] of [['handoff.mjs', 1], ['preflight.mjs', 0]]) writeText(path.join(kit, 'bin', name), `console.log('asked ${name}'); process.exit(${code});\n`);
+  const ran = (ledger) => {
+    const scratch = fs.mkdtempSync(path.join(dir, 'run-'));
+    if (ledger !== null) writeText(path.join(scratch, 'research', 'raw', '.fetches.jsonl'), ledger);
+    const env = { ...process.env, PATH: [path.dirname(process.execPath), process.env.PATH].join(path.delimiter), SCRATCH: scratch, KIT: kit };
+    const r = spawnSync(BASH, ['-c', step.body], { encoding: 'utf8', timeout: 60_000, windowsHide: true, env });
+    return { status: r.status, out: `${r.stdout}${r.stderr}` };
+  };
+  for (const ledger of [null, '']) {
+    const r = ran(ledger);
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, /^::error::the run collected no page: the collect step's log says /m);
+    assert.doesNotMatch(r.out, /asked|did not arrive whole/, r.out);
+  }
+  const failed = ran('{"op":"fail"}\n');
+  assert.equal(failed.status, 1, failed.out);
+  assert.match(failed.out, /asked handoff\.mjs[\s\S]*did not arrive whole/, failed.out);
+  assert.doesNotMatch(failed.out, /collected no page/, failed.out);
 });
 
 test('the run-block check catches a real shell syntax error, so it is not vacuously green', () => {

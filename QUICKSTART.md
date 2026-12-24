@@ -122,7 +122,7 @@ Your part in all of this is reading `research/BRIEF.md` when the agent says it p
 | the agent says the server refuses: "no GitHub token in the environment" | the `env` block is missing or the agent was not restarted after you saved the settings |
 | `collect` or `fetch_corpus` answers HTTP 401 | GitHub refused the token: it has expired, was revoked or was mistyped. Make a new one (step 2 above), put it in the settings and restart the agent |
 | `collect` answers 403 or 404 | the token lacks **Actions: Read and write** on that repository, or the repository name is wrong. In a fork, check too that its workflows are enabled, in its **Actions** tab |
-| `fetch_corpus` says the run finished `failure` | open the run link it gives; the first failing step names the cause, most often the Firecrawl environment not yet set up in that repository |
+| `fetch_corpus` says the run finished `failure` | open the run link it gives; the first failing step names the cause, most often the Firecrawl environment not yet set up in that repository, or a search that found nothing |
 | the agent wants to build and the package says `buildAuthorized: false` | it skipped step 3, or the packaging that ends it: tell it to finish step 3 and read the new package |
 
 ### A certificate error on a network with TLS inspection

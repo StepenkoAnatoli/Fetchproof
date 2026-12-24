@@ -529,8 +529,10 @@ ${compatibility.remedy}`);
   // What the run leaves undone, for the run that does the rest (`restOfRun`): each page over the budget or uncollected, as a
   // plan names it, and each question with no answer - `queries` holds the plan's entries for them, `searches` counts each
   // once. `apart` counts the pages the same plan would not fetch without `--force` - a search found them, or the cache holds
-  // them - `answered` the questions that got an answer, and `asksAgain` those of them the plan asks on every run.
-  const rest = { urls: [], queries: [], searches: 0, apart: 0, answered: 0, asksAgain: 0 };
+  // them - `answered` the questions that got an answer, and `asksAgain` those of them the plan asks on every run. `failed`
+  // counts the questions left whose search failed for another cause than the credits, and `reasons` says why. `refused` holds
+  // the questions that are not left: refused for their text, they would be refused again as written.
+  const rest = { urls: [], queries: [], searches: 0, failed: 0, reasons: [], refused: [], apart: 0, answered: 0, asksAgain: 0 };
   const { exhausted, live, onExhaustion, countUncollected, countSkippedSearch } = credits;
 
   const seen = new Set();
@@ -607,7 +609,8 @@ ${compatibility.remedy}`);
     }
     const key = queryKey(text);
     const copy = asks.some((ask) => ask.key === key);
-    asks.push({ key, query, open: !closed.length });
+    const entry = { key, query, open: !closed.length };
+    asks.push(entry);
     const earlier = answered.get(key);
     if (credits.stopped && !earlier) {
       if (!copy) countSkippedSearch();
@@ -657,6 +660,8 @@ ${compatibility.remedy}`);
     } else {
       found = session.ask(text);
       if (!found.ok) {
+        if (found.refusedText) entry.refused = { text: found.refusedText, reason: found.error };
+        else if (!credits.stopped) entry.failed = String(found.error || 'no reason was given');
         searchOutcomes.push({ query: text.slice(0, 200), failed: true });
         continue;
       }
@@ -706,12 +711,19 @@ ${compatibility.remedy}`);
   // What is left to ask is read off the plan and the answers: each question with none, whatever kept it from one - the
   // credits, a timeout, a server's error, a rate limit, a bot check. It was counted as the run went, a refusal for credits
   // alone, so a search that failed otherwise was in no plan and in no word of the summary, and was not asked again (the
-  // same review, finding 2). A question is open while the unknown of any of its entries is.
+  // same review, finding 2). A question is open while the unknown of any of its entries is. One refused for its text, at any of
+  // its entries, is not left: it was, and the command printed for it had it refused again on every run (round 5 of that review,
+  // finding 1).
   if (!dryRun) {
     const questions = (list) => new Set(list.map((ask) => ask.key)).size;
-    const left = asks.filter((ask) => !answered.has(ask.key));
+    const unanswered = asks.filter((ask) => !answered.has(ask.key));
+    const refused = new Map(unanswered.filter((ask) => ask.refused).map((ask) => [ask.key, ask.refused]));
+    const left = unanswered.filter((ask) => !refused.has(ask.key));
     rest.queries = left.map((ask) => ask.query);
     rest.searches = questions(left);
+    rest.failed = questions(left.filter((ask) => ask.failed));
+    rest.reasons = uniq(left.map((ask) => ask.failed).filter(Boolean));
+    rest.refused = [...refused.values()];
     rest.answered = answered.size;
     rest.asksAgain = questions(asks.filter((ask) => ask.open && answered.has(ask.key)));
   }
@@ -924,23 +936,43 @@ export function restOfRun(run, plan, { force = false } = {}) {
 export function restLines(run, plan, { force = false, only = false, collector = false } = {}) {
   const rest = restOfRun(run, plan, { force });
   if (!rest) return '';
-  const { urls, queries, searches, asksAgain } = run.rest;
+  const { urls, queries, searches, failed, reasons, asksAgain } = run.rest;
+  // The reason comes before the command: asked again as it was, a search that failed for want of a CLI, a login or a key
+  // fails again (the phase-2 review of the docs, round 5, 2026-12-24, finding 1).
+  const why = failed ? `${failed} search(es) failed, and will fail again while the reason holds:\n${reasons.map((reason) => `  ${inOneLine(reason)}\n`).join('')}` : '';
   if (collector) {
     const some = [urls.length && `${urls.length} page(s) to fetch`, searches && `${searches} search(es) to ask`].filter(Boolean).join(' and ');
     const lines = uniq([...urls.map((page) => page.url), ...queries.map((entry) => String(entry.q ?? entry).trim())]);
-    return `This run left ${some}, and a page of another run cannot be added to its package. To have any of them, start the collector again: give its queries a line for each you want, and for each page you need of this package, and set a depth and max_pages that allow them all.
+    return `${why}This run left ${some}, and a page of another run cannot be added to its package. To have any of them, start the collector again: give its queries a line for each you want, and for each page you need of this package, and set a depth and max_pages that allow them all.
 ${lines.map((line) => `  ${printableLine(line)}\n`).join('')}`;
   }
   const left = [urls.length && `fetch the ${urls.length} page(s) left`, searches && `ask the ${searches} search(es) left`].filter(Boolean).join(' and ');
   const budget = Math.min((rest.plan ?? plan).maxScrapes, DEPTH_SCRAPES[run.depth]);
   const each = urls.length > budget ? `, up to ${budget} page(s) a run` : '';
-  if (!rest.plan) return `To ${left}, run the same command again${force && !rest.force ? ' without --force' : ''}${each}.\n`;
+  if (!rest.plan) return `${why}To ${left}, run the same command again${force && !rest.force ? ' without --force' : ''}${each}.\n`;
   const price = run.searchMeter.split(' + ').includes(firecrawl.name) ? `, at up to ${firecrawl.searchCredits(run.searchLimit)} Firecrawl credits each` : '';
   const alone = force ? ' The same command alone starts over.'
     : asksAgain ? ` The same command alone asks ${asksAgain} search(es) on ${run.searchMeter} again${price}, and may find other pages.` : '';
-  return `To ${left}, save this plan to a file and run the same command with --plan <that file>${only && !queries.length ? ' and without --only' : ''}${each}.${alone}
+  return `${why}To ${left}, save this plan to a file and run the same command with --plan <that file>${only && !queries.length ? ' and without --only' : ''}${each}.${alone}
 ${printableJson(JSON.stringify(rest.plan)).replace(/\{"(?:url|q)":/g, '\n  $&')}
 `;
+}
+
+/** A failure's words as one line of the summary; the log line above it and `research/raw/.failures.jsonl` hold them whole. */
+function inOneLine(text) {
+  const line = printableLine(String(text).trim());
+  return line.length > 300 ? `${line.slice(0, 297)}...` : line;
+}
+
+/**
+ * The questions refused for their text, each once with its reason, or ''. They are in no plan and under no command: only
+ * other words can have an answer (the phase-2 review of the docs, round 5, 2026-12-24, finding 1).
+ */
+export function refusedLines(run, { collector = false } = {}) {
+  const { refused } = run.rest;
+  if (!refused.length) return '';
+  return `${refused.length} search(es) cannot be asked as written; reword each in ${collector ? "the next run's queries" : 'the plan'}:
+${refused.map(({ text, reason }) => `  ${inOneLine(text)} - ${inOneLine(reason)}\n`).join('')}`;
 }
 
 /** What has been spent, read from the run log the collector keeps. */

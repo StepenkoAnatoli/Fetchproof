@@ -328,19 +328,23 @@ test('a dry run says the most it could spend: page fetches and searches', () => 
 // that cannot run (no key, no instance) as notReady, but research passed the provider MODULE
 // to runResearch, so its refusal never fired, and decompose had none. Both went on to fail
 // search by search, and decompose degraded to the fetch provider's search, which on
-// Firecrawl spends credits.
+// Firecrawl spends credits. The phase-2 review of the docs, round 5, 2026-12-24, finding 12: the Firecrawl CLI named for the
+// searches with no CLI on PATH, and an instance whose address is no web address, still ran, and failed search by search.
 test('an explicit search provider that cannot run is refused before anything is searched', () => {
   const root = project('search-not-ready');
+  const none = tempDir('fp-no-cli-');
   fs.writeFileSync(path.join(root, 'research', 'plan.json'), JSON.stringify({
     topic: 'not ready', depth: 'quick', maxScrapes: 2, refreshDays: 30, limit: 8, perQuery: 3, prefer: [],
     queries: [{ q: 'anything at all', why: 'U-1' }], urls: [],
   }));
   for (const [bin, extra] of [['research.mjs', ['--plan', 'research/plan.json']], ['decompose.mjs', []]]) {
-    for (const [provider, names] of [['serpapi', /SERPAPI_API_KEY/], ['searxng', /SEARXNG_URL/]]) {
+    for (const [provider, names, env = {}] of [['serpapi', /SERPAPI_API_KEY/], ['searxng', /SEARXNG_URL/],
+      ['searxng', /must be an http\(s\) URL; got "localhost:8080"/, { SEARXNG_URL: 'localhost:8080' }],
+      ['firecrawl-cli', /the Firecrawl CLI is not on PATH\. Install it with npm install -g firecrawl-cli@/, { PATH: none }]]) {
       // #311: the dry run too - it previewed "would search ... on serpapi" and exited 0 for a
       // run that refuses, because both guards were `spends && notReady`.
       for (const dry of [[], ['--dry-run']]) {
-        const r = run(bin, [...extra, ...dry, '--transport', 'http-keyless', '--search-transport', provider], { root });
+        const r = run(bin, [...extra, ...dry, '--transport', 'http-keyless', '--search-transport', provider], { root, env });
         const label = `${bin} ${dry.join(' ')} --search-transport ${provider}`;
         assert.notEqual(r.status, 0, `${label} ran with the provider unready:\n${r.out}${r.err}`);
         assert.match(r.err, names, `${label}: ${r.err}`);
@@ -494,6 +498,7 @@ function countingAccount() {
     'const [op, what] = process.argv.slice(2);',
     "if (op === '--version') { console.log('1.25.3'); process.exit(0); }",
     `fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify([op, what]) + String.fromCharCode(10));`,
+    "if (what.endsWith('breaks')) { console.error('Error: the upstream search timed out'); process.exit(1); }",
     "const text = 'The free plan allows 10 requests a minute. '.repeat(60);",
     "const web = [1, 2, 3, 4].map((n) => ({ url: 'https://' + what.replaceAll(' ', '-') + '.example.com/' + n, title: what, description: what }));",
     "const page = { markdown: '# ' + what + ' ' + text, metadata: { title: what, sourceURL: what, statusCode: 200 } };",
@@ -537,18 +542,67 @@ test('the run a summary names for the pages left fetches them, and nothing is pa
 });
 
 // The same review, round 4 (2026-12-24), seen beside its findings: on the GitHub collector's runner nobody can save a plan or run
-// a command again, and its log ended by telling its reader to.
-test('in the GitHub collector a run names what it left as lines for a new dispatch, not as a plan to save', () => {
+// a command again, and its log ended by telling its reader to. Round 5 (2026-12-24), findings 1, 7 and 13: it still asked for a prior
+// and ended with preflight by their paths on the runner; no test held the searches left to be named, or each once; and one refused
+// for its text, here a line pasted with its list marker, was named as one more to give again.
+test('in the GitHub collector a run names what it left as lines for a new dispatch, and no command to run', () => {
   const root = project('left on the runner');
   const plan = { topic: 'left on the runner', depth: 'probe', maxScrapes: 8, refreshDays: 30, limit: 4, perQuery: 4, prefer: [], urls: [] };
-  fs.writeFileSync(path.join(root, 'research', 'plan.json'), JSON.stringify({ ...plan, queries: [{ q: 'rate limits free', why: 'dispatched' }] }));
+  const queries = ['rate limits free', 'breaks', 'breaks', '- a list item'].map((q) => ({ q, why: 'dispatched' }));
+  fs.writeFileSync(path.join(root, 'research', 'plan.json'), JSON.stringify({ ...plan, queries }));
   const env = { ...countingAccount().env, GITHUB_WORKFLOW_REF: 'octocat/hello/.github/workflows/collect.yml@refs/heads/main' };
   const r = run('research.mjs', ['--transport', 'firecrawl-cli'], { root, env });
   const left = [...r.out.matchAll(/^ +skipped +(\S+) - budget exhausted/gm)].map((m) => m[1]);
   assert.ok(left.length, `the premise, pages over the budget:\n${r.all}`);
-  const [, count, lines] = /^This run left (\d+) page\(s\) to fetch, .* start the collector again: .*\n((?: {2}\S+\n)+)/m.exec(r.out) ?? [];
-  assert.deepEqual([Number(count), lines?.trim().split(/\s+/)], [left.length, left], r.all);
-  assert.doesNotMatch(r.out, /save this plan|run the same command/, r.all);
+  const [, count, lines] = /^This run left (\d+) page\(s\) to fetch and 1 search\(es\) to ask, .* start the collector again: .*\n((?: {2}\S+\n)+)/m.exec(r.out) ?? [];
+  assert.deepEqual([Number(count), lines?.trim().split(/\s+/)], [left.length, [...left, 'breaks']], r.all);
+  assert.match(r.out, /^1 search\(es\) failed, and will fail again while the reason holds:\n {2}Error: the upstream search timed out\nThis run left /m, r.all);
+  assert.match(r.out, /^1 search\(es\) cannot be asked as written; reword each in the next run's queries:\n {2}- a list item - .*Begin the query with a word/m, r.all);
+  assert.match(r.out, /^prior: +none registered - .* prior input/m, r.all);
+  assert.match(r.out, /^Next: .*README-FIRST\.md/m, r.all);
+  assert.doesNotMatch(r.out, /save this plan|run the same command|\bnode \S|\.mjs\b/, r.all);
+
+  // A run whose every page failed has a package with nothing to review.
+  fs.writeFileSync(path.join(root, 'research', 'plan.json'), JSON.stringify({ ...plan, queries: [], urls: ['https://docs.example.com/breaks'] }));
+  const failed = run('research.mjs', ['--transport', 'firecrawl-cli'], { root, env });
+  assert.match(failed.out, /^failed +1$/m, failed.all);
+  assert.doesNotMatch(failed.out, /^Next:|\bnode \S|\.mjs\b/m, failed.all);
+});
+
+// Round 5 (2026-12-24), finding 1, on the shipped command: a query the kit refuses for its text was "left", and the command
+// printed for it had it refused again on every run. A leading "-" is refused on every system, a quoted phrase where the CLI is npm's
+// .cmd shim. What the words ask for is done here: reworded as the reason says, the search is asked and the words are gone.
+test('a search the kit refuses for its text is named to be reworded, under no command, and reworded it is asked', () => {
+  const root = project('reworded');
+  const file = path.join(root, 'research', 'plan.json');
+  const plan = { topic: 'reworded', depth: 'probe', maxScrapes: 10, refreshDays: 30, limit: 4, perQuery: 1, prefer: [], urls: [] };
+  const account = countingAccount();
+  const asks = (queries) => {
+    fs.writeFileSync(file, JSON.stringify({ ...plan, queries: queries.map((q, i) => ({ q, why: `U-${i + 1}` })) }));
+    return run('research.mjs', ['--transport', 'firecrawl-cli'], { root, env: account.env });
+  };
+  const refused = ['- rate limits free', ...(process.platform === 'win32' ? ['"rate limits" paid'] : [])];
+  const first = asks(refused);
+  assert.deepEqual(account.asked(), [], 'the premise: refused before the CLI was started');
+  const lines = first.out.split('\n');
+  const at = lines.indexOf(`${refused.length} search(es) cannot be asked as written; reword each in the plan:`);
+  assert.deepEqual(lines.slice(at + 1, at + 1 + refused.length).map((line, i) => line.startsWith(`  ${refused[i]} - `)), refused.map(() => true), first.all);
+  assert.match(first.out, /Begin the query with a word/, first.all);
+  assert.doesNotMatch(first.out, /search\(es\) left|run the same command|save this plan/, first.all);
+  const second = asks(['rate limits free', 'rate limits paid']);
+  assert.deepEqual(account.asked().filter(([op]) => op === 'search').map(([, what]) => what), ['rate limits free', 'rate limits paid'], second.all);
+  assert.doesNotMatch(second.out, /cannot be asked/, second.all);
+});
+
+// Round 5 (2026-12-24), finding 5: `--fallback` moves the searches of the account that ran dry, and the stopped run said "its searches
+// go to http-keyless" of one left on the provider the operator had chosen, which is asked again. The address is a dead port.
+test('a stopped run does not send the searches of another provider to http-keyless with the pages', () => {
+  const root = planned('searches elsewhere');
+  const env = { ...emptyAccount(), SEARXNG_URL: 'http://127.0.0.1:9' };
+  const stopped = run('research.mjs', ['--transport', 'firecrawl-cli', '--search-transport', 'searxng'], { root, env });
+  assert.equal(stopped.status, 2, stopped.all);
+  assert.match(stopped.out, /^To fetch the 1 page\(s\) left and ask the 1 search\(es\) left, run the same command again\.$/m, stopped.all);
+  assert.match(stopped.out, /^ +- add --fallback: when firecrawl-cli refuses again, its pages go to browser or http-keyless, free, and/m, stopped.all);
 });
 
 // The same review, round 4 (2026-12-24), finding 10: a run on Firecrawl alone said "spent 2" of its two pages and nothing of its two
@@ -568,6 +622,9 @@ test('the summary of a run on Firecrawl alone says how many searches it made and
   const searched = searchesLine({ queries: [{ q: 'rate limits free', why: 'U-1' }, { q: 'rate limits paid', why: 'U-2' }] });
   assert.equal(searched.made, 2, 'the premise: two searches reached the account');
   assert.equal(searched.line, 'searches   2 on firecrawl-cli (≈4 credits, estimated by the documented 2 per 10 results; doctor shows the balance)', searched.all);
+  // Every search failed: the one state in which nothing but the failures brings the line (round 5, 2026-12-24, finding 13).
+  const failed = searchesLine({ queries: [{ q: 'breaks', why: 'U-1' }] });
+  assert.deepEqual([failed.made, failed.line], [1, 'searches   0 on firecrawl-cli - 1 attempt failed on firecrawl-cli, reasons in research/raw/.failures.jsonl'], failed.all);
   const paged = searchesLine({ urls: ['https://docs.example.com/limits'] });
   assert.deepEqual([paged.made, paged.line], [0, undefined], 'a run that searched nothing speaks of no search');
 });
@@ -1488,6 +1545,36 @@ test("research prints a failed page's title with no character a terminal acts on
     assert.ok(line.includes('\\x1b]52;c;Y3VybCBldmlsfHNo\\x07\\x85collected 12\\u{e0041}\\u202e Not Found'), line);
     assert.deepEqual(rawHidden(r.out), [], r.out);
     assert.ok(!r.out.split(LINE_BREAK).some((text) => text.startsWith('collected 12')), r.out);
+  } finally { server.close(); }
+});
+
+// The refusal of a search provider that cannot run (above, #311 and finding 12 of the docs' round 5) is of a run that would search. A plan of
+// pages alone was collected beside a Firecrawl CLI that cannot search, and beside an address that is no web address, and is still; with
+// SerpAPI and no key, or SearXNG and no address, every plan is refused, as it was.
+test('a plan of pages alone is collected where the searches are set to a CLI or an address that cannot search', async () => {
+  const server = http.createServer((request, response) => {
+    response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    response.end(`<html><head><title>Limits</title></head><body><p>${'The free plan allows 5 requests per minute. '.repeat(60)}</p></body></html>`);
+  });
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  try {
+    const home = tempDir('fp-pages-home-');
+    const config = path.join(home, 'c.json');
+    fs.writeFileSync(config, JSON.stringify({ role: 'collector' }));
+    for (const [provider, runs, env] of [['firecrawl-cli', true, { PATH: home }], ['searxng', true, { SEARXNG_URL: 'localhost:8080' }], ['searxng', false], ['serpapi', false]]) {
+      const root = project('pages alone');
+      fs.writeFileSync(path.join(root, 'research', 'plan.json'), JSON.stringify({
+        topic: 'pages alone', depth: 'probe', maxScrapes: 1, refreshDays: 30, limit: 8, perQuery: 1, prefer: [],
+        queries: [], urls: [{ url: `http://127.0.0.1:${server.address().port}/limits`, type: 'P', why: 'U-1' }],
+      }));
+      for (const dry of [['--dry-run'], []]) {
+        const r = await runAsync('research.mjs', [...dry, '--transport', 'http-keyless', '--search-transport', provider],
+          { root, env: { HOME: home, USERPROFILE: home, FETCHPROOF_CONFIG: config, ...env } });
+        const label = `${dry.join('')} ${provider} ${JSON.stringify(env ?? {})}: ${r.all}`;
+        assert.equal(r.status, runs ? 0 : 2, label);
+        assert.match(r.all, !runs ? /was selected by --search-transport, but no / : dry.length ? / - would collect / : /^collected +1$/m, label);
+      }
+    }
   } finally { server.close(); }
 });
 

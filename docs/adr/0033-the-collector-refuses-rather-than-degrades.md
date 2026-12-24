@@ -148,6 +148,11 @@ a measurably worse corpus under the same artifact name, and the person who asked
 research would have no way to tell. A beginner asking for research should get the metered
 quality or a clear refusal.
 
+> **Dated note, 2026-12-24.** Of a missing credential this holds. Of an account that runs dry it has not held
+> since 2026-09-28 (ADR-0086): the workflow passes `--fallback`, so the rest of the pages come through a
+> browser or `http-keyless` and the rest of Firecrawl's searches through `http-keyless` (ADR-0129, ADR-0295);
+> the package's ledger names the transport of each page (the phase-2 review of the docs, round 5, finding 16).
+
 ### No dispatch input reaches a shell
 
 `${{ inputs.topic }}` inside a `run:` block is **textual substitution performed before the

@@ -244,6 +244,12 @@ export function searchSession({
     return row;
   };
 
+  // A text every provider asked refused for what it is (`textRefused`) is refused again as written: the coordinator is told so,
+  // with the text as an adapter shows it - one that holds a key is withheld. Where one of them failed otherwise it may still be
+  // answered (the phase-2 review of the docs, round 5, 2026-12-24, finding 1).
+  const refusedText = (text, answers) => (answers.every((r) => r?.textRefused)
+    ? { refusedText: answers.map((r) => r.query).find((shown) => shown !== text) ?? text } : {});
+
   /**
    * A search provider that cannot run refuses here, before anything is spent. The selection
    * REPORTS the problem rather than throwing (`notReady`), so --dry-run and doctor can
@@ -267,8 +273,10 @@ export function searchSession({
   function askAll(text) {
     const lists = [];
     const misses = [];
+    const answers = [];
     for (const planned of providers) {
       const { r, provider } = askProvider(planned, text);
+      answers.push(r);
       count(provider.name, r);
       if (!r?.ok) {
         log(`  search failed on ${provider.name}: ${r?.error}`);
@@ -283,7 +291,7 @@ export function searchSession({
     const names = providers.map((one) => one.name);
     if (!lists.length) {
       log(`  search failed on every provider: ${text}`);
-      return { ok: false, query: text, results: [], provider: names.join('+'), providers: names, error: misses.map((m) => `${m.provider}: ${m.error}`).join('; ') };
+      return { ok: false, query: text, results: [], provider: names.join('+'), providers: names, error: misses.map((m) => `${m.provider}: ${m.error}`).join('; '), ...refusedText(text, answers) };
     }
     const results = mergeByRank(lists);
     log(`  searched   ${lists.map((l) => `${l.provider} ${l.results.length}`).join(', ')} -> ${results.length} distinct`);
@@ -294,6 +302,7 @@ export function searchSession({
   function askSingle(text) {
     const first = askProvider(searcher, text);
     let found = first.r;
+    const answers = [found];
     // A session built with no provider at all has nothing to ask: `searchPatiently` already
     // names the failure, and the name it uses is the one charged here, so a library caller
     // reads a failed search rather than a TypeError (found 2026-10-03, probing).
@@ -322,6 +331,7 @@ export function searchSession({
       const next = askProvider(adapter, text);
       log(`  degrading to ${next.provider.name} for this query - ${fallbackCost(next.provider.name)}`);
       found = next.r;
+      answers.push(found);
       ranker = next.provider.name;
       count(ranker, found);
       if (found?.ok) degraded += 1;
@@ -333,7 +343,7 @@ export function searchSession({
       // search failed looks exactly like one on a quiet topic.
       fail(ranker, text, found?.error);
       log(`  search failed: ${text} - ${found?.error}`);
-      return { ok: false, query: text, results: [], provider: ranker, providers: [ranker], error: found?.error };
+      return { ok: false, query: text, results: [], provider: ranker, providers: [ranker], error: found?.error, ...refusedText(text, answers) };
     }
     // Said per query: a run whose searches all came back empty printed only "collected 0,
     // failed 0", with nothing to say a search had run (found 2026-09-27). What an empty

@@ -1779,14 +1779,16 @@ test('a fallback that cannot search has its searches answered by the route a run
 // and the account's record of what was asked, answered and charged; nothing the run says of itself is taken for it.
 const LEFT = {
   page: (name) => `https://docs.example/${name}`,
-  found: (query) => (query === 'finds nothing' ? [] : [1, 2, 3, 4]).map((n) => `https://${query.replaceAll(' ', '-')}.example/${n}`),
-  // `fails` holds the searches that fail once, for another cause than credits; `gone` answers 404 and `broken` 500, every time.
-  account({ credits = 100, fails = [], broken = '', gone = '', route = 'firecrawl-cli' } = {}) {
-    const record = { left: credits, pages: [], answers: [], tried: [], failing: new Set(fails) };
+  found: (query) => (query === 'finds nothing' ? [] : [1, 2, 3, 4]).map((n) => `https://${query.replace(/^\W+|\W+$/g, '').replace(/\W+/g, '-')}.example/${n}`),
+  // `fails` holds the searches that fail once, for another cause than credits, and `refuses` those a provider refuses for their
+  // text, every time; `gone` answers 404 and `broken` 500, every time.
+  account({ credits = 100, fails = [], refuses = [], broken = '', gone = '', route = 'firecrawl-cli' } = {}) {
+    const record = { left: credits, pages: [], answers: [], tried: [], down: [], failing: new Set(fails) };
     const charge = (price) => { if (record.left < price) return false; record.left -= price; return true; };
     const answer = (provider, query, price) => {
       record.tried.push(query);
-      if (record.failing.delete(`${provider} ${query}`) || record.failing.delete(query)) return { ok: false, query, error: 'HTTP 503', results: [] };
+      if (refuses.includes(`${provider} ${query}`) || refuses.includes(query)) return { ok: false, query, textRefused: true, error: 'leave out the marks', results: [] };
+      if (record.failing.delete(`${provider} ${query}`) || record.failing.delete(query)) { record.down.push(query); return { ok: false, query, error: 'HTTP 503', results: [] }; }
       if (!charge(price)) return { ok: false, query, error: EXHAUSTED, results: [] };
       record.answers.push(`${provider} ${query}`);
       return { ok: true, query, results: LEFT.found(query).map((url) => ({ url, title: query, description: query })) };
@@ -1809,29 +1811,38 @@ const LEFT = {
   free: { q: 'rate limits free', why: 'U-1' },
   paid: { q: 'rate limits paid', why: 'U-2' },
   burst: { q: 'rate limits burst', why: 'U-3' },
+  marked: { q: '"rate limits" (all plans)', why: 'U-3' },
   // The words of a run that repeats nothing by being run again, of one that does so without --force, and of one that needs its own plan.
   again: /^To .*, run the same command again(, up to \d+ page\(s\) a run)?\.$/,
   plain: /^To .*, run the same command again without --force\.$/,
   alone: /^To .*, save this plan to a file and run the same command with --plan <that file>/,
+  // The words in their parts: why the searches among them failed, the line that names the command, and the plan printed below it.
+  parts(words) {
+    const [, count = '0', reasons = '', line, printed] = /^(?:(\d+) search\(es\) failed, and will fail again while the reason holds:\n((?: {2}.*\n)+))?(.*)\n?([^]*)$/.exec(words);
+    return { failed: Number(count), reasons: reasons.split('\n').map((reason) => reason.trim()).filter(Boolean), line, printed };
+  },
 };
 
 /** Runs each state `[name, plan, how it is run, the words]`, holds its words to the plan and the account, and does what they say until they name nothing more. */
 async function followWhatIsLeft(states) {
-  const { restLines, planFrom, planProblems: refused } = await import('../lib/research-run.mjs');
-  const { account, found } = LEFT;
-  for (const [name, own, { force = false, only = [], credits, held = '', gone = '', broken = '', fails, closed = [], perQuery = 2, merged = false, route, unserved = 0 }, said] of states) {
+  const { restLines, refusedLines, planFrom, planProblems: refused } = await import('../lib/research-run.mjs');
+  const { account, found, parts } = LEFT;
+  for (const [name, own, { force = false, only = [], credits, held = '', gone = '', broken = '', fails, refuses = [], closed = [], perQuery = 2, merged = false, route, unserved = 0 }, said] of states) {
     const dir = makeProject();
     writeText(resolve(dir, PATHS.discovery), ['# Discovery Contract - left over', '', '## Unknowns', '', `| ${HEADERS.unknowns.join(' | ')} |`, `|${HEADERS.unknowns.map(() => '---').join('|')}|`,
       ...['U-1', 'U-2', 'U-3'].map((id) => `| ${id} | what? | why | ${closed.includes(id) ? 'CLOSED' : 'OPEN'} | |`), ''].join('\n'));
     const before = account({ gone, route });
     for (const url of [held, gone].filter(Boolean)) collectOne(dir, url, { runScrape: before.adapter.runScrape, corpus: readCorpus(dir), transportName: before.adapter.name });
-    const did = account({ credits, fails, broken, gone, route });
+    const did = account({ credits, fails, refuses, broken, gone, route });
     const go = (plan, forced, needles) => runResearch(dir, { adapter: did.adapter, ...(merged ? { searchAdapter: did.serpapi, searchAdapters: [did.serpapi, did.adapter] } : {}), plan, force: forced, only: needles, sleep: () => {} });
     const plan = planFrom({ topic: 'left over', depth: 'probe', maxScrapes: 10, refreshDays: 7, limit: 4, perQuery, ...own });
 
     // The plan alone: the entries this run may ask, the questions they are, and the pages each entry takes of its answer. An entry
-    // whose search failed and whose question another entry then had answered takes none (`unserved` counts them).
-    const entries = plan.queries.filter((query) => (!only.length || only.some((word) => query.q.includes(word))) && (force || !closed.includes(query.why))).slice(unserved);
+    // whose search failed and whose question another entry then had answered takes none (`unserved` counts them). A question
+    // every provider refuses for its text has no answer to wait for: it is none of them.
+    const mayAsk = plan.queries.filter((query) => (!only.length || only.some((word) => query.q.includes(word))) && (force || !closed.includes(query.why))).slice(unserved);
+    const marked = [...new Set(mayAsk.map((query) => query.q))].filter((question) => refuses.includes(question));
+    const entries = mayAsk.filter((query) => !marked.includes(query.q));
     const questions = [...new Set(entries.map((query) => query.q))];
     const queued = (asked) => asked.reduce((all, query) => [...all, ...found(query.q).filter((url) => !all.includes(url)).slice(0, perQuery)], [...plan.urls]);
     const pagesOf = (asked) => queued(asked).filter((url) => force || (url !== held && url !== gone));
@@ -1844,8 +1855,11 @@ async function followWhatIsLeft(states) {
     const pages = pagesOf(served).filter((url) => !first.includes(url));
     const open = questions.filter((question) => !had.includes(question));
     const words = restLines(run, plan, { force, only: only.length > 0 });
-    const [line] = words.split('\n');
+    const { failed, reasons, line } = parts(words);
     assert.match(line, said, name);
+    const down = open.filter((question) => did.down.includes(question));
+    assert.deepEqual([failed, reasons.length > 0, reasons.every((reason) => reason.includes('HTTP 503'))], [down.length, down.length > 0, true], `${name}: why its searches failed: ${words}`);
+    assert.deepEqual(refusedLines(run).split('\n').slice(1, -1), marked.map((question) => `  ${question} - ${merged ? 'serpapi: leave out the marks; firecrawl-cli: ' : ''}leave out the marks`), `${name}: ${refusedLines(run)}`);
     if (!words) assert.deepEqual([pages, open], [[], []], `${name}: nothing was said to be left`);
     else {
       assert.equal(Number(/fetch the (\d+) page\(s\) left/.exec(line)?.[1] ?? 0), pages.length, `${name}: the pages left: ${line}`);
@@ -1869,10 +1883,11 @@ async function followWhatIsLeft(states) {
     let turn = { plan, force, only };
     for (let more = words, turns = 0; more; turns += 1) {
       assert.ok(turns < 9, `${name}: still left after ${turns} runs: ${more}`);
-      const [what, ...printed] = more.split('\n');
-      if (printed.join('')) {
-        assert.deepEqual(refused(JSON.parse(printed.join('\n'))), [], name);
-        turn = { ...turn, plan: planFrom(JSON.parse(printed.join('\n'))) };
+      const { line: what, printed } = parts(more);
+      if (printed) {
+        assert.deepEqual(refused(JSON.parse(printed)), [], name);
+        turn = { ...turn, plan: planFrom(JSON.parse(printed)) };
+        assert.deepEqual(turn.plan.queries.filter((query) => marked.includes(query.q)), [], `${name}: a search nobody can ask is handed back`);
       }
       if (what.includes('without --force')) turn.force = false;
       if (what.includes('without --only')) turn.only = [];
@@ -1932,6 +1947,29 @@ test('a search that failed for another cause than credits is left too, and the w
     ['a search failed, then the account stopped the run at a page', { queries: [free, paid] }, { fails: [paid.q], credits: 3 }, alone],
     ['a search failed on both providers, then one answered and the other was empty', { queries: [free, paid] }, { fails: [`serpapi ${free.q}`, `firecrawl-cli ${free.q}`], credits: 0, merged: true }, alone],
     ['a search met the bot check of a free route', { queries: [free, paid] }, { fails: [paid.q], route: 'http-keyless' }, alone],
+    // Round 5 (2026-12-24), finding 13: counted as answered by nobody, the one that found nothing was asked, and paid for, again.
+    ['a search failed, forced, beside one that found nothing', { queries: [{ q: 'finds nothing', why: 'U-3' }, free] }, { fails: [free.q], force: true }, alone],
+  ]);
+});
+
+// Round 5 (2026-12-24), finding 1: with every search that has no answer left, one the kit refuses for its text was too, and the
+// command printed for it had it refused on every run. It is named apart, once, with its reason, and no plan hands it back.
+test('a search refused for its text is not left: it is named once, to be reworded, and no words hand it back', async () => {
+  const { urls, free, paid, marked, again, alone } = LEFT;
+  const refuses = [marked.q];
+  await followWhatIsLeft([
+    ['nothing else is left', { queries: [marked] }, { refuses }, /^$/],
+    ['written for two unknowns', { queries: [marked, { ...marked, why: 'U-2' }] }, { refuses }, /^$/],
+    ['beside an answered search', { urls: urls.slice(0, 1), queries: [marked, { q: 'finds nothing', why: 'U-1' }] }, { refuses }, /^$/],
+    ['beside pages the plan names', { urls, queries: [marked] }, { refuses }, again],
+    ['beside pages searches found', { queries: [marked, free, paid] }, { refuses }, alone],
+    ['beside a search that failed', { queries: [marked, free] }, { refuses, fails: [free.q] }, again],
+    ['forced', { urls: urls.slice(0, 1), queries: [marked, free] }, { refuses, fails: [free.q], force: true }, alone],
+    ['the account was empty at the next', { queries: [marked, free] }, { refuses, credits: 0 }, again],
+    ['written for two unknowns, and the account was empty between them', { queries: [marked, free, { ...marked, why: 'U-2' }] }, { refuses, credits: 0 }, again],
+    ['refused by both providers', { queries: [marked, free] }, { refuses, merged: true }, /^$/],
+    ['refused by one provider while the other was down', { queries: [marked] }, { refuses: [`firecrawl-cli ${marked.q}`], fails: [`serpapi ${marked.q}`], merged: true }, again],
+    ['refused by one provider and answered by the other', { queries: [marked] }, { refuses: [`firecrawl-cli ${marked.q}`], merged: true }, /^$/],
   ]);
 });
 
@@ -1948,6 +1986,7 @@ test('a question is one search however many unknowns it is written for, and what
     ['one of its unknowns CLOSED, forced', { urls, queries: [{ q: 'finds nothing', why: 'U-1' }, { q: 'finds nothing', why: 'U-3' }] }, { force: true, closed: ['U-1'] }, alone],
     ['its one search is for a CLOSED unknown, forced', { urls, queries: [{ q: 'finds nothing', why: 'U-3' }] }, { force: true, closed: ['U-3'] }, plain],
     ['failed for its first entry, answered for its second', { queries: twice }, { fails: [free.q], unserved: 1 }, /^$/],
+    ['failed for both its entries', { queries: twice }, { fails: [`firecrawl-cli ${free.q}`, free.q] }, again],
     ['more pages left than one run fetches', { queries }, { perQuery: 4 }, alone],
     ['stopped, and a page it names is held', { urls, queries }, { credits: 0, held: urls[2] }, again],
     ['stopped, and a page it names is remembered as gone', { urls, queries }, { credits: 0, gone: urls[1] }, again],

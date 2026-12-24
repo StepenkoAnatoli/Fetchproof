@@ -537,10 +537,17 @@ export function searchCredits(results) {
 
 export function search(query, { limit = 8, execFn = exec, ...opts } = {}) {
   const argv = ['search', String(query), '--limit', String(limit), '--json'];
+  // `textRefused`: refused for the query's own text, before the CLI was started. Asked again as written it is refused again,
+  // so a run names it as one to reword and not among the searches left, and the words say what to leave out (the phase-2
+  // review of the docs, round 5, 2026-12-24, finding 1).
+  const failed = (error, textRefused) => ({ ok: false, query, error, cmd: command(argv), results: [], ...(textRefused ? { textRefused } : {}) });
   const refused = optionShaped(query, 'query');
-  if (refused) return { ok: false, query, error: refused, cmd: command(argv), results: [] };
+  if (refused) return failed(refused, true);
   const result = execFn(argv, opts);
-  if (!result.ok) return { ok: false, query, error: result.stderr || `firecrawl exited ${result.status}`, cmd: command(argv), results: [] };
+  if (result.invocation?.reason === 'unsafe-for-cmd-shim') {
+    return failed('a Windows .cmd shim cannot take this query safely - leave out % & | < > ^ ( ) ", backticks, tabs and line breaks', true);
+  }
+  if (!result.ok) return failed(result.stderr || `firecrawl exited ${result.status}`);
   const results = normalizeSearch(result.stdout);
   // Counted, as the SerpAPI adapter counts its own (found 2026-09-27: Firecrawl searches cost
   // credits and the kit recorded none). The cost is an ESTIMATE (`searchCredits`), by the

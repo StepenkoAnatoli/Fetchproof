@@ -14,7 +14,7 @@ import { verifyLedger } from './provenance.mjs';
 import { readPrior, onDiskOf, unrecordedDetail, PRIOR_PATH } from './prior.mjs';
 import { quoteAnchors, anchorFound, quoteTooShort, quoteTooShortOnRaw, quoteTooManyFragments, unreadableQuoteMarkers, comparedCaptures, MIN_QUOTE_WORDS, MIN_QUOTE_CHARS, MAX_QUOTE_FRAGMENTS } from './quotes.mjs';
 import { draftStamp, briefInputsHash, briefState } from './brief.mjs';
-import { goneStatus } from './fetch-failure.mjs';
+import { goneStatus, standingFailure } from './fetch-failure.mjs';
 import { rawPath, spellingKey, misspelledCapture, misspelledCitation, misspellingFix, TWO_SPELLINGS } from './corpus.mjs';
 
 const VALID_STATUSES = ['CLOSED', 'KNOWN-UNKNOWN'];
@@ -515,22 +515,44 @@ function nearMissNote(cell, letter, column) {
 }
 
 /**
- * `(row) => words`: how a stale row's page is collected again. `--refresh-days` reaches the pages the plan's `urls` name, and
+ * `(row, unknown) => words`: how a stale row's page is collected again. `--refresh-days` reaches the pages the plan's `urls` name, and
  * a search whose unknowns are CLOSED is not run again (ADR-0127), so a page a search found is reached once `urls` holds it.
  * The line said "re-collect with --refresh-days" alone, and that run collected nothing and left the same line (the phase-2
  * review of the docs, round 4, 2026-12-24, finding 1). A page the plan does not hold is named as the one to add - held by the
  * row's URL, or by the one its own fetch asked for, where that was redirected - and with no plan to read, the rule is said.
+ *
+ * The entry is printed whole, with the row's own type: one without a type is P, so the line made a PRIMARY row of a page the
+ * reviewer had graded S or L, and `secondary-only` or `lead-only` was said no more (round 5 of that review, finding 2). A page the plan
+ * names already gets the type of its entry there, so where that is another than the row's, the line has it changed first: the first
+ * entry for the page, as the run fetches that one. It is shown at the address the row or its fetch has, not as the plan spells it, which
+ * may hold a password. And a page whose last fetch was refused for good within the limit (`standingFailure`) is not asked again by
+ * that flag: the collector leaves it alone, by the same rule (`recentlyGone`), for as many days as the flag names (the same round,
+ * finding 6).
  */
 function refreshRemedy(corpus, maxAgeDays) {
-  const again = `re-collect with --refresh-days ${Math.max(0, Math.floor(maxAgeDays))}`;
+  const days = Math.max(0, Math.floor(maxAgeDays));
   const urls = corpus.plan?.urls;
-  const named = Array.isArray(urls) && new Set(urls.map((entry) => urlKey(typeof entry === 'string' ? entry : entry?.url)));
-  const rank = ledgerRank(corpus.ledger?.entries);
-  return (row) => {
-    if (!named || !/^https?:\/\//i.test(row.url)) return `${again}; that reaches the pages \`urls\` names in ${PATHS.plan}, so add a page a search found there first`;
-    const asked = requestedUrl(corpus.ledger?.entries?.[rank.get(row.raw || captureOf(corpus, row)?.file)]?.cmd);
-    if (named.has(urlKey(row.url)) || (asked && named.has(urlKey(asked)))) return again;
-    return `add ${row.url} to \`urls\` in ${PATHS.plan}, then ${again}: a search for a closed unknown is not run again`;
+  // The plan's pages in its order, each with the type a run gives it (`runResearch`).
+  const planned = Array.isArray(urls) && urls.map((entry) => (typeof entry === 'string' ? { url: entry } : entry ?? {}))
+    .map(({ url, type, why }) => ({ key: urlKey(url), type: String(type || 'P').trim().toUpperCase(), why }));
+  const entries = corpus.ledger?.entries ?? [];
+  const rank = ledgerRank(entries);
+  const { last } = fetchIndex(entries);
+  return (row, unknown) => {
+    const asked = requestedUrl(entries[rank.get(row.raw || captureOf(corpus, row)?.file)]?.cmd);
+    const address = new Map([asked, row.url].filter(Boolean).map((url) => [urlKey(url), url]));
+    const held = planned && planned.find(({ key }) => address.has(key));
+    const fetched = entries[last.get(held ? held.key : urlKey(row.url))];
+    const age = ageInDays(fetched?.at);
+    const refused = fetched?.op === 'fail' && age !== null && age <= days ? standingFailure(fetched.error, { sameRoute: true }) : null;
+    const first = refused ? `its last fetch, on ${String(fetched.at).slice(0, 10)}, got no page (${refused.why}): cite another page, or ` : '';
+    const again = refused ? 're-collect with --force, which fetches the plan\'s pages and asks its searches again' : `re-collect with --refresh-days ${days}`;
+    if (!planned || !/^https?:\/\//i.test(row.url)) return `${first}${again}; that reaches the pages \`urls\` names in ${PATHS.plan}, so add a page a search found there first, with the type its row has`;
+    const grade = ['P', 'S', 'L'].includes(row.type) ? row.type : '';
+    const entry = (url, why) => `{ "url": ${JSON.stringify(url)}, "type": "${grade || '<P, S or L>'}", "why": ${JSON.stringify(why)} }`;
+    if (!held) return `${first}add ${entry(row.url, unknown.id)} to \`urls\` in ${PATHS.plan}, then ${again}${refused ? '' : ': a search for a closed unknown is not run again'}`;
+    if (!grade || held.type === grade) return `${first}${again}`;
+    return `${first}give the page's first entry in \`urls\` in ${PATHS.plan} the row's type, ${entry(address.get(held.key), held.why || unknown.id)}, then ${again}`;
   };
 }
 
@@ -578,7 +600,7 @@ function unknownClosure(corpus, options = {}) {
         out.push(finding('warn', 'unknown-closure', 'stale-evidence',
           fresher
             ? `${unknown.id} rests on ${id}, retrieved ${age} days ago${judged} (limit ${maxAgeDays}) - ${fresher.id} is already a fresher capture of the same URL; re-read it and move the citation`
-            : `${unknown.id} rests on ${id}, retrieved ${age} days ago${judged} (limit ${maxAgeDays}) - ${collectAgain(row)}`,
+            : `${unknown.id} rests on ${id}, retrieved ${age} days ago${judged} (limit ${maxAgeDays}) - ${collectAgain(row, unknown)}`,
           { row: unknown.id, line: unknown.line }));
       }
       if (row.type === 'L') {

@@ -276,6 +276,23 @@ test('a merge where every provider fails is a failed ask on each, not a degrade,
   assert.equal(lines.at(-1), '  search failed on every provider: q');
 });
 
+// The phase-2 review of the docs, round 5, 2026-12-24, finding 1: a query an adapter refuses for its text was one more failed
+// search to the coordinator, whose words had it asked again, as written, on every run.
+test('a text every provider asked refuses is marked for the coordinator, and one another provider only failed on is not', () => {
+  const refusing = (name, shown = '') => ({ name, search: (text) => ({ ok: false, textRefused: true, query: shown || text, results: [], error: 'reword it' }) });
+  const failing = (name) => provider({ name, fail: ['HTTP 503'] });
+  const asked = (options) => { const found = session(options).s.ask('- a list item'); return [found.ok, found.refusedText]; };
+  assert.deepEqual(asked({ adapter: refusing('a') }), [false, '- a list item']);
+  assert.deepEqual(asked({ adapter: refusing('b'), searchAdapter: refusing('a') }), [false, '- a list item'], 'the provider it fell back to refused it as well');
+  assert.deepEqual(asked({ adapter: failing('b'), searchAdapter: refusing('a') }), [false, undefined], 'the provider it fell back to was only down');
+  assert.deepEqual(asked({ adapter: refusing('b'), searchAdapter: failing('a') }), [false, undefined]);
+  const merged = (...all) => asked({ adapter: provider({ name: 'fetch' }), searchAdapter: all[0], searchAdapters: all });
+  assert.deepEqual(merged(refusing('a'), refusing('b')), [false, '- a list item']);
+  assert.deepEqual(merged(refusing('a'), failing('b')), [false, undefined]);
+  assert.deepEqual(merged(refusing('a'), provider({ name: 'b' })), [true, undefined], 'answered by the other');
+  assert.deepEqual(merged(refusing('a'), refusing('b', '[withheld]')), [false, '[withheld]'], 'a text one adapter withholds is withheld');
+});
+
 test('a vendor rate limit is waited out with the vendor\'s own delay, bounded by maxRateLimitRetries', () => {
   const limited = provider({ name: 'a', fail: ['Rate limit exceeded. Retry after 5s', 'Rate limit exceeded. Retry after 5s'] });
   const waits = [];

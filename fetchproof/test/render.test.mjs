@@ -405,7 +405,8 @@ const PRINTED = {
     ["--virtual-time-budget=${VIRTUAL_TIME_MS}", RUN],
   ],
   'lib/checks.mjs': [
-    ["--refresh-days ${Math.max(0, Math.floor(maxAgeDays))}", WHOLE],
+    // The limit as a whole number, 0 or more (`refreshRemedy`).
+    ["--refresh-days ${days}", WHOLE],
   ],
   'lib/core.mjs': [
     ["node \"$HOME/.agents/fetchproof/bin/${script}\"${args ? ` ${args}` : ''}", KIT],
@@ -491,7 +492,7 @@ const PRINTED = {
     ["chmod +x ${/\\s/.test(file) ? `\"${file}\"` : file}", KIT],
   ],
   'lib/transport.mjs': [
-    ["npm install -g ${firecrawl.cliInstallSpec()}", KIT],
+    ["npm install -g ${firecrawl.cliInstallSpec()}", KIT, 2],
   ],
   'bin/audit.mjs': [
     ["--topic ${shown(result.slug)}", IN_COMMAND],

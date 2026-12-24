@@ -219,10 +219,10 @@ That file is `~/.agents/fetchproof.config.json`. The other keys it takes are und
 | Path | What it is |
 |---|---|
 | `~/.agents/fetchproof/` | the deployed kit; `install.mjs` overwrites it on every run |
-| `~/.agents/fetchproof.config.json` | this machine's settings: transport, role, evidence policy |
+| `~/.agents/fetchproof.config.json` | this machine's settings: transport, role, evidence policy; the kit keeps the last text of it that parsed beside it, as `fetchproof.config.json.last-good` |
 | `~/.agents/fetchproof.install.json` | the install record: where the kit was deployed from and to, the `core.hooksPath` it replaced (`--uninstall` puts it back) and the projects bound with `--into`; `doctor` judges the deployment and the commit gate by it |
 | `~/.claude/skills/` | `research-first` and the shipped skill set, including `skill-router`, as siblings |
-| `~/.claude/settings.json` | the edit-time gate, a Claude Code hook |
+| `~/.claude/settings.json` | the edit-time gate, a Claude Code hook; the file as it was is kept beside it, as `settings.json.bak-<date>` |
 | git `core.hooksPath` | the commit gate, machine-wide, every agent and every human |
 | `<project>/.claude/skills/` | only for a project bound with `--into`: `research-first` and the skill set; every later `install.mjs` refreshes them |
 
@@ -376,9 +376,10 @@ again, and gets a new evidence row: preflight then fails a `CLOSED` unknown that
 old row with no quote the new capture holds. A search is not cached: it runs on every run, unless
 every unknown its `why` names is `CLOSED`, and where Firecrawl answers it, each run pays for it.
 Once a search is skipped, a run no longer reaches the pages it alone found: to re-collect one, put
-its URL into `urls`. A run that leaves pages over its budget, or a search with no answer, names the
-command for them. `--status` shows how many pages a run may take and what the corpus holds;
-`doctor` shows the Firecrawl balance.
+its URL into `urls`, with the `type` its row has. A run that leaves pages over its budget, or a
+search with no answer, names the command for them; a search it cannot ask as written it names apart,
+to be reworded in the plan. `--status` shows how many pages a run may take and what the corpus
+holds; `doctor` shows the Firecrawl balance.
 
 **5. Review the findings.** Rewrite each auto-extracted `Finding` cell in
 `research/EVIDENCE.md` into the claim the page supports. Where a claim rests on one
@@ -590,9 +591,9 @@ snapshot is. The `handoff OK` line ends with the days the captures were fetched,
 `captures fetched 2026-09-13..2026-10-02 (oldest 37 days)`. It reads the date each capture
 recorded at its fetch; the `Retrieved` column of `research/EVIDENCE.md` gives each row's date. A
 builder who suspects a fact has changed reports which one, and the collector re-checks it (the
-`freshness-recheck` skill), its page named in the plan's `urls`. Once the collector has re-collected
-a page that changed, the gate fails with `cites-superseded-row` until the claim is re-read and its
-citation moved to the new capture, unless the old row's
+`freshness-recheck` skill), its page named in the plan's `urls` with the `type` its row has. Once the
+collector has re-collected a page, changed or not, the gate fails with `cites-superseded-row` until
+the claim is re-read and its citation moved to the new capture, unless the old row's
 quoted words (`[quote: ...]`) survived the refresh (ADR-0193): then the citation passes
 `quote-survived-refresh`, which says only that the words are still there, not that the claim
 still holds - re-read it anyway. A reopen says why, and for a lost quote it names a likely cause
@@ -682,7 +683,7 @@ Archive, so it is off by default.
 ## Run the collector on GitHub
 
 Optional. The same collector runs as a GitHub Actions workflow in your fork, from the
-website, for a person who installs nothing.
+website. To collect, nothing is installed; the review in step 5 needs the kit.
 
 1. **Fork** this repository, open the fork's **Actions** tab, and enable workflows.
 2. **Get a Firecrawl key** at [firecrawl.dev](https://www.firecrawl.dev).
@@ -697,9 +698,10 @@ website, for a person who installs nothing.
    start small: `max_pages: 1` and `depth: probe` costs about three credits, and one more for
    each page of a PDF if the page is one. Download the ZIP under **Artifacts** when it finishes:
    the collector keeps it 7 days.
-5. **Read `README-FIRST.md`** in the ZIP. It says the corpus is collected and the review is
-   required. That is the correct result: the three review steps remain, and the agent does
-   them, then packages the project again with the line `README-FIRST.md` prints. This package's
+5. **Read `README-FIRST.md`** in the ZIP inside it. It says the corpus is collected and the review
+   is required. That is the correct result: the three review steps remain, and the agent does
+   them, on a machine with the kit installed ([Install](#install), step 1), then packages the
+   project again with the line `README-FIRST.md` prints. This package's
    `manifest.json` keeps `"buildAuthorized": false`; the new one says `true`.
 
 **Letting an agent run it.** It needs one token with one permission. Create a
@@ -843,7 +845,7 @@ about the hooks installed for you. `FETCHPROOF_GITHUB_TOKEN` belongs to the coll
 | Symptom | Cause | Fix |
 |---|---|---|
 | `doctor` reports problems about files or a corpus you do not recognise | it describes the folder it runs in, and that folder is not the project | `cd` into the project, run it again |
-| `Cannot find module '...\fetchproof\bin\...'` | a relative path from the wrong folder | use the full path: `node "$HOME/.agents/fetchproof/bin/doctor.mjs"` |
+| `Cannot find module '...\fetchproof\bin\...'` | a relative path from the wrong folder, or no kit on this machine | use the full path: `node "$HOME/.agents/fetchproof/bin/doctor.mjs"`; if that is not found either, [install](#install) the kit |
 | `fatal: not a git repository` | the project folder is not a repository, or the prompt is outside it | `git init` the project, `cd` into it |
 | PowerShell: `The token '&&' is not a valid statement separator` | Windows PowerShell 5.1 has no `&&` | one command per line |
 | `preflight` fails with `discovery-contract/no-unknowns` | the contract lists no unknowns yet | add `U-` rows to `research/DISCOVERY.md` |

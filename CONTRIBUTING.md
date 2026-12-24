@@ -122,7 +122,8 @@ required results.
 [action-pins](https://github.com/StepenkoAnatoli/Fetchproof/actions/workflows/action-pins.yml)
 checks pinned third-party actions weekly and on relevant workflow changes.
 The collector and live-collection workflows have separate purposes and may spend
-credits; they are documented in the [collector guide](README.md#run-the-collector-on-github).
+credits; they are documented in the [collector guide](README.md#run-the-collector-on-github)
+and the [kit reference](fetchproof/README.md#collecting-from-github-actions).
 
 ## License and evidence
 

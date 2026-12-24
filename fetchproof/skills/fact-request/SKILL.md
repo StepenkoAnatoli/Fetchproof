@@ -23,12 +23,15 @@ research/requests/<id>.json        id: lower-case letters, digits and dashes
   "urls":    ["https://<the page that owns the fact>"],
   "queries": ["<a search, when no owner page is known>"],
   "prefer":  ["<owner domain>"],          optional
-  "unknown": "U-NN",                      optional: an existing contract row that is not CLOSED;
-                                          leave it out to have a closed fact checked again
+  "unknown": "U-NN",                      optional: an existing contract row that is not CLOSED
   "maxPages": 4,                          optional: at most the collector's cap
   "topic":   "<a whole new project>"      optional, instead of one fact in this one
 }
 ```
+
+To have a closed fact checked again, leave `unknown` out once its capture is older than the plan's
+`refreshDays` (30 days unless changed); until then a request does not fetch the page again, so ask for
+a `freshness-recheck` in prose (below).
 
 The collector pulls it, checks it, adds the contract row and the plan entry, collects with
 the same `research.mjs`, and pushes the corpus with its ledger, plus `<id>.result.json`

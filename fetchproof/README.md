@@ -192,9 +192,11 @@ machine collects it. The builder pushes one file per fact, `research/requests/<i
   "queries": ["example api free tier burst limit"] }
 ```
 
-Optional fields: `prefer` (owner domains), `unknown` (an existing `U-n` row that is not `CLOSED`;
-leave it out to have a closed fact checked again), `maxPages`, and `topic` (a whole new project,
-created under the folder you approve in the panel).
+Optional fields: `prefer` (owner domains), `unknown` (an existing `U-n` row that is not `CLOSED`),
+`maxPages`, and `topic` (a whole new project, created under the folder you approve in the panel).
+To have a closed fact checked again, leave `unknown` out once its capture is older than the plan's
+`refreshDays` (30 days unless changed); until then a request does not fetch the page again, so ask the
+collector in prose for a `freshness-recheck`.
 Set **Auto-collect** to Automatic. On its interval, or when you press **Check now**, the
 panel then:
 
@@ -615,7 +617,7 @@ node fetchproof/bin/selftest.mjs gate hook
 
 The first runs all of it, the second only the test files whose names hold `gate` or `hook`.
 
-3301 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
+3316 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
 the assertions settled (ADR-0021), and each test is raced against a watchdog
 (`FETCHPROOF_TEST_TIMEOUT`, default 60s; a test that says so is given up to ten periods). A
 child process the quote-search and lock-attempt tests wait for is given half of one, in whole

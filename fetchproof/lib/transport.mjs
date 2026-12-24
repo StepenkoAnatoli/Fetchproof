@@ -149,7 +149,7 @@ export function selectTransport({ explicit = '', env = process.env, probe = prob
   const fetchSide = selectFetch({ explicit, env, probe, config: settings });
   return {
     ...fetchSide,
-    search: selectSearch({ explicit: explicitSearch, env, config: settings, fetchSide }),
+    search: selectSearch({ explicit: explicitSearch, env, config: settings, fetchSide, probe }),
   };
 }
 
@@ -241,18 +241,41 @@ export function selectSearch({ explicit = '', env = process.env, config = null, 
         + 'Unset the explicit choice to let the kit pick a provider it can run.'
       : '';
     // The same, for an instance URL (ADR-0104): reported, never thrown, for the same reasons.
-    if (adapter === searxng && !searxng.readUrl({ env, config: settings })) {
-      notReady = `${adapter.name} was selected by ${why}, but no instance is configured. `
-        + `Set ${searxng.URL_ENV}, or put ${searxng.CONFIG_KEY} in ~/.agents/fetchproof.config.json, `
-        + 'to the URL of a SearXNG instance you run with json in its search.formats.';
+    // An address that is no http(s) URL is refused by its search as none is, so it is no address here either (the phase-2
+    // review of the docs, round 5, 2026-12-24, finding 12). `pagesRun`: a plan that asks no search is collected all the same,
+    // as it was beside such an address, and beside a Firecrawl CLI that cannot search, before either was reported here. With
+    // no key, or no address at all, every plan is refused, as it was.
+    let pagesRun = false;
+    if (adapter === searxng) {
+      const instance = searxng.readUrl({ env, config: settings });
+      if (!instance) {
+        notReady = `${adapter.name} was selected by ${why}, but no instance is configured. `
+          + `Set ${searxng.URL_ENV}, or put ${searxng.CONFIG_KEY} in ~/.agents/fetchproof.config.json, `
+          + 'to the URL of a SearXNG instance you run with json in its search.formats.';
+      } else if (searxng.addressProblem(instance)) {
+        notReady = `${adapter.name} was selected by ${why}, but ${searxng.addressProblem(instance)}.`;
+        pagesRun = true;
+      }
     }
     // A variable that holds only the text of a reference is set, so the message says what it holds.
     const held = notReady && unfilledReference(env, adapter === searxng ? searxng.URL_ENV : serpapi.KEY_ENV);
     if (held) notReady += ` ${held}.`;
+    // The Firecrawl CLI searches only where it is installed and logged in. Named for the searches beside another fetch route,
+    // it was asked neither, and the run failed every search (the same finding). One whose status check exits with an error is
+    // taken as not logged in, as `selectFetch` takes it, and the words hold for both; one whose check was stopped is not refused.
+    if (adapter === firecrawl) {
+      const state = probe();
+      pagesRun = true;
+      if (!state.installed) {
+        notReady = `${adapter.name} was selected by ${why}, but the Firecrawl CLI is not on PATH. Install it with npm install -g ${firecrawl.cliInstallSpec()}, then run firecrawl login.`;
+      } else if (!state.authenticated && !state.stopped) {
+        notReady = `${adapter.name} was selected by ${why}, but the Firecrawl CLI does not say that it is logged in, and it does not search without a login. Run firecrawl --status to see what it says, and firecrawl login if it is not logged in.`;
+      }
+    }
     // `explicit`: the operator named this provider, so it is where their queries may go. The
     // session keeps a failure on it rather than degrading the query to the fetch provider's
     // own search (#317) - for SearXNG that was DuckDuckGo-lite, the route it exists to avoid.
-    return { name: adapter.name ?? asked, adapter, why, searchOnly: isSearchOnly(adapter), notReady, explicit: true };
+    return { name: adapter.name ?? asked, adapter, why, searchOnly: isSearchOnly(adapter), notReady, pagesRun, explicit: true };
   }
 
   if (serpapi.readKey({ env, config: settings })) {

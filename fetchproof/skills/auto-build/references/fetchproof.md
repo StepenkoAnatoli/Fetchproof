@@ -140,9 +140,9 @@ is never used (ADR-0010).
   **volatile automatically** when any `E-##` it rests on states a price, a rate limit, a quota, an
   API or schema version, or a plan or tier boundary; the run may mark more rows volatile,
   never fewer. Only the owner can mark such a row `no`, in the Mandate, with his reason
-  recorded beside it. Volatile evidence must be younger than the project's
-  `research/plan.json` `refreshDays` (the stricter of that and `preflight`'s age limit),
-  not only younger than the machine's `maxAgeDays`.
+  recorded beside it. Volatile evidence must be no older than the project's
+  `research/plan.json` `refreshDays` (the stricter of that and `preflight`'s age limit);
+  the machine's `maxAgeDays` alone is not enough.
 - `day-one-tasks` turns every `KNOWN-UNKNOWN` row's verification step into the first work
   units and smoke tests. They run before anything that depends on them.
 
@@ -221,17 +221,18 @@ two more conditions hold before the merge summary is even sent:
   `refreshDays` (read from `research/plan.json` and the row's Retrieved date - two files
   that already exist).
 
-A builder cannot re-check a fact itself, so a stale one is a `fact-request` for a
-`freshness-recheck` on the collector, sent without `unknown`, since a request that names a
-`CLOSED` row is refused; and the run stops "awaiting collector".
+A builder cannot re-check a fact itself, so a stale one is a `fact-request`, and the run stops
+"awaiting collector". Once the capture is older than the plan's `refreshDays` it is sent as a file
+without `unknown`, since a request that names a `CLOSED` row is refused; until then a file does not
+have the page fetched again, so ask for a `freshness-recheck` in prose.
 
 ## Before the merge: freshness
 
 - **On a collector**, `freshness-recheck` re-collects the pages behind the `E-##` rows the
   code depends on (`research.mjs --refresh-days`), and behind every volatile requirement's
   rows with `--refresh-days <refreshDays>` from `research/plan.json`. It reaches the pages the plan
-  names in `urls`, so the URL of one a search found goes in there first. If a fact changed, the run returns to
-  Stage 1 for that topic and re-plans what depended on it; it does not merge.
+  names in `urls`, so each of them has to be there first, with the `type` its row has. If a fact changed,
+  the run returns to Stage 1 for that topic and re-plans what depended on it; it does not merge.
 - **On a builder**, a fact that may be stale becomes a `fact-request`, and the merge waits
   (see Stage 8's builder conditions).
 

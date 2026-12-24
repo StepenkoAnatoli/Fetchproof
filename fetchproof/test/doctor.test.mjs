@@ -211,11 +211,45 @@ test('a search provider chosen by name that cannot run is no pass, and its line 
       const line = find(lacking, 'search-transport');
       assert.equal(line.severity, 'info', `${provider} on a ${role}: ${line.detail}`);
       assert.ok(line.detail.startsWith(`${provider} was selected by machine config, but no `) && line.detail.includes(`Set ${variable}`), line.detail);
+      assert.match(line.detail, / Until then research\.mjs and decompose\.mjs refuse to run with it, before anything is spent\.$/);
       assert.deepEqual(lacking.filter((f) => ['fail', 'critical'].includes(f.severity)).map((f) => f.name), [], `${provider} on a ${role}`);
       const set = find(machineHealth({ env: { ...env, ...unset, [variable]: value }, probe: READY }), 'search-transport');
       assert.deepEqual([set.severity, set.detail], ['pass', `${provider} (machine config)`]);
     }
   }
+});
+
+// Round 5 of that review, 2026-12-24, finding 12: two such states still passed - the Firecrawl CLI named for the searches where it is
+// absent or logged out, and an instance whose address is no web address - and beside a keyless fetch the CLI's own lines said that
+// "this collector does not need it". A CLI whose status check was stopped is not known to be logged out. A plan of pages alone is
+// collected in both states, so the line speaks of a plan that has queries.
+test('searches set to a Firecrawl CLI that cannot search are no pass, and no line says the CLI is not needed', () => {
+  const unset = { FETCHPROOF_TRANSPORT: '', FETCHPROOF_SEARCH_TRANSPORT: '', SERPAPI_API_KEY: '', SEARXNG_URL: '' };
+  const refusing = / Until then decompose\.mjs, and research\.mjs with a plan that has queries, refuse to run with it, before anything is spent\.$/;
+  const STOPPED = () => ({ installed: true, authenticated: false, stopped: true, error: 'no answer', version: '1.4.0', credits: null });
+  const health = (config, probe) => {
+    const all = machineHealth({ env: { ...machine({ config }).env, ...unset }, probe });
+    assert.deepEqual(all.filter((f) => ['fail', 'critical'].includes(f.severity)).map((f) => f.name), [], JSON.stringify(config));
+    return { line: find(all, 'search-transport'), cli: all.filter((f) => ['firecrawl-cli', 'firecrawl-auth'].includes(f.name)) };
+  };
+  for (const role of ['collector', 'builder']) {
+    const pinned = { role, transport: 'http-keyless', searchTransport: 'firecrawl-cli' };
+    for (const [probe, missing] of [[ABSENT, /the Firecrawl CLI is not on PATH\. Install it with npm install -g firecrawl-cli@/], [KEYLESS, /the Firecrawl CLI does not say that it is logged in\b.*firecrawl login/]]) {
+      const { line, cli } = health(pinned, probe);
+      assert.equal(line.severity, 'info', `${role}: ${line.detail}`);
+      assert.ok(line.detail.startsWith('firecrawl-cli was selected by machine config, but ') && missing.test(line.detail) && refusing.test(line.detail), line.detail);
+      if (role === 'collector') assert.match(cli.at(-1).detail, /http-keyless was chosen to fetch, but searches are set to firecrawl-cli$/);
+      assert.equal(cli.at(-1).severity, role === 'collector' ? 'info' : 'pass', cli.at(-1).detail);
+      for (const f of cli) assert.doesNotMatch(f.detail, /does not need it/, role);
+    }
+    assert.deepEqual([READY, STOPPED].map((probe) => health(pinned, probe).line.severity), ['pass', 'pass'], role);
+    const typed = health({ role, transport: 'http-keyless', searchTransport: 'searxng', searxngUrl: 'localhost:8080' }, ABSENT);
+    assert.equal(typed.line.severity, 'info', typed.line.detail);
+    assert.match(typed.line.detail, /^searxng was selected by machine config, but SEARXNG_URL\/searxngUrl must be an http\(s\) URL; got "localhost:8080"\./);
+    assert.match(typed.line.detail, refusing);
+  }
+  // Neither side is on it: said, as ADR-0095 has it.
+  assert.match(health({ role: 'collector', transport: 'http-keyless' }, ABSENT).cli[0].detail, /this collector does not need it$/);
 });
 
 test('the role and its consequence are reported on every run', () => {

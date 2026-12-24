@@ -525,6 +525,26 @@ test('whoever is offered a request\'s `unknown` is told that it takes a row that
   assert.deepEqual(offered.filter(([, said]) => !/\bnot `?CLOSED\b/.test(said)), []);
 });
 
+// The same review, round 5, 2026-12-24, finding 4. A request without it does not fetch a page whose capture is still fresh, and each place that
+// said to send one named no age; until then `freshness-recheck` is what is left.
+test('whoever is told to leave a request\'s `unknown` out is told from what age of the capture that has the page fetched again', () => {
+  const without = [...SHIPPED(), 'fetchproof/lib/panel.mjs', 'fetchproof/lib/requests.mjs'].flatMap((rel) => passages(rel)
+    .filter((passage) => /\bCLOSED\b|\bclosed fact\b/.test(passage) && /\b(?:without|leave) (?:\W?unknown|it out)\b/.test(passage)).map((passage) => [rel, passage]));
+  assert.ok(without.length >= 5, `found the advice ${without.length} times - this test is looking in the wrong place`);
+  assert.deepEqual(without.filter(([, passage]) => !(/\bolder than the plan'?s? \W?refreshDays\b/.test(passage.replace(/\\'/g, "'")) && /\bfreshness-recheck\b/.test(passage))).map(([rel]) => rel), []);
+});
+
+// Findings 2 and 1 of that round. A plan entry with no type is P, so a page named again as the pages said lost the grade a reviewer gave it;
+// and a search refused for its text has no command, which three pages said every search with no answer has.
+test('whoever is sent to `urls` to have a page collected again is told its type, and whoever is told a run names what it left, of a search to reword', () => {
+  const again = passagesThat(/\bin(?:to)?\b[^.]{0,40}`urls`/).filter(([, passage]) => /\bre-collect|\bre-check|--refresh-days/.test(passage));
+  assert.ok(again.length >= 4, `found the advice ${again.length} times - this test is looking in the wrong place`);
+  assert.deepEqual(again.filter(([, passage]) => !/`type`/.test(passage)), []);
+  const left = passagesThat(/\bsearch (?:with|that got) no answer\b/);
+  assert.ok(left.length >= 3, `found the rule ${left.length} times - this test is looking in the wrong place`);
+  assert.deepEqual(left.filter(([, passage]) => !/\breword/.test(passage)), []);
+});
+
 // Finding 12. In a new project's folder there is no AGENTS.md until the scaffold writes one.
 test('a page that has an agent read AGENTS.md first names the command that writes it', () => {
   const pages = ['README.md', 'QUICKSTART.md', 'START_HERE.md', ...markdownUnder('fetchproof')];

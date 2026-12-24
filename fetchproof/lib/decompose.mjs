@@ -322,7 +322,7 @@ function judgedRows(text) {
  * hid the rest of the map on GitHub. The rows are escaped as the row writers escape theirs
  * (ADR-0207's trigger: a topic seen to put the map in doubt).
  */
-function mapBody({ topic, rows, hosts, material, date, recipe, failures = [], dryRun = false, outlines = null, ownerSkipped = [] }) {
+function mapBody({ topic, rows, hosts, material, date, recipe, failures = [], reword = false, dryRun = false, outlines = null, ownerSkipped = [] }) {
   const link = (text, url) => `[${escapeRawHtml(text)}](${escapeUrl(url)})`;
   const lines = [
     '# MAP - topic decomposition',
@@ -371,10 +371,13 @@ function mapBody({ topic, rows, hosts, material, date, recipe, failures = [], dr
   }
   // Three different empty maps, and they must not read alike: a dry run gathered nothing on
   // purpose, a quiet topic was searched and answered with nothing, and an outage was never
-  // answered at all. Only the first is fixed by running without --dry-run.
+  // answered at all. Only the first is fixed by running without --dry-run. A topic whose every search is refused for its
+  // words is none of them: run again as it is, it is refused again (the phase-2 review of the docs, round 5, 2026-12-24,
+  // finding 1's class).
   const lost = failures.filter((f) => !f.degraded && !f.covered);
   if (!hosts.length && !material.length) {
     if (dryRun) lines.push('_No material gathered - run without `--dry-run`, or add URLs to `research/plan.json`._', '');
+    else if (reword) lines.push('_No material gathered - no search can be asked as written (below). This map is the bare checklist; reword the topic, then re-run._', '');
     else if (lost.length) lines.push('_No material gathered - every search failed (below). This map is the bare checklist; re-run once the provider answers._', '');
     else lines.push('_No material gathered - every search answered, and none returned a page. Add URLs to `research/plan.json`._', '');
   }
@@ -556,6 +559,7 @@ export function decompose(root, {
   let searches = 0;
   let cached = 0;
   let failedScrapes = 0;
+  let refused = 0;
 
   const queries = topicQueries(topic);
   if (isCompound(queries, topic)) log(`compound topic: searching each of its ${queries.length} parts, not the whole topic (ADR-0085)`);
@@ -583,6 +587,7 @@ export function decompose(root, {
     const seen = new Set();
     for (const query of queries) {
       const found = session.ask(query);
+      if (found.refusedText) refused += 1;
       if (!found.ok) continue;
       for (const row of found.results) {
         // One page, one candidate - the identity runResearch uses (urlKey). Only an http(s)
@@ -669,13 +674,15 @@ export function decompose(root, {
   // the redraft wrote blank statuses over every COVERED / DISMISSED / GAP and kept nothing (#301).
   // So does a redraft over rows that only look judged (`judgedRows`).
   const backup = keep ? keepBackup(root, PATHS.map, existing, date) : undefined;
-  writeText(file, mapBody({ topic, rows, hosts, material: material.slice(0, 20), date, recipe: loaded.name || recipe, failures, dryRun: dryRun || !adapter, outlines, ownerSkipped }));
+  const reword = refused > 0 && refused === queries.length;
+  writeText(file, mapBody({ topic, rows, hosts, material: material.slice(0, 20), date, recipe: loaded.name || recipe, failures, reword, dryRun: dryRun || !adapter, outlines, ownerSkipped }));
   return {
     written: true,
     outlines: outlines?.outlines.length ?? 0,
     // "nothing was found" and "every attempt failed" are different answers.
     gathered: material.length > 0,
     failures,
+    reword,
     searches,
     file: PATHS.map,
     rows: rows.length,
@@ -694,7 +701,7 @@ export function decompose(root, {
  * A degradation is counted as answered - the query did get results - but never silently:
  * it moved spend onto the fetch budget, as `research.mjs` says of its own fallbacks.
  */
-export function searchSummary({ searches = 0, failures = [], gathered = false } = {}) {
+export function searchSummary({ searches = 0, failures = [], gathered = false, reword = false } = {}) {
   if (!failures.length) return '';
   const lostQueries = new Set(failures.filter((f) => !f.degraded && !f.covered).map((f) => f.query));
   // Under a merge, one provider missing a query another answered loses nothing.
@@ -711,7 +718,7 @@ export function searchSummary({ searches = 0, failures = [], gathered = false } 
     + (covered.length ? `; ${missedBy.join(', ')} missed ${covered.length} that the other provider answered` : '')
     + ' (reasons in research/MAP.md)'];
   if (!gathered && lost) {
-    lines.push('NOTHING gathered: every search failed, so the map is the bare checklist. Re-run once the provider answers.');
+    lines.push(`NOTHING gathered: every search failed, so the map is the bare checklist. ${reword ? 'None can be asked as written: reword the topic, then re-run' : 'Re-run once the provider answers'}.`);
   }
   return lines.join('\n');
 }

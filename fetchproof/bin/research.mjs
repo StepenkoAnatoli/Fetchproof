@@ -13,7 +13,7 @@ import { findBrowser } from '../lib/browser-transport.mjs';
 import { upstreamRefusal } from '../lib/browser-guard.mjs';
 import { internalRedirectsSetting } from '../lib/runtime.mjs';
 import { selectTransport, searcherFor, firecrawl, TRANSPORTS, TRANSPORT_NAMES, SEARCH_PROVIDER_NAMES, unusedKeyNote } from '../lib/transport.mjs';
-import { runResearch, searchSummaryLine, restLines, readPlan, planFrom, planProblems, planWarnings, contractUnknownIds, usageSummary, topicMatch, DEPTHS, DEPTH_SCRAPES } from '../lib/research-run.mjs';
+import { runResearch, searchSummaryLine, restLines, refusedLines, readPlan, planFrom, planProblems, planWarnings, contractUnknownIds, usageSummary, topicMatch, DEPTHS, DEPTH_SCRAPES } from '../lib/research-run.mjs';
 import { parseCapture, readLedger, duplicateKey } from '../lib/corpus.mjs';
 import { collectionRefusal as priorTooLate } from '../lib/prior.mjs';
 import { heading, printable, printableLine, printableLines, printsAsTyped } from '../lib/render.mjs';
@@ -221,8 +221,14 @@ try {
 // An explicit search provider that cannot run (no key, no instance) is refused before anything
 // is searched. selectSearch reports it on the SELECTION; this passed only the provider module
 // to runResearch, whose own check therefore never fired (found 2026-09-30). The dry run is
-// refused the same way (#311): it previewed searches on a provider that cannot run, exit 0.
-if (chosen.search.notReady) await refuseUnspent(`${chosen.search.notReady}\n`);
+// refused the same way (#311): it previewed searches on a provider that cannot run, exit 0. One line of `printableLine`, as
+// it can quote the machine config's address. A plan of pages alone asks no search, and goes on where the selection says so.
+if (chosen.search.notReady && (planned.queries.length || !chosen.search.pagesRun)) await refuseUnspent(`${printableLine(chosen.search.notReady)}\n`);
+
+// GitHub tells each step which workflow it runs in (docs.github.com, the variables reference, read 2026-12-24). On the
+// collector's runner nobody can run a command, and the line on a prior and the last line gave one each, by its path there
+// (the phase-2 review of the docs, round 5, 2026-12-24, finding 7).
+const collector = /\/\.github\/workflows\/collect\.yml@/.test(process.env.GITHUB_WORKFLOW_REF ?? '');
 
 // The last moment a prediction can still be a prediction. Printed rather than enforced:
 // a prior is optional, and a collector that refused without one would make the habit a
@@ -231,8 +237,8 @@ if (chosen.search.notReady) await refuseUnspent(`${chosen.search.notReady}\n`);
 // refuse: a second run said "the last moment" beside pages already collected (the phase-2 review of the docs, round 4,
 // 2026-12-24, finding 16).
 if (spends && !priorTooLate(root, readLedger(root).entries)) {
-  process.stdout.write('prior:     none registered. What do you expect to find? '
-    + `${kitCommand('prior.mjs', '"..."')} - this is the last moment that answer counts\n`);
+  process.stdout.write(collector ? 'prior:     none registered - this collector takes one from its prior input alone\n'
+    : `prior:     none registered. What do you expect to find? ${kitCommand('prior.mjs', '"..."')} - this is the last moment that answer counts\n`);
 }
 process.stdout.write(`transport: ${chosen.name} - ${chosen.why}\n`);
 process.stdout.write(unusedKeyNote(chosen));
@@ -437,24 +443,24 @@ if (run.degraded) {
 }
 // What the run left, and the run that does it, built from the facts of this one (`restOfRun`). A dry run has left nothing yet:
 // the run it previews says how to fetch what it leaves.
-const rest = flags['dry-run'] ? '' : restLines(run, planned, {
-  force: Boolean(flags.force), only: flags.only !== undefined,
-  // GitHub tells each step which workflow it runs in (docs.github.com, the variables reference, read 2026-12-24).
-  collector: /\/\.github\/workflows\/collect\.yml@/.test(process.env.GITHUB_WORKFLOW_REF ?? ''),
-});
+const rest = flags['dry-run'] ? '' : restLines(run, planned, { force: Boolean(flags.force), only: flags.only !== undefined, collector });
+const reword = flags['dry-run'] ? '' : refusedLines(run, { collector });
 // A stopped run is not a finished one (ADR-0129). The decision is the operator's, and it is
 // printed where the summary is, with both ways forward; exit 2 says "not finished" to a
 // script or an agent that only reads the code.
 if (run.stopped) {
-  const free = `${run.rest.queries.length ? 'its searches go to http-keyless and its pages to browser or http-keyless' : 'its pages go to browser or http-keyless'}, free`;
+  const free = `${searchesToo && run.rest.queries.length ? 'its searches go to http-keyless and its pages to browser or http-keyless' : 'its pages go to browser or http-keyless'}, free`;
   process.stdout.write(rest ? `\nDecide before running again:
   - top up ${run.stopped.provider}, or
   - add --fallback: when ${run.stopped.provider} refuses again, ${free}, and the ledger records which transport fetched each page
 ${rest}` : '\nNothing else of this plan is left to search or fetch.\n');
+  if (reword) process.stdout.write(`\n${reword}`);
   process.exit(2);
 }
 if (rest) process.stdout.write(`\n${rest}`);
-if (run.spent) {
-  process.stdout.write(`\nNext: rewrite each auto-extracted Finding cell into a real claim, then run\n  ${kitCommand('preflight.mjs')}\n`);
+if (reword) process.stdout.write(`\n${reword}`);
+if (collector ? run.collected : run.spent) {
+  process.stdout.write(collector ? "\nNext: the review the package's README-FIRST.md lists.\n"
+    : `\nNext: rewrite each auto-extracted Finding cell into a real claim, then run\n  ${kitCommand('preflight.mjs')}\n`);
 }
 process.exit(0);

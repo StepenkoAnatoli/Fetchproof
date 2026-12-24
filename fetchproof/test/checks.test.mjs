@@ -7,7 +7,7 @@ import { test, describe, assert, makeProject, makePassingProject, corrupt, fs, t
 import { PATHS, HEADERS, resolve, writeText, readText, today, sha256File, ageInDays } from '../lib/core.mjs';
 import { KIT_ROOT } from '../lib/scaffold.mjs';
 import { writeRaw, collectOne } from '../lib/collect.mjs';
-import { runResearch } from '../lib/research-run.mjs';
+import { runResearch, planProblems } from '../lib/research-run.mjs';
 import { readCorpus, captureOf, appendRow } from '../lib/corpus.mjs';
 import { CHECKS, CHECK_NAMES, runCheck, runChecks, supersededRows } from '../lib/checks.mjs';
 import { verifyLedger, rebuildLedger, appendFetch } from '../lib/provenance.mjs';
@@ -109,7 +109,11 @@ test('unknown-closure: a row whose capture carries no date is judged by the tabl
 // The phase-2 review of the docs, round 4, 2026-12-24, finding 1: "re-collect with --refresh-days" collected nothing where a search had found the
 // page - the flag reaches the pages the plan's `urls` name, and a search for a closed unknown is not run again - and the next preflight printed
 // the same line. The words are followed here to the end: the plan is edited as they say, the run is made, the citation moves, the line is gone.
-test('unknown-closure: what the stale line says collects the page again, one a search found too, and then the line is gone', () => {
+// Round 5, 2026-12-24, finding 2: the entry the line asked for had no type, which is P, so a page the reviewer had graded S or L came back
+// PRIMARY and the warning about it was said no more. The same came of a page the plan names with another type than its row's, or with none, so
+// the line has that entry changed first. And finding 6: where the last refresh was refused for good, the flag the line named left the page
+// alone, and the line came back.
+test('unknown-closure: what the stale line says collects the page again, with its grade, one a search found too, and then the line is gone', () => {
   const url = 'https://example.invalid/docs/limits';
   const adapter = {
     name: 'stub', search: () => assert.fail('a search was made'),
@@ -117,35 +121,90 @@ test('unknown-closure: what the stale line says collects the page again, one a s
   };
   const queries = [{ q: 'free tier limits', why: 'U-1' }];
   const staleLine = (corpus) => runCheck('unknown-closure', corpus, { maxAgeDays: 180 }).find((f) => f.rule === 'stale-evidence');
-  for (const [name, urls, said] of [
-    ['a page a search found', [], `add ${url} to \`urls\` in research/plan.json, then re-collect with --refresh-days 180: a search for a closed unknown is not run again`],
-    ['a page the plan names, in another spelling', [{ url: `${url}/`, type: 'P', why: 'U-1' }], 're-collect with --refresh-days 180'],
-    ['a plan that does not parse', null, 're-collect with --refresh-days 180; that reaches the pages `urls` names in research/plan.json, so add a page a search found there first'],
+  const others = (corpus) => runCheck('unknown-closure', corpus, { maxAgeDays: 180 }).filter((f) => f.severity !== 'pass' && f.rule !== 'stale-evidence').map((f) => f.rule);
+  const add = (type, way) => `add { "url": "${url}", "type": "${type}", "why": "U-1" } to \`urls\` in research/plan.json, then ${way}`;
+  const give = (type, way, why = 'U-1') => `give the page's first entry in \`urls\` in research/plan.json the row's type, { "url": "${url}", "type": "${type}", "why": "${why}" }, then ${way}`;
+  const flag = 're-collect with --refresh-days 180';
+  const force = 're-collect with --force, which fetches the plan\'s pages and asks its searches again';
+  const unasked = ': a search for a closed unknown is not run again';
+  const daysAgo = (days) => new Date(Date.now() - days * 86400000).toISOString();
+  const refused = (days, why) => `its last fetch, on ${daysAgo(days).slice(0, 10)}, got no page (${why}): cite another page, or `;
+  const listed = [{ url: `${url}/`, type: 'P', why: 'U-1' }];
+  for (const [name, urls, said, { type = 'P', failed = null } = {}] of [
+    ['a page a search found', [], `${add('S', flag)}${unasked}`, { type: 'S' }],
+    ['a page a search found, graded a lead', [], `${add('L', flag)}${unasked}`, { type: 'L' }],
+    ['a page a search found, promoted', [], `${add('P', flag)}${unasked}`],
+    ['a page the plan names, in another spelling', listed, flag],
+    ['the plan names it with no type, the row is a lead', [url], give('L', flag), { type: 'L' }],
+    ['the plan names it primary for a request, the row is secondary', [{ url: `${url}/`, type: 'P', why: 'U-1 request limits-1' }], give('S', flag, 'U-1 request limits-1'), { type: 'S' }],
+    ['the plan names it secondary, the row is primary', [{ url, type: 'S', why: 'U-1' }], give('P', flag)],
+    ['the plan names it as the row is, in small letters, and again with no type', [{ url, type: ' s ', why: 'U-1' }, `${url}/`], flag, { type: 'S' }],
+    ['the plan names it with no type, and again as the row is', [{ url: `${url}/` }, { url, type: 'S', why: 'U-1' }], give('S', flag), { type: 'S' }],
+    ['the plan names it primary, the row is secondary, and its last refresh was refused', listed, `${refused(50, 'the page answered HTTP 403')}${give('S', force)}`, { type: 'S', failed: [50, 'the page answered HTTP 403'] }],
+    ['a plan that does not parse', null, `${flag}; that reaches the pages \`urls\` names in research/plan.json, so add a page a search found there first, with the type its row has`],
+    ['its last refresh was refused', listed, `${refused(50, 'the page answered HTTP 403')}${force}`, { failed: [50, 'the page answered HTTP 403'] }],
+    ['its last refresh found it gone', listed, `${refused(180, 'answered HTTP 404')}${force}`, { failed: [180, 'the page answered HTTP 404'] }],
+    ['its last refresh was refused, and a search found it', [], `${refused(50, 'the page answered HTTP 403')}${add('S', force)}`, { type: 'S', failed: [50, 'the page answered HTTP 403'] }],
+    ['its last refresh met a server error', listed, flag, { failed: [50, 'the page answered HTTP 500'] }],
+    ['it was refused longer ago than the limit', listed, flag, { failed: [181, 'the page answered HTTP 403'] }],
   ]) {
     const dir = makePassingProject(undefined, { date: '2020-01-01' });
+    corrupt(dir, PATHS.evidence, (text) => text.replace('| 2020-01-01 | P |', `| 2020-01-01 | ${type} |`));
+    if (failed) appendFetch(dir, { op: 'fail', url, transport: 'stub', error: failed[1], cmd: `stub scrape ${url}`, at: daysAgo(failed[0]) });
     const file = resolve(dir, PATHS.plan);
-    const plan = { ...JSON.parse(readText(file)), queries, urls: urls ?? [] };
+    const plan = { ...JSON.parse(readText(file)), queries, urls: [...(urls ?? [])] };
     writeText(file, urls ? JSON.stringify(plan) : JSON.stringify(plan).slice(0, -1));
     const stale = staleLine(snapshot(dir));
     assert.equal(stale?.severity, 'warn', `${name}: the premise, a stale row`);
     assert.ok(stale.detail.endsWith(` (limit 180) - ${said}`), `${name}: ${stale.detail}`);
+    const before = others(snapshot(dir));
+    assert.deepEqual(before, { P: [], S: ['secondary-only'], L: ['lead-only'] }[type], `${name}: the premise, what is said of the row`);
 
-    if (/\badd /.test(said)) plan.urls.push(url);
-    const run = runResearch(dir, { adapter, plan, refreshDays: 180, log: () => {} });
+    // Followed as printed: the entry the line prints, added or in the first one's place, or, where the rule alone is said, the page's row.
+    const [, entry, added] = /(\{.*?\})(?:( to `urls`)|, then )/.exec(stale.detail) ?? [];
+    if (entry) plan.urls.splice(added ? plan.urls.length : 0, added ? 0 : 1, JSON.parse(entry));
+    else if (/\badd /.test(said)) plan.urls.push({ url, type });
+    const run = runResearch(dir, { adapter: { ...adapter, search: said.includes('--force') ? (query) => ({ ok: true, query, results: [] }) : adapter.search },
+      plan, ...(said.includes('--force') ? { force: true } : { refreshDays: 180 }), log: () => {} });
     assert.equal(run.collected, 1, `${name}: ${JSON.stringify(run.results)}`);
     const corpus = snapshot(dir);
     assert.match(staleLine(corpus).detail, /E-02 is already a fresher capture of the same URL; re-read it and move the citation$/, name);
+    assert.equal(corpus.evidence.find((row) => row.id === 'E-02').type, type, `${name}: the page's grade`);
     corrupt(dir, PATHS.discovery, (text) => text.replace('E-01:', 'E-02:'));
     assert.equal(staleLine(snapshot(dir)), undefined, `${name}: the line is still there`);
+    assert.deepEqual(others(snapshot(dir)), before, `${name}: what is said of the row`);
   }
   // A row's page is where its fetch landed; a plan that names the address the fetch asked for reaches it too.
   const moved = snapshot(makePassingProject(undefined, { date: '2020-01-01' }));
   moved.ledger.entries[0].cmd = 'firecrawl scrape https://example.invalid/old --json';
   moved.plan.urls = ['https://example.invalid/old'];
   assert.match(staleLine(moved).detail, / - re-collect with --refresh-days 180$/);
+  // And that address is the one a refused refresh is filed under.
+  moved.ledger.entries.push({ op: 'fail', url: 'https://example.invalid/old', transport: 'stub', error: 'the page answered HTTP 410', at: daysAgo(1) });
+  assert.match(staleLine(moved).detail, / - its last fetch, on \S+, got no page \(answered HTTP 410\): cite another page, or re-collect with --force, /);
+  moved.ledger.entries.pop();
+  // Where the plan names both addresses, the run fetches the first, so that entry's type is the one to change; and it is shown by its address.
+  Object.assign(moved.evidence[0], { type: 'S' });
+  const named = { url: moved.evidence[0].url, type: 'S', why: 'U-1' };
+  moved.plan.urls = [named, 'https://example.invalid/old'];
+  assert.match(staleLine(moved).detail, / - re-collect with --refresh-days 180$/);
+  moved.plan.urls.reverse();
+  assert.match(staleLine(moved).detail, / - give the page's first entry in .*, \{ "url": "https:\/\/example\.invalid\/old", "type": "S", "why": "U-1" \}, then /);
+  // A password the plan holds in the address, which the run would refuse, is not printed.
+  const secret = ['pass', 'word'].join('-');
+  moved.plan.urls = [{ url: named.url.replace('//', `//name:${secret}@`), why: 'U-1' }];
+  assert.ok(staleLine(moved).detail.includes(`, { "url": "${named.url}", "type": "S", "why": "U-1" }, then `) && !staleLine(moved).detail.includes(secret), staleLine(moved).detail);
   // A cell that holds no web address is not given as one to add.
   moved.evidence[0].url = 'the vendor\'s console';
   assert.match(staleLine(moved).detail, / - re-collect with --refresh-days 180; that reaches the pages `urls` names in /);
+  // A row with no grade is not given one: the entry asks for it, and a plan holding it as printed is refused before anything is spent.
+  const ungraded = snapshot(makePassingProject(undefined, { date: '2020-01-01' }));
+  Object.assign(ungraded.evidence[0], { type: '' });
+  ungraded.plan.urls = [];
+  const [, asks] = /\badd (\{.*?\}) to `urls`/.exec(staleLine(ungraded).detail);
+  assert.match(planProblems({ urls: [JSON.parse(asks)] }).join(), /expected P, S, or L/);
+  ungraded.plan.urls = [ungraded.evidence[0].url];
+  assert.match(staleLine(ungraded).detail, / - re-collect with --refresh-days 180$/);
 });
 
 test('unknown-closure: a KNOWN-UNKNOWN with no verification step fails', () => {

@@ -145,7 +145,8 @@ That decision is the operator's, not the agent's: report the balance and the unc
 pages, and ask whether to top up or to finish on the free transports with `--fallback`.
 Never pass `--fallback` on your own initiative. A run that leaves pages or searches - stopped, over
 its budget, or with a search that got no answer - names the command for them; after a stop, run it
-once the operator has decided.
+once the operator has decided. A search it cannot ask as written it names apart: reword it in the
+plan.
 
 ## Rule 6 - secrets
 

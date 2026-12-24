@@ -280,7 +280,7 @@ jobs:
           # The dry run comes AFTER the plan has its query: research.mjs refuses an empty
           # plan, dry run included (d20c686), and ran before the edit until 2026-09-28, so
           # every dispatch failed here with exit 2. It also now previews the real plan.
-          node "$kit/bin/research.mjs" --dry-run --depth quick
+          node "$kit/bin/research.mjs" --dry-run --depth quick --fallback
           # --fallback: unattended, so an exhausted account finishes the run on a free
           # transport rather than stopping to ask (ADR-0129). The step below then asks that
           # the transport dispatched fetched at least one of the pages.

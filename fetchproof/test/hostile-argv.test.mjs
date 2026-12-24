@@ -190,6 +190,7 @@ test('a URL or query that begins with "-" is refused before the Firecrawl CLI is
     assertEqual(JSON.stringify(result.results), '[]');
     assert(/^refusing to give the Firecrawl CLI a search query that begins with "-"/.test(result.error), result.error);
     assert(result.error.includes('Begin the query with a word'), 'the refusal names no remedy');
+    assertEqual(result.textRefused, true, 'refused for its text: a run does not name it as a search to ask again');
   }
   assertEqual(JSON.stringify(spawned), '[]', 'an option-shaped value reached the CLI');
   // Only the first character is the parser's question: a "-" anywhere else is part of the value.

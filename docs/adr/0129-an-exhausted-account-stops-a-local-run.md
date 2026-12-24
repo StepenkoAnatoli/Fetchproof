@@ -3,7 +3,7 @@
 Date: 2026-10-02
 Status: accepted. Supersedes the default of ADR-0086; its detection, switch and reporting stand.
 Amended 2026-12-23 and 2026-12-24, below (what a second run pays for again; the run that does what is
-left; what is left), and by ADR-0295 (who searches after the switch).
+left; what is left; a question refused for its text), and by ADR-0295 (who searches after the switch).
 
 ## Context
 
@@ -97,7 +97,9 @@ Rejected:
 - **A deeper tier as the way on.** `--depth normal` fetched those five pages for 15 credits, with three
   searches and four other pages; the printed plan costs five.
 - **The pages in words.** A page a search found is typed `S`; written into a plan by hand with no type it
-  is `P`, and a plan without the project's `refreshDays` takes a stale page for a fresh one.
+  is `P`, and a plan without the project's `refreshDays` takes a stale page for a fresh one. [2026-12-24:
+  preflight's line on a stale page asked for just that, and the page came back typed `P`. It prints the plan's
+  entry whole now, with the type of the row (round 5 of that review, finding 2).]
 - **Have the next run read what this one left.** A run would then fetch pages its plan does not name; the
   printed plan names them.
 
@@ -134,3 +136,28 @@ Rejected:
 - **Counting a search as left where it fails.** Where a question failed the first time and its second entry was
   answered, the plan asked the answered question again.
 - **Naming the provider in the printed plan's entry.** That is a new plan key, for a field no check reads.
+
+## Amendment, 2026-12-24 - a question refused for its text is not left
+
+The amendment above leaves a question with no answer "whatever kept it from one". One the kit refuses for its
+text before anything is asked - it begins with `-` (ADR-0211), a Windows `.cmd` shim cannot take it, or it
+holds the SerpAPI key - is refused again for as long as it is written so, and the run printed for it had it
+refused each time (the phase-2 review of the docs, round 5, 2026-12-24, finding 1). Where every provider asked
+refuses a question for its text, it is in no printed plan and under no command now: the summary names it apart,
+with the reason, to be reworded in the plan or, in the GitHub collector's log, in the next run's queries.
+Which texts are refused is as it was.
+
+A question whose search failed is left as before, and what it failed for is printed ahead of the command: the
+same command fails again while that holds. A SerpAPI answer with no results carries an `error`, which was read
+as a failure, so the printed run bought it again; it is an answer (finding 3).
+
+The amendment above says that the summary names no command in the GitHub collector. Two other lines of
+`research.mjs` still did there, the one on a prior and the last. They name the collector's `prior` input and the
+package's README-FIRST.md now (finding 7).
+
+Rejected:
+
+- **Refusing a plan that holds such a question.** Its other questions and its pages can be collected, and what
+  a shim cannot take depends on the machine: one plan would run on Linux and be refused on Windows.
+- **Rewriting the question.** Without its quotes or its dash it asks something else; that is for whoever wrote
+  the plan.
