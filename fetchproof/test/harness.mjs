@@ -24,6 +24,8 @@ import { createEmptyProject, scaffoldProject, KIT_ROOT } from '../lib/scaffold.m
 import { appendFetch } from '../lib/provenance.mjs';
 import { writeRaw } from '../lib/collect.mjs';
 import { PATHS, resolve, writeText, appendLine, today, tempBase, kitCommand, askingGit, removeTree, WINDOWS_DEVICE_NAME } from '../lib/core.mjs';
+/** The rule for a temp folder whose path Git's own shell can misread: the kit's, as the commit gate asks it of its scratch too. */
+export { gitsShellMisreads } from '../lib/core.mjs';
 import { checkPython } from '../lib/runtime.mjs';
 
 // --- a test file runs only through the suite's runner ----------------------------------
@@ -680,18 +682,6 @@ export function folderWindowsReadsAsAnother(dir, { platform = process.platform }
 }
 
 /**
- * Whether the shell of Git for Windows misreads a path in `dir`: one that holds an apostrophe. Its runtime drops the
- * apostrophe from an argument that came without quotes, as Node gives it a path with no space, and leaves such a path as
- * POSIX spells it when the shell starts a Windows program. The tests that hand it a scratch path - most of the commit hook's
- * among them - were red under a temp folder like C:\Users\O'Brien\AppData\Local\Temp, on a healthy kit, and the commit gate
- * refused every kit commit there (the phase-2 review of the tests and harness, round 7, 2026-12-23, finding 6). Only on
- * Windows; `platform` is the tests' seam.
- */
-export function gitsShellMisreads(dir, { platform = process.platform } = {}) {
-  return platform === 'win32' && String(dir).includes("'");
-}
-
-/**
  * `dir` by the name the system has for it, as git is given the folder it works in: the real path of its nearest folder that
  * is there - through a link or a junction, a short name written out - with the names below that as they are.
  */
@@ -735,6 +725,19 @@ export function gitRefusesScratch() {
     return refusal.map((line) => line.trim()).join(' ');
   }
   return null;
+}
+
+/**
+ * The git repository this run's scratch would stand in, as git names it, or null. A test that needs a folder in no repository
+ * makes one in the scratch, and where the temp folder is itself in one - a profile folder kept in git, on Windows, holds it -
+ * git finds that one from every folder there: at least five tests were red on a healthy kit, with no cause named (the phase-2
+ * review of the tests and harness, round 8, 2026-12-24, finding 9). One that git will not work in for its owner, as the run's
+ * own home hides the config that trusts it, is read from git's refusal. A git that says anything else stops no run here.
+ */
+export function repositoryOverScratch() {
+  const asked = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: scratchBase(), env: { ...askingGit(), LC_ALL: 'C' }, encoding: 'utf8', timeout: 20_000, windowsHide: true });
+  if (asked.status === 0) return asked.stdout.trim() || null;
+  return /dubious ownership in repository at '(.+)'/.exec(String(asked.stderr))?.[1] ?? null;
 }
 
 function removeScratch() {

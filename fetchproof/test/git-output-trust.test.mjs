@@ -182,19 +182,30 @@ function held(dir) {
     .map((rel) => `${rel.split(path.sep).join('/')} ${crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, rel))).digest('hex')}`).join('\n');
 }
 
+/** The project's store, moved out of its folder and named by the shell alone, as the shell spells it by `spell`. */
+function keptApart(w, spell = (names) => names) {
+  const store = path.join(tempDir('fp-git-trust-store-'), 'store.git');
+  fs.renameSync(path.join(w.project, '.git'), store);
+  Object.assign(w.env, spell({ GIT_DIR: store, GIT_WORK_TREE: w.project }));
+  return store;
+}
+
 /**
  * A repository of the operator's beside the project's, with a remote that is a commit ahead of it: `{ store, remote, before,
  * now }`, its folder of git's own, the hashes of the two as they were, and as they are. Over the work tree `over` its store
- * is kept apart, as dotfiles setups keep one, and shows no untracked file.
+ * is kept apart, as dotfiles setups keep one, or is the `.git` there where `inTree`. It shows no untracked file, or, given
+ * `ignores`, ignores what that names.
  */
-function operators(w, over = null) {
+function operators(w, over = null, { inTree = false, ignores = '' } = {}) {
   const tree = over ?? tempDir('fp-git-trust-other-');
-  const store = over ? tempDir('fp-git-trust-store-') : path.join(tree, '.git');
+  const apart = over !== null && !inTree;
+  const store = apart ? tempDir('fp-git-trust-store-') : path.join(tree, '.git');
   const remote = tempDir('fp-git-trust-other-remote-');
   git(remote, w.env, ...fixtureInitArgs('--bare', '-b', 'main'));
-  git(store.endsWith('.git') ? tree : store, w.env, ...fixtureInitArgs(...(over ? ['--bare'] : []), '-b', 'main'));
+  git(apart ? store : tree, w.env, ...fixtureInitArgs(...(apart ? ['--bare'] : []), '-b', 'main'));
   const env = { ...w.env, GIT_DIR: store, GIT_WORK_TREE: tree };
-  git(tree, env, 'config', 'status.showUntrackedFiles', 'no');
+  if (ignores) writeText(path.join(store, 'info', 'exclude'), `${ignores}\n`);
+  else git(tree, env, 'config', 'status.showUntrackedFiles', 'no');
   writeText(path.join(tree, 'theirs.txt'), 'one\n');
   git(tree, env, 'add', 'theirs.txt');
   git(tree, env, 'commit', '-q', '-m', 'one');
@@ -253,12 +264,6 @@ test("a new topic's corpus goes to the project's own remote, not to the reposito
 // alone, which worked and still does. A new topic is not committed there on the shell's word: it waits, and one an older kit
 // collected there and could not push is not pushed.
 test("a project whose own repository only the shell names is collected by it, and a new topic there waits", async () => {
-  /** The project's store, moved out of its folder and named by the shell. */
-  const keptApart = (w) => {
-    const store = path.join(tempDir('fp-git-trust-store-'), 'store.git');
-    fs.renameSync(path.join(w.project, '.git'), store);
-    Object.assign(w.env, { GIT_DIR: store, GIT_WORK_TREE: w.project });
-  };
   const names = /git finds this project's repository only by GIT_DIR and GIT_WORK_TREE, which the shell the panel was started from sets/;
   const w = world();
   const clean = { ...w.env };
@@ -285,10 +290,156 @@ test("a project whose own repository only the shell names is collected by it, an
   git(older.project, older.env, 'add', '-A');
   git(older.project, older.env, 'commit', '-q', '-m', 'research: collect request limit');
   keptApart(older);
-  const held = (await loop(older).cycle()).requests[0].git;
-  assert(/^delivery waits: /.test(held) && names.test(held), held);
+  const auto = loop(older);
+  const waits = (await auto.cycle()).requests[0].git;
+  assert(/^delivery waits: /.test(waits) && names.test(waits), waits);
   assertEqual(git(older.remote, clean, 'rev-parse', 'main'), before, "a topic's project was pushed on the shell's word");
+  // Pushed by the operator since, it waits for nothing, and the row said at every check that it did: the hold was asked
+  // before whether the result had arrived (round 8, 2026-12-24, finding 13).
+  git(older.project, older.env, 'push', '-q');
+  for (const [panel, which] of [[auto, 'the panel that held it'], [loop(older), 'a panel started since']]) {
+    assertEqual((await panel.cycle()).requests[0].git ?? '', '', `${which} says of a result that has arrived`);
+  }
 }, { periods: 2 });
+
+// The phase-2 review of the tests and harness, round 8, 2026-12-24, finding 1: the cycle took the first repository git found
+// without the shell's names, whatever folder that was the top of, and one around the project is found from it. So a project
+// whose own store only the shell names was committed to the branch of the repository around it and pushed to that one's
+// remote, as "committed and pushed"; or, where that one ignores the project, its page was paid for and never delivered; or
+// it waited for ever on a stray `git init` above. The same where the project's folder holds a repository of its own that
+// leaves research/ out. The shell's names are asked about the folder first (ADR-0296, amended 2026-12-24).
+for (const [where, around] of [
+  ['in a repository that hides untracked files', (w) => operators(w, path.dirname(w.project), { inTree: true })],
+  ['in a repository that ignores it', (w) => operators(w, path.dirname(w.project), { inTree: true, ignores: '/project/' })],
+  ['below a stray git init', (w) => { git(path.dirname(w.project), w.env, ...fixtureInitArgs('-b', 'main')); return null; }],
+  ["over a repository in the project's folder that leaves research/ out", (w) => operators(w, w.project, { inTree: true, ignores: '/research/' })],
+]) test(`a project whose store only the shell names is collected by it ${where}`, async () => {
+  const w = world();
+  const clean = { ...w.env };
+  const apart = { ...clean };
+  keptApart({ project: w.project, env: apart });
+  const theirs = around(w);
+  Object.assign(w.env, apart);
+  const status = await loop(w).cycle();
+  assertEqual(status.requests[0]?.git, 'committed and pushed', JSON.stringify(status));
+  assert(git(w.remote, clean, 'ls-tree', '-r', '--name-only', 'main').includes('research/requests/limit.result.json'), "the project's own remote has no result");
+  assertEqual(w.calls(), 1);
+  if (theirs) assertEqual(theirs.now(), theirs.before, 'the other repository, or its remote, changed');
+});
+
+// The same finding, wider, and finding 14: a store the shell names by a relative path, or without its work tree, is not known
+// from another folder for the project's, and the repository around it was taken again. That one is taken only where it tracks
+// the project's research/; here nothing is, and the check names the repository, the names, and what to set. It had said that
+// the names do not give git this folder, where typed in the folder they do.
+test('a repository around the project that tracks none of its research/ is not taken for it, and the check says what to name', async () => {
+  for (const [spelled, spell, says] of [
+    ['a relative GIT_DIR', (w) => (names) => ({ ...names, GIT_DIR: path.relative(w.project, names.GIT_DIR) }), /\. GIT_DIR and GIT_WORK_TREE, which the shell the panel was started from sets, were set aside: asked from another folder, they do not give git this one as its work tree\. If they name this project's repository, set both GIT_DIR and GIT_WORK_TREE, as full paths; if not, start the panel from a shell without them$/],
+    ['a GIT_DIR alone', () => ({ GIT_DIR }) => ({ GIT_DIR }), /\. GIT_DIR, which the shell the panel was started from sets, was set aside: asked from another folder, it does not give git this one as its work tree\. If it names this project's repository, set both GIT_DIR and GIT_WORK_TREE, as full paths; if not, start the panel from a shell without it$/],
+  ]) {
+    const w = world();
+    const apart = { ...w.env };
+    const store = keptApart({ project: w.project, env: apart }, spell(w));
+    const theirs = operators(w, path.dirname(w.project), { inTree: true });
+    Object.assign(w.env, apart);
+    const before = held(store);
+    const files = held(w.project);
+    const status = await loop(w).cycle();
+    const note = status.notes.at(-1) ?? '';
+    const around = path.dirname(w.project);
+    assert(note.includes(` ${w.project} is in the repository at ${around}, which tracks no file of this project's research/; requests travel by git. `) && says.test(note), `${spelled}: ${JSON.stringify(status.notes)}`);
+    // Nor is one whose files git cannot list.
+    const unread = await loop(w, (command, args) => (command === 'git' && args[0] === 'ls-files' ? Promise.resolve({ code: 128, output: 'fatal: index file corrupt\n' }) : null)).cycle();
+    assert((unread.notes.at(-1) ?? '').includes(` is in the repository at ${around}, whose list of files could not be read (fatal: index file corrupt); requests travel by git. `), `${spelled}: ${JSON.stringify(unread.notes)}`);
+    assertEqual(w.calls(), 0, `${spelled}: a page was paid for`);
+    assertEqual(theirs.now(), theirs.before, `${spelled}: the repository around the project, or its remote, changed`);
+    assertEqual(held(store), before, `${spelled}: the project's own store changed`);
+    assertEqual(held(w.project), files, `${spelled}: the project's files changed`);
+  }
+}, { periods: 2 });
+
+// The other way round: a repository the shell lays over the project's very folder, and that knows nothing of its research/, is
+// not the project's while the folder's own repository tracks it. And the project's own, named in full by the shell, is the one
+// any shell finds, so a new topic goes there as from any other.
+test("a repository the shell lays over the project's folder is not taken for it while the folder's own tracks research/", async () => {
+  const w = world();
+  const theirs = operators(w, w.project);
+  const clean = { ...w.env };
+  Object.assign(w.env, { GIT_DIR: theirs.store, GIT_WORK_TREE: w.project });
+  const status = await loop(w).cycle();
+  assertEqual(status.requests[0]?.git, 'committed and pushed', JSON.stringify(status));
+  assert(git(w.remote, clean, 'ls-tree', '-r', '--name-only', 'main').includes('research/requests/limit.result.json'), "the builder's remote has no result");
+  assertEqual(theirs.now(), theirs.before, 'the repository the shell names, or its remote, changed');
+
+  const own = world({ topic: true });
+  Object.assign(own.env, { GIT_DIR: path.join(own.project, '.git'), GIT_WORK_TREE: own.project });
+  const said = await loop(own).cycle();
+  assertEqual(said.requests[0]?.git, 'committed and pushed', JSON.stringify(said));
+}, { periods: 2 });
+
+// The phase-2 review of the tests and harness, round 8, 2026-12-24, finding 2: an operator whose git config hides untracked
+// files - `status.showUntrackedFiles=no`, git's own advice for a large work tree - had a new file of his in research/ taken for
+// none: the request was collected, and the commit, which takes everything under research/, pushed his unfinished work to the
+// builder. The wait was promised for it (ADR-0148, decision 4), and the four other questions of the cycle ask past that switch.
+test("an unfinished file of the operator's in research/ holds a collection back where his git config hides untracked files", async () => {
+  const w = world();
+  const clean = { ...w.env };
+  git(w.project, clean, 'config', '--global', 'status.showUntrackedFiles', 'no');
+  writeText(path.join(w.project, 'research', 'unfinished-notes.md'), 'not for the builder\n');
+  const status = await loop(w).cycle();
+  assertEqual(status.requests[0].status, 'waiting', JSON.stringify(status));
+  assert(/^research\/ has uncommitted changes/.test(status.requests[0].detail), status.requests[0].detail);
+  assertEqual(w.calls(), 0, 'a page was collected over unfinished work');
+  assert(!git(w.remote, clean, 'ls-tree', '-r', '--name-only', 'main').includes('unfinished-notes.md'), "the operator's file was pushed");
+});
+
+/** Move the project's objects to `to`, leaving the folder git makes for them. */
+function moveObjects(w, to) {
+  const objects = path.join(w.project, '.git', 'objects');
+  fs.renameSync(objects, to);
+  for (const name of ['info', 'pack']) fs.mkdirSync(path.join(objects, name), { recursive: true });
+}
+
+// The same round, finding 6: every name on the kit's list was taken out, whatever the shell sets, so an index or an objects
+// folder the shell gives the project's own repository was set aside in silence. The project waited for ever on changes that
+// are committed there, or on a pull that could not read its objects, or was given a commit that shell's git cannot read.
+// They are taken out only where the shell chooses another repository.
+for (const [what, set] of [
+  ['an index', (w, elsewhere) => { fs.copyFileSync(path.join(w.project, '.git', 'index'), path.join(elsewhere, 'index')); return { GIT_INDEX_FILE: path.join(elsewhere, 'index') }; }],
+  ['an objects folder', (w, elsewhere) => { moveObjects(w, path.join(elsewhere, 'objects')); return { GIT_OBJECT_DIRECTORY: path.join(elsewhere, 'objects') }; }],
+  ['the folder of its older objects', (w, elsewhere) => { moveObjects(w, path.join(elsewhere, 'older')); return { GIT_ALTERNATE_OBJECT_DIRECTORIES: path.join(elsewhere, 'older') }; }],
+]) test(`${what} the shell gives the project's own repository is the one a collection goes by`, async () => {
+  const w = world();
+  const clean = { ...w.env };
+  Object.assign(w.env, set(w, tempDir('fp-git-trust-part-')));
+  writeText(path.join(w.project, 'research', 'b.txt'), 'committed in this shell\n');
+  git(w.project, w.env, 'add', '-A');
+  git(w.project, w.env, 'commit', '-q', '-m', 'a file of the operator, committed in this shell');
+  git(w.project, w.env, 'push', '-q');
+  const status = await loop(w).cycle();
+  assertEqual(status.requests[0]?.git, 'committed and pushed', JSON.stringify(status));
+  assert(git(w.remote, clean, 'ls-tree', '-r', '--name-only', 'main').includes('research/requests/limit.result.json'), "the builder's remote has no result");
+  assertEqual(git(w.project, w.env, 'status', '--porcelain'), '', "that shell's git reads the project otherwise");
+});
+
+// The same round, finding 7: git gives an alias typed in a bare repository's folder `GIT_DIR=.` and GIT_IMPLICIT_WORK_TREE=0,
+// and the second was not on the kit's list. Left beside the GIT_DIR git sets for the merge a pull starts, it says that the
+// project, a linked worktree of that repository, has no work tree, so every check ended at "this operation must be run in a
+// work tree".
+test("a project in a worktree of a bare repository is collected from an alias typed in that repository's folder", async () => {
+  const w = world();
+  const clean = { ...w.env };
+  const store = path.join(tempDir('fp-git-trust-bare-'), 'project.git');
+  git(w.kit, clean, 'clone', '-q', '--bare', w.remote, store);
+  git(store, clean, 'config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*');
+  git(store, clean, 'fetch', '-q');
+  w.project = path.join(path.dirname(w.project), 'linked');
+  git(store, clean, 'worktree', 'add', '-q', w.project, 'main');
+  git(w.project, clean, 'branch', '-q', '--set-upstream-to=origin/main', 'main');
+  Object.assign(w.env, { GIT_DIR: '.', GIT_IMPLICIT_WORK_TREE: '0' });
+  const status = await loop(w).cycle();
+  assertEqual(status.requests[0]?.git, 'committed and pushed', JSON.stringify(status));
+  assert(git(w.remote, clean, 'ls-tree', '-r', '--name-only', 'main').includes('research/requests/limit.result.json'), "the builder's remote has no result");
+});
 
 // The finding's other half: under a GIT_DIR alone git takes the folder it is asked in for the work tree, so asked in the
 // project it answers the project whatever repository the name is of, and a project in no repository had another's files

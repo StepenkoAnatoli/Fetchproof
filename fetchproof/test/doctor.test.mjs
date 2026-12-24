@@ -546,6 +546,48 @@ test('doctor records a repository-local core.hooksPath once, and again only when
     'each change of the value is recorded once');
 });
 
+// The phase-2 review of the tests and harness, round 8, 2026-12-24, finding 3: doctor asked git about the project with the
+// names its shell sets, so from a shell set up for a dotfiles repository with a hooks folder of its own it wrote that folder
+// into this project's research/overrides.log, which preflight counts from then on, and printed an unset that would take the
+// setting from the dotfiles repository. It asks about the project's own repository now, and its gate section is the one a clean
+// shell gets - for a project below its repository's top level too, whose contract it had looked for in the other one's index.
+// A store of the project's own that only the shell names is still asked: its core.hooksPath does displace the gate there
+// (ADR-0296, amended 2026-12-24).
+test("doctor's gate section is of the project's own repository, whichever one the shell names", () => {
+  requireGit("a repository's core.hooksPath");
+  const { dir: machineDir, env: machineEnv } = machine({ settings: {} });
+  writeText(machineEnv.FETCHPROOF_INSTALL_STATE, JSON.stringify({ kitHome: KIT_ROOT }));
+  const env = { ...machineEnv, GIT_CONFIG_GLOBAL: path.join(machineDir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
+  writeText(env.GIT_CONFIG_GLOBAL, `[core]\n hooksPath = ${JSON.stringify(path.join(KIT_ROOT, 'githooks').split(path.sep).join('/'))}\n`);
+  const git = (cwd, more, ...args) => {
+    const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd, env: { ...env, ...more }, encoding: 'utf8', windowsHide: true });
+    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
+  };
+  const home = tempDir('fp-doctor-home-');
+  const top = path.join(home, 'repo');
+  const below = makeProject(path.join(top, 'packages', 'a'), { content: true });
+  git(top, {}, ...fixtureInitArgs());
+  git(top, {}, 'add', '-A');
+  const store = tempDir('fp-doctor-dotfiles-');
+  git(store, {}, ...fixtureInitArgs('--bare'));
+  const dotfiles = { GIT_DIR: store, GIT_WORK_TREE: home };
+  git(home, dotfiles, 'config', 'core.hooksPath', '.config/git-hooks');
+  const section = (root, more) => gateHealth(root, { env, gitPaths: { env: { ...env, ...more }, cwd: root }, record: true });
+  const clean = section(below, {});
+  assert.match(find(clean, 'gate-commit').detail, /judges the staged paths under this project by this project's gate/, 'the fixture is not a project the gate judges below its top level');
+  assert.deepEqual(section(below, dotfiles), clean, 'from the dotfiles shell');
+  assert.equal(readText(resolve(below, PATHS.overrides)), null, "another repository's setting was recorded in this project's log");
+
+  // The project's own store, moved out of the repository and named by the shell alone, with a hooks folder of its own.
+  const own = path.join(tempDir('fp-doctor-store-'), 'store.git');
+  git(top, {}, '-c', 'core.hooksPath=', 'commit', '-q', '-m', 'one');
+  git(top, {}, 'config', 'core.hooksPath', '.husky');
+  fs.renameSync(path.join(top, '.git'), own);
+  const said = section(below, { GIT_DIR: own, GIT_WORK_TREE: top });
+  assert.match(find(said, 'gate-local-override')?.detail ?? '', /this repository sets core\.hooksPath=\.husky/, JSON.stringify(said));
+  assert.match(find(said, 'gate-commit')?.detail ?? '', /this project is below the repository root/, JSON.stringify(said));
+});
+
 // Independent audit 2026-11-04, FP-050 (E-7): a line of research/overrides.log with no tab was an
 // override of kind `undefined`, and doctor printed "GATE_OFF x1, undefined x1". It counts records only,
 // and names the line that is none, as preflight does (ADR-0236).

@@ -26,7 +26,7 @@ import { upstreamRefusal, parseUpstream } from './browser-guard.mjs';
 import { verifyBundle, bundleSummary } from './bundle.mjs';
 import {
   posture, machineRole, collectionPolicy, readMachineConfig, retiredEnvNotes,
-  hooksPath, hooksPathEffective, runtimePaths, skillLocations,
+  askedOf, hooksPath, hooksPathEffective, runtimePaths, skillLocations,
   readInstallState, runGit, gitFailure, isGitRepo, repositoryHooksPath, previousHooksPath, repoTopLevel, RETIRED_CONFIG_KEYS, RETIRED_EDIT_GATE_HOOKS,
   EDIT_GATE_HOOK, KIT_HOME, INSTALL_STATE_PATH, namesHook, UNSEEN_CONFIG_FIX, UNREAD_CONFIG_FIX, NOT_A_FILE_CONFIG_FIX, shownHooksPath, sameHooksFolder,
 } from './machine.mjs';
@@ -450,8 +450,10 @@ function editRegistrationFinding(settingsPath, { env, repair }) {
     `${where}: on ${machine} a hook that fails or times out lets the edit through - Claude Code's default, which by the hooks reference blocks a failing hook instead on Windows without Git Bash`);
 }
 
-export function gateHealth(root, { env = process.env, gitPaths = {}, record = true } = {}) {
+export function gateHealth(root, { env = process.env, gitPaths: given = {}, record = true } = {}) {
   const out = [];
+  // Every question here is about this project's repository, whichever one the shell's git names choose (`askedOf`, ADR-0296).
+  const gitPaths = { ...given, env: askedOf({ ...given, cwd: root }), asked: true };
   const global = hooksPath('global', gitPaths);
   const effective = hooksPathEffective({ ...gitPaths, cwd: root });
 

@@ -1866,12 +1866,14 @@ console.log(said);`], { encoding: 'utf8', windowsHide: true, timeout: 20_000 });
   }
 });
 
+// It reads lib/, bin/, hooks/ and the harness, for the name and not only for a call of it: `removeRetrying` had it as the
+// default of a parameter, `rm = fs.rmSync`, and with that put back no test was red (round 8, 2026-12-24, finding 11).
 test('neither the kit nor the test harness removes anything by fs.rmSync', () => {
   const files = [...['lib', 'bin', 'hooks'].flatMap((folder) => mjsUnder(path.join(KIT_ROOT, folder))), path.join(KIT_ROOT, 'test', 'harness.mjs')];
   assert.ok(files.length > 60, `only ${files.length} modules found - this test is vacuous`);
   const found = files.flatMap((file) => readText(file).split('\n')
     .map((line, i) => [line.trim(), `${path.relative(KIT_ROOT, file)}:${i + 1}`])
-    .filter(([line]) => /\brm(?:Sync)?\s*\(/.test(line.replace(/(^|\s)\/\/.*$/, '')) && !line.startsWith('*') && !line.startsWith('/*'))
+    .filter(([line]) => /\brmSync\b|\brm\s*\(/.test(line.replace(/(^|\s)\/\/.*$/, '')) && !line.startsWith('*') && !line.startsWith('/*'))
     .map(([line, where]) => `${where}: ${line}`));
   assert.deepEqual(found.filter((line) => !/: rm\(dir, \{ recursive: true, force: true \}\);$/.test(line)), [], 'core.mjs has removeTree and removeFile, whose refusal cannot end the process');
 });

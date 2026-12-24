@@ -376,6 +376,37 @@ test('no key is saved where git cannot say whether its folder is in a repository
   } finally { await ctx.panel.close(); }
 });
 
+// The phase-2 review of the tests and harness, round 8, 2026-12-24, finding 12: the guard asks git a second time, with the
+// names the shell sets, for a repository the shell lays over the config's folder, and nothing held that half: with the second
+// question gone, or a git that cannot answer it read as "none", or no git at all read so, every test above stayed green.
+test("no key is saved in a work tree the shell lays over the config's folder, or where no git answers for it", async () => {
+  requireGit("a repository the shell lays over the config's folder");
+  const store = tempDir('fetchproof-panel-dotfiles-');
+  const init = spawnSync('git', fixtureInitArgs('--bare'), { cwd: store, encoding: 'utf8' });
+  assertEqual(init.status, 0, init.stderr);
+  const unread = tempDir('fetchproof-panel-unread-');
+  fs.cpSync(store, unread, { recursive: true });
+  writeText(path.join(unread, 'config'), '[core\n');
+  const nowhere = tempDir('fetchproof-panel-no-git-');
+  for (const [shell, set, said] of [
+    ['a dotfiles shell over the folder', (m) => ({ GIT_DIR: store, GIT_WORK_TREE: m.dir }), /^with GIT_DIR and GIT_WORK_TREE as the shell the panel was started from sets them, git works from the machine config's folder in the repository whose work tree is .*Rule 6/],
+    ['a shell whose repository git cannot read', (m) => ({ GIT_DIR: unread, GIT_WORK_TREE: m.dir }), /^git did not say whether the machine config's folder, .*, is in a repository \(fatal: bad config .*Rule 6/],
+    ['a PATH with no git', () => ({ PATH: nowhere }), /^git did not say whether the machine config's folder, .*, is in a repository \(it could not be started there; it may not be on PATH\).*Rule 6/],
+  ]) {
+    const m = machine();
+    const more = set(m);
+    for (const name of Object.keys(m.env)) if (Object.hasOwn(more, name.toUpperCase())) delete m.env[name];
+    Object.assign(m.env, more);
+    const ctx = await started({ machine: m, project: makeProject() });
+    try {
+      const res = await api(ctx, '/api/key/search', { key: KEY });
+      assertEqual(res.status, 409, `${shell}: ${res.text}`);
+      assert(said.test(res.json.error), `${shell}: ${res.json.error}`);
+      assert(!fs.existsSync(m.configFile), `${shell}: the key was saved`);
+    } finally { await ctx.panel.close(); }
+  }
+});
+
 test('the panel never collects: research and decompose are not commands it runs', async () => {
   for (const name of ['research', 'decompose', 'collect', '__proto__', 'constructor']) {
     assert(!Object.hasOwn(PANEL_COMMANDS, name), `${name} is a panel command`);

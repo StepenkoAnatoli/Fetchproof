@@ -983,7 +983,7 @@ function allowanceFixture() {
       assert(path.basename(path.dirname(file)).startsWith('fetchproof-autocollect-index-') && fs.existsSync(path.dirname(file)));
       return file;
     };
-    if (exact('status', '--porcelain', '--', '.')) {
+    if (exact('status', '--porcelain', '--untracked-files=normal', '--', '.')) {
       assertEqual(options.cwd, path.join(collector, 'research'));
       external();
       return complete();

@@ -724,11 +724,14 @@ export function insideRepository(root, options) {
  * `fatal: detected dubious ownership in repository at ...` is a refusal to READ metadata that
  * is there, and the remedy that then said "no git metadata, copy the corpus from the machine
  * that has the repository" sent the operator to fix the wrong thing (third external review,
- * 2026-10-04). No command is printed either way; the explanation differs.
+ * 2026-10-04). No command is printed either way; the explanation differs. Asked in the C locale, for
+ * its words are read: a German git's "Kein Git-Repository" was taken for such a refusal, and the
+ * operator was sent to repair a repository that is not there (the phase-2 review of the tests and
+ * harness, round 8, 2026-12-24, finding 8).
  */
 export function repositoryState(root, { run = spawnSync } = {}) {
   const dir = path.resolve(root);
-  const answer = run('git', ['-C', dir, 'rev-parse', '--is-inside-work-tree'], { env: askingGit(), encoding: 'utf8', windowsHide: true });
+  const answer = run('git', ['-C', dir, 'rev-parse', '--is-inside-work-tree'], { env: { ...askingGit(), LC_ALL: 'C' }, encoding: 'utf8', windowsHide: true });
   if (answer?.error?.code === 'ENOENT') return { inside: gitEntryAbove(dir), refused: null };
   const inside = answer?.status === 0 && String(answer.stdout ?? '').trim() === 'true';
   if (inside) return { inside, refused: null };

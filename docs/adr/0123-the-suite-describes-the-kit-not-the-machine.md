@@ -417,7 +417,8 @@ reviews found (`fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words")
    under `C:\Users\O'Brien\AppData\Local\Temp` 86 of the commit hook's 146 tests and four others were red on a healthy kit
    (the review's runs), and the commit gate refused every kit commit. The gate now shows the runner's reason (ADR-0120,
    amended the same day). The folder's spelling is judged, not its real name: that is what the tests hand the shell, and
-   under a junction to such a folder twenty tests that start it pass, by run. Off Windows nothing is refused.
+   under a junction to such a folder twenty tests that start it pass, run by hand (in the commit gate's run they were red:
+   the amendment of 2026-12-24, item 3). Off Windows nothing is refused.
 2. **git is asked without a trace or a redirect** (findings 7 and 8; `askingGit`, ADR-0296). Item 4 of the amendment above
    reads the line of git's that names the folder. A trace names it too, so with GIT_TRACE=1 a git broken for a cause of its
    own stopped the run, and a right refusal quoted the trace. With GIT_REDIRECT_STDERR set no line came, and no folder was
@@ -447,4 +448,38 @@ Rejected:
 
 - **Hand the shell each path in its environment** (the review's fix for finding 6). It works, and it is a change to some
   ninety tests, for an account whose TEMP can be pointed elsewhere.
-- **Judge the real name for an apostrophe too.** It would refuse a run whose tests pass (item 1).
+- **Judge the real name for an apostrophe too.** It would refuse a run by hand whose tests pass (item 1).
+
+## Amendment, 2026-12-24 - a temp folder in a git repository, or below a brace, is refused, and the commit gate names one whose real path holds an apostrophe or a brace
+
+The phase-2 review of the tests and harness, round 8 (2026-12-24), findings 4, 5 and 9. **Freeze (ADR-0117):** items 1 and 2
+each refuse a run in one more case of the refusal the amendment of 2026-11-14 lifted the freeze for - a run whose temp folder
+cannot be used - and the freeze is lifted for both by the owner's instruction of 2026-11-06 to do every fix the audits and the
+reviews found (`fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words") and the owner's decisions of 2026-11-08
+(`fetchproof-audit-rest-owner-decisions.md`, D4). Item 3 is a bug fix under ADR-0117.
+
+1. **A temp folder in a git repository is refused before any test** (finding 9), exit 2, naming the repository. A test that
+   needs a folder in no repository makes one in the run's scratch, and there git finds the one around it: at least five tests
+   of the panel and of auto-collect were red on a healthy kit, with no cause named. On Windows the temp folder is in the
+   profile folder, which some keep in git. A repository git refuses for its owner is named from that refusal, as the run's own
+   home hides the config that trusts it. A git that says anything else stops no run. The commit gate's own run is no such run:
+   its scratch repository is in the temp folder, not the temp folder in it. Nor is one whose temp folder is inside the
+   checkout: its scratch goes to the platform's default.
+2. **On Windows, a temp folder whose path holds a brace and no space is refused as one with an apostrophe is** (finding 5). Git
+   for Windows' shell reads `{x}` as `x` in an argument that came without quotes, as Node gives it a path with no space. In
+   one with a space it reads the brace as it is. One rule in `lib/core.mjs` (`gitsShellMisreads`) serves this refusal, the
+   one for an apostrophe and item 3.
+3. **The commit gate names a temp folder whose real path holds an apostrophe or a brace** (finding 4). The runner judges the
+   folder as TEMP spells it, and a junction, or Windows' short name for a folder - `PATRIC~1` for `Patrick O'Brien` - shows no
+   apostrophe. By hand the tests pass there. The gate's scratch checkout stands in the folder under its real name (ADR-0183),
+   so the tests that hand that shell a file of the kit, or write its path into a script of their own, were red in it, and the
+   block named them and no cause. The suite is still run there, and a red one still blocks. The block now says where it ran,
+   what such a path does, and to point TEMP and TMP elsewhere.
+
+Rejected:
+
+- **Refuse the run of item 3,** in the runner, by the path of its own checkout (a fix first suggested for finding 4). A run by
+  hand under such a junction, green today, would be red: by the review's run.
+- **Make the five tests of item 1 independent of a repository around them.** They hold what the kit does with a folder in no
+  repository, and below such a temp folder there is none: the panel asks git without the ceiling that would hide the
+  repository (ADR-0296).

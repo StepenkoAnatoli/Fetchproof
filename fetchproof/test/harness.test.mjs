@@ -378,10 +378,13 @@ test('a folder name Windows reads as another is found anywhere in the temp folde
 
 // The phase-2 review of the tests and harness, round 7, 2026-12-23, finding 6: Git for Windows' shell drops an apostrophe
 // from a path Node hands it without quotes, so under a temp folder like C:\Users\O'Brien\AppData\Local\Temp the tests
-// that start a script there were red on a healthy kit. The runner refuses such a folder, on Windows alone.
-test("a temp folder whose path holds an apostrophe is one Git for Windows' shell misreads, on Windows alone", () => {
-  assert.equal(typeof harness.gitsShellMisreads, 'function', 'the harness cannot tell a folder that shell misreads');
-  for (const [dir, misread] of [["C:/Users/O'Brien/AppData/Local/Temp", true], ["E:/a b's/Temp", true], ['C:/Users/O Brien/AppData/Local/Temp', false], ['E:/Temp', false]]) {
+// that start a script there were red on a healthy kit. The runner refuses such a folder, on Windows alone. A brace is read
+// there as the start of a pattern, `{x}` as `x`, but not in a path with a space, which Node gives it in quotes (round 8,
+// 2026-12-24, finding 5).
+test("a temp folder whose path holds an apostrophe, or a brace and no space, is one Git for Windows' shell can misread, on Windows alone", () => {
+  assert.equal(typeof harness.gitsShellMisreads, 'function', 'the harness cannot tell a folder that shell can misread');
+  for (const [dir, misread] of [["C:/Users/O'Brien/AppData/Local/Temp", true], ["E:/a b's/Temp", true], ['C:/Users/O Brien/AppData/Local/Temp', false], ['E:/Temp', false],
+    ['E:/Temp/{8F0B-11}', true], ['E:/a{b/Temp', true], ['E:/a b/{x}', false], ['E:/a}b/Temp', false]]) {
     assert.equal(harness.gitsShellMisreads(dir, { platform: 'win32' }), misread, dir);
     for (const platform of ['linux', 'darwin']) assert.equal(harness.gitsShellMisreads(dir, { platform }), false, `${dir} on ${platform}`);
   }

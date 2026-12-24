@@ -22,7 +22,7 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { parseJson, readTextOrAbsent, today, urlKey, writeJson, envWithout, askingGit, removeTree, PATHSPEC_SWITCHES, REPOSITORY_NAMES } from './core.mjs';
+import { parseJson, readTextOrAbsent, today, urlKey, writeJson, envWithout, askingGit, removeTree, PATHSPEC_SWITCHES, REPOSITORY_NAMES, repositoryChosenBy } from './core.mjs';
 import { collectionPolicy } from './machine.mjs';
 import { assertTablesWritable, readLedger } from './corpus.mjs';
 import { assertHeadersWritable } from './collect.mjs';
@@ -270,32 +270,54 @@ export function createAutoCollect({
     return { ...r, top: r.code === 0 && !r.truncated && said ? canonical(said) : '' };
   }
 
+  /** The folder of the repository git works in from `cwd` under the environment `from`, its real path, or ''. */
+  async function storeFrom(cwd, from) {
+    const r = await exec('git', ['rev-parse', '--git-dir'], { cwd, env: gitEnv(from) });
+    return r.code === 0 ? canonical(path.resolve(cwd, String(r.stdout ?? r.output).trim())) : '';
+  }
+
+  /** git's list of what it tracks under the project's research/, in the repository the environment `from` gives it there. */
+  const trackedResearch = (dir, from) => exec('git', ['ls-files', '--', 'research'], { cwd: dir, env: gitEnv(from) });
+  const lists = (r) => r.code === 0 && String(r.stdout ?? r.output).trim() !== '';
+
   /**
    * The repository the project at `dir` has its requests by - asked once, at the start of a cycle, with the environment the
    * whole cycle then works in - as `{ top, env, names }`, or null with the reason noted (ADR-0296).
    *
-   * git is asked without the names a shell can give it another repository by (`REPOSITORY_NAMES`). With them, a panel started
-   * from a shell that sets GIT_DIR pulled into, judged and delivered to the repository that names: one whose work tree held
-   * the project took the results, and a new topic's corpus, to its own remote under "pushed", and any other's files were
-   * written into the project (the phase-2 review of the tests and harness, round 7, 2026-12-23, finding 1).
+   * Where the shell chooses no repository (`repositoryChosenBy`) it is the one git finds from the project. Where it does, there
+   * can be two. One is the shell's, where its work tree is this very folder; that is asked from another folder, as in the
+   * project itself a GIT_DIR alone answers this folder whatever it names. The other is the one git finds without the shell's
+   * names. The shell's is taken, unless the other alone tracks the project's research/; the other only where it tracks it.
+   * Nothing is pulled, committed or pushed in a repository that is not taken.
    *
-   * Only where git then finds none are they kept, and only where they give the project a repository of its own, whose work
-   * tree is this folder - `names`, for the one thing that is held back there, a new topic. That is asked in another folder:
-   * in the project itself a GIT_DIR alone answers this folder whatever it names, as git takes the folder it is in for the
-   * work tree.
+   * The first rule asked git with the shell's names alone, and a panel started from a dotfiles shell collected into the
+   * dotfiles repository (the phase-2 review of the tests and harness, round 7, 2026-12-23, finding 1). The second asked
+   * without them first and took what it found, so a project whose store only the shell names was collected by any repository
+   * around it, to that one's remote, or paid for and not delivered (round 8, 2026-12-24, finding 1).
+   *
+   * `names` are the shell's where only they give the repository, for the one thing that is held back there, a new topic.
    */
   async function repositoryOf(dir) {
-    const names = Object.keys(env).filter((name) => REPOSITORY_NAMES.includes(name.toUpperCase()));
-    const without = envWithout(REPOSITORY_NAMES, env);
+    const names = repositoryChosenBy(env);
+    const without = names.length ? envWithout(REPOSITORY_NAMES, env) : env;
     const own = await topFrom(dir, without);
-    if (own.top) return { top: own.top, env: without, names: [] };
     if (own.truncated) { note('repository inspection was refused: Git output was truncated; inspect it manually'); return null; }
-    if (names.length && (await topFrom(os.tmpdir(), env)).top === dir) return { top: dir, env, names };
+    if (own.top && !names.length) return { top: own.top, env, names };
+    const given = names.length > 0 && (await topFrom(os.tmpdir(), env)).top === dir;
+    if (given && own.top === dir && (await storeFrom(dir, env)) === (await storeFrom(dir, without))) return { top: dir, env, names: [] };
+    const listed = own.top ? await trackedResearch(dir, without) : null;
+    const tracked = listed !== null && lists(listed);
+    if (given && !(tracked && !lists(await trackedResearch(dir, env)))) return { top: dir, env, names };
+    if (tracked) return { top: own.top, env: without, names: [] };
     const said = gitReason(own.output);
-    const why = /not a git repository/i.test(said) ? `${dir} is not in a git repository`
-      : said.startsWith('could not start git') ? said : `git names no repository for ${dir} (${said})`;
-    note(`${why}; requests travel by git${names.length
-      ? `. ${names.join(' and ')}, which the shell the panel was started from sets, ${names.length === 1 ? 'was set aside: it does' : 'were set aside: they do'} not give git this folder as its work tree` : ''}`);
+    const unstarted = said.startsWith('could not start git');
+    const why = listed ? `${dir} is in the repository at ${own.top}, ${listed.code === 0 ? "which tracks no file of this project's research/" : `whose list of files could not be read (${gitReason(listed.output)})`}`
+      : unstarted ? said
+        : /not a git repository/i.test(said) ? `${dir} is not in a git repository` : `git names no repository for ${dir} (${said})`;
+    const one = names.length === 1;
+    note(`${why}; requests travel by git${names.length && !unstarted
+      ? `. ${names.join(' and ')}, which the shell the panel was started from sets, ${one ? 'was set aside: asked from another folder, it does' : 'were set aside: asked from another folder, they do'} not give git this one as its work tree. `
+        + `If ${one ? 'it names' : 'they name'} this project's repository, set both GIT_DIR and GIT_WORK_TREE, as full paths; if not, start the panel from a shell without ${one ? 'it' : 'them'}` : ''}`);
     return null;
   }
 
@@ -1110,7 +1132,6 @@ export function createAutoCollect({
         }
         if (item.result && ['collected', 'failed', 'refused'].includes(item.result.status)) {
           const key = cacheKey(dir, item.id);
-          if (heldTopic && item.request?.topic && typeof item.result.project === 'string') { runs.set(key, { git: `delivery waits: ${heldTopic}` }); continue; }
           if (!delivered.has(key)) {
             const resultRelative = path.posix.join(relTo(top, dir), REQUESTS_DIR, `${item.id}.result.json`);
             // `delivered` is a cache that a restart empties; git says whether the result
@@ -1123,7 +1144,13 @@ export function createAutoCollect({
               note(`delivery for ${item.id} was not retried: ${pending.problem}`);
               continue;
             }
-            if (pending.state === 'delivered') { delivered.add(key); continue; }
+            const heldDelivery = heldTopic && item.request?.topic && typeof item.result.project === 'string' ? `delivery waits: ${heldTopic}` : '';
+            if (pending.state === 'delivered') {
+              delivered.add(key);
+              if (heldDelivery && runs.get(key)?.git === heldDelivery) runs.delete(key);   // held by an earlier check, and pushed by hand since
+              continue;
+            }
+            if (heldDelivery) { runs.set(key, { git: heldDelivery }); continue; }
             let pendingPaths = [resultRelative];
             if (typeof item.result.project === 'string' && ['collected', 'failed', 'refused'].includes(item.result.status)) {
               const target = path.resolve(top, item.result.project);
@@ -1268,7 +1295,9 @@ export function createAutoCollect({
           runs.set(key, { status: 'waiting', detail: `today's cap: ${current.spent.pages} of ${current.settings.dailyPages} page(s) used or reserved, this needs ${pages}` });
           continue;
         }
-        const dirty = await git(['status', '--porcelain', '--', '.'], path.join(dir, 'research'));
+        // Untracked files are asked for by name: the commit takes them, and `status.showUntrackedFiles=no` hid them (round 8 of
+        // the phase-2 review of the tests and harness, 2026-12-24, finding 2).
+        const dirty = await git(['status', '--porcelain', '--untracked-files=normal', '--', '.'], path.join(dir, 'research'));
         if (dirty.truncated) {
           runs.set(key, { status: 'waiting', detail: 'collection blocked: Git output was truncated while inspecting research/; inspect it manually' });
           continue;

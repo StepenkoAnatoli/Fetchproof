@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { exists, presence, readText, readFileState, readTextOrAbsent, writeText, ensureDir, readJson, nowIso, parseJson, homeDir, shownPath, askingGit } from './core.mjs';
+import { exists, presence, readText, readFileState, readTextOrAbsent, writeText, ensureDir, readJson, nowIso, parseJson, homeDir, shownPath, isInside, askingGit, envWithout, REPOSITORY_NAMES, repositoryChosenBy } from './core.mjs';
 
 import { kitCommand } from './core.mjs';
 // ---------------------------------------------------------------- anchors (ADR-0012)
@@ -638,9 +638,39 @@ export function previousHooksPath(opts = {}) {
   return git(['config', '--global', '--type=path', '--get', PREVIOUS_HOOKS_KEY], opts) || null;
 }
 
+/**
+ * The environment in which git is asked about the repository of the folder `cwd`: `env`, or, where its shell chooses another
+ * repository (`repositoryChosenBy`), `env` without the shell's names. From a shell set up for a dotfiles repository a relative
+ * FETCHPROOF_CONFIG was looked for in the folder above the project, so a declared builder was read as a collector and its panel
+ * collected, and doctor wrote that repository's core.hooksPath into the project's overrides.log (the phase-2 review of the tests
+ * and harness, round 8, 2026-12-24, finding 3; ADR-0296).
+ *
+ * The names stay where the repository they choose is this folder's: its work tree is this very folder; or, of two whose work
+ * trees hold the folder, it is the nearer, as git takes the nearest `.git` above one; or it is the only one, and its last commit
+ * has the folder. So a project whose store only the shell names keeps it, in the folder of another repository too, and asked
+ * from a folder of its own. The shell's work tree is asked from the temp folder, where a GIT_DIR alone, or a relative path,
+ * does not tell it: such names are left out where git finds without them a repository whose top is this folder, or whose last
+ * commit has it, and stay where it does not. `asked` says that `env` is such an answer already.
+ */
+export function askedOf({ cwd = process.cwd(), env = process.env, asked = false } = {}) {
+  if (asked || !repositoryChosenBy(env).length) return env;
+  const without = envWithout(REPOSITORY_NAMES, env);
+  const real = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
+  const top = (from, seen) => { const said = git(['rev-parse', '--show-toplevel'], { cwd: from, env: seen }); return said && real(said); };
+  const holds = (folder, inner) => folder === inner || isInside(folder, inner);
+  const has = (seen) => git(['rev-parse', '--verify', '--quiet', 'HEAD:./'], { cwd, env: seen }) !== null;
+  const at = real(cwd);
+  const elsewhere = real(os.tmpdir());
+  const chosen = top(elsewhere, env);
+  if (chosen === at) return env;
+  const own = top(cwd, without);
+  if (!chosen || chosen === elsewhere) return own && (own === at || has(without)) ? without : env;
+  return holds(chosen, at) && (own ? holds(own, chosen) : has(env)) ? env : without;
+}
+
 /** The repository's top level from `cwd`, or null outside one: where git runs its hooks from. */
 export function repoTopLevel(opts = {}) {
-  return git(['rev-parse', '--show-toplevel'], opts) || null;
+  return git(['rev-parse', '--show-toplevel'], { ...opts, env: askedOf(opts) }) || null;
 }
 
 export function setPreviousHooksPath(value, opts = {}) {
@@ -685,7 +715,7 @@ export function localHooksPathOverride(cwd = process.cwd(), opts = {}) {
  * fails `--show-scope` (129), and the scopes are read one at a time, the local first, as before.
  */
 export function repositoryHooksPath(cwd = process.cwd(), { machineWide, ...opts } = {}) {
-  const at = { ...opts, cwd };
+  const at = { ...opts, cwd, env: askedOf({ ...opts, cwd }), asked: true };
   const shown = runGit(['config', '--show-scope', '-z', '--type=path', '--get-all', 'core.hooksPath'], at);
   let effective = null;
   let wide = null;

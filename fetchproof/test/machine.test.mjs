@@ -349,6 +349,71 @@ test('a relative FETCHPROOF_CONFIG names the same file from every folder of a re
   }
 });
 
+// The phase-2 review of the tests and harness, round 8, 2026-12-24, finding 3: git was asked for the top level with the names
+// its shell sets, so from a shell set up for a dotfiles repository, whose work tree is the folder above, a relative value was
+// looked for there: a declared builder, fail-closed, was read as a collector, and its panel collected. The names of another
+// repository are left out of the question. Those of the project's own store, which only its shell names, are not: without
+// them its config was looked for at the top of a repository around it, or in the folder asked from (ADR-0296, amended
+// 2026-12-24).
+test("a relative FETCHPROOF_CONFIG is read in the project's own repository, whichever one the shell names", () => {
+  requireGit('a repository top level');
+  const base = fs.realpathSync.native(tempDir('fp-relative-config-shell-'));
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: path.join(base, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
+  const run = (args, cwd, more = {}) => {
+    const r = spawnSync('git', ['-c', 'init.templateDir=', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd, env: { ...env, ...more }, encoding: 'utf8', windowsHide: true });
+    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
+  };
+  const project = (...at) => {
+    const dir = path.join(base, ...at);
+    writeText(path.join(dir, 'fp.json'), '{"role":"builder"}');
+    writeText(path.join(dir, 'docs', 'a.txt'), 'a\n');
+    return dir;
+  };
+  /** A repository whose store is kept apart from its work tree `tree`, which holds `file`, as the names a shell gives it by. */
+  const apart = (name, tree, file) => {
+    const names = { GIT_DIR: path.join(base, name), GIT_WORK_TREE: tree };
+    fs.mkdirSync(names.GIT_DIR);
+    run(['init', '-q', '--bare'], names.GIT_DIR);
+    run(['add', file], tree, names);
+    run(['commit', '-q', '-m', 'one'], tree, names);
+    return names;
+  };
+  const own = project('home', 'project');
+  for (const args of [['init', '-q'], ['add', '-A'], ['commit', '-q', '-m', 'one']]) run(args, own);
+  const plain = project('home', 'plain');
+  writeText(path.join(base, 'home', '.profile'), 'x\n');
+  const dotfiles = apart('dotfiles.git', path.join(base, 'home'), '.profile');
+  const kept = project('around', 'kept');
+  run(['init', '-q'], path.join(base, 'around'));
+  const store = apart('kept.git', kept, 'docs/a.txt');
+  const probe = `import(${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib', 'machine.mjs')).href)}).then((m) => { process.stdout.write(m.configPath({ FETCHPROOF_CONFIG: 'fp.json' })); });`;
+  for (const [shell, names, cwd, dir] of [
+    ['a dotfiles shell', dotfiles, own, own],
+    ['a dotfiles shell, one folder down', dotfiles, path.join(own, 'docs'), own],
+    ["another repository's GIT_DIR alone, one folder down", { GIT_DIR: dotfiles.GIT_DIR }, path.join(own, 'docs'), own],
+    ['a dotfiles shell, for a project in no repository', dotfiles, plain, plain],
+    ["the shell that names the project's own store, in a repository around it", store, kept, kept],
+    ['the same shell, one folder down', store, path.join(kept, 'docs'), kept],
+    ['one that names it by GIT_DIR alone', { GIT_DIR: store.GIT_DIR }, kept, kept],
+    ['one that names it by a relative path', { ...store, GIT_DIR: path.relative(kept, store.GIT_DIR) }, kept, kept],
+  ]) {
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', cwd, windowsHide: true, env: { ...env, ...names } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, path.join(dir, 'fp.json'), shell);
+  }
+  // Nor does it need a commit yet where its work tree is this very folder: the hooks folder it is given displaces the gate.
+  const fresh = { GIT_DIR: path.join(base, 'fresh.git'), GIT_WORK_TREE: plain };
+  fs.mkdirSync(fresh.GIT_DIR);
+  run(['init', '-q', '--bare'], fresh.GIT_DIR);
+  run(['config', 'core.hooksPath', '.husky'], plain, fresh);
+  assert.equal(localHooksPathOverride(plain, { env: { ...env, ...fresh } }), '.husky');
+  // Another repository's displaces nothing here: one whose work tree is the folder above, or that a GIT_DIR alone names.
+  run(['config', 'core.hooksPath', '.dotfiles-hooks'], path.join(base, 'home'), dotfiles);
+  for (const [dir, names] of [[plain, dotfiles], [own, dotfiles], [own, { GIT_DIR: dotfiles.GIT_DIR }]]) {
+    assert.equal(localHooksPathOverride(dir, { env: { ...env, ...names } }), null, `${path.basename(dir)}, by ${Object.keys(names).join(' and ')}`);
+  }
+});
+
 // The retired flat `"claudeGate": "hard-block"`, renamed by hand to `"editGate": "hard-block"`,
 // has no mode to read; it resolved to `ask` with nothing named (ADR-0121, ADR-0180).
 test('an editGate that is not an object is the mode ill-typed: hard-block, and named', () => {

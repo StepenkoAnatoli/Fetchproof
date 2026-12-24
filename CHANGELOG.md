@@ -5,6 +5,28 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a project whose git store only the shell names is collected by that store, and not by a repository around
+  it; auto-collect waits for an unfinished file in `research/` that git's config hides; under a shell set up for
+  dotfiles a relative `FETCHPROOF_CONFIG` and doctor's gate section are of the project's own repository; a temp folder
+  in a git repository, or below a brace, is refused with the cause; and the sweep before a kit commit leaves a scratch
+  that is in use** (the phase-2 review of the tests and harness, round 8, 2026-12-24, findings 1 to 14; ADR-0123,
+  ADR-0183, ADR-0296 and ADR-0297 amended). Since the entry of round 7 below, such a project in the folder of another
+  repository was taken for that one's: a collection was committed there and pushed to its remote, or a page was paid
+  for and never delivered. Where the shell sets GIT_DIR, GIT_WORK_TREE or GIT_COMMON_DIR, the repository it gives this
+  very folder is asked about first now, and the one git finds without those names is taken only if it tracks the
+  project's `research/`; else the requests wait, and the note says to set both GIT_DIR and GIT_WORK_TREE as full paths
+  or to start the panel from another shell. An index or an objects folder the shell sets alone stays the project's;
+  without it every request waited, or that shell's git could not read the new commit. A panel started by an alias
+  typed in a bare repository's folder collects for a worktree of it. With `status.showUntrackedFiles=no`, the
+  operator's unfinished files in `research/` were committed with a collection and pushed. A topic's result that has
+  reached the remote is not said to wait. Under a dotfiles shell a declared builder was read as a collector, and
+  doctor wrote the dotfiles repository's hooks folder into the project's `overrides.log`. `handoff` asks git in
+  English, so a German git's "no repository" is not read as a refusal. The commit gate names a temp folder whose real
+  path holds an apostrophe that TEMP does not show - Windows' short name for `Patrick O'Brien` - where a red run named
+  tests that pass by hand and no cause. A machine that slept during a run had its scratch emptied by the next kit
+  commit's sweep, and a green commit was refused; the files of a stopped run, and the empty folder of its scratch, are
+  swept after a day as well. Preflight's and the edit gate's verdicts move only where a relative `FETCHPROOF_CONFIG`
+  meets such a shell. Nineteen tests more, offline.
 - **Fixed: a run says what it left whatever kept a search from its answer, and its plan asks no answered question again;
   the remedy for a stale citation reaches the page; a refused token is named; and the pages, the workflows, the map and
   the ADRs say what holds of a reviewed package, a second run, a new project's folder and the tools that set a hooks

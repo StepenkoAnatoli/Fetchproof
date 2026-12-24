@@ -930,9 +930,12 @@ process.exit(red ? 1 : 0);
   // it writes there is not taken for them, and nothing of the run stays in the temp folder.
   const words = 'selftest: the temp folder cannot be used, so no test was run.';
   writeText(resolve(dir, 'fetchproof/bin/selftest.mjs'), `process.stderr.write(${JSON.stringify(`a test's own line\n${words}\nthe last line of another\n`)}); process.exit(2);\n`);
+  // Of this run's own: a stopped gate that had this process's number may have left one there (round 8, finding 10).
+  const files = () => fs.readdirSync(tempBase()).filter((name) => name.startsWith(`fp-suite-${process.pid}-`)).sort();
+  const before = files();
   const told = suiteBreach(dir, ['fetchproof/lib/x.mjs']);
   assert.equal(told.detail, `the suite was run and the runner produced no result - it said: ${words}`);
-  assert.deepEqual(fs.readdirSync(tempBase()).filter((name) => name.startsWith(`fp-suite-${process.pid}-`)), [], 'a file of the run was left behind');
+  assert.deepEqual(files(), before, 'a file of the run was left behind');
 });
 
 // The phase-2 review of the tests and harness, round 5 (2026-11-27), finding 3: the suite's environment was the hook's
@@ -1271,28 +1274,113 @@ test('an intent-to-add entry is not in the scratch, and a staged empty file is',
   assert.equal(seen.staged, 'fetchproof/lib/empty.mjs', 'the scratch does not stage what the commit stages');
 });
 
+const TWO_DAYS_AGO = () => new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+
 // A gate stopped by Ctrl-C or the hook's watchdog never reaches its `finally`, and each scratch it
 // leaves is a copy of the checkout. The next run removes those: its own, past a day, nothing else.
+// Its own are, too, the two files of a suite run, whose second one, the runner's words, no run removed,
+// and the empty folder that is left where a program stood in a scratch, skipped for want of a .git (the
+// phase-2 review of the tests and harness, round 8, 2026-12-24, finding 10).
 test('a commit scratch a killed gate left a day ago is removed by the next run, and nothing else is', () => {
   const { dir } = makeKitRepo();
   const tmp = tempDir();
-  const old = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+  const old = TWO_DAYS_AGO();
   const leave = (name, { repo = true, at = old } = {}) => {
     const p = path.join(tmp, name);
     fs.mkdirSync(path.join(p, repo ? '.git' : 'src'), { recursive: true });
+    for (const rel of ['AGENTS.md', 'fetchproof/lib/core.mjs']) writeText(resolve(p, rel), '// stand-in\n');
     fs.utimesSync(p, at, at);
   };
   leave('fetchproof-commit-aB3dE9');
   leave('fetchproof-commit-Fresh1', { at: new Date() });
   leave('fetchproof-commit-NoRepo', { repo: false });
   leave('fetchproof-commit-longer7');
-  fs.writeFileSync(path.join(tmp, 'fp-commit-1.txt'), 'not a scratch\n');
-  fs.utimesSync(path.join(tmp, 'fp-commit-1.txt'), old, old);
+  const file = (name, at = old) => {
+    fs.writeFileSync(path.join(tmp, name), 'x\n');
+    fs.utimesSync(path.join(tmp, name), at, at);
+    return name;
+  };
+  file('fp-commit-1.txt');
+  for (const [name, at] of [['fetchproof-commit-Empty1', old], ['fetchproof-commit-Empty2', new Date()]]) {
+    fs.mkdirSync(path.join(tmp, name));
+    fs.utimesSync(path.join(tmp, name), at, at);
+  }
+  // The number of a process that has ended, and this one's.
+  const { pid: ended } = spawnSync(process.execPath, ['-e', ''], { windowsHide: true });
+  for (const name of [`fp-suite-${ended}-1.json`, `fp-suite-${ended}-1.json.stderr`]) file(name);
+  const stay = [file(`fp-suite-${ended}-2.json.stderr`, new Date()), file(`fp-suite-${process.pid}-1.json.stderr`), file(`fp-suite-${ended}-1.json.txt`), file('fp-suite-notes.json')];
   let scratch = null;
   const result = gateLib.runSuiteOnCommit(dir, { tmp, runHere: (d) => { scratch = d; return { failures: 0, passed: 1 }; } });
   assert.equal(result?.failures, 0, JSON.stringify(result));
   assert.match(path.basename(scratch), /^fetchproof-commit-[A-Za-z0-9]{6}$/, 'the scratch is not named as the sweep knows it');
-  assert.deepEqual(fs.readdirSync(tmp).sort(), ['fetchproof-commit-Fresh1', 'fetchproof-commit-NoRepo', 'fetchproof-commit-longer7', 'fp-commit-1.txt'].sort());
+  assert.deepEqual(fs.readdirSync(tmp).sort(), ['fetchproof-commit-Fresh1', 'fetchproof-commit-NoRepo', 'fetchproof-commit-longer7', 'fetchproof-commit-Empty2', 'fp-commit-1.txt', ...stay].sort());
+});
+
+// The same finding, its other half: a machine that slept during a run has a scratch of more than a day in use, and the sweep of
+// a commit in another checkout emptied it, so the first commit, green, was refused as red. The gate leaves its number in it.
+test('the scratch of a gate that still runs is left whole by the sweep of another, however old it is', () => {
+  const { dir } = makeKitRepo();
+  const tmp = tempDir();
+  const listed = (at) => (fs.existsSync(at) ? fs.readdirSync(at, { recursive: true }).map(String).sort() : []);
+  let before = null;
+  const result = gateLib.runSuiteOnCommit(dir, { tmp, runHere: (scratch) => {
+    fs.utimesSync(scratch, TWO_DAYS_AGO(), TWO_DAYS_AGO());
+    before = listed(scratch);
+    gateLib.sweepAbandonedScratches(tmp);
+    return { failures: listed(scratch).length === before.length ? 0 : 1, passed: 1 };
+  } });
+  assert.ok(before.length > 5, `the scratch held ${before.length} entries, so this proves nothing`);
+  assert.equal(result.failures, 0, 'the sweep took from a scratch in use');
+  assert.deepEqual(fs.readdirSync(tmp), [], 'the scratch was left behind when its run ended');
+});
+
+// And a program that stays behind in a scratch - a test's child, when the run is stopped at its budget - keeps it on Windows.
+// The removal took the .git first and left the folder it stands in, which no sweep knew again. It takes the .git last now, a
+// sweep leaves the scratch as long as the program is there, and takes it afterwards. Elsewhere all of it goes at once.
+test('a commit scratch a program still stands in is taken by a sweep once the program has ended', async () => {
+  const { dir } = makeKitRepo();
+  const tmp = tempDir();
+  const gate = pathToFileURL(path.join(KIT_ROOT, 'lib', 'gate.mjs')).href;
+  const ran = spawnSync(process.execPath, ['--input-type=module', '-e', `
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+const { runSuiteOnCommit } = await import(${JSON.stringify(gate)});
+runSuiteOnCommit(${JSON.stringify(dir)}, { tmp: ${JSON.stringify(tmp)}, runHere: (scratch) => {
+  const sub = path.join(scratch, 'fetchproof', 'lib');
+  const program = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 50000)'], { cwd: sub, detached: true, stdio: 'ignore', windowsHide: true });
+  program.unref();
+  // It stands there once Windows will not rename the folder.
+  for (let n = 0; process.platform === 'win32' && n < 200; n += 1) {
+    try { fs.renameSync(sub, sub); } catch { break; }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  }
+  console.log(program.pid);
+  return { failures: 0, passed: 1 };
+} });`], { encoding: 'utf8', windowsHide: true, timeout: 40_000 });
+  assert.equal(ran.status, 0, ran.stderr);
+  const program = Number(ran.stdout.trim());
+  const listed = () => fs.readdirSync(tmp, { recursive: true }).map(String).sort();
+  const sweep = () => {
+    for (const name of fs.readdirSync(tmp)) fs.utimesSync(path.join(tmp, name), TWO_DAYS_AGO(), TWO_DAYS_AGO());
+    gateLib.sweepAbandonedScratches(tmp);
+    return listed();
+  };
+  try {
+    const left = listed();
+    assert.equal(left.length > 0, process.platform === 'win32', `left in the temp folder: ${left.join(', ')}`);
+    // A file nobody holds, as a suite that outlives its gate has them there: it stays with the rest.
+    for (const name of fs.readdirSync(tmp)) fs.writeFileSync(path.join(tmp, name, 'AGENTS.md'), '// stand-in\n');
+    const whole = listed();
+    assert.deepEqual(sweep(), whole, 'a scratch a program stands in was swept');
+  } finally {
+    process.kill(program);
+  }
+  for (let n = 0; n < 100 && listed().length; n += 1) {
+    await new Promise((resolve) => { setTimeout(resolve, 100); });
+    sweep();
+  }
+  assert.deepEqual(listed(), [], 'what the program had held was never swept');
 });
 
 // "git checkout-index failed" alone does not say whether a path was too long, the disk full or an

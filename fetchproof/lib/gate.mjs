@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { PATHS, resolve, exists, isRegularFile, presence, readJson, readText, readTextOrAbsent, sha256File, tempBase, foldLineEndings, envWithout, askingGit, PATHSPEC_SWITCHES, REPOSITORY_NAMES, removeFile, removeTree } from './core.mjs';
+import { PATHS, resolve, exists, isRegularFile, presence, readJson, readText, readTextOrAbsent, sha256File, tempBase, foldLineEndings, envWithout, askingGit, PATHSPEC_SWITCHES, REPOSITORY_NAMES, removeFile, removeTree, gitsShellMisreads } from './core.mjs';
 import { GATE_MARKERS, TEMPLATE_DIR } from './scaffold.mjs';
 import { runPreflight, verdictContext, readGateState, fixCommand } from './preflight.mjs';
 import { readCorpus, ledgerOf, traceOf, rawPath } from './corpus.mjs';
@@ -521,13 +521,56 @@ export function runSuiteHere(root, { timeout = suiteBudgetMs() } = {}) {
 
 const SCRATCH_PREFIX = 'fetchproof-commit-';
 const SCRATCH_NAME = /^fetchproof-commit-[A-Za-z0-9]{6}$/;
+/** The two files of a suite run (`runSuiteHere`), with the number of the gate's process. */
+const RUN_FILE = /^fp-suite-(\d+)-\d+\.json(?:\.stderr)?$/;
+/** The number of the gate's process, in the .git of its scratch. */
+const GATE_NUMBER = 'gate-process';
 /** Older than this, a commit's scratch was left by a gate that was killed (Ctrl-C, the hook's watchdog). */
 export const ABANDONED_SCRATCH_MS = 24 * 60 * 60 * 1000;
 
+/** Whether a process has this number; one of another account's is there too (EPERM). */
+function runs(number) {
+  try {
+    process.kill(Number(number), 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+}
+
 /**
- * Remove the commit scratches a killed gate left in `tmp`: its `finally` never ran, and each one is
- * a copy of the checkout. Only `runSuiteOnCommit`'s own folders - its name, a .git inside - and only
- * past a day, so a gate still running in another checkout keeps its scratch.
+ * Whether the scratch at `dir` is still used: the gate that made it runs, or, on Windows, a program stands in it or holds a file
+ * there. Windows then refuses to rename the folder, to its own name too; elsewhere nothing says so of a program whose gate ended.
+ */
+function scratchInUse(dir) {
+  const gate = /^\d+/.exec(readText(path.join(dir, '.git', GATE_NUMBER), ''));
+  if (gate && runs(gate[0])) return true;
+  if (process.platform !== 'win32') return false;
+  try {
+    fs.renameSync(dir, dir);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/** Remove the scratch at `dir`, its .git last, and only once the rest is gone: what is left of it keeps what a sweep knows it by. */
+function removeCommitScratch(dir) {
+  let held = false;
+  for (const name of fs.readdirSync(dir)) {
+    if (name === '.git') continue;
+    try { removeTree(path.join(dir, name), { maxRetries: 3 }); } catch { held = true; }
+  }
+  if (!held) removeTree(dir, { maxRetries: 3 });
+}
+
+/**
+ * Remove what a killed gate left in `tmp`: its `finally` never ran, and its scratch is a copy of the checkout. Only what is
+ * `runSuiteOnCommit`'s and `runSuiteHere`'s own by its name - a scratch with a .git inside, or empty, which is what goes last
+ * where a program stood in it, and a run's two files - only past a day, and nothing somebody still uses. A machine that slept
+ * during a run has a scratch of more than a day in use: the sweep of a commit in another checkout emptied it, and a green commit
+ * was refused as red; and the empty folders and the files with the runner's words were never swept (the phase-2 review of the
+ * tests and harness, round 8, 2026-12-24, finding 10; ADR-0183).
  */
 export function sweepAbandonedScratches(tmp, { now = Date.now() } = {}) {
   let names;
@@ -537,12 +580,17 @@ export function sweepAbandonedScratches(tmp, { now = Date.now() } = {}) {
     return;
   }
   for (const name of names) {
-    if (!SCRATCH_NAME.test(name)) continue;
-    const dir = path.join(tmp, name);
+    const run = RUN_FILE.exec(name);
+    if (!run && !SCRATCH_NAME.test(name)) continue;
+    const at = path.join(tmp, name);
     try {
-      const stat = fs.lstatSync(dir);
-      if (!stat.isDirectory() || now - stat.mtimeMs < ABANDONED_SCRATCH_MS || !exists(path.join(dir, '.git'))) continue;
-      removeTree(dir, { maxRetries: 3 });
+      const stat = fs.lstatSync(at);
+      if (now - stat.mtimeMs < ABANDONED_SCRATCH_MS) continue;
+      if (run) {
+        if (stat.isFile() && !runs(run[1])) removeFile(at);
+      } else if (stat.isDirectory() && (exists(path.join(at, '.git')) || !fs.readdirSync(at).length) && !scratchInUse(at)) {
+        removeCommitScratch(at);
+      }
     } catch { /* best effort */ }
   }
 }
@@ -657,6 +705,7 @@ export function runSuiteOnCommit(root, { top = null, git = gitCapture, tmp = tem
     const store = path.resolve(cwd, String(objects).trim()).split(path.sep).join('/');
     fs.mkdirSync(path.join(scratch, '.git', 'objects', 'info'), { recursive: true });
     fs.writeFileSync(path.join(scratch, '.git', 'objects', 'info', 'alternates'), `${store}\n`);
+    fs.writeFileSync(path.join(scratch, '.git', GATE_NUMBER), `${process.pid}\n`);
     if (inScratch(['update-index', '-z', '--index-info'], { input: commit }) === null) return 'git update-index failed';
     if (skipped.length && inScratch(['update-index', '--skip-worktree', '-z', '--stdin'], { input: skipped }) === null) return 'git update-index failed';
     // Windows refuses a path past 260 characters unless core.longpaths is set, and a temp root
@@ -680,12 +729,20 @@ export function runSuiteOnCommit(root, { top = null, git = gitCapture, tmp = tem
     // index holds when the hook returns: a `git add` from another terminal during the run would
     // reach the commit untested. Stat data is not listed, so a refresh is not a change.
     const after = listIndex();
-    if (result && typeof result === 'object' && (after === null || !asBytes(after).equals(entries))) return { ...result, indexChanged: true };
-    return result;
+    if (!result || typeof result !== 'object') return result;
+    return {
+      ...result,
+      ...(after === null || !asBytes(after).equals(entries) ? { indexChanged: true } : {}),
+      // The scratch stands under the temp folder's real name, which TEMP need not show: Windows' short name for a folder like
+      // C:\Users\Patrick O'Brien is C:\Users\PATRIC~1. The runner judges the name it is given and goes on, and by hand the tests
+      // pass there, so the block named tests that are green and no cause (the phase-2 review of the tests and harness, round 8,
+      // 2026-12-24, finding 4).
+      ...(gitsShellMisreads(scratch) ? { misreadIn: path.dirname(scratch) } : {}),
+    };
   } finally {
-    // A suite stopped at its budget may leave a child holding a file here; the rest still goes,
-    // and the next run's sweep takes what is left after a day.
-    try { removeTree(scratch, { maxRetries: 3 }); } catch { /* best effort */ }
+    // A suite stopped at its budget may leave a child that holds a file here, or stands in a folder; the rest goes, and a sweep
+    // of a later run takes what is left once it is a day old and nobody holds it.
+    try { removeCommitScratch(scratch); } catch { /* best effort */ }
   }
 }
 
@@ -732,11 +789,15 @@ export function suiteBreach(root, stagedPaths, { top = null, run = () => runSuit
   const failures = Number(result.failures) || 0;
   const unsupported = Number(result.unsupported) || 0;
   if (failures > 0) {
-    return {
-      rule: SUITE_RULE,
-      detail: `the suite is red: ${failures} failed, ${Number(result.passed) || 0} passed${unsupported ? `, ${unsupported} unsupported` : ''}${suiteFailureIdentifiers(result.failed)} - a red suite stops work (ADR-0120)`,
-      fix,
-    };
+    const red = `the suite is red: ${failures} failed, ${Number(result.passed) || 0} passed${unsupported ? `, ${unsupported} unsupported` : ''}${suiteFailureIdentifiers(result.failed)} - a red suite stops work (ADR-0120)`;
+    if (result.misreadIn) {
+      return {
+        rule: SUITE_RULE,
+        detail: `${red}. It ran in a folder of ${result.misreadIn}, the temp folder's real path, which holds an apostrophe or a brace: Git for Windows' shell, or a script a test writes it into, can misread such a path, so tests that pass by hand can fail there`,
+        fix: `point TEMP and TMP at a folder whose real path holds no apostrophe and no brace, then commit again; if the suite is red there too, ${fix}`,
+      };
+    }
+    return { rule: SUITE_RULE, detail: red, fix };
   }
   // No failure, and still not a pass: tests this host could not run, which the runner waives for this run unless CI is
   // set (ADR-0108), or its own last check (the README's test count against the run), which exits 1 with no test failed.

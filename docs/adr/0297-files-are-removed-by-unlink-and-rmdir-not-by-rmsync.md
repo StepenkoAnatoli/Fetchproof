@@ -1,7 +1,7 @@
 # ADR-0297 — Files are removed by unlink and rmdir, not by fs.rmSync
 
 - **Date:** 2026-12-23
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-24 (what the test on `fs.rmSync` reads)
 - **Area:** `lib/core.mjs` (`removeTree`, `removeFile`), every module of `lib/` and `bin/` that removes a file, and
   `test/harness.mjs`
 - **Amends:** ADR-0185 (decision 4: what `removeRetrying` removes by)
@@ -34,8 +34,9 @@ gate removes its scratch by the same call, and would have ended with no verdict.
    its target emptied. A plain folder with such a mark is one `rmdir` refuses as not empty, and it is walked into.
 3. **A refused entry keeps the folders above it, and the rest goes.**
 
-Pinned in `test/hardening.test.mjs` and `test/selftest-cli.test.mjs`. A test holds that neither the kit nor the harness
-calls `fs.rmSync`, and `test/corpus.test.mjs` lists each call of the two functions, as it listed each `rmSync`.
+Pinned in `test/hardening.test.mjs` and `test/selftest-cli.test.mjs`. A test holds that no module of `lib/`, `bin/` or
+`hooks/`, nor the harness, names `fs.rmSync` (corrected 2026-12-24), and `test/corpus.test.mjs` lists each call of the two
+functions, as it listed each `rmSync`.
 
 ## Consequences
 
@@ -55,3 +56,12 @@ calls `fs.rmSync`, and `test/corpus.test.mjs` lists each call of the two functio
 ## Trigger to revisit
 
 The oldest Node the kit takes has the fix, and so has every later one.
+
+## Amendment, 2026-12-24 - the test reads for the name, in the folders it says
+
+The phase-2 review of the tests and harness, round 8 (2026-12-24), finding 11. A test and words; the kit does what it did.
+
+The test looked for a call of `rmSync`. `removeRetrying` had held it as the default of a parameter, `rm = fs.rmSync`, and
+with that put back the test stayed green, and so did the lists of `test/corpus.test.mjs`. It looks for the name now. The
+words said "the kit", and the test reads `lib/`, `bin/`, `hooks/` and the harness. `examples/`, which is deployed too, it does
+not read: a maintainer's script there, `release-evidence/build.mjs`, calls `fs.rmSync` twice.

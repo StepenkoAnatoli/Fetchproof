@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseFlags, listFiles, readText, refuseUnknownFlags, checkFlagValues, exists, kitCommand, tolerateClosedStdout, tempFreeSpace, exitAfterFlush, removeTree, PATHSPEC_SWITCHES } from '../lib/core.mjs';
-import { runPending, TEST_TIMEOUT, importTestFiles, describe, test, dominantFailureCause, tempDir, scratchBase, systemName, createTempFolder, folderWindowsReadsAsAnother, gitsShellMisreads, gitRefusesScratch, findPython } from '../test/harness.mjs';
+import { runPending, TEST_TIMEOUT, importTestFiles, describe, test, dominantFailureCause, tempDir, scratchBase, systemName, createTempFolder, folderWindowsReadsAsAnother, gitsShellMisreads, gitRefusesScratch, repositoryOverScratch, findPython } from '../test/harness.mjs';
 import { KIT_ROOT } from '../lib/scaffold.mjs';
 import { checkNode, REQUIRED_NODE_MAJOR } from '../lib/runtime.mjs';
 
@@ -118,10 +118,12 @@ if (missingAnchors.length) {
 // name, to such a folder passed the first (round 6, 2026-12-23, finding 8).
 // A name ending in a dot was mostly refused already - mkdtemp, which Windows hands the name
 // without its dot, answered ENOENT - in words that sent the operator to its permissions.
-// And a path that holds an apostrophe is refused there, as the tests that hand Git's own shell
-// a scratch path cannot pass (`gitsShellMisreads`; round 7, 2026-12-23, finding 6): by the
-// folder's spelling alone, which is what they hand it - under a junction to such a folder they
-// pass.
+// And a path that holds an apostrophe, or a brace and no space, is refused there, as the tests
+// that hand Git's own shell a scratch path cannot pass (`gitsShellMisreads`; round 7,
+// 2026-12-23, finding 6; round 8, 2026-12-24, finding 5): as the folder is spelled, which is
+// what they hand it. Under a junction or a short name to such a folder they pass by hand. The
+// commit gate's scratch stands in it under its real name, and there the gate names the cause of
+// a red run (`runSuiteOnCommit`, lib/gate.mjs; round 8, finding 4).
 const tempProblem = (() => {
   const base = scratchBase();
   for (const at of new Set([base, systemName(base)])) {
@@ -135,8 +137,8 @@ const tempProblem = (() => {
       + 'Point TEMP and TMP at a folder whose names are not a device\'s and do not end in a dot or a space, and run again.';
   }
   if (gitsShellMisreads(base)) {
-    return `the temp folder ${base} cannot be used: its path holds an apostrophe, and Git for Windows' shell, which many tests hand a path, misreads such a path, so no test was run. `
-      + 'Point TEMP and TMP at a folder whose path holds no apostrophe, and run again.';
+    return `the temp folder ${base} cannot be used: its path holds an apostrophe or a brace, and Git for Windows' shell, which many tests hand a path, can misread such a path, so no test was run. `
+      + 'Point TEMP and TMP at a folder whose path holds neither, and run again.';
   }
   try {
     // Through the harness, which removes at exit whatever folder it had to create (and only that).
@@ -231,6 +233,12 @@ const refusedByGit = gitRefusesScratch();
 if (refusedByGit) {
   process.stderr.write(`selftest: the temp folder ${scratchBase()} cannot be used: git refuses to work in it, saying "${refusedByGit}", so no test was run. `
     + 'Point TMPDIR (TEMP and TMP on Windows) at a folder of this user\'s own on a local disk, by its ordinary path, and run again.\n');
+  process.exit(2);
+}
+const over = repositoryOverScratch();
+if (over) {
+  process.stderr.write(`selftest: the temp folder ${scratchBase()} cannot be used: it is inside the repository at ${over}, and the tests that need a folder in no repository make theirs there, so no test was run. `
+    + 'Point TMPDIR (TEMP and TMP on Windows) at a folder in no repository, and run again.\n');
   process.exit(2);
 }
 

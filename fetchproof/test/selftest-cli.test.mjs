@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
-import { test, describe, assert, tempDir, path, KIT_ROOT, fs, TEST_TIMEOUT, requireGit, requireCapability, fixtureInitArgs, fixtureCommitArgs } from './harness.mjs';
+import { test, describe, assert, tempDir, path, KIT_ROOT, fs, TEST_TIMEOUT, requireGit, requireCapability, fixtureInitArgs, fixtureCommitArgs, gitsShellMisreads } from './harness.mjs';
 import { suiteBreach } from '../lib/gate.mjs';
 
 describe('selftest-cli');
@@ -343,7 +343,7 @@ test('a temp folder inside the checkout is not judged, or made, for the scratch 
     const result = runWithTemp(repo, folder);
     const moved = result.stderr.split(`the temp folder ${folder} is inside this checkout, so this run's scratch goes to `)[1]?.split(' instead. ')[0];
     assert.ok(moved, output(result));
-    const why = `selftest: the temp folder ${moved} cannot be used (`;
+    const why = `selftest: the temp folder ${moved} cannot be used`;
     assertRefused(result, result.stderr.includes(why), why, JSON.stringify(name));
     assert.deepEqual(fs.readdirSync(repo).sort(), ['.github', 'AGENTS.md', 'docs', 'fetchproof'], `${JSON.stringify(name)}: a folder was left in the checkout`);
   }
@@ -399,8 +399,31 @@ test('a temp folder git refuses to work in is refused before any test, in git\'s
     }
   }
   const broken = answersFor(['git'], ["  return { status: 128, stdout: '', stderr: 'fatal: bad config line 1 in file /etc/gitconfig' };"]);
-  assertRefused(runWithTemp(repo, folder, {}, broken), false, '', 'a git broken for a cause of its own');
-  assertRefused(runWithTemp(repo, folder, { GIT_DEFAULT_HASH: 'no-such-hash', GIT_TRACE: '1' }), false, '', 'a git broken for a cause of its own, under a trace');
+  // In a folder of their own: the one above is a repository, and a run whose temp folder is in one is refused for that (below).
+  const plain = tempDir('fp-temp-git-broken-');
+  assertRefused(runWithTemp(repo, plain, {}, broken), false, '', 'a git broken for a cause of its own');
+  assertRefused(runWithTemp(repo, plain, { GIT_DEFAULT_HASH: 'no-such-hash', GIT_TRACE: '1' }), false, '', 'a git broken for a cause of its own, under a trace');
+});
+
+// The phase-2 review of the tests and harness, round 8, 2026-12-24, finding 9: where the temp folder is in a git repository -
+// on Windows it is in the profile folder, which some keep in git - git finds that one from every folder a test makes to be in
+// none, and at least five tests were red on a healthy kit, with no cause named. The run is refused there, naming it. A
+// repository of another account's, whose trust the run's own home hides, is named by git's refusal alone.
+test('a temp folder in a git repository is refused before any test, naming the repository', () => {
+  requireGit('a repository around the temp folder');
+  const repo = scratchSuite({ 'ran.test.mjs': RAN }, ONE_TEST_README);
+  const around = tempDir('fp-temp-in-a-repository-');
+  const made = spawnSync('git', fixtureInitArgs(), { cwd: around, encoding: 'utf8', windowsHide: true, timeout: 20_000 });
+  assert.equal(made.status, 0, made.stderr);
+  const folder = path.join(around, 'AppData', 'Temp');
+  fs.mkdirSync(folder, { recursive: true });
+  const says = (at, named) => `selftest: the temp folder ${at} cannot be used: it is inside the repository at ${named}, and the tests that need a folder in no repository make theirs there, so no test was run. Point TMPDIR (TEMP and TMP on Windows) at a folder in no repository, and run again.`;
+  assertRefused(runWithTemp(repo, folder), true, says(folder, fs.realpathSync.native(around).split(path.sep).join('/')), 'a folder in a repository');
+  assert.deepEqual(fs.readdirSync(folder), [], 'the run left something in the folder');
+  const another = answersFor(['git'], ["  if (!args.includes('--show-toplevel')) return real(exe, args, options);",
+    `  return { status: 128, stdout: '', stderr: ${JSON.stringify(`fatal: detected dubious ownership in repository at 'C:/Users/another'${LF}To add an exception for this directory, call:${LF}`)} };`]);
+  const plain = tempDir('fp-temp-in-anothers-');
+  assertRefused(runWithTemp(repo, plain, {}, another), true, says(plain, 'C:/Users/another'), "a folder in another account's repository");
 });
 
 /** `git init <folder>` answered as git answers where it cannot write the config: the line that names the folder, then its reason. */
@@ -443,33 +466,74 @@ test("the runner's own git status starts no file monitor", () => {
   for (const args of statuses) assert.equal(args.slice(0, args.indexOf('status')).join(' '), '-c core.fsmonitor=false', JSON.stringify(args));
 });
 
-// The same round, finding 6: Git for Windows' shell drops an apostrophe from a path Node hands it without quotes, so under
-// C:\Users\O'Brien\AppData\Local\Temp more than eighty tests that start a script there were red on a healthy kit, and the
-// commit gate refused every kit commit. The run is refused there before any test, saying why, and the gate, which runs this
-// runner, says the same. By the folder's spelling: under a junction to such a folder those tests pass.
-test("a temp folder whose path holds an apostrophe is refused on Windows before any test, and the commit gate says why", () => {
-  const repo = scratchSuite({ 'ran.test.mjs': RAN }, ONE_TEST_README);
+/** What the commit gate says of `repo`, a kit checkout, with `folder` as this process's temp folder. */
+function breachWithTemp(repo, folder) {
   fs.writeFileSync(path.join(repo, 'fetchproof', 'bin', 'gate.mjs'), `// a stand-in, so the gate knows a kit checkout${LF}`);
-  const parent = tempDir('fp-temp-apostrophe-');
-  const folder = path.join(parent, "o'neil");
-  const link = path.join(parent, 'link');
-  fs.mkdirSync(folder);
-  fs.symlinkSync(folder, link, 'junction');
-  const refused = process.platform === 'win32';
-  const why = `selftest: the temp folder ${folder} cannot be used: its path holds an apostrophe, and Git for Windows' shell, which many tests hand a path, misreads such a path, so no test was run. Point TEMP and TMP at a folder whose path holds no apostrophe, and run again.`;
-  assertRefused(runWithTemp(repo, folder), refused, why, folder);
-  assertRefused(runWithTemp(repo, link), false, '', link);
-  assert.deepEqual(fs.readdirSync(folder), [], 'the run left something in the folder');
   const names = ['TEMP', 'TMP', 'TMPDIR'];
   const saved = names.map((name) => process.env[name]);
-  let breach;
   try {
     for (const name of names) process.env[name] = folder;
-    breach = suiteBreach(repo, ['fetchproof/lib/core.mjs']);
+    return suiteBreach(repo, ['fetchproof/lib/core.mjs']);
   } finally {
     names.forEach((name, at) => { if (saved[at] === undefined) delete process.env[name]; else process.env[name] = saved[at]; });
   }
-  assert.equal(breach?.detail, refused ? `the suite was run and the runner produced no result - it said: ${why}` : undefined);
+}
+
+// The same round, finding 6: Git for Windows' shell drops an apostrophe from a path Node hands it without quotes, so under
+// C:\Users\O'Brien\AppData\Local\Temp more than eighty tests that start a script there were red on a healthy kit, and the
+// commit gate refused every kit commit. The run is refused there before any test, saying why, and the gate, which runs this
+// runner, says the same. By the folder's spelling: under a junction to such a folder those tests pass by hand. The shell
+// misreads a brace too, but not in a path with a space, which Node gives it in quotes (round 8, 2026-12-24, finding 5).
+test("a temp folder whose path holds an apostrophe or a brace is refused on Windows before any test, and the commit gate says why", () => {
+  const repo = scratchSuite({ 'ran.test.mjs': RAN }, ONE_TEST_README);
+  const parent = tempDir('fp-temp-apostrophe-');
+  const folder = path.join(parent, "o'neil");
+  const braces = path.join(parent, '{8F0B-11}');
+  const link = path.join(parent, 'link');
+  fs.mkdirSync(folder);
+  fs.mkdirSync(braces);
+  fs.symlinkSync(folder, link, 'junction');
+  const refused = process.platform === 'win32';
+  const why = (at) => `selftest: the temp folder ${at} cannot be used: its path holds an apostrophe or a brace, and Git for Windows' shell, which many tests hand a path, can misread such a path, so no test was run. Point TEMP and TMP at a folder whose path holds neither, and run again.`;
+  assertRefused(runWithTemp(repo, folder), refused, why(folder), folder);
+  assertRefused(runWithTemp(repo, braces), refused && !braces.includes(' '), why(braces), braces);
+  assertRefused(runWithTemp(repo, link), false, '', link);
+  assert.deepEqual(fs.readdirSync(folder), [], 'the run left something in the folder');
+  assert.equal(breachWithTemp(repo, folder)?.detail, refused ? `the suite was run and the runner produced no result - it said: ${why(folder)}` : undefined);
+});
+
+// The phase-2 review of the tests and harness, round 8, 2026-12-24, finding 4: where TEMP does not show the apostrophe - it
+// names a junction to such a folder, or Windows' short name for one, `PATRIC~1` for `Patrick O'Brien` - the run above goes on.
+// The commit gate's scratch stands in the folder under its real name, though, so its tests that hand that shell a file of the
+// kit, or write its path into a script of their own, were red, and the block named them, which pass by hand, and no cause. It
+// names the folder, and what to point elsewhere.
+test('the commit gate names a temp folder whose real path holds an apostrophe that TEMP does not show, where the suite is red in it', () => {
+  requireGit('a commit to build the scratch from');
+  const stands = ["import { test, describe, assert, KIT_ROOT } from './harness.mjs';", "describe('stands');",
+    "test('stands in a path with no apostrophe', () => { assert.ok(!KIT_ROOT.includes(String.fromCharCode(39))); });", ''].join(LF);
+  const repo = scratchSuite({ 'stands.test.mjs': stands }, ONE_TEST_README);
+  // git keeps no empty folder, and the runner refuses a checkout without these two.
+  for (const folder of ['.github/workflows', 'docs/adr']) fs.writeFileSync(path.join(repo, folder, 'keep.txt'), 'x');
+  for (const args of [fixtureInitArgs(), ['add', '-A']]) {
+    const git = spawnSync('git', args, { cwd: repo, encoding: 'utf8', windowsHide: true, timeout: 20_000 });
+    assert.equal(git.status, 0, git.stderr);
+  }
+  const parent = tempDir('fp-temp-real-apostrophe-');
+  const link = path.join(parent, 'link');
+  fs.mkdirSync(path.join(parent, "o'neil"));
+  fs.symlinkSync(path.join(parent, "o'neil"), link, 'junction');
+  const breach = breachWithTemp(repo, link);
+  const red = 'the suite is red: 1 failed, 0 passed; failing tests: "stands > stands in a path with no apostrophe" - a red suite stops work (ADR-0120)';
+  const fix = 'make the suite green (node fetchproof/bin/selftest.mjs), then commit again; ';
+  if (process.platform !== 'win32') {
+    assert.equal(breach?.detail, red);
+    assert.ok(breach.fix.startsWith(fix), breach.fix);
+    return;
+  }
+  assert.equal(breach?.detail, `${red}. It ran in a folder of ${path.join(fs.realpathSync.native(parent), "o'neil")}, the temp folder's real path, which holds an apostrophe or a brace: Git for Windows' shell, or a script a test writes it into, can misread such a path, so tests that pass by hand can fail there`);
+  assert.ok(breach.fix.startsWith(`point TEMP and TMP at a folder whose real path holds no apostrophe and no brace, then commit again; if the suite is red there too, ${fix}`), breach.fix);
+  // Where this run's own temp folder is such a one, there is no other to commit from.
+  if (!gitsShellMisreads(fs.realpathSync.native(parent))) assert.equal(breachWithTemp(repo, parent), null, 'the same commit is refused from a temp folder that shell reads');
 });
 
 // The same round, finding 5: Node 24 before 24.22.0 ends the process, past every handler, where `fs.rmSync` is refused a path

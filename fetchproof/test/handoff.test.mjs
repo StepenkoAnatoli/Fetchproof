@@ -20,7 +20,8 @@ const names = (report) => report.findings.map((f) => f.name);
 
 // Run `fn` with git's repository discovery stopped at the fixture's parent: a scratch folder
 // has no .git of its own, but the question is now git's, and a developer's temp folder may sit
-// under a repository (a dotfiles home). GIT_CEILING_DIRECTORIES is git's own way to say "look
+// under a repository (a dotfiles home) - one git names is refused by the runner since 2026-12-24
+// (ADR-0123). GIT_CEILING_DIRECTORIES is git's own way to say "look
 // no further", and the walk the kit falls back on without git honours it too.
 function outsideAnyRepository(dir, fn) {
   const saved = process.env.GIT_CEILING_DIRECTORIES;
@@ -609,6 +610,15 @@ test('a git refusal is explained as a refusal, not as absent metadata', () => {
   // A spawn that failed for a reason other than "no git" is a refusal with that reason.
   const eacces = () => ({ error: Object.assign(new Error('spawn git EACCES'), { code: 'EACCES' }), status: null, stdout: '', stderr: '' });
   assert.match(repositoryState('/any/where', { run: eacces }).refused, /EACCES/);
+});
+
+// The phase-2 review of the tests and harness, round 8, 2026-12-24, finding 8: the words above are git's English ones, and
+// this git was asked in the user's language, so outside any repository a German one's were taken for a refusal to read one:
+// the operator was told to fix that, where the corpus had to be copied again. git says it in English in the C locale.
+test('a git that speaks another language is asked in English, so no repository is not read as a refusal', () => {
+  const german = (program, args, { env }) => ({ status: 128, stdout: '', stderr: env.LC_ALL === 'C'
+    ? 'fatal: not a git repository (or any of the parent directories): .git\n' : 'Schwerwiegend: Kein Git-Repository (oder irgendeines der Elternverzeichnisse): .git\n' });
+  assert.deepEqual(repositoryState('/any/where', { run: german }), { inside: false, refused: null });
 });
 
 // The phase-2 review of the CLI output (2026-11-10), F1: the remedies quote the captures' names, a ledger entry's seq and

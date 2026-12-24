@@ -200,12 +200,15 @@ export const PATHSPEC_SWITCHES = Object.freeze(['GIT_LITERAL_PATHSPECS', 'GIT_GL
 
 /**
  * The names that give git another repository, or another part of one, than the folder it is asked in: its folder, its work
- * tree, the folder its worktrees share, its index, its objects and its refs (git(1), "The Git Repository"), and the prefix git
- * hands an alias or a hook. One list for the commit gate's scratch and its suite run, the edit hook, auto-collect and the
- * panel's guard of a key (ADR-0296); each asks about a folder, and none of these is about that folder. The gate and the hook
- * each kept a list of the same seven names, without GIT_REFERENCE_BACKEND, under which the gate's scratch wrote the
- * committer's own refs - a commit made on one branch landed on another; auto-collect and the guard dropped none (the phase-2
- * review of the tests and harness, round 7, 2026-12-23, findings 1 and 4).
+ * tree, the folder its worktrees share, its index, its objects and its refs (git(1), "The Git Repository"), and what git hands
+ * an alias or a hook beside them: the prefix, and GIT_IMPLICIT_WORK_TREE, which says that GIT_DIR has no work tree. One list
+ * for the commit gate's scratch and its suite run, the edit hook, auto-collect and the panel's guard of a key (ADR-0296); each
+ * asks about a folder, and none of these is about that folder. The gate and the hook each kept a list of the same seven names,
+ * without GIT_REFERENCE_BACKEND, under which the gate's scratch wrote the committer's own refs - a commit made on one branch
+ * landed on another; auto-collect and the guard dropped none (the phase-2 review of the tests and harness, round 7,
+ * 2026-12-23, findings 1 and 4). And GIT_IMPLICIT_WORK_TREE, left behind once GIT_DIR was taken out, took the work tree from
+ * the merge that a pull starts: a panel started by an alias typed in a bare repository's folder never collected for a worktree
+ * of it (round 8, 2026-12-24, finding 7).
  *
  * Left out, of the names git(1) documents there: GIT_CEILING_DIRECTORIES and GIT_DISCOVERY_ACROSS_FILESYSTEM, the operator's
  * bounds on where git looks; GIT_INDEX_VERSION, GIT_DEFAULT_HASH and GIT_DEFAULT_REF_FORMAT, the format of what git makes; and
@@ -215,7 +218,21 @@ export const PATHSPEC_SWITCHES = Object.freeze(['GIT_LITERAL_PATHSPECS', 'GIT_GL
  * must read as nothing else says (`LEAKED_GIT_CONTEXT`, test/harness.mjs).
  */
 export const REPOSITORY_NAMES = Object.freeze(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE',
-  'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_REFERENCE_BACKEND', 'GIT_PREFIX']);
+  'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_REFERENCE_BACKEND', 'GIT_PREFIX', 'GIT_IMPLICIT_WORK_TREE']);
+
+const CHOOSING_NAMES = Object.freeze(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR']);
+
+/**
+ * The names in `env`, as it spells them, that choose a repository. The rest of `REPOSITORY_NAMES` move a part of one, and a
+ * shell that sets such a part alone means the repository it stands in. So where none of these three is set, what asks which
+ * repository is a folder's leaves the environment as it is (`repositoryOf`, lib/auto-collect.mjs; `askedOf`, lib/machine.mjs):
+ * with the part taken out, a project whose index the shell keeps elsewhere waited for ever, and one whose objects it keeps
+ * elsewhere was given a commit that shell's git could not read (the phase-2 review of the tests and harness, round 8,
+ * 2026-12-24, finding 6).
+ */
+export function repositoryChosenBy(env = process.env) {
+  return Object.keys(env).filter((name) => CHOOSING_NAMES.includes(name.toUpperCase()));
+}
 
 /**
  * A copy of `env` without `names`, which are given in upper case and removed in any letter case, as Windows reads a name.
@@ -995,6 +1012,21 @@ function removeEntry(at, folder) {
     }
     throw refused ?? err;
   }
+}
+
+/**
+ * Whether a path in `dir` is one the shell of Git for Windows can misread: it holds an apostrophe, or a `{` and no space. That
+ * shell takes an argument that came without quotes, as Node gives it a path with no space, for a pattern: it drops the
+ * apostrophe, and reads `{x}` as `x`. In quotes it reads both as they are, but an apostrophe still ends a string in a script
+ * that a test writes the path into. So the tests that hand such a path on - most of the commit hook's among them - were red on a
+ * healthy kit under a temp folder like C:\Users\O'Brien\AppData\Local\Temp (the phase-2 review of the tests and harness, round
+ * 7, 2026-12-23, finding 6) or D:\{8F0B-11}\Temp (round 8, 2026-12-24, finding 5), and the commit gate refused every kit commit
+ * there. One rule for the runner, which refuses such a temp folder, and for the gate, whose scratch can stand in one that TEMP
+ * does not show (`runSuiteOnCommit`). Only on Windows; `platform` is the tests' seam.
+ */
+export function gitsShellMisreads(dir, { platform = process.platform } = {}) {
+  const text = String(dir);
+  return platform === 'win32' && (text.includes("'") || (text.includes('{') && !text.includes(' ')));
 }
 
 /** How many times a held folder's removal is tried again before it is left. */
