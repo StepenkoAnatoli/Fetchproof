@@ -293,6 +293,14 @@ const CHROME_HEADING = new RegExp([
 ].join(''), 'i');
 
 /**
+ * Page text as a Finding holds it: no `[` of the page's opens a quote marker, or an attempt at one, for the gate to read
+ * (quotes.mjs). A marker is a reviewer's word that they copied a passage, and a page that printed its own had a checked quote
+ * in a row nobody had read (Fable's review, 2026-12-24, F-4). One bracket for another, nothing taken out: what stands
+ * after it cannot close up into a marker.
+ */
+const noMarker = (text) => String(text ?? '').replace(/\[(?=\s*quote\b)/gi, '(');
+
+/**
  * The extractor, with its reasoning kept.
  *
  * `firstFinding` returns only the sentence, which is what the collector writes into the
@@ -303,7 +311,7 @@ const CHROME_HEADING = new RegExp([
  */
 export function findingWithContext(markdown, fallback = '') {
   const source = String(markdown ?? '');
-  const none = { finding: fallback, excerpt: '', heading: '', signals: [], score: 0 };
+  const none = { finding: noMarker(fallback), excerpt: '', heading: '', signals: [], score: 0 };
   if (!source.trim()) return none;
 
   const lines = source.split(/\r?\n/);
@@ -409,7 +417,7 @@ export function findingWithContext(markdown, fallback = '') {
   }
   if (excerpt.length > EXCERPT_CHARS) excerpt = `${excerpt.slice(0, EXCERPT_CHARS).trimEnd()}…`;
 
-  return { finding: cap(best.text), excerpt, heading: best.heading ?? '', signals: best.signals, score: best.value };
+  return { finding: noMarker(cap(best.text)), excerpt, heading: best.heading ?? '', signals: best.signals, score: best.value };
 }
 
 /** How much of the surrounding paragraph a reviewer needs to confirm the sentence. */

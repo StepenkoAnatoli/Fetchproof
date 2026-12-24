@@ -1,7 +1,7 @@
 # ADR-0148: The collector serves builder requests (auto-collect)
 
 - **Date:** 2026-10-07
-- **Status:** accepted; amended by ADR-0173 (decision 4, last sentence: with no topics folder approved, a topic request waits) and ADR-0296 (decision 4: in a repository only the shell names, a topic request waits)
+- **Status:** accepted; amended by ADR-0173 (decision 4, last sentence: with no topics folder approved, a topic request waits), ADR-0296 (decision 4: in a repository only the shell names, a topic request waits) and ADR-0300 (decision 4: a daily limit on paid searches)
 - **Area:** lifts the feature freeze (ADR-0117) for one item: **the collector serves builder
   requests**. That one item has three parts: the request file format
   `research/requests/<id>.json` and its result file `<id>.result.json`; the auto-collect
@@ -60,7 +60,8 @@ perhaps GitHub Actions.
      ADR-0129). Auto-collect commits what was collected, leaves the request open, and
      **pauses**. Nothing runs until the operator presses Resume.
    - It spends at most the per-request cap and the daily cap; a request over today's cap
-     waits, it is not refused.
+     waits, it is not refused. *(Amended by ADR-0300, 2026-12-24: and at most the day's paid searches. A request over
+     today's waits too; one over the whole limit is refused.)*
    - It does not run while `research/` has uncommitted changes, because its commit takes
      everything under `research/`, and that would sweep the operator's unfinished review
      into it.

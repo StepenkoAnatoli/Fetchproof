@@ -34,13 +34,13 @@ const SELF = fileURLToPath(import.meta.url);
 const FETCH_BUDGET_MS = 45_000;
 
 // The child's fetch uses a configured proxy only when told to: fetchEnv (runtime.mjs).
-function runJob(job, { timeout = 60_000, spawn = spawnSync, nodePath = process.execPath, env = process.env, allowInternalRedirects } = {}) {
+function runJob(job, { timeout = 60_000, spawn = spawnSync, nodePath = process.execPath, env = process.env, allowInternalRedirects, allowMadeUpAddresses = false } = {}) {
   // ADR-0110: undefined lets the child decide from the URL asked for; the operator's opt-out,
   // or a caller's explicit choice, overrides it.
   // An unreadable value is a refusal, never the default (#290, internalRedirectsSetting).
   const allow = allowInternalRedirects ?? internalRedirectsSetting(env).value;
   const result = spawn(nodePath, [SELF], {
-    input: JSON.stringify(allow === undefined ? job : { ...job, allowInternalRedirects: allow }),
+    input: JSON.stringify({ ...job, ...(allow === undefined ? {} : { allowInternalRedirects: allow }), ...(allowMadeUpAddresses ? { allowMadeUpAddresses } : {}) }),
     encoding: 'utf8',
     timeout,
     windowsHide: true,
@@ -1086,17 +1086,50 @@ export const isInternal = (address) => {
 };
 
 /**
+ * The addresses a proxy tool that keeps name resolution to itself makes up, one for each name it is asked: 198.18.0.0/15 and
+ * fc00::/18. A connection to one goes to the tool, which knows the name.
+ */
+const MADE_UP = (() => {
+  const list = new net.BlockList();
+  list.addSubnet('198.18.0.0', 15, 'ipv4');
+  list.addSubnet('fc00::', 18, 'ipv6');
+  return list;
+})();
+
+/**
+ * What the addresses a NAME resolved to are judged by, before a fetch and as it connects alike: `isInternal`, but for the
+ * made-up ones where `allowMadeUpAddresses` lets them through, as it does for a page a search found (ADR-0299). An address
+ * written out is never judged by it.
+ */
+export const internalAnswer = (allowMadeUpAddresses = false) => (allowMadeUpAddresses
+  ? (address) => isInternal(address) && !MADE_UP.check(address, net.isIPv6(address) ? 'ipv6' : 'ipv4') : isInternal);
+
+/** A host as the rules below compare one: no brackets, no root dot, lower case. */
+export const bareHost = (hostname) => String(hostname ?? '').replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase();
+
+/**
+ * Why `hostname` is this machine's network by its spelling alone, or '': the one rule for a page a request names, one a
+ * search found, a redirect, and where a render ended. No name is resolved here.
+ */
+export function internalBySpelling(hostname) {
+  const host = bareHost(hostname);
+  if (host === 'localhost' || host.endsWith('.localhost')) return 'is this machine';
+  return net.isIP(host) && isInternal(host) ? 'is an internal address' : '';
+}
+
+/**
  * Why `hostname` is internal, or null. A name is resolved, and is internal if any address it
- * resolves to is. A name this machine cannot resolve is not judged: through a proxy the proxy
+ * resolves to is (`internalAnswer`). A name this machine cannot resolve is not judged: through a proxy the proxy
  * resolves it, and a name nothing here can reach is not this machine's network.
  */
-export async function internalTarget(hostname) {
-  const host = String(hostname ?? '').replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase();
-  if (host === 'localhost' || host.endsWith('.localhost')) return `${host} is this machine`;
-  if (net.isIP(host)) return isInternal(host) ? `${host} is an internal address` : null;
+export async function internalTarget(hostname, { allowMadeUpAddresses = false } = {}) {
+  const host = bareHost(hostname);
+  const spelled = internalBySpelling(host);
+  if (spelled || net.isIP(host)) return spelled ? `${host} ${spelled}` : null;
   let addresses;
   try { addresses = await dns.promises.lookup(host, { all: true, verbatim: true }); } catch { return null; }
-  const inside = addresses.find((a) => isInternal(a.address));
+  const internal = internalAnswer(allowMadeUpAddresses);
+  const inside = addresses.find((a) => internal(a.address));
   return inside ? `${host} resolves to ${inside.address}, an internal address` : null;
 }
 
@@ -1109,16 +1142,18 @@ export async function internalTarget(hostname) {
  *
  * `allowInternal()` is read at each lookup: an internal URL the operator asked for is theirs.
  * `exempt` names the proxy hosts: behind a proxy the connection goes to the proxy, which may well
- * sit on an internal network, and the proxy resolves the target.
+ * sit on an internal network, and the proxy resolves the target. `allowMadeUpAddresses` is the early judgment's own
+ * (`internalAnswer`), so that a second answer is held to what the first was.
  */
-export function guardedLookup(lookup, { allowInternal = () => false, exempt = [] } = {}) {
+export function guardedLookup(lookup, { allowInternal = () => false, exempt = [], allowMadeUpAddresses = false } = {}) {
+  const internal = internalAnswer(allowMadeUpAddresses);
   const skip = new Set(exempt.map((h) => String(h).toLowerCase()));
   return function lookupGuarded(hostname, options, callback) {
     const cb = typeof options === 'function' ? options : callback;
     const opts = typeof options === 'function' ? {} : options;
     lookup(hostname, opts, (err, address, family) => {
       if (err || allowInternal() || skip.has(String(hostname).toLowerCase())) return cb(err, address, family);
-      const found = (Array.isArray(address) ? address : [{ address }]).find((a) => isInternal(a.address));
+      const found = (Array.isArray(address) ? address : [{ address }]).find((a) => internal(a.address));
       if (!found) return cb(null, address, family);
       return cb(Object.assign(new Error(`${hostname} resolved to ${found.address}, an internal address, when it was fetched - `
         + 'a page on the web may not send the collector into this machine\'s network'), { code: 'EINTERNAL', hostname }));
@@ -1175,9 +1210,10 @@ async function child() {
     // literal address the caller spelled out is the caller's, as it is at the guard. The name
     // is judged again at connection time, where its addresses are the ones used (ADR-0114);
     // this earlier judgment names the refusal plainly and opens no connection.
+    const { allowMadeUpAddresses } = job;
     if (job.allowInternalRedirects === false) {
       const asked = new URL(job.url);
-      const why = net.isIP(asked.hostname.replace(/^\[|\]$/g, '')) ? null : await internalTarget(asked.hostname);
+      const why = net.isIP(asked.hostname.replace(/^\[|\]$/g, '')) ? null : await internalTarget(asked.hostname, { allowMadeUpAddresses });
       if (why) {
         process.stdout.write(JSON.stringify({ ok: false, url: job.url, error: `refused to fetch ${asked.host} - ${why}. `
           + 'This fetch was asked to stay out of this machine\'s network; if you meant that address, fetch it as your own '
@@ -1187,7 +1223,7 @@ async function child() {
     }
     // Every connection fetch makes is judged where it is made: a second resolution of a name
     // cannot answer differently from the one judged (ADR-0114).
-    dns.lookup = guardedLookup(dns.lookup, { allowInternal: () => allowInternal, exempt: proxyHosts(process.env) });
+    dns.lookup = guardedLookup(dns.lookup, { allowInternal: () => allowInternal, exempt: proxyHosts(process.env), allowMadeUpAddresses });
     signal = AbortSignal.timeout(budget);
     const init = {
       redirect: 'manual',
@@ -1208,7 +1244,7 @@ async function child() {
       const next = new URL(response.headers.get('location'), url);
       await response.body?.cancel();
       if (!/^https?:$/.test(next.protocol)) throw new Error(`a redirect to a ${next.protocol} URL is not followed`);
-      const why = allowInternal ? null : await internalTarget(next.hostname);
+      const why = allowInternal ? null : await internalTarget(next.hostname, { allowMadeUpAddresses });
       if (why) {
         process.stdout.write(JSON.stringify({ ok: false, url: job.url, error: `refused to follow a redirect from ${new URL(url).host} to ${next.host} - ${why}. `
           + 'A page on the web may not send the collector into this machine\'s network. If you meant that address, fetch it directly, '

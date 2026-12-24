@@ -21,7 +21,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { isInternal, internalTarget } from './http-transport.mjs';
+import { isInternal, internalAnswer, internalTarget, bareHost } from './http-transport.mjs';
 import { proxyFor, PROXY_ORDER, MAX_PAGE_BYTES } from './runtime.mjs';
 import { tempBase, removeRetrying } from './core.mjs';
 
@@ -39,7 +39,7 @@ const STDERR_HEAD_LINES = 30;
  */
 export const KILL_GRACE_MS = 3000;
 
-const normalizeHost = (host) => String(host ?? '').replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase();
+const normalizeHost = bareHost;
 
 /**
  * The browser's own service hosts - never a page's (ADR-0124).
@@ -196,9 +196,10 @@ export function noProxyOf(env = process.env) {
  *   { }          not judged: behind an upstream proxy a name is resolved there, not here
  *
  * `exempt` holds `host:port` of the URL the operator asked for - that one, not every port on
- * its host; `allowInternal` is the operator's own decision for the whole render.
+ * its host; `allowInternal` is the operator's own decision for the whole render, and `allowMadeUpAddresses` lets a
+ * name through that a proxy tool answered with an address it made up (`internalAnswer`).
  */
-export async function judge(host, port, { allowInternal = false, exempt = new Set(), lookup = dns.lookup, upstream = null } = {}) {
+export async function judge(host, port, { allowInternal = false, exempt = new Set(), lookup = dns.lookup, upstream = null, allowMadeUpAddresses = false } = {}) {
   const name = normalizeHost(host);
   const skip = allowInternal || exempt.has(`${name}:${port}`);
   if (net.isIP(name)) {
@@ -218,7 +219,8 @@ export async function judge(host, port, { allowInternal = false, exempt = new Se
     return upstream ? {} : { refused: `${name} could not be resolved (${err.code ?? err.message})` };
   }
   const list = Array.isArray(found) ? found : [{ address: found }];
-  const inside = list.find((a) => isInternal(a.address));
+  const internal = internalAnswer(allowMadeUpAddresses);
+  const inside = list.find((a) => internal(a.address));
   if (!allowInternal && inside) return { refused: `${name} resolves to ${inside.address}, an internal address` };
   // Every address the name resolved to, each judged above, in the resolver's order: a connection tries them in turn
   // (`pinnedTo`). The first alone had been connected to - `localhost` answers ::1 before 127.0.0.1, and an origin
@@ -315,7 +317,7 @@ export function upstreamRefusal(env = process.env) {
  * `{ https, http }` - each `{ name, value }` as `proxyFor` returns it, or null - or as `upstream`,
  * one value for every request; `proxies` wins.
  */
-export async function startGuard({ allowInternal = false, exempt = [], upstream = null, proxies = null, bypass = '', lookup = dns.lookup, onFirstRequest = null, pageFirst = false } = {}) {
+export async function startGuard({ allowInternal = false, allowMadeUpAddresses = false, exempt = [], upstream = null, proxies = null, bypass = '', lookup = dns.lookup, onFirstRequest = null, pageFirst = false } = {}) {
   // A host the environment's NO_PROXY names is connected to directly, judged as it is with no
   // upstream at all; everything else goes to the upstream for its kind of request, as Node's fetch
   // sends it (#314, ADR-0213): a plain request to the one for its URL's scheme, a CONNECT - which
@@ -338,7 +340,7 @@ export async function startGuard({ allowInternal = false, exempt = [], upstream 
   // is handed over, so one the browser kept open - a refusal it never closed, one still being
   // judged - kept `close` waiting while a browser the kill had not ended still ran (2026-10-21).
   const accepted = new Set();
-  const judgeHost = (host, port, up) => judge(host, port, { allowInternal, exempt: skip, lookup, upstream: up });
+  const judgeHost = (host, port, up) => judge(host, port, { allowInternal, allowMadeUpAddresses, exempt: skip, lookup, upstream: up });
   // The browser's own traffic is not the page's, so it is not judged and not a refusal. It is
   // known two ways: by name (ADR-0124), and - with `pageFirst`, the render's rule - by timing
   // (ADR-0125): until the page the operator asked for has been requested, nothing can be the
@@ -513,7 +515,7 @@ function isRenderFolder(dir) {
  * allowance began, on this process's monotonic clock (`performance.now()`): the guard child's
  * own start, 0 (ADR-0188); without one, the launch.
  */
-export async function renderThroughGuard({ binary, args, url, timeout = 60_000, allowInternal = false, upstream = null, proxies = null, bypass = '', lookup = dns.lookup, folder = null, since = null } = {}) {
+export async function renderThroughGuard({ binary, args, url, timeout = 60_000, allowInternal = false, allowMadeUpAddresses = false, upstream = null, proxies = null, bypass = '', lookup = dns.lookup, folder = null, since = null } = {}) {
   const asked = new URL(url);
   // The host and port asked for are exempt from the literal-address judgment; a name among
   // them is still judged by what it resolves to (ADR-0155).
@@ -525,7 +527,7 @@ export async function renderThroughGuard({ binary, args, url, timeout = 60_000, 
   // had been asked for.
   const clock = { timer: null, started: 0, firstRequestAt: null, timedOut: false, kill: () => {} };
   const arm = (ms = timeout) => { clearTimeout(clock.timer); clock.timer = setTimeout(() => { clock.timedOut = true; clock.kill(); }, ms); };
-  const guard = await startGuard({ allowInternal, exempt, upstream, proxies, bypass, lookup, pageFirst: true, onFirstRequest: () => { if (clock.firstRequestAt !== null) return; clock.firstRequestAt = Date.now(); arm(); } });
+  const guard = await startGuard({ allowInternal, allowMadeUpAddresses, exempt, upstream, proxies, bypass, lookup, pageFirst: true, onFirstRequest: () => { if (clock.firstRequestAt !== null) return; clock.firstRequestAt = Date.now(); arm(); } });
   // The render's folder (ADR-0185): the browser's profile and its net log - for the origin's
   // HTTP status `--dump-dom` does not report (ADR-0137) - are written there, read once the
   // browser is gone, or as they stand when the kill has not ended it within KILL_GRACE_MS, and
@@ -674,7 +676,7 @@ async function child() {
     // caller spelled out is the caller's. Nothing is rendered for a refused name.
     if (job.allowInternalRedirects === false) {
       const asked = new URL(job.url);
-      const why = net.isIP(asked.hostname.replace(/^\[|\]$/g, '')) ? null : await internalTarget(asked.hostname);
+      const why = net.isIP(asked.hostname.replace(/^\[|\]$/g, '')) ? null : await internalTarget(asked.hostname, { allowMadeUpAddresses: job.allowMadeUpAddresses });
       if (why) {
         process.stdout.write(JSON.stringify({ errorCode: 'EINTERNAL', errorMessage: `refused to render ${asked.host} - ${why}. `
           + 'This render was asked to stay out of this machine\'s network; if you meant that address, fetch it as your own '

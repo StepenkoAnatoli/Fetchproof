@@ -49,7 +49,7 @@ test('one provider: its answer is attributed to it and counted on its meter', ()
   assert.equal(found.results.length, 2);
   assert.deepEqual(search.calls, [{ text: 'rate limits', limit: 5 }]);
   assert.equal(fetch.calls.length, 0, 'the fetch provider was asked to search');
-  assert.deepEqual(s.meters(), { searchesUsed: 1, searchesOn: { 'search-a': 1 }, searchesAnswered: { 'search-a': 1 }, searchCreditsEstimate: 2, searchFailures: 0, searchFailuresOn: {}, degraded: 0 });
+  assert.deepEqual(s.meters(), { searchesUsed: 1, searchesOn: { 'search-a': 1 }, searchesAnswered: { 'search-a': 1 }, searchesAsked: 1, searchCreditsEstimate: 2, searchFailures: 0, searchFailuresOn: {}, degraded: 0 });
   assert.deepEqual(recorded, []);
   assert.deepEqual(lines, ['  search     found 2 for "rate limits" (search-a)']);
   assert.equal(s.name, 'search-a');
@@ -197,7 +197,7 @@ test('a merge asks every provider, interleaves by rank, attributes every row, an
   assert.deepEqual(found.results.map((r) => r.url), ['https://x.example/1', 'https://shared.example/', 'https://y.example/1']);
   assert.deepEqual([...found.results[1].providers].sort(), ['a', 'b'], 'a URL both returned is attributed to both');
   assert.equal(fetch.calls.length, 0);
-  assert.deepEqual(s.meters(), { searchesUsed: 2, searchesOn: { a: 1, b: 1 }, searchesAnswered: { a: 1, b: 1 }, searchCreditsEstimate: 2, searchFailures: 0, searchFailuresOn: {}, degraded: 0 });
+  assert.deepEqual(s.meters(), { searchesUsed: 2, searchesOn: { a: 1, b: 1 }, searchesAnswered: { a: 1, b: 1 }, searchesAsked: 2, searchCreditsEstimate: 2, searchFailures: 0, searchFailuresOn: {}, degraded: 0 });
   assert.deepEqual(recorded, []);
   assert.deepEqual(lines, ['  searched   a 2, b 2 -> 3 distinct']);
 });
@@ -356,7 +356,26 @@ test('meters() is a reading, not the ledger: a caller cannot move the counts', (
   m.searchesOn.a = 99;
   m.searchesAnswered.a = 99;
   m.searchesUsed = 99;
-  assert.deepEqual(s.meters(), { searchesUsed: 1, searchesOn: { a: 1 }, searchesAnswered: { a: 1 }, searchCreditsEstimate: 0, searchFailures: 0, searchFailuresOn: {}, degraded: 0 });
+  assert.deepEqual(s.meters(), { searchesUsed: 1, searchesOn: { a: 1 }, searchesAnswered: { a: 1 }, searchesAsked: 1, searchCreditsEstimate: 0, searchFailures: 0, searchFailuresOn: {}, degraded: 0 });
+});
+
+// Fable's review, 2026-12-24, F-12 (ADR-0300): what auto-collect holds to the day's limit is each ask a provider may charge for.
+test('a search is counted as one that may be paid for unless its provider is free, did not take its text, or had no credits left', () => {
+  const asked = (search, credits = null) => { const { s } = session({ adapter: search, ...(credits ? { credits } : {}) }); s.ask('q'); return s.meters().searchesAsked; };
+  for (const name of ['http-keyless', 'searxng']) assert.equal(asked(provider({ name })), 0, name);
+  for (const name of ['firecrawl-cli', 'serpapi', 'one the kit does not know']) {
+    assert.equal(asked(provider({ name })), 1, name);
+    assert.equal(asked(provider({ name, fail: ['the request timed out'] })), 1, `${name}: a search that timed out may have been charged`);
+  }
+  assert.equal(asked({ name: 'firecrawl-cli', search: (query) => ({ ok: false, query, results: [], error: 'leave out the marks', textRefused: true }) }), 0, 'a text its provider refused was counted');
+  const empty = { askLive: (p, text) => ({ r: p.search(text, { limit: 5 }), provider: p }), live: (p) => p, exhausted: (from, error) => /insufficient credits/i.test(String(error ?? '')) };
+  assert.equal(asked(provider({ name: 'firecrawl-cli', fail: ['Insufficient credits to perform this request'] }), empty), 0, 'a search refused for want of credits was counted');
+  // A merge asks each of its providers: the one that charges counts, the free one beside it does not.
+  const both = [provider({ name: 'serpapi' }), provider({ name: 'http-keyless' })];
+  const { s } = session({ adapter: both[1], searchAdapter: both[0], searchAdapters: both });
+  s.ask('q');
+  s.ask('r');
+  assert.equal(s.meters().searchesAsked, 2);
 });
 
 // Found 2026-10-03 probing the module with hostile inputs: a session built with no provider

@@ -17,7 +17,7 @@
 import { sleepSync } from './core.mjs';
 import * as firecrawl from './firecrawl.mjs';
 import { canSearch } from './transport.mjs';
-import { fallbackCost } from './runtime.mjs';
+import { fallbackCost, FREE_SEARCH_PROVIDERS } from './runtime.mjs';
 
 /**
  * Interleave several providers' results by RANK, not by concatenation.
@@ -217,6 +217,10 @@ export function searchSession({
   // the summary said "0 on searxng" of a run whose searches it had answered (the phase-2 review of the docs, round 4,
   // 2026-12-24, finding 10's class). For the summary alone; the usage row keeps the meters.
   const searchesAnswered = {};
+  // The asks a provider may charge for, whatever came back: one that ran out of time may have been charged and reports nothing
+  // used. Not one refused for its own text, which was not sent, nor one refused for want of credits, as such a page is not counted
+  // either (ADR-0300).
+  let searchesAsked = 0;
   let searchCreditsEstimate = 0;
   let searchFailures = 0;
   // The same failures, by provider. `searchFailures` mixes providers, so it cannot say
@@ -227,8 +231,10 @@ export function searchSession({
   // ONE accounting rule (ADR-0135): what the adapter reports is counted on that provider's
   // meter for every ask, succeeded or failed - the vendor charged for it either way - and
   // every failed ask is one failure, on its provider.
-  const count = (provider, r) => {
+  const count = (from, r) => {
+    const provider = from?.name ?? 'this transport';
     if (r?.ok) searchesAnswered[provider] = (searchesAnswered[provider] ?? 0) + 1;
+    if (!FREE_SEARCH_PROVIDERS.includes(provider) && !r?.textRefused && (r?.ok || !credits?.exhausted?.(from, r?.error))) searchesAsked += 1;
     const used = r?.searchesUsed;
     if (Number.isFinite(used)) {
       searchesUsed += used;
@@ -277,7 +283,7 @@ export function searchSession({
     for (const planned of providers) {
       const { r, provider } = askProvider(planned, text);
       answers.push(r);
-      count(provider.name, r);
+      count(provider, r);
       if (!r?.ok) {
         log(`  search failed on ${provider.name}: ${r?.error}`);
         misses.push(fail(provider.name, text, r?.error));
@@ -307,7 +313,7 @@ export function searchSession({
     // names the failure, and the name it uses is the one charged here, so a library caller
     // reads a failed search rather than a TypeError (found 2026-10-03, probing).
     let ranker = first.provider?.name ?? 'this transport';
-    count(ranker, found);
+    count(first.provider, found);
     let fellBack = false;
 
     // A second meter is a second thing that can be down. One bounded fallback to the fetch
@@ -333,7 +339,7 @@ export function searchSession({
       found = next.r;
       answers.push(found);
       ranker = next.provider.name;
-      count(ranker, found);
+      count(next.provider, found);
       if (found?.ok) degraded += 1;
       fellBack = true;
     }
@@ -360,7 +366,7 @@ export function searchSession({
     assertReady,
     ask: (text) => (providers.length > 1 ? askAll(text) : askSingle(text)),
     meters: () => ({
-      searchesUsed, searchesOn: { ...searchesOn }, searchesAnswered: { ...searchesAnswered }, searchCreditsEstimate,
+      searchesUsed, searchesOn: { ...searchesOn }, searchesAnswered: { ...searchesAnswered }, searchesAsked, searchCreditsEstimate,
       searchFailures, searchFailuresOn: { ...searchFailuresOn }, degraded,
     }),
   };

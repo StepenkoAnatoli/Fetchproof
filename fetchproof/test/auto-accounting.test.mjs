@@ -54,6 +54,7 @@ test('missing, malformed, duplicate and over-allowance accounting are explicit f
     ['duplicate', `if (process.send) process.send(${JSON.stringify(packet)}, () => process.send(${JSON.stringify(packet)}, () => process.disconnect()));`, /multiple/],
     ['over allowance', `if (process.send) process.send({ type: 'fetchproof-accounting', spent: 5, stoppedOn: '' }, () => process.disconnect());`, /allowance/],
     ['unbounded provider', `if (process.send) process.send({ type: 'fetchproof-accounting', spent: 1, stoppedOn: 'a'.repeat(2000) }, () => process.disconnect());`, /invalid/],
+    ...['-1', '1.5', "'2'", 'null'].map((searches) => [`searches ${searches}`, `if (process.send) process.send({ ...${JSON.stringify(packet)}, searches: ${searches} }, () => process.disconnect());`, /invalid/]),
     ['unexpected fields', `if (process.send) process.send({ ...${JSON.stringify(packet)}, extra: 'untrusted' }, () => process.disconnect());`, /invalid/],
   ];
   for (const [name, body, want] of cases) {
@@ -137,6 +138,34 @@ test('the real research CLI reports a measured 0 when it refuses before its firs
   assertEqual(torn.accountingError, '', JSON.stringify(torn));
   assertEqual(torn.accounting?.spent, 0, `a refusal before any provider call sent no measurement: ${JSON.stringify(torn)}`);
   assertEqual(torn.accounting?.stoppedOn, '');
+});
+
+// Fable's review, 2026-12-24, F-12 (ADR-0300). A panel started before the kit was updated knows no count of searches and refuses a report
+// that holds one, so a child sends it only to a collector that says it reads it.
+test('the real research and mapping CLIs report the searches they asked of a provider that may charge, where the collector reads them', async () => {
+  const bin = tempDir('fp-accounting-cli-');
+  const cli = path.join(bin, 'cli.mjs');
+  fs.writeFileSync(cli, `const [op] = process.argv.slice(2);
+if (op === '--version') console.log('1.25.3'); else console.log(JSON.stringify({ success: true, data: { web: [] } }));`);
+  if (process.platform === 'win32') fs.writeFileSync(path.join(bin, 'firecrawl.cmd'), `@"${process.execPath}" "${cli}" %*\r\n`);
+  else fs.writeFileSync(path.join(bin, 'firecrawl'), `#!/bin/sh\nexec "${process.execPath}" "${cli}" "$@"\n`, { mode: 0o755 });
+  const paid = ['--transport', 'firecrawl-cli'];
+  const free = ['--transport', 'http-keyless', '--search-transport', 'searxng'];
+  for (const [name, args, code, searches] of [
+    ['two searches of a plan', ['research.mjs', ...paid], 0, 2],
+    ['the same on a free provider that does not answer', ['research.mjs', ...free], 0, 0],
+    ['the four of a map', ['decompose.mjs', '--max-scrapes', '0', ...paid], 0, 4],
+    ['a map refused before its first', ['decompose.mjs', '--max-scrapes', '0', '--transport', 'bing'], 2, 0],
+  ]) {
+    for (const reads of [true, false]) {
+      const { root, env } = cliProject();
+      fs.writeFileSync(path.join(root, 'research', 'plan.json'), JSON.stringify({ topic: 'offline accounting', depth: 'probe', maxScrapes: 2, urls: [], queries: ['offline one', 'offline two'].map((q) => ({ q, why: 'U-1' })) }));
+      const result = await execFile(process.execPath, [path.join(KIT_ROOT, 'bin', args[0]), ...args.slice(1)], { cwd: root, timeout: 30_000, accountingPages: 0,
+        env: { ...env, PATH: bin, ComSpec: process.env.ComSpec, SEARXNG_URL: 'http://127.0.0.1:9', ...(reads ? { FETCHPROOF_ACCOUNTS_SEARCHES: '1' } : {}) } });
+      assertEqual(result.code, code, `${name}: ${result.output}`);
+      assert.deepEqual([result.accounting, result.accountingError], [{ type: 'fetchproof-accounting', spent: 0, stoppedOn: '', ...(reads ? { searches } : {}) }, ''], `${name}: ${result.output}`);
+    }
+  }
 });
 
 test('the real research CLI reports IPC send failure and does not claim a delivered measurement', async () => {

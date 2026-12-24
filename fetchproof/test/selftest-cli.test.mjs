@@ -723,7 +723,9 @@ function makesAFixture() {
 // runner removes, and that one (ADR-0123, amended 2026-11-27). The scratch run is given every name git lists here and the
 // two gitRepositoryNames adds, with GIT_COMMON_DIR and GIT_REFERENCE_BACKEND naming a stand-in repository whose config
 // holds a key and whose pre-commit leaves a marker; GIT_COMMON_DIR is first shown, on a copy of the stand-in, to be one
-// git honours, so the test cannot pass on a git that ignores it.
+// git honours, so the test cannot pass on a git that ignores it. Shown by reading a repository made without it: `git init`
+// under it fails before git 2.44, whose refs/files-backend.c is the first to make the new repository's own refs folder, so
+// the test was red on Ubuntu 24.04's 2.43 (the review from six points of view, 2026-12-24, F-3).
 test("git under the runner keeps a fixture's repository its own: no name git ties to a repository reaches the run", () => {
   requireGit("which repository a fixture's git uses under the runner");
   const { status, names } = gitRepositoryNames();
@@ -747,10 +749,9 @@ test("git under the runner keeps a fixture's repository its own: no name git tie
   const copy = path.join(standins, 'copy');
   fs.cpSync(target, copy, { recursive: true });
   const shown = tempDir('fp-git-common-dir-shown-');
-  const common = { ...process.env, GIT_COMMON_DIR: path.join(copy, '.git') };
-  run(fixtureInitArgs(), shown, common);
-  assert.equal(String(run(['config', '--get', 'fetchproof.standin'], shown, common).stdout ?? '').trim(), 'the stand-in repository',
-    'a fixture made under GIT_COMMON_DIR does not read the repository it names here, so this test asserts nothing about it');
+  run(fixtureInitArgs(), shown);
+  assert.equal(String(run(['config', '--get', 'fetchproof.standin'], shown, { ...process.env, GIT_COMMON_DIR: path.join(copy, '.git') }).stdout ?? '').trim(),
+    'the stand-in repository', 'a fixture under GIT_COMMON_DIR does not read the repository it names here, so this test asserts nothing about it');
 
   const before = snapshot(path.join(target, '.git'));
   const given = Object.fromEntries(names.map((name) => [name, path.join(standins, 'absent', name)]));

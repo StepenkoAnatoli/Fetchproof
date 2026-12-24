@@ -9,7 +9,7 @@
 //   - collect on a machine that may not (collectionPolicy, ADR-0010) - it refuses to start;
 //   - pass --fallback. When the credits run out the run stops (ADR-0129), auto-collect pauses,
 //     and the operator decides; nothing is retried until he resumes;
-//   - spend past the daily page cap or the per-request cap;
+//   - spend past the day's pages or paid searches, or the per-request cap;
 //   - commit over somebody's unfinished work: research/ must be clean before a run, because
 //     the commit takes everything under it;
 //   - write a new topic over an existing project (ADR-0056): a topic request gets a new
@@ -26,6 +26,9 @@ import { parseJson, readTextOrAbsent, today, urlKey, writeJson, envWithout, ownI
 import { collectionPolicy, ANY_CASE, tracksQuestion } from './machine.mjs';
 import { assertTablesWritable, readLedger } from './corpus.mjs';
 import { assertHeadersWritable } from './collect.mjs';
+import { paidSearchers } from './transport.mjs';
+import { topicQueries } from './decompose.mjs';
+import { ACCOUNTS_SEARCHES } from './runtime.mjs';
 import {
   REQUESTS_DIR, REQUEST_LIMITS, listRequests, requestProblemsResolved, requestPages, contractUnknownStatus, applyRequest, refuseRequestLinks, refuseResultLink, writeResult,
   readAutoCollect, reserveCollection, settleCollection, setPaused, recordTrustedResult, isTrustedResult, resultState, resultTrust,
@@ -39,10 +42,12 @@ const NAMED_REPOSITORY = (names) => `git finds this project's repository only by
 const DIRTY = 'research/ has uncommitted changes; auto-collect waits until they are committed, because its commit takes everything under research/';
 
 // The fixed research child sends this private packet, not a line a query/URL can print.
-// Keep the packet's type, sizes and admitted page allowance checked at the parent boundary.
+// Keep the packet's type, sizes and admitted page allowance checked at the parent boundary. Its `searches`, those asked of a
+// provider that may charge for one, are not held to what was reserved: more than that are charged all the same (ADR-0300).
 function accountingProblem(message, pages) {
   if (!message || typeof message !== 'object' || Array.isArray(message)
-    || Object.keys(message).length !== 3 || message.type !== 'fetchproof-accounting'
+    || Object.keys(message).length !== (message.searches === undefined ? 3 : 4) || message.type !== 'fetchproof-accounting'
+    || (message.searches !== undefined && (!Number.isSafeInteger(message.searches) || message.searches < 0))
     || !Number.isSafeInteger(message.spent) || message.spent < 0
     || typeof message.stoppedOn !== 'string' || message.stoppedOn.length > 80
     || (message.stoppedOn !== '' && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(message.stoppedOn))) {
@@ -61,7 +66,7 @@ export const notStarted = (program, cwd, err) => `could not start ${program}${cw
 
 /** `node`/`git` as a child: resolves `{ code, output, stdout }`, never rejects. `output` is what it wrote to both its
  * streams, for a person to read; `stdout` is its standard output alone, which is git's answer (not the research child's,
- * whose accounting comes by its own packet). `accountingPages` is private to that child; other commands have no IPC.
+ * whose accounting comes by its own packet). `accountingPages` is for that child and the one that maps a new topic; other commands have no IPC.
  */
 export function execFile(command, args, { cwd, env, timeout = 30 * 60 * 1000, accountingPages = null } = {}) {
   return new Promise((resolve) => {
@@ -114,7 +119,9 @@ export function execFile(command, args, { cwd, env, timeout = 30 * 60 * 1000, ac
         return;
       }
       accountingError = accountingProblem(message, accountingPages);
-      if (!accountingError) accounting = { type: message.type, spent: message.spent, stoppedOn: message.stoppedOn };
+      if (!accountingError) {
+        accounting = { type: message.type, spent: message.spent, stoppedOn: message.stoppedOn, ...(message.searches === undefined ? {} : { searches: message.searches }) };
+      }
     });
     const timer = setTimeout(() => { timedOut = true; child.kill(); }, timeout);
     // Cut where `output` is, at the latest: an answer that is not whole is `truncated`, which every reader of one refuses.
@@ -266,6 +273,18 @@ export function createAutoCollect({
     const r = await exec('git', args, { cwd, env: gitEnv(cycleEnv, args) });
     return { ...r, stdout: r.stdout ?? r.output };
   };
+
+  /**
+   * The most searches a request can ask of a provider that may charge for one: `own` for its queries, `map` for those a new
+   * topic's map asks, each query asked of `searchers` such providers (ADR-0300).
+   */
+  const searchesOf = (request, searchers, resumed) => ({
+    own: (request.queries ?? []).length * searchers,
+    map: request.topic && !resumed ? topicQueries(request.topic).length * searchers : 0,
+  });
+  /** What a child says it asked of them, or `share`, all it could have asked, where it did not say. */
+  const searchesAsked = (run, share) => (run.accountingError ? share : run.accounting?.searches ?? share);
+  const andSearches = (searches) => (searches ? ` and ${searches} paid search(es)` : '');
 
   const cacheKey = (dir, id) => `${canonical(dir)}\0${id}`;
 
@@ -645,19 +664,19 @@ export function createAutoCollect({
    * 2026-11-09, F1). Until the settlement is written the full charge and the in-flight pause stand,
    * which is ADR-0152's own answer for a run it cannot settle.
    */
-  function settle(item, reservation, measured, pauseReason = '') {
+  function settle(item, reservation, measured, pauseReason, searches) {
     let why = 'the meter refused a write a moment ago';
     if (!meterRefused) {
       try {
-        settleCollection(reservation, measured, pauseReason, env);
+        settleCollection(reservation, measured, pauseReason, env, searches);
         return;
       } catch (err) {
         meterRefused = true;
         why = firstLine(err);
       }
     }
-    unsettled.push({ id: item.id, reservation, measured, pauseReason });
-    note(`${item.id}: the daily page meter did not take its settlement (${why}); its ${reservation.pages} reserved page(s) stay charged and its pause stands until a later check settles it`);
+    unsettled.push({ id: item.id, reservation, measured, pauseReason, searches });
+    note(`${item.id}: the daily page meter did not take its settlement (${why}); its ${reservation.pages} reserved page(s)${andSearches(reservation.searches)} stay charged and its pause stands until a later check settles it`);
   }
 
   /**
@@ -732,14 +751,14 @@ export function createAutoCollect({
     for (const pending of [...unsettled]) {
       if (meterRefused) break; // the charge and the pause stand, and the next check tries again
       try {
-        settleCollection(pending.reservation, pending.measured, pending.pauseReason, env);
+        settleCollection(pending.reservation, pending.measured, pending.pauseReason, env, pending.searches);
       } catch {
         meterRefused = true;
         break;
       }
       unsettled.splice(unsettled.indexOf(pending), 1);
       note(`${pending.id}: settled once the daily page meter took the write (${pending.measured === null
-        ? `${pending.reservation.pages} page(s) stay charged, actual spend unknown` : `${pending.measured} page(s) measured`})`);
+        ? `${pending.reservation.pages} page(s)${andSearches(pending.searches)} stay charged, actual spend unknown` : `${pending.measured} page(s)${andSearches(pending.searches)} measured`})`);
     }
   }
 
@@ -770,7 +789,7 @@ export function createAutoCollect({
     note(`refused ${item.id}: ${problems.join('; ')}`);
   }
 
-  async function collect(top, dir, item, settings, pages, resume) {
+  async function collect(top, dir, item, settings, pages, resume, searches) {
     const request = item.request;
     let target = resume?.target ?? dir;
     const topic = !resume && Boolean(request.topic);
@@ -819,19 +838,21 @@ export function createAutoCollect({
     // settles the reservation: at 0 pages until the research child has run. The pause names the
     // project, so the operator of two panels can tell whose run it is (F6 of the same review).
     const reservation = reserveCollection(pages,
-      redact(`collection is in flight for request ${item.id} in ${dir}; ${pages} page(s) reserved for the daily cap. Inspect the run before pressing Resume.`), env);
+      redact(`collection is in flight for request ${item.id} in ${dir}; ${pages} page(s)${andSearches(searches.own + searches.map)} reserved for the daily cap. Inspect the run before pressing Resume.`), env, searches.own + searches.map);
     meterRefused = false; // the meter took this write: whatever it refused earlier in this check is past
+    let mapAsked = 0;
     if (topic) {
       const made = await kit('new-project.mjs', [target, `--topic=${request.topic}`], top);
       if (made.code !== 0) {
-        settle(item, reservation, 0);
+        settle(item, reservation, 0, '', 0);
         return fail(top, dir, item, target, `new-project failed: ${lastLine(made.output)}`, made.output);
       }
       // The map's seeded checklist, searched but no page scraped: classifying it is the
       // builder's review step, and the pages are the request's to name.
-      const mapped = await kit('decompose.mjs', ['--max-scrapes', '0'], target);
+      const mapped = await kit('decompose.mjs', ['--max-scrapes', '0'], target, { ...cycleEnv, [ACCOUNTS_SEARCHES]: '1' }, 0);
+      mapAsked = searchesAsked(mapped, searches.map);
       if (mapped.code !== 0) {
-        settle(item, reservation, 0);
+        settle(item, reservation, 0, '', mapAsked);
         return fail(top, dir, item, target, `decompose failed: ${lastLine(mapped.output)}`, mapped.output);
       }
     }
@@ -851,7 +872,7 @@ export function createAutoCollect({
         applied = applyRequest(target, item.id, request, pages);
       }
     } catch (err) {
-      settle(item, reservation, 0);
+      settle(item, reservation, 0, '', mapAsked);
       // A file that is there and cannot be read - the contract, plan.json, the ledger, a table - leaves the
       // request waiting with nothing written, its reservation settled at 0 (ADR-0252). A new topic cannot
       // wait once its folder is scaffolded above: the next check would find the folder and refuse the request
@@ -868,15 +889,16 @@ export function createAutoCollect({
     note(`collecting ${item.id}: up to ${pages} page(s) for ${applied.unknown}`);
 
     const usageBefore = byteSize(path.join(target, USAGE));
-    const requestEnv = { ...cycleEnv, FETCHPROOF_ALLOW_INTERNAL_REDIRECTS: '0' };
+    const requestEnv = { ...cycleEnv, FETCHPROOF_ALLOW_INTERNAL_REDIRECTS: '0', [ACCOUNTS_SEARCHES]: '1' };
     const run = await kit('research.mjs', ['--plan', applied.planFile], target, requestEnv, pages);
+    const asked = mapAsked + searchesAsked(run, searches.own);
     // The child has run and may have spent: from here no refused meter write may lose its result.
     // `settle` and `trust` keep what the meter refuses and never throw it (F1).
     const paths = collectionPaths(top, dir, target);
     const measurementProblem = run.accountingError || accountingProblem(run.accounting, pages);
     if (measurementProblem) {
-      const detail = `collection accounting unavailable (${measurementProblem}); ${pages} page(s) reserved for the daily cap, actual spend unknown`;
-      settle(item, reservation, null, redact(`${detail} during request ${item.id}. Inspect the run before pressing Resume.`));
+      const detail = `collection accounting unavailable (${measurementProblem}); ${pages} page(s)${andSearches(asked)} reserved for the daily cap, actual spend unknown`;
+      settle(item, reservation, null, redact(`${detail} during request ${item.id}. Inspect the run before pressing Resume.`), asked);
       return fail(top, dir, item, target, detail, run.output, paths, (resume?.pagesSpent ?? 0) + pages, 'reserved');
     }
     const spent = run.accounting.spent;
@@ -905,15 +927,15 @@ export function createAutoCollect({
       ? `credits ran out on ${stoppedOn} during request ${item.id}. Top up and press Resume, `
         + 'or finish it in a terminal - auto-collect never switches to the free transports by itself.'
       : run.timedOut || run.signal
-        ? `research.mjs was interrupted during request ${item.id}; ${spent} page(s) measured this attempt. Inspect the run before pressing Resume.`
+        ? `research.mjs was interrupted during request ${item.id}; ${spent} page(s)${andSearches(asked)} measured this attempt. Inspect the run before pressing Resume.`
         : refused && spent === 0
-          ? `research.mjs refused before it paid for a page during request ${item.id} in ${dir}; nothing was charged, and the requests after it wait. `
+          ? `research.mjs refused before it paid for a page during request ${item.id} in ${dir}; ${asked ? `${asked} paid search(es) were charged` : 'nothing was charged'}, and the requests after it wait. `
             + `Fix the cause, then press Resume. research.mjs said: ${said}`
           : refused
-            ? `research.mjs refused after it paid for ${spent} page(s) during request ${item.id} in ${dir}; ${spent} page(s) were charged, and the requests after it wait. `
+            ? `research.mjs refused after it paid for ${spent} page(s) during request ${item.id} in ${dir}; ${spent} page(s)${andSearches(asked)} were charged, and the requests after it wait. `
               + `Fix the cause, then press Resume. research.mjs said: ${said}`
             : '';
-    settle(item, reservation, spent, redact(pauseReason));
+    settle(item, reservation, spent, redact(pauseReason), asked);
     const output = `Accounting: ${spent} page(s) measured this attempt${stoppedOn ? `; credits ran out on ${stoppedOn}` : ''}.\n\nDiagnostic output (not accounting):\n${redact(tail(run.output))}`;
 
     if (stoppedOn) {
@@ -986,7 +1008,7 @@ export function createAutoCollect({
         run.output, paths, spent, 'measured', {
           pages: 0,
           failed: outcome.failed,
-          next: 'the page could not be fetched (detail names why). Change the request - another owner page in "urls", or a search in "queries" - and push it; a changed request is processed again',
+          next: 'the page could not be fetched (detail names why). Change the request - another owner page in "urls", or a search in "queries" - and push it; a changed request is processed again, its searches asked and paid for again',
         });
     }
 
@@ -1073,6 +1095,9 @@ export function createAutoCollect({
       const targets = urlsOf(outcome.targets);
       if (outcome.failed) named.push(`the search "${query.slice(0, 200)}" failed`);
       else if (outcome.results === 0) named.push(`the search "${query.slice(0, 200)}" returned no results`);
+      else if (!targets.length && urlsOf(outcome.passedOver).length) {
+        named.push(`the search "${query.slice(0, 200)}" found no page to fetch but one of this collector's own network, which it does not fetch: ${urlsOf(outcome.passedOver)[0].slice(0, 200)}`);
+      }
       else if (!(targets.length && targets.every((url) => failedHere.has(urlKey(url))))) return kept;
     }
     return { ...kept, nothing: true };
@@ -1150,6 +1175,7 @@ export function createAutoCollect({
       const pulled = await git(['pull', '--ff-only'], top);
       if (pulled.code !== 0) note(`git pull did not run cleanly (${gitReason(pulled.output)}); collection blocked until synchronization succeeds`);
       const requests = pulled.code === 0 ? listRequests(dir) : [];
+      const searchers = paidSearchers(cycleEnv);
 
       for (const item of requests) {
         if (item.ignored) continue;
@@ -1273,6 +1299,14 @@ export function createAutoCollect({
         if (item.parseError) { await refuse(top, dir, item, [item.parseError]); continue; }
         const problems = await requestProblemsResolved(item.request, current.settings);
         if (problems.length) { await refuse(top, dir, item, problems); continue; }
+        const searches = searchesOf(item.request, searchers, item.result?.status === 'partial');
+        const needs = searches.own + searches.map;
+        // One that no day would admit is refused, so its builder is told, where it would wait for ever (ADR-0300).
+        if (needs > current.settings.dailySearches) {
+          await refuse(top, dir, item, [`its searches can come to ${needs} paid search(es)${searches.map ? `, ${searches.map} of them for the new topic's map` : ''}, over this collector's limit of ${current.settings.dailySearches} a day. `
+            + 'Give the owner page in "urls", or fewer "queries", or ask the operator for a higher limit']);
+          continue;
+        }
         // A missing topics folder is this collector's configuration, not the request's content:
         // the request waits for the operator, as it does while paused or over today's cap, and
         // nothing is written beside it (#323, ADR-0173). A refusal here was final, and the only
@@ -1345,6 +1379,10 @@ export function createAutoCollect({
           runs.set(key, { status: 'waiting', detail: `today's cap: ${current.spent.pages} of ${current.settings.dailyPages} page(s) used or reserved, this needs ${pages}` });
           continue;
         }
+        if (needs && current.spent.searches + needs > current.settings.dailySearches) {
+          runs.set(key, { status: 'waiting', detail: `today's cap: ${current.spent.searches} of ${current.settings.dailySearches} paid search(es) used or reserved, this needs up to ${needs}` });
+          continue;
+        }
         // Untracked files are asked for by name: the commit takes them, and `status.showUntrackedFiles=no` hid them (round 8 of
         // the phase-2 review of the tests and harness, 2026-12-24, finding 2). Asked from the top: git reads the folder it is asked in
         // by exact case, whatever its pathspecs do.
@@ -1366,7 +1404,7 @@ export function createAutoCollect({
           runs.set(key, { status: 'waiting', detail: 'the daily page meter refused a write in this check; the next check tries again' });
           continue;
         }
-        await collect(top, dir, item, current.settings, pages, resume);
+        await collect(top, dir, item, current.settings, pages, resume, searches);
       }
     } finally {
       busy = false;

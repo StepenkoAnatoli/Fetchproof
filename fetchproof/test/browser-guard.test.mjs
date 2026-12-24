@@ -18,6 +18,7 @@ import { pathToFileURL } from 'node:url';
 import { test, describe, assert, tempDir, fs, path, requireCapability, KIT_ROOT } from './harness.mjs';
 import { startGuard, judge, parseUpstream, renderThroughGuard, KILL_GRACE_MS, REFUSAL_MARKER, DROP_MARKER, isBrowserService, parseNoProxy, bypassesProxy, noProxyOf } from '../lib/browser-guard.mjs';
 import browser, { findBrowser, renderGuarded, browserArgs } from '../lib/browser-transport.mjs';
+import * as httpKeyless from '../lib/http-transport.mjs';
 
 describe('browser-guard');
 
@@ -1283,6 +1284,62 @@ process.stdout.write(body);
 `);
   return file;
 }
+
+// Fable's review, 2026-12-24, F-2 (ADR-0299), through the real child of each free route: names answered by a stand-in resolver, and an
+// upstream proxy that serves the page, so nothing here is connected to but it.
+test('each free route hands its child how a page a search found is judged: a made-up address goes through, one inside does not', async () => {
+  const dir = tempDir('fp-found-page-');
+  const page = `<html><head><title>Limits</title></head><body><main><p>${'The free plan allows 100 requests per minute for each key. '.repeat(30)}</p></main></body></html>`;
+  fs.writeFileSync(path.join(dir, 'proxy.mjs'), `
+import http from 'node:http';
+const to = 'http://www.example.com/limits';
+const server = http.createServer((req, res) => {
+  if (!req.url.endsWith('/moved')) { res.writeHead(200, { 'content-type': 'text/html' }); res.end(${JSON.stringify(page)}); return; }
+  res.writeHead(302, { 'content-type': 'text/html', location: to });
+  res.end("<html><body><script>location.href='" + to + "'</script></body></html>");
+});
+server.on('connect', (req, socket) => { socket.write('HTTP/1.1 200 Connection Established\\r\\n\\r\\n'); server.emit('connection', socket); });
+server.listen(0, '127.0.0.1', () => process.stdout.write('PORT ' + server.address().port + '\\n'));
+`);
+  fs.writeFileSync(path.join(dir, 'names.mjs'), `
+import dns from 'node:dns';
+import net from 'node:net';
+const real = dns.lookup;
+const answers = process.env.FP_TEST_ANSWERS.split(' ').map((address) => ({ address, family: address.includes(':') ? 6 : 4 }));
+dns.promises.lookup = async () => answers;
+dns.lookup = (host, opts, cb) => (net.isIP(host) ? real(host, opts, cb) : opts.all ? cb(null, answers) : cb(null, answers[0].address, answers[0].family));
+`);
+  const proxy = spawn(process.execPath, [path.join(dir, 'proxy.mjs')], { stdio: ['ignore', 'pipe', 'inherit'] });
+  try {
+    const port = await new Promise((resolve, reject) => {
+      proxy.stdout.on('data', (d) => resolve(Number(/PORT (\d+)/.exec(String(d))[1])));
+      proxy.on('exit', (code) => reject(new Error(`the proxy exited ${code}`)));
+    });
+    const fake = fakeBrowser();
+    // It moves on to another name, which is judged as the first is.
+    const url = 'http://docs.example.com/moved';
+    const routes = {
+      'http-keyless': (env, options) => httpKeyless.runScrape(url, { env, ...options }),
+      browser: (env, options) => browser.runScrape(url, { env, browserPath: process.execPath, render: (b, a, o) => renderGuarded(b, [fake, ...a], o), ...options }),
+    };
+    const found = { allowInternalRedirects: false, allowMadeUpAddresses: true };
+    for (const [name, fetchPage] of Object.entries(routes)) {
+      const under = (answers, options) => fetchPage({ PATH: process.env.PATH ?? '', SystemRoot: process.env.SystemRoot ?? '', TEMP: process.env.TEMP ?? '', TMPDIR: process.env.TMPDIR ?? '',
+        HTTP_PROXY: `http://127.0.0.1:${port}`, NODE_OPTIONS: `--import ${pathToFileURL(path.join(dir, 'names.mjs')).href}`, FP_TEST_ANSWERS: answers }, options);
+      const kept = under('198.18.0.7 fc00::7', found);
+      assert.equal(kept.ok, true, `${name}: ${kept.error}`);
+      assert.match(kept.markdown, /100 requests per minute/, name);
+      for (const [answers, options, says] of [
+        ['198.18.0.7 10.0.0.5', found, /resolves to 10\.0\.0\.5, an internal address/],
+        ['198.18.0.7', { allowInternalRedirects: false }, /resolves to 198\.18\.0\.7, an internal address/],
+      ]) {
+        const refused = under(answers, options);
+        assert.equal(refused.ok, false, `${name}: ${answers} was fetched`);
+        assert.match(refused.error, says, name);
+      }
+    }
+  } finally { proxy.kill(); }
+});
 
 // A LIVE /stalled run of 2026-10-21 under load (ADR-0188): the parent gave the guard child up at
 // 2 x timeout + 10 s though every part after the kill was bounded. The child's own boot, before it

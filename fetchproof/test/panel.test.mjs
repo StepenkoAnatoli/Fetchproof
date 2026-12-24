@@ -3,6 +3,7 @@
 // bin/ scripts only report what they were given - nothing collects, nothing reaches a network.
 
 import http from 'node:http';
+import vm from 'node:vm';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { test, describe, assert, assertEqual, tempDir, fs, path, makeProject, requireGit, requireSymlink, fixtureInitArgs, KIT_ROOT } from './harness.mjs';
@@ -208,6 +209,39 @@ test('the page never writes server text as HTML', () => {
   assert(js.length > 0, 'panel.js is missing');
   assert(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(js), 'panel.js writes HTML');
   assert(/button\.type = 'button'/.test(js) && /aria-label/.test(js), 'request output has no keyboard-accessible control');
+});
+
+// Fable's review, 2026-12-24, F-12 (ADR-0300). The server reads the page from disk at each request, so a panel started before the kit was
+// updated serves the new page, and refuses a setting it does not know with the whole Save.
+test('the page shows and saves the paid searches a day, and leaves them out for a panel that knows no such setting', async () => {
+  const source = readText(new URL('../panel/panel.js', import.meta.url), '');
+  assert(/<label for="auto-searches">paid searches a day<\/label>\s*<input id="auto-searches" type="number"/.test(readText(new URL('../panel/index.html', import.meta.url), '')), 'the page has no field for them');
+  const known = { mode: 'auto', perRequestPages: 4, dailyPages: 20, intervalMinutes: 5, topicsFolder: '' };
+  for (const [settings, spent, shown, sent] of [
+    [{ ...known, dailySearches: 30 }, { day: 'd', pages: 2, searches: 7 }, '2 of 20 page(s) used or reserved today - 7 of 30 paid search(es)', { ...known, dailySearches: 12 }],
+    [known, { day: 'd', pages: 2 }, '2 of 20 page(s) used or reserved today', known],
+  ]) {
+    const made = [];
+    const element = () => { const e = { value: '', on: {}, addEventListener(name, fn) { e.on[name] = fn; }, replaceChildren() {}, append() {}, setAttribute() {} }; made.push(e); return e; };
+    const elements = new Map();
+    const byId = (id) => elements.get(id) ?? elements.set(id, element()).get(id);
+    const posted = [];
+    let start;
+    vm.runInNewContext(source, {
+      document: { getElementById: byId, querySelector: element, querySelectorAll: () => [], createElement: element, activeElement: null, addEventListener: (name, fn) => { start = fn; } },
+      location: { hash: '#t=offline' }, URLSearchParams, setInterval: () => {},
+      fetch: async (route, options) => {
+        if (options.body) posted.push(JSON.parse(options.body));
+        return route === '/api/state' ? { ok: false, json: async () => ({ error: 'not asked here' }) } : { ok: true, json: async () => ({ settings, spent, folder: 'f', busy: false, lastCheck: '', blocked: '', paused: '', requests: [], notes: [] }) };
+      },
+    });
+    start();
+    for (let i = 0; i < 20 && !byId('auto-state').textContent; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    assertEqual(byId('auto-state').textContent, shown);
+    byId('auto-searches').value = '12';
+    await byId('auto-form').on.submit({ preventDefault() {} });
+    assert.deepEqual(posted, [{ settings: sent }]);
+  }
 });
 
 test('saving a key refuses a broken unsnapshotted config without replacing or echoing it', async () => {

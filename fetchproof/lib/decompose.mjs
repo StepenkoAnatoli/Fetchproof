@@ -19,7 +19,7 @@ import {
 import { seedRows, UNIVERSAL_DIMENSIONS } from './dimensions.mjs';
 import { collectOne, assertHeadersWritable, DEFAULT_SOURCE_TYPE } from './collect.mjs';
 import { assertAppendable } from './provenance.mjs';
-import { urlKey, matchesQuery, isWebUrl } from './research-run.mjs';
+import { urlKey, matchesQuery, isWebUrl, foundPageRule, passedOver } from './research-run.mjs';
 import { searchSession } from './search-session.mjs';
 import { KIT_ROOT, UNTITLED_TOPIC } from './scaffold.mjs';
 import { printableLine } from './render.mjs';
@@ -486,6 +486,8 @@ export function decompose(root, {
   date = today(),
   now = new Date(),
   log = () => {},
+  // Given the search session as it is made, as `runResearch` gives its own.
+  onSession = () => {},
 } = {}) {
   // A budget that is not a number is a refusal, not a cap of NaN: every comparison
   // against NaN is false, so an unvalidated flag silently removes the cap it looks like
@@ -532,6 +534,7 @@ export function decompose(root, {
   // `runResearch`: the merge, the one degrade to the fetch provider's own search, the
   // meters. Phase 0 asks once per query, with no rate-limit patience (one call, as before).
   const session = searchSession({ adapter, searchAdapter, searchAdapters, searchExplicit, limit, maxRateLimitRetries: 0, log, record: (row) => failures.push(row) });
+  onSession(session);
   // A search provider that cannot run is refused before anything is spent, as `runResearch`
   // refuses it (ADR-0135): until then only the CLI checked, so a library caller searched
   // through a provider with no key and degraded onto the fetch provider's meter.
@@ -616,6 +619,7 @@ export function decompose(root, {
     const topOwners = new Set(topScore >= MIN_NAMED_OWNER_SCORE
       ? hosts.filter((h) => h.score === topScore).map((h) => h.host) : []);
     ownerSkipped = [];
+    const foundPage = foundPageRule();
     for (const row of scrapeOrder(material, hosts)) {
       if (spent >= maxScrapes) break;
       // The relevance floor research.mjs applies (ADR-0067, ADR-0068), for the query that
@@ -629,8 +633,10 @@ export function decompose(root, {
       }
       const decision = cacheDecision(corpus.captures, row.url, { refreshDays, now, ledger: corpus.ledger.entries, rows: corpus.evidence });
       if (decision.hit) { cached += 1; log(`  cached    ${row.url}`); continue; }
+      const inside = foundPage.refuses(row.url);
+      if (inside) { log(`  passed over ${row.url} - ${passedOver(inside)}`); continue; }
       const outcome = collectOne(root, row.url, {
-        runScrape: (url) => adapter.runScrape(url),
+        runScrape: (url) => adapter.runScrape(url, foundPage.options),
         corpus,
         type: DEFAULT_SOURCE_TYPE,
         usedFor: `phase 0: ${topic}`,

@@ -1,7 +1,8 @@
 # ADR-0087 — A quote in a claim must occur in its capture
 
 - **Date:** 2026-09-28
-- **Status:** accepted; amended by ADR-0126 (a quote under three words but at least 40 characters is not short)
+- **Status:** accepted; amended by ADR-0126 (a quote under three words but at least 40 characters is not short) and
+  2026-12-24, below (a page cannot write a marker)
 - **Area:** `lib/quotes.mjs`, `lib/checks.mjs` (`citations`: `quote-not-found`, `quote-too-short`)
 - **Evidence:** `docs/decisions/2026-09-28-quote-anchors/` (U-01..U-03)
 
@@ -49,3 +50,21 @@ needs no judgement at all: whether a quoted passage actually occurs in the cited
 - **A new EVIDENCE column.** It would change a table format that every corpus and parser
   shares. The marker fits in the existing Finding cell, as `[render-reviewed: ...]` already
   does.
+
+## Amendment, 2026-12-24 - a page cannot write a marker
+
+A marker is a reviewer's word that a passage was copied. The kit drafts a Finding from the page, and a page that printed
+`[quote: ...]` had the kit write that marker: the gate found the passage in the capture and counted a checked quote in a
+row nobody had read. `[quote the docs]` failed the gate (ADR-0175) on a row nobody had written (Fable's review,
+2026-12-24, F-4).
+
+Where the text is extracted (`lib/finding.mjs`), the `[` that would open a marker, or an attempt at one, is written `(`.
+That holds for the page's sentence and for its title. A row already written is not changed. It still counts as drafted
+until it is rewritten: the comparison of ADR-0208 leaves `(quote:` out as it leaves `[quote:` out. A kit from before this
+amendment does not, so it takes such a row drafted by this kit for a rewritten one.
+
+Rejected:
+
+- **A second guard where the gate reads.** The gate cannot tell a page's marker from a reviewer's.
+- **Take the marker out.** What stands around it can close up into another: `[[quote: quote: x]`.
+- **A bracket that only looks like `[`.** A person would read a marker there.

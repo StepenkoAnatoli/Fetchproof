@@ -3,7 +3,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { test, describe, assert, makePassingProject, makeProject, corrupt, tempDir, fs, path, KIT_ROOT, requireGit, fixtureInitArgs, fixtureCommitArgs } from './harness.mjs';
+import { test, describe, assert, makePassingProject, makeProject, corrupt, tempDir, fs, path, KIT_ROOT, requireGit, fixtureInitArgs, fixtureCommitArgs, editGateAnswer } from './harness.mjs';
 import { PATHS, resolve, writeText, readText, writeJson, sha256File, tempBase, today } from '../lib/core.mjs';
 import { writeRaw } from '../lib/collect.mjs';
 import { appendFetch, rebuildLedger } from '../lib/provenance.mjs';
@@ -1749,7 +1749,7 @@ function editGate(dir, toolInput, cwd = dir, config = path.join(tempDir(), 'abse
     input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Write', cwd, tool_input: toolInput }),
     encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: config, ...extraEnv },
   });
-  return JSON.parse(r.stdout).hookSpecificOutput;
+  return editGateAnswer(r);
 }
 
 // Found 2026-09-29 (Arena break test): a payload that is valid JSON but not an object (`null`,
@@ -1765,8 +1765,8 @@ test('the edit gate answers a non-object payload or a non-string cwd instead of 
       input, cwd: dir, encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: path.join(tempDir(), 'absent.json') },
     });
     assert.equal(r.status, 0, `payload ${input} exited ${r.status}:\n${r.stderr.slice(0, 300)}`);
-    const out = JSON.parse(r.stdout).hookSpecificOutput;
-    assert.ok(['allow', 'ask', 'deny'].includes(out.permissionDecision), `payload ${input}: ${r.stdout}`);
+    const out = editGateAnswer(r);
+    assert.ok(['none', 'ask', 'deny'].includes(out.permissionDecision), `payload ${input}: ${r.stdout}`);
   }
 });
 
@@ -1786,18 +1786,18 @@ test('the edit gate honours failOpen: false on a payload it cannot read', () => 
       input: '{not json', cwd, encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: config },
     });
     assert.equal(r.status, 0, r.stderr);
-    return JSON.parse(r.stdout).hookSpecificOutput;
+    return editGateAnswer(r);
   };
   const denied = run(failing, { failOpen: false, editGate: { mode: 'hard-block' } });
   assert.equal(denied.permissionDecision, 'deny', denied.permissionDecisionReason);
   assert.match(denied.permissionDecisionReason, /could not read this call's payload/, 'the reason says the payload was not read');
   assert.match(denied.permissionDecisionReason, /failOpen: false/, 'and names the posture that decided');
   assert.equal(run(failing, { failOpen: false }).permissionDecision, 'ask', 'the default mode asks');
-  assert.equal(run(failing, { failOpen: false, editGate: { mode: 'off' } }).permissionDecision, 'allow', 'mode off is off');
+  assert.equal(run(failing, { failOpen: false, editGate: { mode: 'off' } }).permissionDecision, 'none', 'mode off is off');
   assert.equal(run(passing, { failOpen: false }).permissionDecision, 'ask', 'a passing gate still denies research/raw/ edits, which an unread call may be');
   assert.equal(run(outside, { failOpen: false }).permissionDecision, 'ask', 'the file may be in a gated project elsewhere');
-  assert.equal(run(failing, { failOpen: true }).permissionDecision, 'allow', 'a fail-open machine keeps the old answer');
-  assert.equal(run(outside, { failOpen: true }).permissionDecision, 'allow');
+  assert.equal(run(failing, { failOpen: true }).permissionDecision, 'none', 'a fail-open machine keeps the old answer');
+  assert.equal(run(outside, { failOpen: true }).permissionDecision, 'none');
 });
 
 // The phase-2 review of the gates and hooks (2026-11-10), F8: a payload that parses but is not an object - null,
@@ -1814,7 +1814,7 @@ test('the edit gate sends a payload that parses but is not an object to the post
       input, cwd: outside, encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: config },
     });
     assert.equal(r.status, 0, r.stderr);
-    return JSON.parse(r.stdout).hookSpecificOutput;
+    return editGateAnswer(r);
   };
   for (const input of ['null', '[]']) {
     const asked = run(input, { failOpen: false });
@@ -1823,8 +1823,8 @@ test('the edit gate sends a payload that parses but is not an object to the post
     assert.ok(asked.permissionDecisionReason.includes('failOpen: false'), `${input}: ${asked.permissionDecisionReason}`);
     assert.equal(run(input, { failOpen: false, editGate: { mode: 'hard-block' } }).permissionDecision, 'deny', input);
     const open = run(input, null);
-    assert.equal(open.permissionDecision, 'allow', `${input}: a fail-open machine keeps its answer - ${open.permissionDecisionReason}`);
-    assert.ok(open.permissionDecisionReason.includes('could not read this payload'), `${input}: ${open.permissionDecisionReason}`);
+    assert.equal(open.permissionDecision, 'none', `${input}: a fail-open machine keeps its answer - ${open.permissionDecisionReason}`);
+    assert.ok(open.permissionDecisionReason.includes('unparsed payload'), `${input}: ${open.permissionDecisionReason}`);
   }
   for (const input of ['"x"', '5']) assert.equal(run(input, { failOpen: false }).permissionDecision, 'ask', input);
 });
@@ -1844,7 +1844,7 @@ test('a file tool\'s call that names no file is judged by the cwd, and what that
       encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: config },
     });
     assert.equal(r.status, 0, r.stderr);
-    return JSON.parse(r.stdout).hookSpecificOutput;
+    return editGateAnswer(r);
   };
   // Every tool the installer registers the hook for: the hook's list is held to the matcher.
   for (const tool of MATCHER.split('|')) {
@@ -1853,16 +1853,16 @@ test('a file tool\'s call that names no file is judged by the cwd, and what that
     assert.ok(asked.permissionDecisionReason.includes('names no file'), `${tool}: ${asked.permissionDecisionReason}`);
   }
   assert.equal(run(outside, 'Write', { failOpen: false, editGate: { mode: 'hard-block' } }).permissionDecision, 'deny');
-  assert.equal(run(outside, 'Write', { failOpen: false, editGate: { mode: 'off' } }).permissionDecision, 'allow', 'mode off is off');
+  assert.equal(run(outside, 'Write', { failOpen: false, editGate: { mode: 'off' } }).permissionDecision, 'none', 'mode off is off');
   const open = run(outside, 'Write', null);
-  assert.equal(open.permissionDecision, 'allow', `a fail-open machine allows it, with a note: ${open.permissionDecisionReason}`);
+  assert.equal(open.permissionDecision, 'none', `a fail-open machine allows it, with a note: ${open.permissionDecisionReason}`);
   assert.ok(open.permissionDecisionReason.includes('names no file'), open.permissionDecisionReason);
   // What the cwd's project does not allow stands, on a fail-open machine too.
   const asked = run(failing, 'Write', null, {});
   assert.equal(asked.permissionDecision, 'ask', asked.permissionDecisionReason);
   assert.ok(asked.permissionDecisionReason.includes('the build is not ready'), asked.permissionDecisionReason);
   // A tool the kit does not register the hook for names no file of its own, and is judged by the cwd as before.
-  assert.equal(run(outside, 'Bash', { failOpen: false }, { command: 'ls' }).permissionDecision, 'allow');
+  assert.equal(run(outside, 'Bash', { failOpen: false }, { command: 'ls' }).permissionDecision, 'none');
 });
 
 // The phase-2 review of the gates and hooks, round 2 (2026-11-13), R2: a payload that names no tool - tool_name absent,
@@ -1881,7 +1881,7 @@ test('a payload that names no tool and no file goes to the posture, as a file to
       input, cwd, encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: config },
     });
     assert.equal(r.status, 0, r.stderr);
-    return JSON.parse(r.stdout).hookSpecificOutput;
+    return editGateAnswer(r);
   };
   const typed = path.join(outside, 'research', 'raw', 'typed.md');
   const payloads = [
@@ -1898,7 +1898,7 @@ test('a payload that names no tool and no file goes to the posture, as a file to
     const denied = run(outside, input, { failOpen: false, editGate: { mode: 'hard-block' } });
     assert.equal(denied.permissionDecision, 'deny', `${name}, hard-block: ${denied.permissionDecisionReason}`);
     const open = run(outside, input, null);
-    assert.equal(open.permissionDecision, 'allow', `${name}: a fail-open machine allows it, with a note - ${open.permissionDecisionReason}`);
+    assert.equal(open.permissionDecision, 'none', `${name}: a fail-open machine allows it, with a note - ${open.permissionDecisionReason}`);
     assert.ok(open.permissionDecisionReason.includes('names no tool and no file'), `${name}: ${open.permissionDecisionReason}`);
   }
   // A passing gated cwd does not let it through: research/raw/ and GATE_OFF are denied whatever the verdict.
@@ -1918,8 +1918,8 @@ test('the edit gate asks the posture before it allows an internal error', () => 
   assert.ok(catchAt > 0, 'the catch around the verdict is where it was');
   const branch = hook.slice(catchAt, hook.indexOf('\n}', catchAt) + 2);
   const asks = branch.indexOf('if (failOpen())');
-  assert.ok(asks > 0 && asks < branch.indexOf("emit('allow'"), `the branch allows before it asks the posture:\n${branch}`);
-  assert.ok(branch.indexOf('failClosed(') > branch.indexOf("emit('allow'"), `a fail-closed machine falls through to failClosed:\n${branch}`);
+  assert.ok(asks > 0 && asks < branch.indexOf('noObjection()'), `the branch allows before it asks the posture:\n${branch}`);
+  assert.ok(branch.indexOf('failClosed(') > branch.indexOf('noObjection()'), `a fail-closed machine falls through to failClosed:\n${branch}`);
   assert.match(hook, /const failClosed = /, 'one helper answers both branches');
 });
 
@@ -1960,10 +1960,10 @@ test('the edit gate sends a project whose gate markers it cannot look at to the 
       encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: config },
     });
     assert.equal(r.status, 0, r.stderr);
-    return JSON.parse(r.stdout).hookSpecificOutput;
+    return editGateAnswer(r);
   };
   const open = run(null);
-  assert.equal(open.permissionDecision, 'allow', 'a fail-open machine allows, with a note, a call it cannot judge');
+  assert.equal(open.permissionDecision, 'none', 'a fail-open machine allows, with a note, a call it cannot judge');
   assert.match(open.permissionDecisionReason, /could not tell whether .+ is a gated project \(research\/DISCOVERY\.md: EACCES/,
     `the reason does not say why the call was not judged: ${open.permissionDecisionReason}`);
   const asked = run({ failOpen: false });
@@ -2001,13 +2001,13 @@ test('the edit gate sends a file below the top level whose project it cannot loo
       encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: config },
     });
     assert.equal(r.status, 0, r.stderr);
-    return JSON.parse(r.stdout).hookSpecificOutput;
+    return editGateAnswer(r);
   };
   const a = makeProject(path.join(top, 'packages', 'a'));
   const unreadableA = unreadablePreload(path.join(a, 'research'));
   const app = path.join(a, 'src', 'app.js');
   const open = hook(app, unreadableA);
-  assert.equal(open.permissionDecision, 'allow', 'a fail-open machine allows, with a note, a call it cannot judge');
+  assert.equal(open.permissionDecision, 'none', 'a fail-open machine allows, with a note, a call it cannot judge');
   assert.match(open.permissionDecisionReason, /could not tell whether .+packages.a is a gated project \(research\/DISCOVERY\.md: EACCES/,
     `the folder was read as no project: ${open.permissionDecisionReason}`);
   const asked = hook(app, unreadableA, { failOpen: false });
@@ -2024,7 +2024,7 @@ test('the edit gate sends a file below the top level whose project it cannot loo
   const y = makeProject(path.join(b, 'vendor', 'y'));
   const unreadableY = unreadablePreload(path.join(y, 'research'));
   const passed = hook(path.join(y, 'src', 'f.js'), unreadableY);
-  assert.equal(passed.permissionDecision, 'allow', passed.permissionDecisionReason);
+  assert.equal(passed.permissionDecision, 'none', passed.permissionDecisionReason);
   assert.match(passed.permissionDecisionReason, /could not tell whether .+vendor.y is a gated project/, passed.permissionDecisionReason);
   assert.equal(hook(path.join(y, 'src', 'f.js'), unreadableY, { failOpen: false }).permissionDecision, 'ask');
 });
@@ -2054,7 +2054,7 @@ test('the edit gate keeps the research/raw/ and GATE_OFF guards of a project bel
         encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: config },
       });
       assert.equal(r.status, 0, r.stderr);
-      return JSON.parse(r.stdout).hookSpecificOutput;
+      return editGateAnswer(r);
     };
     const where = dir === top ? 'below a repository top level' : 'below the cwd, outside a repository';
     const postures = dir === top ? [null, { failOpen: false }, { failOpen: false, editGate: { mode: 'hard-block' } }] : [null];
@@ -2068,7 +2068,7 @@ test('the edit gate keeps the research/raw/ and GATE_OFF guards of a project bel
     }
     // What is not guarded is still the posture's: allowed with a note on a fail-open machine.
     const code = hook(path.join(a, 'src', 'app.js'), null);
-    assert.equal(code.permissionDecision, 'allow', `${where}: ${code.permissionDecisionReason}`);
+    assert.equal(code.permissionDecision, 'none', `${where}: ${code.permissionDecisionReason}`);
     assert.ok(code.permissionDecisionReason.includes('could not tell whether'), `${where}: ${code.permissionDecisionReason}`);
     if (dir === top) assert.equal(hook(path.join(a, 'src', 'app.js'), { failOpen: false }).permissionDecision, 'ask', where);
     if (dir === outside) {
@@ -2076,7 +2076,7 @@ test('the edit gate keeps the research/raw/ and GATE_OFF guards of a project bel
       const elsewhere = tempDir('fp-edit-elsewhere-');
       writeText(path.join(elsewhere, 'research', 'DISCOVERY.md'), `# Discovery${LF}`);
       const away = hook(path.join(elsewhere, 'src', 'app.js'), null);
-      assert.equal(away.permissionDecision, 'allow', `a file outside the cwd: ${away.permissionDecisionReason}`);
+      assert.equal(away.permissionDecision, 'none', `a file outside the cwd: ${away.permissionDecisionReason}`);
       assert.ok(away.permissionDecisionReason.includes('could not tell whether'), `a file outside the cwd: ${away.permissionDecisionReason}`);
       assert.equal(hook(path.join(elsewhere, 'src', 'app.js'), { failOpen: false }).permissionDecision, 'ask', 'a file outside the cwd');
     }
@@ -2105,7 +2105,7 @@ test('the edit gate keeps the research/raw/ and GATE_OFF guards of a top level i
         encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: config },
       });
       assert.equal(r.status, 0, r.stderr);
-      return JSON.parse(r.stdout).hookSpecificOutput;
+      return editGateAnswer(r);
     };
     const where = dir === top ? 'a repository top level' : 'the cwd, outside a repository';
     for (const settings of [null, { failOpen: false }, { failOpen: false, editGate: { mode: 'hard-block' } }]) {
@@ -2117,10 +2117,10 @@ test('the edit gate keeps the research/raw/ and GATE_OFF guards of a top level i
       assert.ok(off.permissionDecisionReason.includes('is an operator override'), `${where}: ${off.permissionDecisionReason}`);
     }
     const code = hook(path.join(dir, 'src', 'app.js'), null);
-    assert.equal(code.permissionDecision, 'allow', `${where}: ${code.permissionDecisionReason}`);
+    assert.equal(code.permissionDecision, 'none', `${where}: ${code.permissionDecisionReason}`);
     assert.ok(code.permissionDecisionReason.includes('could not tell whether'), `${where}: ${code.permissionDecisionReason}`);
     const off = hook(path.join(dir, 'research', 'raw', 'typed.md'), { editGate: { mode: 'off' } });
-    assert.equal(off.permissionDecision, 'allow', `${where}: mode off is off - ${off.permissionDecisionReason}`);
+    assert.equal(off.permissionDecision, 'none', `${where}: mode off is off - ${off.permissionDecisionReason}`);
   }
 });
 
@@ -2250,7 +2250,7 @@ test('every ask the edit gate gives hands the agent its reason as additionalCont
       input, cwd: dir, encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: config },
     });
     assert.equal(r.status, 0, r.stderr);
-    return JSON.parse(r.stdout).hookSpecificOutput;
+    return editGateAnswer(r);
   };
   const code = JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Write', cwd: dir, tool_input: { file_path: path.join(dir, 'src', 'app.js'), content: 'x' } });
   const asks = [
@@ -2272,7 +2272,7 @@ test('every ask the edit gate gives hands the agent its reason as additionalCont
   assert.match(denied.permissionDecisionReason, /the build is not ready/, 'a deny\'s reason is the one the agent reads');
   assert.equal(denied.additionalContext, undefined, 'a deny would hand the agent its reason twice');
   const off = hook(code, settings({ editGate: { mode: 'off' } }));
-  assert.equal(off.permissionDecision, 'allow', off.permissionDecisionReason);
+  assert.equal(off.permissionDecision, 'none', off.permissionDecisionReason);
   assert.equal(off.additionalContext, undefined, 'an allow puts nothing in the agent\'s context');
 });
 
@@ -2280,9 +2280,9 @@ test('the edit gate lets phase-1 work through and still stops code', () => {
   const dir = makeProject();
   for (const rel of ['research/MAP.md', 'research/DISCOVERY.md', 'research/EVIDENCE.md', 'AGENTS.md']) {
     const out = editGate(dir, { file_path: path.join(dir, rel), content: 'x' });
-    assert.equal(out.permissionDecision, 'allow', `${rel} is phase-1 work and the edit gate said ${out.permissionDecision}: ${out.permissionDecisionReason}`);
+    assert.equal(out.permissionDecision, 'none', `${rel} is phase-1 work and the edit gate said ${out.permissionDecision}: ${out.permissionDecisionReason}`);
   }
-  assert.equal(editGate(dir, { file_path: 'research/BRIEF.md' }).permissionDecision, 'allow', 'a path relative to cwd');
+  assert.equal(editGate(dir, { file_path: 'research/BRIEF.md' }).permissionDecision, 'none', 'a path relative to cwd');
   assert.equal(editGate(dir, { file_path: path.join(dir, 'src', 'app.js'), content: 'x' }).permissionDecision, 'ask', 'code is phase 2');
   assert.equal(editGate(dir, { file_path: path.join(dir, 'research', '..', 'src', 'app.js') }).permissionDecision, 'ask', 'a path that only passes through research/');
   assert.equal(editGate(dir, { notebook_path: path.join(dir, 'analysis.ipynb') }).permissionDecision, 'ask', 'a notebook outside research/');
@@ -2304,10 +2304,10 @@ test('the edit gate judges a subfolder cwd by the repository it is in', () => {
     project ${dir}
     git top ${JSON.stringify(top.stdout)} (exit ${top.status}) ${top.stderr}
     native  ${fs.realpathSync.native(dir)}`);
-  assert.equal(editGate(dir, { file_path: '../research/MAP.md' }, path.join(dir, 'src')).permissionDecision, 'allow',
+  assert.equal(editGate(dir, { file_path: '../research/MAP.md' }, path.join(dir, 'src')).permissionDecision, 'none',
     'phase-1 work is still phase-1 work from a subfolder');
   const loose = tempDir();
-  assert.equal(editGate(loose, { file_path: 'a.js' }).permissionDecision, 'allow', 'outside any gated project nothing is judged');
+  assert.equal(editGate(loose, { file_path: 'a.js' }).permissionDecision, 'none', 'outside any gated project nothing is judged');
 });
 
 // Found 2026-09-28 (Arena break test 6, remaining risk 1): an editor process carrying an
@@ -2340,12 +2340,12 @@ test("the edit gate's question to git is not changed by where the shell sends gi
   writeJson(closed, { failOpen: false, editGate: { mode: 'hard-block' } });
   for (const name of ['', 'GIT_REDIRECT_STDERR', 'git_redirect_stderr']) {
     const out = editGate(dir, { file_path: path.join(dir, 'src', 'app.js'), content: 'x' }, tempDir(), closed, name ? { [name]: '2>&1' } : {});
-    assert.equal(out.permissionDecision, 'allow', `${name || 'neither'}: ${out.permissionDecisionReason}`);
+    assert.equal(out.permissionDecision, 'none', `${name || 'neither'}: ${out.permissionDecisionReason}`);
     // The project's captures and its override moved on the default machine too, from denied to allowed (the phase-2 review of the
     // docs, round 4, 2026-12-24, finding 8).
     for (const file of ['raw/x.md', 'GATE_OFF']) {
       const own = editGate(dir, { file_path: path.join(dir, 'research', file), content: 'x' }, tempDir(), undefined, name ? { [name]: '2>&1' } : {});
-      assert.equal(own.permissionDecision, 'allow', `${name || 'neither'}, research/${file}: ${own.permissionDecisionReason}`);
+      assert.equal(own.permissionDecision, 'none', `${name || 'neither'}, research/${file}: ${own.permissionDecisionReason}`);
     }
   }
 });
@@ -2392,13 +2392,13 @@ test('the edit gate denies typing into research/raw/, even on a passing gate', (
     assert.equal(out.permissionDecision, 'deny', `${rel}: ${out.permissionDecision} - ${out.permissionDecisionReason}`);
     assert.match(out.permissionDecisionReason, /research\.mjs/);
   }
-  assert.equal(editGate(dir, { file_path: path.join(dir, 'research/EVIDENCE.md') }).permissionDecision, 'allow', 'the rest of research/ is still phase-1 work');
+  assert.equal(editGate(dir, { file_path: path.join(dir, 'research/EVIDENCE.md') }).permissionDecision, 'none', 'the rest of research/ is still phase-1 work');
 
   const off = path.join(tempDir(), 'off.json');
   fs.writeFileSync(off, JSON.stringify({ editGate: { mode: 'off' } }));
-  assert.equal(editGate(dir, { file_path: path.join(dir, 'research/raw/.fetches.jsonl') }, dir, off).permissionDecision, 'allow', 'editGate.mode=off turns the whole gate off');
+  assert.equal(editGate(dir, { file_path: path.join(dir, 'research/raw/.fetches.jsonl') }, dir, off).permissionDecision, 'none', 'editGate.mode=off turns the whole gate off');
   fs.writeFileSync(path.join(dir, 'research/GATE_OFF'), '');
-  assert.equal(editGate(dir, { file_path: path.join(dir, 'research/raw/.fetches.jsonl') }).permissionDecision, 'allow', 'GATE_OFF turns the whole gate off');
+  assert.equal(editGate(dir, { file_path: path.join(dir, 'research/raw/.fetches.jsonl') }).permissionDecision, 'none', 'GATE_OFF turns the whole gate off');
 });
 
 // Reproduced 2026-10-10: a Write to GATE_OFF was allowed as research and the next
@@ -2419,7 +2419,7 @@ test('the edit gate denies creating GATE_OFF before the phase-1 allowance', () =
     }
     assert.equal(editGate(dir, { file_path: 'research/notes.md', notebook_path: 'research/GATE_OFF' }).permissionDecision, 'deny');
     assert.equal(fs.existsSync(resolve(dir, PATHS.gateOff)), false, 'a permission decision must not create the override');
-    assert.equal(editGate(dir, { file_path: 'research/GATE_OFF-notes.md' }).permissionDecision, 'allow', 'a sibling name is ordinary research');
+    assert.equal(editGate(dir, { file_path: 'research/GATE_OFF-notes.md' }).permissionDecision, 'none', 'a sibling name is ordinary research');
     if (!passing) {
       assert.equal(editGate(dir, { file_path: 'src/app.js' }).permissionDecision, 'ask');
       assert.equal(evaluate(dir, { gate: 'commit', stagedPaths: ['src/app.js'] }).allow, false);
@@ -2431,9 +2431,9 @@ test('GATE_OFF edit protection preserves deliberate operator off-switches', () =
   const dir = makeProject();
   const off = path.join(tempDir(), 'off.json');
   writeJson(off, { editGate: { mode: 'off' } });
-  assert.equal(editGate(dir, { file_path: 'research/GATE_OFF' }, dir, off).permissionDecision, 'allow');
+  assert.equal(editGate(dir, { file_path: 'research/GATE_OFF' }, dir, off).permissionDecision, 'none');
   fs.writeFileSync(resolve(dir, PATHS.gateOff), 'operator fixture override');
-  assert.equal(editGate(dir, { file_path: 'research/GATE_OFF' }).permissionDecision, 'allow');
-  assert.equal(editGate(dir, { file_path: 'src/app.js' }).permissionDecision, 'allow');
+  assert.equal(editGate(dir, { file_path: 'research/GATE_OFF' }).permissionDecision, 'none');
+  assert.equal(editGate(dir, { file_path: 'src/app.js' }).permissionDecision, 'none');
   assert.equal(evaluate(dir, { gate: 'commit', stagedPaths: ['src/app.js'] }).allow, true);
 });

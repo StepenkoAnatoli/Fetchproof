@@ -799,7 +799,7 @@ export function renameRetrying(from, to, { rename = fs.renameSync, sleep = sleep
 
 /**
  * A file read once, its three answers told apart (ADR-0252): `{ text, size }`; `{ absent: true }` when
- * nothing is there (ENOENT); or `{ unreadable, code, notFile }`, why a file that is there cannot be read -
+ * nothing is there (`ABSENT_CODES`); or `{ unreadable, code, notFile }`, why a file that is there cannot be read -
  * something other than a file in its place (`notFile`; a fifo would hang the read, which `readText` guards
  * against too), or a look or a reading the system refused, another program holding the file or a
  * permission (`code`, the system's) - which says nothing of what the file holds. `readText` answers its
@@ -838,19 +838,22 @@ function heldWait(code, attempt, waited, { platform = process.platform, waitMs =
   return code === 'EBUSY' && waited + HELD_STEP_MS <= waitMs ? HELD_STEP_MS : null;
 }
 
+// Nothing is at a path that runs through a file, on Linux and macOS as on Windows, where that is ENOENT too: read as a
+// file held by another program, research/raw/.fetches.jsonl below a FILE named research/raw was to be read again later,
+// which nothing changes (the review from six points of view, 2026-12-24, F-9). The write that follows names the file.
 function readFileOnce(p, maxBytes, bytes = false) {
   let stat;
   try {
     stat = fs.statSync(p);
   } catch (err) {
-    return err?.code === 'ENOENT' ? { absent: true } : { unreadable: `cannot be looked at (${err?.code ?? err?.message})`, code: err?.code };
+    return ABSENT_CODES.includes(err?.code) ? { absent: true } : { unreadable: `cannot be looked at (${err?.code ?? err?.message})`, code: err?.code };
   }
   if (!stat.isFile()) return { unreadable: `is ${stat.isDirectory() ? 'a directory' : 'not a file'}`, notFile: true };
   if (stat.size > maxBytes) return { oversized: true, size: stat.size };
   try {
     return bytes ? { bytes: fs.readFileSync(p), size: stat.size } : { text: fs.readFileSync(p, 'utf8'), size: stat.size };
   } catch (err) {
-    return err?.code === 'ENOENT' ? { absent: true } : { unreadable: `cannot be read (${err?.code ?? err?.message})`, code: err?.code };
+    return ABSENT_CODES.includes(err?.code) ? { absent: true } : { unreadable: `cannot be read (${err?.code ?? err?.message})`, code: err?.code };
   }
 }
 
@@ -1293,6 +1296,13 @@ function holdsCharacterWindowsRefuses(where) {
   return names.some((name) => [...name].some((c) => c.charCodeAt(0) < 32 || WINDOWS_REFUSED_IN_A_NAME.includes(c)));
 }
 
+/** The file at `p`, or where a folder on its way belongs; null where every name on the way is a folder or nothing. */
+function fileInTheWay(p) {
+  for (let at = p; ; at = path.dirname(at)) {
+    try { return fs.statSync(at).isDirectory() ? null : at; } catch { if (path.dirname(at) === at) return null; }
+  }
+}
+
 /**
  * One line naming a write the environment refused - `could not write <file>: <CODE>
  * (<why>).` - or null when `err` is not such a refusal. Entrypoints that write catch with
@@ -1312,8 +1322,10 @@ export function writeFailure(err, cwd = process.cwd(), { platform = process.plat
     ?? (enoent && platform === 'win32' && where && holdsCharacterWindowsRefuses(where) ? WINDOWS_NAME_CHARACTER : undefined)
     ?? (enoent && err.syscall === 'mkdir' ? MKDIR_ENOENT : undefined);
   if (!why) return null;
-  const shown = where ? (isInside(cwd, path.resolve(cwd, where)) ? path.relative(cwd, path.resolve(cwd, where)) : where) : 'a file';
-  return `could not write ${shown}: ${err.code} (${why}).${typeof err.leaves === 'string' && err.leaves ? ` ${err.leaves}` : ''}`;
+  const show = (p) => (isInside(cwd, path.resolve(cwd, p)) ? path.relative(cwd, path.resolve(cwd, p)) : p);
+  // Where a folder belongs, the file that stands there is named with the one thing that ends it (F-9, as `readFileOnce`).
+  const file = where && (err.code === 'EEXIST' || err.code === 'ENOTDIR') ? fileInTheWay(path.resolve(cwd, where)) : null;
+  return `could not write ${where ? show(where) : 'a file'}: ${err.code} (${why}${file ? `: move ${show(file)} out of the way` : ''}).${typeof err.leaves === 'string' && err.leaves ? ` ${err.leaves}` : ''}`;
 }
 
 /**

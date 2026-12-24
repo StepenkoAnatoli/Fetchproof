@@ -1061,14 +1061,17 @@ test('a name that lands in research/audits itself is not said to go to a folder 
   const dotdot = zipAudit(audits(tempDir('fp-zip-same-'), 't', record('x/../y')));
   assert.equal(dotdot.reason, why('t-v0.1-x/../y.zip', 't', 'x/../y', `resolves to another file of ${PATHS.audits}/ (y.zip)`));
   const sameDrive = tempDir('fp-zip-drive-');
-  const drive = `${path.parse(path.resolve(sameDrive)).root.slice(0, 1)}:x`;
+  // The scratch's own drive on Windows, a letter all the same where a root has none: the key was `/:x` there, and the test red on every
+  // Linux and macOS (the review from six points of view, 2026-12-24, F-3).
+  const letter = path.parse(path.resolve(sameDrive)).root.replace(/[^a-z].*$/i, '') || 'C';
+  const drive = `${letter}:x`;
   const driveKey = zipAudit(audits(sameDrive, drive, record()));
   assert.equal(driveKey.reason, why(`${drive}-v0.1-2026-11-09.zip`, drive, '2026-11-09', process.platform === 'win32'
     ? `resolves to another file of ${PATHS.audits}/ (x-v0.1-2026-11-09.zip)` : 'holds a colon (:), a character Windows does not allow in a file name'));
   // The drive letter in lower case is the same drive, as Windows compares it: `e:x` on drive E: was still said to go to
   // a folder below (the peer's re-review of 8657276, 2026-11-13, C54-F3).
   const lowerDrive = tempDir('fp-zip-drive-lower-');
-  const lower = `${path.parse(path.resolve(lowerDrive)).root.slice(0, 1).toLowerCase()}:x`;
+  const lower = `${letter.toLowerCase()}:x`;
   const lowerKey = zipAudit(audits(lowerDrive, lower, record()));
   assert.equal(lowerKey.reason, why(`${lower}-v0.1-2026-11-09.zip`, lower, '2026-11-09', process.platform === 'win32'
     ? `resolves to another file of ${PATHS.audits}/ (x-v0.1-2026-11-09.zip)` : 'holds a colon (:), a character Windows does not allow in a file name'));

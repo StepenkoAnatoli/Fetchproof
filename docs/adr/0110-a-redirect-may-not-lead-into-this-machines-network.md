@@ -1,7 +1,7 @@
 # ADR-0110 — A redirect may not lead the collector into this machine's network
 
 - **Date:** 2026-09-30
-- **Status:** accepted; both deferrals are over: ADR-0114 supersedes the "DNS rebinding" bullet, and ADR-0115, then ADR-0118, the "browser transport" one
+- **Status:** accepted; both deferrals are over: ADR-0114 supersedes the "DNS rebinding" bullet, and ADR-0115, then ADR-0118, the "browser transport" one; amended by ADR-0299 (a search result is not the operator's statement)
 - **Area:** `lib/http-transport.mjs` (`internalTarget`, the child's redirect loop)
 
 ## Context
@@ -35,7 +35,8 @@ operator's choice at all.
 ## Not covered, and why
 
 - **The first URL.** A URL the operator typed is not second-guessed. A planned or searched
-  URL that is itself internal is still fetched, as the operator's own statement.
+  URL that is itself internal is still fetched, as the operator's own statement. *(Amended by ADR-0299, 2026-12-24: a
+  planned one is. One a search found is not, and is passed over.)*
 - **The `browser` transport.** Chromium follows redirects inside the browser, and the kit
   sees only the final page. Refusing there needs Chromium's request interception, a larger
   change. **Trigger:** the browser transport gains request interception for another reason,

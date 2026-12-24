@@ -11,7 +11,7 @@ import { parseFlags, flagList, refuseUnknownFlags, checkFlagValues, resolve, rea
 import { collectionPolicy, collectionRefusal, loadConfig } from '../lib/machine.mjs';
 import { findBrowser } from '../lib/browser-transport.mjs';
 import { upstreamRefusal } from '../lib/browser-guard.mjs';
-import { internalRedirectsSetting } from '../lib/runtime.mjs';
+import { internalRedirectsSetting, sendAccounting } from '../lib/runtime.mjs';
 import { selectTransport, searcherFor, firecrawl, TRANSPORTS, TRANSPORT_NAMES, SEARCH_PROVIDER_NAMES, unusedKeyNote } from '../lib/transport.mjs';
 import { runResearch, searchSummaryLine, restLines, refusedLines, readPlan, planFrom, planProblems, planWarnings, contractUnknownIds, usageSummary, topicMatch, DEPTHS, DEPTH_SCRAPES } from '../lib/research-run.mjs';
 import { parseCapture, readLedger, duplicateKey } from '../lib/corpus.mjs';
@@ -21,6 +21,8 @@ const { flags } = parseFlags(process.argv.slice(2));
 refuseUnknownFlags(flags, ['depth', 'dry-run', 'fallback', 'force', 'help', 'no-fallback', 'only', 'plan', 'refresh-days', 'search-transport', 'status', 'transport', 'witness'], { repeatable: ['only'] });
 checkFlagValues(flags, { depth: { choices: DEPTHS }, 'refresh-days': { int: true, min: 0 }, plan: 'value', only: 'value', transport: 'value', 'search-transport': 'value' });
 const root = process.cwd();
+// The searches asked so far of a provider that may charge for one, for auto-collect's daily limit: read at every way out (ADR-0300).
+let asked = () => 0;
 // A posture value the transports could not read is said once, at the start (#290): read as
 // the refusal, it is otherwise named only by doctor, and a refusal that says "set it to 1"
 // reads as wrong to an operator who believes they did.
@@ -280,6 +282,7 @@ try {
     dryRun: Boolean(flags['dry-run']),
     witness: Boolean(flags.witness),
     only: flagList(flags.only),
+    onSession: (session) => { asked = () => session.meters().searchesAsked; },
     // Each line the run logs is one line, and carries what pages and search providers answered: a
     // page's title in its failure, a search result's URL, a vendor's error, a snapshot's address. So
     // every line is escaped here, where it is printed: a page answering 503 titled
@@ -292,13 +295,13 @@ try {
   const named = NAMED_RUN_REFUSALS.has(err?.code);
   // A refusal runResearch made before anything was spent - the CLI, the search provider, the
   // ledger, the tables - is a measured 0 on the private channel (F5 below).
-  if (err?.beforeSpending === true) await sendAccounting(0, '');
+  if (err?.beforeSpending === true) await sendAccounting({ spent: 0, searches: asked() });
   // One met on a page - a capture, a table or the ledger another program holds - carries what the
   // run had paid for when it came (`measured`), and is reported so: sent nothing, auto-collect read
   // the run as unmeasured, failed the request as "collection accounting unavailable" and charged its
   // whole reservation, for a refusal made before the page was fetched (round 6 of the phase-2 review
   // of the locks, 2026-11-13, F4). A crash is not measured: it is thrown on, as before.
-  else if ((why || named) && Number.isSafeInteger(err?.measured) && err.measured >= 0) await sendAccounting(err.measured, '');
+  else if ((why || named) && Number.isSafeInteger(err?.measured) && err.measured >= 0) await sendAccounting({ spent: err.measured, searches: asked() });
   if (why) {
     process.stderr.write(`${why}\n`);
     process.exit(2);
@@ -319,49 +322,11 @@ try {
 // Only auto-collect opens this private Node IPC channel (ADR-0149). A query or URL may
 // appear in diagnostics, so neither its text nor the human summary is an accounting API.
 {
-  const sendError = await sendAccounting(run.spent, run.stopped?.provider ?? '');
+  const sendError = await sendAccounting({ spent: run.spent, stoppedOn: run.stopped?.provider ?? '', searches: asked() });
   if (sendError) {
     process.stderr.write(`research: could not send collection accounting: ${sendError.message}\n`);
     process.exit(2);
   }
-}
-
-/**
- * Send the collection accounting on auto-collect's private channel (ADR-0149), when it is open:
- * resolves null once sent, or the error. Waits for the callback and the channel's closure before
- * the caller's explicit exit. The parent still requires actual receipt and validation; this
- * callback is not its acknowledgment.
- */
-function sendAccounting(spent, stoppedOn) {
-  if (typeof process.send !== 'function') return Promise.resolve(null);
-  return new Promise((resolve) => {
-    if (!process.connected) { resolve(new Error('IPC channel is closed')); return; }
-    let callbackRan = false;
-    let error = null;
-    const disconnected = () => resolve(error ?? (callbackRan ? null : new Error('IPC channel closed before the accounting send callback')));
-    process.once('disconnect', disconnected);
-    const closeChannel = () => {
-      if (!process.connected) {
-        process.removeListener('disconnect', disconnected);
-        disconnected();
-        return;
-      }
-      try { process.disconnect(); } catch (err) {
-        process.removeListener('disconnect', disconnected);
-        resolve(error ?? err);
-      }
-    };
-    try {
-      process.send({ type: 'fetchproof-accounting', spent, stoppedOn }, (err) => {
-        callbackRan = true;
-        error = err ?? null;
-        closeChannel();
-      });
-    } catch (err) {
-      error = err;
-      closeChannel();
-    }
-  });
 }
 
 /**
@@ -374,7 +339,7 @@ function sendAccounting(spent, stoppedOn) {
  */
 async function refuseUnspent(text) {
   process.stderr.write(text);
-  await sendAccounting(0, '');
+  await sendAccounting({ spent: 0, searches: 0 });
   process.exit(2);
 }
 
@@ -459,7 +424,8 @@ ${rest}` : '\nNothing else of this plan is left to search or fetch.\n');
 }
 if (rest) process.stdout.write(`\n${rest}`);
 if (reword) process.stdout.write(`\n${reword}`);
-if (collector ? run.collected : run.spent) {
+// Only where a page came in: after a run whose every page failed there is no Finding to rewrite.
+if (run.collected) {
   process.stdout.write(collector ? "\nNext: the review the package's README-FIRST.md lists.\n"
     : `\nNext: rewrite each auto-extracted Finding cell into a real claim, then run\n  ${kitCommand('preflight.mjs')}\n`);
 }

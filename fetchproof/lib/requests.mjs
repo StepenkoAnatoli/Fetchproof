@@ -19,7 +19,7 @@ import crypto from 'node:crypto';
 import { HEADERS, parseJson, readText, readFileState, readTextOrAbsent, writeJson, writeText, removeFile, today, nowIso, ownPath } from './core.mjs';
 import { duplicateKey, parseTable, appendRow, assertTablesWritable } from './corpus.mjs';
 import { DEPTH_SCRAPES, planFrom, taggedRequest } from './research-run.mjs';
-import { internalTarget, isInternal } from './http-transport.mjs';
+import { internalTarget, internalBySpelling } from './http-transport.mjs';
 import { configPath } from './machine.mjs';
 import { withLockFile } from './provenance.mjs';
 
@@ -46,6 +46,8 @@ export const AUTO_COLLECT_DEFAULTS = Object.freeze({
   mode: 'off',
   perRequestPages: 4,
   dailyPages: 20,
+  // Searches a day of a provider that may charge for one (ADR-0300).
+  dailySearches: 30,
   intervalMinutes: 5,
   topicsFolder: '',
 });
@@ -59,10 +61,7 @@ export function urlProblem(url) {
   try { u = new URL(String(url)); } catch { return 'is not a URL'; }
   if (!['http:', 'https:'].includes(u.protocol)) return 'is not http or https';
   if (u.username || u.password) return 'carries a user name or password';
-  const host = u.hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase();
-  if (host === 'localhost' || host.endsWith('.localhost')) return 'is this machine';
-  if (net.isIP(host) && isInternal(host)) return 'is an internal address';
-  return '';
+  return internalBySpelling(u.hostname);
 }
 
 /**
@@ -557,9 +556,11 @@ function meterFieldProblem(stored) {
     if (problem) problems.push(`"${key}": ${shown(stored[key])}, which the panel never saves (${problem})`);
   }
   const { spent, paused, trustedResults } = stored;
+  const count = (value) => Number.isSafeInteger(value) && value >= 0;
+  // No count of searches is one of 0: the kits before ADR-0300 wrote none.
   if (spent !== undefined && !(object(spent) && typeof spent.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(spent.day)
-    && Number.isSafeInteger(spent.pages) && spent.pages >= 0)) {
-    problems.push(`"spent": ${shown(spent)}, where the kit writes the day as "YYYY-MM-DD" and its pages as a whole number from 0`);
+    && count(spent.pages) && (spent.searches === undefined || count(spent.searches)))) {
+    problems.push(`"spent": ${shown(spent)}, where the kit writes the day as "YYYY-MM-DD" and its pages and searches as whole numbers from 0`);
   }
   if (paused !== undefined && typeof paused !== 'string') problems.push(`"paused": ${shown(paused)}, where the kit writes text`);
   if (trustedResults !== undefined && !object(trustedResults)) {
@@ -618,7 +619,7 @@ export function settingsProblem(patch) {
   for (const [key, value] of Object.entries(patch)) {
     if (key === 'mode') { if (!AUTO_COLLECT_MODES.includes(value)) return `mode must be one of ${AUTO_COLLECT_MODES.join(', ')}`; continue; }
     if (key === 'perRequestPages') { if (!Number.isInteger(value) || value < 1 || value > REQUEST_LIMITS.maxPages) return `perRequestPages must be 1 to ${REQUEST_LIMITS.maxPages}`; continue; }
-    if (key === 'dailyPages') { if (!Number.isInteger(value) || value < 0 || value > 1000) return 'dailyPages must be 0 to 1000'; continue; }
+    if (key === 'dailyPages' || key === 'dailySearches') { if (!Number.isInteger(value) || value < 0 || value > 1000) return `${key} must be 0 to 1000`; continue; }
     if (key === 'intervalMinutes') { if (!Number.isInteger(value) || value < 1 || value > 1440) return 'intervalMinutes must be 1 to 1440'; continue; }
     if (key === 'topicsFolder') {
       if (typeof value !== 'string' || value.length > 200) return 'topicsFolder must be a folder inside the repository';
@@ -650,11 +651,11 @@ function shapeMeter({ stored, unreadable }) {
     if (stored[key] !== undefined && !settingsProblem({ [key]: stored[key] })) settings[key] = stored[key];
   }
   const day = today();
-  const spent = stored.spent && stored.spent.day === day && Number.isInteger(stored.spent.pages) ? stored.spent.pages : 0;
+  const spent = (key) => (stored.spent && stored.spent.day === day && Number.isInteger(stored.spent[key]) ? stored.spent[key] : 0);
   const trustedResults = stored.trustedResults && typeof stored.trustedResults === 'object' && !Array.isArray(stored.trustedResults)
     ? stored.trustedResults : {};
   return {
-    settings, spent: { day, pages: spent }, paused: typeof stored.paused === 'string' ? stored.paused : '', trustedResults,
+    settings, spent: { day, pages: spent('pages'), searches: spent('searches') }, paused: typeof stored.paused === 'string' ? stored.paused : '', trustedResults,
     problem: unreadable ? `${unreadable.line}. ${unreadable.remedy}` : '',
   };
 }
@@ -807,9 +808,12 @@ export function recordSpend(pages, env = process.env) {
  * Resume - shared it, so the first to settle cleared the other's while that one still ran (the
  * phase-2 review of the locks, 2026-11-09, F6). A refusal carries status 409, so the panel shows
  * its words, where Check now answered only "the panel hit an error" (F4 of the same review).
+ *
+ * `searches` are the most this collection can ask of a provider that may charge for one, admitted against the day's own
+ * limit of them as the pages are against theirs (ADR-0300).
  */
-export function reserveCollection(pages, pauseReason, env = process.env) {
-  if (!Number.isSafeInteger(pages) || pages < 0 || pages > REQUEST_LIMITS.maxPages || !pauseReason) {
+export function reserveCollection(pages, pauseReason, env = process.env, searches = 0) {
+  if (!Number.isSafeInteger(pages) || pages < 0 || pages > REQUEST_LIMITS.maxPages || !Number.isSafeInteger(searches) || searches < 0 || !pauseReason) {
     throw new Error('invalid collection reservation');
   }
   const nonce = crypto.randomBytes(4).toString('hex');
@@ -818,23 +822,35 @@ export function reserveCollection(pages, pauseReason, env = process.env) {
     if (state.spent.pages + pages > state.settings.dailyPages) {
       throw Object.assign(new Error('the daily page allowance changed; collection was not started'), { status: 409 });
     }
-    const reservation = { day: state.spent.day, pages, pauseReason: `${String(pauseReason)} (reservation ${nonce})`, settled: false };
+    if (searches && state.spent.searches + searches > state.settings.dailySearches) {
+      throw Object.assign(new Error('the daily search allowance changed; collection was not started'), { status: 409 });
+    }
+    const reservation = { day: state.spent.day, pages, searches, pauseReason: `${String(pauseReason)} (reservation ${nonce})`, settled: false };
     state.spent.pages += pages;
+    state.spent.searches += searches;
     state.paused = reservation.pauseReason;
     return reservation;
   });
 }
 
-export function settleCollection(reservation, measured, pauseReason = '', env = process.env) {
+/**
+ * Charge a reservation what was measured. `measured` null leaves its pages charged, and `searches` null its searches: what a run
+ * whose report never came spent is not known. More searches than were reserved are charged as they were asked; they pause nothing.
+ */
+export function settleCollection(reservation, measured, pauseReason = '', env = process.env, searches = null) {
   if (reservation.settled) return readAutoCollect(env);
   if (measured !== null && (!Number.isSafeInteger(measured) || measured < 0 || measured > reservation.pages)) {
     throw new Error('invalid collection settlement');
   }
   const settled = changeMeter(env, (state) => {
-    const charged = measured ?? reservation.pages;
     const sameDay = state.spent.day === reservation.day;
-    if (sameDay && state.spent.pages >= reservation.pages) state.spent.pages -= reservation.pages - charged;
-    else state.spent.pages += charged;
+    const charge = (key, reserved, charged) => {
+      if (sameDay && state.spent[key] >= reserved) state.spent[key] -= reserved - charged;
+      else state.spent[key] += charged;
+    };
+    charge('pages', reservation.pages, measured ?? reservation.pages);
+    const reserved = reservation.searches ?? 0;
+    charge('searches', reserved, searches ?? reserved);
     let nextPause = String(pauseReason);
     if (measured === null && !nextPause) nextPause = reservation.pauseReason;
     if (!sameDay && state.spent.pages > state.settings.dailyPages && !nextPause) {

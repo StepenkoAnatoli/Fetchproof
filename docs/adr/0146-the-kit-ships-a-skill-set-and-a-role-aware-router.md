@@ -1,7 +1,7 @@
 # ADR-0146: The kit ships a skill set and a role-aware router
 
 - **Date:** 2026-10-06
-- **Status:** superseded in part by ADR-0190 (lead-orchestrator's received baseline is the owner's account copy of version 2.0, which ships the two references decision 3 noted as missing; auto-build's ledger pointer names lead-orchestrator's `references/run-ledger.md` again; break-test takes one lesson from the account copy; the rest stands)
+- **Status:** accepted, amended 2026-12-24 (an edited personal research-first is left as it is); superseded in part by ADR-0190 (lead-orchestrator's received baseline is the owner's account copy of version 2.0, which ships the two references decision 3 noted as missing; auto-build's ledger pointer names lead-orchestrator's `references/run-ledger.md` again; break-test takes one lesson from the account copy; the rest stands)
 - **Area:** lifts the feature freeze (ADR-0117) for one item: **the kit ships a skill set
   plus a role-aware router skill, deployed by the existing `install.mjs` path.** No
   command, flag, transport, provider, check or configuration key is added; `skillRoots`
@@ -194,3 +194,26 @@ names the set exactly, is enough).
 Revisit when the ADR-0145 comparison reports (if the set does not earn its place, it is
 cut back), or when a runtime the kit anchors discovers nested skills (then the set could
 live inside research-first).
+
+## Amendment, 2026-12-24 - the personal research-first has the set skills' rule
+
+The review from six points of view (2026-12-24, F-13): `install.mjs` wrote its research-first over the copy in each personal
+skill root, whatever that held, and said nothing. A set skill edited beside it was left as it is and named.
+
+The personal copy is now written only where it is the kit's: its SKILL.md is, by hash, what the kit last wrote there, what it
+would write now, or what the kit deployed on this machine has as its own. The last tells a copy written before its hash was
+recorded, since the install that wrote the copy deployed the kit from the same source. Any other is left as it is, and the
+install, its dry run and doctor name it. To take the kit's, rename or remove the folder and run `install.mjs` again. A copy
+that cannot be read refuses the install before anything is written.
+
+Not told from an edited one: a copy with no hash recorded whose own kit is on the machine no more. It is left and named, as a
+set skill in that state is.
+
+Rejected alternatives:
+
+- **A flag to write it over.** A new flag, for what removing a folder does.
+- **Write it over and keep the old one beside it.** The runtime then reads other words than the ones the operator chose.
+- **A list of every research-first the kit has shipped.** The deployed kit tells the copy it wrote, and a list grows with each
+  release.
+
+Trigger to revisit: a copy nobody edited that an install leaves.

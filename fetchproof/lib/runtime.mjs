@@ -809,6 +809,55 @@ export function fallbackCost(name) {
   return FREE_FETCH_TRANSPORTS.includes(name) ? `free on ${name}, which has no meter` : 'this spends fetch credits';
 }
 
+/** The search providers that charge nothing for a search (ADR-0300). One the kit does not know may, so it is counted. */
+export const FREE_SEARCH_PROVIDERS = Object.freeze(['http-keyless', 'searxng']);
+
+/**
+ * By this variable auto-collect tells the child it starts that it reads a count of searches in the report. A panel left running
+ * while the kit under it was updated does not set it: its child sends the report that panel knows, where one with a field more
+ * would be refused whole, and the request failed for it (ADR-0300).
+ */
+export const ACCOUNTS_SEARCHES = 'FETCHPROOF_ACCOUNTS_SEARCHES';
+
+/**
+ * Send the collection accounting on auto-collect's private channel (ADR-0149), when it is open:
+ * resolves null once sent, or the error. Waits for the callback and the channel's closure before
+ * the caller's explicit exit. The parent still requires actual receipt and validation; this
+ * callback is not its acknowledgment. `searches` are those asked of a provider that may charge for one.
+ */
+export function sendAccounting({ spent, stoppedOn = '', searches }) {
+  if (typeof process.send !== 'function') return Promise.resolve(null);
+  const report = { type: 'fetchproof-accounting', spent, stoppedOn, ...(process.env[ACCOUNTS_SEARCHES] === '1' ? { searches } : {}) };
+  return new Promise((resolve) => {
+    if (!process.connected) { resolve(new Error('IPC channel is closed')); return; }
+    let callbackRan = false;
+    let error = null;
+    const disconnected = () => resolve(error ?? (callbackRan ? null : new Error('IPC channel closed before the accounting send callback')));
+    process.once('disconnect', disconnected);
+    const closeChannel = () => {
+      if (!process.connected) {
+        process.removeListener('disconnect', disconnected);
+        disconnected();
+        return;
+      }
+      try { process.disconnect(); } catch (err) {
+        process.removeListener('disconnect', disconnected);
+        resolve(error ?? err);
+      }
+    };
+    try {
+      process.send(report, (err) => {
+        callbackRan = true;
+        error = err ?? null;
+        closeChannel();
+      });
+    } catch (err) {
+      error = err;
+      closeChannel();
+    }
+  });
+}
+
 /** A URL cut to its host, so a query string - a key - and a password never ride along. */
 const hostOnly = (text) => String(text).replace(/https?:\/\/[^\s)'"]+/g, (u) => { try { return new URL(u).host; } catch { return 'a URL'; } });
 

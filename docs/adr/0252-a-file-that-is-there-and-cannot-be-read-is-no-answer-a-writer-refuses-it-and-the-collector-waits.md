@@ -1,7 +1,7 @@
 # ADR-0252 — A file that is there and cannot be read is no answer: a writer refuses it, and the collector waits on it
 
 - **Date:** 2026-11-10
-- **Status:** accepted
+- **Status:** accepted; amended, the last time 2026-12-24 (a path that runs through a file is not there)
 - **Area:** `fetchproof/lib/core.mjs` (`readFileState`, `readTextOrAbsent`, `fileUnreadable`, `FILE_UNREADABLE` in
   `NAMED_RUN_REFUSALS`), `fetchproof/lib/corpus.mjs` (`appendRow`, `upsertRow`, `assertTablesWritable`, `readLedger`'s
   `strict`, `ledgerOf`), `fetchproof/lib/provenance.mjs` (`assertAppendable`, `repairLedgerTail`, `rebuildLedger`),
@@ -839,3 +839,18 @@ Consequences:
 
 Trigger to revisit, added: EPERM at the lock's create seen past the retries where nothing is read-only - then the retry
 follows the lock's wait.
+
+## Amendment, 2026-12-24 - a path that runs through a file is not there
+
+The review from six points of view (2026-12-24, F-9): below a file named `research/raw`, Linux and macOS answer ENOTDIR for the
+ledger, and `readFileState` took that for a file that is there and cannot be read. research.mjs said that another program may
+be holding it and to run again, which nothing changes. Windows answers ENOENT, so there the run went on, and its first write
+was refused.
+
+`readFileState` reads ENOTDIR as absent, as `presence` does, and `writeFailure` names the file that stands where a folder
+belongs and says to move it: `could not write research/raw: EEXIST (something already exists where a folder should be: move
+research/raw out of the way).` Both systems now say the same. The installer reads a skill copy by the same reader. No refusal
+is added.
+
+Rejected alternative: **an answer of its own for "a file is in the way".** Each caller would have to say it, and the write that
+follows says it once.

@@ -14,6 +14,8 @@ import { collectOne, recentlyGone, assertHeadersWritable, DEFAULT_SOURCE_TYPE } 
 import { creditsPolicy } from './credits.mjs';
 import { searchSession, searchPatiently, mergeByRank } from './search-session.mjs';
 import * as wayback from './witness.mjs';
+import { internalBySpelling } from './http-transport.mjs';
+import { internalRedirectsSetting } from './runtime.mjs';
 import { printableLine, printableJson } from './render.mjs';
 
 // The asking of the search providers moved to `search-session.mjs` (ADR-0135); both names
@@ -339,6 +341,25 @@ export function isWebUrl(value) {
   }
 }
 
+/**
+ * How a page a SEARCH found is fetched (ADR-0299): never from this machine's network, which only a page the operator names is
+ * fetched from. `refuses(url)` says why one is passed over before any fetch, by its spelling, or ''; `options` hold the
+ * transport to a public page's rule, where a name is judged by what it resolves to (ADR-0155). With the switch unset, a name a
+ * proxy tool answers with an address it made up still goes through, as it did; `FETCHPROOF_ALLOW_INTERNAL_REDIRECTS=1` lifts
+ * all of it.
+ */
+export function foundPageRule(env = process.env) {
+  const { value } = internalRedirectsSetting(env);
+  if (value === true) return { refuses: () => '', options: {} };
+  return {
+    refuses: (url) => internalBySpelling(new URL(url).hostname),
+    options: { allowInternalRedirects: false, ...(value === undefined ? { allowMadeUpAddresses: true } : {}) },
+  };
+}
+
+/** Why a page a search found was passed over, for the run's log and its results. */
+export const passedOver = (why) => `a search found it, and its host ${why}: from this machine's network only a page you name yourself is fetched (FETCHPROOF_ALLOW_INTERNAL_REDIRECTS=1 lifts this)`;
+
 export function selectCandidates(results, { prefer = [], perQuery = 3, seen = new Set(), query = '' } = {}) {
   const taken = new Set();
   return results
@@ -409,6 +430,8 @@ export function runResearch(root, {
   maxRateLimitRetries = 2,
   sleep = sleepSync,
   log = () => {},
+  // Given the run's search session as it is made, so a caller can read its meters however the run ends.
+  onSession = () => {},
 } = {}) {
   // What ran out of rate-limit retries in this run - a search provider, a host a page is on -
   // is asked again without being waited for, so the waits do not add up per query and per page.
@@ -438,6 +461,7 @@ export function runResearch(root, {
       ...(f.degraded ? { degraded: true } : {}),
     }),
   });
+  onSession(session);
 
   // Every refusal in this block is made before anything is spent, and says so: the error carries
   // `beforeSpending: true`, so research.mjs can report a measured 0 to auto-collect, whose queue
@@ -537,13 +561,22 @@ ${compatibility.remedy}`);
 
   const seen = new Set();
   const targets = [];
+  // A page a search found inside this machine's network is no target: said, and neither fetched, left nor counted (ADR-0299).
+  const foundPage = foundPageRule();
+  const passOver = (target) => {
+    const reason = passedOver(foundPage.refuses(target.url));
+    results.push({ ...target, status: 'skipped', reason });
+    log(`  passed over ${target.url} - ${reason}`);
+  };
 
   // The plan's own URLs, compared with each other by `urlKey`: a page written down twice -
   // with and without `www.`, a trailing slash, a fragment - is queued once, and the other
   // spellings are named as skipped rather than dropped. Until 2026-10-02 only search results
   // were compared with the plan, so such a plan paid for the page once per spelling.
+  // Those the operator named come first, so a page listed as found too is the operator's.
   const queued = new Map();
-  for (const entry of settings.urls) {
+  const foundLast = (entry) => (entry?.from === 'search' ? 1 : 0);
+  for (const entry of [...settings.urls].sort((a, b) => foundLast(a) - foundLast(b))) {
     const url = typeof entry === 'string' ? entry : entry.url;
     if (!url) continue;
     const target = {
@@ -551,6 +584,8 @@ ${compatibility.remedy}`);
       type: (typeof entry === 'object' && entry.type) || 'P',
       usedFor: (typeof entry === 'object' && entry.why) || '',
       from: 'plan.urls',
+      // A page an earlier run's search found and left (`leave`), which is still not one the operator names.
+      ...(entry?.from === 'search' ? { found: true } : {}),
     };
     const key = urlKey(url);
     const first = queued.get(key);
@@ -564,7 +599,8 @@ ${compatibility.remedy}`);
     // Seen before any search runs, so a search result that is this page - in any spelling -
     // is not queued a second time.
     seen.add(key);
-    targets.push(target);
+    if (target.found && foundPage.refuses(url)) passOver(target);
+    else targets.push(target);
   }
 
   // The contract's answer to "is this search still needed": a query whose `why` names
@@ -671,13 +707,20 @@ ${compatibility.remedy}`);
     }
     const captured = (row) => cacheDecision(corpus.captures, row.url, { refreshDays: freshness, force, now, ledger: corpus.ledger.entries, rows: corpus.evidence }).hit;
     const eligible = found.results.filter((row) => isWebUrl(row?.url) && !captured(row));
-    const picked = selectCandidates(eligible, { prefer, perQuery: settings.perQuery, seen, query: text });
+    // Those inside this machine's network it would pick, by the same rule, are passed over; the next best takes each one's place.
+    const inside = selectCandidates(eligible.filter((row) => foundPage.refuses(row.url)), { prefer, perQuery: settings.perQuery, seen, query: text });
+    for (const row of inside) {
+      passOver({ url: row.url, type: DEFAULT_SOURCE_TYPE, usedFor: why || text, from: 'search', found: true });
+      seen.add(urlKey(row.url));
+    }
+    const picked = selectCandidates(eligible.filter((row) => !foundPage.refuses(row.url)), { prefer, perQuery: settings.perQuery, seen, query: text });
     // The captured results this search would have picked, by the same rule.
     const held = selectCandidates(found.results.filter((row) => isWebUrl(row?.url) && captured(row)),
       { prefer, perQuery: settings.perQuery, query: text });
     searchOutcomes.push({
       query: text.slice(0, 200), results: found.results.length,
       held: held.map((row) => row.url), targets: picked.map((row) => row.url),
+      ...(inside.length ? { passedOver: inside.map((row) => row.url) } : {}),
     });
     for (const candidate of picked) {
       // Discovered by a search, not chosen by a person: context until an agent reads the
@@ -693,6 +736,7 @@ ${compatibility.remedy}`);
         usedFor: why,
         why,
         from: 'search',
+        found: true,
         rankedBy: (candidate.providers ?? [candidate.provider]).filter(Boolean).join('+'),
       } : {
         url: candidate.url,
@@ -700,6 +744,7 @@ ${compatibility.remedy}`);
         usedFor: why || text,
         why,
         from: `query: ${text} (via ${found.provider})`,
+        found: true,
         rankedBy: found.provider,
       });
       // Recorded either way, so the next query cannot pick this page again and lose its own
@@ -728,14 +773,15 @@ ${compatibility.remedy}`);
     rest.asksAgain = questions(asks.filter((ask) => ask.open && answered.has(ask.key)));
   }
 
-  // A page left, named as a plan names one. One the cache holds, or the ledger remembers as gone, is left by a forced run alone.
+  // A page left, named as a plan names one, and marked where a search found it: the run that fetches it holds it to a found
+  // page's rule (ADR-0299). One the cache holds, or the ledger remembers as gone, is left by a forced run alone.
   const leave = (target) => {
     const seenAs = { refreshDays: freshness, now, ledger: corpus.ledger.entries, rows: corpus.evidence };
     const held = cacheDecision(corpus.captures, target.url, seenAs).hit
       || recentlyGone(root, target.url, { refreshDays: freshness, now, transport: live(adapter).name, entries: corpus.ledger.entries }) !== null;
     if (held && !force) return;
     const why = target.from === 'plan.urls' ? target.usedFor : target.why;
-    rest.urls.push({ url: target.url, type: target.type, ...(why ? { why } : {}) });
+    rest.urls.push({ url: target.url, type: target.type, ...(why ? { why } : {}), ...(target.found ? { from: 'search' } : {}) });
     if (held || target.from !== 'plan.urls') rest.apart += 1;
   };
 
@@ -789,7 +835,7 @@ ${compatibility.remedy}`);
     const fetchWith = (fetcher) => {
       try {
         return collectOne(root, target.url, {
-          runScrape: (url) => fetcher.runScrape(url),
+          runScrape: (url) => fetcher.runScrape(url, ...(target.found ? [foundPage.options] : [])),
           corpus,
           type: target.type,
           usedFor: target.usedFor,

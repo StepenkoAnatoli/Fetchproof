@@ -57,10 +57,14 @@ function renderRequests(r) {
     $('auto-mode').value = r.settings.mode;
     $('auto-per').value = r.settings.perRequestPages;
     $('auto-daily').value = r.settings.dailyPages;
+    // A panel started before the kit was updated serves this page and knows no such setting: it would refuse the whole Save.
+    $('auto-searches').disabled = r.settings.dailySearches === undefined;
+    $('auto-searches').value = r.settings.dailySearches ?? '';
     $('auto-every').value = r.settings.intervalMinutes;
     $('auto-topics').value = r.settings.topicsFolder;
   }
   const parts = [`${r.spent.pages} of ${r.settings.dailyPages} page(s) used or reserved today`];
+  if (r.settings.dailySearches !== undefined) parts.push(`${r.spent.searches} of ${r.settings.dailySearches} paid search(es)`);
   if (r.busy) parts.push('collecting now');
   if (r.lastCheck) parts.push(`last check ${r.lastCheck}`);
   if (r.blocked) parts.push(`BLOCKED: ${r.blocked}`);
@@ -156,6 +160,7 @@ document.addEventListener('DOMContentLoaded', () => {
       mode: $('auto-mode').value,
       perRequestPages: Number($('auto-per').value),
       dailyPages: Number($('auto-daily').value),
+      ...($('auto-searches').disabled ? {} : { dailySearches: Number($('auto-searches').value) }),
       intervalMinutes: Number($('auto-every').value),
       topicsFolder: $('auto-topics').value,
     };

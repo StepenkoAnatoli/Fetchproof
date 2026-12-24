@@ -86,8 +86,8 @@ test('a request over the per-request budget is refused, not trimmed', () => {
 });
 
 test('settings accept only the two modes and a folder inside the repository', () => {
-  assertEqual(settingsProblem({ mode: 'auto', perRequestPages: 4, dailyPages: 20, intervalMinutes: 5, topicsFolder: 'projects/new' }), '');
-  for (const bad of [{ mode: 'approve' }, { mode: 'always' }, { perRequestPages: 26 }, { dailyPages: -1 }, { intervalMinutes: 0 },
+  assertEqual(settingsProblem({ mode: 'auto', perRequestPages: 4, dailyPages: 20, dailySearches: 0, intervalMinutes: 5, topicsFolder: 'projects/new' }), '');
+  for (const bad of [{ mode: 'approve' }, { mode: 'always' }, { perRequestPages: 26 }, { dailyPages: -1 }, { dailySearches: -1 }, { dailySearches: 1001 }, { intervalMinutes: 0 },
     { topicsFolder: '../outside' }, { topicsFolder: '/abs' }, { topicsFolder: 'C:/x' }, { topicsFolder: '.git' }, { fallback: true }]) {
     assert(settingsProblem(bad), `${JSON.stringify(bad)} was accepted`);
   }
@@ -198,6 +198,8 @@ test('a daily page meter whose fields do not hold what the kit writes is refused
     ['a spend below zero', { spent: { day, pages: -3 } }, /holds "spent": /],
     ['a spend with no day', { spent: { pages: 3 } }, /holds "spent": /],
     ['a cap below zero', { dailyPages: -5 }, /holds "dailyPages": -5/],
+    ['a limit of searches typed as text', { dailySearches: '5' }, /holds "dailySearches": "5", which the panel never saves/],
+    ['a count of searches that is no number', { spent: { day, pages: 3, searches: null } }, /holds "spent": .*its pages and searches as whole numbers from 0/],
     ['a mode the panel does not have', { mode: 'always' }, /holds "mode": "always"/],
     ['a pause that is not text', { paused: 1 }, /holds "paused": 1/],
     ['trusted results that are a list', { trustedResults: [] }, /holds "trustedResults": \[\]/],
@@ -655,7 +657,7 @@ const path = require('node:path');
 fs.appendFileSync(path.join(process.env.STANDIN_LOG, 'calls.log'), JSON.stringify(process.argv.slice(2)) + '\\n');
 const mode = process.env.STANDIN_MODE || '';
 fs.mkdirSync('research/raw', { recursive: true });
-if (!['fetch-failed', 'gone', 'search-cached', 'search-empty', 'search-failed', 'search-offtopic'].includes(mode)) {
+if (!['fetch-failed', 'gone', 'search-cached', 'search-empty', 'search-failed', 'search-offtopic', 'search-inside'].includes(mode)) {
   fs.writeFileSync('research/raw/2026-10-07-page.md', 'captured\\n');
   fs.appendFileSync('research/raw/.fetches.jsonl', JSON.stringify({ url: 'https://docs.example.com/limits' }) + '\\n');
 }
@@ -676,6 +678,7 @@ if (mode.startsWith('search-')) {
     'search-empty': { query: q, results: 0, held: [], targets: [] },
     'search-failed': { query: q, failed: true },
     'search-offtopic': { query: q, results: 3, held: [], targets: [] },
+    'search-inside': { query: q, results: 3, held: [], targets: [], passedOver: ['http://10.0.0.5/limits'] },
     'search-foreign': { query: q, results: 1, held: [], targets: ['https://docs.example.com/limits'] },
   }[mode];
   if (mode === 'search-foreign') {
@@ -1333,6 +1336,19 @@ test('nothing fetched is failed only with evidence: an empty or failed search fa
   assert(/the search "z burst limit" failed/.test(broken.detail), broken.detail);
 });
 
+// Fable's review, 2026-12-24, F-2 (ADR-0299): with such a page passed over, a request that found nothing else read "collected, 0 pages".
+test('a request whose search found only pages inside the collector\'s network is failed, and told which', async () => {
+  const w = world({ STANDIN_MODE: 'search-inside' });
+  saveAutoCollect({ mode: 'auto' }, w.m.env);
+  builderPushes(w, 'inside', { fact: GOOD.fact, blocks: GOOD.blocks, queries: ['x burst limit'] });
+  await loop(w).cycle();
+  const result = readJson(path.join(w.collector, 'research', 'requests', 'inside.result.json'));
+  assertEqual(result.status, 'failed', JSON.stringify(result));
+  assert(/the search "x burst limit" found no page to fetch but one of this collector's own network, which it does not fetch: http:\/\/10\.0\.0\.5\/limits/.test(result.detail), result.detail);
+  // F-12: a builder who changes the request is told what that costs.
+  assert(result.next.endsWith('a changed request is processed again, its searches asked and paid for again'), result.next);
+});
+
 test('another run\'s failure on a page its own search found is not this request\'s (#321)', async () => {
   const w = world({ STANDIN_MODE: 'search-foreign' });
   saveAutoCollect({ mode: 'auto' }, w.m.env);
@@ -1867,6 +1883,31 @@ test('a new topic waits until the operator approves a folder for it, then runs u
   const result = readJson(resultFile);
   assert(/^projects\/\d{4}-\d{2}-\d{2}-new-topic$/.test(result.project), JSON.stringify(result));
 });
+
+// Fable's review, 2026-12-24, F-12 (ADR-0300): the map of a new topic asks its own searches, before the request's.
+test('a new topic\'s map is charged the searches it says it asked, all it could where it does not say, and a request over the whole limit is refused', async () => {
+  const w = world({ FETCHPROOF_TRANSPORT: 'firecrawl-cli' });
+  // By the name of the folder the topic was scaffolded in: a map that asked two of its four, one that does not say, one that failed after one.
+  writeText(path.join(w.kit, 'bin', 'decompose.cjs'), `
+const id = require('node:path').basename(process.cwd()).slice(11);
+const report = (searches, code) => process.send({ type: 'fetchproof-accounting', spent: 0, stoppedOn: '', searches }, () => { process.disconnect(); process.exitCode = code; });
+if (id === 'says') report(2, 0);
+else if (id === 'fails') report(1, 2);
+else console.log('decomposed');
+`);
+  saveAutoCollect({ mode: 'auto', dailyPages: 100, dailySearches: 9, topicsFolder: 'projects' }, w.m.env);
+  // Four searches for the map of a topic of one part, one for the request's own, on the one provider named: each run is let in by what the one
+  // before it was charged. The last has a map of six parts and five queries.
+  for (const id of ['fails', 'says', 'silent']) builderPushes(w, id, { ...GOOD, topic: 'Widgets', queries: ['widget burst limit'] });
+  builderPushes(w, 'wide', { ...GOOD, topic: 'Widgets: rate limits, webhooks, pricing tiers, usage quotas, error codes, data regions', queries: [1, 2, 3, 4, 5].map((n) => `widget limit ${n}`) });
+  const status = await loop(w).cycle();
+  const rows = Object.fromEntries(status.requests.map((r) => [r.id, r]));
+  assert.deepEqual(['fails', 'says', 'silent', 'wide'].map((id) => rows[id].status), ['failed', 'collected', 'collected', 'refused'], JSON.stringify(status.requests));
+  // The stand-in research.mjs says nothing of searches either, so its one stays charged where it ran.
+  assertEqual(status.spent.searches, 1 + (2 + 1) + (4 + 1));
+  assertEqual(rows.wide.detail, 'its searches can come to 11 paid search(es), 6 of them for the new topic\'s map, over this collector\'s limit of 9 a day. Give the owner page in "urls", or fewer "queries", or ask the operator for a higher limit');
+  assertEqual(calls(w).length, 2, 'a request no day would admit was started');
+}, { periods: 3 });
 
 test('mode off does nothing on the timer, and uncommitted work under research/ holds a run back', async () => {
   const w = world();

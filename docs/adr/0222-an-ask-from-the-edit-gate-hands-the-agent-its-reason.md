@@ -1,7 +1,8 @@
 # ADR-0222 — An ask from the edit gate hands the agent its reason as `additionalContext`; the default stays `ask`
 
 - **Date:** 2026-11-09
-- **Status:** accepted
+- **Status:** accepted; amended by ADR-0298 (decisions 2 and 3: the gate says nothing of an edit it has no objection to, and
+  answers an allow only where the machine's config asks for it)
 - **Area:** `fetchproof/hooks/edit-gate.mjs` (`emit`); `AGENTS.md` (what the agent sees in each
   `editGate.mode`); the "edit-time gate" term in `CONTEXT.md`
 - **Prompted by:** the independent audit of 2026-11-04 - FP-020 (F-1, Medium); section 11, P0-2, its

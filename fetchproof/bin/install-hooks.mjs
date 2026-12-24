@@ -3,14 +3,14 @@
 
 import { parseFlags, refuseUnknownFlags, checkFlagValues, writeFailure, NAMED_RUN_REFUSALS } from '../lib/core.mjs';
 import { installCommitGate, installEditGate, uninstall, settingsState, retiredRepairNote, ON_FAILURE_SINCE } from '../lib/installer.mjs';
-import { saveConfig, loadConfig, machineRole, ROLES, EDIT_GATE_MODES, posture, shownHooksPath } from '../lib/machine.mjs';
+import { saveConfig, loadConfig, machineRole, ROLES, EDIT_GATE_MODES, editApproval, kitHome, posture, shownHooksPath } from '../lib/machine.mjs';
 import { printableLine } from '../lib/render.mjs';
 
 const { flags } = parseFlags(process.argv.slice(2));
 // An unknown flag is refused before anything runs: `install-hooks --unistall` installed the gates
 // and `new-project --topc` scaffolded an "Untitled topic" (found 2026-09-27).
-refuseUnknownFlags(flags, ['help', 'dry-run', 'git-only', 'edit-only', 'mode', 'role', 'fail-closed', 'fail-open', 'uninstall']);
-checkFlagValues(flags, { mode: { choices: EDIT_GATE_MODES }, role: { choices: ROLES } });
+refuseUnknownFlags(flags, ['help', 'dry-run', 'git-only', 'edit-only', 'mode', 'approve', 'role', 'fail-closed', 'fail-open', 'uninstall']);
+checkFlagValues(flags, { mode: { choices: EDIT_GATE_MODES }, approve: { choices: ['on', 'off'] }, role: { choices: ROLES } });
 
 if (flags.help) {
   process.stdout.write(`install-hooks - the commit gate, the edit-time gate, and this machine's role.
@@ -21,6 +21,10 @@ if (flags.help) {
   --git-only           install the commit gate alone
   --edit-only          install the edit-time gate alone
   --mode <m>           edit-time gate mode: ${EDIT_GATE_MODES.join(' | ')}
+  --approve <on|off>   on: Claude Code does not ask you before an edit the gate has no objection
+                       to, below the folder it works in or in a git repository, but for a file
+                       that decides permissions or the gates; off, the default: the gate says
+                       nothing and Claude Code's own permissions decide
   --role <r>           declare this machine: ${ROLES.join(' | ')}
   --fail-closed        write "failOpen": false to the machine config; the commit hook then
                        blocks a commit the gate cannot judge, too
@@ -47,7 +51,7 @@ try {
   const wantCommit = !flags['edit-only'];
   const wantEdit = !flags['git-only'];
 
-  // What this run saves to the machine config - the role, the posture and the edit gate's mode - is saved in ONE save,
+  // What this run saves to the machine config - the role, the posture and the edit gate's mode and approval - is saved in ONE save,
   // before anything else is written, so a config another program will not let the save read refuses the run with
   // nothing written, as its words say. Saved one by one, and the mode only after the settings file, a refused save
   // left the commit gate installed and the settings file rewritten for a mode the config did not hold, or the role
@@ -62,10 +66,11 @@ try {
   // --fail-open wins when both are given, as it did when it was saved after --fail-closed.
   const failOpen = flags['fail-open'] ? true : (flags['fail-closed'] ? false : undefined);
   const mode = !flags.uninstall && wantEdit && typeof flags.mode === 'string' ? flags.mode : '';
+  const editGate = { ...(mode ? { mode } : {}), ...(flags.approve === undefined ? {} : { approve: flags.approve === 'on' }) };
   const patch = {
     ...(role === undefined ? {} : { role }),
     ...(failOpen === undefined ? {} : { failOpen }),
-    ...(mode ? { editGate: { mode } } : {}),
+    ...(Object.keys(editGate).length ? { editGate } : {}),
   };
   if (Object.keys(patch).length) saveConfig(patch, process.env, { dryRun });
   if (role !== undefined) {
@@ -73,6 +78,7 @@ try {
   }
   if (flags['fail-closed']) process.stdout.write(`${would}${dryRun ? 'set ' : ''}posture: fail-closed\n`);
   if (flags['fail-open']) process.stdout.write(`${would}${dryRun ? 'set ' : ''}posture: fail-open\n`);
+  if (flags.approve !== undefined) process.stdout.write(`${would}${dryRun ? 'set ' : ''}editGate.approve: ${flags.approve}\n`);
 
   if (flags.uninstall) {
     const result = uninstall({ dryRun });
@@ -134,10 +140,12 @@ try {
 
   const config = loadConfig();
   const state = posture();
+  const held = editApproval(kitHome());
   process.stdout.write(`
 role            ${machineRole()}
 posture         ${state.failOpen ? 'fail-open' : 'fail-closed'} (config ${state.configState})
 edit gate mode  ${config.editGate.mode}
+approve         ${held === null ? 'off' : held ? `on, but approves nothing: ${printableLine(held)}` : 'on - Claude Code does not ask before an edit the gate has no objection to, below the folder it works in or in a git repository'}
 evidencePolicy  ${config.evidencePolicy}
 `);
   process.exit(failed ? 1 : 0);

@@ -89,7 +89,9 @@ Two ideas carry the whole design:
   staged changes outside `research/` and permitted project scaffolding while preflight
   fails, unless overridden. It classifies paths, not whether their contents are product
   code. Claude Code also has an edit hook: its default `ask` mode requests permission
-  for gated edits; `hard-block` denies them.
+  for gated edits; `hard-block` denies them. An edit it has no objection to it leaves to
+  Claude Code's own permissions, unless you set it to approve those in your projects
+  (`editGate.approve`, below).
 
 The work splits into **two phases**, usually done by different agents. Phase 1 is research:
 it ends with a passing gate and a brief, and never writes product code. Phase 2 is the
@@ -221,7 +223,7 @@ That file is `~/.agents/fetchproof.config.json`. The other keys it takes are und
 | `~/.agents/fetchproof/` | the deployed kit; `install.mjs` overwrites it on every run |
 | `~/.agents/fetchproof.config.json` | this machine's settings: transport, role, evidence policy; the kit keeps the last text of it that parsed beside it, as `fetchproof.config.json.last-good` |
 | `~/.agents/fetchproof.install.json` | the install record: where the kit was deployed from and to, the `core.hooksPath` it replaced (`--uninstall` puts it back) and the projects bound with `--into`; `doctor` judges the deployment and the commit gate by it |
-| `~/.claude/skills/` | `research-first` and the shipped skill set, including `skill-router`, as siblings |
+| `~/.claude/skills/` | `research-first` and the shipped skill set, including `skill-router`, as siblings; one you edited is left as it is and named |
 | `~/.claude/settings.json` | the edit-time gate, a Claude Code hook; the file as it was is kept beside it, as `settings.json.bak-<date>` |
 | git `core.hooksPath` | the commit gate, machine-wide, every agent and every human |
 | `<project>/.claude/skills/` | only for a project bound with `--into`: `research-first` and the skill set; every later `install.mjs` refreshes them |
@@ -796,7 +798,7 @@ Other commands have codes of their own: `collect-remote`'s are under
 ## Machine configuration
 
 `~/.agents/fetchproof.config.json`, or the file `FETCHPROOF_CONFIG` names (below), read by
-every command. Every key is optional.
+every command. Every key is optional, and `doctor` warns of one the kit does not read.
 
 | Key | Values | Default | What it decides |
 |---|---|---|---|
@@ -809,6 +811,7 @@ every command. Every key is optional.
 | `browserPath` | a path | the usual install paths | the Chromium or Chrome the `browser` transport runs; read before `FETCHPROOF_BROWSER` (ADR-0088) |
 | `failOpen` | `true`, `false` | `true` | what a gate does when it cannot judge: the commit gate when it cannot start (node or the kit missing, a node on `PATH` that does not run, a kit that cannot load), fails before it has found a gated project (a `research/` it cannot read, or a staged list git cannot give at a top level with no gate marker, included), or is stopped by its watchdog - an error while it judges a gated project blocks whatever this says; the edit gate when it cannot read the hook's payload (one that does not parse, or is not a JSON object), cannot tell which file a call edits (an edit tool's call that names none, or a payload that names no tool and no file, where the cwd's project allows it), cannot tell whether the project is gated, or its verdict fails (`false`: answered by `editGate.mode`, not allowed). With `false`, and `editGate.mode` not `off`, `install-hooks.mjs` registers the edit-time gate with `onFailure: "block"` and a 120 s timeout, so a hook that cannot start, crashes or runs past 120 s blocks the edit, where Claude Code otherwise lets it through - on Claude Code v2.1.295 or later; what an older one does with the field is unverified, and on Windows without Git Bash Claude Code blocks a failing hook whatever the posture (ADR-0245). `install-hooks.mjs --fail-closed` sets both; after `failOpen` or `editGate.mode` is changed another way, and once after updating the kit with `install.mjs`, which leaves the registration as it was, run `install-hooks.mjs --edit-only` again - `doctor` names a registration the posture does not match. The commit hook reads it at commit time, from the file the commands read - `FETCHPROOF_CONFIG` when that is set, else the one beside `FETCHPROOF_HOME`'s folder when that is set, else `~/.agents/fetchproof.config.json` - so a committer's environment can turn `false` back, as [How it works](#how-it-works) says |
 | `editGate.mode` | `ask`, `hard-block`, `off` | `ask` | the Claude Code edit-time gate; `install-hooks.mjs --mode` sets it |
+| `editGate.approve` | `true`, `false` | `false` | with `true`, Claude Code does not ask you before an edit that the edit-time gate judged and has no objection to, where the file is below the folder the session works in or in a git repository; your home folder, a folder above it and a whole drive count as neither. Your own ask and deny rules still hold, and it still asks about any other file, and about one that decides permissions or the gates, such as `.claude/settings.json`, a git hook or this file. With `false` the gate says nothing of such an edit, and Claude Code asks as it would without the kit. `install-hooks.mjs --approve on` or `off` sets it, and it counts only in the config beside the deployed kit, not in another that `FETCHPROOF_CONFIG` names (ADR-0298) |
 | `editGate.settingsPath` | a path | `~/.claude/settings.json` | where the edit-time gate is registered |
 | `skillRoots` | a list of paths | `~/.claude/skills` | where the skill is installed |
 | `projectSkillDir` | a path inside a project | `.claude/skills` | where `install.mjs --into` writes the skills of a bound project |
@@ -824,7 +827,7 @@ environment:
 | `SERPAPI_API_KEY` | the SerpAPI key, before `serpapiKey` |
 | `SEARXNG_URL` | the SearXNG instance, before `searxngUrl` |
 | `FETCHPROOF_BROWSER` | the browser the `browser` transport runs, when `browserPath` is unset or names no file |
-| `FETCHPROOF_ALLOW_INTERNAL_REDIRECTS` | `1` lifts the keyless and browser transports' refusal of a redirect into this machine's network; `0` holds every request to a public page's rule, so a name you asked for that resolves into it is refused too (ADR-0110, ADR-0155) |
+| `FETCHPROOF_ALLOW_INTERNAL_REDIRECTS` | `1` lifts the keyless and browser transports' refusal of a redirect into this machine's network, and of a page there that a search found; `0` holds every request to a public page's rule, so a name you asked for that resolves into it is refused too (ADR-0110, ADR-0155, ADR-0299) |
 | `FETCHPROOF_GATE_TIMEOUT` | the commit hook's watchdog, default 120 s (more in the kit's own checkout): a number of seconds, or a number ending in `s`, `m`, `h` or `d`; `0` runs the gate unwatched, and any other value is named and ignored (ADR-0142) |
 | `FETCHPROOF_HOME` | the deployed kit, default `~/.agents/fetchproof`: where `install.mjs` deploys, where `install-hooks.mjs` points the gates, and the kit whose gate the commit hook runs |
 | `FETCHPROOF_CONFIG` | this config file. Unset, the commands, the edit-time gate and the commit hook's posture reader read `fetchproof.config.json` beside the folder `FETCHPROOF_HOME` names, else `~/.agents/fetchproof.config.json` |

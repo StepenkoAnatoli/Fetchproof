@@ -18,7 +18,7 @@ import { rawZip } from './artifact-fixtures.mjs';
 import { resolveProgramPath } from '../lib/firecrawl.mjs';
 import { renderBrief } from '../lib/brief.mjs';
 import { scaffoldProject } from '../lib/scaffold.mjs';
-import { spellCommand, documentCommand, parseFlags, refuseUnknownFlags, checkFlagValues, writeFailure, writeText, writeBytes } from '../lib/core.mjs';
+import { spellCommand, documentCommand, parseFlags, refuseUnknownFlags, checkFlagValues, writeFailure, writeText, writeBytes, readFileState } from '../lib/core.mjs';
 import { renderTable, printable } from '../lib/render.mjs';
 
 describe('cli');
@@ -538,6 +538,18 @@ test('the run a summary names for the pages left fetches them, and nothing is pa
     const second = run('research.mjs', again, { root, env: account.env });
     assert.equal(second.status, 0, `${name}: ${second.all}`);
     assert.deepEqual(account.asked().slice(paid), left.map((url) => ['scrape', url]), `${name}: asked for the pages left, and for nothing else`);
+  }
+});
+
+// Fable's review, 2026-12-24, F-8: a run whose every page failed ended by telling the operator to rewrite its Findings; it wrote none.
+test('the next step of a run is to rewrite its Findings only where it collected a page', () => {
+  for (const [pages, collected] of [[['breaks'], 0], [['breaks', 'limits'], 1]]) {
+    const root = project(`${collected} page(s) collected`);
+    fs.writeFileSync(path.join(root, 'research', 'plan.json'), JSON.stringify({ topic: 'next step', depth: 'quick', maxScrapes: 4, refreshDays: 30, limit: 4, perQuery: 1, prefer: [], queries: [], urls: pages.map((page) => `https://docs.example.com/${page}`) }));
+    const r = run('research.mjs', ['--transport', 'firecrawl-cli'], { root, env: countingAccount().env });
+    assert.equal(r.status, 0, r.all);
+    assert.match(r.out, new RegExp(`^collected +${collected}$[^]*^failed +1$`, 'm'), r.all);
+    assert.equal(/Next: rewrite each auto-extracted Finding/.test(r.out), collected > 0, r.all);
   }
 });
 
@@ -2031,6 +2043,8 @@ test('a flag given a bad value, or none, is refused before anything runs', () =>
     ['research.mjs', ['--dry-run', '--only'], /--only needs a value/],
     ['install-hooks.mjs', ['--dry-run', '--mode', 'block'], /--mode must be one of/],
     ['install-hooks.mjs', ['--dry-run', '--role'], /--role needs a value/],
+    ['install-hooks.mjs', ['--dry-run', '--approve', 'true'], /--approve must be one of on, off/],
+    ['install-hooks.mjs', ['--dry-run', '--approve'], /--approve needs a value/],
     ['new-project.mjs', [path.join(tempDir('fp-value-np-'), 'p'), '--topic'], /--topic needs a value/],
     ['evidence-context.mjs', ['--all', '--limit', 'abc'], /--limit must be a whole number/],
     ['evidence-context.mjs', ['--unknown'], /--unknown needs a value/],
@@ -3046,6 +3060,10 @@ test('new-project and install name a refused write, exit 2, and print no stack',
   const home = tempDir('fp-refused-home-');
   writeRefused(run('install.mjs', [], { root: home, env: { HOME: home, USERPROFILE: home, FETCHPROOF_HOME: path.join(blocker, 'kit'), FETCHPROOF_CONFIG: path.join(home, 'c.json') } }),
     'install.mjs', 'a-file');
+  // A file where ~/.claude belongs: no skill is there to have been edited, and the write that meets the file names it.
+  fs.writeFileSync(path.join(home, '.claude'), 'a file where a folder is needed\n');
+  writeRefused(run('install.mjs', [], { root: home, env: { HOME: home, USERPROFILE: home, FETCHPROOF_HOME: path.join(home, '.agents', 'fetchproof'), FETCHPROOF_CONFIG: path.join(home, 'c.json') } }),
+    'install.mjs', 'move .claude out of the way');
 });
 
 // Found 2026-09-30 (break-test): a dangling ~/.agents symlink made install's recursive
@@ -3115,6 +3133,29 @@ test('a legal long name still writes, and a name that is too long is a named ref
     assert.equal(fs.readFileSync(file, 'utf8'), 'body\n', `a ${Buffer.byteLength(name)}-byte name the filesystem accepts was refused`);
   }
   assert.deepEqual(fs.readdirSync(dir).filter((f) => f.includes('.tmp-')), [], 'a scratch file was left behind');
+});
+
+// The review from six points of view (2026-12-24), F-9: a path that runs through a file is ENOTDIR on Linux and macOS, ENOENT on
+// Windows, and the reader took the first for a file another program holds: with a FILE named research/raw, research.mjs said to run
+// again once the ledger could be read. Nothing is there on either, and the refused write names the file and says to move it.
+test('a path that runs through a file reads as nothing there, and the refused write names that file and says to move it', () => {
+  const root = tempDir('fp-through-a-file-');
+  const raw = path.join(root, 'research', 'raw');
+  writeText(raw, 'blocker\n');
+  const ledger = path.join(raw, '.fetches.jsonl');
+  assert.deepEqual(readFileState(ledger), { absent: true }, 'as this platform answers it');
+  const real = fs.statSync;
+  fs.statSync = function notAFolder(p, ...rest) {
+    if (path.resolve(String(p)) === ledger) throw Object.assign(new Error('ENOTDIR: not a directory'), { code: 'ENOTDIR' });
+    return real.call(this, p, ...rest);
+  };
+  try { assert.deepEqual(readFileState(ledger), { absent: true }, 'as Linux and macOS answer it'); } finally { fs.statSync = real; }
+  const refused = (code, at) => writeFailure(Object.assign(new Error(code), { code, syscall: 'mkdir', path: at }), root);
+  const shown = path.join('research', 'raw');
+  assert.equal(refused('EEXIST', raw), `could not write ${shown}: EEXIST (something already exists where a folder should be: move ${shown} out of the way).`);
+  assert.equal(refused('ENOTDIR', path.join(raw, 'a', 'b')),
+    `could not write ${path.join(shown, 'a', 'b')}: ENOTDIR (a file is where a folder should be: move ${shown} out of the way).`);
+  assert.equal(refused('EEXIST', path.join(root, 'research')), 'could not write research: EEXIST (something already exists where a folder should be).', 'a folder is not a file in the way');
 });
 
 test('a missing directory counts as a refused write only for mkdir, not for a missing source', () => {
@@ -3417,6 +3458,30 @@ test('install-hooks registers the edit hook by the posture it leaves, and its dr
   assert.equal(open.status, 0, open.all);
   assert.equal(hook().length, 1);
   assert.deepEqual(Object.keys(hook()[0]).sort(), ['command', 'type']);
+});
+
+// The review from six points of view (2026-12-24), F-1 (ADR-0298): the edit gate's approval is set as its mode is, by a flag, and saved in
+// every run that names it, as the role and the posture are - beside --git-only and --uninstall too, which drop a mode.
+test('install-hooks --approve saves the edit gate\'s approval whatever the run installs, and a dry run saves nothing', () => {
+  const home = tempDir('fp-approve-home-');
+  const root = tempDir('fp-approve-cwd-');
+  const config = path.join(home, '.agents', 'fetchproof.config.json');
+  const env = { HOME: home, USERPROFILE: home, FETCHPROOF_HOME: path.join(home, '.agents', 'fetchproof'), FETCHPROOF_CONFIG: '',
+    FETCHPROOF_INSTALL_STATE: path.join(home, 'install.json'), GIT_CONFIG_GLOBAL: path.join(home, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
+  const told = (...args) => run('install-hooks.mjs', args, { root, env });
+  const held = () => (fs.existsSync(config) ? JSON.parse(fs.readFileSync(config, 'utf8')).editGate : null);
+  assert.match(told('--dry-run', '--approve', 'on').out, /^would set editGate\.approve: on$/m);
+  assert.equal(held(), null, 'a dry run wrote the machine config');
+  const on = told('--approve', 'on', '--git-only');
+  assert.match(on.out, /^editGate\.approve: on$/m, on.all);
+  assert.match(on.out, /^approve {9}on - Claude Code does not ask before an edit the gate has no objection to, below the folder it works in or in a git repository$/m, on.all);
+  assert.deepEqual(held(), { approve: true });
+  told('--mode', 'hard-block', '--edit-only');
+  assert.deepEqual(held(), { approve: true, mode: 'hard-block' }, 'a run that names the mode alone changed the approval');
+  const elsewhere = run('install-hooks.mjs', ['--approve', 'on', '--git-only'], { root, env: { ...env, FETCHPROOF_CONFIG: path.join(home, 'c.json') } });
+  assert.match(elsewhere.out, /^approve {9}on, but approves nothing: it counts only in .+, beside the kit, and the environment names another config$/m, elsewhere.all);
+  assert.match(told('--approve', 'off', '--uninstall').out, /^editGate\.approve: off$/m);
+  assert.deepEqual(held(), { approve: false, mode: 'hard-block' });
 });
 
 test('collect-remote refuses line breaks in queries and URLs before asking for a token', () => {

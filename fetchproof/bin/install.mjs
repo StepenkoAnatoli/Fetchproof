@@ -4,7 +4,7 @@
 import path from 'node:path';
 import { parseFlags, refuseUnknownFlags, checkFlagValues, writeFailure, spellCommand, tolerateClosedStdout } from '../lib/core.mjs';
 import { deploy } from '../lib/installer.mjs';
-import { machineRole, configPath, KIT_HOME } from '../lib/machine.mjs';
+import { machineRole, configPath, skillLocations, KIT_HOME } from '../lib/machine.mjs';
 import { KIT_ROOT } from '../lib/scaffold.mjs';
 import { heading, printableLine } from '../lib/render.mjs';
 
@@ -28,6 +28,8 @@ if (flags.help) {
 Overwrites by default: a stale deployed copy silently defeats an update. Files a past
 version shipped are pruned, because a copy-over deploy never removes anything. A folder
 that holds other files and no kit is refused, and nothing in it is touched (ADR-0111).
+A skill you edited is left as it is and named; rename or remove its folder, then run
+this again, to get the kit's.
 `);
   process.exit(0);
 }
@@ -48,8 +50,9 @@ try {
 
 const UNBOUND = 'its project is there and the skill folder is not';
 const KEPT = 'kept in the bound projects, in case it is a drive or share that comes back';
-// A project's research-first copy is protocol text it chose to edit; --into replaces it on request.
-const leftBecause = (target) => (path.basename(target) === 'research-first'
+// A project's research-first copy is protocol text it chose to edit; --into replaces it on request. A personal one is as a set skill is.
+const personal = skillLocations();
+const leftBecause = (target) => (path.basename(target) === 'research-first' && !personal.includes(target)
   ? 'this project edited its copy of the skill since the kit wrote it. To take the kit\'s: install --into that project'
   : 'a skill of the same name that is not the kit\'s, or the kit\'s copy edited since it was deployed. Rename or remove it, then run install again, to get the kit\'s.');
 

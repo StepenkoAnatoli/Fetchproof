@@ -7,7 +7,9 @@ private IPC measurement channel and rejection of a new public measurement interf
 remain in force. No public flag, configuration key, request/result field or persisted
 format is added under ADR-0117. Amended by ADR-0237 (2026-11-09; decision 1, last
 sentence: a scaffolding or preparation failure acquires the reservation and settles it at 0),
-and again (2026-11-10; decision 3: a refusal before the first provider call keeps a pause too).
+and again (2026-11-10; decision 3: a refusal before the first provider call keeps a pause too);
+and by ADR-0300 (2026-12-24; decisions 1 to 4: the searches a request can pay for are reserved
+and settled beside its pages, by the same rules).
 
 ## Context
 

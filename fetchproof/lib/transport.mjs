@@ -14,6 +14,7 @@ import * as serpapi from './serpapi.mjs';
 import * as searxng from './searxng.mjs';
 import browser from './browser-transport.mjs';
 import { loadConfig, unfilledReference } from './machine.mjs';
+import { FREE_SEARCH_PROVIDERS } from './runtime.mjs';
 
 export const TRANSPORTS = Object.freeze({
   'firecrawl-cli': firecrawl,
@@ -318,6 +319,19 @@ export function selectSearch({ explicit = '', env = process.env, config = null, 
     searchOnly: false,
     sameAsFetch: true,
   };
+}
+
+/**
+ * How many providers that may charge for a search a run on this machine asks each of its queries, told without starting one: a
+ * Firecrawl CLI that is there counts as logged in, since only asking it says otherwise (ADR-0300). 0 where none can be chosen:
+ * the run refuses then, before it searches.
+ */
+export function paidSearchers(env = process.env) {
+  try {
+    const installed = Boolean(firecrawl.resolveProgramPath(undefined, env));
+    const { search } = selectTransport({ env, probe: () => ({ installed, authenticated: true }) });
+    return (search.adapters ?? [search.adapter]).filter((adapter) => !FREE_SEARCH_PROVIDERS.includes(adapter.name)).length;
+  } catch { return 0; }
 }
 
 /** The fetch side: what `selectTransport` has always returned. */

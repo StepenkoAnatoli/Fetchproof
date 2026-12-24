@@ -15,7 +15,8 @@ function fixture() {
   const base = tempDir('fp-reservation-');
   const home = path.join(base, 'home');
   fs.mkdirSync(home);
-  const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
+  // A free search route is named: chosen by the machine, a Firecrawl CLI on its PATH had the same request reserve a paid search.
+  const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, FETCHPROOF_TRANSPORT: 'http-keyless',
     HOME: home, USERPROFILE: home, APPDATA: home, FETCHPROOF_CONFIG: path.join(home, 'config.json') };
   saveAutoCollect({ mode: 'auto', perRequestPages: 1, dailyPages: 1 }, env);
   const projects = ['first', 'other'].map((name) => {
@@ -198,6 +199,107 @@ test('settlement preserves a distinct pause and pauses an over-cap cross-day com
   settleCollection(crossing, 1, '', env);
   assertEqual(readAutoCollect(env).spent.pages, 2, 'cross-day completion erased today\'s charge');
   assert(readAutoCollect(env).paused, 'an over-cap completion resumed unattended');
+});
+
+// Fable's review, 2026-12-24, F-12 (ADR-0300): eight requests that found nothing asked 40 paid searches in one check, and the meter,
+// which counted pages alone, stood at 0.
+test('the searches of a run are reserved, charged as asked, and held to the day\'s own limit, beside its pages', () => {
+  const { env } = fixture();
+  saveAutoCollect({ perRequestPages: 4, dailyPages: 20, dailySearches: 12 }, env);
+  const spent = () => { const { pages, searches } = readAutoCollect(env).spent; return [pages, searches]; };
+  const settled = (pages, searches, measured, asked) => { const r = reserveCollection(pages, 'a run in flight', env, searches); settleCollection(r, measured, '', env, asked); return r; };
+  const first = reserveCollection(4, 'a run in flight', env, 10);
+  assert.deepEqual(spent(), [4, 10], 'the searches were not charged before the run');
+  settleCollection(first, 1, '', env, 3);
+  settleCollection(first, 1, '', env, 3);
+  assert.deepEqual(spent(), [1, 3], 'the unused searches were not given back, once');
+  let refusal;
+  try { reserveCollection(1, 'a run in flight', env, 10); } catch (err) { refusal = err; }
+  assertEqual(refusal?.status, 409, refusal?.message);
+  assert(/the daily search allowance/.test(refusal.message), refusal.message);
+  assert.deepEqual([spent(), readAutoCollect(env).paused], [[1, 3], ''], 'a refused reservation charged or paused');
+  settled(1, 9, 1, null);
+  assert.deepEqual(spent(), [2, 12], 'searches nobody reported were given back');
+  settled(1, 0, 1, 0);
+  assert.deepEqual(spent(), [3, 12], 'a run that asks none was held back, or charged');
+  saveAutoCollect({ dailySearches: 13 }, env);
+  settled(1, 1, 1, 4);
+  settled(1, 0, 1, 0);
+  assert.deepEqual([spent(), readAutoCollect(env).paused], [[5, 16], ''], 'searches over the reservation were lost, or paused the queue, or held back a run that asks none');
+  // Over midnight the day it ends pays what was asked, yesterday's reservation is not taken from it, and searches over the limit pause nothing.
+  saveAutoCollect({ dailySearches: 30 }, env);
+  const crossing = reserveCollection(2, 'a run in flight', env, 5);
+  crossing.day = '2000-01-01';
+  const meter = JSON.parse(fs.readFileSync(autoCollectPath(env), 'utf8'));
+  writeJson(autoCollectPath(env), { ...meter, dailySearches: 6, spent: { day: today(), pages: 1, searches: 6 } });
+  settleCollection(crossing, 2, '', env, 5);
+  assert.deepEqual([spent(), readAutoCollect(env).paused], [[3, 11], '']);
+  // A meter a kit before ADR-0300 wrote counts none, and has the default limit.
+  writeJson(autoCollectPath(env), { mode: 'auto', perRequestPages: 1, dailyPages: 1, intervalMinutes: 5, topicsFolder: '', spent: { day: today(), pages: 1 }, paused: '', trustedResults: {} });
+  const old = readAutoCollect(env);
+  assert.deepEqual([old.problem, old.spent.searches, old.settings.dailySearches], ['', 0, 30]);
+  // A reservation that names none charges none, and the meter it writes can be read.
+  settleCollection({ day: today(), pages: 0, pauseReason: 'a caller from before', settled: false }, 0, '', env);
+  assert.deepEqual([spent(), readAutoCollect(env).problem], [[1, 0], '']);
+});
+
+/** A project whose requests ask five searches each, on the provider `route` names. */
+function searching(route, ids, settings = {}) {
+  const { env, projects: [dir] } = fixture();
+  env.FETCHPROOF_TRANSPORT = route;
+  saveAutoCollect({ perRequestPages: 4, dailyPages: 100, ...settings }, env);
+  const folder = path.join(dir, 'research/requests');
+  fs.rmSync(path.join(folder, 'attempt.json'));
+  const write = (id, fields) => fs.writeFileSync(path.join(folder, `${id}.json`), JSON.stringify({ fact: `Offline fact ${id}`, blocks: 'the daily limit', ...fields }));
+  for (const id of ids) write(id, { queries: [1, 2, 3, 4, 5].map((n) => `offline query ${id} ${n}`) });
+  return { env, dir, folder, write };
+}
+const accounted = (fields) => ({ type: 'fetchproof-accounting', spent: 0, stoppedOn: '', ...fields });
+
+test('requests over the day\'s paid searches wait for the next day and say so; those that need none go on, and a free provider\'s all run', async () => {
+  const ids = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => `q-${n}`);
+  // The sixth run asks two more than it could: the day ends over its limit, which holds back no request that asks none.
+  for (const [route, runs, searches] of [['firecrawl-cli', 6, 32], ['http-keyless', 8, 0]]) {
+    const { env, dir, write } = searching(route, ids);
+    write('z-page', { urls: ['https://93.184.216.34/limits'] });
+    const ran = [];
+    const queue = offlineQueue(env, dir, (command, args, options) => {
+      assertEqual(options.env.FETCHPROOF_ACCOUNTS_SEARCHES, '1', 'the child was not told that its searches are counted');
+      ran.push(path.basename(args[2], '.plan.json'));
+      return Promise.resolve({ code: 0, output: 'offline research stand-in', accounting: accounted({ searches: route !== 'firecrawl-cli' || ran.at(-1) === 'z-page' ? 0 : ran.length === 6 ? 7 : 5 }) });
+    });
+    let status = await queue.cycle();
+    assert.deepEqual(ran, [...ids.slice(0, runs), 'z-page'], route);
+    assert.deepEqual([status.spent.searches, status.paused], [searches, ''], route);
+    assert.deepEqual(status.requests.filter((r) => r.status === 'waiting').map((r) => [r.id, r.detail]),
+      ids.slice(runs).map((id) => [id, 'today\'s cap: 32 of 30 paid search(es) used or reserved, this needs up to 5']), route);
+    const meter = JSON.parse(fs.readFileSync(autoCollectPath(env), 'utf8'));
+    writeJson(autoCollectPath(env), { ...meter, spent: { ...meter.spent, day: '2000-01-01' } });
+    status = await queue.cycle();
+    assert.deepEqual(ran.slice(runs + 1), ids.slice(runs), `${route}: the requests that waited did not run the next day`);
+  }
+});
+
+test('each way a run ends charges the searches it says it asked, or all it could have asked where it does not say', async () => {
+  for (const [name, run, charged, paused] of [
+    ['it asked three of its five', { code: 0, accounting: accounted({ searches: 3 }) }, 3, /^$/],
+    ['a report with no count of them', { code: 0, accounting: accounted({}) }, 5, /^$/],
+    ['more than it could ask', { code: 0, accounting: accounted({ searches: 9 }) }, 9, /^$/],
+    ['no report', { code: 1, accounting: null, accountingError: 'missing collection accounting message' }, 5, /4 page\(s\) and 5 paid search\(es\) reserved for the daily cap, actual spend unknown/],
+    ['the credits ran out', { code: 2, accounting: accounted({ spent: 1, stoppedOn: 'firecrawl-cli', searches: 2 }) }, 2, /^credits ran out on firecrawl-cli/],
+    ['refused after its searches', { code: 2, accounting: accounted({ searches: 5 }) }, 5, /^research\.mjs refused before it paid for a page .*; 5 paid search\(es\) were charged, and/],
+    ['refused before anything', { code: 2, accounting: accounted({ searches: 0 }) }, 0, /^research\.mjs refused before it paid for a page .*; nothing was charged, and/],
+    ['refused after a page', { code: 2, accounting: accounted({ spent: 1, searches: 4 }) }, 4, /; 1 page\(s\) and 4 paid search\(es\) were charged, and/],
+    ['interrupted', { code: null, timedOut: true, accounting: accounted({ spent: 1, searches: 4 }) }, 4, /; 1 page\(s\) and 4 paid search\(es\) measured this attempt/],
+  ]) {
+    const { env, dir } = searching('firecrawl-cli', ['q-1']);
+    let during;
+    const status = await offlineQueue(env, dir, () => { during = readAutoCollect(env); return Promise.resolve({ output: 'offline research stand-in', ...run }); }).cycle();
+    assertEqual(during?.spent.searches, 5, `${name}: its searches were not reserved before it started`);
+    assert(during.paused.includes('; 4 page(s) and 5 paid search(es) reserved for the daily cap.'), during.paused);
+    assertEqual(status.spent.searches, charged, name);
+    assert(paused.test(status.paused), `${name}: ${status.paused}`);
+  }
 });
 
 function offlineQueue(env, project, research, { preflight = () => {} } = {}) {

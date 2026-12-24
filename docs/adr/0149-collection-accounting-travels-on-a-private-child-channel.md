@@ -8,7 +8,9 @@ added. ADR-0010's collector boundary and ADR-0129's operator decision remain in 
 Amended by ADR-0237 (2026-11-09; decision 1: the report is also sent, a measured 0, when
 research.mjs refuses before its first provider call), and again (2026-11-10; decision 4:
 such a refusal pauses the queue in research.mjs's words); and by ADR-0252 and ADR-0237
-(2026-11-13; decision 4: a refusal after a paid page pauses the queue too).
+(2026-11-13; decision 4: a refusal after a paid page pauses the queue too); and by ADR-0300
+(2026-12-24; decisions 1 and 2: a fourth field, `searches`, where the collector says it reads
+it, and `decompose.mjs` sends the report too).
 
 ## Context
 
@@ -44,7 +46,8 @@ claimed for every Node version.
    exactly the three fields, the fixed type, a nonnegative safe integer no larger than
    the admitted allowance, and a bounded single provider name. A missing, malformed,
    duplicate or over-allowance report is unmeasured. Human output and exit zero cannot
-   replace that report. The exported historical summary parsers remain compatible but
+   replace that report. *(Amended by ADR-0300, 2026-12-24: or those three and `searches`, a
+   nonnegative safe integer, which no allowance bounds.)* The exported historical summary parsers remain compatible but
    no longer control accounting or pauses.
 3. An unmeasured attempt reserves its remaining admitted page allowance against the
    existing daily meter and pauses the queue. On continuation, earlier measured pages

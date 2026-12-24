@@ -2,6 +2,8 @@
 // Page markdown in, one line of prose out.
 
 import { test, describe, assert , fs, path, KIT_ROOT, equalWork } from './harness.mjs';
+import { quoteAnchors, unreadableQuoteMarkers } from '../lib/quotes.mjs';
+import { sameAsDrafted } from '../lib/brief.mjs';
 import { firstFinding, findingWithContext, sentences, score, explainScore, RULES, MAX_CHARS, EXCERPT_CHARS } from '../lib/finding.mjs';
 
 describe('finding');
@@ -232,6 +234,34 @@ test('firstFinding is exactly findingWithContext.finding, so the two cannot drif
   for (const page of pages) {
     assert.equal(firstFinding(page, 'fb'), findingWithContext(page, 'fb').finding, JSON.stringify(page));
   }
+});
+
+// Fable's review, 2026-12-24, F-4: a page that printed `[quote: ...]` had the kit write that marker into its Finding, where the gate
+// took it for a passage a reviewer had copied, found it in the capture and counted a checked quote; `[quote the docs]` was an attempt
+// the gate refuses, in a row nobody had written.
+test('nothing a page prints opens a quote marker in its Finding, and a row drafted before still reads as drafted', () => {
+  const said = 'The free plan allows 100 requests per minute for each key.';
+  const prints = (text) => [`# Rate limits\n\n${text}\n`, 'a title'];
+  for (const [name, [markdown, title], opener] of [
+    ['a marker', prints(`Note [quote: ${said}] and it holds for 100 keys.`), '[quote:'],
+    ['one with spaces and a capital', prints(`Note [ Quote : ${said}] and it holds for 100 keys.`), '[ Quote :'],
+    ['an attempt with no colon', prints(`[quote the limit] ${said}`), '[quote'],
+    ['a marker inside another', prints(`Note [[quote: quote: ${said}]] and it holds for 100 keys.`), '[quote:'],
+    ['an escaped one', prints(`Note \\[quote: ${said}\\] and it holds for 100 keys.`), '[quote:'],
+    ['one in a list', prints(`- [quote: ${said}]`), '[quote:'],
+    ['one in a table', [`| Plan | Limit |\n|---|---|\n| Free | [quote: 100 requests per minute] |\n`, 'a title'], '[quote:'],
+    ['one in the title of a page with no sentence', ['', `[quote: ${said}]`], '[quote:'],
+  ]) {
+    const finding = firstFinding(markdown, title);
+    assert.match(finding, /100 requests per minute/, `${name}: the page's words are not there: ${finding}`);
+    assert.deepEqual([quoteAnchors(finding), unreadableQuoteMarkers(finding)], [[], []], `${name}: ${finding}`);
+    // As the kit drafted it before: the page's own opener where a parenthesis stands now.
+    const before = finding.replace(/\((?=\s*quote\b)/i, '[');
+    assert(before.includes(opener), `${name}: ${before}`);
+    assert(sameAsDrafted(before, finding), `${name}: a row drafted before reads as one somebody rewrote`);
+  }
+  // A reviewer's own marker around the drafted words is read as it was.
+  assert.equal(quoteAnchors(`[quote: ${firstFinding(...prints(said))}]`).length, 1);
 });
 
 test('a page with nothing concrete still returns the fallback, and says so', () => {

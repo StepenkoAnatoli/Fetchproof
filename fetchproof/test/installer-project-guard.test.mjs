@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import { test, describe, assert, tempDir, fs, path, KIT_ROOT, requireSymlink } from './harness.mjs';
 import { writeText } from '../lib/core.mjs';
-import { deploy } from '../lib/installer.mjs';
+import { deploy, deployedDrift, driftNote } from '../lib/installer.mjs';
 
 describe('installer project guard');
 
@@ -22,7 +22,8 @@ function fixture() {
   writeText(path.join(kitHome, 'README.md'), '# old kit\n');
   writeText(path.join(kitHome, 'bin', 'gate.mjs'), '// old kit\n');
   writeText(path.join(kitHome, 'orphan.txt'), 'must not be pruned on refusal\n');
-  writeText(path.join(personal, 'research-first', 'SKILL.md'), '# old personal skill\n');
+  // As an older install left them: the personal copy is the deployed kit's own, and no hash of it is recorded.
+  for (const skill of [path.join(kitHome, 'skill'), path.join(personal, 'research-first')]) writeText(path.join(skill, 'SKILL.md'), '# old personal skill\n');
   writeText(path.join(into, 'notes.txt'), 'unrelated folder\n');
   // A recorded deployment that still holds a kit file permits mirroring (ADR-0111, #327): an
   // unrelated kit-home refusal must not accidentally hide the missing project guard.
@@ -117,6 +118,70 @@ test('each ADR-0006 marker permits binding, including a .git file, and no --into
       assert.equal(fs.readFileSync(path.join(result.bound, 'SKILL.md'), 'utf8'), '# new research-first\n');
     }
   }
+});
+
+// The review from six points of view (2026-12-24), F-13: an install wrote over an edited personal research-first without a word, where it
+// leaves and names an edited set skill. It has the set's rule now (ADR-0146, amended), and a copy nobody edited is still updated: by the
+// deployed kit's own skill where an older install recorded no hash of it, and by the hash from then on.
+test('an edited personal research-first is left and named, and one nobody edited is updated, its hash recorded or not', () => {
+  const f = { ...fixture(), into: '' };
+  const copy = path.join(f.personal, 'research-first');
+  const read = () => fs.readFileSync(path.join(copy, 'SKILL.md'), 'utf8');
+  const recorded = () => JSON.parse(fs.readFileSync(f.state, 'utf8')).skillSetHashes?.[path.resolve(copy)];
+  const edited = '# old personal skill\nmy own line\n';
+  writeText(path.join(copy, 'SKILL.md'), edited);
+  for (const dryRun of [true, false]) {
+    assert.deepEqual(deploy({ ...f, dryRun }).skillConflicts, [copy], `dryRun=${dryRun}: the edited copy is not named`);
+    assert.equal(read(), edited, `dryRun=${dryRun}: the edited copy was written over`);
+  }
+  assert.equal(recorded(), undefined, 'the operator\'s copy was recorded as the kit\'s');
+  const drift = deployedDrift(f);
+  assert.equal(drift.skills.find((s) => s.location === copy).left, true);
+  assert.equal(drift.drifted, 0, 'a copy an install leaves is counted as drift an install would end');
+  writeText(path.join(f.from, 'README.md'), '# newer kit\n');
+  assert.equal(driftNote(deployedDrift(f)), 'kit: 1 stale (e.g. README.md)', 'or is named beside what one would end');
+  // The remedy the words name: the copy moved away, and install again.
+  fs.renameSync(copy, `${copy}-mine`);
+  assert.deepEqual(deploy(f).skillConflicts, []);
+  assert.equal(read(), '# new research-first\n');
+  // By the hash alone: the deployed kit's skill is another.
+  writeText(path.join(f.from, 'skill', 'SKILL.md'), '# research-first v2\n');
+  writeText(path.join(f.kitHome, 'skill', 'SKILL.md'), '# a kit put there another way\n');
+  assert.equal(deployedDrift(f).skills.find((s) => s.location === copy).left, false);
+  assert.deepEqual(deploy(f).skillConflicts, []);
+  assert.equal(read(), '# research-first v2\n', 'a copy nobody edited was not updated');
+  // A copy deployed with a kit that stood elsewhere, no hash recorded: by the home the record names.
+  const elsewhere = path.join(f.home, 'the-kit-before');
+  writeText(path.join(elsewhere, 'skill', 'SKILL.md'), '# from the kit before\n');
+  writeText(path.join(copy, 'SKILL.md'), '# from the kit before\n');
+  writeText(f.state, JSON.stringify({ kitHome: elsewhere, skills: [] }));
+  assert.deepEqual(deploy(f).skillConflicts, []);
+  assert.equal(read(), '# research-first v2\n');
+  // And with the record gone, by the kit that is there.
+  writeText(path.join(f.from, 'skill', 'SKILL.md'), '# research-first v3\n');
+  writeText(f.state, JSON.stringify({ skills: [] }));
+  assert.deepEqual(deploy(f).skillConflicts, []);
+  assert.equal(read(), '# research-first v3\n');
+  // One that cannot be read is no edit, and refuses the deploy before anything is written.
+  fs.renameSync(path.join(copy, 'SKILL.md'), path.join(copy, 'SKILL.old.md'));
+  fs.mkdirSync(path.join(copy, 'SKILL.md'));
+  assert.equal(deployedDrift(f).skills.find((s) => s.location === copy).left, false, 'a copy an install refuses over is said to be left');
+  const before = deploymentState(f);
+  for (const dryRun of [true, false]) {
+    const result = deploy({ ...f, dryRun });
+    assert.equal(result.ok, false);
+    assert.ok(result.refused.includes(path.join(copy, 'SKILL.md')) && result.refused.includes('No deployment files were changed'), result.refused);
+  }
+  assert.deepEqual(deploymentState(f), before);
+});
+
+test('install says of an edited personal research-first what it says of a set skill, not to bind a project', () => {
+  const f = fixture();
+  writeText(path.join(f.personal, 'research-first', 'SKILL.md'), '# mine\n');
+  const said = spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'install.mjs'), '--dry-run'], { cwd: f.home, env: f.env, encoding: 'utf8', timeout: 30_000, windowsHide: true });
+  assert.equal(said.status, 0, said.stderr);
+  assert.ok(said.stderr.includes(`would leave ${path.join(f.personal, 'research-first')} as it is: a skill of the same name that is not the kit's, or the kit's `
+    + "copy edited since it was deployed. Rename or remove it, then run install again, to get the kit's."), said.stderr);
 });
 
 // #328: ADR-0006 says re-running install.mjs updates every bound copy. A plain re-run updated the

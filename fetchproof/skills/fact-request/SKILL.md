@@ -45,12 +45,15 @@ beside your request. Pull, and read the result:
   switching transports; the result records the target, unknown, pages spent, and remaining
   allowance. The operator can top up and press Resume, after which the collector continues
   that same request without resetting its page cap.
-- `refused`: its `problems` say why (a page on an internal address, too many pages, a
-  missing field). Fix the request under a new id.
+- `refused`: its `problems` say why (a page on an internal address, too many pages, more
+  paid searches than the collector allows a day, a missing field). Fix the request under a
+  new id.
 - `failed`: its `detail` says why. When no page could be fetched, its `next` says what to
   change - another owner page in `urls`, or a search in `queries`. Edit the request and push
-  it: a changed request is processed again, on the contract row it already has.
-- no result yet: the request is waiting, either for today's cap, for the operator to top up
+  it: a changed request is processed again, on the contract row it already has, and its
+  searches are asked, and paid for, again.
+- no result yet: the request is waiting, either for today's cap on pages or on paid
+  searches, for the operator to top up
   the credits, for the operator to approve a folder for new topics (a `topic` request), or
   for the collector to retry delivery of a previous result.
 

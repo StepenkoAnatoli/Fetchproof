@@ -6,6 +6,9 @@
 // `hookSpecificOutput`, `permissionDecision`, `additionalContext`) are the RUNTIME's
 // protocol, not the kit's vocabulary: the kit does not get to rename them.
 //
+// Where it has no objection it prints nothing and exits 0, and the runtime's own permissions decide
+// (`noObjection`, ADR-0298).
+//
 // It exits 0 and emits the wrapper rather than exiting 2. Exit 2 routes the same as
 // deny with stderr as the reason, but a hook whose JSON fails schema validation used to
 // be treated as a non-blocking error before v2.1.214 - emitting the wrapper is the
@@ -15,7 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { evaluate, isGated, gatedState, unreadableMarker, projectBelowTopState, isPhaseOneEdit, stdinIsReadable } from '../lib/gate.mjs';
-import { loadConfig } from '../lib/machine.mjs';
+import { loadConfig, editApproval, approvalCovers } from '../lib/machine.mjs';
 import { PATHS, REPOSITORY_NAMES, askingGit } from '../lib/core.mjs';
 import { printableLine, printableJson, printsAsTyped } from '../lib/render.mjs';
 
@@ -28,7 +31,7 @@ import { printableLine, printableJson, printsAsTyped } from '../lib/render.mjs';
 // context beside the tool result (:1598, :900), so every ask carries the reason the operator is
 // shown, word for word, after one sentence of fact - the page advises facts in that field, not
 // instructions (:910). That the runtime honours it beside an ask is the document's word, not a
-// live run. An allow carries none - this hook answers every edit in every repository on the
+// live run. An allow carries none - this hook judges every edit in every repository on the
 // machine - and neither does a deny, whose reason the agent reads already.
 const ASKED = 'The Fetchproof edit gate asked the operator to approve this call rather than allowing it, '
   + 'and showed the operator this reason:';
@@ -48,12 +51,19 @@ function emit(decision, reason) {
   process.exit(0);
 }
 
+// No objection: "Exit code 0 with no output means the hook has no decision to report, so the tool call continues through the
+// normal permission flow" (docs/decisions/2026-11-09-edit-hook-on-failure/research/raw/2026-11-09-hooks-reference-claude-code-docs-claude-20106b0f.md:460,
+// and the live page on 2026-12-24). It answered `allow` instead, which skips the operator's permission prompt: with the kit installed,
+// Claude Code no longer asked before an edit in any folder, its own settings and this gate's files among them (the review from six
+// points of view, 2026-12-24, F-1; ADR-0298).
+const noObjection = () => process.exit(0);
+
 // Started from a terminal, with nothing piped in, there is no payload: reading would wait for an
 // end of file that never comes (break-test PR #185, 2026-10-01 - alive with no output ten seconds
 // later on a held pty). The same question bin/gate.mjs asks; a terminal carries nothing to judge.
 if (!stdinIsReadable()) {
   process.stderr.write('edit gate: stdin is a terminal, so there is no payload to judge - allowing\n');
-  emit('allow', 'the edit gate was started from a terminal with no payload on stdin, and did not judge');
+  noObjection();
 }
 
 // The machine's posture decides what a gate does when it cannot judge (ADR-0020), and the edit
@@ -64,7 +74,7 @@ if (!stdinIsReadable()) {
 const failOpen = () => loadConfig().failOpen !== false;
 const failClosed = (why) => {
   const mode = loadConfig().editGate.mode;
-  if (mode === 'off') emit('allow', `the edit gate is off (editGate.mode=off); ${why}`);
+  if (mode === 'off') noObjection();
   emit(mode === 'hard-block' ? 'deny' : 'ask', `Research gate: ${why}, and this machine is fail-closed `
     + '(failOpen: false), so the edit is not allowed unjudged.');
 }
@@ -87,7 +97,7 @@ try {
   // passing gate, in whichever project the file is.
   if (failOpen()) {
     process.stderr.write(`edit gate: unparsed payload (${printableLine(err.message)}) - allowing\n`);
-    emit('allow', 'the edit gate could not read this payload and did not judge it');
+    noObjection();
   }
   process.stderr.write(`edit gate: unparsed payload (${printableLine(err.message)}) - not allowing (failOpen: false)\n`);
   // V8's message quotes the payload, the call's own text - an edit's content among it - so it prints as one line of
@@ -195,7 +205,7 @@ function cannotTell(dir, state, said = null) {
   const why = printableLine(said ?? `the edit gate could not tell whether ${dir} is a gated project (${unreadableMarker(state)})`);
   if (failOpen()) {
     process.stderr.write(`edit gate: ${why} - allowing\n`);
-    emit('allow', `${why}, so it could not judge this call`);
+    noObjection();
   }
   process.stderr.write(`edit gate: ${why} - not allowing (failOpen: false)\n`);
   return failClosed(why);
@@ -318,18 +328,32 @@ const unsure = placed.find((t) => t.unsure)?.unsure ?? null;
 const FILE_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
 const namesTool = typeof payload.tool_name === 'string' && payload.tool_name !== '';
 const unnamed = !targets.length && (!namesTool || FILE_TOOLS.includes(payload.tool_name));
-function cannotName(reason) {
+function cannotName() {
   const why = namesTool
     ? `this ${payload.tool_name} call names no file (no tool_input.file_path or notebook_path), so the edit gate cannot tell which file it edits`
     : 'this call names no tool and no file (no tool_name, no tool_input.file_path or notebook_path), so the edit gate cannot tell which file it edits';
   if (failOpen()) {
     process.stderr.write(`edit gate: ${why} - allowing\n`);
-    emit('allow', `${why}; judged by the cwd: ${reason}`);
+    noObjection();
   }
   process.stderr.write(`edit gate: ${why} - not allowing (failOpen: false)\n`);
   return failClosed(why);
 }
-const allow = (reason) => (unsure ? cannotTell(unsure.dir, unsure.state, unsure.why) : unnamed ? cannotName(reason) : emit('allow', reason));
+// `editGate.approve` (ADR-0298) answers `allow` for a call whose every file was judged here and is one an approval covers: a project's,
+// and none that decides permissions or the gates. Not in a project whose own switch is off, and not where any of it cannot be told.
+// The kit is the one this hook's registration names, as it is spelled there.
+function approves() {
+  try {
+    return targets.length > 0 && editApproval(path.resolve(process.argv[1], '..', '..')) === '' && !placed.some((t) => (t.guards ?? []).some(offSwitched))
+      && targets.every((file) => approvalCovers(file, { cwd }));
+  } catch { return false; }
+}
+const allow = (reason) => {
+  if (unsure) cannotTell(unsure.dir, unsure.state, unsure.why);
+  if (unnamed) cannotName();
+  if (approves()) emit('allow', reason);
+  noObjection();
+};
 
 // research/raw/ is written by the collector and nothing else: captures and the ledger are
 // fetched, never typed (AGENTS.md), and a ledger line forged with a correct hash and chain
@@ -372,18 +396,18 @@ try {
 } catch (err) {
   if (failOpen()) {
     process.stderr.write(`edit gate: internal error (${printableLine(err.message)}) - allowing\n`);
-    emit('allow', 'the edit gate failed and did not judge this call');
+    noObjection();
   }
   process.stderr.write(`edit gate: internal error (${printableLine(err.message)}) - not allowing (failOpen: false)\n`);
   failClosed(`the edit gate failed (${printableLine(err.message)}) and could not judge this call`);
 }
 
-// The verdict's reason prints as one line of `printableLine` wherever this hook hands it on - an allow's, the one an `off`
-// mode passes over, the one below - as it does on the commit gate's lines (ADR-0218, amended).
+// The verdict's reason prints as one line of `printableLine` wherever this hook hands it on - an allow's, the one below - as
+// it does on the commit gate's lines (ADR-0218, amended).
 if (verdict.allow) allow(printableLine(verdict.reason));
 
 const mode = loadConfig().editGate.mode;
-if (mode === 'off') emit('allow', `the edit gate is off (editGate.mode=off); the verdict was: ${printableLine(verdict.reason)}`);
+if (mode === 'off') noObjection();
 
 // Named when it is not where the agent stands: the verdict, and its fix, are that project's. The reason, its fix and its
 // findings quote what the gate judged - a finding's detail the files it read - and the runtime shows them to the operator

@@ -11,7 +11,7 @@ import { runDoctor, machineHealth, gateHealth, editGateState, scanForSecrets } f
 import * as doctorLib from '../lib/doctor.mjs';
 import { installEditGate, removeEditGate, installCommitGate, removeCommitGate, settingsState, retiredRepairNote, MATCHER } from '../lib/installer.mjs';
 import * as installerLib from '../lib/installer.mjs';
-import { EDIT_GATE_HOOK, RETIRED_EDIT_GATE_HOOKS, KIT_HOME, hooksPath, previousHooksPath, collectionPolicy, posture } from '../lib/machine.mjs';
+import { DEFAULTS, saveConfig, EDIT_GATE_HOOK, RETIRED_EDIT_GATE_HOOKS, KIT_HOME, hooksPath, previousHooksPath, collectionPolicy, posture } from '../lib/machine.mjs';
 import { GATE_REST_S } from '../lib/gate.mjs';
 
 describe('doctor');
@@ -425,6 +425,28 @@ test('a non-posture key with the wrong type is named by doctor, with what it sho
   assert.match(about('transport'), /"transport" is present and not a string \(one of firecrawl-cli, http-keyless, browser\)/);
   assert.match(about('transport'), /default/);
   assert.ok(named.every((f) => f.fix.includes(configFile)));
+});
+
+// The review from six points of view (2026-12-24), F-7: `failopen` and three more misspelled keys left a machine its operator had made
+// strict on the defaults, and doctor said READY (ADR-0180, amended). Every key the defaults hold and a retired one is known, whatever
+// the kit saves; a name that starts with no letter is a note.
+test('doctor names each config key the kit does not read, with the nearest one it does', () => {
+  const { env, configFile } = machine({});
+  const named = (config) => {
+    writeText(configFile, JSON.stringify(config));
+    return machineHealth({ env, probe: READY }).filter((f) => f.name === 'config-unknown-key');
+  };
+  const says = (key, near) => `${key} is not a key the kit reads, so what it says is not used${near ? ` - ${near} is one` : ''}`;
+  const findings = named({ failopen: false, evidence_policy: 'strict', maxAge: 7, trasnport: 'browser', theme: 'dark', 'editGate.mode': 'off',
+    editGate: { Mode: 'hard-block', aprove: true } });
+  assert.deepEqual(findings.map((f) => f.detail), [says('"failopen"', '"failOpen"'), says('"evidence_policy"', '"evidencePolicy"'), says('"maxAge"', '"maxAgeDays"'),
+    says('"trasnport"', '"transport"'), says('"theme"', ''), says('"editGate.mode"', '"mode" in "editGate"'),
+    says('"Mode" in "editGate"', '"mode" in "editGate"'), says('"aprove" in "editGate"', '"approve" in "editGate"')]);
+  assert.ok(findings.every((f) => f.severity === 'warn' && f.fix.includes(configFile)), 'a misspelled key fails nothing, and its fix names the file');
+  assert.deepEqual(named({ ...DEFAULTS, claudeGate: 'ask', '//': 'x', _note: 'x', $schema: 'x' }), []);
+  // What install-hooks and the panel save is known too.
+  saveConfig({ role: 'builder', failOpen: true, serpapiKey: 'x', editGate: { mode: 'ask', approve: false } }, env);
+  assert.deepEqual(named(readJson(configFile)), []);
 });
 
 // #367: a relative FETCHPROOF_CONFIG names a different file from every folder, and git runs
@@ -1270,6 +1292,35 @@ test('doctor shows the edit hook\'s failure fields, and warns when they are not 
   }
 });
 
+// The review from six points of view (2026-12-24), F-1 (ADR-0298): where editGate.approve is on, Claude Code does not ask before an edit
+// the gate has no objection to, so doctor says that it is, or why it approves nothing.
+test('doctor says when the edit gate approves edits, and when a config that says so approves nothing', () => {
+  const root = makeProject();
+  const line = (config, change = () => ({})) => {
+    const m = machine({ config });
+    const env = { ...m.env, FETCHPROOF_HOME: path.join(m.dir, 'fetchproof'), GIT_CONFIG_GLOBAL: path.join(m.dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1', ...change(m) };
+    return find(gateHealth(root, { env, gitPaths: { env, cwd: root }, record: false }), 'gate-edit-approve') ?? null;
+  };
+  const on = line({ editGate: { approve: true } });
+  assert.equal(on.severity, 'info');
+  assert.match(on.detail, /^editGate\.approve is on: Claude Code does not ask before an edit the gate has no objection to, below the folder it works in or in a git repository, but for a file that decides permissions or the gates/);
+  assert.deepEqual([line({}), line({ editGate: { approve: false } }), line({ editGate: { approve: 'true' } })], [null, null, null]);
+  const nothing = 'editGate.approve is on and approves nothing: ';
+  assert.equal(line({ editGate: { approve: true, mode: 'off' } }).detail, `${nothing}editGate.mode is off`);
+  // The config beside the kit alone: a project's settings can set the environment, which names any other.
+  const own = path.join(root, 'fp.json');
+  writeText(own, JSON.stringify({ editGate: { approve: true } }));
+  let beside = '';
+  assert.equal(line({}, (m) => { beside = m.configFile; return { FETCHPROOF_CONFIG: own }; }).detail,
+    `${nothing}it counts only in ${beside}, beside the kit, and the environment names another config`);
+  // The snapshot of a config that no longer parses holds the posture, not this.
+  assert.equal(line({}, (m) => {
+    writeText(`${m.configFile}.last-good`, JSON.stringify({ editGate: { approve: true } }));
+    writeText(m.configFile, '{ "editGate": { "approve": true }');
+    return {};
+  }).detail, `${nothing}the config that says so cannot be read`);
+});
+
 // The phase-2 review of the gates and hooks (2026-11-10), F5: a fail-closed machine that registered the edit hook
 // before ADR-0245 and updates the kit keeps the registration it had - install.mjs deploys the kit and leaves the
 // runtime's settings alone; only install-hooks writes them - and doctor's warning gave a cause that had not
@@ -1920,6 +1971,16 @@ test('doctor inside a bound project compares the project\'s copy and names it wh
   assert.equal(stale?.severity, 'warn', 'the project\'s differing copy was not looked at');
   assert.ok(stale.detail.includes(path.join(skills, 'research-first')), 'the stale copy is not named by path');
   assert.match(stale.fix, /install\.mjs.* --into \./);
+
+  // An edited personal copy is one an install leaves, not a stale one it would refresh (the review from six points of view, 2026-12-24, F-13).
+  const personal = path.join(dir, 'personal');
+  writeText(path.join(dir, 'fetchproof.config.json'), JSON.stringify({ skillRoots: [personal] }));
+  writeText(path.join(personal, 'research-first', 'SKILL.md'), '# mine\n');
+  const mine = runDoctor(project, { env: gitEnv, gitPaths: { env: gitEnv }, probe: READY, record: false }).findings
+    .find((x) => x.name === 'skill' && x.detail.startsWith(path.join(personal, 'research-first')));
+  assert.equal(mine.severity, 'warn');
+  assert.match(mine.detail, /was edited since the kit wrote it, or is not the kit's: an install leaves it as it is/);
+  assert.match(mine.fix, /rename or remove .+install\.mjs/);
 
   // A project that binds nothing gets no project finding at all.
   const unbound = tempDir('fetchproof-unbound-project-');

@@ -766,6 +766,15 @@ export function makeProject(dir = tempDir(), { topic = 'Fixture topic', content 
 }
 
 /**
+ * What the edit gate answered, from a run of its hook: the decision with its reason, or, where it printed nothing - no objection, so the
+ * runtime's own permissions decide (ADR-0298) - the decision `none`, with what it said on stderr as the reason.
+ */
+export function editGateAnswer(run) {
+  assert.equal(run.status, 0, `the edit gate exited ${run.status}: ${run.stderr}`);
+  return run.stdout === '' ? { permissionDecision: 'none', permissionDecisionReason: run.stderr } : JSON.parse(run.stdout).hookSpecificOutput;
+}
+
+/**
  * The argv for a fixture's own corpus commit, immune to the host machine's git config.
  *
  * A scratch repository reads the operator's GLOBAL config unless a command says otherwise,

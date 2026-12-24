@@ -9,7 +9,7 @@ import { collectionPolicy, collectionRefusal } from '../lib/machine.mjs';
 import { selectTransport, TRANSPORT_NAMES, SEARCH_PROVIDER_NAMES, unusedKeyNote } from '../lib/transport.mjs';
 import { decompose, searchSummary, resolveTopic, RECIPE_DIR } from '../lib/decompose.mjs';
 import { UNIVERSAL_DIMENSIONS } from '../lib/dimensions.mjs';
-import { internalRedirectsSetting } from '../lib/runtime.mjs';
+import { internalRedirectsSetting, sendAccounting } from '../lib/runtime.mjs';
 import { printable, printableLine, printableLines, printsAsTyped } from '../lib/render.mjs';
 
 const { flags } = parseFlags(process.argv.slice(2));
@@ -23,6 +23,14 @@ checkFlagValues(flags, {
   limit: { int: true, min: 1 }, 'max-scrapes': { int: true, min: 0 },
 });
 const root = process.cwd();
+// Auto-collect maps a new topic with this command, and is told how many searches that asked of a provider that may charge for one, as
+// research.mjs tells it (ADR-0300): 0 for a refusal before the first. A crash tells it nothing.
+let asked = () => 0;
+let spent = 0;
+async function leave(code) {
+  await sendAccounting({ spent, searches: asked() });
+  process.exit(code);
+}
 // A posture value the transports could not read is said once, at the start (#290): read as
 // the refusal, it is otherwise named only by doctor, and a refusal that says "set it to 1"
 // reads as wrong to an operator who believes they did.
@@ -40,7 +48,7 @@ if (resolved?.error) process.stderr.write(`${printableLines(resolved.error)}\n\n
 // A mismatch is not a usage question: the help would only bury the one line that matters. Nor is a plan.json that cannot
 // be read, and auto-collect records a topic request's failure by the last line printed: it was the help's (round 5 of
 // the phase-2 review of the locks, 2026-11-13, F2).
-if (resolved?.error && (flags.topic || resolved.unreadable)) process.exit(2);
+if (resolved?.error && (flags.topic || resolved.unreadable)) await leave(2);
 
 if (flags.help || resolved?.error) {
   process.stdout.write(`decompose - phase 0: draft research/MAP.md, seeded with the universal checklist.
@@ -66,7 +74,7 @@ if (flags.help || resolved?.error) {
 The ${UNIVERSAL_DIMENSIONS.length} universal dimensions are always seeded. A recipe adds to them; nothing
 replaces them - a recipe that silently dropped legality would be worse than no recipe.
 `);
-  process.exit(flags.help ? 0 : 2);
+  await leave(flags.help ? 0 : 2);
 }
 
 if (flags.recipes) {
@@ -80,7 +88,7 @@ const policy = collectionPolicy();
 if (spends && !policy.mayCollect) {
   // The reason quotes the machine config, one field, as research.mjs prints it.
   process.stderr.write(`${printableLines(collectionRefusal({ ...policy, reason: printableLine(policy.reason) }))}\n`);
-  process.exit(2);
+  await leave(2);
 }
 
 let adapter = null;
@@ -132,7 +140,7 @@ if (spends) {
     // which on Firecrawl spends credits (found 2026-09-30).
     if (chosen.search.notReady) {
       process.stderr.write(`${printableLine(chosen.search.notReady)}\n`);
-      process.exit(2);
+      await leave(2);
     }
     process.stdout.write(`transport: ${chosen.name} - ${chosen.why}\n`);
     process.stdout.write(unusedKeyNote(chosen));
@@ -141,7 +149,7 @@ if (spends) {
     }
   } catch (err) {
     process.stderr.write(`${printableLine(err.message)}\n`);
-    process.exit(2);
+    await leave(2);
   }
 }
 
@@ -158,17 +166,18 @@ try {
     maxScrapes: Number(flags['max-scrapes'] ?? 0),
     dryRun: Boolean(flags['dry-run']),
     force: Boolean(flags.force),
+    onSession: (session) => { asked = () => session.meters().searchesAsked; },
     log: (line) => process.stdout.write(`${printable(line)}\n`),
   });
 } catch (err) {
   const why = writeFailure(err, root);
   if (why) {
     process.stderr.write(`${why}\n`);
-    process.exit(2);
+    await leave(2);
   }
   if (err.code === 'UNKNOWN_RECIPE' || err.code === 'INVALID_RECIPE' || err.code === 'INVALID_BUDGET' || err.code === 'SEARCH_PROVIDER_NOT_READY') {
     process.stderr.write(`${err.message}\n`);
-    process.exit(2);
+    await leave(2);
   }
   // The refusals the kit writes itself - a ledger that cannot record, a held lock, a table
   // no reader reads - are answered as research.mjs answers them: the message and exit 2.
@@ -176,10 +185,11 @@ try {
   if (NAMED_RUN_REFUSALS.has(err?.code)) {
     // The working folder as it is, as research.mjs prints it (ADR-0218, decision 5, amended 2026-11-13).
     process.stderr.write(`decompose: ${printableLines(err.message, { asGiven: printsAsTyped(root) ? [root] : [] })}\n`);
-    process.exit(2);
+    await leave(2);
   }
   throw err;
 }
+spent = result.spent ?? 0;
 
 // A dry run that kept a drafted map has previewed what it came to preview: nothing is wrong (#305).
 if (!result.written && result.preview) {
@@ -188,7 +198,7 @@ if (!result.written && result.preview) {
 }
 if (!result.written) {
   process.stderr.write(`${result.reason}\n`);
-  process.exit(1);
+  await leave(1);
 }
 
 // Printed before the "next, this part is yours" paragraph, because that paragraph reads the
@@ -206,3 +216,4 @@ topic-specific subtopics where the checklist is not enough. Then write the unkno
 research/DISCOVERY.md, each tracing back to a subtopic, and the queries and pages that
 close them into research/plan.json - research.mjs collects from that plan.
 `);
+await sendAccounting({ spent, searches: asked() });

@@ -797,27 +797,29 @@ function boundProjects({ env, into, state }) {
 }
 
 /**
- * Whether the research-first copy in a project bound EARLIER may be refreshed (#328): its SKILL.md is
- * the one the kit last wrote there (`skillSetHashes`), the one it would write now, or the deployed
- * kit's own - what the install that bound it wrote, for a binding recorded before the kit kept a
- * hash per copy. A copy the project edited is left as it is, as a set skill is, and reported; the
- * first cut copied over it in every bound project on every plain install. `--into` that project,
- * an explicit request, still replaces it. `{ kits }`, or `{ error }` when the copy cannot be read.
+ * Whether the research-first copy in a personal skill root, or in a project bound EARLIER (#328), may be
+ * refreshed: its SKILL.md is the one the kit last wrote there (`skillSetHashes`), the one it would write now, or
+ * a deployed kit's own (`deployedSkills`) - what the install that wrote the copy deployed with it, for a copy
+ * written before the kit kept its hash. An edited copy is left as it is, as a set skill is, and reported; the
+ * first cut copied over it in every bound project on every plain install, and the personal copy was still written
+ * over, edited or not (the review from six points of view, 2026-12-24, F-13; ADR-0146, amended). `--into` a project,
+ * an explicit request, still replaces its copy. `{ kits }`, or `{ error }` when the copy cannot be read.
  */
-function boundSkillState(dir, src, hashes, deployed) {
+function skillCopyState(dir, src, hashes, deployed) {
   const file = path.join(dir, 'SKILL.md');
   // A SKILL.md the kit cannot read is not an edit: it was reported as one, with `--into` as the
   // remedy, and `--into` then failed on the same file. It is a failure, with the reason.
   // A SKILL.md the project deleted is written again, as a set skill it deleted is.
-  let bytes;
-  try {
-    if (!fs.statSync(file).isFile()) return { error: `${file} is not a file` };   // a folder, a fifo
-    bytes = fs.readFileSync(file);
-  } catch (err) {
-    return err.code === 'ENOENT' ? { kits: true } : { error: err.code ?? err.message };
-  }
-  const current = sha256(bytes);
-  return { kits: current === hashes[path.resolve(dir)] || current === sha256File(path.join(src, 'SKILL.md')) || current === deployed };
+  const read = readFileState(file, { bytes: true });
+  if (read.absent) return { kits: true };
+  if (read.unreadable) return { error: read.notFile ? `${file} is not a file` : read.code };   // a folder, a fifo; or refused
+  const current = sha256(read.bytes);
+  return { kits: current === hashes[path.resolve(dir)] || current === sha256File(path.join(src, 'SKILL.md')) || deployed.includes(current) };
+}
+
+/** The research-first SKILL.md of the kit deployed at `kitHome`, and of the one the install state records, by hash: read before a deploy replaces them. */
+function deployedSkills(kitHome, state) {
+  return [kitHome, state?.kitHome].filter(Boolean).map((home) => sha256File(path.join(home, 'skill', 'SKILL.md')));
 }
 
 /**
@@ -900,10 +902,13 @@ export function deployedDrift({ from = KIT_ROOT, kitHome = KIT_HOME, env = proce
   // what the operator is told and what `install.mjs` fixes.
   const kit = isDirectory(kitHome) ? compareTree(from, kitHome) : { missing: listTree(from), changed: [], extra: [], absent: true };
   const skillSource = path.join(from, 'skill');
+  const state = readInstallState(env);
+  const recorded = recordedSetSkills(env, state);
+  // `left`: a copy an install leaves as it is, so its difference is no drift an install would end. One that cannot be read refuses it.
   const skills = exists(skillSource)
-    ? skillLocations(env).filter((l) => isDirectory(l)).map((location) => ({ location, ...compareTree(skillSource, location) }))
+    ? skillLocations(env).filter((l) => isDirectory(l)).map((location) => ({ location, ...compareTree(skillSource, location),
+      left: skillCopyState(location, skillSource, recorded, deployedSkills(kitHome, state)).kits === false }))
     : [];
-  const recorded = recordedSetSkills(env);
   for (const root of skillRoots(env)) {
     if (isDirectory(path.join(root, SKILL_NAME))) skills.push(...setSkillDrift(root, from, recorded));
   }
@@ -913,7 +918,7 @@ export function deployedDrift({ from = KIT_ROOT, kitHome = KIT_HOME, env = proce
     kitHome,
     kit,
     skills,
-    drifted: total(kit) + skills.reduce((n, s) => n + s.missing.length + s.changed.length + (s.set ? s.extra.length : 0), 0),
+    drifted: total(kit) + skills.filter((s) => !s.left).reduce((n, s) => n + s.missing.length + s.changed.length + (s.set ? s.extra.length : 0), 0),
   };
 }
 
@@ -924,7 +929,7 @@ export function driftNote(drift) {
   const say = (n, word) => (n ? `${n} ${word}` : '');
   const kit = [say(drift.kit.missing.length, 'missing'), say(drift.kit.changed.length, 'stale'), say(drift.kit.extra.length, 'orphaned')].filter(Boolean);
   if (kit.length) parts.push(`kit: ${kit.join(', ')}`);
-  for (const s of drift.skills) {
+  for (const s of drift.skills.filter((one) => !one.left)) {
     const bits = [say(s.missing.length, 'missing'), say(s.changed.length, 'stale'), say(s.set ? s.extra.length : 0, 'orphaned')].filter(Boolean);
     if (bits.length) parts.push(`skill ${s.location}: ${bits.join(', ')}`);
   }
@@ -1022,24 +1027,29 @@ export function deploy({ from = KIT_ROOT, kitHome = KIT_HOME, env = process.env,
   const projectDirs = exists(skillSource) ? binding.dirs : [];
   // Decided before anything is written, from the state as it was: a set skill goes only where
   // the folder is absent or already the kit's; a same-named folder of somebody else's is left.
-  // A project bound earlier gets research-first by the same rule (`boundSkillState`), judged
-  // against the deployed kit's copy before the mirror below replaces it. One whose copy cannot be
-  // read is not written at all, and is reported as failed with the reason.
+  // A personal root, and a project bound earlier, get research-first by the same rule (`skillCopyState`), judged
+  // against the deployed kit's copy before the mirror below replaces it. A project whose copy cannot be
+  // read is not written at all, and is reported as failed with the reason; a personal copy that cannot be
+  // read refuses the deploy, as one that cannot be written does, before anything is written.
   const hashes = recordedSetSkills(env, state);
-  const deployedSkill = sha256File(path.join(kitHome, 'skill', 'SKILL.md'));
+  const earlier = deployedSkills(kitHome, state);
+  const personal = exists(skillSource) ? skillLocations(env).map((dir) => ({ dir, ...skillCopyState(dir, skillSource, hashes, earlier) })) : [];
+  const unreadCopy = personal.find((copy) => copy.error);
+  if (unreadCopy) return { ok: false, dryRun, from, to: kitHome, refused: `${path.join(unreadCopy.dir, 'SKILL.md')} cannot be read (${unreadCopy.error}), so whether it was edited is not known. No deployment files were changed.` };
+  const kitsOwn = personal.filter((copy) => copy.kits).map((copy) => copy.dir);
   const refresh = projectDirs.filter((d) => d !== binding.own).map((d) => path.join(d, SKILL_NAME));
-  const judged = new Map(refresh.map((dir) => [dir, boundSkillState(dir, skillSource, hashes, deployedSkill)]));
+  const judged = new Map(refresh.map((dir) => [dir, skillCopyState(dir, skillSource, hashes, earlier)]));
   const unreadable = refresh.filter((dir) => judged.get(dir).error).map((dir) => ({ dir, why: judged.get(dir).error }));
   const edited = refresh.filter((dir) => !judged.get(dir).error && !judged.get(dir).kits);
   const writable = projectDirs.filter((d) => !judged.get(path.join(d, SKILL_NAME))?.error);
   const { set, write, conflicts: setConflicts } = setSkillTargets({ from, env, projectDirs: writable, state });
-  const conflicts = [...edited, ...setConflicts];
+  const conflicts = [...personal.filter((copy) => !copy.kits).map((copy) => copy.dir), ...edited, ...setConflicts];
   // And what it writes into the machine's own folders - the kit's home, the personal research-first copies and set skills -
   // by the folder each is (`treeRefusal`): a link inside one that leads out of it refuses the deploy before anything is
   // written, its preview too, as a kit home that is no deployment does (the phase-2 review of the locks, round 9,
   // 2026-11-15, F1's class: the personal set skills are mirrored as a bound project's are).
   const machineTrees = [[from, kitHome, true],
-    ...(exists(skillSource) ? skillLocations(env).map((target) => [skillSource, target, false]) : []),
+    ...kitsOwn.map((target) => [skillSource, target, false]),
     ...write.filter((w) => !w.bound).map((w) => [path.join(from, SKILL_SET_DIR, w.name), w.target, true])];
   const machineLinked = machineTrees.map(([src, to, mirror]) => treeRefusal(src, to, { mirror })).find(Boolean);
   if (machineLinked) return { ok: false, dryRun, from, to: kitHome, refused: machineLinked.message };
@@ -1086,11 +1096,9 @@ export function deploy({ from = KIT_ROOT, kitHome = KIT_HOME, env = process.env,
   // written, then the error goes on. The personal set skills were written, their hashes never
   // reached the state, and from the next kit update on they read as copies the operator edited.
   try {
-    if (exists(skillSource)) {
-      for (const target of skillLocations(env)) {
-        copyTree(skillSource, target);
-        skills.push(target);
-      }
+    for (const target of kitsOwn) {
+      copyTree(skillSource, target);
+      skills.push(target);
     }
     // Each set skill is a sibling of research-first under the root, never inside it: a runtime
     // discovers subdirectories of a skills root that hold SKILL.md (ADR-0146).
@@ -1128,9 +1136,10 @@ export function deploy({ from = KIT_ROOT, kitHome = KIT_HOME, env = process.env,
     }
   } finally {
     // The hash of what was written, and only of that: research-first in a bound project is judged
-    // by it next time, as a set skill is (`boundSkillState`, `setSkillIsKits`).
+    // by it next time, as a set skill is (`skillCopyState`, `setSkillIsKits`). And of a personal copy that
+    // was the kit's, written now or not: with the kit replaced and the copy not, nothing else would tell.
     const skillSetHashes = { ...hashes };
-    for (const target of written) {
+    for (const target of [...kitsOwn, ...written]) {
       const hash = sha256File(path.join(target, 'SKILL.md'));
       if (hash) skillSetHashes[path.resolve(target)] = hash;
     }

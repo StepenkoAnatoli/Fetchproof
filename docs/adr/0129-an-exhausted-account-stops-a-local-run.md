@@ -3,7 +3,8 @@
 Date: 2026-10-02
 Status: accepted. Supersedes the default of ADR-0086; its detection, switch and reporting stand.
 Amended 2026-12-23 and 2026-12-24, below (what a second run pays for again; the run that does what is
-left; what is left; a question refused for its text), and by ADR-0295 (who searches after the switch).
+left; what is left; a question refused for its text), by ADR-0295 (who searches after the switch) and by ADR-0299
+(the printed plan marks a page a search found).
 
 ## Context
 
@@ -80,8 +81,8 @@ pays for nothing twice [false for two kinds of search: amended 2026-12-24, below
 - the same command without `--force`, where a forced run left only pages a plain run fetches and that one
   repeats nothing;
 - else the same command with `--plan` and a plan the summary prints: this run's settings, the pages left
-  as its `urls`, each with its type and the unknown it is for, and as its `queries` the searches a stopped
-  run got no answer to.
+  as its `urls`, each with its type and the unknown it is for [and `"from": "search"` where a search found it:
+  ADR-0299, 2026-12-24], and as its `queries` the searches a stopped run got no answer to.
 
 A stopped run still leaves the choice to the operator - top up, or add `--fallback` - and either is taken
 with that run. Which pages a run takes is as it was, and a price is named only where Firecrawl is asked

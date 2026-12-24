@@ -186,8 +186,9 @@ function ownLetters(body, key) {
  * Whether `text` is still `drafted`, text the kit drafted: the same letters, marks and digits in
  * the same order (ADR-0208). Not compared: spacing and line breaks, punctuation and symbols, letter
  * case, Unicode compatibility forms, emphasis and backslash escapes, a Markdown link's or image's
- * target, a quote marker's `[quote:` opener. So the extractor's sentence with a full stop appended,
- * or wrapped in bold or in a quote marker, is still that sentence; a word or a figure changed is
+ * target, a quote marker's `[quote:` opener, nor the `(quote:` the extractor writes for one a page
+ * prints (finding.mjs), so a row drafted before it wrote that still compares as drafted. So the extractor's sentence with a
+ * full stop appended, or wrapped in bold or in a quote marker, is still that sentence; a word or a figure changed is
  * not. A pure function of the two texts. Negative evidence only: a text that differs was changed,
  * which says nothing about whether it was reviewed, or reviewed well (ADR-0032).
  */
@@ -199,7 +200,7 @@ export function sameAsDrafted(text, drafted) {
 function letters(text) {
   return String(text ?? '')
     .normalize('NFKC')
-    .replace(/\[\s*quote\s*:/gi, ' ')
+    .replace(/[[(]\s*quote\s*:/gi, ' ')
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
     .toLowerCase()
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, '');

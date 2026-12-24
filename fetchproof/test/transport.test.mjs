@@ -7,7 +7,7 @@ import { test, describe, assert, tempDir, fs, path, KIT_ROOT } from './harness.m
 import { readText, writeText } from '../lib/core.mjs';
 import * as firecrawl from '../lib/firecrawl.mjs';
 import * as httpKeyless from '../lib/http-transport.mjs';
-import { TRANSPORTS, TRANSPORT_NAMES, selectTransport, selectSearch, probeFirecrawl, unusedKeyNote, canSearch, SEARCH_KEY } from '../lib/transport.mjs';
+import { TRANSPORTS, TRANSPORT_NAMES, selectTransport, selectSearch, probeFirecrawl, unusedKeyNote, canSearch, paidSearchers, SEARCH_KEY } from '../lib/transport.mjs';
 import { mergeByRank } from '../lib/research-run.mjs';
 import * as regexExtract from './fixtures/regex-extract.mjs';
 
@@ -78,6 +78,26 @@ test('probeFirecrawl takes injected probes, so doctor\'s tests need no CLI', () 
   assert.equal(state.version, '2.3.4', 'an injected version wins over the one --status reports');
   assert.equal(state.credits, 512);
   assert.equal(probeFirecrawl({ cache: false, cliVersion: () => null, status: () => ({}) }).installed, false);
+});
+
+// Fable's review, 2026-12-24, F-12 (ADR-0300): what a request's searches can cost is told before a child is started, so by no probe.
+test('the providers that may charge for a search are counted by what the machine chooses, starting nothing', () => {
+  const cli = tempDir('fetchproof-paid-');
+  fs.writeFileSync(path.join(cli, process.platform === 'win32' ? 'firecrawl.exe' : 'firecrawl'), '');
+  const none = { PATH: tempDir('fetchproof-paid-none-'), FETCHPROOF_CONFIG: path.join(cli, 'no-config.json') };
+  const key = { SERPAPI_API_KEY: 'offline-fixture' };
+  for (const [name, env, count] of [
+    ['no CLI and no key', none, 0],
+    ['the CLI is there', { ...none, PATH: cli }, 1],
+    ['the CLI is there, and a SerpAPI key', { ...none, PATH: cli, ...key }, 2],
+    ['a SerpAPI key alone', { ...none, ...key }, 1],
+    ['the keyless route named beside the CLI', { ...none, PATH: cli, FETCHPROOF_TRANSPORT: 'http-keyless' }, 0],
+    ['the browser, which hands its searches to the keyless route', { ...none, PATH: cli, FETCHPROOF_TRANSPORT: 'browser' }, 0],
+    ['the CLI named', { ...none, FETCHPROOF_TRANSPORT: 'firecrawl-cli' }, 1],
+    ['SearXNG named to search', { ...none, PATH: cli, ...key, FETCHPROOF_SEARCH_TRANSPORT: 'searxng' }, 0],
+    ['SerpAPI named to search', { ...none, PATH: cli, FETCHPROOF_SEARCH_TRANSPORT: 'serpapi' }, 1],
+    ['a name the kit does not know, which the run refuses', { ...none, PATH: cli, FETCHPROOF_TRANSPORT: 'bing' }, 0],
+  ]) assert.equal(paidSearchers(env), count, name);
 });
 
 // --- no data reaches a shell -------------------------------------------------------

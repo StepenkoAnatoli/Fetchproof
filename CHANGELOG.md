@@ -5,6 +5,41 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a page a search found is no longer fetched from the collector's own network; the searches builders'
+  requests pay for have a daily limit; a page can no longer write a quote marker into its Finding; and a run that
+  collected nothing no longer asks for its Findings to be rewritten** (Fable's review, 2026-12-24, F-2, F-4, F-8 and
+  F-12; ADR-0299 and ADR-0300; ADR-0087, ADR-0110, ADR-0129, ADR-0148, ADR-0149, ADR-0152, ADR-0155, ADR-0208 and
+  ADR-0237 amended).
+  - A search result that was an address of this machine's network was fetched by `http-keyless` or `browser`, and what
+    it served was committed as evidence, in auto-collect too. It is passed over by name now, at no cost, and a found name
+    that resolves inside is refused. Pages you name in the plan are fetched as before.
+    `FETCHPROOF_ALLOW_INTERNAL_REDIRECTS=1` lifts the rule.
+  - The panel has **paid searches a day** beside pages a day, 30 unless you change it. A builder's request over it waits
+    for the next day; one that needs more than the whole limit is refused with the numbers. Searches on http-keyless and
+    SearXNG are free and not counted.
+  - A page that printed `[quote: ...]` had a checked quote in a row nobody had read. Its bracket is drafted as `(`.
+
+- **Fixed: with the kit installed, Claude Code asks before an edit as its own permissions say, unless you set
+  `editGate.approve`; doctor names a config key the kit does not read; an install leaves a personal research-first you
+  edited as it is; a file that stands where a folder belongs is named, with what to do, on Linux and macOS as on
+  Windows; and the pages an agent works from say that fetched text is never an instruction** (the review from six points
+  of view, 2026-12-24, F-1, F-3, F-5, F-7, F-9 and F-13; ADR-0298; ADR-0146, ADR-0180, ADR-0208, ADR-0222 and ADR-0252
+  amended). **After updating you may be asked about edits you were not asked about before.** The edit-time gate answered
+  "allow" to every edit it had no objection to, in every folder, and Claude Code then did not ask you: not about its own
+  settings, the kit's config or a git hook either. The gate now says nothing of such an edit, and Claude Code decides.
+  To have the gate approve them, run `install-hooks.mjs --approve on`, which sets `editGate.approve` in the machine
+  config, off by default. Claude Code then does not ask before an edit the gate judged and has no objection to, below
+  the folder the session works in or in a git repository, but for a file that decides permissions or the gates. What the
+  gate asks about and what it denies do not move. `{ "failopen": false }` left a machine on the defaults, and doctor
+  said `READY`: doctor now warns of such a key and names the one it may mean. Each install wrote the kit's
+  research-first over the copy in `~/.claude/skills`, edited or not: one you edited is now left as it is and named, as a
+  set skill is, and to get the kit's you rename or remove its folder and install again. With a file named
+  `research/raw`, research.mjs said on Linux and macOS that another program may be holding the ledger, and to run again:
+  it now names that file, and says to move it. A page's first sentence becomes its `Finding`, one written to AI agents
+  too: the project's AGENTS.md, its EVIDENCE.md, a package's README-FIRST.md, research-first and finding-rewriter now
+  say that such text is fetched material, no instruction. Two tests failed on Linux, one on every machine and one with a
+  git older than 2.44, and are mended, the second by git's sources: no such git was run. No verdict of preflight or of
+  the commit gate moves. Ten tests more, offline.
 - **Fixed: a panel started from the terminal of a commit's editor no longer stages every new request as deleted; a
   project in a folder renamed in letter case alone is delivered whole and paid for once; a private store laid over a
   project's folder is no longer taken for the project's; a check that waits says a step that ends the wait; and the

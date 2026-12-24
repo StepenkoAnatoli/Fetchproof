@@ -27,8 +27,8 @@ import { verifyBundle, bundleSummary } from './bundle.mjs';
 import {
   posture, machineRole, collectionPolicy, readMachineConfig, retiredEnvNotes,
   askedOf, hooksPath, hooksPathEffective, runtimePaths, skillLocations,
-  readInstallState, runGit, gitFailure, isGitRepo, repositoryHooksPath, previousHooksPath, repoTopLevel, RETIRED_CONFIG_KEYS, RETIRED_EDIT_GATE_HOOKS,
-  EDIT_GATE_HOOK, KIT_HOME, INSTALL_STATE_PATH, namesHook, UNSEEN_CONFIG_FIX, UNREAD_CONFIG_FIX, NOT_A_FILE_CONFIG_FIX, shownHooksPath, sameHooksFolder,
+  readInstallState, runGit, gitFailure, isGitRepo, repositoryHooksPath, previousHooksPath, repoTopLevel, RETIRED_CONFIG_KEYS, nearestConfigKey, editApproval, RETIRED_EDIT_GATE_HOOKS,
+  EDIT_GATE_HOOK, KIT_HOME, kitHome, INSTALL_STATE_PATH, namesHook, UNSEEN_CONFIG_FIX, UNREAD_CONFIG_FIX, NOT_A_FILE_CONFIG_FIX, shownHooksPath, sameHooksFolder,
 } from './machine.mjs';
 
 import { kitCommand } from './core.mjs';
@@ -116,6 +116,14 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
       ? `"${key}" is present and not a value the kit reads (${postureReads[key]}) - resolved to ${resolvedTo[key]} until it is fixed`
       : `"${key}" is present and not ${holds[key] ?? 'of its type'} - ${key === 'skillRoots' ? 'only the paths in it are read, and the default roots when none is left,' : 'the default is used'} until it is fixed`,
       `fix "${key}" in ${read.source}`));
+  }
+  // A key nothing reads, with the one it is nearest to: a machine whose operator wrote `failopen` and `evidence_policy` ran on the
+  // defaults under READY (the review from six points of view, 2026-12-24, F-7; ADR-0180).
+  const named = (key) => (key.length > 1 ? `${JSON.stringify(key[1])} in "editGate"` : JSON.stringify(key[0]));
+  for (const key of read.unknownKeys ?? []) {
+    const near = nearestConfigKey(key);
+    out.push(f('warn', 'config-unknown-key', `${named(key)} is not a key the kit reads, so what it says is not used${near ? ` - ${named(near)} is one` : ''}`,
+      `in ${read.source}: rename or remove ${named(key)}`));
   }
   // The same rule for the one posture value read from the environment (#290): a spelling the
   // transports cannot read refuses the internal network, and the operator is told which.
@@ -580,6 +588,11 @@ export function gateHealth(root, { env = process.env, gitPaths: given = {}, reco
   } else {
     out.push(f('warn', 'gate-edit', `not registered in ${runtime.settingsPath}`, repair));
   }
+  const held = editApproval(kitHome(env), env);
+  if (held !== null) {
+    out.push(f('info', 'gate-edit-approve', held ? `editGate.approve is on and approves nothing: ${held}`
+      : 'editGate.approve is on: Claude Code does not ask before an edit the gate has no objection to, below the folder it works in or in a git repository, but for a file that decides permissions or the gates (ADR-0298)'));
+  }
 
   return out;
 }
@@ -919,9 +932,11 @@ export function runDoctor(root, { env = process.env, gitPaths = {}, probe = prob
     }
     const skill = drift.skills.find((s) => s.location === location);
     const stale = skill ? skill.missing.length + skill.changed.length : 0;
-    findings.push(stale
-      ? f('warn', 'skill', `${location} is STALE - ${stale} file(s) differ from this tree, so the protocol an agent reads is not the one here`)
-      : f('pass', 'skill', `${location}`));
+    findings.push(skill?.left
+      ? f('warn', 'skill', `${location} was edited since the kit wrote it, or is not the kit's: an install leaves it as it is, so the protocol an agent reads is not the one here`,
+        `to take the kit's, rename or remove ${location}, then ${kitCommand('install.mjs')}`)
+      : stale ? f('warn', 'skill', `${location} is STALE - ${stale} file(s) differ from this tree, so the protocol an agent reads is not the one here`)
+        : f('pass', 'skill', `${location}`));
   }
   // The copy `install --into` bound into THIS project (#328), compared the way the personal root
   // is: it is committed here and is the protocol a cloud or Cowork session here reads (ADR-0006),

@@ -374,6 +374,20 @@ test('--max-scrapes bounds what phase 0 may cost, and a cache hit is not an atte
   assert.equal(second.spent, 1, 'the two already collected are cache hits and cost nothing');
 });
 
+// Fable's review, 2026-12-24, F-2's class (ADR-0299): every page this loop fetches is one a search found.
+test('the pages phase 0 gathers are held to a found page\'s rule: one inside this machine\'s network is passed over, by name', () => {
+  const asked = [];
+  const adapter = { ...stubAdapter(['http://127.0.0.1:9200/pricing', 'http://localhost/pricing', 'https://docs.example.com/pricing'].map((url) => ({ url, title: 'Widget pricing' }))), runScrape: (url, options) => { asked.push([url, options]); return stubAdapter().runScrape(url); } };
+  const lines = [];
+  const before = process.env.FETCHPROOF_ALLOW_INTERNAL_REDIRECTS;
+  delete process.env.FETCHPROOF_ALLOW_INTERNAL_REDIRECTS;
+  try {
+    const result = decompose(makeProject(), { topic: 'Widget pricing', adapter, maxScrapes: 3, log: (line) => lines.push(line) });
+    assert.deepEqual([result.spent, asked], [1, [['https://docs.example.com/pricing', { allowInternalRedirects: false, allowMadeUpAddresses: true }]]]);
+  } finally { if (before !== undefined) process.env.FETCHPROOF_ALLOW_INTERNAL_REDIRECTS = before; }
+  assert.equal(lines.filter((line) => /passed over http:.* - .*FETCHPROOF_ALLOW_INTERNAL_REDIRECTS=1/.test(line)).length, 2, lines.join('\n'));
+});
+
 // Independent audit 2026-11-04, FP-019 (E-5): phase 0 asks the cache before it spends, and a
 // capture no ledger entry recorded - a collector stopped before its append leaves one - was a hit
 // there too, so its page was counted cached and never fetched. Asked with the record, the page

@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { PATHS, exists, presence, readText, readFileState, readTextOrAbsent, writeText, ensureDir, readJson, nowIso, parseJson, homeDir, shownPath, isInside, askingGit, envWithout, ownIndex, PATHSPEC_SWITCHES, REPOSITORY_NAMES, repositoryChosenBy } from './core.mjs';
 
 import { kitCommand } from './core.mjs';
@@ -75,9 +76,10 @@ export function namesHook(command, hookPath) {
   return normalize(command).includes(normalize(hookPath));
 }
 
+/** Every key the kit reads, with its default; doctor names any other (`unknownKeys`). */
 export const DEFAULTS = Object.freeze({
   failOpen: true,
-  editGate: Object.freeze({ mode: 'ask', settingsPath: '' }),
+  editGate: Object.freeze({ mode: 'ask', approve: false, settingsPath: '' }),
   evidencePolicy: 'pluralist',
   role: 'collector',
   transport: '',
@@ -100,7 +102,7 @@ export const EDIT_GATE_MODES = Object.freeze(['ask', 'hard-block', 'off']);
 export const CONFIG_KEY_HOLDS = Object.freeze({
   transport: 'a string (a transport name)', searchTransport: 'a string (a search provider name)',
   serpapiKey: 'a string', searxngUrl: 'a string (a URL)', browserPath: 'a string (a path)',
-  projectSkillDir: 'a string (a path)', 'editGate.settingsPath': 'a string (a path)',
+  projectSkillDir: 'a string (a path)', 'editGate.settingsPath': 'a string (a path)', 'editGate.approve': 'true or false, unquoted',
   skillRoots: 'a list of paths', maxAgeDays: 'a number',
 });
 
@@ -200,6 +202,7 @@ function shape(raw) {
     failOpen: postureKey('failOpen', raw.failOpen, (v) => typeof v === 'boolean', DEFAULTS.failOpen),
     editGate: {
       mode: DEFAULTS.editGate.mode,
+      approve: typedKey('editGate.approve', raw.editGate?.approve, (v) => typeof v === 'boolean', DEFAULTS.editGate.approve),
       // A path the installer hands to the filesystem, so only a non-empty string is one;
       // anything else falls back to the anchor, as every other wrong-typed key here does.
       // It was the one key passed through raw, and `{"editGate":{"settingsPath":42}}` reached
@@ -266,11 +269,39 @@ function shape(raw) {
     if (raw.claudeGate !== undefined) retired.push('claudeGate');
   } else if (EDIT_GATE_MODES.includes(raw.claudeGate)) { settings.editGate.mode = raw.claudeGate; retired.push('claudeGate'); }
   else if (raw.claudeGate !== undefined) retired.push('claudeGate');
-  return { settings, retired, illTyped };
+  // A key nothing reads: `failopen` and `evidence_policy` left a machine its operator had made strict on the defaults, and doctor
+  // said READY (the review from six points of view, 2026-12-24, F-7; ADR-0180). A name that starts with no letter - `//`, `_note`,
+  // `$schema` - is a note in a file that takes no comments.
+  const unread = (object, known, inside = []) => Object.keys(object)
+    .filter((key) => /^[a-z]/i.test(key) && !Object.hasOwn(known, key)).map((key) => [...inside, key]);
+  const nested = raw.editGate && typeof raw.editGate === 'object' && !Array.isArray(raw.editGate) ? raw.editGate : {};
+  const unknown = [...unread(raw, { ...DEFAULTS, ...RETIRED_CONFIG_KEYS }), ...unread(nested, DEFAULTS.editGate, ['editGate'])];
+  return { settings, retired, illTyped, unknown };
 }
 
 /**
- * Returns `{ settings, state, source, error, retiredKeys, illTypedKeys }`, and on an unreadable
+ * The key the kit reads that is nearest to `key`, one it does not (`unknownKeys`' form: the name, or `editGate` and the name), or null
+ * where none is near: the same letters in any case and with any mark between, one the start of the other, or two letters apart at most.
+ */
+export function nearestConfigKey(key) {
+  const letters = (name) => name.slice(name.lastIndexOf('.') + 1).replace(/[^a-z]/gi, '').toLowerCase();
+  const apart = (a, b) => {
+    let row = [...b, ''].map((_, i) => i);
+    [...a].forEach((x, i) => { row = [...b].reduce((next, y, j) => [...next, Math.min(next[j] + 1, row[j + 1] + 1, row[j] + (x === y ? 0 : 1))], [i + 1]); });
+    return row.at(-1);
+  };
+  const typed = letters(key.at(-1));
+  const near = [...Object.keys(DEFAULTS).map((name) => [name]), ...Object.keys(DEFAULTS.editGate).map((name) => ['editGate', name])]
+    .map((known) => {
+      const name = letters(known.at(-1));
+      const starts = Math.min(typed.length, name.length) > 3 && (name.startsWith(typed) || typed.startsWith(name));
+      return { known, off: starts && name !== typed ? 1 : apart(typed, name) };
+    }).sort((a, b) => a.off - b.off)[0];
+  return near.off <= 2 ? near.known : null;
+}
+
+/**
+ * Returns `{ settings, state, source, error, retiredKeys, illTypedKeys, unknownKeys }`, and on an unreadable
  * config `problem`, what is wrong with the file as a phrase ("does not parse (...)", "is a JSON
  * array, not an object", "cannot be looked at (...)"), and `unseen: true` for the last: the
  * filesystem would not show the name, so whether a config is there is not known. The settings
@@ -341,7 +372,7 @@ export function readMachineConfig(env = process.env, { refreshLastGood = true } 
   // 2026-11-15, finding 8). It is unreadable: its snapshot answers, else fail-closed, as the hook reads it (ADR-0234).
   const seen = presence(file);
   if (seen.present === false) {
-    return { settings: shape({}).settings, state: 'absent', source: file, error: null, retiredKeys: [], illTypedKeys: [] };
+    return { settings: shape({}).settings, state: 'absent', source: file, error: null, retiredKeys: [], illTypedKeys: [], unknownKeys: [] };
   }
   const versionBeforeRead = seen.present ? fileVersion(file) : null;
   // Read once, its answers told apart (`readFileState`, ADR-0252): a reading the system refused or failed - this user
@@ -362,9 +393,9 @@ export function readMachineConfig(env = process.env, { refreshLastGood = true } 
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       throw Object.assign(new Error(`${jsonKind(raw)}, not an object`), { code: 'CONFIG-NOT-OBJECT' });
     }
-    const { settings, retired, illTyped } = shape(raw);
+    const { settings, retired, illTyped, unknown } = shape(raw);
     if (refreshLastGood) refreshSnapshot(file, text, versionBeforeRead);
-    return { settings, state: 'readable', source: file, error: null, retiredKeys: retired, illTypedKeys: illTyped };
+    return { settings, state: 'readable', source: file, error: null, retiredKeys: retired, illTypedKeys: illTyped, unknownKeys: unknown };
   } catch (err) {
     // What is wrong with the file, in words that are true of it: JSON that parses is not
     // described as JSON that does not. `unseen`: the filesystem would not show the name at all, so
@@ -377,8 +408,8 @@ export function readMachineConfig(env = process.env, { refreshLastGood = true } 
       : unseen ? `cannot be looked at (${err.message})` : err.code === 'CONFIG-NOT-READ' ? err.message : `does not parse (${err.message})`;
     const snapshot = readJson(lastGoodPath(file), null);
     if (snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot)) {
-      const { settings, retired, illTyped } = shape(snapshot);
-      return { settings, state: 'unreadable', resolvedFrom: 'snapshot', source: file, snapshotSource: lastGoodPath(file), error: err.message, problem, ...kind, retiredKeys: retired, illTypedKeys: illTyped };
+      const { settings, retired, illTyped, unknown } = shape(snapshot);
+      return { settings, state: 'unreadable', resolvedFrom: 'snapshot', source: file, snapshotSource: lastGoodPath(file), error: err.message, problem, ...kind, retiredKeys: retired, illTypedKeys: illTyped, unknownKeys: unknown };
     }
     // Nothing to hold: fail CLOSED, and the ROLE becomes `unknown` rather than the
     // default. The old "every config was previously snapshotted" rationale does not
@@ -398,6 +429,7 @@ export function readMachineConfig(env = process.env, { refreshLastGood = true } 
       ...kind,
       retiredKeys: [],
       illTypedKeys: [],
+      unknownKeys: [],
     };
   }
 }
@@ -445,8 +477,11 @@ export function saveConfig(patch, env = process.env, { dryRun = false } = {}) {
   }
   // Save declarations, not the resolved role/posture. A typo remains available for
   // doctor to name until the operator patches that field. Only the existing retired
-  // spelling is migrated here; it must keep its mode when its old key is dropped.
-  if (current.editGate?.mode === undefined && EDIT_GATE_MODES.includes(current.claudeGate)) {
+  // spelling is migrated here; it must keep its mode when its old key is dropped. An `editGate` that is no object
+  // holds the edit gate at the restrictive mode, whatever the retired key says (`shape`): a save of another key of
+  // it writes that mode down, so that `--approve on` does not relax the gate (ADR-0298).
+  const flat = current.editGate !== undefined && !object(current.editGate);
+  if (!flat && current.editGate?.mode === undefined && EDIT_GATE_MODES.includes(current.claudeGate)) {
     current = { ...current, editGate: { ...(object(current.editGate) ? current.editGate : {}), mode: current.claudeGate } };
   }
   const next = {
@@ -454,7 +489,7 @@ export function saveConfig(patch, env = process.env, { dryRun = false } = {}) {
     ...patch,
   };
   if (patch.editGate !== undefined) {
-    next.editGate = { ...(object(current.editGate) ? current.editGate : {}), ...(patch.editGate ?? {}) };
+    next.editGate = { ...(flat ? { mode: RESTRICTIVE['editGate.mode'] } : current.editGate), ...patch.editGate };
   }
   for (const retired of Object.keys(RETIRED_CONFIG_KEYS)) delete next[retired];
   if (dryRun) return next;
@@ -577,9 +612,9 @@ export function evidencePolicy(env = process.env) {
  * (a global gitconfig that does not parse: `fatal: bad config line 1`, exit 128) was reported
  * installed, recorded in the install state, and diagnosed by doctor as "git is not on PATH".
  */
-export function runGit(args, { cwd = process.cwd(), env = process.env } = {}) {
+export function runGit(args, { cwd = process.cwd(), env = process.env, timeout = 0 } = {}) {
   try {
-    return { ok: true, out: execFileSync('git', args, { cwd, env: askingGit([], env), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim() };
+    return { ok: true, out: execFileSync('git', args, { cwd, env: askingGit([], env), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout }).trim() };
   } catch (err) {
     if (err.code === 'ENOENT') return { ok: false, missing: true, status: null, message: 'git is not on PATH' };
     // git's cause is its `fatal:` or `error:` line; a warning can come first (an unreadable
@@ -861,6 +896,141 @@ export function writeInstallState(state, env = process.env) {
   ensureDir(path.dirname(file));
   writeText(file, `${JSON.stringify({ ...state, at: nowIso() }, null, 2)}\n`);
   return file;
+}
+
+// ---------------------------------------------------------------- editGate.approve (ADR-0298)
+
+/**
+ * What `editGate.approve` does in the hook of the kit at `kit`: null where the machine config does not say `true`; '' where the edit gate
+ * answers `allow` for an edit it has no objection to; else why it approves nothing, in words. The config beside that kit says so or none
+ * does: the environment can name another, and a project's settings can set the environment.
+ */
+export function editApproval(kit, env = process.env) {
+  const read = readMachineConfig(env);
+  if (!read.settings.editGate.approve) return null;
+  if (read.state !== 'readable') return 'the config that says so cannot be read';
+  if (read.settings.editGate.mode === 'off') return 'editGate.mode is off';
+  const beside = path.join(path.dirname(kit), path.basename(CONFIG_PATH));
+  const [own, named] = [beside, read.source].map((file) => compared(landsAt(file)?.at ?? file));
+  return own === named ? '' : `it counts only in ${beside}, beside the kit, and the environment names another config`;
+}
+
+/**
+ * The names an approval never covers, in any folder and any letter case, with all that is below one. Claude Code's own list: it asks
+ * before a write to one even where it accepts edits, and a hook's `allow` skips that question
+ * (https://code.claude.com/docs/en/permission-modes, "Protected paths", read 2026-12-24); a worktree below `.claude/worktrees` is a
+ * project, by that page and here. Beside them the settings an organisation manages, which the page does not list, and the file that
+ * turns both gates off.
+ */
+const PROTECTED_NAMES = new RegExp(`/(?:${[
+  '.claude(?!/worktrees/[^/]+/[^/])', '.claude.json', '.mcp.json', 'remote-settings.json', 'managed-settings.json', 'managed-settings.d', 'managed-mcp.json',
+  'research/gate_off', '.git', '.gitconfig', '.config/git', '.gitmodules', '.husky', '.pre-commit-config.yaml', 'lefthook.yml', 'lefthook.yaml',
+  '.lefthook.yml', '.lefthook.yaml', '.vscode', '.idea', '.devcontainer', '.devcontainer.json', '.cargo', '.yarn', '.mvn',
+  '.bashrc', '.bash_profile', '.bash_login', '.bash_aliases', '.bash_logout', '.profile', '.zshrc', '.zprofile', '.zshenv', '.zlogin', '.zlogout', '.envrc',
+  '.npmrc', '.yarnrc', '.yarnrc.yml', '.pnp.cjs', '.pnp.loader.mjs', '.pnpmfile.cjs', 'bunfig.toml', '.bunfig.toml',
+  '.bazelrc', '.bazelversion', '.bazeliskrc', 'gradle-wrapper.properties', 'maven-wrapper.properties', '.ripgreprc', 'pyrightconfig.json',
+].map((name) => name.split('.').join('[.]')).join('|')})/`);
+
+/** A path as two are compared: one separator, one letter case and one spelling of an accented letter, on every platform. */
+const compared = (p) => p.split(path.sep).join('/').normalize('NFC').toLowerCase();
+
+/**
+ * Where a write to `file` lands, every link followed, and the folder it lands in; or null where that cannot be told - a link that names
+ * nothing, a folder this user may not search, a file with a second name (a hard link), and on Windows a path on no drive letter, whose
+ * share can be a folder of this machine, or one that Windows reads as another: a colon in a name, a dot or a space at its end.
+ */
+function landsAt(file) {
+  const told = (p) => process.platform !== 'win32' || /^[a-z]:(?:[/](?:[^/:]*[^/:. ])?)*$/.test(compared(p));
+  if (!told(file)) return null;
+  const below = [];
+  for (let at = file; ; at = path.dirname(at)) {
+    try {
+      fs.lstatSync(at);
+    } catch (err) {
+      if (err.code !== 'ENOENT' || path.dirname(at) === at) return null;
+      below.unshift(path.basename(at));
+      continue;
+    }
+    try {
+      const real = fs.realpathSync.native(at);
+      const stat = fs.statSync(real);
+      if (!told(real) || (stat.isFile() && stat.nlink > 1)) return null;
+      return { at: path.join(real, ...below), folder: stat.isDirectory() ? real : path.dirname(real) };
+    } catch {
+      return null;
+    }
+  }
+}
+
+/**
+ * What git reads for the folder `dir`, by its own answer: the hooks folder it runs, each config file, and the folders its config names for
+ * hooks, for the hooks a new repository is given and for more config. `top` is the work tree's, null where there is no repository; `ofGit`
+ * says the folder is a repository's own, not a work tree. Null where git does not say.
+ */
+function gitReads(dir, env) {
+  const ask = (cwd, args) => runGit(args, { cwd, env: { ...env, LC_ALL: 'C' }, timeout: 5_000 });
+  const here = ask(dir, ['rev-parse', '--is-inside-work-tree', '--git-path', 'hooks', '--show-cdup']);
+  if (!here.ok && !here.message.includes('not a git repository')) return null;
+  const [inWorkTree, hooks = '', up = ''] = here.ok ? here.out.split('\n') : ['true'];
+  const top = path.resolve(dir, up);
+  const listed = ask(top, ['config', '--list', '--show-origin', '-z']);
+  if (!listed.ok) return null;
+  const places = hooks ? [path.resolve(dir, hooks)] : [];
+  const parts = listed.out.split('\0');
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const file = parts[i].startsWith('file:') ? path.resolve(top, parts[i].slice(5)) : null;
+    if (file) places.push(file);
+    const [key, value = ''] = parts[i + 1].split('\n');
+    if (!value || !/^(?:core[.]hookspath|fetchproof[.]previoushookspath|init[.]templatedir|include(?:if[.].*)?[.]path)$/.test(key)) continue;
+    places.push(path.resolve(file && key.startsWith('include') ? path.dirname(file) : top, value.replace(/^~(?=[/])/, homeDir())));
+  }
+  return { ofGit: inWorkTree !== 'true', top: here.ok ? top : null, places: [...new Set(places)] };
+}
+
+/**
+ * The folders that are no project's: this user's home and every folder above it, as it is spelled and where it leads. Both the home the
+ * environment names and the account's own, as a project's settings can set the first.
+ */
+function homesAndAbove(env) {
+  const account = () => { try { return os.userInfo().homedir; } catch { return ''; } };   // this user has no entry
+  const upTo = (p) => (path.dirname(p) === p ? [p] : [p, ...upTo(path.dirname(p))]);
+  const real = (p) => landsAt(p)?.at ?? p;
+  const homes = [env.HOME, homeDir(), account()].filter((home) => home && path.isAbsolute(home)).map((home) => path.resolve(home));
+  return new Set(homes.flatMap((home) => [...upTo(home).map(real), ...upTo(real(home))]).map(compared));
+}
+
+/**
+ * Whether `editGate.approve` covers a write to `file` (ADR-0298). It covers a project's files alone: where the write lands is below the
+ * folder the session works in, or in the work tree of a git repository, and that folder is no home, none above one and no root. And none
+ * that can change what the runtime allows or what the gates check: a protected name; a folder that is the user's or this project's
+ * `.claude` by another name, or the file one of their settings is a link to; the kit that judges, the deployed one, its config, record and
+ * skills; and git's hooks and config, of the file's repository and of the session's - each as spelled and where the write lands. What
+ * cannot be told is not covered.
+ */
+export function approvalCovers(file, { cwd = process.cwd(), env = process.env } = {}) {
+  const spelled = path.resolve(cwd, file);
+  const lands = landsAt(spelled);
+  if (!lands) return false;
+  const names = [spelled, lands.at].map((p) => `${compared(p)}/`);
+  if (names.some((name) => PROTECTED_NAMES.test(`/${name}`))) return false;
+  const own = gitReads(lands.folder, envWithout(REPOSITORY_NAMES, env));
+  if (!own || own.ofGit) return false;
+  // A root ends in a separator, so no name is below one here.
+  const wide = homesAndAbove(env);
+  const ofAProject = (folder) => folder && !wide.has(compared(folder)) && lands.at.startsWith(`${folder}${path.sep}`);
+  if (![landsAt(path.resolve(cwd))?.at, own.top].some(ofAProject)) return false;
+  const session = gitReads(cwd, env);
+  if (!session) return false;
+  // The rest of the file's path from `place` on: '/' for the place itself, nothing where it is not below it.
+  const from = (place) => [place, landsAt(place)?.at ?? place].map(compared)
+    .flatMap((at) => names.filter((name) => name.startsWith(`${at}/`)).map((name) => name.slice(at.length)));
+  const claude = [path.join(homeDir(), '.claude'), env.CLAUDE_CONFIG_DIR, ...[cwd, session.top, env.CLAUDE_PROJECT_DIR].map((dir) => dir && path.join(dir, '.claude'))]
+    .filter(Boolean).flatMap((dir) => [dir, path.join(dir, 'settings.json'), path.join(dir, 'settings.local.json')]);
+  if (claude.some((place) => from(place).some((rest) => PROTECTED_NAMES.test(`/.claude${rest}`)))) return false;
+  const config = configPath(env);
+  const kit = [fileURLToPath(new URL('..', import.meta.url)), kitHome(env), readInstallState(env)?.kitHome, config, lastGoodPath(config),
+    env.FETCHPROOF_INSTALL_STATE || INSTALL_STATE_PATH, runtimePaths(env).settingsPath, ...skillRoots(env)].filter(Boolean);
+  return ![...kit, ...own.places, ...session.places].some((place) => from(path.resolve(cwd, place)).length > 0);
 }
 
 export { os, path as nodePath, fs };

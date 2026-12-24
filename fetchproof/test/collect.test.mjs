@@ -1920,16 +1920,104 @@ test('what the summary says of the pages and searches a run left does them, in e
     ['stopped at a page the plan names, forced', { urls }, { credits: 1, force: true }, plain],
   ]);
 
-  // The printed plan is the run's own, less what it did: a page a search found keeps the type the kit gives one, and its reason.
+  // The printed plan is the run's own, less what it did: a page a search found keeps the type the kit gives one, its reason, and
+  // that a search found it (ADR-0299).
   const dir = makeProject();
   const plan = planFrom({ topic: 'left over', depth: 'probe', maxScrapes: 10, refreshDays: 7, limit: 4, perQuery: 2, queries });
   const run = runResearch(dir, { adapter: account().adapter, plan });
   const { topic, depth, refreshDays, ...rest } = JSON.parse(restLines(run, plan).split('\n').slice(1).join(''));
   assert.deepEqual([topic, depth, refreshDays, rest.queries], ['left over', 'probe', 7, []]);
-  assert.deepEqual(rest.urls, [1, 2].map((n) => ({ url: `https://rate-limits-paid.example/${n}`, type: 'S', why: 'U-2' })));
+  assert.deepEqual(rest.urls, [1, 2].map((n) => ({ url: `https://rate-limits-paid.example/${n}`, type: 'S', why: 'U-2', from: 'search' })));
   // A price is named where Firecrawl is asked to search, beside another provider too, and on no other route.
   for (const meter of ['firecrawl-cli', 'serpapi + firecrawl-cli']) assert.match(restLines({ ...run, searchMeter: meter }, plan), /at up to 2 Firecrawl credits each/, meter);
   for (const meter of ['http-keyless', 'searxng', 'serpapi']) assert.doesNotMatch(restLines({ ...run, searchMeter: meter }, plan), /Firecrawl|credit/, meter);
+});
+
+/** Runs `fn` with FETCHPROOF_ALLOW_INTERNAL_REDIRECTS set to `value`, or unset for undefined, and puts back what was there. */
+function withInternalSwitch(value, fn) {
+  const name = 'FETCHPROOF_ALLOW_INTERNAL_REDIRECTS';
+  const before = process.env[name];
+  const set = (to) => { if (to === undefined) delete process.env[name]; else process.env[name] = to; };
+  set(value);
+  try { return fn(); } finally { set(before); }
+}
+
+// Fable's review, 2026-12-24, F-2 (ADR-0299): a search result that is an address of this machine's network was fetched by the free
+// routes as a page the operator had named, and what it served became a row of the corpus; 0 did not stop an address written out, a
+// request's `prefer` let one skip the two-word test, and the plan a stopped run prints handed it to the next run as the operator's own.
+const INSIDE = ['http://127.0.0.1:9200/limits', 'http://localhost:3000/limits', 'http://app.localhost/limits', 'http://[fd00::1]/limits', 'http://169.254.169.254/limits', 'http://198.18.0.7/limits'];
+const FOUND_OUTSIDE = ['https://docs.example.com/limits', 'https://help.example.com/limits', 'https://third.example.com/limits'];
+const foundByRank = (urls) => urls.map((url, i) => ({ url, title: 'service rate limits', description: 'the rate limits', position: i + 1 }));
+/** An adapter that finds `results` and keeps the URL and the options of each page it is asked for; `pages` is how many it has credits for. */
+function findingAdapter(results, { pages = 99 } = {}) {
+  const asked = [];
+  const runScrape = (url, ...options) => {
+    if (asked.length >= pages) return { ok: false, url, error: EXHAUSTED, transport: 'firecrawl-cli', cmd: 'stub' };
+    asked.push([url, ...options]);
+    return { ...stubAdapter().runScrape(url), transport: 'firecrawl-cli' };
+  };
+  return { ...stubAdapter({ results: foundByRank(results) }), name: 'firecrawl-cli', creditsExhausted: exhaustingAdapter().creditsExhausted, asked, runScrape };
+}
+
+test('a page a search found inside this machine\'s network is passed over by name, costs nothing, and the next best takes its place', () => {
+  const public_ = { allowInternalRedirects: false };
+  for (const [value, options, prefer] of [[undefined, { ...public_, allowMadeUpAddresses: true }, []], ['0', public_, ['127.0.0.1', '198.18.0.7']], ['yes', public_, []]]) {
+    const dir = makeProject();
+    const adapter = findingAdapter([...INSIDE, ...FOUND_OUTSIDE]);
+    const lines = [];
+    const plan = { topic: 't', depth: 'normal', maxScrapes: 9, refreshDays: 30, limit: 9, perQuery: 2, prefer, queries: ['service rate limits', 'rate limits of the service'].map((q) => ({ q, why: 'U-1' })), urls: [] };
+    const run = withInternalSwitch(value, () => runResearch(dir, { adapter, plan, log: (line) => lines.push(line) }));
+    assert.deepEqual(adapter.asked, FOUND_OUTSIDE.map((url) => [url, options]), `${value}: the pages fetched, and how`);
+    // Two a search, as it picks two; one that both searches found is named once.
+    const said = lines.filter((line) => line.includes('passed over'));
+    assert.deepEqual([said.length, new Set(said).size], [4, 4], lines.join('\n'));
+    for (const line of said) assert.match(line, /passed over http\S+ - .*FETCHPROOF_ALLOW_INTERNAL_REDIRECTS=1/);
+    assert.deepEqual([run.spent, run.failed, run.rest.urls], [3, 0, []], `${value}: a page passed over was charged, or left`);
+    assert.equal(run.results.filter((r) => r.status === 'skipped' && /is an internal address|is this machine:/.test(r.reason)).length, 4, JSON.stringify(run.results));
+    const written = [PATHS.ledger, PATHS.usage].map((file) => readText(resolve(dir, file)));
+    for (const url of INSIDE) assert.ok(!written[0].includes(url) && !(readText(resolve(dir, PATHS.evidence)) ?? '').includes(url), `${url} is in the corpus`);
+    assert.equal(JSON.parse(written[1].trim()).searchOutcomes[0].passedOver.length, 2, 'the usage row does not say what was passed over');
+  }
+  // One that a search found among pages inside alone fetches nothing, and is no failure.
+  const only = findingAdapter(INSIDE);
+  const run = withInternalSwitch(undefined, () => runResearch(makeProject(), { adapter: only, plan: { topic: 't', depth: 'normal', maxScrapes: 9, refreshDays: 30, limit: 9, perQuery: 2, prefer: [], queries: ['service rate limits'], urls: [] } }));
+  assert.deepEqual([only.asked, run.spent, run.collected, run.failed], [[], 0, 0, 0]);
+});
+
+test('a page of this machine\'s network is fetched where the operator names it, found by a search too or not, and any found one with the switch at 1', () => {
+  const named = INSIDE.slice(0, 2);
+  const plan = { topic: 't', depth: 'normal', maxScrapes: 9, refreshDays: 30, limit: 9, perQuery: 1, prefer: [], queries: ['service rate limits'], urls: named.map((url) => ({ url, type: 'P', why: 'U-1' })) };
+  const lines = [];
+  const adapter = findingAdapter([...named, FOUND_OUTSIDE[0]]);
+  withInternalSwitch(undefined, () => runResearch(makeProject(), { adapter, plan, log: (line) => lines.push(line) }));
+  assert.deepEqual(adapter.asked, [...named.map((url) => [url]), [FOUND_OUTSIDE[0], { allowInternalRedirects: false, allowMadeUpAddresses: true }]], 'a page the plan names was held to a found page\'s rule');
+  assert.ok(!lines.some((line) => line.includes('passed over')), lines.join('\n'));
+  const lifted = findingAdapter(INSIDE);
+  withInternalSwitch('1', () => runResearch(makeProject(), { adapter: lifted, plan: { ...plan, urls: [], perQuery: 6 } }));
+  assert.deepEqual(lifted.asked, INSIDE.map((url) => [url, {}]), 'the operator\'s 1 did not lift the rule');
+});
+
+test('the plan a stopped run prints says which pages a search found, and the run that takes it up holds them to the same rule', async () => {
+  const { restLines, planFrom } = await import('../lib/research-run.mjs');
+  const plan = planFrom({ topic: 't', depth: 'normal', maxScrapes: 9, refreshDays: 30, limit: 9, perQuery: 2, queries: [{ q: 'service rate limits', why: 'U-2' }], urls: [{ url: 'http://10.0.0.5/ours', type: 'P', why: 'U-1' }] });
+  const first = findingAdapter([INSIDE[0], ...FOUND_OUTSIDE], { pages: 0 });
+  const run = withInternalSwitch(undefined, () => runResearch(makeProject(), { adapter: first, plan }));
+  assert.equal(run.stopped?.provider, 'firecrawl-cli');
+  const printed = JSON.parse(restLines(run, plan).split('\n').slice(1).join(''));
+  assert.deepEqual(printed.urls, [{ url: 'http://10.0.0.5/ours', type: 'P', why: 'U-1' }, ...FOUND_OUTSIDE.slice(0, 2).map((url) => ({ url, type: 'S', why: 'U-2', from: 'search' }))]);
+  // Taken up, with an address inside that an older run's list could hold: marked, it is passed over and is not left again.
+  const second = findingAdapter([]);
+  const again = withInternalSwitch(undefined, () => runResearch(makeProject(), { adapter: second, plan: planFrom({ ...printed, urls: [...printed.urls, { url: INSIDE[0], type: 'S', why: 'U-2', from: 'search' }] }) }));
+  const found = { allowInternalRedirects: false, allowMadeUpAddresses: true };
+  assert.deepEqual(second.asked, [['http://10.0.0.5/ours'], ...FOUND_OUTSIDE.slice(0, 2).map((url) => [url, found])]);
+  assert.deepEqual([again.spent, again.rest.urls], [3, []]);
+  // Listed as found and by the operator too, in either order, it is the operator's.
+  const [marked, own] = [{ url: INSIDE[0], type: 'S', why: 'U-2', from: 'search' }, { url: INSIDE[0], type: 'P', why: 'U-1' }];
+  for (const urls of [[marked, own], [own, marked]]) {
+    const third = findingAdapter([]);
+    withInternalSwitch(undefined, () => runResearch(makeProject(), { adapter: third, plan: planFrom({ ...printed, urls }) }));
+    assert.deepEqual(third.asked, [[INSIDE[0]]]);
+  }
 });
 
 // Round 4 (2026-12-24), finding 2: only a search refused for credits was left. One that timed out, met a server's error, a rate

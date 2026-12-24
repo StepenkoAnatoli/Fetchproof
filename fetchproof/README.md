@@ -208,7 +208,8 @@ panel then:
 5. commits the corpus with its ledger, plus `<id>.result.json` beside the request, and pushes.
 
 The builder pulls and reads the result. A refused request gets its reasons in the result.
-The panel shows every request, the pages used or reserved today and the daily cap.
+The panel shows every request, and the pages and paid searches used or reserved today with
+their daily limits.
 Accounting comes from a private message from the research child, separate from its bounded
 diagnostic output. If its measurement is missing or invalid, collection pauses and reserves
 that attempt's remaining page allowance against today's cap. The failed result and output
@@ -226,6 +227,14 @@ measured total, or full allowance when unmeasured, is conservatively charged to 
 completion day. A single final total cannot date individual attempts, so a cross-day
 run can be charged on two days; an over-cap completion remains paused for inspection
 (ADR-0152). These are page-attempt allowances, not a provider billing balance.
+
+**Paid searches a day** (30 unless you change it) limits the searches that requests ask of
+Firecrawl or SerpAPI, which the page cap does not count. The most a request can ask, a new
+topic's map included, is reserved before it starts and settled at what it asked. A request
+over today's limit waits for the next day, with no pause, and one that needs no paid search
+goes on. One that needs more than the whole limit is refused, with the numbers. Searches on
+http-keyless or SearXNG are free and are not counted. A request the builder changes asks its
+searches, and pays for them, again (ADR-0300).
 
 It runs only on a collector. It never passes `--fallback`: when the credits run out, it
 commits what it collected, pauses, and waits for you to top up and press **Resume**. While
@@ -492,7 +501,7 @@ Three adapters behind one seam, chosen by `--transport`, `FETCHPROOF_TRANSPORT`,
 config, or a probe:
 
 - **`firecrawl-cli`** — metered, spawned as an argv array with no shell. The `.cmd` npm installs on Windows runs under `cmd.exe`, and an argument holding a character `cmd.exe` acts on is refused first.
-- **`http-keyless`** — no key, no credits, grades its own capture completeness honestly. A page on the web may not redirect it into this machine's network - loopback, private or link-local addresses - unless the URL you asked for was internal itself; `FETCHPROOF_ALLOW_INTERNAL_REDIRECTS=1` lifts that (ADR-0110).
+- **`http-keyless`** — no key, no credits, grades its own capture completeness honestly. A page on the web may not redirect it into this machine's network - loopback, private or link-local addresses - unless the URL you asked for was internal itself; `FETCHPROOF_ALLOW_INTERNAL_REDIRECTS=1` lifts that (ADR-0110). A page there that a search found is not fetched at all without it: only one you name is (ADR-0299).
 - **`browser`** — a local Chromium or Chrome renders the page (`--transport browser`); free, reads pages built by JavaScript or refused to non-browser clients; fetch only (ADR-0088).
 
 When Firecrawl's credits run out mid-run, a local run stops, reports what is left as
@@ -617,7 +626,7 @@ node fetchproof/bin/selftest.mjs gate hook
 
 The first runs all of it, the second only the test files whose names hold `gate` or `hook`.
 
-3323 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
+3350 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
 the assertions settled (ADR-0021), and each test is raced against a watchdog
 (`FETCHPROOF_TEST_TIMEOUT`, default 60s; a test that says so is given up to ten periods). A
 child process the quote-search and lock-attempt tests wait for is given half of one, in whole

@@ -257,6 +257,7 @@ test('a non-posture key present with the wrong type keeps its default, and is na
     [{ maxAgeDays: '90' }, 'maxAgeDays', (s) => assert.equal(s.maxAgeDays, DEFAULTS.maxAgeDays)],
     [{ editGate: { settingsPath: 42 } }, 'editGate.settingsPath', (s) => assert.equal(s.editGate.settingsPath, DEFAULTS.editGate.settingsPath)],
     [{ skillRoots: ['/ok', 42] }, 'skillRoots', (s) => assert.deepEqual(s.skillRoots, ['/ok'])],
+    [{ editGate: { approve: 'true' } }, 'editGate.approve', (s) => assert.equal(s.editGate.approve, false)],
   ];
   for (const [config, key, check] of cases) {
     const read = readMachineConfig(envWith(JSON.stringify(config)).env);
@@ -267,9 +268,9 @@ test('a non-posture key present with the wrong type keeps its default, and is na
   // Well-typed values, and the empty settingsPath the installer itself writes, name nothing.
   const fine = readMachineConfig(envWith(JSON.stringify({
     skillRoots: ['/one'], transport: 'http-keyless', searchTransport: '', serpapiKey: 'k', searxngUrl: '',
-    browserPath: '', projectSkillDir: '.agent/skills', maxAgeDays: 30, editGate: { mode: 'ask', settingsPath: '' },
+    browserPath: '', projectSkillDir: '.agent/skills', maxAgeDays: 30, editGate: { mode: 'ask', settingsPath: '', approve: true },
   })).env);
-  assert.deepEqual(fine.illTypedKeys, []);
+  assert.deepEqual([fine.illTypedKeys, fine.settings.editGate.approve], [[], true]);
 });
 
 test('a config that parses to something other than an object is unreadable, not an empty config (#310)', () => {
@@ -434,6 +435,16 @@ test('an editGate that is not an object is the mode ill-typed: hard-block, and n
   }
   const withRetired = readMachineConfig(envWith(JSON.stringify({ editGate: 'off', claudeGate: 'off' })).env);
   assert.deepEqual([withRetired.settings.editGate.mode, withRetired.retiredKeys], ['hard-block', ['claudeGate']]);
+  // And a save of another key of it keeps that mode: `--approve on` wrote `{ approve: true }`, and the gate asked (ADR-0298).
+  for (const config of [{ editGate: 'hard-block' }, { editGate: null }, { editGate: 'off', claudeGate: 'off' }]) {
+    const { env } = envWith(JSON.stringify(config));
+    saveConfig({ role: 'builder' }, env);
+    assert.equal(readMachineConfig(env).settings.editGate.mode, 'hard-block', JSON.stringify(config));
+    saveConfig({ editGate: { approve: true } }, env);
+    assert.deepEqual(readMachineConfig(env).settings.editGate, { mode: 'hard-block', approve: true, settingsPath: '' }, JSON.stringify(config));
+    saveConfig({ editGate: { mode: 'ask' } }, env);
+    assert.equal(readMachineConfig(env).settings.editGate.mode, 'ask', 'a save that names the mode sets it');
+  }
   assert.equal(readMachineConfig(envWith(JSON.stringify({ editGate: { mode: 'off' } })).env).settings.editGate.mode, 'off');
 });
 
@@ -988,3 +999,120 @@ test('a repository core.hooksPath naming the machine-wide folder is no displacem
   git('config', '--worktree', 'core.hooksPath', '');
   assert.deepEqual(machineLib.repositoryHooksPath?.(repo, gitPaths), { value: '', scope: 'worktree' });
 });
+
+// The review from six points of view (2026-12-24), F-1, and ADR-0298: with `editGate.approve` on, Claude Code does not ask before an edit,
+// so an approval covers a project's files alone, and of those none that decides what it allows or what the gates check. By name: Claude
+// Code's own protected paths. By place: what those names stand for under another one, the kit, its config and record, and git's hooks and
+// config - each as spelled and where the write lands. What cannot be told is not covered. The free rows are the healthy setups the rule
+// must leave alone.
+test('an approval covers a project\'s files and no other, and none that decides permissions or the gates, by any of its names', () => {
+  requireGit("git's own answer for its hooks and its config files");
+  const { approvalCovers } = machineLib;
+  const top = fs.realpathSync.native(tempDir('fp-decides-'));
+  const at = (...names) => path.join(top, ...names);
+  const slashed = (p) => p.split(path.sep).join('/');
+  const LF = String.fromCharCode(10);
+  const global = at('gitconfig-of-the-machine');
+  writeText(global, ['[user]', 'name = a', 'email = a@example.invalid', '[commit]', 'gpgsign = false', '[include]', `path = ${slashed(at('inc', 'read.cfg'))}`,
+    '[includeIf "gitdir:/nowhere/"]', 'path = inc/not-read.cfg', '[init]', `templateDir = ${slashed(at('template'))}`, '[fetchproof]', `previousHooksPath = ~/${slashed(path.relative(homeDir(), at('hooks-before')))}`, ''].join(LF));
+  writeText(at('inc', 'read.cfg'), `[a]${LF}b = 1${LF}`);
+  fs.mkdirSync(at('template'));
+  const kit = at('agents', 'fetchproof');
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: global, GIT_CONFIG_NOSYSTEM: '1', FETCHPROOF_HOME: kit, FETCHPROOF_CONFIG: at('conf', 'fp.json'),
+    FETCHPROOF_INSTALL_STATE: at('conf', 'record.json'), FETCHPROOF_EDIT_GATE_SETTINGS: at('conf', 'settings-elsewhere.json'), CLAUDE_CONFIG_DIR: at('claude-of-another-name') };
+  const git = (cwd, ...args) => assert.equal(spawnSync('git', args, { cwd, env, encoding: 'utf8', windowsHide: true, timeout: 20_000 }).status, 0, `git ${args.join(' ')}`);
+  const project = at('project');
+  writeText(path.join(project, 'src', 'app.js'), 'x');
+  git(project, 'init', '-q');
+  git(project, 'config', 'core.hooksPath', 'tools/hooks');
+  git(project, 'add', '-A');
+  git(project, 'commit', '-q', '--no-verify', '-m', 'x');
+  // The two layouts whose repository is no folder named .git; the second holds its worktrees.
+  git(top, 'init', '-q', '--separate-git-dir', at('apart.gd'), at('apart'));
+  git(top, 'clone', '-q', '--bare', project, at('shop.git'));
+  git(at('shop.git'), 'worktree', 'add', '-q', at('shop.git', 'main'), '-b', 'w');
+  git(project, 'worktree', 'add', '-q', path.join(project, '.claude', 'worktrees', 'one'), '-b', 'one');
+  writeText(at('claude-of-another-name', 'settings.json'), '{}');
+  fs.symlinkSync(at('claude-of-another-name'), at('to-claude'), 'junction');
+  fs.symlinkSync(at('nowhere'), at('to-nothing'), 'junction');
+  fs.mkdirSync(at('other', 'settings-kept-here'), { recursive: true });
+  fs.symlinkSync(at('other', 'settings-kept-here'), at('other', '.claude'), 'junction');
+  writeText(at('conf', 'fp.json'), '{}');
+  fs.linkSync(at('conf', 'fp.json'), at('second-name.json'));
+  fs.symlinkSync(at('inc'), path.join(project, 'out'), 'junction');
+
+  const free = ['src/app.js', 'src/new/deep.js', 'research/MAP.md', '.gitignore', '.github/workflows/ci.yml', 'claude/settings.json', '.claude/worktrees/one/src/app.js',
+    at('apart', 'a.js'), at('apart', 'new', 'deep.js'), at('shop.git', 'main', 'src', 'app.js')];
+  const loose = [at('notes.md'), at('inc', 'free.txt'), at('conf', 'other.json'), at('new', 'folders', 'deep.md'), 'out/free.txt', at('to-claude', 'worktrees', 'x', 'a.js')];
+  const held = ['.claude/settings.json', '.CLAUDE/skills/x/SKILL.md', '.claude/worktrees/one/.claude/settings.json', '.claude/worktrees/one/.git', path.join(homeDir(), '.claude', 'settings.json'),
+    path.join(homeDir(), '.claude.json'), path.join(homeDir(), '.bashrc'), '.mcp.json', '.vscode/tasks.json', '.husky/pre-commit', '.npmrc', 'research/GATE_OFF', 'src/../.git/config',
+    at('claude-of-another-name', 'settings.json'), at('to-claude', 'settings.json'), at('to-claude', 'skills', 'x', 'SKILL.md'), at('other', '.claude', 'settings.json'),
+    path.join(kit, 'hooks', 'edit-gate.mjs'), at('conf', 'fp.json.last-good'), at('conf', 'record.json'), at('conf', 'settings-elsewhere.json'),
+    global, at('inc', 'read.cfg'), at('inc', 'not-read.cfg'), at('template', 'hooks', 'pre-commit'), at('hooks-before', 'pre-commit'),
+    'tools/hooks/pre-commit', at('apart.gd', 'hooks', 'pre-commit'), at('apart.gd', 'config'), at('apart.gd', 'info', 'attributes'), at('shop.git', 'hooks', 'pre-receive'),
+    at('conf', 'fp.json'), at('second-name.json'), at('to-nothing'), at('to-nothing', 'a.js')];
+  if (process.platform === 'win32') {
+    const B = String.fromCharCode(92);
+    held.push(...['.', ' ', '::$DATA'].map((end) => `${at('conf', 'record.json')}${end}`), `${B}${B}localhost${B}share${B}x.md`);
+  }
+  const wrong = (cwd, files, want) => files.filter((file) => approvalCovers(path.resolve(project, file), { cwd, env }) !== want);
+  assert.deepEqual(wrong(project, free, true), [], 'an approval covers these: a project\'s, and they change nothing it may not');
+  assert.deepEqual(wrong(project, loose, false), [], 'an approval covers none of these: they land in no project');
+  // From a session in the folder that holds them all, so that none is left out for being in no project.
+  assert.deepEqual(wrong(top, loose, true), [], 'an approval covers these: they land below the session\'s folder');
+  assert.deepEqual(wrong(top, held, false), [], 'an approval covers none of these: they decide permissions or the gates, or cannot be told');
+  assert.equal(approvalCovers(path.join(KIT_ROOT, 'lib', 'gate.mjs'), { cwd: path.dirname(KIT_ROOT), env }), false, 'nor a file of the kit that judges');
+  // The hooks are its repository's from any folder, and the session's wherever they stand.
+  assert.equal(approvalCovers(path.join(project, 'tools', 'hooks', 'pre-push'), { cwd: top, env }), false);
+  git(project, 'config', 'core.hooksPath', slashed(at('apart', 'hooks-of-several')));
+  assert.deepEqual([project, top].map((cwd) => approvalCovers(at('apart', 'hooks-of-several', 'pre-commit'), { cwd, env })), [false, true]);
+  // What nothing can be asked about is covered by none: no git, a repository git refuses to read, a folder this user may not search.
+  const without = Object.fromEntries(Object.entries(env).filter(([name]) => name.toUpperCase() !== 'PATH'));
+  assert.equal(approvalCovers('src/app.js', { cwd: project, env: { ...without, PATH: at('empty') } }), false);
+  const others = { ...env, GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' };
+  const refused = spawnSync('git', ['rev-parse', '--git-dir'], { cwd: project, env: others, encoding: 'utf8', windowsHide: true, timeout: 20_000 }).status !== 0;
+  assert.equal(approvalCovers('src/app.js', { cwd: project, env: others }), !refused);
+  const { lstatSync } = fs;
+  fs.lstatSync = (p, ...rest) => { if (path.dirname(String(p)) === path.join(project, 'shut')) throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); return lstatSync(p, ...rest); };
+  try { assert.deepEqual(['shut/a.js', 'open/a.js'].map((file) => approvalCovers(file, { cwd: project, env })), [false, true]); } finally { fs.lstatSync = lstatSync; }
+
+  // A project's folder is the session's, or a repository's: neither where it is a home, a folder above one or a root. The home is a
+  // repository, as a dotfiles one is, and holds a plain folder and a repository; one environment names it by a link, one in other letters.
+  const [home, account] = [at('kept', 'M\u00e4rta'), at('accounts', 'marta')];
+  const [twin, other] = ['M\u00e4rz', 'MA\u0308RZ'].map((name) => at('twins', name));   // two folders, but where the disk takes the names for one
+  for (const dir of [path.join(home, 'work'), path.join(home, 'src', 'shop'), account, at('links'), at('plain'), twin, other]) fs.mkdirSync(dir, { recursive: true });
+  for (const dir of [home, path.join(home, 'src', 'shop')]) git(dir, 'init', '-q');
+  for (const [to, name] of [[home, at('links', 'home')], [home, at('to-home')], [at('plain'), at('to-plain')]]) fs.symlinkSync(to, name, 'junction');
+  const named = { HOME: home };
+  const root = path.parse(top).root;
+  const { userInfo, homedir } = os;
+  os.userInfo = () => ({ homedir: account });
+  try {
+    for (const [what, cwd, file, over, want] of [
+      ['a session in a folder of no repository', at('plain'), 'a.md', {}, true],
+      ['the same, a new file in new folders', at('plain'), 'new/folders/a.md', {}, true],
+      ['the same by a link', at('to-plain'), 'a.md', {}, true],
+      ['the file by a link into it', at('plain'), at('to-plain', 'a.md'), {}, true],
+      ['the session named in other letters, where the disk takes them for the same', at('PLAIN'), at('plain', 'a.md'), {}, fs.existsSync(at('PLAIN'))],
+      ['the folder above a session\'s', at('plain'), '../a.md', {}, false],
+      ['a folder beside a session\'s, the same name in other letters', twin, path.join(other, 'a.md'), {}, fs.readdirSync(at('twins')).length === 1],
+      ['a session in the home', home, 'notes.md', named, false],
+      ['a session in the home, by a link', at('to-home'), 'notes.md', named, false],
+      ['a session in the home, which the environment names by a link', home, 'notes.md', { HOME: at('to-home') }, false],
+      ['a session in the home, which it names in other letters', home, 'notes.md', { HOME: at('KEPT', 'MA\u0308RTA') }, false],
+      ['a session in the account\'s home, where the environment names another', account, 'notes.md', named, false],
+      ['a session in the home of this process, where the environment names none', homeDir(), 'notes.md', { HOME: undefined }, false],
+      ['a session above the home, which the environment names by a link', at('kept'), 'notes.md', { HOME: at('to-home') }, false],
+      ['a session above that link', at('links'), 'notes.md', { HOME: at('links', 'home') }, false],
+      ['a session in the root above the home', root, at('plain', 'a.md'), named, false],
+      ['a file of the home\'s own repository', project, path.join(home, 'notes.md'), named, false],
+      ['a folder of the home, the session\'s', path.join(home, 'work'), 'a.md', named, true],
+      ['a repository in the home, from anywhere', at('plain'), path.join(home, 'src', 'shop', 'a.js'), named, true],
+      ['a repository in the home, from a session in it', home, 'src/shop/a.js', named, true],
+    ]) assert.equal(approvalCovers(file, { cwd, env: { ...env, ...over } }), want, what);
+    // Another drive's root has no home below it.
+    os.homedir = () => ['Q:', 'home'].join(path.sep);
+    os.userInfo = () => { throw new Error('this user has no entry'); };
+    assert.equal(approvalCovers(at('plain', 'a.md'), { cwd: root, env: { ...env, HOME: '' } }), false, 'a session in a root no home is below');
+  } finally { Object.assign(os, { userInfo, homedir }); }
+}, { periods: 2 });

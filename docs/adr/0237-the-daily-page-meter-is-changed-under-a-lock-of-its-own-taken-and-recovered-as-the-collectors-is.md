@@ -726,3 +726,10 @@ changed, the research child meeting a held capture expects the skip and no pause
 
 Trigger to revisit, kept: a pause seen for a condition of the request's own that is still a refusal - then research.mjs
 says which in its report.
+
+## Amendment, 2026-12-24 - the meter counts paid searches too
+
+`spent` holds `searches` beside its day and pages, and `dailySearches` stands beside `dailyPages` (ADR-0300). Both are
+written in the writes there were, under the same lock; nothing of the lock, of its recovery or of what a refused write
+keeps is changed. A meter without the count reads as 0 searches, and one whose count is no whole number from 0 is
+refused, as one whose pages are not is. A kept settlement holds the searches too.

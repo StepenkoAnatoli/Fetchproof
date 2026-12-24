@@ -14,9 +14,8 @@
 
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import net from 'node:net';
 import { fileURLToPath } from 'node:url';
-import { mainContent, htmlToMarkdown, titleOf, gradeCompleteness, isInternal, serverReason, bodyKind, decodeEntities, retryAfter, unframedReason, BINARY_PROBE } from './http-transport.mjs';
+import { mainContent, htmlToMarkdown, titleOf, gradeCompleteness, internalBySpelling, bareHost, serverReason, bodyKind, decodeEntities, retryAfter, unframedReason, BINARY_PROBE } from './http-transport.mjs';
 import httpKeyless from './http-transport.mjs';
 import { REFUSAL_MARKER, makeRenderFolder } from './browser-guard.mjs';
 import { CHILD_OUTPUT_LIMIT, MAX_PAGE_BYTES, outputOverflow, internalRedirectsSetting, partialContentReason, withoutSecrets, stderrReason } from './runtime.mjs';
@@ -126,7 +125,7 @@ function retryLeftBehind(remove = removeRetrying) {
   for (const folder of leftBehind) if (remove(folder, { retries: 0 })) leftBehind.delete(folder);
 }
 
-export function renderGuarded(binary, args, { url, env = process.env, timeout = TIMEOUT_MS, allowInternalRedirects, nodePath = process.execPath, spawn = spawnSync, remove = removeRetrying } = {}) {
+export function renderGuarded(binary, args, { url, env = process.env, timeout = TIMEOUT_MS, allowInternalRedirects, allowMadeUpAddresses = false, nodePath = process.execPath, spawn = spawnSync, remove = removeRetrying } = {}) {
   // ADR-0110: undefined lets the child decide from the URL asked for; the operator's opt-out,
   // or a caller's explicit choice, overrides it.
   // An unreadable value is a refusal, never the default (#290, internalRedirectsSetting).
@@ -137,7 +136,7 @@ export function renderGuarded(binary, args, { url, env = process.env, timeout = 
   // in the temp folder (B1, 2026-10-19).
   retryLeftBehind(remove);
   const folder = makeRenderFolder();
-  const job = { binary, args, url: String(url), timeout, ...(allow === undefined ? {} : { allowInternalRedirects: allow }), ...(folder ? { folder } : {}) };
+  const job = { binary, args, url: String(url), timeout, ...(allow === undefined ? {} : { allowInternalRedirects: allow }), ...(allowMadeUpAddresses ? { allowMadeUpAddresses } : {}), ...(folder ? { folder } : {}) };
   let result;
   try {
     result = spawn(nodePath, [GUARD_CHILD], {
@@ -468,9 +467,9 @@ function hostPort(url) {
  */
 function internalByName(url) {
   let host;
-  try { host = new URL(String(url)).hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase(); } catch { return ''; }
-  if (host === 'localhost' || host.endsWith('.localhost')) return `${host} is this machine`;
-  return net.isIP(host) && isInternal(host) ? `${host} is an internal address` : '';
+  try { host = bareHost(new URL(String(url)).hostname); } catch { return ''; }
+  const spelled = internalBySpelling(host);
+  return spelled && `${host} ${spelled}`;
 }
 
 /**
@@ -483,7 +482,7 @@ export function command(argv) {
 }
 
 export function scrape(url, { render = renderGuarded, browserPath = null, env = process.env, config = null, exists, timeout = TIMEOUT_MS, uid,
-  allowInternalRedirects } = {}) {
+  allowInternalRedirects, allowMadeUpAddresses } = {}) {
   const target = String(url);
   // No config from the caller means the machine's: the collector calls runScrape(url) with no
   // options, and an empty default here meant browserPath was never consulted (2026-10-11).
@@ -493,7 +492,7 @@ export function scrape(url, { render = renderGuarded, browserPath = null, env = 
     return { ok: false, url: target, transport: name, cmd,
       error: 'no Chromium or Chrome found - set browserPath in the machine config or FETCHPROOF_BROWSER to the browser executable' };
   }
-  const result = render(binary, browserArgs(target, { ...(uid === undefined ? {} : { uid }), timeout }), { url: target, env, timeout, allowInternalRedirects });
+  const result = render(binary, browserArgs(target, { ...(uid === undefined ? {} : { uid }), timeout }), { url: target, env, timeout, allowInternalRedirects, ...(allowMadeUpAddresses ? { allowMadeUpAddresses } : {}) });
   // Why the browser stopped, in its own words: the last FATAL line, else the last ERROR line,
   // else the last line. Learned from live runs on 2026-09-29: a crash ends its stderr with a
   // stack dump ("[end of stack trace]"), and the crash handler then logs ERROR noise of its
