@@ -143,8 +143,8 @@ cache (`--refresh-days`), and check how many pages a run may take with
 When the account runs out mid-run, the run stops and exits 2 with what is left (ADR-0129).
 That decision is the operator's, not the agent's: report the balance and the uncollected
 pages, and ask whether to top up or to finish on the free transports with `--fallback`.
-Never pass `--fallback` on your own initiative. A stopped run, and one that leaves pages over its
-budget, names the command that does what is left and pays for nothing twice; after a stop, run it
+Never pass `--fallback` on your own initiative. A run that leaves pages or searches - stopped, over
+its budget, or with a search that got no answer - names the command for them; after a stop, run it
 once the operator has decided.
 
 ## Rule 6 - secrets

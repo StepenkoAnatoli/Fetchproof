@@ -1,6 +1,6 @@
 ---
 name: freshness-recheck
-description: Re-collects, on the collector, the pages a Fetchproof brief rests on before a build starts or a release ships, using research.mjs --refresh-days, so a vendor that changed a limit, price or schema is caught in the corpus before it reaches code. Use before a release, when a brief is older than its refreshDays, when a builder reports behaviour that contradicts the brief, or when the user asks whether the research is still current. Collector only.
+description: Re-collects, on the collector, the pages a Fetchproof brief rests on before a build starts or a release ships, by naming them in the plan's urls and running research.mjs --refresh-days, so a vendor that changed a limit, price or schema is caught in the corpus before it reaches code. Use before a release, when a brief is older than its refreshDays, when a builder reports behaviour that contradicts the brief, or when the user asks whether the research is still current. Collector only.
 ---
 
 # Freshness recheck
@@ -13,8 +13,10 @@ check the day has not moved on.
 1. `node "$HOME/.agents/fetchproof/bin/research.mjs" --status` - how many pages a run may take,
    and what the corpus holds. `doctor.mjs` shows the Firecrawl balance.
 2. `node "$HOME/.agents/fetchproof/bin/research.mjs" --refresh-days <n> --dry-run` -
-   which captures are older than `n` days and would be re-collected. Choose `n` from how
-   fast the fact goes stale (the map's D-6 row), not from habit. For the rows a
+   which captures older than `n` days would be re-collected: `--refresh-days` reaches the pages
+   `research/plan.json` names in `urls`. A search for a closed unknown is not run again, so first put
+   into `urls` the URL of each cited page a search found; its row in `research/EVIDENCE.md` holds it.
+   Choose `n` from how fast the fact goes stale (the map's D-6 row), not from habit. For the rows a
    **volatile** requirement rests on (a price, rate limit, quota, API or schema version,
    plan or tier boundary - auto-build marks them), `n` is the project's `refreshDays`
    from `research/plan.json`, never longer.

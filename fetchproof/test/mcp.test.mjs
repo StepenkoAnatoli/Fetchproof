@@ -378,6 +378,30 @@ test('a token variable that holds the text of a reference is named, and nothing 
   assert.match(r.result.content[0].text, /FETCHPROOF_GITHUB_TOKEN holds the text \$\{FETCHPROOF_GITHUB_TOKEN\}.*no token parameter/);
 });
 
+// The phase-2 review of the docs, round 4, 2026-12-24, finding 6: beside another token, neither tool's answer to a 401 named a variable.
+test('a refused token is named by its variable in each tool\'s answer, and so is the one passed over for it', async () => {
+  const unfilled = '${FETCHPROOF_GITHUB_TOKEN}';
+  const refused = async () => ({ ok: false, status: 401, headers: new Headers(), json: async () => ({}), text: async () => 'Bad credentials' });
+  const own = { ...TOKEN_ENV, GITHUB_TOKEN: `github_pat_${'Z9y8X7w6V5'.repeat(4)}` };
+  for (const [env, used, passedOver] of [
+    [{ ...own, FETCHPROOF_GITHUB_TOKEN: unfilled }, 'GITHUB_TOKEN', ` (passed over: FETCHPROOF_GITHUB_TOKEN holds the text ${unfilled}`],
+    [own, 'FETCHPROOF_GITHUB_TOKEN', ''],
+  ]) {
+    for (const [what, request, over] of [
+      ['the dispatch', call('collect', { repository: 'o/r', topic: 'x' }), { dispatch: (a) => dispatchCollection({ ...a, fetch: refused }) }],
+      ['the read of the run', call('fetch_corpus', { repository: 'o/r', workflow_run_id: 42 }), { summary: (a) => getRunSummary({ ...a, fetch: refused }) }],
+      ['the artifact list', call('fetch_corpus', { repository: 'o/r', workflow_run_id: 42 }), { corpus: (a) => fetchCorpus({ ...a, fetch: refused }) }],
+    ]) {
+      const r = await handle(request, deps({ env, ...over }));
+      const said = r.result.content[0].text;
+      assert.equal(r.result.isError, true, `${what}: ${said}`);
+      assert.ok(said.includes(`\n\nfix: the token in ${used} was refused - it is expired or mistyped; create a new one${passedOver}`), `${what}: ${said}`);
+      assert.equal(said.includes('passed over'), passedOver !== '', `${what}: ${said}`);
+      for (const token of Object.values(own)) assert.ok(!said.includes(token.slice(11, 31)), `${what}: a token is shown`);
+    }
+  }
+});
+
 test('an unfinished run is reported, not waited on', async () => {
   // A server cannot announce completion later (E-03), and blocking a tool call for
   // several minutes risks the client timing out on a healthy run.
@@ -958,7 +982,7 @@ test("fetch_corpus's 404 says a run collect has just started may not be shown ye
   assert.doesNotMatch(said, /--run-id|dispatch printed/, said);
   const refused = await read(401, 'Bad credentials');
   const refusedText = refused.result.content[0].text;
-  assert.ok(refusedText.startsWith('HTTP: could not read run 42: HTTP 401\n\nfix: the token was refused - it is expired or mistyped; create a new one'), refusedText);
+  assert.ok(refusedText.startsWith('HTTP: could not read run 42: HTTP 401\n\nfix: the token in FETCHPROOF_GITHUB_TOKEN was refused - it is expired or mistyped; create a new one'), refusedText);
   assert.doesNotMatch(refusedText, /a moment ago/, refusedText);
 });
 
@@ -1313,6 +1337,19 @@ test('--help still works, and the server still starts with no arguments at all',
   const bare = spawnSync(process.execPath, [server], { encoding: 'utf8', timeout: 30_000, windowsHide: true, input: '' });
   assert.equal(bare.status, 0, `mcp-server.mjs refused to start with no arguments:\\n${bare.stderr}`);
   assert.doesNotMatch(bare.stderr, /unknown option/);
+});
+
+// The phase-2 review of the docs, round 4, 2026-12-24, finding 18: a start line that left out the variable passed over was caught by nothing.
+test('the server\'s start line names the variable its token came from, and one passed over for it', () => {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/GITHUB_TOKEN$/i.test(name)));
+  const token = `github_pat_${'Z9y8X7w6V5'.repeat(4)}`;
+  const start = (over) => spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'mcp-server.mjs')],
+    { encoding: 'utf8', timeout: 30_000, windowsHide: true, input: '', env: { ...env, ...over } }).stderr;
+  const passed = start({ FETCHPROOF_GITHUB_TOKEN: '${FETCHPROOF_GITHUB_TOKEN}', GITHUB_TOKEN: token });
+  assert.match(passed, /, token from GITHUB_TOKEN \(FETCHPROOF_GITHUB_TOKEN holds the text \$\{FETCHPROOF_GITHUB_TOKEN\}, /);
+  const own = start({ FETCHPROOF_GITHUB_TOKEN: token });
+  assert.match(own, /, token from FETCHPROOF_GITHUB_TOKEN\n/);
+  for (const said of [passed, own]) assert.ok(!said.includes(token.slice(11, 31)), 'a token is shown');
 });
 
 // Found 2026-09-30 (break-test): the client on the other end of a stdio server can go

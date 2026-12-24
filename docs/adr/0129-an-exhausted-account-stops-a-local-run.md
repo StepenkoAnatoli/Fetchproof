@@ -2,8 +2,8 @@
 
 Date: 2026-10-02
 Status: accepted. Supersedes the default of ADR-0086; its detection, switch and reporting stand.
-Amended 2026-12-23, below (what a second run pays for again; the run that does what is left), and by
-ADR-0295 (who searches after the switch).
+Amended 2026-12-23 and 2026-12-24, below (what a second run pays for again; the run that does what is
+left; what is left), and by ADR-0295 (who searches after the switch).
 
 ## Context
 
@@ -73,7 +73,8 @@ phase-2 review of the docs, round 2, 2026-12-23, findings 2, 3 and 5). The decis
 also asks each search again whose unknown is not `CLOSED`, takes the new results of an earlier search
 before the pages left of a later one, tries a failed page before a page left, and under `--force` starts
 over. So a run that leaves something, stopped or at its budget, ends with the run that does the rest and
-pays for nothing twice (`restOfRun` and `restLines` in `lib/research-run.mjs`):
+pays for nothing twice [false for two kinds of search: amended 2026-12-24, below] (`restOfRun` and
+`restLines` in `lib/research-run.mjs`):
 
 - the same command, where it repeats nothing;
 - the same command without `--force`, where a forced run left only pages a plain run fetches and that one
@@ -99,3 +100,37 @@ Rejected:
   is `P`, and a plan without the project's `refreshDays` takes a stale page for a fresh one.
 - **Have the next run read what this one left.** A run would then fetch pages its plan does not name; the
   printed plan names them.
+
+## Amendment, 2026-12-24 - a question with no answer is left, whatever kept it from one
+
+The amendment above takes the searches left to be those "a stopped run got no answer to", and says that the
+printed run pays for nothing twice. Two kinds of search made that false (the phase-2 review of the docs,
+round 4, 2026-12-24, findings 2 and 5):
+
+- A search that failed for another cause than the credits - a timeout, a server's error, a rate limit, a bot
+  check - was not counted. A run that also left pages printed a plan without that search, to do what was left
+  "and nothing else", and whoever followed the words never asked the question again.
+- A question written for two unknowns is one search. A run stopped between its two entries held the answer
+  and still counted the second as left, so the printed plan bought the answer again.
+
+What is left is now read off the plan once its searches are done: each question the run may ask that has no
+answer. A search `--only` leaves out, or one whose unknowns are all `CLOSED`, is passed over as before. A
+question counts once, and is open while the unknown of any of its entries is. In a stopped run too, a second
+entry of an answered question is ranked from that answer. Which pages a run fetches is as it was.
+
+The summary no longer says "and nothing else", and no page says that the printed run pays for nothing twice:
+it asks a failed search again, and the kit cannot tell whether the provider charged for the ask that failed.
+
+In the GitHub collector the summary names no plan and no command: nobody can save the one or run the other on
+its runner, and its package takes no page of another run. It prints each page and search left as a line for the
+`queries` of a new dispatch. `research.mjs` knows the collector by `GITHUB_WORKFLOW_REF`, which GitHub sets in
+every step (docs.github.com, the variables reference, read 2026-12-24).
+
+A page that a search found and the printed plan fetches has no `discoveredBy` in its ledger entry: the run
+that follows the plan ranked nothing for it. So the ledger does not say which provider found it (finding 4).
+
+Rejected:
+
+- **Counting a search as left where it fails.** Where a question failed the first time and its second entry was
+  answered, the plan asked the answered question again.
+- **Naming the provider in the printed plan's entry.** That is a new plan key, for a field no check reads.

@@ -514,10 +514,31 @@ function nearMissNote(cell, letter, column) {
     + `write ${near.map((m) => m.id).join(', ')}, a capital ${letter} and a plain hyphen`;
 }
 
+/**
+ * `(row) => words`: how a stale row's page is collected again. `--refresh-days` reaches the pages the plan's `urls` name, and
+ * a search whose unknowns are CLOSED is not run again (ADR-0127), so a page a search found is reached once `urls` holds it.
+ * The line said "re-collect with --refresh-days" alone, and that run collected nothing and left the same line (the phase-2
+ * review of the docs, round 4, 2026-12-24, finding 1). A page the plan does not hold is named as the one to add - held by the
+ * row's URL, or by the one its own fetch asked for, where that was redirected - and with no plan to read, the rule is said.
+ */
+function refreshRemedy(corpus, maxAgeDays) {
+  const again = `re-collect with --refresh-days ${Math.max(0, Math.floor(maxAgeDays))}`;
+  const urls = corpus.plan?.urls;
+  const named = Array.isArray(urls) && new Set(urls.map((entry) => urlKey(typeof entry === 'string' ? entry : entry?.url)));
+  const rank = ledgerRank(corpus.ledger?.entries);
+  return (row) => {
+    if (!named || !/^https?:\/\//i.test(row.url)) return `${again}; that reaches the pages \`urls\` names in ${PATHS.plan}, so add a page a search found there first`;
+    const asked = requestedUrl(corpus.ledger?.entries?.[rank.get(row.raw || captureOf(corpus, row)?.file)]?.cmd);
+    if (named.has(urlKey(row.url)) || (asked && named.has(urlKey(asked)))) return again;
+    return `add ${row.url} to \`urls\` in ${PATHS.plan}, then ${again}: a search for a closed unknown is not run again`;
+  };
+}
+
 function unknownClosure(corpus, options = {}) {
   const out = [];
   const maxAgeDays = options.maxAgeDays ?? 180;
   const byId = new Map(corpus.evidence.map((row) => [row.id.toUpperCase(), row]));
+  const collectAgain = refreshRemedy(corpus, maxAgeDays);
 
   for (const unknown of corpus.unknowns) {
     if (unknown.status === 'KNOWN-UNKNOWN') {
@@ -557,7 +578,7 @@ function unknownClosure(corpus, options = {}) {
         out.push(finding('warn', 'unknown-closure', 'stale-evidence',
           fresher
             ? `${unknown.id} rests on ${id}, retrieved ${age} days ago${judged} (limit ${maxAgeDays}) - ${fresher.id} is already a fresher capture of the same URL; re-read it and move the citation`
-            : `${unknown.id} rests on ${id}, retrieved ${age} days ago${judged} (limit ${maxAgeDays}) - re-collect with --refresh-days`,
+            : `${unknown.id} rests on ${id}, retrieved ${age} days ago${judged} (limit ${maxAgeDays}) - ${collectAgain(row)}`,
           { row: unknown.id, line: unknown.line }));
       }
       if (row.type === 'L') {

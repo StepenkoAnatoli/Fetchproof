@@ -77,8 +77,9 @@ Open the agent and say what you want to know. One prompt is enough:
 > Research this before we design anything: `<the question>`. Use the fetchproof tools:
 > collect on `OWNER/REPO`, then fetch_corpus, then review the package. If a fact is still
 > missing, collect once more with every page the brief needs in `urls`, the first package's
-> too, and review that package instead. Stop at a passing preflight and a written brief. Do
-> not build while buildAuthorized is false.
+> too, and review that package instead. Stop when preflight passes, the brief is written and
+> the project is packaged again, as README-FIRST says. Do not build while that package's
+> buildAuthorized is false.
 
 What the agent does with the two tools, in order:
 
@@ -86,7 +87,7 @@ What the agent does with the two tools, in order:
 |---|---|---|
 | 1 | `collect` with `repository` and `topic` (and `queries`, `urls`, `prefer`, `max_pages`, `depth` when it knows them) | GitHub starts the collector; the agent gets a run id at once |
 | 2 | `fetch_corpus` with that `workflow_run_id` | While the run is going it says so. When done, it downloads the package, validates it, and returns a link to the ZIP on the agent's machine with `buildAuthorized: false` |
-| 3 | no tool | The agent unpacks the ZIP, reads `README-FIRST.md`, classifies the map, rewrites every finding with a quote from its page, runs `preflight`, and writes the brief |
+| 3 | no tool | The agent unpacks the ZIP, reads `README-FIRST.md`, classifies the map, rewrites every finding with a quote from its page, runs `preflight` until it prints PASS, writes the brief, and packages the project again with the line `README-FIRST.md` prints: that package says `buildAuthorized: true` |
 | 4 | `collect` again, when needed | A fact the gate says is unproven takes a new run. A package is one corpus: a page of another run cannot be added to it. So `urls` names every page the brief rests on, the first package's too, with `depth` and `max_pages` high enough for all of them; each is paid for again. Then steps 2 and 3 on that package |
 
 Your part in all of this is reading `research/BRIEF.md` when the agent says it passed.
@@ -104,7 +105,8 @@ Your part in all of this is reading `research/BRIEF.md` when the agent says it p
   A free search can find nothing; the run then fails, or its package holds no page.
 - `buildAuthorized` is `false` for every freshly collected package, on purpose. The review
   in step 3 is what turns research into something a build may rest on, and the agent does
-  it, not the collector.
+  it, not the collector. A package keeps the value it was made with: the one made at the end
+  of step 3 says `true`.
 - The topic is visible to anyone who can read the repository, in the run's log. For a
   question you would not publish, run the kit locally with the key on the machine
   ([README: Run it on a real project](README.md#run-it-on-a-real-project)), or use a private
@@ -121,7 +123,7 @@ Your part in all of this is reading `research/BRIEF.md` when the agent says it p
 | `collect` or `fetch_corpus` answers HTTP 401 | GitHub refused the token: it has expired, was revoked or was mistyped. Make a new one (step 2 above), put it in the settings and restart the agent |
 | `collect` answers 403 or 404 | the token lacks **Actions: Read and write** on that repository, or the repository name is wrong. In a fork, check too that its workflows are enabled, in its **Actions** tab |
 | `fetch_corpus` says the run finished `failure` | open the run link it gives; the first failing step names the cause, most often the Firecrawl environment not yet set up in that repository |
-| the agent wants to build and the package says `buildAuthorized: false` | it skipped step 3; tell it to review first |
+| the agent wants to build and the package says `buildAuthorized: false` | it skipped step 3, or the packaging that ends it: tell it to finish step 3 and read the new package |
 
 ### A certificate error on a network with TLS inspection
 

@@ -5,12 +5,32 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a run says what it left whatever kept a search from its answer, and its plan asks no answered question again;
+  the remedy for a stale citation reaches the page; a refused token is named; and the pages, the workflows, the map and
+  the ADRs say what holds of a reviewed package, a second run, a new project's folder and the tools that set a hooks
+  path** (the phase-2 review of the docs, round 4, 2026-12-24, findings 1 to 23, and what was seen beside them; ADR-0129
+  and ADR-0190 amended, notes in ADR-0031, ADR-0033, ADR-0131, ADR-0148, ADR-0151, ADR-0214, ADR-0234 and ADR-0273). A
+  search that failed for another cause than the credits was in no word of what a run left: the plan it printed to do
+  that "and nothing else" dropped the question. And a question written for two unknowns was bought a second time by the
+  plan of a run stopped between the two. What is left is read off the plan and the answers now. Preflight's warning on
+  an old citation said "re-collect with --refresh-days", which collects nothing for a page a search found once its
+  unknown is `CLOSED`; it names the page to add to the plan's `urls` first. The summary of a run on Firecrawl alone
+  gives its searches and what they are estimated to cost, a run asks for a prior only while one can be registered, and
+  in the GitHub collector what a run left is printed as lines for a new dispatch, where the log said to save a plan on a
+  runner that is gone. A 401 names the variable the refused token was read from, and any passed over, in
+  `collect-remote` and in the MCP server's tools, the list and the download of a package included. `doctor` says of a
+  search provider chosen without the key or address it needs that it is not ready, where it passed it, and names husky
+  alone as a tool that sets a repository's `core.hooksPath`. A builder's request that names a `CLOSED` row is refused
+  with a way on. `live-collection.yml` takes 1 to 4 pages, the most its depth collects, where it took 10. README and
+  QUICKSTART say that the package made after the review is the one that says `buildAuthorized: true`, and START_HERE
+  sets the project's folder up first. The commit gate's, the edit gate's and preflight's verdicts do not move;
+  `doctor`'s line on such a provider goes from pass to info. Nineteen tests more, offline.
 - **Fixed: a panel started from a shell that names another git repository collects into the project's own, and saves no
   key inside a repository; one scratch folder a program still holds no longer ends a green suite as a crash on Windows;
   two tests are no longer red on a healthy kit, one on Python 3.11 and one from PowerShell; and what the runner and the
   commit gate say of a temp folder that cannot be used is the cause** (the phase-2 review of the tests and harness,
   round 7, 2026-12-23, findings 1 to 15, and what was found beside them; ADR-0296 and ADR-0297; ADR-0120, ADR-0123,
-  ADR-0147, ADR-0148, ADR-0151, ADR-0214 and ADR-0234 amended). Under GIT_DIR and its kin, as a dotfiles shell exports
+  ADR-0147, ADR-0148, ADR-0151, ADR-0185, ADR-0214 and ADR-0234 amended). Under GIT_DIR and its kin, as a dotfiles shell exports
   them, auto-collect pulled into the repository they name, or committed a collection there and pushed it to that
   repository's remote under "pushed", and the panel saved a key in a config inside a repository. The project's
   repository is found without those names now, once a check; they are kept only where they give the project a repository
@@ -28,23 +48,24 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   auto-collect reads of git; a full temp volume is reported as that again; and git's file monitor no longer stays behind
   in the run's scratch home. A command that does not start in the project's folder is answered with that folder and its
   length, where the panel said that node.exe was missing. On Windows, in a repository below a path with an apostrophe,
-  the commit hook opens a relative `FETCHPROOF_CONFIG`. Preflight's verdicts do not move; the edit gate's does on a
-  fail-closed Windows machine with GIT_REDIRECT_STDERR set, and so does what the commit hook decides alone in such a
-  repository. Twenty-four tests more, offline.
-- **Fixed: a run that leaves pages names the run that fetches them and pays for nothing twice; the text of a reference
-  nothing filled in is no token, key or address; a run its environment holds is said to be held; the adapter's live test
+  the commit hook opens a relative `FETCHPROOF_CONFIG`. Preflight's verdicts do not move; what the commit hook decides
+  alone in such a repository does. So does the edit gate's verdict on Windows with GIT_REDIRECT_STDERR set, for a
+  project in no repository that is edited from outside it: its `research/raw/` and `research/GATE_OFF` are no longer
+  denied, and on a fail-closed machine its other files are no longer asked about or denied. Twenty-four tests more, offline.
+- **Fixed: a run that leaves pages names the run that fetches them; the text of a reference nothing filled in is no token,
+  key or address; a run its environment holds is said to be held; the adapter's live test
   asks for its own transport; and the pages, the workflows, the map and the ADRs say what holds of a PDF's price, a
   second run, a private repository, a reviewer and an exit code** (the phase-2 review of the docs, round 3, 2026-12-23,
   findings 1 to 25; ADR-0024, ADR-0043, ADR-0129, ADR-0190 and ADR-0295 amended, dated notes in ADR-0033, ADR-0035,
   ADR-0044 and ADR-0045). `research.mjs` said "run again to fetch them" of every page over the budget, and told a forced
   run to raise the budget: a second run fetched one of five pages left, for ten credits, and no depth goes above 25
-  pages. A run that leaves something, stopped or at its budget, now ends with the run that does it and repeats nothing:
-  the same command, that one without `--force`, or that one with a plan of what is left, which it prints. A charge is
-  named only where Firecrawl is asked to search. The `left` line says what bounds the run, a dry run says that a PDF
-  costs a credit more for each of its pages and that `--force` fetches a cached page again, and `--status` gives
-  SerpAPI's caps only where SerpAPI searches. A variable that holds only the text `${NAME}`, which Claude Code gives a
+  pages. A run that leaves something, stopped or at its budget, now ends with the run that does it: the same command,
+  that one without `--force`, or that one with a plan of what is left, which it prints. A charge is named only where
+  Firecrawl is asked to search. The `left` line says what bounds the run, a dry run says that a PDF costs a credit more
+  for each of its pages and that `--force` fetches a cached page again, and `--status` gives SerpAPI's caps only where
+  SerpAPI searches. A variable that holds only the text `${NAME}`, which Claude Code gives a
   server where that variable is not set, was taken for the GitHub token, the SerpAPI key or the SearXNG address ahead of
-  a good value elsewhere; it is passed over, and named. `fetch_corpus` and `collect-remote` say of a waiting run that a
+  a good value elsewhere; it is passed over. `fetch_corpus` and `collect-remote` say of a waiting run that a
   protection rule of its environment holds it, for one until somebody approves it. `live-collection.yml` passed on pages
   its fallback had fetched; it asks for one by the transport dispatched. `collect.yml` told an owner whose environment
   was not set up to add required reviewers, who would hold an agent's runs too; its names, messages and fix speak of the
@@ -103,7 +124,7 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   scratch's `git init` left the committer's repository bare. The gate also says how many tests could not run where CI
   is set, where it said that every test passed, and that a runner with no result may have refused to start. A trace or
   a warning git wrote beside its answer hid the project from auto-collect, or made a clean `research/` read as
-  uncommitted work; a project folder of more than 260 characters ended the panel on Windows; and under
+  uncommitted work; a project folder of more than 258 characters ended the panel on Windows; and under
   GIT_LITERAL_PATHSPECS a refusal whose commit had failed once was never delivered. The map rule took a leading `./`
   off a staged path and not off the declared folder. Preflight's verdicts do not move; the commit gate's do, for a
   project that declares `.` or such a spelling, and on Windows under one of git's names in lower case. Twelve tests

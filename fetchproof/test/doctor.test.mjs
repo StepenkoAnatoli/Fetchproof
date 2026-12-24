@@ -200,6 +200,24 @@ test('on a BUILDER the same state is informational - a gate that is always red i
   assert.match(find(findings, 'machine-role').detail, /must NOT collect/);
 });
 
+// The phase-2 review of the docs, round 4, 2026-12-24, finding 17: SerpAPI or SearXNG chosen by name, with no key or address, was `pass`,
+// and every run with it was then refused. Information, not a fail: a builder machine, which does not collect, stays READY.
+test('a search provider chosen by name that cannot run is no pass, and its line says what is missing', () => {
+  const unset = { FETCHPROOF_SEARCH_TRANSPORT: '', SERPAPI_API_KEY: '', SEARXNG_URL: '' };
+  for (const role of ['collector', 'builder']) {
+    for (const [provider, variable, value] of [['serpapi', 'SERPAPI_API_KEY', 'fp-fake-search-key'], ['searxng', 'SEARXNG_URL', 'https://searx.example.com']]) {
+      const { env } = machine({ config: { role, searchTransport: provider } });
+      const lacking = machineHealth({ env: { ...env, ...unset }, probe: READY });
+      const line = find(lacking, 'search-transport');
+      assert.equal(line.severity, 'info', `${provider} on a ${role}: ${line.detail}`);
+      assert.ok(line.detail.startsWith(`${provider} was selected by machine config, but no `) && line.detail.includes(`Set ${variable}`), line.detail);
+      assert.deepEqual(lacking.filter((f) => ['fail', 'critical'].includes(f.severity)).map((f) => f.name), [], `${provider} on a ${role}`);
+      const set = find(machineHealth({ env: { ...env, ...unset, [variable]: value }, probe: READY }), 'search-transport');
+      assert.deepEqual([set.severity, set.detail], ['pass', `${provider} (machine config)`]);
+    }
+  }
+});
+
 test('the role and its consequence are reported on every run', () => {
   const { env } = machine({ config: { role: 'collector' } });
   assert.match(find(machineHealth({ env, probe: READY }), 'machine-role').detail, /collector - this machine may collect/);
@@ -1385,7 +1403,7 @@ test('a pre-commit in SOMEBODY ELSE\'S tree is foreign, not current', async () =
   // The edit gate has checked this since a registration on this machine named our hook in
   // a different checkout of a different implementation. The commit gate was left asking
   // only whether SOME executable pre-commit existed at core.hooksPath - and that setting is
-  // a single machine-wide value that husky, lefthook and pre-commit all rewrite, so the
+  // a single machine-wide value that any other program or script can set, so the
   // substitution is if anything likelier here than there.
   const { commitGateState } = await import('../lib/doctor.mjs');
   const kitHome = tempDir('fetchproof-home-');
@@ -2560,7 +2578,7 @@ test('install-hooks does not record, or resurrect, a hand-on to another copy of 
 });
 
 // Found 2026-10-02 (outside review, three rounds): a repository-local `core.hooksPath` - what
-// husky, lefthook, simple-git-hooks and pre-commit set - displaces the machine-wide gate in
+// husky sets - displaces the machine-wide gate in
 // that repository, silently, and the installer never looked: it read and wrote the global
 // path and said "installed" while standing in a repository where the gate would not run.
 // Detection lived only at check time, in doctor and preflight. The install reports it now,

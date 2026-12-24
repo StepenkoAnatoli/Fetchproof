@@ -404,6 +404,9 @@ const PRINTED = {
     ["--timeout=${deadline}", RUN],
     ["--virtual-time-budget=${VIRTUAL_TIME_MS}", RUN],
   ],
+  'lib/checks.mjs': [
+    ["--refresh-days ${Math.max(0, Math.floor(maxAgeDays))}", WHOLE],
+  ],
   'lib/core.mjs': [
     ["node \"$HOME/.agents/fetchproof/bin/${script}\"${args ? ` ${args}` : ''}", KIT],
     // A clone's or a package's research/kit.json can hold any kitPath (round 4 of the review above, finding 1).

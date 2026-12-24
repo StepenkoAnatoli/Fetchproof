@@ -1,6 +1,6 @@
 # ADR-0234 — The commit hook reads its posture from the file `configPath` names, the one beside `FETCHPROOF_HOME`'s folder included
 
-- **Date:** 2026-11-09 (amended 2026-11-10, twice on 2026-11-13, on 2026-11-14, on 2026-11-15, on 2026-11-26 and on 2026-11-27, below)
+- **Date:** 2026-11-09 (amended 2026-11-10, twice on 2026-11-13, on 2026-11-14, on 2026-11-15, on 2026-11-26, on 2026-11-27 and on 2026-12-23, below)
 - **Status:** accepted
 - **Area:** `fetchproof/githooks/pre-commit` (which file the posture reader reads: `agents_config`
   and the choice of `CONFIG`; its header); `README.md` ("When the commit gate cannot judge", the

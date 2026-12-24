@@ -2217,6 +2217,12 @@ test("the edit gate's question to git is not changed by where the shell sends gi
   for (const name of ['', 'GIT_REDIRECT_STDERR', 'git_redirect_stderr']) {
     const out = editGate(dir, { file_path: path.join(dir, 'src', 'app.js'), content: 'x' }, tempDir(), closed, name ? { [name]: '2>&1' } : {});
     assert.equal(out.permissionDecision, 'allow', `${name || 'neither'}: ${out.permissionDecisionReason}`);
+    // The project's captures and its override moved on the default machine too, from denied to allowed (the phase-2 review of the
+    // docs, round 4, 2026-12-24, finding 8).
+    for (const file of ['raw/x.md', 'GATE_OFF']) {
+      const own = editGate(dir, { file_path: path.join(dir, 'research', file), content: 'x' }, tempDir(), undefined, name ? { [name]: '2>&1' } : {});
+      assert.equal(own.permissionDecision, 'allow', `${name || 'neither'}, research/${file}: ${own.permissionDecisionReason}`);
+    }
   }
 });
 

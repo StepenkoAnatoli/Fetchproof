@@ -46,7 +46,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { dispatchCollection, getRunSummary, fetchCorpus, tokenFromEnv, redact, DispatchError, queriesInput, usableOutDir } from './dispatch.mjs';
+import { dispatchCollection, getRunSummary, fetchCorpus, tokenFromEnv, namingToken, redact, DispatchError, queriesInput, usableOutDir } from './dispatch.mjs';
 import { KIT_VERSION, tempBase } from './core.mjs';
 import { checkClientRef } from './artifact.mjs';
 import { printable, printableJson, cleanStrings } from './render.mjs';
@@ -337,7 +337,7 @@ async function callTool(message, deps) {
   const invalid = validateArgs(tool, args);
   if (invalid) return ok(message.id, { isError: true, content: [text(`${invalid}. Call ${name} again with arguments its inputSchema allows.`)] });
 
-  const { token, detail } = tokenFromEnv(deps.env);
+  const { token, from, detail } = tokenFromEnv(deps.env);
   if (!token) {
     // An absent credential is a TOOL failure, not a protocol error: the request was
     // well-formed and the server understood it. `isError` is how a tool says so, and it
@@ -495,7 +495,7 @@ async function callTool(message, deps) {
     return ok(message.id, {
       isError: true,
       structuredContent: e ? { code: e.code, status: e.status } : { code: 'UNKNOWN' },
-      content: [text(`${shown(e?.code ?? 'error')}: ${shown(error.message, asGiven)}${e?.remedy ? `\n\nfix: ${shown(e.remedy)}` : ''}`)],
+      content: [text(`${shown(e?.code ?? 'error')}: ${shown(error.message, asGiven)}${e?.remedy ? `\n\nfix: ${shown(namingToken(e.remedy, { from, detail }))}` : ''}`)],
     });
   }
 }

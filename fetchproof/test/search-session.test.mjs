@@ -49,7 +49,7 @@ test('one provider: its answer is attributed to it and counted on its meter', ()
   assert.equal(found.results.length, 2);
   assert.deepEqual(search.calls, [{ text: 'rate limits', limit: 5 }]);
   assert.equal(fetch.calls.length, 0, 'the fetch provider was asked to search');
-  assert.deepEqual(s.meters(), { searchesUsed: 1, searchesOn: { 'search-a': 1 }, searchCreditsEstimate: 2, searchFailures: 0, searchFailuresOn: {}, degraded: 0 });
+  assert.deepEqual(s.meters(), { searchesUsed: 1, searchesOn: { 'search-a': 1 }, searchesAnswered: { 'search-a': 1 }, searchCreditsEstimate: 2, searchFailures: 0, searchFailuresOn: {}, degraded: 0 });
   assert.deepEqual(recorded, []);
   assert.deepEqual(lines, ['  search     found 2 for "rate limits" (search-a)']);
   assert.equal(s.name, 'search-a');
@@ -62,6 +62,11 @@ test('no search side: the fetch adapter searches, as every caller did before the
   assert.equal(s.name, 'fetch');
   assert.equal(s.ask('q').provider, 'fetch');
   assert.deepEqual(s.meters().searchesOn, { fetch: 1 });
+  // One that reports no meter, as the keyless route and SearXNG do, has answered all the same, and a failed ask is no answer (the
+  // phase-2 review of the docs, round 4, 2026-12-24, finding 10's class).
+  const free = session({ adapter: provider({ name: 'free', used: null, fail: ['timed out'] }) }).s;
+  for (const text of ['one', 'two', 'three']) free.ask(text);
+  assert.deepEqual([free.meters().searchesOn, free.meters().searchesAnswered, free.meters().searchFailuresOn], [{}, { free: 2 }, { free: 1 }]);
 });
 
 test('a failed ask is one failure on its provider, and the fetch provider is asked once instead', () => {
@@ -192,7 +197,7 @@ test('a merge asks every provider, interleaves by rank, attributes every row, an
   assert.deepEqual(found.results.map((r) => r.url), ['https://x.example/1', 'https://shared.example/', 'https://y.example/1']);
   assert.deepEqual([...found.results[1].providers].sort(), ['a', 'b'], 'a URL both returned is attributed to both');
   assert.equal(fetch.calls.length, 0);
-  assert.deepEqual(s.meters(), { searchesUsed: 2, searchesOn: { a: 1, b: 1 }, searchCreditsEstimate: 2, searchFailures: 0, searchFailuresOn: {}, degraded: 0 });
+  assert.deepEqual(s.meters(), { searchesUsed: 2, searchesOn: { a: 1, b: 1 }, searchesAnswered: { a: 1, b: 1 }, searchCreditsEstimate: 2, searchFailures: 0, searchFailuresOn: {}, degraded: 0 });
   assert.deepEqual(recorded, []);
   assert.deepEqual(lines, ['  searched   a 2, b 2 -> 3 distinct']);
 });
@@ -332,8 +337,9 @@ test('meters() is a reading, not the ledger: a caller cannot move the counts', (
   s.ask('q');
   const m = s.meters();
   m.searchesOn.a = 99;
+  m.searchesAnswered.a = 99;
   m.searchesUsed = 99;
-  assert.deepEqual(s.meters(), { searchesUsed: 1, searchesOn: { a: 1 }, searchCreditsEstimate: 0, searchFailures: 0, searchFailuresOn: {}, degraded: 0 });
+  assert.deepEqual(s.meters(), { searchesUsed: 1, searchesOn: { a: 1 }, searchesAnswered: { a: 1 }, searchCreditsEstimate: 0, searchFailures: 0, searchFailuresOn: {}, degraded: 0 });
 });
 
 // Found 2026-10-03 probing the module with hostile inputs: a session built with no provider

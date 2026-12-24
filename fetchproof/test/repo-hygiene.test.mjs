@@ -383,6 +383,41 @@ test('the index row of an ADR that another supersedes names the other', () => {
   assert.deepEqual(silent.map(([older, later]) => `row ${older} does not name ADR-${later}`), []);
 });
 
+// The phase-2 review of the docs, round 4, 2026-12-24, findings 21 and 9: four rows did not name a later ADR that had amended
+// their record, one of them still giving the rule the amendment changed; and two records whose Date line lists their
+// amendments left out the last. What an amendment is stands in the record's own head and headings, so both are read there.
+test('the index row of an ADR names every ADR its Status says amended it, and a Date line that lists amendments lists each', () => {
+  const dir = path.join(path.resolve(KIT_ROOT, '..'), 'docs', 'adr');
+  const read = (name) => fs.readFileSync(path.join(dir, name), 'utf8').replace(/\r\n/g, '\n');
+  const rows = new Map(read('README.md').split('\n').map((line) => [/^\| \[(\d{4})\]/.exec(line)?.[1], line]));
+  const wrong = [];
+  let named = 0;
+  let listed = 0;
+  for (const name of fs.readdirSync(dir).filter((f) => /^\d{4}-.*\.md$/.test(f))) {
+    const id = name.slice(0, 4);
+    const text = read(name);
+    const head = text.split('\n## ')[0].replace(/\n(?:[ \t]+|(?=[A-Za-z`"([]))/g, ' ');
+    // What stands in brackets says what each amendment changed, and may name other records.
+    let bare = head;
+    for (let left = null; left !== bare;) { left = bare; bare = bare.replace(/\([^()]*\)/g, ''); }
+    for (const [, by] of bare.matchAll(/\bamended\b[^;:]*? by ([^;:]*)/gi)) {
+      for (const [, later] of by.matchAll(/ADR-(\d{4})/g)) {
+        named += 1;
+        if (!new RegExp(`(?:ADR-|\\[)${later}\\b`).test(rows.get(id) ?? '')) wrong.push(`row ${id} does not name ADR-${later}`);
+      }
+    }
+    const date = head.split('\n').find((line) => /^(?:- )?\*{0,2}Date:/.test(line)) ?? '';
+    if (!/\bamended\b/i.test(date)) continue;
+    listed += 1;
+    const spans = [...date.matchAll(/(\d{4}-\d{2}-\d{2}) to (\d{4}-\d{2}-\d{2})/g)];
+    for (const [, day] of text.matchAll(/^#{2,3} Amendment\b[^\n]*?(\d{4}-\d{2}-\d{2})/gm)) {
+      if (!date.includes(day) && !spans.some(([, from, to]) => from <= day && day <= to)) wrong.push(`the Date line of ADR-${id} does not list ${day}`);
+    }
+  }
+  assert.ok(named >= 10 && listed >= 15, `found ${named} amending ADRs and ${listed} Date lines - this test is looking in the wrong place`);
+  assert.deepEqual([...new Set(wrong)], []);
+});
+
 // The phase-2 review of the docs, 2026-12-23, finding 22: a raw `|` in a row of the map's tables starts a new cell,
 // and GitHub drops the cells past the header's, so sixteen rows showed part of their text or lost their ADR list.
 test('no table row in docs/ARCHITECTURE.md has more cells than its header', () => {

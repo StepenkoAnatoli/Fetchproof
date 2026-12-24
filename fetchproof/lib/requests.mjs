@@ -354,7 +354,9 @@ export function applyRequest(project, id, request, pages) {
     const row = unknownRows.find((entry) => String(entry.cells[0] ?? '').trim() === unknown);
     if (!row) throw new Error(`${unknown} is not a row of research/DISCOVERY.md`);
     if (String(row.cells[3] ?? '').trim().toUpperCase() === 'CLOSED') {
-      throw new Error(`${unknown} is already CLOSED; a request cannot add searches to a closed unknown`);
+      // "Cannot add searches" was said of a request for one page too, and named no way on (the phase-2 review of the docs, round 4,
+      // 2026-12-24, finding 11).
+      throw new Error(`${unknown} is already CLOSED; a request cannot add pages or searches to a closed unknown. To have its fact checked again, send the request under a new id without "unknown"`);
     }
   } else {
     const next = ids.reduce((max, v) => Math.max(max, Number(/^U-(\d+)$/.exec(v)?.[1] ?? 0)), 0) + 1;

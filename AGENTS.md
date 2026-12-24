@@ -218,9 +218,9 @@ The sequence is decompose -> contract -> prior (optional) -> collect -> gate -> 
    is silent by nature - it disables the hook that would report it - so
    `doctor.mjs` and preflight detect it and warn, and `doctor.mjs` records it
    in `research/overrides.log`, once, and again each time its value changes
-   (ADR-0236); `husky`, `lefthook`, `simple-git-hooks`, and
-   `pre-commit` all set a local hooksPath, and collide with the machine-wide
-   gate for exactly that reason). The last two are recorded in
+   (ADR-0236); `husky` sets one. `lefthook` and `pre-commit` refuse to install
+   while `core.hooksPath` is set, as this gate sets it, and the reset
+   `lefthook` offers removes the gate from the whole machine). The last two are recorded in
    `research/overrides.log` - a local log on the machine that took the
    override, never committed (ADR-0081) - and
    `node fetchproof/bin/doctor.mjs`
@@ -294,8 +294,8 @@ node fetchproof/bin/research.mjs --status
 When the account runs out mid-run, the run stops and exits 2 with what is left (ADR-0129).
 That decision is the operator's, not the agent's: report the balance and the uncollected
 pages, and ask whether to top up or to finish on the free transports with `--fallback`.
-Never pass `--fallback` on your own initiative. A stopped run, and one that leaves pages over its
-budget, names the command that does what is left and pays for nothing twice; after a stop, run it
+Never pass `--fallback` on your own initiative. A run that leaves pages or searches - stopped, over
+its budget, or with a search that got no answer - names the command for them; after a stop, run it
 once the operator has decided.
 
 Write the one-page handoff for a builder in `research/BRIEF.md` when discovery is done -

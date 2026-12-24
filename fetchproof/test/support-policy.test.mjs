@@ -376,6 +376,9 @@ test('no shipped page says that a second run pays for nothing twice, and each pa
   assert.ok(pages.length >= 60, `read ${pages.length} pages - this test is looking in the wrong place`);
   const promise = /\b(?:never|not) (?:paid for|fetched|collected|spent) (?:twice|again)\b|\bcached pages cost nothing\b/i;
   assert.deepEqual(pages.filter((rel) => promise.test(flat(rel))), [], 'these say that what was paid for is not paid for again');
+  // Round 4, 2026-12-24, findings 2 and 5: four pages and the map said it of the run a summary names, in other words.
+  const named = /\bpays for nothing twice\b|\brepeats nothing\b|\bwithout paying again\b/i;
+  assert.deepEqual([...pages, 'docs/ARCHITECTURE.md'].filter((rel) => named.test(flat(rel))), [], 'these say it of the run a summary names');
   for (const rel of ['START_HERE.md', 'fetchproof/START_HERE.md', 'fetchproof/template/START_HERE.md', 'AGENTS.md', 'fetchproof/template/AGENTS.md',
     'fetchproof/skills/resume-from-disk/SKILL.md', 'fetchproof/skills/lead-orchestrator/references/run-ledger.md']) {
     assert.ok(/resum/i.test(flat(rel)), `${rel} says nothing of resuming - this test is looking in the wrong place`);
@@ -500,6 +503,50 @@ test('no skill gives preflight an exit code it does not have, and each that list
   const listed = skills.filter((rel) => passages(rel).some((passage) => /\bpreflight\b/.test(passage) && /\b1 is `FAIL`/.test(passage)));
   assert.ok(listed.length >= 3, `${listed.length} skills list preflight's codes - this test is looking in the wrong place`);
   assert.deepEqual(listed.filter((rel) => !/"not gated"/.test(flat(rel))), []);
+  // Round 4, 2026-12-24, finding 23: two stop rules and a recovery table gave a research project the release validators' states.
+  assert.deepEqual(skills.filter((rel) => /\bresearch projects?(?: is| are)? (?:INCOMPLETE|BLOCKED)\b/i.test(flat(rel))), []);
+});
+
+// The phase-2 review of the docs, round 4, 2026-12-24: rules a page broke, each held on every page that ships.
+// Finding 3. A package keeps the value it was written with; two pages said the review changes it, and QUICKSTART's remedy
+// for a package that says false sent the reader back to a review that was done.
+test('a page that says a collected package gives buildAuthorized as false says the reviewed project is packaged again', () => {
+  const told = ['README.md', 'QUICKSTART.md', 'fetchproof/README.md', ...markdownUnder('fetchproof/skill'), ...markdownUnder('fetchproof/skills')]
+    .filter((rel) => /\bbuildAuthorized\b[^.]{0,60}\bfalse\b/.test(flat(rel)));
+  assert.ok(told.length >= 3, `${told.length} pages say it - this test is looking in the wrong place`);
+  assert.deepEqual(told.filter((rel) => !/\bpackag(?:ed|es) again\b|\bpackages the project again\b|\bre-packages `project\/`/.test(flat(rel))), []);
+});
+
+// Finding 11. The collector refuses a request that names a CLOSED row, and a stale fact's row is one.
+test('whoever is offered a request\'s `unknown` is told that it takes a row that is not CLOSED', () => {
+  const offered = [...SHIPPED(), 'fetchproof/lib/panel.mjs'].flatMap((rel) => passages(rel)
+    .flatMap((passage) => [...passage.matchAll(/\bunknown\b\W{1,6}(?:"U-NN",)?[^.;]{0,60}\bexisting\b[^;)]*/g)]).map(([said]) => [rel, said]));
+  assert.ok(offered.length >= 3, `found the field ${offered.length} times - this test is looking in the wrong place`);
+  assert.deepEqual(offered.filter(([, said]) => !/\bnot `?CLOSED\b/.test(said)), []);
+});
+
+// Finding 12. In a new project's folder there is no AGENTS.md until the scaffold writes one.
+test('a page that has an agent read AGENTS.md first names the command that writes it', () => {
+  const pages = ['README.md', 'QUICKSTART.md', 'START_HERE.md', ...markdownUnder('fetchproof')];
+  const told = pages.map((rel) => [rel, flat(rel).search(/\bRead AGENTS\.md\b/)]).filter(([, at]) => at !== -1);
+  assert.ok(told.length >= 4, `${told.length} pages say it - this test is looking in the wrong place`);
+  assert.deepEqual(told.filter(([rel, at]) => !flat(rel).slice(0, at).includes('new-project.mjs')).map(([rel]) => rel), []);
+});
+
+// Findings 7, 13, 19 and 20. What Claude Code, a hook manager, Windows and GitHub do was given more widely than each of them has it.
+test('no page gives a fact about another program more widely than that program has it', () => {
+  // The operator's own ~/.claude/CLAUDE.md does not keep Claude Code from reading AGENTS.md; README's rule took it in.
+  const counts = passagesThat(/\bCLAUDE\.local\.md\b/);
+  assert.ok(counts.length >= 1, 'no page says which CLAUDE.md counts - this test is looking in the wrong place');
+  assert.deepEqual(counts.filter(([, passage]) => !/~\/\.claude\/CLAUDE\.md`? does not count\b/.test(passage)), []);
+  // Of the four tools husky alone sets a repository's core.hooksPath; lefthook and pre-commit refuse to install while it is set.
+  const printed = ['fetchproof/lib/doctor.mjs', 'fetchproof/lib/installer.mjs', 'fetchproof/bin/install-hooks.mjs'];
+  const tools = [...SHIPPED(), ...printed].filter((rel) => /\blefthook\b(?![^.]{0,60}\b(?:refuse|offers\b))|\bsimple-git-hooks\b/.test(flat(rel)));
+  assert.deepEqual(tools, [], 'these name a tool that sets no core.hooksPath among those that do');
+  // Windows starts a program in a folder of 258 characters and not in one of 259 (ADR-0151, amended 2026-12-23).
+  assert.deepEqual(passagesThat(/\bmore than 26\d characters\b/), []);
+  // The names are all an anonymous caller reads; anyone signed in to GitHub reads the topic in the job log (ADR-0035, amended).
+  assert.deepEqual(passagesThat(/\bprimary\b\W{0,3} ?control\b/).filter(([, passage]) => !/\bjob log\b/.test(passage)), []);
 });
 
 test('the builder is told to run handoff from the installed kit', () => {

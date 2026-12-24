@@ -192,8 +192,9 @@ machine collects it. The builder pushes one file per fact, `research/requests/<i
   "queries": ["example api free tier burst limit"] }
 ```
 
-Optional fields: `prefer` (owner domains), `unknown` (an existing `U-n` row), `maxPages`,
-and `topic` (a whole new project, created under the folder you approve in the panel).
+Optional fields: `prefer` (owner domains), `unknown` (an existing `U-n` row that is not `CLOSED`;
+leave it out to have a closed fact checked again), `maxPages`, and `topic` (a whole new project,
+created under the folder you approve in the panel).
 Set **Auto-collect** to Automatic. On its interval, or when you press **Check now**, the
 panel then:
 
@@ -450,9 +451,8 @@ The topic appeared in **none** of the readable responses. A stranger learns the 
 a run — that one happened, when, how long, what the steps were called, that an artifact of
 N bytes exists — and not its subject or its contents.
 
-That is why keeping the topic out of the run name and the artifact name is the *primary*
-control rather than a minor one: those names are the disclosure surface, and they are the
-part the workflow governs.
+That is why the collector keeps the topic out of the run name and the artifact name: to a
+stranger those names are the disclosure surface, and they are the part the workflow governs.
 
 **Measured 2026-09-22, and it is not safe: a signed-in reader sees the topic.** This used to
 say the web UI was unknown. It is not. Actions prints a step's `env:` block into the job
@@ -498,9 +498,8 @@ When Firecrawl's credits run out mid-run, a local run stops, reports what is lef
 fetches the rest through `browser` when a browser is installed, else `http-keyless`, each
 capture's ledger entry naming the transport that fetched it
 (ADR-0086). The searches Firecrawl would have answered go to `http-keyless`, since `browser` does
-not search (ADR-0295); SerpAPI and SearXNG are asked as before. Either way it names the run that
-does what is left without paying again for what is done. The unattended collectors pass
-`--fallback`. Tavily is not a fallback: its terms
+not search (ADR-0295); SerpAPI and SearXNG are asked as before. Either way it names the command for
+what is left. The unattended collectors pass `--fallback`. Tavily is not a fallback: its terms
 reserve training on what is sent (C-6, re-checked 2026-09-28). A Firecrawl scrape is a live fetch: the adapter passes `--max-age 0`, because the vendor otherwise answers from a copy up to two days old; a cached answer, if one is sent anyway, is recorded in the capture's front matter and the ledger entry as `cacheState` and `cachedAt` (ADR-0139). Beside each capture the collector keeps the text it was converted from, `<capture>.source.html`, named and hashed in the same ledger entry (ADR-0140), so a conversion can be checked or redone later; it is never cited or graded itself.
 
 ## What is built
@@ -616,7 +615,7 @@ node fetchproof/bin/selftest.mjs gate hook
 
 The first runs all of it, the second only the test files whose names hold `gate` or `hook`.
 
-3263 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
+3282 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
 the assertions settled (ADR-0021), and each test is raced against a watchdog
 (`FETCHPROOF_TEST_TIMEOUT`, default 60s; a test that says so is given up to ten periods). A
 child process the quote-search and lock-attempt tests wait for is given half of one, in whole

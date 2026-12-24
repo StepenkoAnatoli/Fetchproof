@@ -16,6 +16,7 @@
 
 import { test, describe, assert, fs, path, KIT_ROOT, tempDir } from './harness.mjs';
 import { spawnSync } from 'node:child_process';
+import { DEPTH_SCRAPES } from '../lib/research-run.mjs';
 
 describe('collector-workflow');
 
@@ -834,6 +835,25 @@ test('the live test fails where the transport it was dispatched for fetched noth
     const run = judged(dispatched, by);
     assert.equal(run.status, 0, `${dispatched}, pages by ${by}: ${run.stderr}`);
   }
+});
+
+// The same review, round 4 (2026-12-24), finding 18: with TRANSPORT gone from the step, the script above would hold every page to
+// "undefined", and no test saw it: the environment is read here from the step that runs the script.
+test('the step that asks which transport fetched is given the transport dispatched', () => {
+  const steps = executable(fs.readFileSync(path.join(WORKFLOWS, 'live-collection.yml'), 'utf8')).split(/^ {6}- /m);
+  const asking = steps.filter((step) => step.includes('process.env.TRANSPORT'));
+  assert.equal(asking.length, 1, 'the ledger step was not found in live-collection.yml - this test is vacuous');
+  assert.match(asking[0], /^ {8}env:\n(?: {10}.*\n)*? {10}TRANSPORT: \$\{\{ inputs\.transport \}\}$/m, asking[0].slice(0, 300));
+});
+
+// The same review and round, finding 14: the live workflow accepted ten pages and collects at --depth quick, which stops at four.
+test('the live workflow accepts no more pages than the depth it runs at collects', () => {
+  const text = fs.readFileSync(path.join(WORKFLOWS, 'live-collection.yml'), 'utf8');
+  const depths = [...executable(text).matchAll(/bin\/research\.mjs".*--depth (\w+)/g)].map((m) => m[1]);
+  assert.ok(depths.length >= 2 && new Set(depths).size === 1, `the dry run and the run are at one depth: ${depths}`);
+  const most = DEPTH_SCRAPES[depths[0]];
+  assert.equal(Number(executable(text).match(/"\$pages" -gt (\d+)/)?.[1]), most, `--depth ${depths[0]} collects at most ${most}`);
+  assert.equal(Number(text.match(/ {6}max_pages:\n {8}description: '[^']*\b1 to (\d+)\b/)?.[1]), most, 'the input does not say so');
 });
 
 // The phase-2 review of the docs, 2026-12-23, finding 12: the only figure the kit README gave for an artifact's life

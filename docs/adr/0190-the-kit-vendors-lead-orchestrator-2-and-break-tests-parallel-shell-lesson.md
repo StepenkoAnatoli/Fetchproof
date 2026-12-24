@@ -1,6 +1,6 @@
 # ADR-0190 - The kit vendors lead-orchestrator 2.0, and break-test's parallel-shell lesson
 
-- **Date:** 2026-10-22 (amended 2026-12-23, below)
+- **Date:** 2026-10-22 (amended 2026-12-23 and 2026-12-24, below)
 - **Status:** accepted
 - **Area:** `fetchproof/skills/lead-orchestrator/` (`SKILL.md` and its references),
   `fetchproof/skills/break-test/SKILL.md` and `references/probe-recipes.md`, one pointer in
@@ -205,3 +205,12 @@ and `NOTICE`, name the change; the baselines recorded above stand.
 
 Rejected: leaving the received words to the kit's own note beside lead-orchestrator. An agent reads the sentence
 where it stands.
+
+## Amendment, 2026-12-24 - three received files name a research project's gate as preflight does
+
+auto-build's stop conditions, in its `SKILL.md` and `references/mandate.md`, and lead-orchestrator's recovery
+table named a research project "INCOMPLETE or BLOCKED". Those are states of the kit's release validators. A
+research project's gate is preflight, which prints `PASS`, `FAIL` or "not gated", so no research project was ever
+in the state the rule named. They say "does not PASS" now, which covers the other two (the phase-2 review of the
+docs, round 4, finding 23). The three files' notices, and `NOTICE`, name the change; the baselines recorded above
+stand.

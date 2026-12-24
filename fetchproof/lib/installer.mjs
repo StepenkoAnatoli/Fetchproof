@@ -72,8 +72,8 @@ export function installCommitGate({ kitHome = KIT_HOME, env = process.env, dryRu
   const previous = hooksPath('global', gitPaths);
   const hook = path.join(dir, 'pre-commit');
   // The repository the operator stands in, if it is one, may set its own `core.hooksPath` -
-  // husky, lefthook, simple-git-hooks and pre-commit all do - and git runs that folder, not
-  // the machine-wide one, so the gate installed here would never run HERE. The installer read
+  // husky does - and git runs that folder, not the machine-wide one, so the gate installed
+  // here would never run HERE. The installer read
   // and wrote only the global path and said "installed" (outside review, 2026-10-02, three
   // rounds); the displacement was found at check time, by doctor or preflight, if at all. It
   // is reported at install time now, and the install still goes through: the gate is machine

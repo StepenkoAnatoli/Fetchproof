@@ -510,6 +510,8 @@ test('the run a summary names for the pages left fetches them, and nothing is pa
   const cases = [
     ['a forced run of three pages', ['--force'], { urls: ['one', 'two', 'three'].map((page) => `https://docs.example.com/${page}`) }],
     ['two searches of two pages each', [], { queries: [{ q: 'rate limits free', why: 'U-1' }, { q: 'rate limits paid', why: 'U-2' }] }],
+    // The plan printed here holds no search, and --only refuses a plan where it matches none (round 4, 2026-12-24, finding 18).
+    ['one search of two, named by --only', ['--only', 'free'], { perQuery: 4, queries: [{ q: 'rate limits free', why: 'U-1' }, { q: 'rate limits paid', why: 'U-2' }] }],
   ];
   for (const [name, flags, own] of cases) {
     const root = project(name);
@@ -520,10 +522,10 @@ test('the run a summary names for the pages left fetches them, and nothing is pa
     assert.ok(left.length, `${name}: the premise, pages over the budget:\n${first.all}`);
     const paid = account.asked().length;
 
-    // The words, followed: the plan they print is saved and named with --plan, and --force is dropped where they say so.
+    // The words, followed: the plan they print is saved and named with --plan, and a flag is dropped where they say so.
     const words = /^To fetch the .*$/m.exec(first.out)?.[0] ?? `no line says how to fetch them:\n${first.all}`;
     assert.match(words, /run the same command/, name);
-    const again = ['--transport', 'firecrawl-cli', ...(/without --force/.test(words) ? [] : flags)];
+    const again = ['--transport', 'firecrawl-cli', ...(flags.length && words.includes(`without ${flags[0]}`) ? [] : flags)];
     if (/save this plan to a file .* --plan/.test(words)) {
       fs.writeFileSync(path.join(root, 'research', 'rest.json'), first.out.slice(first.out.indexOf('\n{"topic"')).split('\n\n')[0]);
       again.push('--plan', 'research/rest.json');
@@ -532,6 +534,62 @@ test('the run a summary names for the pages left fetches them, and nothing is pa
     assert.equal(second.status, 0, `${name}: ${second.all}`);
     assert.deepEqual(account.asked().slice(paid), left.map((url) => ['scrape', url]), `${name}: asked for the pages left, and for nothing else`);
   }
+});
+
+// The same review, round 4 (2026-12-24), seen beside its findings: on the GitHub collector's runner nobody can save a plan or run
+// a command again, and its log ended by telling its reader to.
+test('in the GitHub collector a run names what it left as lines for a new dispatch, not as a plan to save', () => {
+  const root = project('left on the runner');
+  const plan = { topic: 'left on the runner', depth: 'probe', maxScrapes: 8, refreshDays: 30, limit: 4, perQuery: 4, prefer: [], urls: [] };
+  fs.writeFileSync(path.join(root, 'research', 'plan.json'), JSON.stringify({ ...plan, queries: [{ q: 'rate limits free', why: 'dispatched' }] }));
+  const env = { ...countingAccount().env, GITHUB_WORKFLOW_REF: 'octocat/hello/.github/workflows/collect.yml@refs/heads/main' };
+  const r = run('research.mjs', ['--transport', 'firecrawl-cli'], { root, env });
+  const left = [...r.out.matchAll(/^ +skipped +(\S+) - budget exhausted/gm)].map((m) => m[1]);
+  assert.ok(left.length, `the premise, pages over the budget:\n${r.all}`);
+  const [, count, lines] = /^This run left (\d+) page\(s\) to fetch, .* start the collector again: .*\n((?: {2}\S+\n)+)/m.exec(r.out) ?? [];
+  assert.deepEqual([Number(count), lines?.trim().split(/\s+/)], [left.length, left], r.all);
+  assert.doesNotMatch(r.out, /save this plan|run the same command/, r.all);
+});
+
+// The same review, round 4 (2026-12-24), finding 10: a run on Firecrawl alone said "spent 2" of its two pages and nothing of its two
+// searches, which cost twice that. ADR-0065 says the summary prints the estimate and names doctor for the balance.
+test('the summary of a run on Firecrawl alone says how many searches it made and what they are estimated to cost', () => {
+  const root = project('searches on one account');
+  const file = path.join(root, 'research', 'plan.json');
+  const plan = { topic: 'searches on one account', depth: 'probe', maxScrapes: 10, refreshDays: 30, limit: 4, perQuery: 1, prefer: [], queries: [], urls: [] };
+  const account = countingAccount();
+  const searchesLine = (own) => {
+    fs.writeFileSync(file, JSON.stringify({ ...plan, ...own }));
+    const before = account.asked().length;
+    const r = run('research.mjs', ['--transport', 'firecrawl-cli'], { root, env: account.env });
+    assert.equal(r.status, 0, r.all);
+    return { line: /^searches .*$/m.exec(r.out)?.[0], made: account.asked().slice(before).filter(([op]) => op === 'search').length, all: r.all };
+  };
+  const searched = searchesLine({ queries: [{ q: 'rate limits free', why: 'U-1' }, { q: 'rate limits paid', why: 'U-2' }] });
+  assert.equal(searched.made, 2, 'the premise: two searches reached the account');
+  assert.equal(searched.line, 'searches   2 on firecrawl-cli (≈4 credits, estimated by the documented 2 per 10 results; doctor shows the balance)', searched.all);
+  const paged = searchesLine({ urls: ['https://docs.example.com/limits'] });
+  assert.deepEqual([paged.made, paged.line], [0, undefined], 'a run that searched nothing speaks of no search');
+});
+
+// The same round, finding 16: a second run said "this is the last moment that answer counts" and named a command that refuses, the
+// first run's pages being on disk.
+test('a run asks for a prior while one can be registered, and not once a page was collected', () => {
+  const root = project('a prior in time');
+  const file = path.join(root, 'research', 'plan.json');
+  const plan = { topic: 'a prior in time', depth: 'quick', maxScrapes: 10, refreshDays: 30, limit: 4, perQuery: 1, prefer: [], queries: [] };
+  const account = countingAccount();
+  const collects = (url) => {
+    fs.writeFileSync(file, JSON.stringify({ ...plan, urls: [url] }));
+    return run('research.mjs', ['--transport', 'firecrawl-cli'], { root, env: account.env });
+  };
+  const first = collects('https://docs.example.com/one');
+  assert.match(first.out, /^prior: +none registered\. .*prior\.mjs.* this is the last moment that answer counts$/m, first.all);
+  const second = collects('https://docs.example.com/two');
+  assert.deepEqual(account.asked().map(([, url]) => url), ['https://docs.example.com/one', 'https://docs.example.com/two'], second.all);
+  assert.doesNotMatch(second.out, /^prior:/m, second.all);
+  const late = run('prior.mjs', ['I expect ten a minute'], { root });
+  assert.equal(late.status, 2, `the premise: the command the line names refuses by then: ${late.all}`);
 });
 
 // The same review, finding 4: the dry run priced a search at "about 2" credits whatever the plan asks of it, and named no
@@ -1150,7 +1208,7 @@ test('a refusal names the --out folder as the operator typed it, joiners include
  * takes the watch's 10-second wait between polls down to 1 ms. No request leaves the process. An answer
  * with `cut` is a 200 whose body the connection drops after that text, as undici reports it.
  */
-function stubbedRemote(args, answers, { root }) {
+function stubbedRemote(args, answers, { root, env = {} }) {
   const dir = tempDir('fp-stub-github-');
   fs.writeFileSync(path.join(dir, 'answers.json'), JSON.stringify({ ...answers, download: undefined }));
   if (answers.download) fs.writeFileSync(path.join(dir, 'download.zip'), answers.download);
@@ -1176,6 +1234,7 @@ function stubbedRemote(args, answers, { root }) {
     '    return respond(next);',
     '  }',
     "  if (asked.endsWith('/artifacts')) return respond(answers.artifacts);",
+    "  if (asked.endsWith('/zip') && answers.zip) return respond(answers.zip);",
     "  if (asked.endsWith('/zip')) return new Response(fs.readFileSync(new URL('./download.zip', import.meta.url)), { status: 200 });",
     '  throw new TypeError(`no stubbed answer for ${asked}`);',
     '};',
@@ -1192,10 +1251,48 @@ function stubbedRemote(args, answers, { root }) {
       USERPROFILE: process.env.USERPROFILE,
       APPDATA: process.env.APPDATA,
       FETCHPROOF_GITHUB_TOKEN: `github_pat_${'A1b2C3d4E5'.repeat(4)}`,
+      ...env,
     },
   });
   return { status: result.status, out: String(result.stdout ?? ''), err: String(result.stderr ?? ''), all: `${result.stdout ?? ''}${result.stderr ?? ''}` };
 }
+
+// The phase-2 review of the docs, round 4, 2026-12-24, finding 6: with another program's token in GITHUB_TOKEN, the variable that held only
+// the text of its reference was passed over without a word, and a 401 said "create a new one" and named no variable, so the good token could
+// be replaced. The artifact's list and its download, answered 401, had no remedy of their own.
+test('collect-remote names the variable a refused token came from, and the one passed over for it, wherever GitHub refuses it', () => {
+  const root = project();
+  const [first, second] = ['A1b2C3d4E5', 'Z9y8X7w6V5'].map((piece) => `github_pat_${piece.repeat(4)}`);
+  const unfilled = '${FETCHPROOF_GITHUB_TOKEN}';
+  const refused = { status: 401, json: { message: 'Bad credentials' } };
+  const runs = [{ json: { id: 7, status: 'completed', conclusion: 'success', html_url: 'https://github.com/o/r/actions/runs/7' } }];
+  const artifacts = { json: { artifacts: [{ id: 3, name: 'fetchproof-corpus-v1-x', expired: false }] } };
+  for (const [what, args, answers, status, wayBack] of [
+    ['the dispatch', ['--topic', 't'], { dispatch: refused }, 3, ''],
+    ['a poll', ['--run-id', '7'], { runs: [refused] }, 2, '--run-id 7'],
+    ['the artifact list', ['--run-id', '7'], { runs, artifacts: refused }, 2, '--run-id 7'],
+    ['the download', ['--run-id', '7'], { runs, artifacts, zip: refused }, 2, '--run-id 7'],
+  ]) {
+    for (const [env, used, passedOver] of [
+      [{ FETCHPROOF_GITHUB_TOKEN: unfilled, GITHUB_TOKEN: second }, 'GITHUB_TOKEN', ` (passed over: FETCHPROOF_GITHUB_TOKEN holds the text ${unfilled}`],
+      [{ FETCHPROOF_GITHUB_TOKEN: first, GITHUB_TOKEN: second }, 'FETCHPROOF_GITHUB_TOKEN', ''],
+    ]) {
+      const r = stubbedRemote(['--repository', 'o/r', '--out', path.join(root, 'out'), ...args], answers, { root, env });
+      const label = `${what}, the token of ${used}: ${r.all}`;
+      assert.equal(r.status, status, label);
+      const fix = r.err.split('\n').find((line) => line.startsWith('  fix: ')) ?? '';
+      assert.ok(fix.startsWith(`  fix: the token in ${used} was refused - it is expired or mistyped; create a new one${passedOver}`), label);
+      assert.equal(fix.includes('passed over'), passedOver !== '', label);
+      assert.ok(fix.includes(wayBack), label);
+      for (const token of [first, second]) assert.ok(!r.all.includes(token.slice(11, 31)), `${label}\na token is shown`);
+    }
+  }
+  // Where nothing is refused, the line that names the token's variable names the one passed over too.
+  const sent = stubbedRemote(['--repository', 'o/r', '--topic', 't', '--no-wait'], { dispatch: { json: { workflow_run_id: 7 } } },
+    { root, env: { FETCHPROOF_GITHUB_TOKEN: unfilled, GITHUB_TOKEN: second } });
+  assert.equal(sent.status, 0, sent.all);
+  assert.ok(sent.out.startsWith(`token from GITHUB_TOKEN (passed over: FETCHPROOF_GITHUB_TOKEN holds the text ${unfilled}, `), sent.out);
+});
 
 // The fresh-eyes review of #441 and #442, C5-F1, and a residual of #442. collect-remote printed the
 // run's page, its status and a failed poll's error raw through say(), and --json carried what the

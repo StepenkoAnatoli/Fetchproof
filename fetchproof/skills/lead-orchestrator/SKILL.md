@@ -2,7 +2,7 @@
 name: "lead-orchestrator"
 description: Run substantial work as a lead engineer who plans, researches external facts through Fetchproof before designing, freezes shared contracts, delegates independent units to parallel sub-agents on the model most likely to succeed at each role, has fresh-eyed reviewers try to break the result, and ships only what was verified. Every phase checkpoints to an on-disk run ledger, so a run that stops - usage limit, context reset, crash - is resumed from its last checkpoint, never repeated. Use it whenever a task is multi-step or multi-file in any project or language - a plan task, a feature, a batch of bug fixes, a migration, a refactor, a PR to deliver, "implement task N", "ship this", "break this into units" - when the user asks to orchestrate, use sub-agents, work in parallel, research before building, go faster without losing quality, be careful, or when they say "continue", "resume", "pick up where it stopped", "where were we". Skip it for one-step edits and quick questions.
 ---
-<!-- Modified by Fetchproof on 2026-10-22: received as lead-orchestrator 2.0 (the owner's claude.ai account copy, dated 2026-10-04), which replaces the StepenkoAnatoli/SkillsMDs 3f2d2fc baseline (ADR-0190); the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Modified by Fetchproof on 2026-12-23: the purpose and Phase 1b say what a resumed research project pays for again (ADR-0190, amended). -->
+<!-- Modified by Fetchproof on 2026-10-22: received as lead-orchestrator 2.0 (the owner's claude.ai account copy, dated 2026-10-04), which replaces the StepenkoAnatoli/SkillsMDs 3f2d2fc baseline (ADR-0190); the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Modified by Fetchproof on 2026-12-23: the purpose and Phase 1b say what a resumed research project pays for again (ADR-0190, amended). Modified by Fetchproof on 2026-12-24: the recovery table names a research project's gate as preflight does (ADR-0190, amended). -->
 
 # Lead Orchestrator
 
@@ -421,7 +421,7 @@ reported to the user under "Kit findings"; they are never worked around by editi
 | The base branch moved                          | The old baseline, now stale                     | Re-measure the baseline; rebase the working branch; re-run unit reviews only for units the rebase touched |
 | Two units need the same file                   | The plan                                        | Stop both; the lead changes the breakdown or sequences them; re-brief |
 | The gate is red after integration              | Per-unit evidence                               | Bisect by unit commit; treat as a review miss; fix red-first           |
-| A research project is INCOMPLETE or BLOCKED    | Its cache and ledger                            | Not a pass: return to the researcher or collect on the collector machine; builders wait |
+| A research project's gate does not PASS        | Its cache and ledger                            | Not a pass: return to the researcher or collect on the collector machine; builders wait |
 | Fetchproof is not READY                      | Nothing to lose yet                             | Apply `doctor`'s fix; if it cannot be fixed here, record a kit finding and stop Phase 1b |
 | An S1 arrives after documentation is done      | Everything                                      | Fix brief; re-review; re-run the documentation checks                  |
 

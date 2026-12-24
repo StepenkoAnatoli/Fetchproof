@@ -6,7 +6,8 @@ Status: accepted. Lifts the freeze (ADR-0117) for this one check. Refines the ov
 ## Context
 
 The commit gate is one machine-wide `core.hooksPath`. A repository that sets its own
-`core.hooksPath` - husky, lefthook, simple-git-hooks and pre-commit all do - displaces it in
+`core.hooksPath` - husky, lefthook, simple-git-hooks and pre-commit all do [husky alone does, by the four
+tools' sources read on 2026-12-24: the phase-2 review of the docs, round 4, finding 13] - displaces it in
 that repository: git runs one hooks folder, the local one wins, and the kit's hook never
 runs there. That is the third override, silent by nature, and `doctor` and preflight detect
 it at check time and record it in `research/overrides.log`.

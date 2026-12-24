@@ -77,7 +77,7 @@ try {
   if (flags.uninstall) {
     const result = uninstall({ dryRun });
     // A refusal is said, and the exit is 1: the gate is still installed (#363). A refusal's words, and the
-    // core.hooksPath values git holds - another tool's, husky's or lefthook's, or one set by hand - print as one line of
+    // core.hooksPath values git holds - another tool's, such as husky's, or one set by hand - print as one line of
     // `printableLine`: a git config file is one the kit did not write, and git's words can quote it (ADR-0218, amended).
     if (!result.commit.ok) {
       process.stderr.write(`commit gate: ${printableLine(result.commit.reason)}\n`);
@@ -105,7 +105,7 @@ try {
     if (result.ok && result.displaced) {
       const worktree = result.displaced.scope === 'worktree';
       process.stderr.write(`commit gate: this repository sets core.hooksPath=${printableLine(shownHooksPath(result.displaced.local))}${worktree ? ' for this worktree' : ''}, which displaces the gate here `
-        + '(husky, lefthook, simple-git-hooks and pre-commit all do this) - the gate runs in every other repository on this machine. '
+        + '(husky does this) - the gate runs in every other repository on this machine. '
         + (worktree ? 'To gate this one too: git config --worktree --unset core.hooksPath\n' : 'To gate this one too: git config --local --unset core.hooksPath\n'));
     }
   }

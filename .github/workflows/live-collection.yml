@@ -1,6 +1,6 @@
 name: live-collection
 
-# THE ONLY WORKFLOW THAT SPENDS MONEY, AND THE ONLY ONE THAT TOUCHES A VENDOR.
+# WITH collect.yml, ONE OF THE TWO WORKFLOWS THAT CAN SPEND MONEY AND TOUCH A VENDOR.
 #
 # `offline-suite` deliberately cannot reach the network, which is right: a reviewer or a
 # fork must be able to re-run every check without being given a key. But that means the
@@ -47,7 +47,7 @@ on:
   workflow_dispatch:
     inputs:
       max_pages:
-        description: 'Pages to collect (each costs at least one credit, a PDF one more for each of its pages)'
+        description: 'Pages to collect, 1 to 4 (each costs at least one credit, a PDF one more for each of its pages)'
         required: true
         default: '2'
       transport:
@@ -66,7 +66,7 @@ on:
 # Paid runs are SERIALISED.
 #
 # max_pages bounds one run. It does not bound the meter: two dispatches a second apart
-# spend concurrently, and a reader who sees "max 10 pages" reasonably believes that is the
+# spend concurrently, and a reader who sees "1 to 4 pages" reasonably believes that is the
 # ceiling. `cancel-in-progress: false` is deliberate - cancelling a paid collection
 # mid-flight wastes the credits already spent and can leave a scratch ledger torn.
 concurrency:
@@ -124,8 +124,9 @@ jobs:
         run: |
           pages="$MAX_PAGES"
           case "$pages" in (''|*[!0-9]*) echo "max_pages must be a whole number"; exit 1;; esac
-          if [ "$pages" -lt 1 ] || [ "$pages" -gt 10 ]; then
-            echo "max_pages=$pages is outside 1..10."
+          # 4 is what --depth quick, the depth this workflow runs at, collects at most: 10 was accepted, and collected 4.
+          if [ "$pages" -lt 1 ] || [ "$pages" -gt 4 ]; then
+            echo "max_pages=$pages is outside 1..4."
             echo "This workflow spends real credits; a larger run belongs on a machine where"
             echo "somebody is watching the meter, not in CI."
             exit 1

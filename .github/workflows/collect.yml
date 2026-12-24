@@ -85,8 +85,8 @@ name: collect
 # because a probe that quietly authenticated would answer a different question. A clean
 # disclosure report means "a stranger learns the shape", never "nobody learns the subject".
 #
-# That is why the naming rules above are the primary control rather than a minor one: the
-# names are the disclosure surface, and they are the part this workflow governs.
+# That is what the naming rules above are for: to a stranger the names are the disclosure
+# surface, and they are the part this workflow governs. They keep nothing from a signed-in reader.
 #
 # Re-run the measurement instead of trusting this comment, which can go stale:
 #   node fetchproof/bin/disclosure.mjs --repository OWNER/REPO --run <id> --topic "..."

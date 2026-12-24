@@ -1,6 +1,6 @@
 # The Mandate
 
-<!-- Modified by Fetchproof: ADR-0146 standing-mandate corrections and 2026-10-08 corrections to approval summaries, reply/default tables and saved consent. ADR-0186 (2026-10-20) renamed the kit here too, with the paths and variables that spelled its old name. Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc; Architectural tasks: proceed remains withdrawn. -->
+<!-- Modified by Fetchproof: ADR-0146 standing-mandate corrections and 2026-10-08 corrections to approval summaries, reply/default tables and saved consent. ADR-0186 (2026-10-20) renamed the kit here too, with the paths and variables that spelled its old name. On 2026-12-24 the stop list names a research project's gate as preflight does (ADR-0190, amended). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc; Architectural tasks: proceed remains withdrawn. -->
 
 The Mandate presents the current design for the owner's approval. Inside a Fetchproof
 project, `fetchproof.md` also requires the owner's reply at consequential stops and a
@@ -170,7 +170,7 @@ Mandate. List every preference the lines settled under "Decisions made without a
   give it; the run ends BLOCKED naming who. To avoid it, the protection must be satisfiable by
   checks alone;
 - Fetchproof not `READY` when the task needs an external fact;
-- a research project INCOMPLETE or BLOCKED; a unit that used both retries; a required check that
+- a research project whose gate does not PASS; a unit that used both retries; a required check that
   cannot run from here; a secret found in the diff.
 
 The section is the user's; auto-build never writes or edits it. Tell the user it exists as an

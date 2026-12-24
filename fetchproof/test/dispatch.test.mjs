@@ -147,6 +147,16 @@ test('a reference nothing filled in is not a token: the next variable is read, a
     (err) => { assert.match(err.remedy ?? '', /^the token was refused/); return true; });
 });
 
+// The phase-2 review of the docs, round 4, 2026-12-24, finding 6: the artifact's list and its download, answered 401, had no remedy. The download
+// is redirected to GitHub's storage, which is not sent the token, so a 401 from there says nothing of it.
+test('a 401 for the artifact list or the download is the token refused, but not one that comes after the redirect to the storage', async () => {
+  const from = (options) => jsonResponse(401, { message: 'Bad credentials' }, options);
+  const remedy = (request) => request.then(() => assert.fail('a 401 was accepted'), (err) => { assert.equal(err.status, 401, err.message); return err.remedy; });
+  assert.match(await remedy(listArtifacts({ repository: REPO, runId: 7, token: TOKEN, fetch: stubFetch([from()]) })), /^the token was refused/);
+  assert.match(await remedy(downloadArtifact({ repository: REPO, artifactId: 3, token: TOKEN, fetch: stubFetch([from()]) })), /^the token was refused/);
+  assert.equal(await remedy(downloadArtifact({ repository: REPO, artifactId: 3, token: TOKEN, fetch: stubFetch([from({ redirected: true })]) })), null);
+});
+
 test('there is no way to pass a token as an argument', () => {
   // Asserted against the SOURCE, because the property is the absence of a feature and an
   // absence cannot be called.
@@ -1503,7 +1513,7 @@ test("a download's error names the way back to its run, unless another download 
   // collect-remote reaches a download only over the network: what is pinned offline is that its
   // download stage takes its remedy from here.
   const source = fs.readFileSync(path.join(KIT_ROOT, 'bin', 'collect-remote.mjs'), 'utf8');
-  assert.match(source, /got = await fetchCorpus\([^]*?remedy: downloadRemedy\(e, pickUpAgain\(\)\)/);
+  assert.match(source, /got = await fetchCorpus\([^]*?remedy: namingToken\(downloadRemedy\(e, pickUpAgain\(\)\), /);
 });
 
 // A residual of #442: the `--run-id` wording, a flag of collect-remote's, reached the MCP server's text,

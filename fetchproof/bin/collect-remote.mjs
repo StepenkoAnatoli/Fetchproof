@@ -35,7 +35,7 @@ import { checkClientRef } from '../lib/artifact.mjs';
 import { printable, printableFile, printableJson, cleanStrings, renderProblems } from '../lib/render.mjs';
 import {
   dispatchCollection, waitForRun, MAX_POLL_RETRIES, fetchCorpus, downloadRemedy, queriesInput, usableOutDir,
-  tokenFromEnv, redact, DispatchError, API_VERSION, TOKEN_VARS, whatRemains,
+  tokenFromEnv, namingToken, redact, DispatchError, API_VERSION, TOKEN_VARS, whatRemains,
 } from '../lib/dispatch.mjs';
 
 const HELP = `collect-remote - run the collector on GitHub Actions and bring the result back.
@@ -256,7 +256,7 @@ if (pickUp) {
     started = await dispatchCollection({ repository, workflow, ref, inputs, token });
   } catch (err) {
     const e = err instanceof DispatchError ? err : new DispatchError('UNKNOWN', err.message);
-    die(EXIT.CANNOT_START, { error: `${e.code}: ${e.message}`, code: e.code, remedy: e.remedy });
+    die(EXIT.CANNOT_START, { error: `${e.code}: ${e.message}`, code: e.code, remedy: namingToken(e.remedy, { from, detail }) });
   }
 }
 
@@ -264,7 +264,7 @@ if (pickUp) {
 // sees this line has no run number, which is not to say that no run started: a dispatch GitHub
 // answered whose answer was then lost - NO_RUN_ID, or a TIMEOUT naming its status - started one,
 // and its remedy says where to find it (ADR-0223, ADR-0243).
-say(`token from ${from}, API version ${API_VERSION}`);
+say(`token from ${from}${detail && ` (passed over: ${detail})`}, API version ${API_VERSION}`);
 say(`run ${started.workflowRunId}  ${printable(redact(started.htmlUrl ?? ''))}`);
 
 if (flags['no-wait']) {
@@ -302,7 +302,7 @@ try {
 } catch (err) {
   const e = err instanceof DispatchError ? err : new DispatchError('UNKNOWN', err.message);
   die(e.code === 'TIMEOUT' ? EXIT.STILL_RUNNING : EXIT.RUN_FAILED,
-    { error: `${e.code}: ${e.message}`, code: e.code, remedy: e.remedy ?? pickUpAgain(), workflowRunId: started.workflowRunId });
+    { error: `${e.code}: ${e.message}`, code: e.code, remedy: namingToken(e.remedy, { from, detail }) ?? pickUpAgain(), workflowRunId: started.workflowRunId });
 }
 
 if (run.conclusion !== 'success') {
@@ -341,7 +341,7 @@ try {
   // file name, which holds no separator, cannot hold it (C15b-F3).
   let realOut = null;
   try { realOut = fs.realpathSync(outDir); } catch { /* not there: nothing was written into it */ }
-  die(EXIT.RUN_FAILED, { error: `${e.code}: ${e.message}`, code: e.code, remedy: downloadRemedy(e, pickUpAgain()), workflowRunId: started.workflowRunId },
+  die(EXIT.RUN_FAILED, { error: `${e.code}: ${e.message}`, code: e.code, remedy: namingToken(downloadRemedy(e, pickUpAgain()), { from, detail }), workflowRunId: started.workflowRunId },
     { asGiven: e.code === 'OUT_DIR' || !(err instanceof DispatchError) ? [outDir, realOut].filter(Boolean) : [] });
 }
 const { file, validation: result } = got;

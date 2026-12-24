@@ -103,7 +103,9 @@ What makes every shell the kit names read the value as written, by file (the seg
 - **The audit family's alphabet:** `IMMUTABLE_AUDIT`'s `git ls-tree HEAD --`, `git ls-files --error-unmatch`, `git rm
   --cached --ignore-unmatch` and `git checkout` of `research/audits/<name>` in `fetchproof/lib/audit.mjs`.
 - **A whole number the kit checked:** the look-up's pid in `fetchproof/lib/provenance.mjs`; `--run-id` and
-  `--run-attempt` in `fetchproof/lib/artifact.mjs`, `fetchproof/lib/dispatch.mjs` and `fetchproof/bin/collect-remote.mjs`.
+  `--run-attempt` in `fetchproof/lib/artifact.mjs`, `fetchproof/lib/dispatch.mjs` and `fetchproof/bin/collect-remote.mjs`
+  [and since 2026-12-24 `--refresh-days <n>` in `fetchproof/lib/checks.mjs`: the phase-2 review of the docs, round 4,
+  finding 1].
 - **The operator's own, checked:** collect-remote's way back, `--repository <owner/name> --run-id <n>`, in
   `fetchproof/bin/collect-remote.mjs` (`splitRepository` holds each side to letters, digits, `.`, `_` and `-`, and GitHub
   accepted it before the line prints).

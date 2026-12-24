@@ -78,7 +78,8 @@ together. So what git wrote beside an answer, with exit 0, was part of it: a tra
 unreadable `~/.config/git/ignore` under every `git status`. The project's folder was then not found; a clean `research/`
 read as uncommitted work, and every request waited; the count of commits ahead was no number; and a fingerprint held the
 trace's times, so a pending delivery never matched its own. And on Windows, which starts no program in a folder of more
-than 260 characters - that trace and path together - each pipe of the child that did not start raised a read error that
+than 260 characters [more than 258, as the amendment below says; corrected 2026-12-24, the phase-2 review of the docs,
+round 4, finding 19] - that trace and path together - each pipe of the child that did not start raised a read error that
 nothing heard, and it ended the panel.
 
 1. **`execFile` resolves `stdout` beside `output`**, and the cycle reads every answer of git's from it. `output`, both

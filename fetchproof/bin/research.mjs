@@ -15,7 +15,7 @@ import { internalRedirectsSetting } from '../lib/runtime.mjs';
 import { selectTransport, searcherFor, firecrawl, TRANSPORTS, TRANSPORT_NAMES, SEARCH_PROVIDER_NAMES, unusedKeyNote } from '../lib/transport.mjs';
 import { runResearch, searchSummaryLine, restLines, readPlan, planFrom, planProblems, planWarnings, contractUnknownIds, usageSummary, topicMatch, DEPTHS, DEPTH_SCRAPES } from '../lib/research-run.mjs';
 import { parseCapture, readLedger, duplicateKey } from '../lib/corpus.mjs';
-import { readPrior } from '../lib/prior.mjs';
+import { collectionRefusal as priorTooLate } from '../lib/prior.mjs';
 import { heading, printable, printableLine, printableLines, printsAsTyped } from '../lib/render.mjs';
 const { flags } = parseFlags(process.argv.slice(2));
 refuseUnknownFlags(flags, ['depth', 'dry-run', 'fallback', 'force', 'help', 'no-fallback', 'only', 'plan', 'refresh-days', 'search-transport', 'status', 'transport', 'witness'], { repeatable: ['only'] });
@@ -34,7 +34,8 @@ if (flags.help) {
 
   --plan <file>        plan to run (default research/plan.json)
   --depth <tier>       ${DEPTHS.map((d) => `${d} (${DEPTH_SCRAPES[d]})`).join(', ')}
-  --refresh-days <n>   re-collect a capture older than n days
+  --refresh-days <n>   re-collect a page whose capture is older than n days, where the
+                       plan names it in urls or a search finds it again
   --only <text>        run only the plan queries containing this text (repeatable)
   --force              ignore the cache, and run a search whose unknowns are all closed
   --dry-run            say what would be collected; spend nothing
@@ -226,8 +227,10 @@ if (chosen.search.notReady) await refuseUnspent(`${chosen.search.notReady}\n`);
 // The last moment a prediction can still be a prediction. Printed rather than enforced:
 // a prior is optional, and a collector that refused without one would make the habit a
 // toll instead of a discipline. It is worth a line here because there is no second chance
-// - after the first page lands, `bin/prior.mjs` refuses, and rightly.
-if (spends && !readPrior(root, { entries: readLedger(root).entries }).present) {
+// - after the first page lands, `bin/prior.mjs` refuses, and rightly. So it is said only where that command would not
+// refuse: a second run said "the last moment" beside pages already collected (the phase-2 review of the docs, round 4,
+// 2026-12-24, finding 16).
+if (spends && !priorTooLate(root, readLedger(root).entries)) {
   process.stdout.write('prior:     none registered. What do you expect to find? '
     + `${kitCommand('prior.mjs', '"..."')} - this is the last moment that answer counts\n`);
 }
@@ -424,17 +427,21 @@ if (match) {
     + '\n');
 }
 process.stdout.write('\n');
-// The second meter reports separately, and a degradation is never silent: it means the
-// run quietly moved spend back onto the fetch budget.
-if (run.searchTransport !== run.transport) {
-  process.stdout.write(`${searchSummaryLine(run)}\n`);
-  if (run.degraded) {
-    process.stdout.write(`degraded   ${run.degraded} quer${run.degraded === 1 ? 'y' : 'ies'} fell back to ${run.transport} - those spent FETCH credits\n`);
-  }
+// The searches report separately from the pages, whoever made them: `spent` above counts pages alone, and a run on Firecrawl
+// alone printed nothing of what its searches cost, where ADR-0065 says the summary does (the phase-2 review of the docs,
+// round 4, 2026-12-24, finding 10). And a degradation is never silent: it means the run quietly moved spend back onto the
+// fetch budget.
+if (run.searchTransport !== run.transport || run.searchFailures || Object.keys(run.searchesAnswered).length) process.stdout.write(`${searchSummaryLine(run)}\n`);
+if (run.degraded) {
+  process.stdout.write(`degraded   ${run.degraded} quer${run.degraded === 1 ? 'y' : 'ies'} fell back to ${run.transport} - those spent FETCH credits\n`);
 }
-// What the run left, and the run that does it for the fewest credits, built from the facts of this one (`restOfRun`). A dry run
-// has left nothing yet: the run it previews says how to fetch what it leaves.
-const rest = flags['dry-run'] ? '' : restLines(run, planned, { force: Boolean(flags.force), only: flags.only !== undefined });
+// What the run left, and the run that does it, built from the facts of this one (`restOfRun`). A dry run has left nothing yet:
+// the run it previews says how to fetch what it leaves.
+const rest = flags['dry-run'] ? '' : restLines(run, planned, {
+  force: Boolean(flags.force), only: flags.only !== undefined,
+  // GitHub tells each step which workflow it runs in (docs.github.com, the variables reference, read 2026-12-24).
+  collector: /\/\.github\/workflows\/collect\.yml@/.test(process.env.GITHUB_WORKFLOW_REF ?? ''),
+});
 // A stopped run is not a finished one (ADR-0129). The decision is the operator's, and it is
 // printed where the summary is, with both ways forward; exit 2 says "not finished" to a
 // script or an agent that only reads the code.

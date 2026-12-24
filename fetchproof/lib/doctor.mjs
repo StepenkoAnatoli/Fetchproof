@@ -291,6 +291,10 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
     const side = chosen.search;
     if (side?.sameAsFetch) {
       out.push(f('pass', 'search-transport', `${side.name} - same provider as fetch; one meter pays for both`));
+    } else if (side?.notReady) {
+      // A provider chosen by name whose key or address is not set passed here, and every run with it was then refused, a dry
+      // run too (the phase-2 review of the docs, round 4, 2026-12-24, finding 17). Said, not failed: a builder does not collect.
+      out.push(f('info', 'search-transport', `${side.notReady} Until then research.mjs and decompose.mjs refuse to run with it, before anything is spent.`));
     } else {
       out.push(f('pass', 'search-transport', `${side.name} (${side.why})`));
     }
@@ -321,8 +325,8 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
  * - our hook's name, a different checkout of a different implementation, and the comment
  * recording it notes that the other tree's commit gate crashed. The hole was closed there
  * and left open here, where the substitution is if anything likelier: `core.hooksPath` is a
- * single machine-wide git setting, and husky, lefthook, simple-git-hooks and pre-commit all
- * rewrite it as a matter of course.
+ * single machine-wide git setting, so any other program or script that sets it takes the
+ * gate's place.
  *
  * Pure, and separate from `gateHealth`, because `gateHealth` reads real git config: a rule
  * testable only by fishing one finding out of an array on a host-dependent path is a rule
@@ -513,7 +517,7 @@ export function gateHealth(root, { env = process.env, gitPaths = {}, record = tr
     const local = own?.value ?? null;
     if (local !== null) {
       out.push(f('warn', 'gate-local-override',
-        `this repository sets core.hooksPath=${shownHooksPath(local)}${own.scope === 'worktree' ? ' for this worktree' : ''}, which displaces the machine-wide gate (husky, lefthook, simple-git-hooks and pre-commit all do this)`,
+        `this repository sets core.hooksPath=${shownHooksPath(local)}${own.scope === 'worktree' ? ' for this worktree' : ''}, which displaces the machine-wide gate (husky does this)`,
         own.scope === 'worktree' ? 'git config --worktree --unset core.hooksPath' : 'git config --local --unset core.hooksPath'));
       // Recorded when the log's last local-hooks-path line names another value, or there is none: a
       // standing configuration once, and each change of it. Every run appended a line, so preflight's

@@ -25,9 +25,13 @@ where a command says `$HOME`.
 ## Starting new research
 
 1. **Open the project folder** - the actual project, never the kit's own folder.
-2. **Say what I want researched.** Claude Code reads the skill and starts. To another agent I
+2. **Set it up, once** - where it has no `research` folder yet:
+   ```
+   node "{{KIT}}/bin/new-project.mjs" . --topic "<what I want researched>"
+   ```
+3. **Say what I want researched.** Claude Code reads the skill and starts. To another agent I
    say "Read AGENTS.md and follow it" first.
-3. **When it's done, ask for the audit** - that's my one file:
+4. **When it's done, ask for the audit** - that's my one file:
    ```
    node "{{KIT}}/bin/audit.mjs"
    ```

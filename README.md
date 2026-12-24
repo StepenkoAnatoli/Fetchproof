@@ -371,11 +371,13 @@ node "$HOME/.agents/fetchproof/bin/research.mjs"
 ```
 
 A capture no older than the plan's `refreshDays` (30 unless you change it) is reused. An older
-one is fetched and paid for again, and gets a new evidence row: preflight then fails a `CLOSED`
-unknown that still rests on an old row with no quote the new capture holds. A search
-is not cached: it runs on every run, unless every unknown its `why` names is `CLOSED`, and where
-Firecrawl answers it, each run pays for it. A run that leaves pages over its budget names the run
-that fetches them. `--status` shows how many pages a run may take and what the corpus holds;
+one is fetched and paid for again where the plan names its page in `urls` or a search finds it
+again, and gets a new evidence row: preflight then fails a `CLOSED` unknown that still rests on an
+old row with no quote the new capture holds. A search is not cached: it runs on every run, unless
+every unknown its `why` names is `CLOSED`, and where Firecrawl answers it, each run pays for it.
+Once a search is skipped, a run no longer reaches the pages it alone found: to re-collect one, put
+its URL into `urls`. A run that leaves pages over its budget, or a search with no answer, names the
+command for them. `--status` shows how many pages a run may take and what the corpus holds;
 `doctor` shows the Firecrawl balance.
 
 **5. Review the findings.** Rewrite each auto-extracted `Finding` cell in
@@ -435,9 +437,10 @@ The install puts the `research-first` skill under `~/.claude/skills`, so Claude 
 the protocol on its own when a task depends on external facts, and is interrupted by the
 edit-time gate if it tries to write product code while the gate fails. The rules are in
 `AGENTS.md`. There is nothing to add where no `CLAUDE.md`, `.claude/CLAUDE.md` or
-`CLAUDE.local.md` stands in the project folder or above it, and `new-project.mjs` writes none:
+`CLAUDE.local.md` stands in the project folder or above it (your own `~/.claude/CLAUDE.md` does
+not count: it loads beside `AGENTS.md`), and `new-project.mjs` writes none:
 Claude Code then reads `AGENTS.md` itself, from version 2.1.281
-([its memory page](https://code.claude.com/docs/en/memory), read 2026-12-23). Where one stands,
+([its memory page](https://code.claude.com/docs/en/memory), read 2026-12-24). Where one stands,
 Claude Code reads that instead, and an older version may not read `AGENTS.md` at all. There, import
 the rules: put this line in the project folder's `CLAUDE.md`, or in a new one there.
 
@@ -550,7 +553,9 @@ GitHub section.
 
 **What every agent must do with a result:** read `buildAuthorized` and stop if it is
 `false`. It is `false` for every freshly collected corpus, because nobody has reviewed it
-yet. Exit 0 means the package is intact, never that building may start.
+yet. The review does not change that package: after it, the project is packaged again with the
+line `README-FIRST.md` prints, and the new package says `true`. Exit 0 means the package is
+intact, never that building may start.
 
 ## Hand the research to a builder
 
@@ -583,10 +588,11 @@ was fetched, and the ledger proves it. It does not mean the pages still say the 
 today. A builder cannot fetch, so it cannot check that. What it can see is how old the
 snapshot is. The `handoff OK` line ends with the days the captures were fetched, for example
 `captures fetched 2026-09-13..2026-10-02 (oldest 37 days)`. It reads the date each capture
-recorded at its fetch; the `Retrieved` column of `research/EVIDENCE.md` gives each row's date. A builder who suspects a fact has changed
-reports which one, and the collector re-checks it (the `freshness-recheck` skill). Once the
-collector has re-collected a page that changed, the gate fails with `cites-superseded-row`
-until the claim is re-read and its citation moved to the new capture, unless the old row's
+recorded at its fetch; the `Retrieved` column of `research/EVIDENCE.md` gives each row's date. A
+builder who suspects a fact has changed reports which one, and the collector re-checks it (the
+`freshness-recheck` skill), its page named in the plan's `urls`. Once the collector has re-collected
+a page that changed, the gate fails with `cites-superseded-row` until the claim is re-read and its
+citation moved to the new capture, unless the old row's
 quoted words (`[quote: ...]`) survived the refresh (ADR-0193): then the citation passes
 `quote-survived-refresh`, which says only that the words are still there, not that the claim
 still holds - re-read it anyway. A reopen says why, and for a lost quote it names a likely cause
@@ -636,9 +642,9 @@ Pick one per run with `--transport`, or per machine with `transport` in the conf
 Firecrawl's credits run out mid-run, the run stops and says what is left, and you decide:
 top up, or add `--fallback`, which goes on without credits: pages through `browser` where one is
 installed, else `http-keyless`, and Firecrawl's searches through `http-keyless`, which asks
-DuckDuckGo. The stopped run names the command that then does what is left and repeats nothing, and
-prints a plan for it where it needs one. The GitHub collector passes `--fallback` on its own, since
-nobody is there to decide. Each capture's ledger entry names the transport that fetched it.
+DuckDuckGo. The stopped run names the command for what is left, and prints a plan for it where it
+needs one. The GitHub collector passes `--fallback` on its own, since nobody is there to decide. Each
+capture's ledger entry names the transport that fetched it.
 
 **Search providers**
 
@@ -693,7 +699,8 @@ website, for a person who installs nothing.
    the collector keeps it 7 days.
 5. **Read `README-FIRST.md`** in the ZIP. It says the corpus is collected and the review is
    required. That is the correct result: the three review steps remain, and the agent does
-   them. `manifest.json` says `"buildAuthorized": false` until then.
+   them, then packages the project again with the line `README-FIRST.md` prints. This package's
+   `manifest.json` keeps `"buildAuthorized": false`; the new one says `true`.
 
 **Letting an agent run it.** It needs one token with one permission. Create a
 fine-grained personal access token at

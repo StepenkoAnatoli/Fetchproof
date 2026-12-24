@@ -527,10 +527,10 @@ ${compatibility.remedy}`);
   let failed = 0;
   let overBudget = 0;
   // What the run leaves undone, for the run that does the rest (`restOfRun`): each page over the budget or uncollected, as a
-  // plan names it, and each search a stopped run got no answer to. `apart` counts the pages the same plan would not fetch
-  // without `--force` - a search found them, or the cache holds them - `asked` the searches put to a provider, and
-  // `asksAgain` those of them the plan asks on every run.
-  const rest = { urls: [], queries: [], apart: 0, asked: 0, asksAgain: 0 };
+  // plan names it, and each question with no answer - `queries` holds the plan's entries for them, `searches` counts each
+  // once. `apart` counts the pages the same plan would not fetch without `--force` - a search found them, or the cache holds
+  // them - `answered` the questions that got an answer, and `asksAgain` those of them the plan asks on every run.
+  const rest = { urls: [], queries: [], searches: 0, apart: 0, answered: 0, asksAgain: 0 };
   const { exhausted, live, onExhaustion, countUncollected, countSkippedSearch } = credits;
 
   const seen = new Set();
@@ -584,9 +584,13 @@ ${compatibility.remedy}`);
   // is ranked from it with its own `prefer` and `why`, against the same `seen` set - so each
   // copy still takes pages of its own, for its own unknown, as when it was searched again. A
   // copy reuses only a search that ran and answered: one skipped as closed, or one that
-  // failed, leaves the next copy to search.
+  // failed, leaves the next copy to search. A stopped run ranks a copy from the answer it holds
+  // too: that costs nothing, and the plan it printed bought the answer a second time (the phase-2
+  // review of the docs, round 4, 2026-12-24, finding 5).
   const queryKey = (text) => String(text).trim().toLowerCase();
   const answered = new Map();
+  // The plan's entries this run may ask, in the plan's order: what has no answer once they are gone through is left.
+  const asks = [];
 
   for (const query of settings.queries) {
     const text = typeof query === 'string' ? query : query.q;
@@ -594,21 +598,23 @@ ${compatibility.remedy}`);
     if (only.length && !only.some((needle) => text.toLowerCase().includes(needle.toLowerCase()))) continue;
     const why = typeof query === 'object' ? (query.why ?? '') : '';
     const prefer = uniq([...preferList(settings.prefer), ...preferList(typeof query === 'object' ? query?.prefer : null)]);
-    if (credits.stopped) {
-      countSkippedSearch();
-      if (force || !closedUnknowns(why).length) rest.queries.push(query);
-      discovered.push({ query: text, results: [], note: 'not run - credits exhausted, the run stopped' });
-      log(`  skipped   search "${text}" - credits exhausted, the run stopped`);
-      continue;
-    }
-    const closed = force ? [] : closedUnknowns(why);
-    if (closed.length) {
+    const closed = closedUnknowns(why);
+    if (closed.length && !force) {
       const reason = `${closed.join(', ')} ${closed.length === 1 ? 'is' : 'are'} closed in research/DISCOVERY.md; --force searches again`;
       discovered.push({ query: text, results: [], note: `not run - ${reason}` });
       log(`  ${dryRun ? 'would skip' : 'skipped   '} search "${text}" - ${reason}`);
       continue;
     }
-    const earlier = answered.get(queryKey(text));
+    const key = queryKey(text);
+    const copy = asks.some((ask) => ask.key === key);
+    asks.push({ key, query, open: !closed.length });
+    const earlier = answered.get(key);
+    if (credits.stopped && !earlier) {
+      if (!copy) countSkippedSearch();
+      discovered.push({ query: text, results: [], note: 'not run - credits exhausted, the run stopped' });
+      log(`  skipped   search "${text}" - credits exhausted, the run stopped`);
+      continue;
+    }
     if (earlier && dryRun) {
       const reason = `same query as "${earlier.text}", searched once`;
       discovered.push({ query: text, results: [], note: `not run - ${reason}` });
@@ -616,7 +622,7 @@ ${compatibility.remedy}`);
       continue;
     }
     if (dryRun) {
-      answered.set(queryKey(text), { text });
+      answered.set(key, { text });
       discovered.push({ query: text, results: [], note: 'search not run under --dry-run' });
       wouldSearch += 1;
       // Named, because a preview that omits the searches previews nothing for a plan made of
@@ -650,16 +656,11 @@ ${compatibility.remedy}`);
       log(`  skipped   search "${text}" - ${reason}; its results ranked for this entry`);
     } else {
       found = session.ask(text);
-      if (credits.stopped && !found.ok) rest.queries.push(query);
-      else {
-        rest.asked += 1;
-        if (!closedUnknowns(why).length) rest.asksAgain += 1;
-      }
       if (!found.ok) {
         searchOutcomes.push({ query: text.slice(0, 200), failed: true });
         continue;
       }
-      answered.set(queryKey(text), { text, found });
+      answered.set(key, { text, found });
       discovered.push({ query: text, results: found.results, provider: found.provider, searchId: found.searchId });
       noteOutcome(found.results, found.provider);
     }
@@ -700,6 +701,19 @@ ${compatibility.remedy}`);
       // best result to a duplicate.
       seen.add(urlKey(candidate.url));
     }
+  }
+
+  // What is left to ask is read off the plan and the answers: each question with none, whatever kept it from one - the
+  // credits, a timeout, a server's error, a rate limit, a bot check. It was counted as the run went, a refusal for credits
+  // alone, so a search that failed otherwise was in no plan and in no word of the summary, and was not asked again (the
+  // same review, finding 2). A question is open while the unknown of any of its entries is.
+  if (!dryRun) {
+    const questions = (list) => new Set(list.map((ask) => ask.key)).size;
+    const left = asks.filter((ask) => !answered.has(ask.key));
+    rest.queries = left.map((ask) => ask.query);
+    rest.searches = questions(left);
+    rest.answered = answered.size;
+    rest.asksAgain = questions(asks.filter((ask) => ask.open && answered.has(ask.key)));
   }
 
   // A page left, named as a plan names one. One the cache holds, or the ledger remembers as gone, is left by a forced run alone.
@@ -772,7 +786,7 @@ ${compatibility.remedy}`);
           date,
           now,
           transportName: fetcher.name,
-          // Empty for a plan URL - nobody's ranking chose it, a person wrote it down.
+          // Empty for a plan URL: this run ranked nothing for it. A person wrote it down, or an earlier run left it.
           discoveredBy: target.rankedBy ?? '',
           dryRun,
           maxRateLimitRetries,
@@ -814,7 +828,7 @@ ${compatibility.remedy}`);
   // no row, and auto-collect, which reads `searchOutcomes` from it, recorded the request as
   // collected with 0 pages (review of the 2026-10-19 sweep). Such a row says `searchesUsed: 0`,
   // which `searchUsage` skips, so no meter moves.
-  const { searchesUsed, searchesOn, searchCreditsEstimate, searchFailures, searchFailuresOn, degraded } = session.meters();
+  const { searchesUsed, searchesOn, searchesAnswered, searchCreditsEstimate, searchFailures, searchFailuresOn, degraded } = session.meters();
   if (!dryRun && (spent || searchesUsed || searchOutcomes.length)) {
     appendJsonLine(root, PATHS.usage, {
       at: new Date().toISOString(), depth: tier, budget, attempts, spent, cached, failed,
@@ -842,7 +856,7 @@ ${compatibility.remedy}`);
     // collected + failed, because a failed fetch can still consume budget; reporting it as
     // "collected" told the operator they had pages they did not have.
     collected: spent - failed,
-    searchesUsed, searchesOn, searchCreditsEstimate, searchFailures, searchFailuresOn, degraded,
+    searchesUsed, searchesOn, searchesAnswered, searchCreditsEstimate, searchFailures, searchFailuresOn, degraded,
     // What a search is priced by: every provider each is asked of, and how many results it asks for.
     searchMeter: session.meter, searchLimit: settings.limit,
     ...(dryRun ? { wouldSearch } : {}),
@@ -857,43 +871,44 @@ ${compatibility.remedy}`);
 }
 
 /**
- * The run summary's line for the separate search meter.
+ * The run summary's line for its searches: how many were answered and by whom, and what they cost where they cost credits.
  *
  * It printed `searches 0 on serpapi` after a run in which SerpAPI had timed out and the
  * merge carried on without it (tavily-terms, 2026-09-22). True, and it read as "not used".
- * A provider that was asked and failed now says so, and says where the reason is. A clean
- * run prints exactly the line it always did.
+ * A provider that was asked and failed now says so, and says where the reason is.
  */
 export function searchSummaryLine(run) {
   const name = run.searchTransport;
-  // An estimate is labelled as one: the account balance (doctor) is the vendor's own number.
-  const credits = run.searchCreditsEstimate ? ` (≈${run.searchCreditsEstimate} credits, estimated by the documented 2 per 10 results)` : '';
-  // More than one meter paid: name each, so no provider's count carries another's searches.
-  const on = Object.entries(run.searchesOn ?? {});
-  const counted = on.length > 1 ? on.map(([provider, used]) => `${used} on ${provider}`).join(', ') : `${run.searchesUsed} on ${name}`;
-  const line = `searches   ${counted}${credits}`;
-  const failed = Number(run.searchFailuresOn?.[name] ?? 0);
-  if (!failed) return line;
-  return `${line} - ${failed} attempt${failed === 1 ? '' : 's'} failed, reasons in ${PATHS.failures}`;
+  // An estimate is labelled as one, and the vendor's own number is named beside it (ADR-0065).
+  const credits = run.searchCreditsEstimate ? ` (≈${run.searchCreditsEstimate} credits, estimated by the documented 2 per 10 results; doctor shows the balance)` : '';
+  // Each provider that answered is named with its own count: with one of a merge down, the other's searches were printed as
+  // its. A run result from before `searchesAnswered` is read by its meter.
+  const by = Object.entries(run.searchesAnswered ?? {});
+  const counted = by.length ? by.map(([provider, answered]) => `${answered} on ${provider}`).join(', ') : `${run.searchesUsed} on ${name}`;
+  // The failures are the search side's, and after a switch those of the route that searches in its place (ADR-0295).
+  const failed = uniq([name, run.fellBack?.searches ?? run.fellBack?.to]).map((one) => [one, Number(run.searchFailuresOn?.[one] ?? 0)]).filter(([, n]) => n);
+  if (!failed.length) return `searches   ${counted}${credits}`;
+  const said = failed.map(([one, n]) => `${n} attempt${n === 1 ? '' : 's'} failed on ${one}`).join(', ');
+  return `searches   ${counted}${credits} - ${said}, reasons in ${PATHS.failures}`;
 }
 
 /**
- * The run that does what this one left and pays for nothing twice: `{ plan, force }`, or null where nothing is left. A `plan`
- * of null is the plan this run had, run again, under `--force` where `force` says so; else it is a plan of what is left
- * alone: the pages over the budget or uncollected, and the searches a stopped run got no answer to.
+ * The run that does what this one left: `{ plan, force }`, or null where nothing is left. A `plan` of null is the plan this
+ * run had, run again, under `--force` where `force` says so; else it is a plan of what is left alone: the pages over the
+ * budget or uncollected, and the plan's entries for each question with no answer.
  *
- * The same command does that only where it repeats nothing. Run again it asks each search whose unknown is not CLOSED, takes
- * new results of an earlier search before the pages left of a later one, tries a failed page before a page left, and under
- * `--force` starts over. One sentence was printed for all of these - "run again to fetch them", for a forced run "raise the
- * budget to fetch them" - and for some it was false, for others the dearer way (the phase-2 review of the docs, round 3,
- * 2026-12-23, findings 2 and 3).
+ * The same command is named where it repeats none of this run's work. Run again it asks each answered search whose unknown is
+ * not CLOSED, takes new results of an earlier search before the pages left of a later one, tries a failed page before a page
+ * left, and under `--force` starts over. One sentence was printed for all of these - "run again to fetch them", for a forced
+ * run "raise the budget to fetch them" - and for some it was false, for others the dearer way (the phase-2 review of the docs,
+ * round 3, 2026-12-23, findings 2 and 3).
  */
 export function restOfRun(run, plan, { force = false } = {}) {
-  const { urls, queries, apart, asked, asksAgain } = run.rest;
+  const { urls, queries, apart, answered, asksAgain } = run.rest;
   if (!urls.length && !queries.length) return null;
   const again = run.budget > 0 || !urls.length;
   const repeated = run.failed + asksAgain + apart;
-  if (again && !(force ? run.collected + run.failed + asked : repeated)) return { plan: null, force };
+  if (again && !(force ? run.collected + run.failed + answered : repeated)) return { plan: null, force };
   if (again && force && !repeated && !queries.length) return { plan: null, force: false };
   return { plan: { ...plan, depth: run.depth, maxScrapes: run.budget ? plan.maxScrapes : urls.length, queries, urls }, force };
 }
@@ -901,19 +916,29 @@ export function restOfRun(run, plan, { force = false } = {}) {
 /**
  * That run in words, for the summary: the command, and the plan to save where it needs one of its own. A price is named only
  * where Firecrawl is asked to search: "Firecrawl charges for it again" was printed on every route (the same review, finding 7).
+ *
+ * `collector` is a run on the GitHub collector's runner, where nobody can save a plan or run a command again, and whose
+ * package takes no page of another run: what is left is named as its `queries` take it, a page or a search to a line (seen
+ * beside round 4's findings, 2026-12-24).
  */
-export function restLines(run, plan, { force = false, only = false } = {}) {
+export function restLines(run, plan, { force = false, only = false, collector = false } = {}) {
   const rest = restOfRun(run, plan, { force });
   if (!rest) return '';
-  const { urls, queries, asksAgain } = run.rest;
-  const left = [urls.length && `fetch the ${urls.length} page(s) left`, queries.length && `ask the ${queries.length} search(es) left`].filter(Boolean).join(' and ');
+  const { urls, queries, searches, asksAgain } = run.rest;
+  if (collector) {
+    const some = [urls.length && `${urls.length} page(s) to fetch`, searches && `${searches} search(es) to ask`].filter(Boolean).join(' and ');
+    const lines = uniq([...urls.map((page) => page.url), ...queries.map((entry) => String(entry.q ?? entry).trim())]);
+    return `This run left ${some}, and a page of another run cannot be added to its package. To have any of them, start the collector again: give its queries a line for each you want, and for each page you need of this package, and set a depth and max_pages that allow them all.
+${lines.map((line) => `  ${printableLine(line)}\n`).join('')}`;
+  }
+  const left = [urls.length && `fetch the ${urls.length} page(s) left`, searches && `ask the ${searches} search(es) left`].filter(Boolean).join(' and ');
   const budget = Math.min((rest.plan ?? plan).maxScrapes, DEPTH_SCRAPES[run.depth]);
   const each = urls.length > budget ? `, up to ${budget} page(s) a run` : '';
   if (!rest.plan) return `To ${left}, run the same command again${force && !rest.force ? ' without --force' : ''}${each}.\n`;
   const price = run.searchMeter.split(' + ').includes(firecrawl.name) ? `, at up to ${firecrawl.searchCredits(run.searchLimit)} Firecrawl credits each` : '';
   const alone = force ? ' The same command alone starts over.'
     : asksAgain ? ` The same command alone asks ${asksAgain} search(es) on ${run.searchMeter} again${price}, and may find other pages.` : '';
-  return `To ${left} and nothing else, save this plan to a file and run the same command with --plan <that file>${only && !queries.length ? ' and without --only' : ''}${each}.${alone}
+  return `To ${left}, save this plan to a file and run the same command with --plan <that file>${only && !queries.length ? ' and without --only' : ''}${each}.${alone}
 ${printableJson(JSON.stringify(rest.plan)).replace(/\{"(?:url|q)":/g, '\n  $&')}
 `;
 }

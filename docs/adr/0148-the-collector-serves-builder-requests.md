@@ -33,7 +33,8 @@ perhaps GitHub Actions.
 1. **A request is a file the builder pushes.** `research/requests/<id>.json` (the id is
    lower-case letters, digits and dashes) holds `fact` and `blocks` (both required, at most
    300 characters each), `urls` (the owner pages, http(s)), `queries` (to search when no page
-   is known), and optionally `prefer`, `unknown` (an existing `U-n` row), `maxPages` and
+   is known), and optionally `prefer`, `unknown` (an existing `U-n` row [one that is not
+   `CLOSED`: the phase-2 review of the docs, round 4, 2026-12-24, finding 11]), `maxPages` and
    `topic`. Any other field is refused. This is the `fact-request` skill's request, made
    machine-readable. The builder writes only under `research/requests/`; the rest of
    `research/` stays the collector's.

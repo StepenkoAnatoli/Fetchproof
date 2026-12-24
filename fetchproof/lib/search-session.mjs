@@ -213,6 +213,10 @@ export function searchSession({
   // Firecrawl read as two SerpAPI searches, charged to its free-plan meter (found
   // 2026-09-28, end-to-end run).
   const searchesOn = {};
+  // The searches each provider ANSWERED, whether or not it reports a meter: the keyless route and SearXNG report none, and
+  // the summary said "0 on searxng" of a run whose searches it had answered (the phase-2 review of the docs, round 4,
+  // 2026-12-24, finding 10's class). For the summary alone; the usage row keeps the meters.
+  const searchesAnswered = {};
   let searchCreditsEstimate = 0;
   let searchFailures = 0;
   // The same failures, by provider. `searchFailures` mixes providers, so it cannot say
@@ -224,6 +228,7 @@ export function searchSession({
   // meter for every ask, succeeded or failed - the vendor charged for it either way - and
   // every failed ask is one failure, on its provider.
   const count = (provider, r) => {
+    if (r?.ok) searchesAnswered[provider] = (searchesAnswered[provider] ?? 0) + 1;
     const used = r?.searchesUsed;
     if (Number.isFinite(used)) {
       searchesUsed += used;
@@ -345,7 +350,7 @@ export function searchSession({
     assertReady,
     ask: (text) => (providers.length > 1 ? askAll(text) : askSingle(text)),
     meters: () => ({
-      searchesUsed, searchesOn: { ...searchesOn }, searchCreditsEstimate,
+      searchesUsed, searchesOn: { ...searchesOn }, searchesAnswered: { ...searchesAnswered }, searchCreditsEstimate,
       searchFailures, searchFailuresOn: { ...searchFailuresOn }, degraded,
     }),
   };

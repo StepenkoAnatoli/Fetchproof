@@ -1,6 +1,6 @@
 # ADR-0214 — An error while the commit gate judges a gated project blocks on every machine; a gate marker it cannot look at is not "not gated"
 
-- **Date:** 2026-11-08 (amended 2026-11-09, 2026-11-10, 2026-11-13, 2026-11-15, 2026-11-26 and 2026-11-27, below)
+- **Date:** 2026-11-08 (amended 2026-11-09, 2026-11-10, 2026-11-13, 2026-11-15, 2026-11-26, 2026-11-27 and 2026-12-23, below)
 - **Status:** accepted
 - **Area:** `fetchproof/bin/gate.mjs` (how it loads the kit, what it judges, its exit codes),
   `fetchproof/lib/gate.mjs` (`isGated`, `gatedState`, `unreadableMarker`, `evaluate`,
@@ -493,6 +493,8 @@ The edit gate tells "not a git repository" from a repository git would not name 
 Windows writes them where GIT_REDIRECT_STDERR says, and `2>&1` is the usual advice to a PowerShell that shows a program's
 standard error as errors. Under it the gate read no reason, took the folder for one git would not name, and on a fail-closed
 machine denied a file of a gated project in no repository, asked about from outside it, that it allows without the variable.
+[Its `research/raw/` and `research/GATE_OFF` were denied on every machine: the phase-2 review of the docs, round 4,
+2026-12-24, finding 8.]
 git is asked without that name and its kin, and without its traces, in any letter case (`askingGit`, ADR-0296).
 
 Pinned in `test/gate.test.mjs`.

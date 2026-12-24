@@ -129,7 +129,18 @@ export function tokenFromEnv(env = process.env) {
 }
 
 /** The way on from a 401, which does not say what is wrong with the token. */
-const TOKEN_REFUSED = 'the token was refused - it is expired or mistyped; create a new one';
+const REFUSED = ' was refused - it is expired or mistyped; create a new one';
+const TOKEN_REFUSED = `the token${REFUSED}`;
+
+/**
+ * A remedy with the variable a refused token was read from, and any passed over for it: `from` and `detail` are
+ * `tokenFromEnv`'s. The requests below are given the token alone, so the callers that read it - collect-remote and the MCP
+ * server's tools - put its name in. "Create a new one" named no variable, so with two set the good one could be replaced (the
+ * phase-2 review of the docs, round 4, 2026-12-24, finding 6). Any other remedy is returned as it is.
+ */
+export function namingToken(remedy, { from, detail }) {
+  return remedy?.replace(TOKEN_REFUSED, () => `the token in ${from}${REFUSED}${detail && ` (passed over: ${detail})`}`) ?? null;
+}
 
 function headers(token) {
   return {
@@ -742,7 +753,11 @@ export async function listArtifacts({ repository, runId, token, fetch: doFetch =
   }, async (signal) => {
     const response = await callApi(doFetch, `${api}/repos/${owner}/${name}/actions/runs/${runId}/artifacts`,
       { headers: headers(token), signal }, { api });
-    if (!response.ok) throw new DispatchError('HTTP', `could not list artifacts for run ${runId}: HTTP ${response.status}`, { status: response.status });
+    if (!response.ok) {
+      throw new DispatchError('HTTP', `could not list artifacts for run ${runId}: HTTP ${response.status}`, {
+        status: response.status, remedy: response.status === 401 ? TOKEN_REFUSED : null,
+      });
+    }
     const body = await readJsonBody(response, `could not list artifacts for run ${runId}`, signal);
     const notGitHubs = (problem) => new DispatchError('BAD_BODY', `could not list artifacts for run ${runId}: HTTP ${response.status} returned ${problem}`, {
       status: response.status,
@@ -836,7 +851,12 @@ export async function downloadArtifact({ repository, artifactId, token, fetch: d
         remedy: 'workflow artifacts are deleted after their retention period and with their run; re-collect, or keep the corpus somewhere that persists',
       });
     }
-    if (!response.ok) throw new DispatchError('HTTP', `could not download artifact ${artifactId}: HTTP ${response.status}`, { status: response.status });
+    if (!response.ok) {
+      throw new DispatchError('HTTP', `could not download artifact ${artifactId}: HTTP ${response.status}`, {
+        // GitHub redirects a download to its storage, which is not sent the token: a 401 after a redirect may not be the token's.
+        status: response.status, remedy: response.status === 401 && !response.redirected ? TOKEN_REFUSED : null,
+      });
+    }
     return boundedDownload(response, artifactId, signal);
   });
 }

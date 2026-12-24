@@ -160,9 +160,9 @@ function textRefusal(text) {
 /**
  * The refusals the corpus's collection decides. Each only ACCUMULATES - a registered prior, a
  * scrape and a capture stay while a collection runs - so one decided on a read taken without
- * the lock is never wrong.
+ * the lock is never wrong. research.mjs asks it too, before it says that a prior can still be registered.
  */
-function collectionRefusal(root, entries, onDisk = null) {
+export function collectionRefusal(root, entries, onDisk = null) {
   if (priorOf(entries)) {
     return 'this corpus already has a registered prior, and a prior you can re-register is a prior you can '
       + `retry until it is right. Read the one on record: ${kitCommand('prior.mjs')}`;

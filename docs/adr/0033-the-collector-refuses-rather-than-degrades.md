@@ -176,6 +176,11 @@ converting a GitHub Free repository from public to private makes its protection 
 environment secrets **ignored** rather than refused, so that is a plan change and not a
 visibility toggle.
 
+> **Dated note, 2026-12-24.** Not on the run page: its HTML held no input when it was read without an
+> account. They are in the job log, which prints each step's `env:`, and on a public repository anybody
+> signed in to GitHub can read that (ADR-0035, amended 2026-09-22; the phase-2 review of the docs, round 4,
+> finding 20).
+
 ### Correlation is the run id, under a pinned API version
 
 The manifest records `github.run_id` and `apiVersion: 2026-03-10`. A caller that pins

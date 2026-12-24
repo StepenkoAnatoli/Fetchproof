@@ -7,6 +7,7 @@ import { test, describe, assert, makeProject, makePassingProject, corrupt, fs, t
 import { PATHS, HEADERS, resolve, writeText, readText, today, sha256File, ageInDays } from '../lib/core.mjs';
 import { KIT_ROOT } from '../lib/scaffold.mjs';
 import { writeRaw, collectOne } from '../lib/collect.mjs';
+import { runResearch } from '../lib/research-run.mjs';
 import { readCorpus, captureOf, appendRow } from '../lib/corpus.mjs';
 import { CHECKS, CHECK_NAMES, runCheck, runChecks, supersededRows } from '../lib/checks.mjs';
 import { verifyLedger, rebuildLedger, appendFetch } from '../lib/provenance.mjs';
@@ -103,6 +104,48 @@ test('unknown-closure: a row whose capture carries no date is judged by the tabl
   const corpus = snapshot(dir);
   for (const capture of corpus.captures.entries) capture.retrieved = '';
   assert.ok(runCheck('unknown-closure', corpus, { maxAgeDays: 180 }).some((f) => f.rule === 'stale-evidence'));
+});
+
+// The phase-2 review of the docs, round 4, 2026-12-24, finding 1: "re-collect with --refresh-days" collected nothing where a search had found the
+// page - the flag reaches the pages the plan's `urls` name, and a search for a closed unknown is not run again - and the next preflight printed
+// the same line. The words are followed here to the end: the plan is edited as they say, the run is made, the citation moves, the line is gone.
+test('unknown-closure: what the stale line says collects the page again, one a search found too, and then the line is gone', () => {
+  const url = 'https://example.invalid/docs/limits';
+  const adapter = {
+    name: 'stub', search: () => assert.fail('a search was made'),
+    runScrape: (asked) => ({ ok: true, url: asked, title: 'Limits', markdown: 'The free plan allows 5 requests per minute. '.repeat(60), statusCode: 200, transport: 'stub', completeness: 'full', cmd: `stub scrape ${asked}` }),
+  };
+  const queries = [{ q: 'free tier limits', why: 'U-1' }];
+  const staleLine = (corpus) => runCheck('unknown-closure', corpus, { maxAgeDays: 180 }).find((f) => f.rule === 'stale-evidence');
+  for (const [name, urls, said] of [
+    ['a page a search found', [], `add ${url} to \`urls\` in research/plan.json, then re-collect with --refresh-days 180: a search for a closed unknown is not run again`],
+    ['a page the plan names, in another spelling', [{ url: `${url}/`, type: 'P', why: 'U-1' }], 're-collect with --refresh-days 180'],
+    ['a plan that does not parse', null, 're-collect with --refresh-days 180; that reaches the pages `urls` names in research/plan.json, so add a page a search found there first'],
+  ]) {
+    const dir = makePassingProject(undefined, { date: '2020-01-01' });
+    const file = resolve(dir, PATHS.plan);
+    const plan = { ...JSON.parse(readText(file)), queries, urls: urls ?? [] };
+    writeText(file, urls ? JSON.stringify(plan) : JSON.stringify(plan).slice(0, -1));
+    const stale = staleLine(snapshot(dir));
+    assert.equal(stale?.severity, 'warn', `${name}: the premise, a stale row`);
+    assert.ok(stale.detail.endsWith(` (limit 180) - ${said}`), `${name}: ${stale.detail}`);
+
+    if (/\badd /.test(said)) plan.urls.push(url);
+    const run = runResearch(dir, { adapter, plan, refreshDays: 180, log: () => {} });
+    assert.equal(run.collected, 1, `${name}: ${JSON.stringify(run.results)}`);
+    const corpus = snapshot(dir);
+    assert.match(staleLine(corpus).detail, /E-02 is already a fresher capture of the same URL; re-read it and move the citation$/, name);
+    corrupt(dir, PATHS.discovery, (text) => text.replace('E-01:', 'E-02:'));
+    assert.equal(staleLine(snapshot(dir)), undefined, `${name}: the line is still there`);
+  }
+  // A row's page is where its fetch landed; a plan that names the address the fetch asked for reaches it too.
+  const moved = snapshot(makePassingProject(undefined, { date: '2020-01-01' }));
+  moved.ledger.entries[0].cmd = 'firecrawl scrape https://example.invalid/old --json';
+  moved.plan.urls = ['https://example.invalid/old'];
+  assert.match(staleLine(moved).detail, / - re-collect with --refresh-days 180$/);
+  // A cell that holds no web address is not given as one to add.
+  moved.evidence[0].url = 'the vendor\'s console';
+  assert.match(staleLine(moved).detail, / - re-collect with --refresh-days 180; that reaches the pages `urls` names in /);
 });
 
 test('unknown-closure: a KNOWN-UNKNOWN with no verification step fails', () => {

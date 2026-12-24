@@ -7,10 +7,10 @@
 
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { test, describe, assert, assertEqual, tempDir, fs, path, KIT_ROOT, makeProject, requireGit, requireSymlink, fixtureInitArgs } from './harness.mjs';
+import { test, describe, assert, assertEqual, tempDir, fs, path, KIT_ROOT, makeProject, makePassingProject, requireGit, requireSymlink, fixtureInitArgs } from './harness.mjs';
 import { writeText, readText, readJson, HEADERS, today } from '../lib/core.mjs';
 import { parseTable, appendRow } from '../lib/corpus.mjs';
-import { planProblems, contractUnknownIds } from '../lib/research-run.mjs';
+import { planProblems, contractUnknownIds, runResearch } from '../lib/research-run.mjs';
 import {
   requestProblems, requestProblemsResolved, urlProblem, applyRequest, listRequests, writeResult, settingsProblem, saveAutoCollect, readAutoCollect, requestPages,
   autoCollectPath, recordSpend, reserveCollection, settleCollection, setPaused, recordTrustedResult, isTrustedResult,
@@ -446,6 +446,22 @@ test('a request is refused, writing nothing, below raw HTML holding a filtered t
   assertEqual(readText(discovery), before.discovery);
   assertEqual(readText(planPath), before.plan);
   assertEqual(fs.existsSync(path.join(project, 'research', 'requests', 'raw.plan.json')), false);
+});
+
+// The phase-2 review of the docs, round 4, 2026-12-24, finding 11: a builder's request for a stale fact that named the fact's own row, CLOSED, was
+// refused with "cannot add searches", one page asked for or not, and no word of the request that is taken.
+test('a request that names a closed unknown is refused, and the one its refusal describes has the page collected again', () => {
+  const project = makePassingProject(undefined, { date: '2020-01-01' });
+  const page = 'https://example.invalid/docs/limits';
+  const asked = { ...GOOD, urls: [page] };
+  assert.throws(() => applyRequest(project, 'stale-fact', { ...asked, unknown: 'U-1' }, 1),
+    /^Error: U-1 is already CLOSED; a request cannot add pages or searches to a closed unknown\. To have its fact checked again, send the request under a new id without "unknown"$/);
+  assertEqual(readJson(path.join(project, 'research', 'plan.json')).urls.length, 0);
+  const applied = applyRequest(project, 'stale-fact-2', asked, 1);
+  assertEqual(applied.unknown, 'U-2');
+  const adapter = { name: 'stub', runScrape: (url) => ({ ok: true, url, title: 'Limits', markdown: 'The free plan allows 5 requests per minute. '.repeat(60), statusCode: 200, transport: 'stub', completeness: 'full', cmd: `stub scrape ${url}` }) };
+  const run = runResearch(project, { adapter, plan: applied.plan, log: () => {} });
+  assertEqual(JSON.stringify([run.collected, run.cached]), '[1,0]', 'the page of 2020 was not fetched again');
 });
 
 test('a request cannot add searches to a closed unknown', () => {

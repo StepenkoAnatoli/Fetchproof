@@ -207,7 +207,7 @@ export function render(report) {
     // finding 23's class).
     lines.push('Only the SHAPE of the run is public to a stranger: names, sizes, timings, step titles.',
       'That is why the collector keeps the topic out of the run name and the artifact name -',
-      'those names are the disclosure surface, and they are the part it controls.',
+      'to a stranger those names are the disclosure surface, and they are the part it controls.',
       'On a public repository anyone signed in to GitHub can also read the job log, which prints',
       'what each step was given: the topic of a collection is there.');
   }

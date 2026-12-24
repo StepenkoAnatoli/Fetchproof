@@ -222,13 +222,15 @@ two more conditions hold before the merge summary is even sent:
   that already exist).
 
 A builder cannot re-check a fact itself, so a stale one is a `fact-request` for a
-`freshness-recheck` on the collector, and the run stops "awaiting collector".
+`freshness-recheck` on the collector, sent without `unknown`, since a request that names a
+`CLOSED` row is refused; and the run stops "awaiting collector".
 
 ## Before the merge: freshness
 
 - **On a collector**, `freshness-recheck` re-collects the pages behind the `E-##` rows the
   code depends on (`research.mjs --refresh-days`), and behind every volatile requirement's
-  rows with `--refresh-days <refreshDays>` from `research/plan.json`. If a fact changed, the run returns to
+  rows with `--refresh-days <refreshDays>` from `research/plan.json`. It reaches the pages the plan
+  names in `urls`, so the URL of one a search found goes in there first. If a fact changed, the run returns to
   Stage 1 for that topic and re-plans what depended on it; it does not merge.
 - **On a builder**, a fact that may be stale becomes a `fact-request`, and the merge waits
   (see Stage 8's builder conditions).

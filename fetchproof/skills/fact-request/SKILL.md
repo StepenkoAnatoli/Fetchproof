@@ -23,7 +23,8 @@ research/requests/<id>.json        id: lower-case letters, digits and dashes
   "urls":    ["https://<the page that owns the fact>"],
   "queries": ["<a search, when no owner page is known>"],
   "prefer":  ["<owner domain>"],          optional
-  "unknown": "U-NN",                      optional: an existing contract row
+  "unknown": "U-NN",                      optional: an existing contract row that is not CLOSED;
+                                          leave it out to have a closed fact checked again
   "maxPages": 4,                          optional: at most the collector's cap
   "topic":   "<a whole new project>"      optional, instead of one fact in this one
 }
