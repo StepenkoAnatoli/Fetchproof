@@ -34,3 +34,6 @@ Write one line per row under **Coverage notes**: what it rests on.
 
 - A row is never left blank and never deleted.
 - A dismissal is a reason, not a shrug: "not relevant" is not a reason.
+
+Part of Fetchproof, under the PolyForm Shield License 1.0.0: https://polyformproject.org/licenses/shield/1.0.0
+Required Notice: Copyright Anatoli Stepenko (https://github.com/StepenkoAnatoli/Fetchproof)

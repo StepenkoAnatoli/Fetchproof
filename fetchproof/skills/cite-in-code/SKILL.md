@@ -37,3 +37,6 @@ Choices that are yours (a variable name, an internal default with no external so
 `freshness-recheck` on the collector re-collects the page; a superseded row fails the
 gate where it is cited, unless its quoted words survived the refresh (ADR-0193); re-read it
 anyway. Search the code for the old row ID and update the value with the new one.
+
+Part of Fetchproof, under the PolyForm Shield License 1.0.0: https://polyformproject.org/licenses/shield/1.0.0
+Required Notice: Copyright Anatoli Stepenko (https://github.com/StepenkoAnatoli/Fetchproof)

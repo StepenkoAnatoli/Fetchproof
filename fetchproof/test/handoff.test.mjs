@@ -4,12 +4,13 @@ import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { test, describe, assert, makePassingProject, corrupt, tempDir, fs, path, requireGit, fixtureCommitArgs, fixtureInitArgs, KIT_ROOT, Unsupported } from './harness.mjs';
 import { evaluate } from '../lib/gate.mjs';
-import { TEMPLATE_DIR } from '../lib/scaffold.mjs';
+import { TEMPLATE_DIR, scaffoldProject } from '../lib/scaffold.mjs';
 import { PATHS, HEADERS, resolve, writeText, today } from '../lib/core.mjs';
 import { verifyHandoff, handoffRemedy, HANDOFF_REMEDY, lineEndingRemedy, alteredRemedy, misspelledRemedy, safePathspec, insideRepository, repositoryState, NAMES_FILE, PIN_LINES } from '../lib/handoff.mjs';
 import { readCorpus, TWO_SPELLINGS, misspellingFix } from '../lib/corpus.mjs';
 import { runDoctor } from '../lib/doctor.mjs';
 import { appendFetch } from '../lib/provenance.mjs';
+import { registerPrior } from '../lib/prior.mjs';
 import { writeRaw, collectOne } from '../lib/collect.mjs';
 import { runCheck } from '../lib/checks.mjs';
 import { runPreflight } from '../lib/preflight.mjs';
@@ -123,6 +124,36 @@ test('an EVIDENCE.md that did not travel is named: absent, or holding no evidenc
   report = verifyHandoff(header);
   assert.ok(names(report).includes('handoff-evidence-unparsed'), 'a header that no longer names the columns is no table');
   assert.equal(verifyHandoff(makePassingProject()).rows > 0, true, 'the report counts the rows it checked');
+});
+
+// Fable's review, 2026-12-24, F-91: with every row gone, as a merge that takes the scaffold's table leaves it, handoff said OK of a table
+// that cites nothing, on the machine that cannot tell. Before the first collection there is no row either, nor where each was rejected.
+test('a table with no row is handoff-evidence-empty where the ledger records captures it does not name, and nowhere else', () => {
+  const rowless = (text) => text.split('\n').filter((line) => !line.startsWith('| E-')).join('\n');
+  const rejected = (cell) => (text) => `${rowless(text)}\n## Rejected\n\n| Page | Why |\n|---|---|\n| ${text.split('\n').find((line) => line.startsWith('| E-')).split('|')[cell].trim()} | off topic |\n`;
+  const after = (change, options) => {
+    const dir = makePassingProject();
+    corrupt(dir, PATHS.evidence, change);
+    const report = verifyHandoff(dir, options);
+    return { ...report, said: names(report).filter((name) => name !== 'handoff-remedy') };
+  };
+  const urlCell = HEADERS.evidence.indexOf('URL') + 1;
+  const rawCell = HEADERS.evidence.indexOf('Raw') + 1;
+  assert.ok(urlCell && rawCell, `${HEADERS.evidence}`);
+  for (const change of [rowless, () => fs.readFileSync(path.join(TEMPLATE_DIR, 'research', 'EVIDENCE.md'), 'utf8')]) {
+    const report = after(change);
+    assert.deepEqual([report.ok, report.said, report.didNotTravel], [false, ['handoff-evidence-empty'], false]);
+    assert.match(report.remedy, /^ {4}git log --oneline -- research\/EVIDENCE\.md$/m);
+    assert.doesNotMatch(report.remedy, /git add -f/, 'the remedy sends the same table again');
+  }
+  // A package says of such a corpus that its collection failed.
+  for (const [change, options] of [[rejected(rawCell)], [rejected(urlCell)], [rowless, { packaged: true }]]) assert.deepEqual(after(change, options).said, []);
+  // Nothing is collected here: a prior is registered, and the one page asked for was not fetched.
+  const fresh = scaffoldProject(tempDir(), { topic: 'nothing collected yet' }).dir;
+  registerPrior(fresh, 'A prediction long enough to register: the answer is whatever the primary sources say it is, nothing less.');
+  assert.deepEqual(names(verifyHandoff(fresh)), []);
+  appendFetch(fresh, { op: 'fail', url: 'https://example.invalid/gone', transport: 'http-keyless' });
+  assert.deepEqual(names(verifyHandoff(fresh)), []);
 });
 
 test('an empty ledger is named handoff-ledger-empty - present is not the same as whole', () => {
@@ -1102,6 +1133,7 @@ process.stdin.resume();
     assert.equal(r.status, 0, r.out);
     const planFile = resolve(dir, PATHS.plan);
     const plan = JSON.parse(fs.readFileSync(planFile, 'utf8'));
+    corrupt(dir, PATHS.discovery, (text) => text.replace(/(## Build intent\n)[\s\S]*?(?=\n## )/, '$1\nA client that waits its turn.\n'));
     // A loopback URL named directly is collected; only a redirect to one is refused (ADR-0110).
     plan.urls = [{ url: `http://127.0.0.1:${port}/page`, type: 'P', why: 'U-01' }];
     writeText(planFile, JSON.stringify(plan, null, 2));

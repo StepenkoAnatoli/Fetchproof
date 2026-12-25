@@ -6,7 +6,7 @@
 //
 // Requirement ids refer to docs/requirements-2026-09-19-search-fetch-seam.md.
 
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { test, describe, assert, tempDir, fs, path, KIT_ROOT } from './harness.mjs';
 import { scaffoldProject } from '../lib/scaffold.mjs';
@@ -827,14 +827,17 @@ test('CONCURRENCY: the SERPAPI adapter writes nothing either, on success and on 
   assert.deepEqual(snapshot(root), before, 'the search provider touched the corpus');
 });
 
-test('CONCURRENCY: two processes collecting with DIFFERENT search providers keep one chain', () => {
+test('CONCURRENCY: two processes collecting with DIFFERENT search providers keep one chain', async () => {
   // The real shape of the risk: two runs, two search providers, one corpus. If the search
   // side had taken the lock, or if `discoveredBy` had raced the entry it belongs to, this
-  // is where it would show.
+  // is where it would show. The second had started when the first was done, so nothing could
+  // race (Fable's review, 2026-12-24, F-127): each search now waits for the other's sign, and
+  // both runs have read the corpus before either writes to it.
   const root = project();
-  const files = ['alpha', 'beta'].map((tag, i) => {
+  const running = [['alpha', 'beta'], ['beta', 'alpha']].map(([tag, other]) => {
     const file = path.join(root, `driver-${tag}.mjs`);
     fs.writeFileSync(file, `
+import fs from 'node:fs';
 import { runResearch } from ${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib/research-run.mjs')).href)};
 const MARKDOWN = 'x'.repeat(2000);
 const fetcher = {
@@ -844,8 +847,15 @@ const fetcher = {
 };
 const searcher = {
   name: ${JSON.stringify(`search-${tag}`)},
-  search: () => ({ ok: true, query: 'q', provider: ${JSON.stringify(`search-${tag}`)}, searchesUsed: 1,
-    results: [{ url: ${JSON.stringify(`https://${tag}.example/page`)}, title: 'T', description: '', position: 1 }] }),
+  search: () => {
+    fs.writeFileSync(${JSON.stringify(path.join(root, `searching-${tag}`))}, '');
+    for (const until = Date.now() + 40_000; !fs.existsSync(${JSON.stringify(path.join(root, `searching-${other}`))});) {
+      if (Date.now() > until) throw new Error('the run of ${other} never came to its search');
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+    return { ok: true, query: 'q', provider: ${JSON.stringify(`search-${tag}`)}, searchesUsed: 1,
+      results: [{ url: ${JSON.stringify(`https://${tag}.example/page`)}, title: 'T', description: '', position: 1 }] };
+  },
 };
 runResearch(${JSON.stringify(root)}, {
   adapter: fetcher, searchAdapter: searcher,
@@ -853,11 +863,12 @@ runResearch(${JSON.stringify(root)}, {
           queries:[{ q:'a query', why:'U-1' }], urls:[] },
 });
 `);
-    return file;
+    const proc = spawn(process.execPath, [file], { stdio: ['ignore', 'ignore', 'pipe'], timeout: 60_000, windowsHide: true });
+    let err = '';
+    proc.stderr.on('data', (d) => { err += d; });
+    return new Promise((done) => proc.on('close', (status) => done({ status, err })));
   });
-
-  const running = files.map((file) => spawnSync(process.execPath, [file], { encoding: 'utf8', timeout: 60_000 }));
-  for (const result of running) assert.equal(result.status, 0, result.stderr);
+  for (const result of await Promise.all(running)) assert.equal(result.status, 0, result.err);
 
   const ledger = readLedger(root);
   assert.equal(ledger.problems.length, 0, `the chain broke: ${JSON.stringify(ledger.problems)}`);
@@ -871,8 +882,7 @@ runResearch(${JSON.stringify(root)}, {
     assert.equal(entry.transport, 'stub-fetch');
   }
 
-  const providers = readCorpus(root).evidence.length;
-  assert.equal(providers, 2, 'the evidence rows collided');
+  assert.deepEqual(readCorpus(root).evidence.map((row) => row.id).sort(), ['E-01', 'E-02'], 'the evidence rows collided');
 });
 
 test('CONCURRENCY: both runs are recorded in the usage log, one line each', () => {

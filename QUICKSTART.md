@@ -63,8 +63,8 @@ clients do not expand `~` or `$HOME`.
 agent.** If that repository is this one, and you own it, this is already done. For your
 own fork, once: open its **Actions** tab and enable workflows, which GitHub leaves off in a
 fork. Then **Settings → Environments → New environment** named
-`research-collection`, with the secret `FIRECRAWL_API_KEY` and the variable
-`FETCHPROOF_COLLECTION_ENV` set to `research-collection`. The README section
+`research-collection`, open to the branch `main` alone, with the secret `FIRECRAWL_API_KEY`
+and the variable `FETCHPROOF_COLLECTION_ENV` set to `research-collection`. The README section
 [Run the collector on GitHub](README.md#run-the-collector-on-github) has the detail and
 the one place not to put it.
 

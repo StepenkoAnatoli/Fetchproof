@@ -150,6 +150,17 @@ test('a drafted brief with TODOs reads as draft; one with them answered reads as
   assert.equal(briefState(readText(resolve(dir, PATHS.brief))), 'authored');
 });
 
+// Fable's review, 2026-12-24, F-74, and its class: a brief written below the scaffold's marker is a template, which is drafted over,
+// and nothing of it was kept.
+test('a brief written below the scaffold\'s marker is kept beside the draft that replaces it', () => {
+  const dir = makePassingProject();
+  const written = readText(resolve(dir, PATHS.brief)).replace('## Decision\n', '## Decision\n\nBuild the collector first.\n');
+  assert.ok(written.includes(BRIEF_FILE_MARKER) && written.includes('collector first'), 'the premise: an answer below the marker');
+  writeText(resolve(dir, PATHS.brief), written);
+  const { backup } = renderBrief(dir);
+  assert.equal(readText(resolve(dir, backup ?? 'no backup')), written);
+});
+
 test('a LEGACY brief - the shape without the marker - refuses loudly rather than guessing', () => {
   const dir = makePassingProject();
   writeText(resolve(dir, PATHS.brief), '# Brief - something\n\n## Intent\n\nSomebody wrote this by hand.\n\n## Decision\n\nBuild it.\n');
@@ -157,10 +168,13 @@ test('a LEGACY brief - the shape without the marker - refuses loudly rather than
 
   const refused = renderBrief(dir);
   assert.equal(refused.written, false);
-  assert.match(refused.reason, /LEGACY/);
+  // It said "if it is safe to replace", and the brief is kept (with F-74 of Fable's review, 2026-12-25).
+  assert.match(refused.reason, /LEGACY.* it is kept as a backup, and what somebody wrote in it is yours to carry over/);
   assert.match(readText(resolve(dir, PATHS.brief)), /by hand/, 'the file is untouched');
 
-  assert.equal(renderBrief(dir, { force: true }).written, true, '--force is the deliberate act');
+  const { written, backup } = renderBrief(dir, { force: true });
+  assert.equal(written, true, '--force is the deliberate act');
+  assert.match(readText(resolve(dir, backup)), /by hand/);
 });
 
 test('drafting over a draft refuses without --force, so judgements are preserved', () => {
@@ -494,6 +508,14 @@ test('a draft with any edit still refuses without --force', () => {
   const text = readText(resolve(dir, PATHS.brief));
   writeText(resolve(dir, PATHS.brief), text.replace('## Intent\n\n', '## Intent\n\nA sentence somebody added.\n\n'));
   assert.equal(renderBrief(dir).written, false, 'an edit outside the TODO sections was overwritten');
+  // One that the kit drafted under its old name is refused with the word to change, not with --force (Fable's review,
+  // 2026-12-24, F-74), and that word is all: an untouched draft is then redrafted as any other.
+  const old = text.replace('fetchproof:brief-draft', 'research-kit:brief-draft');
+  writeText(resolve(dir, PATHS.brief), old);
+  const { written, reason } = renderBrief(dir);
+  assert.deepEqual([written, /fetchproof:brief in it wherever it says research-kit:brief/.test(reason), /--force/.test(reason)], [false, true, false], reason);
+  writeText(resolve(dir, PATHS.brief), old.replaceAll('research-kit:brief', 'fetchproof:brief'));
+  assert.equal(renderBrief(dir).replacedUnedited, true);
 });
 
 // Found 2026-09-27: an Evidence cell written as "Day one: measure lag under load" was

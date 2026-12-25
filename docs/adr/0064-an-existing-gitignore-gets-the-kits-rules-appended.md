@@ -1,6 +1,6 @@
 # ADR-0064 — An existing .gitignore or .gitattributes gets the kit's rules appended
 
-- **Date:** 2026-09-27
+- **Date:** 2026-09-27 (amended 2026-12-25, below)
 - **Status:** accepted
 - **Area:** `lib/scaffold.mjs` (`scaffoldProject`, `missingKitLines`, `validateProject`), `bin/new-project.mjs`
 
@@ -40,3 +40,9 @@ explicitly keeps the ledger in. `git add -A` then staged a `.env`. With the fold
 
 A kit rule that must come BEFORE the operator's lines to work. Appending cannot express
 that, and the merge would need to insert instead.
+
+## Amendment, 2026-12-25 - `--force` merges the two files too
+
+Fable's review, 2026-12-24, F-29. `--force` replaced the operator's `.gitignore` with the kit's, as the second rejected
+alternative says it may. What his file had kept out of git was in the next `git add -A`, and the kit itself names `--force`
+for a new topic. Both files are merged under it now. An operator who wants the kit's file alone deletes his own first.

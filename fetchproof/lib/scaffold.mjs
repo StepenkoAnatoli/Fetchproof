@@ -7,7 +7,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PATHS, resolve, exists, isDirectory, readText, readTextOrAbsent, readDocument, writeText, ensureDir, listFiles, today, keepBackup, ownPath, shellPath } from './core.mjs';
+import {
+  PATHS, resolve, exists, isDirectory, readText, readTextOrAbsent, readDocument, readJson, writeText, ensureDir, listFiles, today, keepBackup, ownPath, homeDir,
+  shellPath,
+} from './core.mjs';
 import { readCorpus, escapeLine } from './corpus.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -87,7 +90,9 @@ export function isUneditedTemplate(source, text) {
  */
 export function unresolvedPlaceholders(text) {
   const prose = String(text).replace(/`[^`\n]*`/g, ' ');
-  return [...new Set([...prose.matchAll(/\{\{([A-Z_]+)\}\}/g)].map((m) => m[1]))];
+  // The kit's own names alone: `--topic 'Mustache {{NAME}} templating'` scaffolded a project that failed this check, and nothing its
+  // operator could write cleared it (Fable's review, 2026-12-24, F-92).
+  return [...new Set([...prose.matchAll(/\{\{(TOPIC|DATE|KIT|SLUG)\}\}/g)].map((m) => m[1]))];
 }
 
 function walk(dir, base = dir, out = []) {
@@ -131,13 +136,28 @@ function kitLinesMissing(own, kit) {
 }
 
 /** The first line of the kit's AGENTS.md: a file without it is somebody else's. */
-const AGENTS_MARK = '# Research-first project bootstrap';
+export const AGENTS_MARK = '# Research-first project bootstrap';
 
 /** Structure is always repaired; content is never clobbered without `force`. */
 /** The topic a project gets when none is given: a placeholder, never a topic. */
 export const UNTITLED_TOPIC = 'Untitled topic';
 
-export function scaffoldProject(dir, { topic = UNTITLED_TOPIC, kit = '$HOME/.agents/fetchproof', force = false, templateDir = TEMPLATE_DIR, date = today() } = {}) {
+/** The kit's standard place as a project that travels spells it. Each shell the scaffold's commands are written for reads it inside double quotes. */
+export const TRAVELLING_KIT = '$HOME/.agents/fetchproof';
+
+/**
+ * How a new project spells the kit at `kit` where `--kit` does not say. The files that hold it are pushed and read on another machine:
+ * spelled in full they gave away the account's name, and told a builder to run its first command at a path its machine does not have
+ * (Fable's review, 2026-12-24, F-93). So it is the standard place's spelling, but where `$HOME` does not lead a shell to it here: for a kit
+ * that stands elsewhere, and where a shell's home is not the one the kit goes by - Git's sh takes HOMEDRIVE and HOMEPATH before USERPROFILE.
+ */
+export function kitSpelling(kit, { env = process.env, home = homeDir() } = {}) {
+  const shells = env.HOME || (env.HOMEDRIVE && env.HOMEPATH ? `${env.HOMEDRIVE}${env.HOMEPATH}` : home);
+  const same = (a, b) => path.relative(path.resolve(a), path.resolve(b)) === '';
+  return same(kit, path.join(home, '.agents', 'fetchproof')) && same(shells, home) ? TRAVELLING_KIT : kit;
+}
+
+export function scaffoldProject(dir, { topic = UNTITLED_TOPIC, kit = TRAVELLING_KIT, force = false, templateDir = TEMPLATE_DIR, date = today() } = {}) {
   // `force` re-scaffolds around whatever is here, and a ledger with entries is evidence that
   // is never edited: templates written around it left captures no row cites, the state
   // handoff exists to catch (#301). Refused before anything is written.
@@ -159,7 +179,9 @@ export function scaffoldProject(dir, { topic = UNTITLED_TOPIC, kit = '$HOME/.age
     }
   }
   // Each template file's step, with the texts it is written from, read here, before the first write. Without
-  // `force` a file already here is kept unread, but for one the kit's rules are merged into.
+  // `force` a file already here is kept unread, but for one the kit's rules are merged into. With it such a file is
+  // merged too: replaced by the kit's, a .gitignore no longer ignored what its operator had listed, and the next
+  // `git add -A` staged his secrets.json (Fable's review, 2026-12-24, F-29).
   //
   // Each file the scaffold writes is a file of the project, judged by the kit's one rule before it is read and before
   // the first write (`ownPath`, ADR-0270): a clone's link at a file it merges the kit's rules into or `force` replaces,
@@ -173,7 +195,7 @@ export function scaffoldProject(dir, { topic = UNTITLED_TOPIC, kit = '$HOME/.age
     ownPath(dir, target);
     const own = there ? readDocument(target, null) : null;
     const source = readTextOrAbsent(path.join(templateDir, ...rel.split('/')), '');
-    return { rel, target, own, source, merge: own !== null && !force };
+    return { rel, target, own, source, merge: own !== null && MERGED_FILES.includes(rel) };
   });
   const written = [];
   const skipped = [];
@@ -285,11 +307,14 @@ export function validateProject(root) {
       detail: `${entry.path} is missing from the project shape`,
     });
   }
+  // A name the project's own topic holds is the topic's, written where the topic is - unless the topic is that name, a plan never rendered.
+  const topic = String(readJson(resolve(root, PATHS.plan), null)?.topic ?? '').trim();
+  const own = /^\{\{[A-Z]+\}\}$/.test(topic) ? [] : unresolvedPlaceholders(topic);
   for (const entry of LAYOUT) {
     if (entry.dir) continue;
     const text = readText(resolve(root, entry.path));
     if (text === null) continue;
-    const tokens = unresolvedPlaceholders(text);
+    const tokens = unresolvedPlaceholders(text).filter((token) => !own.includes(token));
     if (!tokens.length) continue;
     findings.push({
       severity: 'fail',

@@ -1,7 +1,7 @@
 # ADR-0236 — An override is recorded and counted once, and a line of the override log that is no record is named; the claim that preflight logs a local hooksPath is corrected
 
 - **Date:** 2026-11-09 (amended 2026-11-10, below)
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-25 by ADR-0235 (decision 1 holds in a project alone: elsewhere doctor records nothing)
 - **Area:** `fetchproof/lib/doctor.mjs` (`gateHealth`'s record of a repository-local
   `core.hooksPath`, `runDoctor`'s `overrides-malformed` line, the header),
   `fetchproof/lib/corpus.mjs` (`readOverrides`, the snapshot's `overridesMalformed`,

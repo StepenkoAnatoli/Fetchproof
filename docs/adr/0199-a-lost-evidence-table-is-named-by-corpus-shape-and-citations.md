@@ -1,6 +1,6 @@
 # ADR-0199 — A lost evidence table is named by corpus-shape and citations
 
-- **Date:** 2026-11-06 (amended twice 2026-11-10)
+- **Date:** 2026-11-06 (amended twice 2026-11-10, and 2026-12-25)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/checks.mjs` (`citations`, `corpusShape`; by the amendment, `hiddenTable`),
   `fetchproof/lib/corpus.mjs` (`readCorpus`'s `evidenceFile`; by the amendment, `readTable`'s `hiddenBy`); by the
@@ -149,3 +149,18 @@ Rejected alternatives:
 
 Consequences: handoff's `--json` shows the kind on that finding, and `didNotTravel` false where nothing else failed to
 travel; doctor's handoff section prints the new remedy.
+
+## Amendment, 2026-12-25 - handoff names a table that lost its rows
+
+Fable's review, 2026-12-24, F-91. Handoff passed a corpus whose `EVIDENCE.md` held its table and no row beside captures
+the ledger records: "handoff OK - 3 ledger entries, 0 evidence rows, every capture they cite on disk". A merge that takes
+the scaffold's file leaves that, and nothing had been checked.
+
+`verifyHandoff` names it `handoff-evidence-empty`, a failure, where the ledger records a capture and the file names none
+of them, by its name or its address. The remedy looks for the rows in git's log where the corpus is kept, since a push
+sends the same table again. The finding is new; the freeze (ADR-0117) is lifted for it by the owner's decision of
+2026-12-24 to fix everything that review found.
+
+Not named: a project with nothing collected, one whose pages were all moved to a table of rejected ones, and a package,
+whose state says that its collection failed (`packaged`). Rejected: counting rows against captures. A page that was
+collected and rejected has a capture and no row.

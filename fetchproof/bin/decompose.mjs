@@ -215,8 +215,8 @@ wrote ${result.file}: ${result.rows} rows (${result.universal} universal${result
 
 Next, and this part is yours: mark every row COVERED (cite the U-## rows that cover it),
 DISMISSED (reason required - dismissing is fine, omitting is not), or GAP, and add
-topic-specific subtopics where the checklist is not enough. Then write the unknowns into
-research/DISCOVERY.md, each tracing back to a subtopic, and the queries and pages that
-close them into research/plan.json - research.mjs collects from that plan.
+topic-specific subtopics where the checklist is not enough. Then write the build intent and
+the unknowns into research/DISCOVERY.md, each unknown tracing back to a subtopic, and the queries
+and pages that close them into research/plan.json - research.mjs collects from that plan.
 `);
 await sendAccounting({ spent, searches: asked() });

@@ -68,7 +68,7 @@ git diff --check
 The offline suite needs no vendor key or paid collection. Tests that exercise a
 local browser need Chromium or Chrome; the suite reports unavailable capabilities
 as `UNSUP`, with their reason. Include unsupported results when reporting a run.
-The full suite can take around 25–30 minutes on a Windows PC. The normal commit
+The full suite can take 45 to 90 minutes on a Windows PC. The normal commit
 gate runs it when a commit touches `fetchproof/`; let that gate finish.
 
 A red suite stops work. Record the failing test and working directory, then fix
@@ -128,6 +128,7 @@ and the [kit reference](fetchproof/README.md#collecting-from-github-actions).
 ## License and evidence
 
 Repository code, tests and documentation use the
-[PolyForm Shield License 1.0.0](LICENSE). Cached third-party pages have separate
-rights and attribution described in [NOTICE](NOTICE). Preserve the required
-notices and the evidence provenance when contributing.
+[PolyForm Shield License 1.0.0](LICENSE). Cached third-party pages, and the ten
+skills received from elsewhere, have separate rights and attribution described in
+[NOTICE](NOTICE). Preserve the required notices and the evidence provenance when
+contributing.

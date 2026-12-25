@@ -12,7 +12,8 @@
 
 import { spawnSync } from 'node:child_process';
 import { test, describe, assert, fs, path, KIT_ROOT, tempDir, Unsupported, gitsOwnShell } from './harness.mjs';
-import { writeText } from '../lib/core.mjs';
+import { sha256, writeText } from '../lib/core.mjs';
+import { listTree, SKILLS_REVISION } from '../lib/shipped.mjs';
 
 describe('skill-set');
 
@@ -72,6 +73,39 @@ test('the router names every skill the kit ships exactly once, research-first in
   const expected = ['research-first', ...names()].sort();
   assert.deepEqual([...listed].sort(), expected, 'the router table and skills/ disagree');
   assert.equal(new Set(listed).size, listed.length, 'a skill is listed twice');
+  // Fable's review, 2026-12-24, F-39: the page that says what the install touches said "the shipped skill set", and named one.
+  const readme = fs.readFileSync(path.join(KIT_ROOT, '..', 'README.md'), 'utf8');
+  assert.deepEqual(names().filter((name) => !readme.includes(`\`${name}\``)), [], 'README.md does not name these skills, which the install writes');
+});
+
+// Fable's review, 2026-12-24, F-78 and F-38: LICENSE, NOTICE and LICENSES/ stand at the repository's root, which no install copies. What went into a
+// kit's home, a project's skills and a new project named no licence, and two skills said nowhere whose text they follow (ADR-0130, amended).
+test('whatever an install or a new project writes says what licence it is under, and a skill that follows another carries its notice', () => {
+  const read = (...at) => fs.readFileSync(path.join(KIT_ROOT, ...at), 'utf8').replaceAll('\r\n', '\n');
+  assert.equal(read('LICENSE'), read('..', 'LICENSE'), 'the licence of the deployed kit is not the repository\'s');
+  const own = `under the PolyForm Shield License 1.0.0: https://polyformproject.org/licenses/shield/1.0.0\n${read('LICENSE').match(/^Required Notice: .*$/m)[0]}\n`;
+  const received = [...read('..', 'REUSE.toml').matchAll(/"fetchproof\/(skills\/[^"]+)"/g)].map((m) => m[1]);
+  assert.ok(received.length > 10, 'the premise: REUSE.toml lists what was received');
+  const texts = ['template/AGENTS.md', ...['skill', 'skills'].flatMap((dir) => listTree(path.join(KIT_ROOT, dir)).map((rel) => `${dir}/${rel}`))]
+    .filter((rel) => !rel.endsWith('/LICENSE.txt') && !received.some((p) => (p.endsWith('/**') ? rel.startsWith(p.slice(0, -2)) : rel === p)));
+  assert.deepEqual(texts.filter((rel) => !read(rel).endsWith(own)), [], 'the kit\'s own, and without its licence at the end');
+  const licences = Object.fromEntries([...new Set(received.map((p) => p.split('/')[1]))].map((name) => [name, read('skills', name, 'LICENSE.txt')]));
+  assert.deepEqual(Object.keys(licences).filter((name) => !licences[name].endsWith(read('..', 'LICENSES', 'Apache-2.0.txt'))), [], 'received, and without the text of its licence');
+  const mit = read('..', 'LICENSES', 'MIT.txt');
+  const permission = mit.slice(mit.indexOf('Permission is hereby granted'));
+  const followed = mit.match(/^Copyright .*$/gm);
+  assert.equal(followed.length, 2, 'the premise: two skills follow another');
+  for (const line of followed) {
+    assert.equal(Object.values(licences).filter((text) => text.includes(`${line}\n\n${permission}`)).length, 1, `${line}: with its permission in the folder of one skill`);
+    assert.ok(read('..', 'NOTICE').includes(line), `${line}: in NOTICE`);
+  }
+});
+
+// ADR-0305: an older kit leaves the copy of a newer one by this number alone, where a project shared by two machines holds the skills.
+test('SKILLS_REVISION is raised with every change to a shipped skill', () => {
+  const files = ['skill', 'skills'].flatMap((dir) => listTree(path.join(KIT_ROOT, dir)).map((rel) => `${dir}/${rel}`)).sort();
+  const digest = sha256(files.map((rel) => `${rel}\n${fs.readFileSync(path.join(KIT_ROOT, ...rel.split('/')), 'latin1').replaceAll('\r\n', '\n')}`).join('\n')).slice(0, 16);
+  assert.deepEqual([SKILLS_REVISION, digest], [2, '8db9c11057c2ed15'], `a shipped skill changed: raise SKILLS_REVISION in lib/shipped.mjs by one, and write [${SKILLS_REVISION + 1}, '${digest}'] here`);
 });
 
 test('the router never sends a builder to a skill that collects', () => {
@@ -402,10 +436,12 @@ test('the kit\'s own copy in a project bound earlier is still updated after the 
 test('a set skill is mirrored: a file the kit no longer ships is drift, and the next deploy removes it', async () => {
   const { deploy, deployedDrift, driftNote } = await import('../lib/installer.mjs');
   const { from, root, project, env, kitHome } = sandbox('fetchproof-skillset-mirror');
+  const dropped = path.join(from, 'skills', 'break-test', 'references', 'retired.md');
+  writeText(dropped, 'a reference a later kit dropped\n');
   assert.equal(deploy({ from, kitHome, env, into: project }).ok, true);
   const orphans = [path.join(root, 'break-test', 'references', 'retired.md'),
     path.join(project, '.claude', 'skills', 'break-test', 'references', 'retired.md')];
-  for (const file of orphans) writeText(file, 'a reference a later kit dropped\n');
+  fs.rmSync(dropped);
   const drift = deployedDrift({ from, kitHome, env });
   assert.ok(drift.skills.some((s) => s.location === path.join(root, 'break-test') && s.extra.includes('references/retired.md')),
     'the orphaned file was not reported');

@@ -3,11 +3,11 @@
 // invented a directory the template never carried.
 
 import { spawnSync } from 'node:child_process';
-import { test, describe, assert, makeProject, tempDir, fs, path, KIT_ROOT, requireCapability, requireSymlink } from './harness.mjs';
+import { test, describe, assert, makeProject, corrupt, tempDir, fs, path, KIT_ROOT, requireCapability, requireSymlink } from './harness.mjs';
 import { PATHS, resolve, readText, writeText } from '../lib/core.mjs';
 import {
   LAYOUT, GATE_MARKERS, HOOK_MODE, hookExecutability, scaffoldProject, createEmptyProject,
-  validateProject, renderTemplate, unresolvedPlaceholders, templateFiles, TEMPLATE_DIR, missingKitLines,
+  validateProject, renderTemplate, unresolvedPlaceholders, templateFiles, TEMPLATE_DIR, missingKitLines, kitSpelling,
 } from '../lib/scaffold.mjs';
 import { isGated } from '../lib/gate.mjs';
 import { readCorpus } from '../lib/corpus.mjs';
@@ -115,6 +115,19 @@ test('a travelling project\'s commands reach node whole, from a home folder with
   }
 });
 
+// Fable's review, 2026-12-24, F-93: the files a new project is made of named the kit by the account's home folder, and are pushed.
+test('a project spells the kit at the standard place by $HOME, unless a shell here has another home or the kit stands elsewhere', () => {
+  const [home, other] = [tempDir('fp-home-'), tempDir('fp-other-home-')];
+  const kit = path.join(home, '.agents', 'fetchproof');
+  const [drive, rest] = [path.parse(home).root.slice(0, 2), (dir) => dir.slice(2)];
+  for (const [env, spelled] of [
+    [{}, TRAVELLING_KIT], [{ HOME: home }, TRAVELLING_KIT], [{ HOMEDRIVE: drive, HOMEPATH: rest(home) }, drive + rest(home) === home ? TRAVELLING_KIT : kit],
+    [{ HOME: other }, kit], [{ HOMEDRIVE: drive, HOMEPATH: rest(other) }, kit], [{ HOME: home, HOMEDRIVE: drive, HOMEPATH: rest(other) }, TRAVELLING_KIT],
+  ]) assert.equal(kitSpelling(kit, { env, home }), spelled, JSON.stringify(env));
+  const elsewhere = path.join(home, 'src', 'fetchproof');
+  assert.equal(kitSpelling(elsewhere, { env: {}, home }), elsewhere);
+});
+
 // U-1 cannot be exercised on a host without Windows PowerShell, so it is held here as text: no
 // document that tells a reader to run the kit may spell it with a bare ~.
 test('no document that runs the kit spells it with a bare ~', () => {
@@ -213,6 +226,19 @@ test('a placeholder in PROSE is a defect; one quoted in a code span is documenta
   assert.deepEqual(unresolvedPlaceholders('`{{KIT}}` is the token, and {{TOPIC}} was never rendered'), ['TOPIC']);
 });
 
+// Fable's review, 2026-12-24, F-92: a topic about templates made a project whose shape failed, and nothing its operator wrote cleared it.
+test('a name in double braces that the topic holds is the topic\'s, and a plan never rendered is still named', () => {
+  for (const topic of ['Mustache {{NAME}} templating', 'What {{TOPIC}} and {{DATE}} mean in a template']) {
+    const dir = scaffoldProject(tempDir(), { topic }).dir;
+    assert.deepEqual(validateProject(dir).findings, [], topic);
+    writeText(resolve(dir, PATHS.sources), '# Sources, by {{KIT}}\n');
+    assert.deepEqual(validateProject(dir).findings.map((f) => [f.rule, f.path]), [['unresolved-placeholder', PATHS.sources]], topic);
+  }
+  const raw = scaffoldProject(tempDir(), { topic: 'Anything' }).dir;
+  corrupt(raw, PATHS.plan, (text) => text.replace('"Anything"', '"{{TOPIC}}"'));
+  assert.deepEqual(validateProject(raw).findings.map((f) => f.path), [PATHS.plan]);
+});
+
 test('THE guarantee: a freshly scaffolded project holds no token anywhere, code spans included', () => {
   const dir = scaffoldProject(tempDir(), { topic: 'Anything', kit: '~/.agents/fetchproof' }).dir;
   for (const rel of templateFiles()) {
@@ -264,21 +290,26 @@ test('a brand-new project repairs nothing; the same folder missing later is a re
 // of the kit's rules, so `git add -A` staged a .env (AGENTS.md Rule 6), and the ledger lost
 // its explicit keep. An existing AGENTS.md was kept silently too, and an agent there never
 // saw the research-first rules. The output said only "kept 1".
-test('scaffolding into a folder with its own .gitignore adds the kit\'s missing rules, once', () => {
-  const dir = path.join(tempDir(), 'p');
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, '.gitignore'), 'node_modules/\n');
-  fs.writeFileSync(path.join(dir, '.gitattributes'), '*.png binary\n');
-  const first = scaffoldProject(dir, { topic: 'Merge' });
-  const ignore = readText(path.join(dir, '.gitignore'));
-  assert.match(ignore, /^node_modules\//, 'the operator\'s own lines stay first');
-  assert.match(ignore, /^\.env$/m);
-  assert.match(ignore, /^!research\/raw\/\.fetches\.jsonl$/m);
-  assert.match(readText(path.join(dir, '.gitattributes')), /^research\/raw\/\* text eol=lf$/m);
-  assert.ok(first.merged.includes('.gitignore') && first.merged.includes('.gitattributes'), `merged: ${first.merged}`);
-  scaffoldProject(dir, { topic: 'Merge' });
-  assert.equal(readText(path.join(dir, '.gitignore')), ignore, 'a second run changed the file again');
-  assert.deepEqual(validateProject(dir).findings.filter((f) => f.rule === 'kit-rules-missing'), []);
+//
+// Fable's review, 2026-12-24, F-29: with --force both files were replaced by the kit's, so what the operator's .gitignore had kept out - his
+// secrets.json - was in the next `git add -A`.
+test('scaffolding into a folder with its own .gitignore adds the kit\'s missing rules, once, with --force too', () => {
+  for (const force of [false, true]) {
+    const dir = path.join(tempDir(), 'p');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, '.gitignore'), 'node_modules/\nsecrets.json\n');
+    fs.writeFileSync(path.join(dir, '.gitattributes'), '*.png binary\n');
+    const first = scaffoldProject(dir, { topic: 'Merge', force });
+    const ignore = readText(path.join(dir, '.gitignore'));
+    assert.match(ignore, /^node_modules\/\nsecrets\.json\n/, `force=${force}: the operator's own lines stay first`);
+    assert.match(ignore, /^\.env$/m);
+    assert.match(ignore, /^!research\/raw\/\.fetches\.jsonl$/m);
+    assert.match(readText(path.join(dir, '.gitattributes')), /^\*\.png binary\n[^]*^research\/raw\/\* text eol=lf$/m);
+    assert.ok(first.merged.includes('.gitignore') && first.merged.includes('.gitattributes'), `force=${force}, merged: ${first.merged}`);
+    scaffoldProject(dir, { topic: 'Merge', force });
+    assert.equal(readText(path.join(dir, '.gitignore')), ignore, `force=${force}: a second run changed the file again`);
+    assert.deepEqual(validateProject(dir).findings.filter((f) => f.rule === 'kit-rules-missing'), []);
+  }
 });
 
 test('a kept AGENTS.md without the research-first rules is named, not silent', () => {

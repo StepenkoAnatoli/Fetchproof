@@ -1,6 +1,6 @@
 # ADR-0186 - The kit is renamed Fetchproof, with a clean break
 
-- **Date:** 2026-10-20
+- **Date:** 2026-10-20 (amended 2026-12-25, twice, below)
 - **Status:** superseded in part by ADR-0189 (item 3's bullet on the received archive's planning documents: they are renamed too, and their `BUNDLE_INDEX.md` digests rewritten once)
 - **Area:** the whole repository: the `fetchproof/` folder (was `research-kit/`), every
   command path, the deployed kit's location, the machine configuration file, the environment
@@ -128,3 +128,25 @@ temporary-folder prefixes, and prose across the documentation, the ADRs and the 
 
 Reopen if an install or project cannot be migrated with the CHANGELOG's steps, or if a
 trademark objection to FETCHPROOF is received.
+
+## Amendment, 2026-12-25 - a config left under the old name is named
+
+Fable's review, 2026-12-24, F-24. An upgrade that skipped the CHANGELOG's steps ran on the defaults without a word: a
+builder could collect, and both gates were softer than the operator had set them.
+
+The break stays clean: nothing takes a setting from the old file. Where no `fetchproof.config.json` is there and a
+`research-kit.config.json` is beside its place, `install.mjs` and doctor name that file, and give the command that sets its
+role, posture and edit gate mode again. ADR-0012 asks as much of every retired name. The warning is new; the freeze
+(ADR-0117) is lifted for it by the owner's decision of 2026-12-24 to fix everything that review found.
+
+## Amendment, 2026-12-25, the second - a brief stamped under the old name is named
+
+Fable's review, 2026-12-24, F-74. A brief drafted by 0.9.5 carries its stamp under the old name. Preflight said that it had
+none, and sent the operator to `brief.mjs --force`, which puts the review in the brief aside.
+
+The break stays clean: the old stamp is not read. Preflight and `brief.mjs` say what such a brief is, and the one word to change
+in it, after which its hashes hold. Where a brief somebody worked on is to be redrafted, the message says that it is kept as a
+backup and that the judgements in it are to be carried over. What somebody wrote below the scaffold's own marker is kept too; it
+had been drafted over.
+
+Rejected: reading the old word, a fallback for a file that one edit brings over.

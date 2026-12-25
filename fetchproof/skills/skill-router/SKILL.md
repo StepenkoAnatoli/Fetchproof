@@ -28,7 +28,7 @@ node "$HOME/.agents/fetchproof/bin/brief.mjs" --state   # template | legacy | dr
 Record the actual doctor verdict and role. An unresolved role or blocking diagnostic
 is not readiness. A chosen keyless collector does not need Firecrawl (ADR-0095).
 
-Building also needs the review that `lib/artifact.mjs` derives: classified MAP,
+Building also needs the review that `lib/artifact-state.mjs` derives: classified MAP,
 rewritten extractor Findings, and an authored brief with both judged sections present
 and answered. For a stamped brief, its inputs must match the current corpus;
 `brief.mjs --state` does not prove that match. An authored unstamped brief keeps the
@@ -75,7 +75,7 @@ carry the `cite-in-code` and `contract-tests` rules (lead-orchestrator's
 | Task | Use |
 |---|---|
 | any code change | `careful-coding`, always |
-| the shape of the work is open | `brainstorming`, then `build-from-brief` |
+| the shape of the work is open | `brainstorming`, its questions put to the user at once and three at most (AGENTS.md, Rule 2), then `build-from-brief` |
 | the first steps of a build | `day-one-tasks` - the brief's known unknowns become the first tasks |
 | a constant, endpoint, limit or schema field that came from the research | `cite-in-code` |
 | tests that hold the code to the brief | `contract-tests` |
@@ -129,3 +129,6 @@ This router names no model and keeps none in configuration (ADR-0012). When a ro
 leads to delegated work, the model for each sub-agent follows `lead-orchestrator`'s rule:
 the most capable model available, a faster one only where capability cannot affect
 correctness, and on failure escalate the model first.
+
+Part of Fetchproof, under the PolyForm Shield License 1.0.0: https://polyformproject.org/licenses/shield/1.0.0
+Required Notice: Copyright Anatoli Stepenko (https://github.com/StepenkoAnatoli/Fetchproof)

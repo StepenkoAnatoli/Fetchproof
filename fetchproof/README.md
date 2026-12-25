@@ -90,8 +90,9 @@ node fetchproof/bin/install-hooks.mjs --role builder
 ```
 
 The install also deploys the **skill set** (`skills/`, ADR-0146) beside the research-first
-skill. Start from `skill-router`: it reads the machine role and the gate state and says which
-skills may run here - a builder is never routed to one that collects.
+skill; `install.mjs --skill-set off` takes it out again. Start from `skill-router`: it reads the
+machine role and the gate state and says which skills may run here - a builder is never routed to
+one that collects.
 
 ## The sequence
 
@@ -104,7 +105,7 @@ node "$HOME/.agents/fetchproof/bin/new-project.mjs" . --topic "<topic>"
 node "$HOME/.agents/fetchproof/bin/decompose.mjs"
 ```
 
-Then **you** mark every row COVERED, DISMISSED or GAP, and write the unknowns into
+Then **you** mark every row COVERED, DISMISSED or GAP, and write the build intent and the unknowns into
 `research/DISCOVERY.md` and the queries and urls into `research/plan.json`. Registering what you
 expect is optional, and only possible now, before the first page. The second line collects, and
 spends credits:
@@ -139,7 +140,7 @@ node "$HOME/.agents/fetchproof/bin/handoff.mjs"
 | `gate.mjs` | the verdict for a hook (`--gate commit\|edit`, `--staged-stdin`, `--posture`) |
 | `research.mjs` | collect (`--depth`, `--refresh-days`, `--force`, `--dry-run`, `--status`, `--transport`, `--fallback`, `--witness`); stops and exits 2 when the account runs out (ADR-0129) |
 | `prior.mjs` | register what you expect **before** collecting, chained so it cannot be moved or rewritten afterwards; with no argument, prints the one on record |
-| `decompose.mjs` | phase 0 (`--topic`, `--recipe`, `--recipes`, `--max-scrapes`, `--dry-run`); the map shows the section headings of the pages it captured |
+| `decompose.mjs` | phase 0 (`--topic`, `--recipe`, `--recipes`, `--max-scrapes`, `--dry-run`; `--force` to draft over a map you worked on, which is kept beside it); the map shows the section headings of the pages it captured |
 | `handoff.mjs` | the arrival question, with the remedy picked from the cause |
 | `bundle.mjs` | how far this repository has moved from the archive it came from (`--all`, `--json`), read-only |
 | `brief.mjs` | draft the handoff (`--state`, `--force`) |
@@ -148,7 +149,7 @@ node "$HOME/.agents/fetchproof/bin/handoff.mjs"
 | `measure.mjs` | how this project's citations hold up, without a judge (`--json`); a report, never a gate |
 | `export-warc.mjs` | this project's captures as one WARC 1.1 file for archive tools (`--out`); a copy, never a gate |
 | `new-project.mjs` | scaffold the shape (`--layout`, `--force`) |
-| `install.mjs` | deploy (`--dry-run`, `--into <project>`) |
+| `install.mjs` | deploy (`--dry-run`, `--into <project>`, `--skill-set <on\|off>`) |
 | `install-hooks.mjs` | the two gates and the machine's role and posture |
 | `panel.mjs` | the desktop panel: a page on 127.0.0.1 for keys, doctor, update, the topic and the builder hand-off (`--project`, `--port`, `--no-open`); collects only a builder's request, by auto-collect, on a collector (ADR-0147, ADR-0148) |
 | `researcher-release.mjs` | release evidence (`validate`, `conform`, `fi-validate`), read-only but for `fi-validate --report` |
@@ -640,7 +641,7 @@ node fetchproof/bin/selftest.mjs gate hook
 
 The first runs all of it, the second only the test files whose names hold `gate` or `hook`.
 
-3435 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
+3449 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
 the assertions settled (ADR-0021), and each test is raced against a watchdog
 (`FETCHPROOF_TEST_TIMEOUT`, default 60s; a test that says so is given up to ten periods). A
 child process the quote-search and lock-attempt tests wait for is given half of one, in whole
@@ -650,7 +651,7 @@ to the watchdog does not move them. A full run fails when this file has no line 
 with its count and "tests, offline", as when the count is stale.
 
 A prerequisite this host cannot provide - no POSIX shell, no git, no python, and no
-Chromium or Chrome for the four LIVE browser tests (`NO-BROWSER`) - is reported as `UNSUP`
+Chromium or Chrome for the LIVE browser tests (`NO-BROWSER`) - is reported as `UNSUP`
 with its reason code and **blocks**. It is never a silent skip: a test that
 returns early on a missing prerequisite prints `ok` having asserted nothing, which is
 the same false green one layer up. The live collect asked for with `FETCHPROOF_LIVE=1` is
@@ -660,7 +661,7 @@ cannot run under it (ADR-0247).
 
 A full pass therefore needs a Chromium or Chrome at its usual install path, or named by
 `FETCHPROOF_BROWSER` (`PATH` is not searched); the hosted CI images carry one, and a
-runner image that dropped it would block CI rather than pass without the four tests. For a
+runner image that dropped it would block CI rather than pass without those tests. For a
 local run on a machine without one of them - most often Python, or Chromium - set
 `FETCHPROOF_ALLOW_UNSUP=1`: a run whose only blockers are unsupported tests then exits 0,
 still lists each one, and ends `NOT a full pass` rather than `all tests passed`. A failed

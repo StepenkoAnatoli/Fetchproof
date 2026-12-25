@@ -22,8 +22,9 @@ if (flags.help) {
   node fetchproof/bin/handoff.mjs [--json]
 
 Checks that research/raw/.fetches.jsonl is present and non-empty, that research/EVIDENCE.md
-is here with its table, that every capture an evidence row names is on disk, and that the
-chain verifies. Exit 1 names what is missing, and the remedy depends on the cause.
+is here with its table, and with rows where the ledger records captures, that every capture a
+row names is on disk, and that the chain verifies. Exit 1 names what is missing, and the
+remedy depends on the cause.
 
 It checks integrity, not currency: OK means the corpus arrived as it was fetched, not that
 the pages still say the same today. The OK line ends with the days the captures were

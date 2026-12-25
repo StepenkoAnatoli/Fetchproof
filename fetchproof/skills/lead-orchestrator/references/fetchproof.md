@@ -106,3 +106,6 @@ A sub-agent sees only its brief, so the kit's research-to-code rules reach it on
   behaviour in the diff traces to an `E-##` row whose quote supports it (the `cite-in-code`
   comment is the trace, and outside the repository root it names the `EVIDENCE.md` the row is
   read in). A missing or unsupported trace is a finding like any other.
+
+Part of Fetchproof, under the PolyForm Shield License 1.0.0: https://polyformproject.org/licenses/shield/1.0.0
+Required Notice: Copyright Anatoli Stepenko (https://github.com/StepenkoAnatoli/Fetchproof)

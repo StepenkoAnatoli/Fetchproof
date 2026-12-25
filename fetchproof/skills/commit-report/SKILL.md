@@ -34,3 +34,6 @@ wrong.
 
 - One commit per task: `git revert <sha>` undoes it alone.
 - Never `--no-verify`. A red suite stops work and is reported first, alone, with the cwd.
+
+Part of Fetchproof, under the PolyForm Shield License 1.0.0: https://polyformproject.org/licenses/shield/1.0.0
+Required Notice: Copyright Anatoli Stepenko (https://github.com/StepenkoAnatoli/Fetchproof)

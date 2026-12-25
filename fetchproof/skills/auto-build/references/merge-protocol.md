@@ -1,6 +1,6 @@
 # Merge Protocol
 
-<!-- Modified by Fetchproof: ADR-0146 head-pinned command and 2026-10-08 corrections to entry conditions, consent, resumed/moved heads and follow-up merges. ADR-0186 (2026-10-20) renamed the kit here too, with the paths and variables that spelled its old name. Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
+<!-- Modified by Fetchproof: ADR-0146 head-pinned command and 2026-10-08 corrections to entry conditions, consent, resumed/moved heads and follow-up merges. ADR-0186 (2026-10-20) renamed the kit here too, with the paths and variables that spelled its old name. On 2026-12-25 section 7 leaves a branch the Mandate did not name to the owner (ADR-0190, amended). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
 
 Stage 8 of auto-build. The pull request is the run's delivery; the merge is the one irreversible
 action in the run, so it has the strictest entry conditions and the most explicit record. The
@@ -153,8 +153,8 @@ stage table before doing anything else.
    approval before its merge, and recorded as a review miss.
 3. Where the gate can run locally, run it once on `origin/<base>` at the merge commit and
    compare with the baseline; record the result.
-4. Remove the run's branches and worktrees: builder worktrees, the break-test worktree and
-   branch, and the working branch if the Mandate said so. List any that remain and why.
+4. List the run's branches and worktrees, the builders', break-test's and the working one, and
+   remove only what the Mandate named. Deleting any other is the owner's decision.
 5. Fetchproof: from inside each research project, `audit.mjs` once for the report's snapshot.
 6. Write the stage DONE with the merge commit, then Stage 9.
 

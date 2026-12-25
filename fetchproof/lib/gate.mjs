@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { PATHS, resolve, exists, isRegularFile, presence, readJson, readText, readTextOrAbsent, sha256File, tempBase, foldLineEndings, envWithout, askingGit, PATHSPEC_SWITCHES, REPOSITORY_NAMES, removeFile, removeTree, emptyOrLink, gitsShellMisreads } from './core.mjs';
-import { GATE_MARKERS, TEMPLATE_DIR } from './scaffold.mjs';
+import { AGENTS_MARK, GATE_MARKERS, TEMPLATE_DIR } from './scaffold.mjs';
 import { runPreflight, verdictContext, readGateState, fixCommand } from './preflight.mjs';
 import { readCorpus, ledgerOf, traceOf, rawPath } from './corpus.mjs';
 import { isGitRepo } from './machine.mjs';
@@ -93,6 +93,17 @@ export function gatedState(root) {
     if (seen.present === null && !unreadable) unreadable = { marker, error: seen.error };
   }
   return { gated: unreadable ? null : false, unreadable };
+}
+
+/**
+ * Whether the folder is a project of the kit's: a gate marker says so, or one that cannot be looked at, or the AGENTS.md new-project writes -
+ * a clone whose research/ did not travel has no marker, and that is its finding. Only there does doctor report a blocker, write a
+ * record or print a command that changes git, and install-hooks print that command. On a builder an empty folder had two blockers, and a
+ * repository that uses husky got a research/overrides.log of the kit's and the command that turns its own hooks off (Fable's review,
+ * 2026-12-24, F-88 and F-89).
+ */
+export function isProject(root) {
+  return gatedState(root).gated !== false || readText(resolve(root, PATHS.agents), '').includes(AGENTS_MARK);
 }
 
 /** The marker a gate could not look at, and why, in words: "research/DISCOVERY.md: EACCES: ...". */

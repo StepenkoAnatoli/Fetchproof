@@ -992,7 +992,7 @@ test('a core.hooksPath set for this worktree alone is the repository\'s own, and
   const dir = tempDir('fp-worktree-hookspath-');
   const gitPaths = { env: { ...process.env, GIT_CONFIG_GLOBAL: path.join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' } };
   const repo = path.join(dir, 'repo');
-  fs.mkdirSync(repo);
+  fs.mkdirSync(path.join(repo, 'research', 'raw'), { recursive: true });            // a project: elsewhere doctor names no command that changes git
   const git = (...args) => spawnSync('git', args, { cwd: repo, encoding: 'utf8', env: gitPaths.env, windowsHide: true });
   assert.equal(git('-c', 'init.templateDir=', 'init', '-q').status, 0);
   assert.equal(localHooksPathOverride(repo, gitPaths), null);

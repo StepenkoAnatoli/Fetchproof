@@ -13,7 +13,7 @@ import { coverageOfUniversals } from './dimensions.mjs';
 import { verifyLedger } from './provenance.mjs';
 import { readPrior, onDiskOf, unrecordedDetail, PRIOR_PATH } from './prior.mjs';
 import { quoteAnchors, quotePlace, quoteTooShort, quoteTooShortOnRaw, quoteTooManyFragments, unreadableQuoteMarkers, comparedCaptures, MIN_QUOTE_WORDS, MIN_QUOTE_CHARS, MAX_QUOTE_FRAGMENTS } from './quotes.mjs';
-import { draftStamp, briefInputsHash, briefState } from './brief.mjs';
+import { draftStamp, briefInputsHash, briefState, redraftCommand, oldNameRemedy } from './brief.mjs';
 import { goneStatus, standingFailure } from './fetch-failure.mjs';
 import { rawPath, spellingKey, misspelledCapture, misspelledCitation, misspellingFix, TWO_SPELLINGS } from './corpus.mjs';
 
@@ -80,7 +80,7 @@ function discoveryContract(corpus) {
       ? `${PATHS.discovery}:${corpus.intentHidden} heads a Build intent that GitHub does not show - the heading or its text stands in a comment, a code block, `
         + 'an HTML block or a link definition; move it out, so that whoever reads the contract sees what is being built'
       : corpus.intentHeading === false ? `${PATHS.discovery} has no "## Build intent" heading - the gate reads the intent from under that exact heading`
-        : '## Build intent is empty - state what is being built, for whom, and what "done" means'));
+        : '## Build intent is empty, or still the scaffold\'s own words - state what is being built, for whom, and what "done" means'));
   }
   if (!corpus.unknowns.length) {
     out.push(finding('fail', 'discovery-contract', 'no-unknowns',
@@ -1528,10 +1528,7 @@ function hygiene(corpus) {
   const stamp = corpus.brief?.present ? draftStamp(corpus.brief.text) : null;
   if (stamp && stamp.inputs !== briefInputsHash(corpus)) {
     out.push(finding('warn', 'hygiene', 'brief-stale',
-      `${PATHS.brief} was drafted before the contract or evidence last changed - `
-      + (stamp.edited
-        ? `redraft with ${kitCommand('brief.mjs', '--force')} (the edited brief is kept as a backup) and carry your judgements over`
-        : `redraft with ${kitCommand('brief.mjs')}`),
+      `${PATHS.brief} was drafted before the contract or evidence last changed - redraft with ${redraftCommand(stamp)}`,
       { file: PATHS.brief }));
   }
   // A drafted brief with no stamp was drafted before ADR-0055 gave drafts one. Its currency
@@ -1539,9 +1536,9 @@ function hygiene(corpus) {
   // approval nothing can check is otherwise silent (found 2026-10-03, review of the G1 fix).
   const state = corpus.brief?.present ? briefState(corpus.brief.text) : 'template';
   if (!stamp && (state === 'draft' || state === 'authored')) {
-    out.push(finding('warn', 'hygiene', 'brief-unstamped',
-      `${PATHS.brief} carries no draft stamp (it was drafted before ADR-0055), so whether it is current with the contract and `
-      + `evidence cannot be checked - redraft with ${kitCommand('brief.mjs', '--force')} (the brief is kept as a backup) and carry your judgements over`,
+    out.push(finding('warn', 'hygiene', 'brief-unstamped', oldNameRemedy(corpus.brief.text)
+      || (`${PATHS.brief} carries no draft stamp (it was drafted before ADR-0055), so whether it is current with the contract and `
+        + `evidence cannot be checked - redraft with ${redraftCommand(null)}`),
       { file: PATHS.brief }));
   }
 

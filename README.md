@@ -73,7 +73,7 @@ One loop, run inside the project folder:
 | Step | Command | Who does it | What it leaves behind |
 |---|---|---|---|
 | Decompose | `decompose.mjs` | the agent | `research/MAP.md`: the topic split into subtopics, statuses blank |
-| Contract | by hand | the agent | `research/DISCOVERY.md`: the blocking unknowns, `U-1`, `U-2`, ... |
+| Contract | by hand | the agent | `research/DISCOVERY.md`: the build intent, and the blocking unknowns, `U-1`, `U-2`, ... |
 | Plan | by hand | the agent | `research/plan.json`: the searches and pages that close them |
 | Collect | `research.mjs` | the kit | cached pages under `research/raw/`, each with the text it was converted from beside it, rows in `research/EVIDENCE.md`, a hash-chained ledger |
 | Review | by hand | the agent | every finding rewritten into a claim, with a quote from the page |
@@ -117,7 +117,7 @@ leaves no trace beyond the commit itself. The other two are recorded in a local 
 the log could not be written, and a repository-local `core.hooksPath`, whose record `doctor`
 writes without saying when it could not. Tools such as
 husky set the latter, and it displaces the machine-wide hook in that repository: `install-hooks.mjs`
-reports it when run inside such a repository, and `doctor` reports and records it - set for
+reports it when run inside such a repository, and `doctor` reports it and, in a project, records it - set for
 the repository or, with `extensions.worktreeConfig`, for one worktree, an empty value included,
 under which git runs no hook of the gate's. The value reported is the one git runs, and one that
 names the machine-wide folder is the gate itself, not a displacement of it.
@@ -220,19 +220,30 @@ That file is `~/.agents/fetchproof.config.json`. The other keys it takes are und
 
 | Path | What it is |
 |---|---|
-| `~/.agents/fetchproof/` | the deployed kit; `install.mjs` overwrites it on every run |
+| `~/.agents/fetchproof/` | the deployed kit, brought up to date by every `install.mjs`; a file of the kit's that you changed is first copied to `~/.agents/fetchproof.bak-<date>`, and one you added is left |
 | `~/.agents/fetchproof.config.json` | this machine's settings: transport, role, evidence policy; the kit keeps the last text of it that parsed beside it, as `fetchproof.config.json.last-good`. No command writes over one that does not parse: repair it by hand |
 | `~/.agents/fetchproof.install.json` | the install record: where the kit was deployed from and to, the `core.hooksPath` it replaced (`--uninstall` puts it back) and the projects bound with `--into`; `doctor` judges the deployment and the commit gate by it |
-| `~/.claude/skills/` | `research-first` and the shipped skill set, including `skill-router`, as siblings; one you edited is left as it is and named |
+| `~/.claude/skills/` | `research-first`, and beside it the skill set, 24 more, which your agent is offered in every project on this machine, not only in research: `adr-writer`, `architecture-pass`, `auto-build`, `brainstorming`, `break-test`, `brief-writer`, `build-from-brief`, `careful-coding`, `cite-in-code`, `commit-report`, `contract-tests`, `day-one-tasks`, `fact-request`, `finding-rewriter`, `four-dimension-audit`, `freshness-recheck`, `gap-audit`, `improve-codebase-architecture`, `lead-orchestrator`, `map-classifier`, `resume-from-disk`, `skill-router`, `source-grader`, `subproject-discovery` |
 | `~/.claude/settings.json` | the edit-time gate, a Claude Code hook; the file as it was is kept beside it, as `settings.json.bak-<date>` |
 | git `core.hooksPath` | the commit gate, machine-wide, every agent and every human |
 | `<project>/.claude/skills/` | only for a project bound with `--into`: `research-first` and the skill set; every later `install.mjs` refreshes them |
 
+In each skill folder, what you changed or added is yours: every install leaves it and names it,
+`--dry-run` too. It tells by `.written-by-fetchproof.json`, a short hash of each file it wrote,
+which it keeps beside the skills and in the kit's own folder.
+
+**To do without the skill set,** run `node fetchproof/bin/install.mjs --skill-set off`. It takes
+the 24 skills out of your skill folder and of every bound project, and no later install on this
+machine writes them until you say `--skill-set on`. A skill that holds a file of yours stays, and
+is named. `research-first` stays in any case.
+
 Pass `--into <project>` to `install.mjs` to also bind `research-first` and the skill set into
-that project's skill directory. The install records each bound project, and every later run
-writes into each one that is still there: a copy the project edited is left as it is and
-named, a set skill it deleted is written again, and a project deleted, or whose skill folder
-was removed by hand, is forgotten; one on a drive that is not there is kept and skipped.
+that project's skill directory. Commit `.written-by-fetchproof.json` with them, so that an
+install on another machine can tell the kit's copies from edited ones; the older kit of two
+leaves what the newer one wrote, and says so. The install records each bound project, and every
+later run writes into each one that is still there: a set skill it deleted is written again, and
+a project deleted, or whose skill folder was removed by hand, is forgotten; one on a drive that
+is not there is kept and skipped.
 
 **Update.** Pull and deploy again; that also refreshes every bound project. `doctor` reports
 when the deployed copy no longer matches the checkout - and, run inside a bound project,
@@ -246,10 +257,12 @@ git pull origin main
 node fetchproof/bin/install.mjs
 ```
 
-**Uninstall.** `node fetchproof/bin/install-hooks.mjs --uninstall` restores the hooks
-and the git setting; the folder under `~/.agents` can then be deleted. The skills the install
-wrote stay: delete `research-first` and the shipped skill set (`skill-router` among them) from
-`~/.claude/skills`, and from the `.claude/skills` of each project bound with `--into`.
+**Uninstall.** `node fetchproof/bin/install-hooks.mjs --uninstall` removes the two gates and
+sets `core.hooksPath` back to what it was. The kit, its skills, its config and the install
+record stay. To remove them too, run `node fetchproof/bin/install.mjs --skill-set off`, delete
+`research-first` and `.written-by-fetchproof.json` from `~/.claude/skills` and from the
+`.claude/skills` of each project bound with `--into`, and then everything under `~/.agents`
+whose name starts with `fetchproof`.
 
 **Windows.** The commands in this file work as written in Git Bash and, with two exceptions, in
 PowerShell; in both, `$HOME` is your `C:\Users\<you>` folder. The token step under
@@ -301,8 +314,10 @@ node "$HOME/.agents/fetchproof/bin/research.mjs" --transport http-keyless
 node "$HOME/.agents/fetchproof/bin/preflight.mjs"
 ```
 
-It prints `FAIL` with `discovery-contract/no-unknowns`: the contract does not yet say what
-you need to know. Add one row under the table in `research/DISCOVERY.md`:
+It prints `FAIL`: the contract does not yet say what you are building
+(`discovery-contract/build-intent`) or what you need to know (`no-unknowns`). In
+`research/DISCOVERY.md`, write a sentence of your own under `## Build intent`, and one row
+under the table:
 
 ```
 | U-01 | Is `fetch` a global in Node.js? | Decides whether the code needs a dependency | CLOSED | E-01 |
@@ -331,8 +346,10 @@ node "$HOME/.agents/fetchproof/bin/new-project.mjs" . --topic "<what is being re
 
 This writes `AGENTS.md` (the rules every agent follows here), `START_HERE.md` (notes for
 you), `research/` with the contract, plan and evidence files, and `docs/ARCHITECTURE.md`.
-If the project will be read on another machine, add `--kit '$HOME/.agents/fetchproof'`
-so its files spell the kit's location portably, single-quoted so your shell leaves it alone.
+Its files spell the kit's location `$HOME/.agents/fetchproof`, which holds on every machine that
+has the kit at the standard place. If yours stands elsewhere, they name that path: for a project
+that will be read on another machine, add `--kit '$HOME/.agents/fetchproof'`, single-quoted so
+your shell leaves it alone.
 
 **2. Decompose the topic.** The map is seeded with nine universal dimensions: access model,
 auth, rate limits, terms and legality, schema stability, freshness, cost at volume, runtime
@@ -581,7 +598,7 @@ The corpus travels through git. The builder's first command, inside the project:
 node "$HOME/.agents/fetchproof/bin/handoff.mjs"
 ```
 
-It checks that the ledger is present, that `research/EVIDENCE.md` is there with its table,
+It checks that the ledger is present, that `research/EVIDENCE.md` is there with its rows,
 that every capture a row cites is on disk, and that the chain verifies. Exit 1 names what is
 missing and which machine the fix lives on: something did not travel (the collector pushes
 `research/raw/.fetches.jsonl` by name), or the checkout rewrote line endings. Fix that on the
@@ -764,7 +781,7 @@ Every command runs from inside the project folder. The main ones:
 | Command | What it does |
 |---|---|
 | `doctor.mjs` | machine, project, gate and chain health in one report, with the fix for each problem |
-| `new-project.mjs <dir> --topic "..."` | scaffold a project (`--kit` to spell the kit path portably) |
+| `new-project.mjs <dir> --topic "..."` | scaffold a project (`--kit` to spell the kit's path another way) |
 | `decompose.mjs` | draft the subtopic map, seeded with the universal checklist (`--dry-run` spends nothing) |
 | `research.mjs` | collect the plan (`--dry-run`, `--status`, `--depth`, `--refresh-days`, `--force`, `--transport`, `--search-transport`, `--fallback`, `--witness`) |
 | `preflight.mjs` | the gate (`--checks`, `--strict`, `--json`; `--check <name>` runs one part of it and says `PARTIAL`, never `PASS`) |
@@ -776,7 +793,7 @@ Every command runs from inside the project folder. The main ones:
 | `export-warc.mjs` | the captures as one WARC file for archive tools |
 | `collect-remote.mjs` | run the collector on GitHub and bring the result back |
 | `mcp-server.mjs` | the collector as an MCP server over stdio |
-| `install.mjs` | deploy the kit (`--dry-run`, `--into <project>` to bind skills into a project) |
+| `install.mjs` | deploy the kit (`--dry-run`, `--into <project>` to bind skills into a project, `--skill-set off` to do without the skill set) |
 | `install-hooks.mjs` | install the gates and declare the machine's role |
 | `selftest.mjs` | the whole suite, offline |
 
@@ -864,7 +881,7 @@ about the hooks installed for you. `FETCHPROOF_GITHUB_TOKEN` belongs to the coll
 | `Cannot find module '...\fetchproof\bin\...'` | a relative path from the wrong folder, or no kit on this machine | use the full path: `node "$HOME/.agents/fetchproof/bin/doctor.mjs"`; if that is not found either, [install](#install) the kit |
 | `fatal: not a git repository` | the project folder is not a repository, or the prompt is outside it | `git init` the project, `cd` into it |
 | PowerShell: `The token '&&' is not a valid statement separator` | Windows PowerShell 5.1 has no `&&` | one command per line |
-| `preflight` fails with `discovery-contract/no-unknowns` | the contract lists no unknowns yet | add `U-` rows to `research/DISCOVERY.md` |
+| `preflight` fails with `discovery-contract/build-intent` or `no-unknowns` | the contract does not say yet what is being built, or lists no unknowns | write the intent, or add `U-` rows, in `research/DISCOVERY.md` |
 | `research.mjs` refuses the plan | `research/plan.json` has neither queries nor urls | fill it in; the shape is under [Run it on a real project](#run-it-on-a-real-project) |
 | `preflight` or `handoff` fails with `ledger-missing` | `research/raw/.fetches.jsonl` did not travel; zip and sync tools drop dotfiles | on the collector: `git add -f research/raw/.fetches.jsonl` and push |
 | the run stops with `credits ran out` and exits 2 | the Firecrawl account is empty; `doctor` shows its balance | top up, or add `--fallback` to finish on the free transports, and do the run that the stopped one names |
@@ -909,6 +926,7 @@ fetchproof/              the kit: what install.mjs deploys
   test/                  the offline suite
   README.md              the reference: every command, the artifact format, the transports
   START_HERE.md          the operator page a deployed kit carries
+  LICENSE                a copy of the one at the root, for the deployed kit
 research/                this repository's own corpus (it is gated by its own kit)
 docs/
   README.md              the reading map: which document to read for what
@@ -924,7 +942,7 @@ CONTEXT.md               the domain vocabulary
 CHANGELOG.md             what changed in each release
 QUICKSTART.md            the GitHub route with one token
 START_HERE.md            the operator page, as a scaffolded project receives it
-LICENSE, LICENSES/, NOTICE, REUSE.toml   the licence of the code, and the one the captured pages are under
+LICENSE, LICENSES/, NOTICE, REUSE.toml   what is under which licence, and whose it is
 BUNDLE_INDEX.md, RESEARCH_REPORT.md      the archive this repository was received as, frozen (ADR-0028; renamed once, ADR-0189)
 ```
 
@@ -964,6 +982,9 @@ kit for any purpose, commercial use included, except providing a product that co
 with it. Keep the required notice line with any copy. The reasoning, and the alternatives
 weighed, are in [ADR-0130](docs/adr/0130-the-kit-is-licensed-under-polyform-shield-and-its-captures-are-not.md)
 and the decision project behind it.
+
+Ten of the shipped skills are under the Apache License 2.0 instead: each of their folders holds
+its licence in `LICENSE.txt`, and [`NOTICE`](NOTICE) names the ten and where they come from.
 
 The web pages cached under every `research/raw/` directory are **not** covered by that
 licence. They are other people's pages, reproduced as research evidence so that every

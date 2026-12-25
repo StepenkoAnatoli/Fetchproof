@@ -10,16 +10,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  exists, readText, writeText, ensureDir, readJson, today, sha256, sha256File, parseJson, jsonFault, isDirectory, readFileState, fileUnreadable,
+  exists, readText, writeText, ensureDir, readJson, today, parseJson, jsonFault, isDirectory, readFileState, fileUnreadable,
   leadsOut, leadsOutRefusal, relative, removeFile,
 } from './core.mjs';
 import {
-  KIT_HOME, EDIT_GATE_HOOK, RETIRED_EDIT_GATE_HOOKS, RETIRED_KIT_FILES, SKILL_NAME,
-  hooksPath, setHooksPath, setPreviousHooksPath, PREVIOUS_HOOKS_KEY, repositoryHooksPath, runtimePaths, skillLocations, skillRoots, readInstallState, writeInstallState,
-  loadConfig, ROLES, namesHook, repoTopLevel, runGit, gitFailure, INSTALL_STATE_PATH,
+  KIT_HOME, EDIT_GATE_HOOK, RETIRED_EDIT_GATE_HOOKS, SKILL_NAME,
+  hooksPath, setHooksPath, setPreviousHooksPath, PREVIOUS_HOOKS_KEY, repositoryHooksPath, runtimePaths, skillRoots, readInstallState, writeInstallState,
+  loadConfig, ROLES, namesHook, repoTopLevel, runGit, gitFailure, INSTALL_STATE_PATH, askedOf, configPath, readMachineConfig,
 } from './machine.mjs';
 import { KIT_ROOT, HOOK_MODE, hookExecutability } from './scaffold.mjs';
 import { GATE_REST_S } from './gate.mjs';
+import { RECORD, SKILL_SET_DIR, judging, keepChanged, keptIn, listTree, planSkill, planTree, writeRecord, writeTree } from './shipped.mjs';
 
 export const MATCHER = 'Edit|Write|MultiEdit|NotebookEdit';
 
@@ -543,151 +544,21 @@ export function registeredPath(command) {
 // ---------------------------------------------------------------- deploy
 
 /**
- * Every file under `root`, relative and POSIX-spelled.
- *
- * Both reads are guarded, and both guards are for a shape that exists on real machines:
- * `readdirSync` on a path that is a FILE (ENOTDIR - a leftover `fetchproof` tarball, an
- * env var pointing at the wrong thing) and `statSync` on an entry that vanished or
- * dangles (ENOENT - a symlink whose target moved, a file deleted between the readdir and
- * the stat). `doctor` is the command an operator runs when something looks broken, so it
- * must name a problem rather than become one; `deployedDrift` reaching it with
- * `FETCHPROOF_HOME` naming a regular file printed a raw ENOTDIR stack trace instead
- * (found 2026-09-29, break-test).
+ * The refusal (`leadsOutRefusal`, `LINK_OUT`) of the first name of `rels` in the folder `to` of the project at `root` that is no file of
+ * that project by the kit's one rule (`leadsOut`, ADR-0270), or that leaves the folder `to` (`treeRefusal`), or null. A deploy writes,
+ * and makes writable, through whatever link stands at a name: a link at a bound project's .claude/skills/research-first/SKILL.md had the
+ * kit's SKILL.md written over the file it named outside the project (the phase-2 review of the locks, round 8, 2026-11-15, outside its
+ * task, (b)).
  */
-function listTree(root, { limit = Infinity } = {}) {
-  const out = [];
-  // Each real folder once: a link back to an ancestor otherwise re-lists the tree on every
-  // lap until ELOOP ends it, ~40 copies of each file (found 2026-09-29, break-test).
-  const seen = new Set();
-  const walk = (dir) => {
-    let real;
-    try { real = fs.realpathSync(dir); } catch { return; }
-    if (seen.has(real)) return;
-    seen.add(real);
-    let names;
-    try { names = fs.readdirSync(dir); } catch { return; }        // a file, a refusal, a vanished folder
-    for (const name of names) {
-      if (out.length >= limit) return;                            // the caller asked for a few
-      if (name === 'node_modules' || name === '.git' || name === '__pycache__') continue;
-      const abs = path.join(dir, name);
-      let stat;
-      try { stat = fs.statSync(abs); } catch { continue; }        // a dangling symlink, or a race
-      if (stat.isDirectory()) { walk(abs); continue; }
-      out.push(path.relative(root, abs).split(path.sep).join('/'));
-    }
-  };
-  if (isDirectory(root)) walk(root);
-  return out;
-}
-
-/**
- * A deploy MIRRORS; it does not merge.
- *
- * `RETIRED_KIT_FILES` was a hand-maintained list of paths the kit used to ship, and it
- * only ever names what somebody remembered to add. Deploying a 26-module kit over a
- * 34-module one left 27 files from the previous implementation sitting in the deployed
- * tree - old modules, an old entrypoint, twelve old test files and five recipes that no
- * longer exist in any source. `decompose --recipes` listed ten recipes, half of them
- * from a kit that was replaced.
- *
- * The deployed tree is meant to BE the kit. So anything the source does not ship is
- * removed, and the list is reported rather than silent - a stale deployed copy silently
- * defeats an update, which is the whole reason ADR-0012 asked for pruning at all.
- *
- * Removed only where it is a file of `to` itself, reached through no link on the way (`reachedPlainly`): a link to a
- * folder inside a bound skill folder had a plain install's mirror remove every file in the folder it named that the kit
- * does not ship - research/'s files, up to the whole working tree (the phase-2 review of the locks, round 9, 2026-11-15,
- * F1). A file found through a link is left, with the link; a link at a name the kit does not ship is removed as a link,
- * never what it names. `deploy` refuses a tree holding a link that leads out of the folder before anything is written
- * (`treeRefusal`); this keeps a link that stays inside it from being gone through either.
- */
-function copyTree(from, to, { prune = [], mirror = false } = {}) {
-  const written = [];
-  const before = mirror ? new Set(listTree(to)) : new Set();
-  let realTo = null;
-  const reachedPlainly = (rel) => {
-    try {
-      realTo ??= fs.realpathSync.native(to);
-      const parent = fs.realpathSync.native(path.dirname(path.join(to, ...rel.split('/'))));
-      return path.relative(parent, path.join(realTo, ...rel.split('/').slice(0, -1))) === '';
-    } catch {
-      return false;
-    }
-  };
-
-  const walk = (dir) => {
-    for (const name of fs.readdirSync(dir)) {
-      const abs = path.join(dir, name);
-      const rel = path.relative(from, abs);
-      // `__pycache__` is CPython's byproduct of the conformance runners the suite spawns: not the
-      // kit, hidden from git by .gitignore, and until 2026-10-04 deployed anyway, after which
-      // `deployedDrift` counted it as a stale file on every machine that ran the suite (break-test
-      // pass 4, F1). Skipped in both walks, so neither the mirror nor the drift report sees it.
-      if (rel.split(path.sep)[0] === 'node_modules' || name === '.git' || name === '__pycache__') continue;
-      if (fs.statSync(abs).isDirectory()) { walk(abs); continue; }
-      const target = path.join(to, rel);
-      ensureDir(path.dirname(target));
-      // The deployer's copy must stay writable. Earlier output can be read-only even when
-      // the incoming source is writable; restore write access before copyFileSync opens it.
-      // Windows chmod changes write permission only (E-04/E-05 in the break-test corpus).
-      const mode = fs.statSync(abs).mode & 0o777;
-      if (fs.existsSync(target)) {
-        const dest = fs.statSync(target);
-        if (dest.isFile() && (dest.mode & 0o200) === 0) fs.chmodSync(target, (dest.mode & 0o777) | 0o200);
-      }
-      fs.copyFileSync(abs, target);
-      // Normalize explicitly: source-mode propagation is measured, not an API guarantee.
-      // Preserve ordinary POSIX permission/execute bits and make Windows output writable.
-      fs.chmodSync(target, mode | 0o200);
-      if (process.platform !== 'win32' && rel.split(path.sep)[0] === 'githooks') fs.chmodSync(target, HOOK_MODE);
-      written.push(rel.split(path.sep).join('/'));
-    }
-  };
-  walk(from);
-
-  const pruned = [];
-  for (const rel of prune) {
-    const target = path.join(to, ...rel.split('/'));
-    if (!exists(target) || !reachedPlainly(rel)) continue;
-    removeFile(target);
-    pruned.push(rel);
-  }
-
-  if (mirror) {
-    const shipped = new Set(written);
-    for (const rel of before) {
-      if (shipped.has(rel) || pruned.includes(rel) || !reachedPlainly(rel)) continue;
-      removeFile(path.join(to, ...rel.split('/')));
-      pruned.push(rel);
-    }
-    // Directories the pruning emptied are removed too, deepest first.
-    for (const dir of [...new Set(pruned.map((rel) => path.dirname(rel)))].filter((d) => d !== '.').sort((a, b) => b.length - a.length)) {
-      const abs = path.join(to, ...dir.split('/'));
-      try { if (fs.readdirSync(abs).length === 0) fs.rmdirSync(abs); } catch { /* not empty, or gone */ }
-    }
-  }
-
-  return { written, pruned };
-}
-
-/**
- * The refusal (`leadsOutRefusal`, `LINK_OUT`) of the first name `copyTree(from, to)` would write into the project at
- * `root` - the folder `to`, then each file - that is no file of that project by the kit's one rule (`leadsOut`, ADR-0270),
- * or that leaves the folder `to` (`treeRefusal`), or null. `copyTree` writes, and makes writable, through whatever link
- * stands at a name: a link at a bound project's .claude/skills/research-first/SKILL.md had the kit's SKILL.md written over
- * the file it named outside the project (the phase-2 review of the locks, round 8, 2026-11-15, outside its task, (b)). A
- * `mirror` copy also removes each file it finds in `to` that the kit does not ship, found through links as `listTree`
- * finds them, so those names are judged too.
- */
-function projectTreeRefusal(root, from, to, { mirror = false } = {}) {
+function projectTreeRefusal(root, to, rels) {
   const judged = leadsOut(root, to);
   if (judged) return leadsOutRefusal(root, to, judged);
-  return treeRefusal(from, to, { mirror, project: root });
+  return treeRefusal(to, rels, { project: root });
 }
 
 /**
- * The refusal (`LINK_OUT`) of the first name `copyTree(from, to)` would write, or a `mirror` copy remove, that is not a file
- * of the folder `to` itself by the kit's one rule (`leadsOut(to, name)`), or null - a link at the name, or on its path below
+ * The refusal (`LINK_OUT`) of the first name of `rels` in the folder `to`, which a deploy would write there or may remove, that is not a
+ * file of the folder `to` itself by the kit's one rule (`leadsOut(to, name)`), or null - a link at the name, or on its path below
  * `to`, that leads out of the folder, names nothing or loops. The kit's own files go in a folder the kit owns, so the rule's
  * root there is that folder, not the project around it: a link that stayed in the project passed, and a deploy wrote the
  * kit's SKILL.md over the project's ledger through a link at research-first/SKILL.md, and a plain install's mirror removed
@@ -696,10 +567,9 @@ function projectTreeRefusal(root, from, to, { mirror = false } = {}) {
  * name is shown as the project names it; of the machine's own folders - the kit's home, the personal skill folders - as it
  * is. A folder that is itself a link is judged by its real path, as a project that lives under a link is.
  */
-function treeRefusal(from, to, { mirror = false, project = null } = {}) {
+function treeRefusal(to, rels, { project = null } = {}) {
   const shown = (p) => (project === null ? path.resolve(p) : relative(path.resolve(project), path.resolve(p)));
-  const named = (rels) => rels.map((rel) => path.join(to, ...rel.split('/')));
-  for (const target of [...named(listTree(from)), ...(mirror ? named(listTree(to)) : [])]) {
+  for (const target of rels.map((rel) => path.join(to, ...rel.split('/')))) {
     const out = project === null ? null : leadsOut(project, target);
     if (out) return leadsOutRefusal(project, target, out);
     const judged = leadsOut(to, target);
@@ -728,9 +598,6 @@ function treeRefusal(from, to, { mirror = false, project = null } = {}) {
   return null;
 }
 
-/** Where the kit keeps its skill set (ADR-0146): one directory per skill, beside `skill/`. */
-export const SKILL_SET_DIR = 'skills';
-
 /**
  * The skill set's names: each directory under `skills/` that holds a SKILL.md, sorted. A
  * directory without one is not a skill, and a runtime would not discover it either.
@@ -741,34 +608,6 @@ export function shippedSkills(from = KIT_ROOT) {
   return fs.readdirSync(dir)
     .filter((name) => isDirectory(path.join(dir, name)) && exists(path.join(dir, name, 'SKILL.md')))
     .sort();
-}
-
-/**
- * Whether a set skill's target folder may be written: it is absent, or its SKILL.md is,
- * byte for byte, the one the kit last deployed there (`skillSetHashes` in the install state)
- * or the one it would deploy now. Any other folder is somebody else's skill that happens to
- * share a name - `brainstorming` is a common one - and the deploy had overwritten its
- * SKILL.md and left its other files mixed with the kit's (found 2026-10-06, review). Such a
- * folder is left as it is and reported.
- *
- * The content decides, never the path alone: a recorded path outlives the kit's copy, and a
- * user who replaced it had his skill overwritten through the record (second review, same
- * day). The hashes accumulate across deploys, so the kit's copy in a project bound earlier is
- * still recognised after an update changed the source.
- */
-function setSkillIsKits(target, src, hashes) {
-  if (!exists(target)) return true;
-  const mine = path.join(target, 'SKILL.md');
-  if (!isDirectory(target) || !exists(mine)) return false;
-  const current = sha256File(mine);
-  return current === hashes[path.resolve(target)] || current === sha256File(path.join(src, 'SKILL.md'));
-}
-
-/** The SKILL.md hash the kit last deployed at each set-skill path, from the install state. */
-function recordedSetSkills(env, state = readInstallState(env)) {
-  const recorded = (state ?? {}).skillSetHashes;
-  if (!recorded || typeof recorded !== 'object' || Array.isArray(recorded)) return {};
-  return Object.fromEntries(Object.entries(recorded).filter(([, h]) => typeof h === 'string'));
 }
 
 /**
@@ -813,48 +652,32 @@ function boundProjects({ env, into, state }) {
 }
 
 /**
- * Whether the research-first copy in a personal skill root, or in a project bound EARLIER (#328), may be
- * refreshed: its SKILL.md is the one the kit last wrote there (`skillSetHashes`), the one it would write now, or
- * a deployed kit's own (`deployedSkills`) - what the install that wrote the copy deployed with it, for a copy
- * written before the kit kept its hash. An edited copy is left as it is, as a set skill is, and reported; the
- * first cut copied over it in every bound project on every plain install, and the personal copy was still written
- * over, edited or not (the review from six points of view, 2026-12-24, F-13; ADR-0146, amended). `--into` a project,
- * an explicit request, still replaces its copy. `{ kits }`, or `{ error }` when the copy cannot be read.
+ * The plans of the skills an install puts in the folder of skills `dir`: research-first, and each of the set beside it, never inside it,
+ * since a runtime discovers the subdirectories of a skills root that hold SKILL.md (ADR-0146). The set is left out where the machine
+ * does without it (`skillSet` in the install state, `install.mjs --skill-set off`); the run that says so takes it out (`takeOut`).
  */
-function skillCopyState(dir, src, hashes, deployed) {
-  const file = path.join(dir, 'SKILL.md');
-  // A SKILL.md the kit cannot read is not an edit: it was reported as one, with `--into` as the
-  // remedy, and `--into` then failed on the same file. It is a failure, with the reason.
-  // A SKILL.md the project deleted is written again, as a set skill it deleted is.
-  const read = readFileState(file, { bytes: true });
-  if (read.absent) return { kits: true };
-  if (read.unreadable) return { error: read.notFile ? `${file} is not a file` : read.code };   // a folder, a fifo; or refused
-  const current = sha256(read.bytes);
-  return { kits: current === hashes[path.resolve(dir)] || current === sha256File(path.join(src, 'SKILL.md')) || deployed.includes(current) };
+function planSkills(dir, { from, kitHome, state, skillSet = state?.skillSet, takeOut = false }) {
+  if (!exists(path.join(from, 'skill'))) return [];
+  const folder = { from, state, atHand: [kitHome, state?.kitHome].filter(Boolean) };
+  const set = skillSet === 'off' && !takeOut ? [] : shippedSkills(from);
+  return [planSkill(dir, SKILL_NAME, folder), ...set.map((name) => planSkill(dir, name, { ...folder, ships: !takeOut }))];
 }
 
-/** The research-first SKILL.md of the kit deployed at `kitHome`, and of the one the install state records, by hash: read before a deploy replaces them. */
-function deployedSkills(kitHome, state) {
-  return [kitHome, state?.kitHome].filter(Boolean).map((home) => sha256File(path.join(home, 'skill', 'SKILL.md')));
+/** Whether an install writes or removes anything by a skill's plan. */
+const acts = (plan) => plan.does === 'write' || plan.does === 'take out';
+
+/** Why a file the plans need cannot be read, or ''. What was changed in it is not known then, so nothing is written there. */
+function unreadBy(plans) {
+  const { file, why } = plans.flatMap((plan) => plan.unread)[0] ?? {};
+  return file ? `${file} cannot be read (${why.notFile ? 'not a file' : why.code ?? why.unreadable})` : '';
 }
 
-/**
- * The set-skill targets a deploy would write, split into the kit's and somebody else's.
- * `projectDirs` adds each bound project skill directory, beside its research-first skill.
- */
-function setSkillTargets({ from, env, projectDirs = [], state }) {
-  const set = shippedSkills(from);
-  const recorded = recordedSetSkills(env, state);
-  const skill = exists(path.join(from, 'skill'));
-  const targets = [];
-  for (const root of skill ? skillRoots(env) : []) for (const name of set) targets.push({ name, target: path.join(root, name), bound: false });
-  for (const projectDir of skill ? projectDirs : []) for (const name of set) targets.push({ name, target: path.join(projectDir, name), bound: true, projectDir });
-  const write = [];
-  const conflicts = [];
-  for (const t of targets) {
-    (setSkillIsKits(t.target, path.join(from, SKILL_SET_DIR, t.name), recorded) ? write : conflicts).push(t);
-  }
-  return { set, write, conflicts: conflicts.map((t) => t.target) };
+/** The first refusal of a name an install would write, or may remove, in a folder of skills, its record's included, or null. */
+function linkedOut({ dir, plans, own = false, project = null }) {
+  const judged = (to, rels) => (project === null ? treeRefusal(to, rels) : projectTreeRefusal(project, to, rels));
+  const refusals = plans.filter((plan) => acts(plan) || (own && plan.name === SKILL_NAME))
+    .map((plan) => judged(plan.to, [...listTree(plan.source), ...(plan.name === SKILL_NAME ? [] : listTree(plan.to))]));
+  return [...refusals, plans.some(acts) ? judged(dir, [RECORD]) : null].find(Boolean) ?? null;
 }
 
 /**
@@ -872,83 +695,42 @@ function setSkillTargets({ from, env, projectDirs = [], state }) {
  * failure the operator's standing rule is about, one level further out than usual, because
  * here the shipped path is the deployment itself.
  *
- * `deploy` is a full mirror (see `copyTree`), so drift is not a heuristic: every file under
- * the source tree should be present at the destination with the same bytes, and nothing
- * else should be there. Reported, never repaired - `doctor` diagnoses and `install.mjs`
- * acts, and a health check that quietly rewrote the thing it was measuring would destroy
+ * It is what an install would do, by the plan the install goes by (`planTree`): files `missing`, `changed`, and `extra`, the kit's that it
+ * ships no more. A file an install leaves is no drift, and nor is a skill it leaves whole, `left` or `newer`. Reported, never
+ * repaired - `doctor` diagnoses and `install.mjs` acts, and a health check that quietly rewrote the thing it was measuring would destroy
  * the evidence of the problem it found.
  */
-function compareTree(src, dest) {
-  const missing = [];
-  const changed = [];
-  for (const rel of listTree(src)) {
-    const target = path.join(dest, ...rel.split('/'));
-    if (!exists(target)) { missing.push(rel); continue; }
-    if (sha256File(path.join(src, ...rel.split('/'))) !== sha256File(target)) changed.push(rel);
-  }
-  const shipped = new Set(listTree(src));
-  const extra = listTree(dest).filter((rel) => !shipped.has(rel) && !RETIRED_KIT_FILES.includes(rel));
-  return { missing, changed, extra };
-}
-
-/**
- * The skill set (ADR-0146) drifts per skill. A root that holds research-first is a root the
- * kit deploys to, so a set skill absent there is missing - an install from before the set.
- * A folder of the same name that is not the kit's is somebody else's skill: not drift.
- */
-function setSkillDrift(root, from, recorded) {
-  const out = [];
-  for (const name of shippedSkills(from)) {
-    const location = path.join(root, name);
-    const src = path.join(from, SKILL_SET_DIR, name);
-    if (!setSkillIsKits(location, src, recorded)) continue;
-    // `set`: the kit mirrors a set skill, so a file it no longer ships is drift (orphaned);
-    // research-first is copied over, and its extras are not counted.
-    out.push(isDirectory(location)
-      ? { location, set: true, ...compareTree(src, location) }
-      : { location, set: true, missing: listTree(src), changed: [], extra: [] });
-  }
-  return out;
-}
-
 export function deployedDrift({ from = KIT_ROOT, kitHome = KIT_HOME, env = process.env } = {}) {
+  const state = readInstallState(env);
+  const home = drifted(planTree({ from, to: kitHome }));
   // `isDirectory`, not `exists`: a FILE at kitHome is not a deployment, and `exists` is
   // true for one - which sent `listTree` into `readdirSync` on a regular file and took
   // `doctor` down with an ENOTDIR stack trace. Absent means "not deployed here", which is
   // what the operator is told and what `install.mjs` fixes.
-  const kit = isDirectory(kitHome) ? compareTree(from, kitHome) : { missing: listTree(from), changed: [], extra: [], absent: true };
-  const skillSource = path.join(from, 'skill');
-  const state = readInstallState(env);
-  const recorded = recordedSetSkills(env, state);
-  // `left`: a copy an install leaves as it is, so its difference is no drift an install would end. One that cannot be read refuses it.
-  const skills = exists(skillSource)
-    ? skillLocations(env).filter((l) => isDirectory(l)).map((location) => ({ location, ...compareTree(skillSource, location),
-      left: skillCopyState(location, skillSource, recorded, deployedSkills(kitHome, state)).kits === false }))
-    : [];
-  for (const root of skillRoots(env)) {
-    if (isDirectory(path.join(root, SKILL_NAME))) skills.push(...setSkillDrift(root, from, recorded));
-  }
-
+  const kit = { ...home, changed: [...home.changed, ...home.edited], ...(isDirectory(kitHome) ? {} : { absent: true }) };
+  // A root that holds research-first is a root the kit deploys to, so a set skill absent there is missing - an install from before the
+  // set. A folder of the same name that is not the kit's is somebody else's skill: not drift.
+  const skills = skillRoots(env).filter((root) => isDirectory(path.join(root, SKILL_NAME)))
+    .flatMap((root) => planSkills(root, { from, kitHome, state })).filter((plan) => plan.name === SKILL_NAME || plan.does !== 'theirs').map(drifted);
   const total = (d) => d.missing.length + d.changed.length + d.extra.length;
+  return { kitHome, kit, skills, drifted: [kit, ...skills.filter((s) => !s.left && !s.newer)].reduce((n, d) => n + total(d), 0) };
+}
+
+/** A plan as drift. A file that cannot be read counts as changed: an install refuses over it. */
+function drifted(plan) {
   return {
-    kitHome,
-    kit,
-    skills,
-    drifted: total(kit) + skills.filter((s) => !s.left).reduce((n, s) => n + s.missing.length + s.changed.length + (s.set ? s.extra.length : 0), 0),
+    location: plan.to, set: Boolean(plan.name) && plan.name !== SKILL_NAME, left: plan.does === 'theirs', newer: plan.does === 'newer',
+    missing: plan.missing, changed: [...plan.changed, ...plan.unread.map(({ file }) => relative(plan.to, file))], extra: plan.retired, edited: plan.edited,
   };
 }
 
 /** One line naming what drifted and what to run, or '' when the deployment matches. */
 export function driftNote(drift) {
   if (!drift.drifted) return '';
-  const parts = [];
-  const say = (n, word) => (n ? `${n} ${word}` : '');
-  const kit = [say(drift.kit.missing.length, 'missing'), say(drift.kit.changed.length, 'stale'), say(drift.kit.extra.length, 'orphaned')].filter(Boolean);
-  if (kit.length) parts.push(`kit: ${kit.join(', ')}`);
-  for (const s of drift.skills.filter((one) => !one.left)) {
-    const bits = [say(s.missing.length, 'missing'), say(s.changed.length, 'stale'), say(s.set ? s.extra.length : 0, 'orphaned')].filter(Boolean);
-    if (bits.length) parts.push(`skill ${s.location}: ${bits.join(', ')}`);
-  }
+  const say = (d) => [[d.missing, 'missing'], [d.changed, 'stale'], [d.extra, 'orphaned']]
+    .filter(([files]) => files.length).map(([files, word]) => `${files.length} ${word}`).join(', ');
+  const parts = [['kit', drift.kit], ...drift.skills.filter((s) => !s.left && !s.newer).map((s) => [`skill ${s.location}`, s])]
+    .filter(([, d]) => say(d)).map(([what, d]) => `${what}: ${say(d)}`);
   const sample = [...drift.kit.missing, ...drift.kit.changed].slice(0, 3);
   return `${parts.join('; ')}${sample.length ? ` (e.g. ${sample.join(', ')})` : ''}`;
 }
@@ -961,11 +743,10 @@ export function driftNote(drift) {
  * never repaired, for the reason `deployedDrift` gives.
  */
 export function boundDrift({ from = KIT_ROOT, root = process.cwd(), env = process.env } = {}) {
-  const projectDir = path.join(root, ...runtimePaths(env).projectSkillDir.split('/'));
-  const location = path.join(projectDir, SKILL_NAME);
-  const skillSource = path.join(from, 'skill');
-  if (!isDirectory(location) || !exists(skillSource)) return [];
-  return [{ location, ...compareTree(skillSource, location) }, ...setSkillDrift(projectDir, from, recordedSetSkills(env))];
+  const dir = path.join(root, ...runtimePaths(env).projectSkillDir.split('/'));
+  if (!isDirectory(path.join(dir, SKILL_NAME))) return [];
+  return planSkills(dir, { from, kitHome: KIT_HOME, state: readInstallState(env) })
+    .filter((plan) => plan.name === SKILL_NAME || plan.does !== 'theirs').map(drifted);
 }
 
 /**
@@ -976,20 +757,22 @@ export function boundDrift({ from = KIT_ROOT, root = process.cwd(), env = proces
 const KIT_MARKERS = Object.freeze(['lib/core.mjs', 'bin/gate.mjs', 'bin/preflight.mjs']);
 
 /**
- * Why `kitHome` may not be mirrored into, or null when it may (ADR-0111).
+ * Why the kit may not be written into `kitHome`, or null when it may (ADR-0111).
  *
- * The mirror removes every file the kit does not ship, and it asked nothing of the folder
- * first: FETCHPROOF_HOME naming a folder of somebody's own files - a typo, a parent folder, a
- * shared tools directory - had them deleted and reported as "retired" (found 2026-10-01,
- * break-test). A folder may be mirrored into when it holds nothing, when it holds a kit, or when
- * the install state says the kit was deployed there and the folder still holds some of it.
+ * FETCHPROOF_HOME naming a folder of somebody's own files - a typo, a parent folder, a shared
+ * tools directory - had them deleted and reported as "retired" (found 2026-10-01, break-test).
+ * The kit goes into a folder that holds nothing, that holds a kit, or of which the install state
+ * says the kit was deployed there and which still holds some of it; and into one that holds the
+ * kit's files alone, a first install that stopped part-way. That one was refused, for files "the
+ * kit does not ship" that it did, and running the install again was the remedy it had been given
+ * (Fable's review, 2026-12-24, F-28).
  *
  * The record vouches for a deployment that lost a marker, never for a folder that lost all of the
  * kit (#327): the state file is per machine and outlives anything done to the folder, so a kit
  * removed and its path reused for the operator's own files read as "deployed here", and the
  * mirror pruned `notes.txt` as a retired file.
  */
-function mirrorRefusal(kitHome, env, state) {
+function mirrorRefusal(from, kitHome, env, state) {
   const isFile = (rel) => { try { return fs.statSync(path.join(kitHome, ...rel.split('/'))).isFile(); } catch { return false; } };
   if (KIT_MARKERS.every(isFile)) return null;
   const recordedValue = state?.kitHome;
@@ -997,37 +780,66 @@ function mirrorRefusal(kitHome, env, state) {
   if (recorded && KIT_MARKERS.some(isFile)) return null;
   // A few files are all the refusal names. Listing every one to count them took 1.6 s for /usr
   // (77,000 files), and a home directory holds millions (found 2026-10-01).
-  const present = listTree(kitHome, { limit: 4 });
-  if (present.length === 0) return null;
-  const sample = present.slice(0, 3).join(', ');
+  const { judge } = judging({ from, to: kitHome });
+  const kits = (rel) => ['same', 'changed', 'retired'].includes(judge(rel, exists(path.join(from, ...rel.split('/')))));
+  const theirs = listTree(kitHome, { limit: 4, only: (rel) => !kits(rel) });
+  if (theirs.length === 0) return null;
+  const sample = theirs.slice(0, 3).join(', ');
   const stale = recorded
     // Not "remove the record": deleting the state file does not make the folder a kit's, and it
-    // loses the hooks, bound projects and skill hashes recorded beside the deployment.
+    // loses the hooks and bound projects recorded beside the deployment.
     ? `${env.FETCHPROOF_INSTALL_STATE || INSTALL_STATE_PATH} records a deployment here, but the folder holds none of the kit's files - move those files out of it, or point FETCHPROOF_HOME at an empty folder. `
     : '';
-  return `${kitHome} is not a kit deployment - it holds files the kit does not ship (${sample}${present.length > 3 ? ', ...' : ''}), `
-    + 'and a deploy mirrors, removing every file it does not ship. Nothing was changed. '
-    + (stale || 'Point FETCHPROOF_HOME at an empty or new folder, or unset it to use the default.');
+  return `${kitHome} is not a kit deployment - it holds files the kit did not write (${sample}${theirs.length > 3 ? ', ...' : ''}). Nothing was changed. `
+    + (stale || 'Move them out of it, or point FETCHPROOF_HOME at an empty or new folder, or unset it to use the default.');
+}
+
+/**
+ * Why an install may not write into the kit's home where that is somebody's checkout, or null when it may. A maintainer who runs the
+ * hooks from a working tree points FETCHPROOF_HOME at it, and an install from another clone took back his edits and removed the files he
+ * had not committed (Fable's review, 2026-12-24, F-32). A checkout is a folder git tracks files in, and his work there is a file the kit
+ * ships that is neither as the kit wrote it nor as the last commit has it. A home folder under git that holds the kit is one too: there
+ * what an install wrote and nobody committed is still the kit's, so the next install goes on.
+ */
+function checkoutRefusal(plan, env) {
+  const at = { cwd: plan.to, env };
+  if (!plan.edited.length || !repoTopLevel(at)) return null;
+  const ask = (...args) => runGit(['--no-optional-locks', ...args, '--', '.'], { ...at, env: askedOf(at) });
+  const tracked = ask('ls-files', '-z');
+  if (!tracked.ok || !tracked.out) return null;
+  const inGit = new Set(tracked.out.split('\0'));
+  const differs = ask('diff', '--name-only', '--relative', '--no-renames', '--no-ext-diff', '-z', 'HEAD');
+  const uncommitted = differs.ok ? new Set(differs.out.split('\0')) : null;
+  const his = plan.edited.filter((rel) => !inGit.has(rel) || !uncommitted || uncommitted.has(rel));
+  return his.length === 0 ? null
+    : `${plan.to} is a git checkout, and this install would write over ${his.length} file(s) there that were changed since the kit wrote them and are not committed: ${his.join(', ')}. `
+      + 'Nothing was changed. Commit them or move them out of it first, or point FETCHPROOF_HOME at a folder of its own.';
+}
+
+/** Whether two paths name one folder, by real path. */
+function sameFolder(a, b) {
+  const real = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
+  return path.relative(real(a), real(b)) === '';
 }
 
 /**
  * Copy the kit to `~/.agents/fetchproof` and the skill to the personal root(s), and to every
- * project bound with `--into`, this run's and earlier ones (`boundProjects`). Overwrites by default - a stale deployed copy silently defeats an update - and prunes
- * kit files a past version shipped, because a copy-over deploy never removes anything.
- * Refuses, touching nothing, a folder that is not a kit deployment (`mirrorRefusal`), and a folder of the machine's it
- * writes - the kit's home, a personal skill folder - holding a link that leads out of it (`treeRefusal`).
+ * project bound with `--into`, this run's and earlier ones (`boundProjects`). Overwrites what the kit wrote - a stale deployed copy
+ * silently defeats an update - and removes what it wrote and ships no more, because a copy-over deploy never removes anything. A file the
+ * kit did not write, or that was changed since, is left and named; one changed in the kit's home is kept beside it first (`shipped.mjs`).
+ * Refuses, touching nothing, a folder that is not a kit deployment (`mirrorRefusal`), a checkout holding work an install would undo
+ * (`checkoutRefusal`), and a folder of the machine's it writes - the kit's home, a personal skill folder - holding a link that leads out
+ * of it (`treeRefusal`). `skillSet` is `on` or `off` where this run is told, else what the install state remembers.
  */
-export function deploy({ from = KIT_ROOT, kitHome = KIT_HOME, env = process.env, dryRun = false, into = '' } = {}) {
+export function deploy({ from = KIT_ROOT, kitHome = KIT_HOME, env = process.env, dryRun = false, into = '', skillSet = '' } = {}) {
+  const refuse = (refused) => ({ ok: false, dryRun, from, to: kitHome, refused });
   // ADR-0006: a typo in --into must refuse before the kit mirror, personal skills or
   // installation state are written. The preview judges the same project as the deploy.
   // .git may be a file (a worktree); AGENTS.md is a file and research/ is a directory.
   const projectFile = (name) => { try { return fs.statSync(path.join(into, name)).isFile(); } catch { return false; } };
   if (into && (!isDirectory(into) || !(isDirectory(path.join(into, '.git')) || projectFile('.git')
     || projectFile('AGENTS.md') || isDirectory(path.join(into, 'research'))))) {
-    return {
-      ok: false, dryRun, from, to: kitHome,
-      refused: `${into} is not a project - --into needs a directory containing .git, AGENTS.md, or research/. No deployment files were changed.`,
-    };
+    return refuse(`${into} is not a project - --into needs a directory containing .git, AGENTS.md, or research/. No deployment files were changed.`);
   }
   // The install state, read once, before anything is written, and written back from this reading at the end. One
   // that is there and cannot be read, or does not parse, refuses the deploy (ADR-0252, amended): it was read five
@@ -1035,155 +847,137 @@ export function deploy({ from = KIT_ROOT, kitHome = KIT_HOME, env = process.env,
   // deployment for the folder check, the projects bound earlier and the skill hashes, and was written back without
   // them and without the hooks folder the install replaced.
   const { state, refusal: unread } = installState(env);
-  if (unread) return { ok: false, dryRun, from, to: kitHome, refused: `${unread} No deployment files were changed.` };
-  const refused = mirrorRefusal(kitHome, env, state);
-  if (refused) return { ok: false, dryRun, from, to: kitHome, refused };
-  const skillSource = path.join(from, 'skill');
+  if (unread) return refuse(`${unread} No deployment files were changed.`);
+  const notKits = mirrorRefusal(from, kitHome, env, state);
+  if (notKits) return refuse(notKits);
+
+  // Every folder is planned before anything is written, against the kit deployed until now, whose files a copy without a record can be
+  // told by. Run from the deployed kit itself, an install has nothing to write in its home.
+  const home = sameFolder(from, kitHome) ? null : planTree({ from, to: kitHome });
+  const off = (skillSet || state.skillSet) === 'off';
+  const planned = (dir) => ({ dir, plans: planSkills(dir, { from, kitHome, state, skillSet: off ? 'off' : 'on', takeOut: skillSet === 'off' }) });
+  const roots = skillRoots(env).map(planned);
   const binding = boundProjects({ env, into, state });
-  const projectDirs = exists(skillSource) ? binding.dirs : [];
-  // Decided before anything is written, from the state as it was: a set skill goes only where
-  // the folder is absent or already the kit's; a same-named folder of somebody else's is left.
-  // A personal root, and a project bound earlier, get research-first by the same rule (`skillCopyState`), judged
-  // against the deployed kit's copy before the mirror below replaces it. A project whose copy cannot be
-  // read is not written at all, and is reported as failed with the reason; a personal copy that cannot be
-  // read refuses the deploy, as one that cannot be written does, before anything is written.
-  const hashes = recordedSetSkills(env, state);
-  const earlier = deployedSkills(kitHome, state);
-  const personal = exists(skillSource) ? skillLocations(env).map((dir) => ({ dir, ...skillCopyState(dir, skillSource, hashes, earlier) })) : [];
-  const unreadCopy = personal.find((copy) => copy.error);
-  if (unreadCopy) return { ok: false, dryRun, from, to: kitHome, refused: `${path.join(unreadCopy.dir, 'SKILL.md')} cannot be read (${unreadCopy.error}), so whether it was edited is not known. No deployment files were changed.` };
-  const kitsOwn = personal.filter((copy) => copy.kits).map((copy) => copy.dir);
-  const refresh = projectDirs.filter((d) => d !== binding.own).map((d) => path.join(d, SKILL_NAME));
-  const judged = new Map(refresh.map((dir) => [dir, skillCopyState(dir, skillSource, hashes, earlier)]));
-  const unreadable = refresh.filter((dir) => judged.get(dir).error).map((dir) => ({ dir, why: judged.get(dir).error }));
-  const edited = refresh.filter((dir) => !judged.get(dir).error && !judged.get(dir).kits);
-  const writable = projectDirs.filter((d) => !judged.get(path.join(d, SKILL_NAME))?.error);
-  const { set, write, conflicts: setConflicts } = setSkillTargets({ from, env, projectDirs: writable, state });
-  const conflicts = [...personal.filter((copy) => !copy.kits).map((copy) => copy.dir), ...edited, ...setConflicts];
-  // And what it writes into the machine's own folders - the kit's home, the personal research-first copies and set skills -
-  // by the folder each is (`treeRefusal`): a link inside one that leads out of it refuses the deploy before anything is
-  // written, its preview too, as a kit home that is no deployment does (the phase-2 review of the locks, round 9,
-  // 2026-11-15, F1's class: the personal set skills are mirrored as a bound project's are).
-  const machineTrees = [[from, kitHome, true],
-    ...kitsOwn.map((target) => [skillSource, target, false]),
-    ...write.filter((w) => !w.bound).map((w) => [path.join(from, SKILL_SET_DIR, w.name), w.target, true])];
-  const machineLinked = machineTrees.map(([src, to, mirror]) => treeRefusal(src, to, { mirror })).find(Boolean);
-  if (machineLinked) return { ok: false, dryRun, from, to: kitHome, refused: machineLinked.message };
-  // What a deploy writes into a project is judged before anything is written (`projectTreeRefusal`, ADR-0270): this
-  // run's --into project so refused refuses the deploy, nothing written, as a typo in --into does; a project bound
-  // earlier is not written, and is reported as one that cannot be written is - it stays bound.
-  const skillDirParts = runtimePaths(env).projectSkillDir.split('/').filter(Boolean);
-  const linkedOut = new Map();
-  for (const projectDir of writable) {
-    const own = projectDir === binding.own;
-    const dir = path.join(projectDir, SKILL_NAME);
-    const trees = [...(own || !edited.includes(dir) ? [[skillSource, dir, false]] : []),
-      ...write.filter((w) => w.bound && w.projectDir === projectDir).map((w) => [path.join(from, SKILL_SET_DIR, w.name), w.target, true])];
-    const project = own ? into : path.resolve(projectDir, ...skillDirParts.map(() => '..'));
-    const refusal = trees.map(([src, to, mirror]) => projectTreeRefusal(project, src, to, { mirror })).find(Boolean);
-    if (refusal) linkedOut.set(projectDir, refusal);
-  }
-  if (binding.own && linkedOut.has(binding.own)) return { ok: false, dryRun, from, to: kitHome, refused: linkedOut.get(binding.own).message };
-  const notWritten = [...linkedOut].map(([projectDir, err]) => ({ dir: path.join(projectDir, SKILL_NAME), why: err.message }));
-  // What the deploy below would prune, computed the same way: retired files that are there, and
-  // the mirror's extras. It listed every retired name whether or not it existed, and none of the
-  // extras (2026-09-29, Arena break test: "would prune" three files on a machine never installed).
-  if (dryRun) {
-    const shipped = new Set(listTree(from));
-    const retired = RETIRED_KIT_FILES.filter((rel) => exists(path.join(kitHome, ...rel.split('/'))));
-    const extra = listTree(kitHome).filter((rel) => !shipped.has(rel) && !retired.includes(rel));
-    return {
-      dryRun: true, from, to: kitHome, prune: [...retired, ...extra], skillConflicts: conflicts,
-      refresh: refresh.filter((dir) => judged.get(dir).kits && !linkedOut.has(path.dirname(dir))), failed: [...unreadable, ...notWritten],
-      dropped: binding.dropped, skipped: binding.skipped,
-    };
+  const up = runtimePaths(env).projectSkillDir.split('/').filter(Boolean).map(() => '..');
+  const projects = !exists(path.join(from, 'skill')) ? [] : binding.dirs
+    .map((dir) => ({ ...planned(dir), own: dir === binding.own, project: dir === binding.own ? into : path.resolve(dir, ...up) }));
+
+  // What stands in the way refuses the deploy where it is the machine's own folder or this run's --into project, nothing written. A project
+  // bound earlier is not written at all then, is reported as one that cannot be written is, and stays bound.
+  const failed = [];
+  const blocks = (folder) => unreadBy(folder.plans.filter((plan) => !plan.name || acts(plan)));
+  const blocked = [...(home ? [{ plans: [home] }] : []), ...roots, ...projects.filter((folder) => folder.own)].map(blocks).find(Boolean);
+  if (blocked) return refuse(`${blocked}, so whether it was changed since the kit wrote it is not known. No deployment files were changed.`);
+  const checkout = home && checkoutRefusal(home, env);
+  if (checkout) return refuse(checkout);
+  const linked = (home && treeRefusal(kitHome, [...listTree(from), ...listTree(kitHome), RECORD]))
+    ?? [...roots, ...projects.filter((folder) => folder.own)].map(linkedOut).find(Boolean);
+  if (linked) return refuse(linked.message);
+  for (const folder of projects.filter(({ own }) => !own)) {
+    const why = blocks(folder) || linkedOut(folder)?.message;
+    if (why) { failed.push({ dir: path.join(folder.dir, SKILL_NAME), why }); folder.plans = []; }
   }
 
-  const copied = copyTree(from, kitHome, { prune: RETIRED_KIT_FILES, mirror: true });
+  // What the preview says is what the deploy does, by the same plans; once of a folder planned twice, as a home folder that is bound is.
+  const everywhere = [...new Map([...roots, ...projects].flatMap(({ plans }) => plans.map((plan) => [plan.to, plan]))).values()];
+  const says = {
+    from, to: kitHome, failed, dropped: binding.dropped, skipped: binding.skipped, skillSetOff: off,
+    kept: home?.edited.length ? { dir: keptIn(kitHome), files: [...home.edited] } : null,
+    left: [home, ...everywhere.filter((plan) => plan.does === 'write')].filter(Boolean)
+      .map((plan) => ({ dir: plan.to, files: [...(plan.name ? plan.edited : []), ...plan.others] })).filter(({ files }) => files.length),
+    newer: [...roots, ...projects].map(({ dir, plans }) => ({ dir, names: plans.filter((plan) => plan.does === 'newer').map((plan) => plan.name) }))
+      .filter(({ names }) => names.length),
+    skillConflicts: everywhere.filter((plan) => plan.does === 'theirs').map((plan) => plan.to),
+    takenOut: everywhere.filter((plan) => plan.does === 'take out').map((plan) => plan.to),
+  };
+  const bindsNow = ({ own, plans }) => !own && plans.some((plan) => plan.name === SKILL_NAME && plan.does === 'write');
+  if (dryRun) return { dryRun: true, prune: home?.retired ?? [], refresh: projects.filter(bindsNow).map(({ dir }) => path.join(dir, SKILL_NAME)), ...says };
+
+  if (home) {
+    if (says.kept) keepChanged(home, says.kept.dir);
+    writeRecord(kitHome, [home]);
+    writeTree(home);
+  }
   const skills = [];
-  const written = [];
-  let bound = '';
+  const boundSet = [];
   const refreshed = [];
-  const failed = [...unreadable, ...notWritten];
-  const boundSetWritten = [];
+  let bound = '';
   let ownBound = false;
-  // Everything after the mirror runs inside try/finally: whatever throws - an explicit `--into` a
-  // project that cannot be written - the state is still written with the hashes of what WAS
-  // written, then the error goes on. The personal set skills were written, their hashes never
-  // reached the state, and from the next kit update on they read as copies the operator edited.
+  const carryOut = ({ dir, plans }, wrote) => {
+    if (plans.some((plan) => plan.does === 'write')) writeRecord(dir, plans);
+    for (const plan of plans.filter(acts)) {
+      writeTree(plan);
+      if (plan.does === 'write') wrote(plan);
+    }
+    if (plans.some((plan) => plan.does === 'take out')) writeRecord(dir, []);
+  };
+  // Everything after the kit's home runs inside try/finally: whatever throws - an explicit `--into` a project that cannot be written - the
+  // state is still written, then the error goes on. What was written until then is in the record of each folder.
   try {
-    for (const target of kitsOwn) {
-      copyTree(skillSource, target);
-      skills.push(target);
-    }
-    // Each set skill is a sibling of research-first under the root, never inside it: a runtime
-    // discovers subdirectories of a skills root that hold SKILL.md (ADR-0146).
-    // Mirrored: the folder is the kit's (`setSkillTargets`), so a reference or script a later kit
-    // no longer ships is removed rather than left to steer the skill (ADR-0146 decision 5).
-    for (const t of write.filter((w) => !w.bound)) {
-      copyTree(path.join(from, SKILL_SET_DIR, t.name), t.target, { mirror: true });
-      skills.push(t.target);
-      written.push(t.target);
-    }
-
+    for (const folder of roots) carryOut(folder, (plan) => skills.push(plan.to));
     // This run's `--into` project first, then every project bound before it (#328). A project
     // bound earlier is written inside its own try: one that cannot be written - a read-only mount,
     // a locked file - had thrown out of every later install, `--into` another project included.
     // It is reported, kept in the record, and the deploy goes on. An explicit `--into` still throws.
-    const ordered = [...writable.filter((d) => d === binding.own), ...writable.filter((d) => d !== binding.own && !linkedOut.has(d))];
-    for (const projectDir of ordered) {
-      const dir = path.join(projectDir, SKILL_NAME);
-      const own = projectDir === binding.own;
-      const bind = () => {
-        if (own || !edited.includes(dir)) { copyTree(skillSource, dir); written.push(dir); }
-        for (const t of write.filter((w) => w.bound && w.projectDir === projectDir)) {
-          copyTree(path.join(from, SKILL_SET_DIR, t.name), t.target, { mirror: true });
-          written.push(t.target);
-          boundSetWritten.push(t.target);
-        }
-      };
-      if (own) { bind(); bound = dir; ownBound = true; continue; }
+    for (const folder of [...projects.filter(({ own }) => own), ...projects.filter(({ own }) => !own)]) {
+      const wrote = (plan) => { if (plan.name !== SKILL_NAME) boundSet.push(plan.to); else if (folder.own) bound = plan.to; };
+      if (folder.own) { carryOut(folder, wrote); ownBound = true; continue; }
+      const dir = path.join(folder.dir, SKILL_NAME);
       try {
-        bind();
-        if (!edited.includes(dir)) refreshed.push(dir);
+        carryOut(folder, wrote);
+        if (bindsNow(folder)) refreshed.push(dir);
       } catch (err) {
         failed.push({ dir, why: err.code ?? err.message });
       }
     }
   } finally {
-    // The hash of what was written, and only of that: research-first in a bound project is judged
-    // by it next time, as a set skill is (`skillCopyState`, `setSkillIsKits`). And of a personal copy that
-    // was the kit's, written now or not: with the kit replaced and the copy not, nothing else would tell.
-    const skillSetHashes = { ...hashes };
-    for (const target of [...kitsOwn, ...written]) {
-      const hash = sha256File(path.join(target, 'SKILL.md'));
-      if (hash) skillSetHashes[path.resolve(target)] = hash;
-    }
-    // Written from the one reading above (`installState`), never read again.
+    // Written from the one reading above (`installState`), never read again. `skillSetHashes` is how an older kit knew each SKILL.md it
+    // had written: a folder of skills with a record says that itself, and only the others keep theirs here.
     // `boundProjects` is the list, in the order bound; `bound` stays the one last bound, the string
     // an older kit reads (it would drop a list, and keeps a key it does not know), and never names
     // a dropped project, which reading the state would otherwise fold back in. An `--into` that
     // failed is not recorded unless it already was. A source without a skill binds nothing, and
     // forgets no project bound by one that had it.
-    const next = { ...state, kitHome, deployedFrom: from, skills, skillSetHashes };
-    if (exists(skillSource)) {
+    const hashes = Object.entries(state.skillSetHashes ?? {}).filter(([folder]) => !exists(path.join(path.dirname(folder), RECORD)));
+    const next = {
+      ...state, kitHome, deployedFrom: from, skills, skillSet: off ? 'off' : undefined, skillSetHashes: hashes.length ? Object.fromEntries(hashes) : undefined,
+    };
+    if (exists(path.join(from, 'skill'))) {
       const same = (a, b) => path.resolve(a) === path.resolve(b);
       const boundDirs = [
-        ...projectDirs.filter((d) => d !== binding.own || ownBound || binding.ownRecorded).map((d) => path.join(d, SKILL_NAME)),
+        ...projects.filter(({ own }) => !own || ownBound || binding.ownRecorded).map(({ dir }) => path.join(dir, SKILL_NAME)),
         ...binding.skipped.map((s) => s.dir),
       ];
-      const last = bound || (state.bound && boundDirs.some((d) => same(d, state.bound)) ? state.bound : boundDirs.at(-1));
-      Object.assign(next, { boundProjects: boundDirs, boundSet: boundSetWritten });
+      const last = ownBound ? path.join(binding.own, SKILL_NAME) : (state.bound && boundDirs.some((d) => same(d, state.bound)) ? state.bound : boundDirs.at(-1));
+      Object.assign(next, { boundProjects: boundDirs, boundSet });
       if (last) next.bound = last; else delete next.bound;
     }
     writeInstallState(next, env);
   }
   // `boundSet` in the result is this run's --into project's, for the line install.mjs prints.
-  const boundSet = binding.own ? boundSetWritten.filter((t) => path.dirname(t) === binding.own) : [];
   return {
-    ok: true, from, to: kitHome, files: copied.written.length, pruned: copied.pruned, skills, bound, boundSet,
-    refreshed, failed, dropped: binding.dropped, skipped: binding.skipped, skillSet: set, skillConflicts: conflicts,
+    ok: true, files: home ? home.missing.length + home.same.length + home.changed.length : 0, pruned: home?.retired ?? [], skills, bound, refreshed,
+    boundSet: boundSet.filter((target) => binding.own && path.dirname(target) === binding.own), skillSet: shippedSkills(from), ...says,
   };
+}
+
+/**
+ * The machine config of the kit under its old name, where nothing has taken its place, or null: `{ file, again }`, the file and the flags of
+ * install-hooks.mjs that set again what it says of the role, the posture and the edit gate. An upgrade over the rename that skipped the
+ * CHANGELOG's steps ran on the defaults without a word: a builder that would collect, and both gates softer than the operator had set them
+ * (Fable's review, 2026-12-24, F-24).
+ */
+export function oldNameConfig(env = process.env) {
+  const now = configPath(env);
+  const file = path.join(path.dirname(now), 'research-kit.config.json');
+  if (exists(now) || !exists(file)) return null;
+  const { settings } = readMachineConfig({ ...env, FETCHPROOF_CONFIG: file }, { refreshLastGood: false });
+  const again = [
+    ...(settings.role === 'builder' ? ['--role builder'] : []),
+    ...(settings.failOpen ? [] : ['--fail-closed']),
+    ...(settings.editGate.mode === 'ask' ? [] : [`--mode ${settings.editGate.mode}`]),
+  ].join(' ');
+  return { file, again };
 }
 
 export function uninstall({ kitHome = KIT_HOME, env = process.env, gitPaths = {}, dryRun = false } = {}) {

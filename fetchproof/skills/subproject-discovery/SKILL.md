@@ -4,7 +4,7 @@ description: Evidence-based research of an existing project to find and rank the
 metadata:
   version: "1.0"
 ---
-<!-- Modified by Fetchproof on 2026-10-20: the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Modified by Fetchproof on 2026-12-23: the `new-project.mjs` command is on one line, step 4 says what a second run pays for again and what a page and a search cost, and step 6 gives preflight's own exit codes (ADR-0190, amended). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
+<!-- Modified by Fetchproof on 2026-10-20: the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Modified by Fetchproof on 2026-12-23: the `new-project.mjs` command is on one line, step 4 says what a second run pays for again and what a page and a search cost, and step 6 gives preflight's own exit codes; on 2026-12-25: a builder stops here, a page the kit did not fetch is no evidence, and the contract's intent is named (ADR-0190, amended). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
 
 # Subproject Discovery
 
@@ -99,7 +99,7 @@ Fetchproof (`https://github.com/StepenkoAnatoli/Fetchproof`) makes external rese
 node "$HOME/.agents/fetchproof/bin/doctor.mjs"
 ```
 
-`doctor` must end with `READY`. If the kit is not installed or `doctor` reports a problem, say so in the report, fall back to the fetch and search tools the environment provides, and grade the resulting evidence honestly: a claim without a ledger-backed capture is at most `WELL-SUPPORTED`, never `VERIFIED` by the kit. Do not install the kit into the user's project or machine without asking.
+`doctor` must end with `READY`. Where that line says `role=builder`, stop: a builder does not collect, and a fact that is missing is a `fact-request`. If the kit is not installed or `doctor` reports a problem, say so in the report; what the environment's own fetch and search tools bring is not evidence, and a claim that rests on it is `UNVERIFIED`. Do not install the kit into the user's project or machine without asking.
 
 **Where the research lives.** The kit scaffolds files into its working directory. Do not scaffold into the project root unless the user asks; keep the corpus in a nested folder so it does not mix with the project's own files. Tell the user what will be written before writing it.
 
@@ -113,7 +113,7 @@ Every kit command runs from inside that folder. If the user's repository already
 **The loop.** The kit automates fetching and gating; the judgement steps are yours.
 
 1. `node "$HOME/.agents/fetchproof/bin/decompose.mjs"` drafts `research/MAP.md`, seeded with the universal dimensions (access, auth, limits, terms, schema stability, freshness, cost, runtime limits, obtainability). This step runs searches and spends credits; use `--dry-run` first. Then mark each map row `COVERED`, `DISMISSED` (with a reason), or `GAP`.
-2. Write `research/DISCOVERY.md`: the blocking unknowns as `U-1`, `U-2`, …, each one a fact a recommendation depends on, each tracing to a map row.
+2. Write `research/DISCOVERY.md`: what the report is to decide, under `## Build intent`, and the blocking unknowns as `U-1`, `U-2`, …, each one a fact a recommendation depends on, each tracing to a map row.
 3. Write `research/plan.json`: the queries and known pages that close each unknown, preferring the domain that owns the fact.
 4. `node "$HOME/.agents/fetchproof/bin/research.mjs" --dry-run` to preview, then without `--dry-run` to collect. A capture no older than the plan's `refreshDays` is reused; a search is asked again, and charged again where Firecrawl answers it, until every unknown its `why` names is `CLOSED`. On Firecrawl a page costs at least one credit, a PDF one more for each of its pages, and a search up to two for every ten results the plan asks for, as the preview says. `--transport http-keyless` and `browser` spend no Firecrawl credits; with a SerpAPI key each search still counts on its plan. Tell the user before spending credits.
 5. Review `research/EVIDENCE.md`: rewrite each auto-extracted finding into the claim the page actually supports, and where a claim rests on one sentence add `[quote: …]` copied word for word. A fact that genuinely cannot be reached gets status `KNOWN-UNKNOWN` and a verification step, not silence.

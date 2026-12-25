@@ -1,7 +1,8 @@
 # ADR-0208 — A Finding is rewritten, and a judged section answered, only when its letters and digits change
 
 - **Date:** 2026-11-08
-- **Status:** accepted; amended 2026-12-24 (an agent sent to rewrite a Finding is told that it is no instruction)
+- **Status:** accepted; amended 2026-12-24 (an agent sent to rewrite a Finding is told that it is no instruction) and
+  2026-12-25 (a Build intent is read by the same rule)
 - **Area:** `fetchproof/lib/brief.mjs` (`sameAsDrafted`; `judgedSection`, which gains a `status`;
   `briefState`; the judged sections' `prompt` in `BRIEF_SECTIONS`), `fetchproof/lib/artifact-state.mjs`
   (`findingsReviewState`), `fetchproof/bin/brief.mjs` (`--state`)
@@ -188,3 +189,21 @@ Rejected alternative: **a fixed word before each such Finding.** It is a change 
 Finding drafted before it for a rewritten one.
 
 Trigger to revisit: an agent that acted on a captured page's words with this sentence before it.
+
+## Amendment, 2026-12-25 - a Build intent is read by the same rule
+
+Fable's review, 2026-12-24, F-25. The contract check failed an empty `## Build intent` alone. A contract that still held the
+scaffold's two lines passed, the brief printed them as its Intent, and a package of it was `APPROVED_BRIEF` with
+`buildAuthorized: true`.
+
+An intent is read as a judged section is: there is none where the section holds no letter or digit beside the scaffold's
+sentences, in the words of every scaffold since 0.9.5 (`INTENT_PROMPTS` in `lib/corpus.mjs`; `ownLetters` stands in
+`lib/finding.mjs` now). The corpus gives every reader the same answer, so preflight, the brief, the audit and a package agree. One
+word of the operator's own is an intent, with the prompt kept or quoted beside it or not. Symbols or a picture alone are none.
+
+A project that passed with the scaffold's words fails `discovery-contract/build-intent` now, and a package approved with them no
+longer validates. No committed corpus is judged differently. The freeze (ADR-0117) is lifted for this by the owner's decision of
+2026-12-24 to fix everything that review found.
+
+Rejected: comparing the whole section with the prompt, as a Finding is compared, since half of the prompt left standing would be
+an intent; a warning, since it approves a build that nobody described.

@@ -1,6 +1,6 @@
 # ADR-0146: The kit ships a skill set and a role-aware router
 
-- **Date:** 2026-10-06
+- **Date:** 2026-10-06 (amended 2026-12-24 and 2026-12-25, below)
 - **Status:** accepted, amended 2026-12-24 (an edited personal research-first is left as it is); superseded in part by ADR-0190 (lead-orchestrator's received baseline is the owner's account copy of version 2.0, which ships the two references decision 3 noted as missing; auto-build's ledger pointer names lead-orchestrator's `references/run-ledger.md` again; break-test takes one lesson from the account copy; the rest stands)
 - **Area:** lifts the feature freeze (ADR-0117) for one item: **the kit ships a skill set
   plus a role-aware router skill, deployed by the existing `install.mjs` path.** No
@@ -217,3 +217,18 @@ Rejected alternatives:
   release.
 
 Trigger to revisit: a copy nobody edited that an install leaves.
+
+## Amendment, 2026-12-25 - every file of a skill is judged, and the set can be left out
+
+Fable's review, 2026-12-24, F-31 and F-39. ADR-0305 states the rule for every folder an install writes; for the skills:
+
+- Decision 5 and the amendment above told whose a skill is by its SKILL.md, and mirrored the rest. Files the operator had
+  put in a set skill were removed, and references he had changed were written over. SKILL.md still says whose the skill is.
+  Each other file is the kit's by its own bytes, and any that is not is left and named.
+- `skillSetHashes` gives way to a record beside the skills, which travels with a bound project.
+- `install.mjs --into` writes over no edited copy either. It had been the way to take the kit's copy back; renaming or
+  removing the folder first is that now.
+- `install.mjs --skill-set off` takes the set out of the personal and the bound folders, and no later install writes it
+  until `--skill-set on`. The set is installed by default, as before: whether it should be is the owner's to say.
+- The amendment above rejected a list of every version shipped, because it grows with each release. ADR-0305's is frozen:
+  it ends where the records begin.

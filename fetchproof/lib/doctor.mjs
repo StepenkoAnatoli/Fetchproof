@@ -12,10 +12,10 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { PATHS, resolve, exists, isDirectory, readText, tempBase, looksBinary, ownIndex } from './core.mjs';
 import { verdictContext, runPreflight } from './preflight.mjs';
-import { isGated, gatedState, unreadableMarker, isProjectBelowTop, gateTimeoutSeconds, GATE_REST_S, SUITE_TIMEOUT_MS } from './gate.mjs';
+import { isGated, gatedState, isProject, unreadableMarker, isProjectBelowTop, gateTimeoutSeconds, GATE_REST_S, SUITE_TIMEOUT_MS } from './gate.mjs';
 import { verifyHandoff, handoffRemedy } from './handoff.mjs';
 import { validateProject, hookExecutability, GATE_MARKERS, KIT_ROOT } from './scaffold.mjs';
-import { settingsState, deployedDrift, driftNote, handOnState, boundDrift, editGateRegistration, failureFields, ON_FAILURE_SINCE, JUDGING_HOOKS } from './installer.mjs';
+import { settingsState, deployedDrift, driftNote, handOnState, boundDrift, editGateRegistration, failureFields, ON_FAILURE_SINCE, JUDGING_HOOKS, oldNameConfig } from './installer.mjs';
 import { recordOverride } from './provenance.mjs';
 import { readOverrides, malformedOverridesDetail } from './corpus.mjs';
 import { probeFirecrawl, selectTransport, TRANSPORT_NAMES, SEARCH_PROVIDER_NAMES } from './transport.mjs';
@@ -89,6 +89,12 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
             `repair ${read.source}${read.resolvedFrom === 'snapshot' ? `; ${read.snapshotSource} holds the last one that parsed` : ''}`));
   } else {
     out.push(f('pass', 'machine-config', `${read.state} (${read.source}); posture: ${post.failOpen ? 'fail-open' : 'fail-closed'}`));
+  }
+  const old = oldNameConfig(env);
+  if (old) {
+    out.push(f('warn', 'machine-config',
+      `${old.file} is this kit's configuration under its old name, and nothing reads it, so this machine runs on the defaults: rename it to ${path.basename(read.source)} (the steps under "the kit is renamed Fetchproof" in CHANGELOG.md)${old.again ? ', or set its role, posture and edit gate mode again' : ''}`,
+      old.again ? kitCommand('install-hooks.mjs', old.again) : `rename it to ${read.source}`));
   }
   // A relative value is read against the repository's top level, where git runs the commit
   // hook, or the working directory outside one (#367): every folder of one repository names the
@@ -535,7 +541,10 @@ export function gateHealth(root, { env = process.env, gitPaths: given = {}, reco
     // names a folder other than the machine-wide one, and an empty one too (round 4, findings 7 and 9).
     const own = repositoryHooksPath(root, gitPaths);
     const local = own?.value ?? null;
-    if (local !== null) {
+    if (local !== null && !isProject(root)) {
+      out.push(f('info', 'gate-local-override',
+        `this repository sets core.hooksPath=${shownHooksPath(local)}${own.scope === 'worktree' ? ' for this worktree' : ''}, so the machine-wide gate does not run here (husky does this) - and this folder is no project of the kit's`));
+    } else if (local !== null) {
       out.push(f('warn', 'gate-local-override',
         `this repository sets core.hooksPath=${shownHooksPath(local)}${own.scope === 'worktree' ? ' for this worktree' : ''}, which displaces the machine-wide gate (husky does this)`,
         own.scope === 'worktree' ? 'git config --worktree --unset core.hooksPath' : 'git config --local --unset core.hooksPath'));
@@ -770,6 +779,15 @@ export function gateWatchdog(verdictMs, env = process.env) {
 
 // ---------------------------------------------------------------- the report
 
+/** What doctor says of a skill an install leaves as it is, named `what`, or null for one it writes. `again` is the install that would write it. */
+function leftSkill(skill, what, again) {
+  if (skill?.left) {
+    return f('warn', 'skill', `${what} was edited since the kit wrote it, or is not the kit's: an install leaves it as it is, so the protocol an agent reads is not the one here`,
+      `to take the kit's, rename or remove ${skill.location}, then ${again}`);
+  }
+  return skill?.newer ? f('warn', 'skill', `${what} was written by a newer kit than this one, as the record beside it says: an install of this one leaves it as it is`, 'update the kit on this machine') : null;
+}
+
 /**
  * `runDoctor(root, opts)` -> `{ findings, ok, blocking }`.
  * Explicit Git/config/settings paths and a child environment let diagnostics run
@@ -862,8 +880,10 @@ export function runDoctor(root, { env = process.env, gitPaths = {}, probe = prob
   findings.push(...gateHealth(root, { env, gitPaths, record }));
 
   // the arrival question - composed ONCE, from the corpus already read
-  const handoff = verifyHandoff(root, { corpus });
-  if (!handoff.ok && gated !== null) {
+  const handoff = isProject(root) ? verifyHandoff(root, { corpus }) : null;
+  if (!handoff) {
+    findings.push(f('info', 'handoff', 'this folder is no project of the kit\'s, so no corpus is expected here'));
+  } else if (!handoff.ok && gated !== null) {
     // On a collector these are what a BUILDER would meet, so they are information, and
     // they say so. They used to be graded `pass` with the builder's wording, which on a
     // fresh collector project read "pass ... the corpus arrived without its ledger" when
@@ -942,23 +962,27 @@ export function runDoctor(root, { env = process.env, gitPaths = {}, probe = prob
     }
     const skill = drift.skills.find((s) => s.location === location);
     const stale = skill ? skill.missing.length + skill.changed.length : 0;
-    findings.push(skill?.left
-      ? f('warn', 'skill', `${location} was edited since the kit wrote it, or is not the kit's: an install leaves it as it is, so the protocol an agent reads is not the one here`,
-        `to take the kit's, rename or remove ${location}, then ${kitCommand('install.mjs')}`)
-      : stale ? f('warn', 'skill', `${location} is STALE - ${stale} file(s) differ from this tree, so the protocol an agent reads is not the one here`)
-        : f('pass', 'skill', `${location}`));
+    findings.push(leftSkill(skill, location, kitCommand('install.mjs'))
+      ?? (stale ? f('warn', 'skill', `${location} is STALE - ${stale} file(s) differ from this tree, so the protocol an agent reads is not the one here`)
+        : f('pass', 'skill', `${location}`)));
   }
   // The copy `install --into` bound into THIS project (#328), compared the way the personal root
   // is: it is committed here and is the protocol a cloud or Cowork session here reads (ADR-0006),
   // and doctor had looked only at the personal root and said pass while this one differed.
-  const bound = boundDrift({ root, env }).filter((s) => !skillLocations(env).some((l) => samePath(l, s.location)));
+  const bound = boundDrift({ root, env }).filter((s) => !skillLocations(env).some((l) => samePath(path.dirname(l), path.dirname(s.location))));
   if (bound.length) {
-    const stale = bound.filter((s) => s.missing.length + s.changed.length + (s.set ? s.extra.length : 0));
-    const named = stale.slice(0, 3).map((s) => s.location).join(', ') + (stale.length > 3 ? ` and ${stale.length - 3} more` : '');
-    findings.push(stale.length
-      ? f('warn', 'skill', `${named} - bound into this project, and STALE: it differs from this tree, so the protocol a session here reads is not the one here`,
-        kitCommand('install.mjs', '--into .'))
-      : f('pass', 'skill', `${bound[0].location} - bound into this project${bound.length > 1 ? `, with ${bound.length - 1} set skill(s) beside it` : ''}, and current`));
+    const again = kitCommand('install.mjs', '--into .');
+    const some = (list) => list.slice(0, 3).map((s) => s.location).join(', ') + (list.length > 3 ? ` and ${list.length - 3} more` : '');
+    // research-first alone is `left` here: a set skill that is somebody else's is no copy of the kit's (`boundDrift`).
+    const left = [bound.filter((s) => s.left), bound.filter((s) => s.newer)].filter((list) => list.length)
+      .map((list) => leftSkill(list[0], `${some(list)} - bound into this project -`, again));
+    const stale = bound.filter((s) => !s.left && !s.newer && s.missing.length + s.changed.length + s.extra.length);
+    findings.push(...left);
+    if (stale.length) {
+      findings.push(f('warn', 'skill', `${some(stale)} - bound into this project, and STALE: it differs from this tree, so the protocol a session here reads is not the one here`, again));
+    } else if (!left.length) {
+      findings.push(f('pass', 'skill', `${bound[0].location} - bound into this project${bound.length > 1 ? `, with ${bound.length - 1} set skill(s) beside it` : ''}, and current`));
+    }
   }
 
   const blocking = findings.filter((x) => x.severity === 'fail' || x.severity === 'critical');

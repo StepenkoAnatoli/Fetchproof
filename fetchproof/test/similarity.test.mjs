@@ -66,7 +66,8 @@ test('genuinely different pages on different hosts are not mirrors', () => {
   const nodeDoc = body(seaRaw, '-nodejs-');
   const discussion = body(seaRaw, 'bundling');
   const s = similarity(sketch(nodeDoc), sketch(discussion));
-  if (s !== null) assert.ok(s < MIRROR_THRESHOLD, `false positive at ${s}`);
+  assert.notEqual(s, null, 'two whole pages were not compared');   // it had ended there with nothing checked (Fable's review, 2026-12-24, F-128)
+  assert.ok(s < MIRROR_THRESHOLD, `false positive at ${s}`);
 });
 
 test('a document is identical to itself', () => {

@@ -13,12 +13,12 @@
 import { spawn, spawnSync } from 'node:child_process';
 import http from 'node:http';
 import { pathToFileURL } from 'node:url';
-import { test, describe, assert, tempDir, fs, path, KIT_ROOT, makePassingProject, Unsupported, requireCapability, requireSymlink, gitsOwnShell } from './harness.mjs';
+import { test, describe, assert, tempDir, fs, path, KIT_ROOT, makePassingProject, corrupt, Unsupported, requireCapability, requireSymlink, gitsOwnShell } from './harness.mjs';
 import { rawZip, basePackage, collectedProject, approvedProject, capturePage, seal, IDENTITY } from './artifact-fixtures.mjs';
 import { resolveProgramPath } from '../lib/firecrawl.mjs';
 import { renderBrief } from '../lib/brief.mjs';
 import { scaffoldProject } from '../lib/scaffold.mjs';
-import { spellCommand, documentCommand, parseFlags, refuseUnknownFlags, checkFlagValues, writeFailure, writeText, writeBytes, readFileState } from '../lib/core.mjs';
+import { PATHS, spellCommand, documentCommand, parseFlags, refuseUnknownFlags, checkFlagValues, writeFailure, writeText, writeBytes, readFileState } from '../lib/core.mjs';
 import { renderTable, printable } from '../lib/render.mjs';
 
 describe('cli');
@@ -629,6 +629,7 @@ test('a key this machine holds, in a plan or a topic, reaches no provider, no fi
     ['research.mjs', ['--transport', 'firecrawl-cli', '--dry-run'], { urls: [`https://docs.example.com/?k=${FAKE_KEY}`] }, 'urls[0]'],
     ['decompose.mjs', ['--transport', 'firecrawl-cli', '--topic', `limits of ${FAKE_KEY}`], { topic: 'Untitled topic' }, '--topic'],
     ['decompose.mjs', ['--dry-run'], { topic: `limits of ${FAKE_KEY}` }, 'the topic in research/plan.json'],
+    ['new-project.mjs', ['new', '--topic', `limits of ${FAKE_KEY}`], {}, '--topic'],
   ]) {
     const root = project('held keys');
     fs.writeFileSync(path.join(root, 'research', 'plan.json'), JSON.stringify({ ...plan, ...own }));
@@ -2041,7 +2042,9 @@ test('new-project prints next steps that run from the project it just made', () 
   // the printed "node fetchproof/bin/decompose.mjs" crashes with MODULE_NOT_FOUND - that
   // path exists only at the repository root, which is the one place a project must not be.
   const target = tempDir('fp-next-');
-  const r = run('new-project.mjs', [target, '--topic', 'a topic'], { root: project() });
+  const home = path.join(tempDir('fp-next-home-'), 'Ann Lee');
+  const env = { HOME: home, USERPROFILE: home, HOMEDRIVE: '', HOMEPATH: '', FETCHPROOF_HOME: '', FETCHPROOF_CONFIG: path.join(home, 'c.json') };
+  const r = run('new-project.mjs', [target, '--topic', 'Mustache {{NAME}} templating'], { root: project(), env });
   assert.equal(r.status, 0, r.all);
   // A kit under a folder with a space prints its commands double-quoted (ADR-0050), and a
   // checkout in "C:\Users\Jane Doe\..." is ordinary: an unquoted-only match made this red there.
@@ -2052,6 +2055,9 @@ test('new-project prints next steps that run from the project it just made', () 
     assert.ok(fs.existsSync(file), `"${file}" does not exist`);
   }
   assert.ok(r.out.includes(target), 'the next steps should say which folder to run them from');
+  // Fable's review, 2026-12-24, F-93: its files are pushed, and gave the kit's path as this account's home spells it.
+  assert.equal(JSON.parse(fs.readFileSync(path.join(target, 'research', 'kit.json'), 'utf8')).kitPath, '$HOME/.agents/fetchproof');
+  for (const rel of listTree(target)) assert.ok(!fs.readFileSync(path.join(target, rel), 'utf8').includes('Ann Lee'), `${rel} names the home folder`);
 });
 
 // Found 2026-09-27. install.mjs printed next steps naming the kit it RAN FROM - a download the
@@ -2059,8 +2065,12 @@ test('new-project prints next steps that run from the project it just made', () 
 test('install\'s next steps name the kit it installed, not the download it ran from', () => {
   const home = tempDir('fp-install-home-');
   const kit = path.join(home, '.agents', 'fetchproof');
+  // A config under the kit's old name, which nothing reads (Fable's review, 2026-12-24, F-24).
+  const old = path.join(home, 'research-kit.config.json');
+  fs.writeFileSync(old, JSON.stringify({ role: 'builder', failOpen: false }));
   const r = run('install.mjs', [], { root: home, env: { HOME: home, USERPROFILE: home, FETCHPROOF_HOME: kit, FETCHPROOF_CONFIG: path.join(home, 'absent.json') } });
   assert.equal(r.status, 0, r.all);
+  assert.ok(r.out.includes(`${old} is this kit's configuration under its old name.`) && /install-hooks\.mjs"? --role builder --fail-closed$/m.test(r.out), r.out);
   const commands = [...r.out.matchAll(/node ("[^"]+\.mjs"|\S+\.mjs)/g)].map((m) => m[1].replace(/^"|"$/g, ''));
   assert.ok(commands.length >= 2, `no next steps printed:\n${r.out}`);
   for (const file of commands) {
@@ -2197,6 +2207,7 @@ test('a flag given a bad value, or none, is refused before anything runs', () =>
     // Two flags of which one was dropped, or both done where one was asked, in silence, exit 0 (Fable's review, 2026-12-24, F-84).
     ...[['git-only', 'edit-only'], ['git-only', 'mode', 'off'], ['fail-open', 'fail-closed'], ['uninstall', 'git-only'], ['uninstall', 'edit-only'], ['uninstall', 'mode', 'off']]
       .map(([one, other, ...value]) => ['install-hooks.mjs', ['--dry-run', `--${other}`, ...value, `--${one}`], new RegExp(`^--${one} and --${other} cannot be given together`)]),
+    ['install.mjs', ['--dry-run', '--skill-set', 'none'], /--skill-set must be one of on, off/],
     ['new-project.mjs', [path.join(tempDir('fp-value-np-'), 'p'), '--topic'], /--topic needs a value/],
     ['evidence-context.mjs', ['--all', '--limit', 'abc'], /--limit must be a whole number/],
     ['evidence-context.mjs', ['--unknown'], /--unknown needs a value/],
@@ -2544,10 +2555,10 @@ test('new-project --force keeps edited scaffolding under research/, and the resu
   assert.equal(forced.status, 0, forced.all);
   const files = listTree(dir);
   const backups = files.filter((f) => f.includes('.bak-')).sort();
-  assert.deepEqual(backups.map((f) => f.replace(/\d{4}-\d{2}-\d{2}$/, 'D')),
-    ['research/backups/.gitignore.bak-D', 'research/backups/AGENTS.md.bak-D'],
-    `only the two edited files are kept, under research/backups/: ${backups.join(', ')}`);
-  assert.match(fs.readFileSync(path.join(dir, backups[1]), 'utf8'), /Operator note\./);
+  assert.deepEqual(backups.map((f) => f.replace(/\d{4}-\d{2}-\d{2}$/, 'D')), ['research/backups/AGENTS.md.bak-D'],
+    `only the edited file it replaced is kept, under research/backups/: ${backups.join(', ')}`);
+  assert.match(fs.readFileSync(path.join(dir, backups[0]), 'utf8'), /Operator note\./);
+  assert.match(fs.readFileSync(path.join(dir, '.gitignore'), 'utf8'), /\ndist\/\n$/, 'the operator\'s own rule is gone from .gitignore');
   const verdict = evaluate(dir, { gate: 'commit', stagedPaths: files, record: false, stagedText: (rel) => fs.readFileSync(path.join(dir, rel), 'utf8') });
   assert.equal(verdict.allow, true, `staging everything after --force is refused: ${JSON.stringify(verdict.staged ?? verdict.findings ?? verdict)}`);
 });
@@ -3031,8 +3042,14 @@ test('preflight says when the brief was drafted under the other verdict', () => 
   renderBrief(root, { verdict: { pass: false, counts: { fail: 9 } } });
   const r = run('preflight.mjs', [], { root });
   assert.equal(r.status, 0, r.all);
-  assert.match(r.out, /BRIEF\.md was drafted when the gate failed/, r.out);
-  assert.match(r.out, /brief\.mjs/);
+  assert.match(r.out, /BRIEF\.md was drafted when the gate failed, and it passes now - redraft it with node .*brief\.mjs"?\n/, r.out);
+  // One that somebody has reviewed: the backup and the judgements to carry over are named (Fable's review, 2026-12-24, F-74); and
+  // where the gate fails now, no redraft, since the brief may be as current as it was once that is closed.
+  corrupt(root, PATHS.brief, (text) => text.split('**TODO**').join('Resolved:'));
+  assert.match(run('preflight.mjs', [], { root }).out, /and it passes now - redraft it with node .*brief\.mjs"? --force \(the edited brief is kept as a backup\) and carry your judgements over\n/);
+  corrupt(root, PATHS.brief, (text) => text.replace('gate=fail', 'gate=pass'));
+  corrupt(root, PATHS.discovery, (text) => text.replace('CLOSED', 'OPEN'));
+  assert.match(run('preflight.mjs', [], { root }).out, /was drafted when the gate passed, and it fails now - what it says of the gate does not hold until the failing lines are closed\n/);
 });
 
 // Found 2026-09-27 (break-test): `selftest.mjs` run from any folder but the repository root
@@ -3513,7 +3530,10 @@ test('research.mjs names the refusals the kit wrote, instead of dumping a stack'
 // preview that disables the enforcement the operator is relying on. Every dry-run path is
 // read-only now: it says what it would do and touches neither git config, the machine config
 // nor the settings file.
-test('install-hooks --dry-run writes nothing on any path: role, posture, uninstall', () => {
+//
+// Fable's review, 2026-12-24, F-94: the help called --uninstall "restore the machine to its pre-install state", and it leaves the kit, its
+// skills, the config and the install record.
+test('install-hooks --dry-run writes nothing on any path: role, posture, uninstall; and --uninstall leaves what its help says', () => {
   const home = tempDir('fp-dryrun-ro-home-');
   const kit = path.join(home, '.agents', 'fetchproof');
   const config = path.join(home, 'fetchproof.config.json');
@@ -3542,6 +3562,14 @@ test('install-hooks --dry-run writes nothing on any path: role, posture, uninsta
   assert.match(declared.out, /would set posture/, declared.all);
   assert.equal(fs.existsSync(config), false, 'a dry run wrote the machine config');
   assert.equal(snapshot(), before, 'a dry run with --role and --fail-closed changed a file');
+
+  assert.match(run('install-hooks.mjs', ['--help'], { root: home, env }).out, /--uninstall +remove the two gates, and set core\.hooksPath back to what it was\. The kit,\s+its skills, the machine config and the install record stay\n/);
+  fs.writeFileSync(config, '{}');
+  assert.equal(run('install-hooks.mjs', ['--uninstall'], { root: home, env }).status, 0);
+  assert.equal(hooksPath(), '');
+  for (const left of [path.join(kit, 'bin', 'gate.mjs'), path.join(home, '.claude', 'skills', 'research-first', 'SKILL.md'), config, env.FETCHPROOF_INSTALL_STATE]) {
+    assert.ok(fs.existsSync(left), `${left} is gone`);
+  }
 });
 
 test('install-hooks --dry-run answers what the real run answers, deployed or not', () => {

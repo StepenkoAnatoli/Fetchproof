@@ -4,7 +4,7 @@
 import '../lib/require-node.mjs';
 import path from 'node:path';
 import { parseFlags, refuseUnknownFlags, checkFlagValues, writeFailure, spellCommand, tolerateClosedStdout } from '../lib/core.mjs';
-import { deploy } from '../lib/installer.mjs';
+import { deploy, oldNameConfig } from '../lib/installer.mjs';
 import { machineRole, configPath, skillLocations, KIT_HOME } from '../lib/machine.mjs';
 import { KIT_ROOT } from '../lib/scaffold.mjs';
 import { heading, printableLine } from '../lib/render.mjs';
@@ -15,22 +15,25 @@ import { heading, printableLine } from '../lib/render.mjs';
 tolerateClosedStdout();
 
 const { flags } = parseFlags(process.argv.slice(2));
-refuseUnknownFlags(flags, ['help', 'dry-run', 'into']);
-checkFlagValues(flags, { into: 'value' });
+refuseUnknownFlags(flags, ['help', 'dry-run', 'into', 'skill-set']);
+checkFlagValues(flags, { into: 'value', 'skill-set': { choices: ['on', 'off'] } });
 
 if (flags.help) {
   process.stdout.write(`install - copy the kit to ${KIT_HOME}, and the skill and the skill set to the personal skill root(s).
 
-  node fetchproof/bin/install.mjs [--dry-run] [--into <project>]
+  node fetchproof/bin/install.mjs [--dry-run] [--into <project>] [--skill-set <on|off>]
 
-  --into <project>   also bind the skill and the skill set into that project's skill directory;
-                     a later install refreshes every project bound this way
+  --into <project>      also bind the skill and the skill set into that project's skill directory;
+                        a later install refreshes every project bound this way
+  --skill-set <on|off>  off: take the skill set out of the personal skill root(s) and the bound
+                        projects, and install it no more until on is given; research-first stays
 
-Overwrites by default: a stale deployed copy silently defeats an update. Files a past
-version shipped are pruned, because a copy-over deploy never removes anything. A folder
-that holds other files and no kit is refused, and nothing in it is touched (ADR-0111).
-A skill you edited is left as it is and named; rename or remove its folder, then run
-this again, to get the kit's.
+What the kit wrote is brought up to date: a stale deployed copy silently defeats an update, and
+a file a past version shipped is removed. A file the kit did not write, or that was changed
+since, is left as it is and named. One changed in the kit's own home is first copied to a dated
+folder beside it, then replaced. To get the kit's copy of a skill or a file that was left,
+rename or remove yours and run this again. A folder that holds other files and no kit is
+refused, and nothing in it is touched (ADR-0111, ADR-0305).
 `);
   process.exit(0);
 }
@@ -41,30 +44,59 @@ try {
     from: KIT_ROOT,
     dryRun: Boolean(flags['dry-run']),
     into: typeof flags.into === 'string' ? path.resolve(flags.into) : '',
+    skillSet: flags['skill-set'],
   });
 } catch (err) {
   const why = writeFailure(err);
   if (!why) throw err;
-  process.stderr.write(`${why} The deploy stopped part-way; fix that and run this again - it overwrites what is there.\n`);
+  process.stderr.write(`${why} The deploy stopped part-way; fix that and run this again.\n`);
   process.exit(2);
 }
 
 const UNBOUND = 'its project is there and the skill folder is not';
 const KEPT = 'kept in the bound projects, in case it is a drive or share that comes back';
-// A project's research-first copy is protocol text it chose to edit; --into replaces it on request. A personal one is as a set skill is.
-const personal = skillLocations();
-const leftBecause = (target) => (path.basename(target) === 'research-first' && !personal.includes(target)
-  ? 'this project edited its copy of the skill since the kit wrote it. To take the kit\'s: install --into that project'
-  : 'a skill of the same name that is not the kit\'s, or the kit\'s copy edited since it was deployed. Rename or remove it, then run install again, to get the kit\'s.');
 
 if (result.refused) {
   process.stderr.write(`install: refused - ${printableLine(result.refused)}\n`);
   process.exit(2);
 }
 
+// What is left, kept or taken out, said by the preview in the words the deploy says it in. The names may be another's, so they print as one line.
+const did = (doing, done) => (result.dryRun ? `would ${doing}` : done);
+const some = (names) => `${names.slice(0, 8).join(', ')}${names.length > 8 ? ` and ${names.length - 8} more` : ''}`;
+const tell = (line) => process.stderr.write(`${printableLine(line)}\n`);
+const personal = skillLocations();
+// A project whose research-first is gone is unbound, so a plain install does not write it there again.
+const again = (target) => (path.basename(target) === 'research-first' && !personal.includes(target) ? 'run install again with --into that project' : 'run install again');
+const sayKept = () => {
+  if (!result.kept) return;
+  const { dir, files } = result.kept;
+  tell(`${did('copy', 'copied')} ${files.length} file(s) changed since the kit wrote them to ${dir}, and ${did('replace', 'replaced')} them: ${files.join(', ')}`);
+};
+const sayTakenOut = () => {
+  for (const dir of new Set(result.takenOut.map((target) => path.dirname(target)))) {
+    process.stdout.write(`${did('take', 'took')} ${result.takenOut.filter((target) => path.dirname(target) === dir).length} skill(s) of the set out of ${dir}\n`);
+  }
+};
+const sayLeft = () => {
+  for (const target of result.skillConflicts) {
+    const unwanted = result.skillSetOff && path.basename(target) !== 'research-first';
+    tell(`${did('leave', 'left')} ${target} as it is: a skill of the same name that is not the kit's, or the kit's copy edited since it was deployed. ${
+      unwanted ? 'Remove it yourself if you do not want it.' : `Rename or remove it, then ${again(target)}, to get the kit's.`}`);
+  }
+  for (const { dir, files } of result.left) {
+    tell(`${did('leave', 'left')} ${files.length} file(s) in ${dir} as they are: the kit did not write them, or they were changed since: ${some(files)}`);
+  }
+  for (const { dir, names } of result.newer) {
+    tell(`${did('leave', 'left')} ${some(names)} in ${dir} as they are: a newer kit wrote them, as the record there says. Update the kit on this machine; or remove them, then ${again(path.join(dir, names[0]))}, to get this kit's.`);
+  }
+};
+
 if (result.dryRun) {
   process.stdout.write(`would deploy ${result.from}\n           -> ${result.to}\nwould prune: ${result.prune.join(', ') || '(nothing)'}\n`);
-  for (const target of result.skillConflicts) process.stderr.write(`would leave ${target} as it is: ${leftBecause(target)}\n`);
+  sayKept();
+  sayTakenOut();
+  sayLeft();
   for (const dir of result.refresh) process.stdout.write(`would refresh bound project -> ${dir}\n`);
   for (const dir of result.dropped) process.stdout.write(`would drop ${dir} from the bound projects: ${UNBOUND}\n`);
   for (const s of result.skipped) process.stderr.write(`would skip bound project ${s.dir}: ${s.why} - ${KEPT}\n`);
@@ -72,14 +104,17 @@ if (result.dryRun) {
   process.exit(0);
 }
 
-process.stdout.write(`deployed ${result.files} files -> ${result.to}\n`);
-if (result.pruned.length) process.stdout.write(`pruned ${result.pruned.length} retired file(s): ${result.pruned.join(', ')}\n`);
+process.stdout.write(result.files ? `deployed ${result.files} files -> ${result.to}\n` : `the kit is in its home already, and this install runs from there: ${result.to}\n`);
+if (result.pruned.length) process.stdout.write(`pruned ${result.pruned.length} file(s) the kit wrote and ships no more: ${result.pruned.join(', ')}\n`);
+sayKept();
 const setNames = new Set(result.skillSet);
 for (const location of result.skills.filter((l) => !setNames.has(path.basename(l)))) process.stdout.write(`skill -> ${location}\n`);
 const perRoot = new Map();
 for (const l of result.skills.filter((s) => setNames.has(path.basename(s)))) perRoot.set(path.dirname(l), (perRoot.get(path.dirname(l)) ?? 0) + 1);
 for (const [root, n] of perRoot) process.stdout.write(`skill set (${n} of ${result.skillSet.length}) -> ${root}\n`);
-for (const target of result.skillConflicts) process.stderr.write(`left ${target} as it is: ${leftBecause(target)}\n`);
+sayTakenOut();
+if (result.skillSetOff) process.stdout.write('skill set: off, as install.mjs --skill-set off said; --skill-set on installs it\n');
+sayLeft();
 if (result.bound) process.stdout.write(`bound into project -> ${result.bound}${result.boundSet.length ? ` (+ ${result.boundSet.length} set skills beside it)` : ''}\n`);
 // Every project bound earlier is refreshed too (ADR-0006, #328); one unbound by hand is forgotten,
 // one that cannot be seen or written is kept, and each is said.
@@ -115,5 +150,16 @@ A per-run research --transport flag does not configure doctor's chosen route.
 `);
 } else {
   process.stdout.write(`  1. ${installed('doctor.mjs')}  resolve the reported machine-role/config blockers before choosing collector or builder steps
+`);
+}
+
+// An upgrade over the rename that skipped its steps lost the role, the posture and the edit gate's mode without a word (F-24).
+const old = oldNameConfig();
+if (old) {
+  process.stdout.write(`
+${old.file} is this kit's configuration under its old name. Nothing reads it, so this machine
+runs on the defaults. Rename it to ${path.basename(configPath())}; the steps under "the kit is renamed Fetchproof" in the
+repository's CHANGELOG.md say what else to move.${old.again ? ` Or set its role, posture and edit gate mode again:
+  ${installed('install-hooks.mjs', old.again)}` : ''}
 `);
 }

@@ -212,7 +212,7 @@ owner's word, and that word approves **one head commit**:
    moved in between is refused rather than merged. Any mismatch or red result is a stop.
 
 The same rule holds on a collector and a builder; merging collects nothing. **On a builder**
-two more conditions hold before the merge summary is even sent:
+three more conditions hold before the merge summary is even sent:
 
 - no `fact-request` in the run folder is still open;
 - `preflight` reports no evidence older than its age limit for any `E-##` row a requirement
@@ -247,3 +247,6 @@ it, until every unknown its `why` names is `CLOSED`.
 
 The stages, their order, the Mandate replies, the self-correction rule and the stop
 conditions are the SKILL.md's. This file only tightens them where the kit's rules apply.
+
+Part of Fetchproof, under the PolyForm Shield License 1.0.0: https://polyformproject.org/licenses/shield/1.0.0
+Required Notice: Copyright Anatoli Stepenko (https://github.com/StepenkoAnatoli/Fetchproof)

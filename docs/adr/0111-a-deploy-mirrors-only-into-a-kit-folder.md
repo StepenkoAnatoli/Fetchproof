@@ -1,6 +1,6 @@
 # ADR-0111 — A deploy mirrors only into a folder that holds a kit
 
-- **Date:** 2026-10-01
+- **Date:** 2026-10-01 (amended 2026-12-25, below)
 - **Status:** accepted
 - **Area:** `lib/installer.mjs` (`deploy`, `mirrorRefusal`), `bin/install.mjs`
 
@@ -41,3 +41,16 @@ here with `notes.txt` reported as "pruned 1 retired file(s)").
 - **One marker file.** `lib/core.mjs` alone was the first version of this decision. A project of
   somebody's own with a `lib/core.mjs` was taken for a kit, and its other files would have been
   pruned; three kit file names together do not occur by accident.
+
+## Amendment, 2026-12-25 - a part-way install goes on, and the mirror removes only what the kit wrote
+
+Fable's review, 2026-12-24, F-28 and F-32 (ADR-0305). A first install that stopped part-way had not copied all three marker
+files. The second was refused, for files "the kit does not ship" that it did. And a folder that held the three was mirrored
+whatever else it held.
+
+- A fourth folder is let through: one whose every file is the kit's by its bytes. One other file refuses it, as before.
+- The mirror removes what the kit wrote and ships no more. A file the kit did not write is left and named.
+- A home that is a git checkout is refused where a file there is neither as the kit wrote it nor committed.
+
+A marker file written by every deploy stays rejected as what lets a folder through. The record that ADR-0305 has a deploy
+write says which files are the kit's, and a home without one is judged by a frozen list.

@@ -143,6 +143,15 @@ function scrubError(text) {
 }
 
 /**
+ * Why `topic`, given at `where`, is not used, `{ error, key }`, or null. One that holds a key this machine holds would send it in each
+ * search, and write it into the project's files, which are committed: the key is named and never quoted (`keyIn`; ADR-0306).
+ */
+export function keyInTopic(where, topic) {
+  const key = keyIn(topic, heldKeys());
+  return key && { error: `${where} holds the value of ${key.name}, a key this machine holds: nothing is sent or written. Take it out, and revoke that key where it was issued if it was committed or shared`, key: key.name };
+}
+
+/**
  * `resolveTopic(root, asked)` -> `{ topic }` to decompose, or `{ error }`.
  *
  * The project's topic is `research/plan.json`'s, which new-project writes. With no
@@ -157,8 +166,7 @@ function scrubError(text) {
  * request recorded as failed for good, under the help's last line, and another project's `--topic` was accepted and
  * collected for (round 5 of the phase-2 review of the locks, 2026-11-13, F2).
  *
- * A topic that holds a key this machine holds is `{ error, key }`, the key named and never quoted: each part of it is a search, and
- * the map is written under it and committed (`keyIn`; ADR-0306).
+ * A topic that holds a key this machine holds is `{ error, key }` (`keyInTopic`).
  */
 export function resolveTopic(root, asked) {
   const planFile = resolve(root, PATHS.plan);
@@ -180,8 +188,8 @@ export function resolveTopic(root, asked) {
     ? plan.topic.trim() : '';
   const given = typeof asked === 'string' ? asked.trim() : '';
   for (const [where, topic] of [['--topic', given], [`the topic in ${PATHS.plan}`, own]]) {
-    const key = keyIn(topic, heldKeys());
-    if (key) return { error: `${where} holds the value of ${key.name}, a key this machine holds: nothing is sent or written. Take it out, and revoke that key where it was issued if it was committed or shared`, key: key.name };
+    const held = keyInTopic(where, topic);
+    if (held) return held;
   }
   const same = (a, b) => a.replace(/\s+/g, ' ').toLowerCase() === b.replace(/\s+/g, ' ').toLowerCase();
   if (!given && !own) return { error: 'this project has no topic yet - pass --topic "<what is being researched>"' };

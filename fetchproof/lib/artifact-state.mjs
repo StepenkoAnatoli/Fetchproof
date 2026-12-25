@@ -72,7 +72,7 @@ function derive(root, { corpus = null, env = {}, context = null, legacyFormat = 
     blockingFindings = [{ code: 'preflight/unrunnable', message: `the gate could not run: ${err.message}`, remedy: null }];
   }
 
-  const handoff = verifyHandoff(root, { corpus: snapshot });
+  const handoff = verifyHandoff(root, { corpus: snapshot, packaged: true });
   const gatePass = Boolean(verdict?.pass) && blockingFindings.length === 0 && handoff.ok;
 
   // Review, derived.

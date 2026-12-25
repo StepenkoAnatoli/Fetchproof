@@ -1,6 +1,6 @@
 # ADR-0235 — A research/ the kit cannot look at is named, not read as no project: below the top level, in doctor, and in the commands that need a project
 
-- **Date:** 2026-11-09
+- **Date:** 2026-11-09 (amended 2026-12-25, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/gate.mjs` (`isProjectBelowTop`, `projectBelowTopState`,
   `stagedProjects`, `isGatedOrRefuse`), `fetchproof/bin/gate.mjs` (`projectsToJudge`, and what
@@ -145,3 +145,14 @@ Windows host has no such folder mode" holds of mode bits, not of access-control 
 - D3's edit-hook half (`onFailure`) lands: the edit gate's "cannot judge" gains a platform side, as
   ADR-0214's trigger says.
 - Another reader of research/ found passing in silence over a folder it could not read.
+
+## Amendment, 2026-12-25 - doctor asks whether the folder is a project before it blocks, records or names a git command
+
+Fable's review, 2026-12-24, F-88 and F-89. On a builder doctor reported two blockers in an empty folder, for a corpus that
+nobody had promised it. In any repository that sets its own `core.hooksPath`, as husky does, it wrote
+`research/overrides.log` and printed the command that turns that repository's hooks off.
+
+A folder is a project for doctor (`isProject`) where a gate marker is there or cannot be looked at, or where its AGENTS.md
+is the one new-project writes: a clone whose `research/` did not travel has no marker, and that is what the handoff check
+is for. Elsewhere each of the two is one line of information, with no record and no command. This narrows ADR-0236's
+decision 1. Rejected: any `research/` folder as the sign, since the name is common.

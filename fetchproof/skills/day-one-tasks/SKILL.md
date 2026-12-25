@@ -30,3 +30,6 @@ it on day one. Phase 2 starts by doing exactly that.
   its check has become an unlabeled gap.
 - A check that cannot run yet (no account, no access) stays a task, at the top, with
   what it blocks.
+
+Part of Fetchproof, under the PolyForm Shield License 1.0.0: https://polyformproject.org/licenses/shield/1.0.0
+Required Notice: Copyright Anatoli Stepenko (https://github.com/StepenkoAnatoli/Fetchproof)

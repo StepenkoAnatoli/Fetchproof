@@ -70,6 +70,25 @@ export const HIDDEN_EVIDENCE_REMEDY = [
 ].join('\n');
 
 /**
+ * The evidence table travelled with no row in it, beside captures the ledger records (`handoff-evidence-empty`): a merge that took the
+ * scaffold's table, or a tool that cut the rows. The same file pushed again is as empty, and no page is lost.
+ */
+export function emptyEvidenceRemedy() {
+  return [
+    `The captures travelled, and the rows of ${PATHS.evidence} that cite them are gone. Pushing sends the same`,
+    'table. Where the corpus is kept (the collector machine), this lists the commits that changed it:',
+    '',
+    `    git log --oneline -- ${PATHS.evidence}`,
+    '',
+    'Restore the table from the last one that held the rows, commit and push it, then pull here. Only if none',
+    'did, run the plan again there: a page of it whose capture is fresh is not fetched again, and gets a row',
+    'from that capture, under a new ID and with a Finding to rewrite:',
+    '',
+    `    ${kitCommand('research.mjs', '--plan research/plan.json')}`,
+  ].join('\n');
+}
+
+/**
  * The ledger is here, but captures on disk have no entry in it - it is empty, or short:
  * its entries were lost where the captures are. A torn last line that `doctor --fix-arity`
  * dropped leaves exactly this (Arena, 2026-09-28). The push remedy was printed for it, and
@@ -484,7 +503,7 @@ export function lineEndingRemedy(files = [], { isRepo = true, pinned = false, pr
  * `verifyHandoff(root, { corpus })` -> the report.
  *
  * Findings are named: handoff-ledger-missing, handoff-ledger-empty, handoff-evidence-missing,
- * handoff-evidence-unparsed, handoff-capture-missing, handoff-capture-unledgered,
+ * handoff-evidence-unparsed, handoff-evidence-empty, handoff-capture-missing, handoff-capture-unledgered,
  * handoff-capture-misspelled, handoff-chain-broken, plus one handoff-remedy.
  *
  * It checks integrity, not currency (ADR-0187): a corpus that arrived whole is OK however old
@@ -495,8 +514,11 @@ export function lineEndingRemedy(files = [], { isRepo = true, pinned = false, pr
  * Without a snapshot it reads one without sketches: a sketch serves the gate's corroboration
  * check alone, and this read sketched every capture of the corpus, the cost ADR-0220 took out of
  * verifyLedger's own read and left here (its Consequences).
+ *
+ * `packaged` is a corpus in a package, whose state says of one with no row that its collection failed
+ * (`COLLECTION_FAILED`): `handoff-evidence-empty` is not asked of it.
  */
-export function verifyHandoff(root, { corpus = null, now = new Date() } = {}) {
+export function verifyHandoff(root, { corpus = null, now = new Date(), packaged = false } = {}) {
   const snapshot = corpus ?? readCorpus(root, { sketches: false });
   const chain = snapshot.chain ?? verifyLedger(root, { corpus: snapshot });
   const findings = [];
@@ -552,6 +574,19 @@ export function verifyHandoff(root, { corpus = null, now = new Date() } = {}) {
         + `${hidden ?? 'rewritten or damaged in transit'}; nothing can be checked against it`,
       ...(hidden ? { kind: 'hidden' } : {}),
     });
+  } else if (!packaged && !snapshot.evidence.length) {
+    // The table with no row in it checks nothing the same way: a builder's EVIDENCE.md that a merge had resolved to the scaffold's was
+    // "handoff OK - 3 ledger entries, 0 evidence rows, every capture they cite on disk" (Fable's review, 2026-12-24, F-91). A project
+    // with nothing collected has no capture in its ledger, and rows somebody moved to a table of rejected pages still name theirs.
+    const captured = snapshot.ledger.entries.filter((entry) => entry.op === 'scrape' && entry.raw);
+    const text = readText(resolve(root, PATHS.evidence), '');
+    if (captured.length && !captured.some((entry) => text.includes(path.posix.basename(entry.raw)) || (entry.url && text.includes(entry.url)))) {
+      findings.push({
+        name: 'handoff-evidence-empty',
+        severity: 'fail',
+        detail: `${PATHS.evidence} holds its table and no row, and ${PATHS.ledger} records ${captured.length} capture(s) it does not name - the rows are gone, and nothing can be checked against them`,
+      });
+    }
   }
 
   // A capture the ledger names in another spelling is the chain's `raw-spelling` (ADR-0248).
@@ -637,6 +672,7 @@ export function verifyHandoff(root, { corpus = null, now = new Date() } = {}) {
   const travelled = findings.filter((f) => (f.name !== 'handoff-chain-broken' || (f.kind !== 'line-endings' && f.kind !== 'modified'))
     && f.name !== 'handoff-capture-unledgered'
     && f.name !== 'handoff-capture-misspelled'
+    && f.name !== 'handoff-evidence-empty'
     && !(f.name === 'handoff-evidence-unparsed' && f.kind === 'hidden')
     && !spellings.has(f)
     && !parseConsequences.has(f)
@@ -652,7 +688,7 @@ export function verifyHandoff(root, { corpus = null, now = new Date() } = {}) {
     lineEndings,
     altered,
     // "Something did not travel" is anything that is not a line-ending rewrite, a capture
-    // changed after its fetch, a capture named in two spellings, an evidence table a block hides, or a ledger that lost
+    // changed after its fetch, a capture named in two spellings, an evidence table a block hides or without a row, or a ledger that lost
     // entries here.
     didNotTravel: travelled.length > 0,
     ledgerLost,
@@ -823,6 +859,7 @@ export function handoffRemedy(report) {
   if (report.ledgerLost) parts.push(ledgerLostRemedy());
   if (report.misspelled?.length) parts.push(misspelledRemedy(report.misspelled, { repository: isRepo }));
   if (report.findings?.some((f) => f.name === 'handoff-evidence-unparsed' && f.kind === 'hidden')) parts.push(HIDDEN_EVIDENCE_REMEDY);
+  if (report.findings?.some((f) => f.name === 'handoff-evidence-empty')) parts.push(emptyEvidenceRemedy());
   for (const problem of report.ledgerUnparsed ?? []) {
     parts.push(problem.tail
       ? `${PATHS.ledger} line ${problem.line}: the last line is torn (an interrupted append): ${kitCommand('doctor.mjs', '--fix-arity')} drops it. Run handoff again after repair.`

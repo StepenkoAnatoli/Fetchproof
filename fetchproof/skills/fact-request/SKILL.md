@@ -94,3 +94,6 @@ Meanwhile: <what is being built that does not depend on it, or "stopped">
   failure this kit exists to prevent.
 - When handoff or preflight is what failed, the request says which check and quotes its
   output; that is the fact the collector needs.
+
+Part of Fetchproof, under the PolyForm Shield License 1.0.0: https://polyformproject.org/licenses/shield/1.0.0
+Required Notice: Copyright Anatoli Stepenko (https://github.com/StepenkoAnatoli/Fetchproof)

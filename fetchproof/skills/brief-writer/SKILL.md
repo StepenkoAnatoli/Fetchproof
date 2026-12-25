@@ -29,5 +29,8 @@ The brief is phase 1's deliverable and the only file phase 2 is required to read
 ## Rules
 
 - Re-running `brief.mjs` after an edit refuses without `--force`; `--force` keeps the old
-  one as `BRIEF.md.bak-<date>`.
+  one as `BRIEF.md.bak-<date>`: carry its two answers over into the new draft.
 - A claim not in `research/EVIDENCE.md` does not enter the brief.
+
+Part of Fetchproof, under the PolyForm Shield License 1.0.0: https://polyformproject.org/licenses/shield/1.0.0
+Required Notice: Copyright Anatoli Stepenko (https://github.com/StepenkoAnatoli/Fetchproof)

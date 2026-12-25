@@ -3,6 +3,7 @@
 
 import '../lib/require-node.mjs';
 import { parseFlags, refuseUnknownFlags, checkFlagValues, writeFailure, NAMED_RUN_REFUSALS } from '../lib/core.mjs';
+import { isProject } from '../lib/gate.mjs';
 import { installCommitGate, installEditGate, uninstall, settingsState, ON_FAILURE_SINCE } from '../lib/installer.mjs';
 import { saveConfig, loadConfig, machineRole, ROLES, EDIT_GATE_MODES, editApproval, kitHome, posture, shownHooksPath } from '../lib/machine.mjs';
 import { printableLine } from '../lib/render.mjs';
@@ -30,7 +31,8 @@ if (flags.help) {
   --fail-closed        write "failOpen": false to the machine config; the commit hook then
                        blocks a commit the gate cannot judge, too
   --fail-open          restore the default
-  --uninstall          restore the machine to its pre-install state
+  --uninstall          remove the two gates, and set core.hooksPath back to what it was. The kit,
+                       its skills, the machine config and the install record stay
 
 The role is machine state, not project state: the same clone keeps one shape on both
 boxes. A builder must not collect, and its collection CLIs refuse before any adapter.
@@ -122,8 +124,9 @@ try {
     if (result.ok && result.displaced) {
       const worktree = result.displaced.scope === 'worktree';
       process.stderr.write(`commit gate: this repository sets core.hooksPath=${printableLine(shownHooksPath(result.displaced.local))}${worktree ? ' for this worktree' : ''}, which displaces the gate here `
-        + '(husky does this) - the gate runs in every other repository on this machine. '
-        + (worktree ? 'To gate this one too: git config --worktree --unset core.hooksPath\n' : 'To gate this one too: git config --local --unset core.hooksPath\n'));
+        + '(husky does this) - the gate runs in every other repository on this machine'
+        + (!isProject(result.displaced.cwd) ? '\n' : worktree ? '. To gate this one too: git config --worktree --unset core.hooksPath\n'
+          : '. To gate this one too: git config --local --unset core.hooksPath\n'));
     }
   }
 

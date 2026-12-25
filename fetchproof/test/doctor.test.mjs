@@ -6,7 +6,8 @@ import { test, describe, assert, makePassingProject, makeProject, corrupt, tempD
 import { TESTED_CLI_VERSION, resolveProgramPath } from '../lib/firecrawl.mjs';
 import * as firecrawlLib from '../lib/firecrawl.mjs';
 import { probeFirecrawl } from '../lib/transport.mjs';
-import { PATHS, resolve, readText, writeText, readJson } from '../lib/core.mjs';
+import { PATHS, resolve, readText, writeText, readJson, sha256 } from '../lib/core.mjs';
+import { RECORD, SKILLS_REVISION } from '../lib/shipped.mjs';
 import { runDoctor, machineHealth, gateHealth, editGateState, scanForSecrets } from '../lib/doctor.mjs';
 import * as doctorLib from '../lib/doctor.mjs';
 import { installEditGate, removeEditGate, installCommitGate, removeCommitGate, settingsState, retiredRepairNote, MATCHER } from '../lib/installer.mjs';
@@ -664,6 +665,27 @@ test('doctor records a repository-local core.hooksPath once, and again only when
   run();
   assert.deepEqual(recorded(), ['local-hooks-path .husky', 'local-hooks-path .lefthook', 'local-hooks-path .husky'],
     'each change of the value is recorded once');
+});
+
+// Fable's review, 2026-12-24, F-88 and F-89: on a builder an empty folder had two blockers, for a corpus nobody had promised it, and a
+// repository that sets its own hooks folder, as husky does, got a research/overrides.log of the kit's and the command that turns it off.
+test('in a folder that is no project doctor names no blocker of a project\'s, writes no record and gives no command that changes git', () => {
+  requireGit('a repository-local core.hooksPath');
+  const { dir, env: machineEnv } = machine({ config: { role: 'builder' } });
+  const env = { ...machineEnv, GIT_CONFIG_GLOBAL: path.join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
+  const root = tempDir('fp-no-project-');
+  for (const args of [fixtureInitArgs(), ['config', '--local', 'core.hooksPath', '.husky']]) {
+    assert.equal(spawnSync('git', args, { cwd: root, env, windowsHide: true }).status, 0);
+  }
+  const ask = () => runDoctor(root, { env, gitPaths: { env, cwd: root }, probe: READY }).findings.filter((f) => /^(?:handoff|gate-local)/.test(f.name));
+  assert.deepEqual(ask().map((f) => [f.severity, f.name, f.fix]), [['info', 'gate-local-override', undefined], ['info', 'handoff', undefined]]);
+  assert.deepEqual(fs.readdirSync(root), ['.git'], 'doctor wrote into a folder that is no project');
+  // A clone whose research/ did not travel has no gate marker, and the AGENTS.md new-project wrote: there it is all said.
+  fs.copyFileSync(path.join(KIT_ROOT, 'template', 'AGENTS.md'), path.join(root, 'AGENTS.md'));
+  const project = ask();
+  assert.equal(find(project, 'gate-local-override').fix, 'git config --local --unset core.hooksPath');
+  assert.equal(find(project, 'handoff-ledger-missing').severity, 'fail');
+  assert.match(readText(resolve(root, PATHS.overrides)) ?? '', /local-hooks-path/);
 });
 
 // The phase-2 review of the tests and harness, round 8, 2026-12-24, finding 3: doctor asked git about the project with the
@@ -1460,11 +1482,13 @@ test('doctor names a registration an older kit wrote, which an update keeps, as 
 
 test('gateHealth names an absent commit gate and the command that installs it', () => {
   const dir = makeProject();
-  const { env } = machine({ settings: {} });
-  const findings = gateHealth(dir, { env, gitPaths: { cwd: dir }, record: false });
-  const commit = find(findings, 'gate-commit');
-  assert.ok(['warn', 'pass', 'fail'].includes(commit.severity));
-  if (commit.severity === 'warn') assert.match(commit.fix, /install-hooks\.mjs/);
+  // With a git that reads no config of this host, the answer is one. The test took any severity there is, and looked at the fix
+  // of a warning alone, so a doctor that passed an absent gate kept it green (Fable's review, 2026-12-24, F-128).
+  const m = machine({ settings: {} });
+  const env = { ...m.env, GIT_CONFIG_GLOBAL: path.join(m.dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
+  const commit = find(gateHealth(dir, { env, gitPaths: { env, cwd: dir }, record: false }), 'gate-commit');
+  assert.equal(commit.severity, 'warn', commit.detail);
+  assert.match(commit.fix, /install-hooks\.mjs/);
 });
 
 // #309 (2026-10-13): from a project below its repository's root, doctor said "gate-commit pass"
@@ -1760,9 +1784,13 @@ test('install-hooks makes all three judging hooks executable', () => {
 
 // --- deploy mirrors, it does not merge --------------------------------------------
 
-/** The files every kit version has shipped, so a fixture reads as an earlier deployment. */
-function asEarlierKit(dir) {
-  for (const rel of ['bin/gate.mjs', 'bin/preflight.mjs']) writeText(path.join(dir, ...rel.split('/')), '// an earlier kit\n');
+/** An earlier version of the kit, installed at `target`: the files every version has shipped, and `files`, `{ rel: text }`. */
+async function installEarlier(target, files, env) {
+  const { deploy } = await import('../lib/installer.mjs');
+  const source = tempDir('fetchproof-earlier-');
+  const shipped = Object.fromEntries(['lib/core.mjs', 'bin/gate.mjs', 'bin/preflight.mjs'].map((rel) => [rel, '// an earlier kit\n']));
+  for (const [rel, text] of Object.entries({ ...shipped, ...files })) writeText(path.join(source, ...rel.split('/')), text);
+  assert.equal(deploy({ from: source, kitHome: target, env }).ok, true);
 }
 
 test('deploy MIRRORS: a file the source no longer ships is removed from the deployed tree', async () => {
@@ -1774,13 +1802,12 @@ test('deploy MIRRORS: a file the source no longer ships is removed from the depl
   writeText(path.join(source, 'recipes', 'kept.md'), '# kept\n');
 
   // The deployed tree still holds a previous version's files.
-  writeText(path.join(target, 'lib', 'core.mjs'), 'export const a = 0;\n');
-  writeText(path.join(target, 'lib', 'release-validator.mjs'), 'export const old = true;\n');
-  writeText(path.join(target, 'recipes', 'retired-recipe.md'), '# from a kit that was replaced\n');
-  writeText(path.join(target, 'schemas', 'old.schema.json'), '{}\n');
-  asEarlierKit(target);
-
-  const { env } = { env: { ...process.env, FETCHPROOF_INSTALL_STATE: path.join(target, 'install.json') } };
+  const env = { ...process.env, FETCHPROOF_CONFIG: path.join(tempDir(), 'absent.json'), FETCHPROOF_INSTALL_STATE: path.join(tempDir(), 'install.json') };
+  await installEarlier(target, {
+    'lib/release-validator.mjs': 'export const old = true;\n',
+    'recipes/retired-recipe.md': '# from a kit that was replaced\n',
+    'schemas/old/old.schema.json': '{}\n',
+  }, env);
   const result = deploy({ from: source, kitHome: target, env });
 
   assert.equal(fs.existsSync(path.join(target, 'lib', 'release-validator.mjs')), false,
@@ -1810,14 +1837,13 @@ test('deploy --dry-run names exactly what a real deploy would prune, and nothing
     'nothing is deployed there, so nothing would be pruned');
 
   const stale = tempDir('fetchproof-dst-');
-  writeText(path.join(stale, 'lib', 'core.mjs'), 'export const a = 0;\n');
-  writeText(path.join(stale, 'lib', 'gone.mjs'), 'old\n');
+  await installEarlier(stale, { 'lib/gone.mjs': 'old\n' }, env);
   writeText(path.join(stale, ...RETIRED_KIT_FILES[0].split('/')), 'retired\n');
-  asEarlierKit(stale);
   const preview = deploy({ from: source, kitHome: stale, env, dryRun: true }).prune.sort();
   assert.ok(fs.existsSync(path.join(stale, 'lib', 'gone.mjs')), 'a dry run removes nothing');
   const real = deploy({ from: source, kitHome: stale, env }).pruned.sort();
   assert.deepEqual(preview, real, 'the preview and the deploy disagree about what is pruned');
+  assert.ok(real.includes('lib/gone.mjs') && real.includes(RETIRED_KIT_FILES[0]), `${real}`);
 });
 
 // Found 2026-10-01 (break-test, PR #182): the mirror removes whatever the kit does not ship, and
@@ -1859,9 +1885,7 @@ test('deploy refuses to mirror into a folder of other files, and touches nothing
     assert.equal(deploy({ from: source, kitHome: target, env }).ok, true, `${target} was refused`);
   }
   const earlier = tempDir('fetchproof-old-');
-  writeText(path.join(earlier, 'lib', 'core.mjs'), 'export const a = 0;\n');
-  writeText(path.join(earlier, 'lib', 'gone.mjs'), 'old\n');
-  asEarlierKit(earlier);
+  await installEarlier(earlier, { 'lib/gone.mjs': 'old\n' }, env);
   assert.equal(deploy({ from: source, kitHome: earlier, env }).ok, true, 'an earlier deployment was refused');
   assert.equal(fs.existsSync(path.join(earlier, 'lib', 'gone.mjs')), false, 'and is still mirrored');
 });
@@ -1938,7 +1962,8 @@ test('a stale install record does not vouch for a reused folder that holds none 
   const repaired = deploy({ from: source, kitHome: damaged, env });
   assert.equal(repaired.ok, true, repaired.refused);
   assert.ok(fs.existsSync(path.join(damaged, 'bin', 'gate.mjs')), 'the lost marker was not restored');
-  assert.deepEqual(repaired.pruned, ['lib/left-behind.mjs']);
+  // A file the kit did not write is no file it retired (ADR-0305).
+  assert.deepEqual([repaired.pruned, repaired.left], [[], [{ dir: damaged, files: ['lib/left-behind.mjs'] }]]);
 });
 
 test('deploy does NOT mirror a skill root - it holds other people\'s skills too', async () => {
@@ -1984,12 +2009,13 @@ async function deployed({ stale = false, missing = false, orphan = false, skillS
     // kitHome, and a fixture that put it within would report it as an orphan forever.
     FETCHPROOF_INSTALL_STATE: path.join(tempDir('fetchproof-drift-state-'), 'install.json'),
   };
+  if (orphan) writeText(path.join(source, 'lib', 'left-behind.mjs'), 'export const old = 1;\n');
   deploy({ from: source, kitHome: target, env });
 
   // Now the source moves on, or the deployment is damaged, which is the same thing.
   if (stale) writeText(path.join(source, 'lib', 'core.mjs'), 'export const a = 2;\n');
   if (missing) writeText(path.join(source, 'lib', 'brand-new.mjs'), 'export const b = 1;\n');
-  if (orphan) writeText(path.join(target, 'lib', 'left-behind.mjs'), 'export const old = 1;\n');
+  if (orphan) fs.rmSync(path.join(source, 'lib', 'left-behind.mjs'));
   if (skillStale) writeText(path.join(source, 'skill', 'SKILL.md'), '# research-first\n\n3. Register your prior.\n4. Collect.\n');
 
   return { source, target, env, drift: () => deployedDrift({ from: source, kitHome: target, env }) };
@@ -2017,10 +2043,12 @@ test('doctor sees a deployment that is merely RECORDED, not current', async () =
 });
 
 test('a file the deployment kept and the source no longer ships is reported as orphaned', async () => {
-  const { drift } = await deployed({ orphan: true });
+  const { drift, target } = await deployed({ orphan: true });
+  // One the kit never wrote is the operator's: an install leaves it, so it is no drift (ADR-0305).
+  writeText(path.join(target, 'lib', 'mine.mjs'), 'export const mine = 1;\n');
   const d = drift();
   assert.deepEqual(d.kit.extra, ['lib/left-behind.mjs']);
-  assert.ok(d.drifted > 0);
+  assert.equal(d.drifted, 1);
 });
 
 test('a stale SKILL is reported on its own, because that is what an agent reads', async () => {
@@ -2075,14 +2103,25 @@ test('doctor inside a bound project compares the project\'s copy and names it wh
   const projectSkill = (report) => report.findings.filter((x) => x.name === 'skill').find((x) => x.detail.includes(project));
 
   bind();
-  const current = projectSkill(runDoctor(project, { env: gitEnv, gitPaths: { env: gitEnv }, probe: READY, record: false }));
-  assert.equal(current?.severity, 'pass', 'a bound copy that matches this tree was not reported');
+  const ask = () => projectSkill(runDoctor(project, { env: gitEnv, gitPaths: { env: gitEnv }, probe: READY, record: false }));
+  assert.equal(ask()?.severity, 'pass', 'a bound copy that matches this tree was not reported');
 
-  fs.appendFileSync(path.join(skills, 'research-first', 'SKILL.md'), 'edited again\n');
-  const stale = projectSkill(runDoctor(project, { env: gitEnv, gitPaths: { env: gitEnv }, probe: READY, record: false }));
-  assert.equal(stale?.severity, 'warn', 'the project\'s differing copy was not looked at');
-  assert.ok(stale.detail.includes(path.join(skills, 'research-first')), 'the stale copy is not named by path');
-  assert.match(stale.fix, /install\.mjs.* --into \./);
+  // Another version of the kit's, by the record a kit keeps beside the skills it wrote (ADR-0305): an older one an install would update,
+  // and one of a newer kit, which it would leave. Then one the project edited since, which it would leave too.
+  const says = [
+    [{ revision: SKILLS_REVISION, text: 'another version\n' }, /, and STALE: /, /install\.mjs.* --into \.$/],
+    [{ revision: SKILLS_REVISION + 1, text: 'another version\n' }, /was written by a newer kit than this one/, /^update the kit on this machine$/],
+    [{ revision: SKILLS_REVISION, text: 'another version, edited here\n' }, /was edited since the kit wrote it/, /^to take the kit's, rename or remove .+install\.mjs.* --into \.$/],
+  ];
+  for (const [{ revision, text }, detail, fix] of says) {
+    writeText(path.join(skills, 'research-first', 'SKILL.md'), text);
+    writeText(path.join(skills, RECORD), JSON.stringify({ skills: { 'research-first': { revision, files: { 'SKILL.md': sha256('another version\n').slice(0, 12) } } } }));
+    const found = ask();
+    assert.equal(found?.severity, 'warn', 'the project\'s differing copy was not looked at');
+    assert.ok(found.detail.includes(path.join(skills, 'research-first')), 'the stale copy is not named by path');
+    assert.match(found.detail, detail);
+    assert.match(found.fix, fix);
+  }
 
   // An edited personal copy is one an install leaves, not a stale one it would refresh (the review from six points of view, 2026-12-24, F-13).
   const personal = path.join(dir, 'personal');
@@ -2439,6 +2478,29 @@ test('a Firecrawl status check stopped at its deadline is named so, never "not a
   assert.equal(find(builder, 'transport').severity, 'info');
 });
 
+// Fable's review, 2026-12-24, F-24: the kit's config was renamed with the kit, and an upgrade that skipped the CHANGELOG's steps made a
+// builder a collector, and both gates softer than their operator had set them, without a word.
+test('a machine config under the kit\'s old name is named, with the command that sets what it said again', () => {
+  const { dir, env: given } = machine();
+  const env = { ...given, FETCHPROOF_CONFIG: path.join(dir, 'config', 'fetchproof.config.json') };
+  const old = path.join(dir, 'config', 'research-kit.config.json');
+  const said = () => machineHealth({ env, probe: READY }).filter((f) => f.name === 'machine-config' && f.severity !== 'pass');
+  assert.deepEqual(said(), []);
+  for (const [config, again] of [
+    [{ role: 'builder', failOpen: false, editGate: { mode: 'hard-block' } }, /install-hooks\.mjs"? --role builder --fail-closed --mode hard-block$/],
+    [{ role: 'collector' }, /^rename it to /],
+  ]) {
+    writeText(old, JSON.stringify(config));
+    const [found, ...more] = said();
+    assert.deepEqual([found?.severity, more], ['warn', []]);
+    assert.ok(found.detail.startsWith(`${old} is this kit's configuration under its old name, and nothing reads it`), found.detail);
+    assert.match(found.fix, again);
+  }
+  // Renamed, or set again, there is nothing to say.
+  writeText(env.FETCHPROOF_CONFIG, '{}');
+  assert.deepEqual(said(), []);
+});
+
 test('doctor reports the Node line: supported, odd and short-lived, or below the floor', () => {
   assert.equal(find(nodeFindings('24.21.0'), 'node').severity, 'pass');
   const odd = find(nodeFindings('25.9.0'), 'node');
@@ -2708,8 +2770,7 @@ test('an install state another program will not let the installer read is never 
   const source = tempDir('fetchproof-src-');
   writeText(path.join(source, 'lib', 'core.mjs'), 'export const a = 1;\n');
   const target = tempDir('fetchproof-dst-');
-  writeText(path.join(target, 'lib', 'core.mjs'), 'export const a = 0;\n');
-  asEarlierKit(target);
+  await installEarlier(target, { 'lib/core.mjs': 'export const a = 0;\n' }, machine().env);
   const deployed = () => fs.readdirSync(target, { recursive: true }).sort().map((rel) => [rel, fs.statSync(path.join(target, rel)).isFile() ? fs.readFileSync(path.join(target, rel), 'utf8') : '']);
   const kept = deployed();
   const hooks = get('core.hooksPath');
@@ -2774,8 +2835,7 @@ test('an install state that does not parse is never written back: install, unins
       const source = tempDir('fetchproof-src-');
       writeText(path.join(source, 'lib', 'core.mjs'), 'export const a = 1;\n');
       const target = tempDir('fetchproof-dst-');
-      writeText(path.join(target, 'lib', 'core.mjs'), 'export const a = 0;\n');
-      asEarlierKit(target);
+      await installEarlier(target, { 'lib/core.mjs': 'export const a = 0;\n' }, machine().env);
       deployed = () => fs.readdirSync(target, { recursive: true }).sort().map((rel) => [rel, fs.statSync(path.join(target, rel)).isFile() ? fs.readFileSync(path.join(target, rel), 'utf8') : '']);
       kept = deployed();
       runs.push(['deploy', () => deploy({ from: source, kitHome: target, env })], ['deploy --dry-run', () => deploy({ from: source, kitHome: target, env, dryRun: true })]);
@@ -2948,16 +3008,22 @@ test('install-hooks reports a repository-local core.hooksPath that displaces the
   const home = path.join(tempDir('fp-home-'), 'home');
   fs.mkdirSync(path.join(home, '.agents'), { recursive: true });
   fs.symlinkSync(KIT_ROOT, path.join(home, '.agents', 'fetchproof'), 'junction');
-  const cli = spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'install-hooks.mjs'), '--git-only', '--dry-run'], {
+  const inRepo = () => spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'install-hooks.mjs'), '--git-only', '--dry-run'], {
     cwd: repo, encoding: 'utf8', timeout: 60_000,
     env: { ...gitPaths.env, HOME: home, USERPROFILE: home, FETCHPROOF_CONFIG: env.FETCHPROOF_CONFIG, FETCHPROOF_INSTALL_STATE: env.FETCHPROOF_INSTALL_STATE },
   });
+  // Where the folder is no project of the kit's there is nothing to gate, and that command turns the repository's own hooks off (with F-89, 2026-12-25).
+  const other = inRepo();
+  assert.match(other.stderr, /this repository sets core\.hooksPath=\.husky.* on this machine$/m, `the CLI did not say it: ${other.stderr}`);
+  assert.doesNotMatch(other.stderr, /--unset/, 'a repository with nothing to gate was given the command that turns its hooks off');
+  writeText(path.join(repo, 'research', 'plan.json'), '{}\n');
+  const cli = inRepo();
   assert.equal(cli.status, 0, `${cli.stdout}\n${cli.stderr}`);
   assert.match(cli.stdout, /would set core\.hooksPath=/);
   assert.match(cli.stderr, /this repository sets core\.hooksPath=\.husky/, `the CLI did not say it: ${cli.stderr}`);
   assert.match(cli.stderr, /displaces/);
   assert.match(cli.stderr, /git config --local --unset core\.hooksPath/, 'the remedy was not named');
-});
+}, { periods: 2 });
 
 // Found 2026-09-27: with the kit not deployed, install-hooks refused the commit gate but
 // registered the edit gate anyway, as `node <kit>/hooks/edit-gate.mjs` - a file that did not

@@ -1,8 +1,10 @@
 // ADR-0006: --into binds only a project, and refusal precedes every deployment write.
+// ADR-0305: a file the kit did not write, or that was changed since, is left and named in every folder an install writes.
 import { spawnSync } from 'node:child_process';
-import { test, describe, assert, tempDir, fs, path, KIT_ROOT, requireSymlink } from './harness.mjs';
-import { writeText } from '../lib/core.mjs';
-import { deploy, deployedDrift, driftNote } from '../lib/installer.mjs';
+import { test, describe, assert, tempDir, fs, path, KIT_ROOT, requireGit, requireSymlink, fixtureCommitArgs, fixtureInitArgs } from './harness.mjs';
+import { sha256, today, writeText } from '../lib/core.mjs';
+import { boundDrift, deploy, deployedDrift, driftNote } from '../lib/installer.mjs';
+import { RECORD } from '../lib/shipped.mjs';
 
 describe('installer project guard');
 
@@ -19,20 +21,17 @@ function fixture() {
   writeText(path.join(from, 'skill', 'SKILL.md'), '# new research-first\n');
   // The files every kit ships (ADR-0111), so a deployment of this source is a kit folder.
   for (const rel of ['lib/core.mjs', 'bin/gate.mjs', 'bin/preflight.mjs']) writeText(path.join(from, ...rel.split('/')), '// fixture kit\n');
-  writeText(path.join(kitHome, 'README.md'), '# old kit\n');
-  writeText(path.join(kitHome, 'bin', 'gate.mjs'), '// old kit\n');
-  writeText(path.join(kitHome, 'orphan.txt'), 'must not be pruned on refusal\n');
-  // As an older install left them: the personal copy is the deployed kit's own, and no hash of it is recorded.
-  for (const skill of [path.join(kitHome, 'skill'), path.join(personal, 'research-first')]) writeText(path.join(skill, 'SKILL.md'), '# old personal skill\n');
   writeText(path.join(into, 'notes.txt'), 'unrelated folder\n');
-  // A recorded deployment that still holds a kit file permits mirroring (ADR-0111, #327): an
-  // unrelated kit-home refusal must not accidentally hide the missing project guard.
-  writeText(state, JSON.stringify({ kitHome, skills: [], bound: '' }) + '\n');
   writeText(config, JSON.stringify({ skillRoots: [personal] }) + '\n');
   const env = {
     ...process.env, HOME: home, USERPROFILE: home, APPDATA: home,
     FETCHPROOF_HOME: kitHome, FETCHPROOF_CONFIG: config, FETCHPROOF_INSTALL_STATE: state,
   };
+  // An older version of the kit is installed, one file of which this one ships no more.
+  const old = path.join(home, 'old-source');
+  for (const rel of ['README.md', 'lib/core.mjs', 'bin/gate.mjs', 'bin/preflight.mjs', 'orphan.txt']) writeText(path.join(old, ...rel.split('/')), `// old kit, ${rel}\n`);
+  writeText(path.join(old, 'skill', 'SKILL.md'), '# old personal skill\n');
+  assert.equal(deploy({ from: old, kitHome, env }).ok, true);
   return { from, kitHome, personal, into, state, home, env };
 }
 
@@ -121,20 +120,19 @@ test('each ADR-0006 marker permits binding, including a .git file, and no --into
 });
 
 // The review from six points of view (2026-12-24), F-13: an install wrote over an edited personal research-first without a word, where it
-// leaves and names an edited set skill. It has the set's rule now (ADR-0146, amended), and a copy nobody edited is still updated: by the
-// deployed kit's own skill where an older install recorded no hash of it, and by the hash from then on.
-test('an edited personal research-first is left and named, and one nobody edited is updated, its hash recorded or not', () => {
+// leaves and names an edited set skill. It has the set's rule now (ADR-0146, amended), and a copy nobody edited is still updated: by its
+// folder's record, and where an older kit wrote it, which kept none, by the hash that kit's install state holds, or by the deployed kit's
+// own skill (ADR-0305).
+test('an edited personal research-first is left and named, and one nobody edited is updated, its folder\'s record there or not', () => {
   const f = { ...fixture(), into: '' };
   const copy = path.join(f.personal, 'research-first');
   const read = () => fs.readFileSync(path.join(copy, 'SKILL.md'), 'utf8');
-  const recorded = () => JSON.parse(fs.readFileSync(f.state, 'utf8')).skillSetHashes?.[path.resolve(copy)];
   const edited = '# old personal skill\nmy own line\n';
   writeText(path.join(copy, 'SKILL.md'), edited);
   for (const dryRun of [true, false]) {
     assert.deepEqual(deploy({ ...f, dryRun }).skillConflicts, [copy], `dryRun=${dryRun}: the edited copy is not named`);
     assert.equal(read(), edited, `dryRun=${dryRun}: the edited copy was written over`);
   }
-  assert.equal(recorded(), undefined, 'the operator\'s copy was recorded as the kit\'s');
   const drift = deployedDrift(f);
   assert.equal(drift.skills.find((s) => s.location === copy).left, true);
   assert.equal(drift.drifted, 0, 'a copy an install leaves is counted as drift an install would end');
@@ -144,24 +142,30 @@ test('an edited personal research-first is left and named, and one nobody edited
   fs.renameSync(copy, `${copy}-mine`);
   assert.deepEqual(deploy(f).skillConflicts, []);
   assert.equal(read(), '# new research-first\n');
-  // By the hash alone: the deployed kit's skill is another.
+  // By the record alone: the deployed kit's skill is another.
   writeText(path.join(f.from, 'skill', 'SKILL.md'), '# research-first v2\n');
   writeText(path.join(f.kitHome, 'skill', 'SKILL.md'), '# a kit put there another way\n');
   assert.equal(deployedDrift(f).skills.find((s) => s.location === copy).left, false);
   assert.deepEqual(deploy(f).skillConflicts, []);
   assert.equal(read(), '# research-first v2\n', 'a copy nobody edited was not updated');
-  // A copy deployed with a kit that stood elsewhere, no hash recorded: by the home the record names.
+  // Written by an older kit, so with no record: by the hash the install state holds, by the kit the state names, and by the one deployed.
   const elsewhere = path.join(f.home, 'the-kit-before');
   writeText(path.join(elsewhere, 'skill', 'SKILL.md'), '# from the kit before\n');
-  writeText(path.join(copy, 'SKILL.md'), '# from the kit before\n');
-  writeText(f.state, JSON.stringify({ kitHome: elsewhere, skills: [] }));
-  assert.deepEqual(deploy(f).skillConflicts, []);
-  assert.equal(read(), '# research-first v2\n');
-  // And with the record gone, by the kit that is there.
+  const known = [
+    ['# hashed by an older kit\n', (text) => ({ skillSetHashes: { [path.resolve(copy)]: sha256(text) } })],
+    ['# from the kit before\n', () => ({ kitHome: elsewhere })],
+    ['# research-first v2\n', () => ({})],
+  ];
   writeText(path.join(f.from, 'skill', 'SKILL.md'), '# research-first v3\n');
-  writeText(f.state, JSON.stringify({ skills: [] }));
-  assert.deepEqual(deploy(f).skillConflicts, []);
-  assert.equal(read(), '# research-first v3\n');
+  for (const [text, state] of known) {
+    writeText(path.join(f.kitHome, 'skill', 'SKILL.md'), '# research-first v2\n');
+    writeText(path.join(copy, 'SKILL.md'), text);
+    fs.rmSync(path.join(f.personal, RECORD), { force: true });
+    writeText(f.state, JSON.stringify({ skills: [], ...state(text) }));
+    assert.deepEqual(deploy(f).skillConflicts, [], `${text.trim()}: a copy an older kit wrote is called edited`);
+    assert.equal(read(), '# research-first v3\n');
+    assert.equal(JSON.parse(fs.readFileSync(f.state, 'utf8')).skillSetHashes, undefined, 'what the kit wrote is recorded in two places');
+  }
   // One that cannot be read is no edit, and refuses the deploy before anything is written.
   fs.renameSync(path.join(copy, 'SKILL.md'), path.join(copy, 'SKILL.old.md'));
   fs.mkdirSync(path.join(copy, 'SKILL.md'));
@@ -175,13 +179,22 @@ test('an edited personal research-first is left and named, and one nobody edited
   assert.deepEqual(deploymentState(f), before);
 });
 
-test('install says of an edited personal research-first what it says of a set skill, not to bind a project', () => {
+test('install says of an edited personal research-first what it says of a set skill, not to bind a project, and names each file it would keep or leave', () => {
   const f = fixture();
   writeText(path.join(f.personal, 'research-first', 'SKILL.md'), '# mine\n');
-  const said = spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'install.mjs'), '--dry-run'], { cwd: f.home, env: f.env, encoding: 'utf8', timeout: 30_000, windowsHide: true });
+  writeText(path.join(f.personal, 'gap-audit', 'SKILL.md'), '# mine too\n');
+  writeText(path.join(f.kitHome, 'lib', 'core.mjs'), '// mine\n');
+  writeText(path.join(f.kitHome, 'notes.txt'), 'mine\n');
+  const said = spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'install.mjs'), '--dry-run', '--skill-set', 'off'],
+    { cwd: f.home, env: f.env, encoding: 'utf8', timeout: 30_000, windowsHide: true });
   assert.equal(said.status, 0, said.stderr);
-  assert.ok(said.stderr.includes(`would leave ${path.join(f.personal, 'research-first')} as it is: a skill of the same name that is not the kit's, or the kit's `
-    + "copy edited since it was deployed. Rename or remove it, then run install again, to get the kit's."), said.stderr);
+  const why = "as it is: a skill of the same name that is not the kit's, or the kit's copy edited since it was deployed.";
+  for (const line of [
+    `would leave ${path.join(f.personal, 'research-first')} ${why} Rename or remove it, then run install again, to get the kit's.`,
+    `would leave ${path.join(f.personal, 'gap-audit')} ${why} Remove it yourself if you do not want it.`,
+    `would copy 1 file(s) changed since the kit wrote them to ${path.resolve(f.kitHome)}.bak-${today()}, and would replace them: lib/core.mjs`,
+    `would leave 1 file(s) in ${f.kitHome} as they are: the kit did not write them, or they were changed since: notes.txt`,
+  ]) assert.ok(said.stderr.split('\n').includes(line), `${line}\n--- in\n${said.stderr}`);
 });
 
 // #328: ADR-0006 says re-running install.mjs updates every bound copy. A plain re-run updated the
@@ -196,7 +209,7 @@ function projectsIn(f, names) {
   });
 }
 
-test('a plain reinstall refreshes every bound project and leaves the copies a project edited', () => {
+test('a plain reinstall refreshes every bound project and leaves the copies a project edited, and so does --into', () => {
   const f = fixture();
   writeText(path.join(f.from, 'skills', 'demo', 'SKILL.md'), '# demo v1\n');
   const [one, two, edited, unbound, gone] = projectsIn(f, ['one', 'two', 'edited', 'unbound', 'gone']);
@@ -243,10 +256,14 @@ test('a plain reinstall refreshes every bound project and leaves the copies a pr
   assert.deepEqual(recorded().boundProjects, [one, two, edited, offline].map((p) => bound(p)), 'a dropped project was kept, or one it could not reach was dropped');
   assert.equal(recorded().bound, bound(offline));
 
-  // An explicit --into still replaces the copy the project edited: the operator asked for it.
-  assert.equal(deploy({ ...f, into: edited }).ok, true);
-  assert.equal(readSkill(edited, 'research-first'), '# research-first v2\n');
+  // An explicit --into leaves the copy the project edited too, and names it (ADR-0305); it writes the kit's where that is moved away.
+  const again = deploy({ ...f, into: edited });
+  assert.deepEqual([again.ok, again.bound, again.skillConflicts.includes(bound(edited))], [true, '', true]);
+  assert.equal(readSkill(edited, 'research-first'), '# research-first, as this project wrote it\n', '--into wrote over the copy the project edited');
   assert.equal(recorded().bound, bound(edited));
+  fs.renameSync(bound(edited), `${bound(edited)}-ours`);
+  assert.equal(deploy({ ...f, into: edited }).bound, bound(edited));
+  assert.equal(readSkill(edited, 'research-first'), '# research-first v2\n');
 
   // The CLI says what it refreshed, dropped and skipped (it deploys this repository's kit).
   fs.rmSync(bound(two), { recursive: true, force: true });
@@ -308,10 +325,21 @@ test('a bound copy the kit cannot read is reported as failed with the reason, no
   assert.ok(JSON.parse(fs.readFileSync(f.state, 'utf8')).boundProjects.includes(bound(unreadable)));
 });
 
+/** `fs.copyFileSync` refused for each target `refuses` holds for, as a full disk or a file another program holds refuses it, while `run` runs. */
+function copyRefused(refuses, run) {
+  const real = fs.copyFileSync;
+  fs.copyFileSync = (from, to, ...rest) => {
+    if (refuses(String(to))) throw Object.assign(new Error(`EACCES: permission denied, copyfile '${from}' -> '${to}'`), { code: 'EACCES' });
+    return real(from, to, ...rest);
+  };
+  try { return run(); } finally { fs.copyFileSync = real; }
+}
+
 // An explicit --into a project that cannot be written still throws - after the personal set skills
 // were written, and before their hashes reached the state, so from the next kit update on they read
-// as copies the operator edited and were never updated again.
-test('an --into that throws still records the hashes of what the deploy wrote before it', () => {
+// as copies the operator edited and were never updated again. What stands in the way before anything is written - a folder where the kit
+// writes a file - refuses the deploy.
+test('an --into that throws leaves what the deploy wrote before it known as the kit\'s, and one that cannot be read is refused first', () => {
   const f = fixture();
   const demo = path.join(f.personal, 'demo', 'SKILL.md');
   writeText(path.join(f.from, 'skills', 'demo', 'SKILL.md'), '# demo v1\n');
@@ -319,16 +347,216 @@ test('an --into that throws still records the hashes of what the deploy wrote be
   const [stuck] = projectsIn(f, ['stuck']);
   fs.mkdirSync(path.join(bound(stuck), 'SKILL.md'), { recursive: true });
   writeText(path.join(f.from, 'skills', 'demo', 'SKILL.md'), '# demo v2\n');
-  assert.throws(() => deploy({ ...f, into: stuck }), 'an --into that could not be written was reported done');
+  const before = deploymentState(f);
+  for (const dryRun of [true, false]) assert.match(deploy({ ...f, into: stuck, dryRun }).refused, /SKILL\.md cannot be read \(not a file\)/);
+  assert.deepEqual(deploymentState(f), before, 'a refused --into wrote something');
+  fs.rmdirSync(path.join(bound(stuck), 'SKILL.md'));
+  // Its SKILL.md is written, and the file after it is refused.
+  writeText(path.join(f.from, 'skill', 'references', 'a.md'), 'a\n');
+  assert.throws(() => copyRefused((to) => to.startsWith(path.join(bound(stuck), 'references')), () => deploy({ ...f, into: stuck })), { code: 'EACCES' }, 'an --into that could not be written was reported done');
   assert.equal(fs.readFileSync(demo, 'utf8'), '# demo v2\n');
   const state = JSON.parse(fs.readFileSync(f.state, 'utf8'));
   assert.equal((state.boundProjects ?? []).includes(bound(stuck)), false, 'a binding that failed was recorded');
 
   writeText(path.join(f.from, 'skills', 'demo', 'SKILL.md'), '# demo v3\n');
   const next = deploy({ ...f, into: '' });
-  assert.equal(next.ok, true);
-  assert.equal(next.skillConflicts.includes(path.dirname(demo)), false, 'the kit\'s own copy now reads as somebody else\'s');
+  assert.deepEqual([next.ok, next.skillConflicts], [true, []], 'the kit\'s own copy now reads as somebody else\'s');
   assert.equal(fs.readFileSync(demo, 'utf8'), '# demo v3\n');
+  // Nor does what was written of the project's copy, to a kit on another machine, which has the record alone to go by (ADR-0305).
+  writeText(path.join(f.from, 'skill', 'SKILL.md'), '# research-first v3\n');
+  assert.deepEqual([deploy({ ...fixture(), from: f.from, into: stuck }).skillConflicts, readSkill(stuck, 'research-first')], [[], '# research-first v3\n']);
+});
+
+// Fable's review, 2026-12-24, F-31, F-28, F-32 and F-39 (ADR-0305): one rule for every folder an install writes. A file the kit did not
+// write, or that was changed since, is left and named, by the preview too; in the kit's own home a changed one is copied beside it first.
+
+// F-31: a set skill was the kit's by its SKILL.md alone, so an install removed the files the operator had put in it, and wrote over the ones
+// he had changed, and said nothing.
+test('in a skill of the kit\'s, personal or bound, what the operator put there or changed stays and is named, and the rest is brought up to date', () => {
+  const f = fixture();
+  const [project] = projectsIn(f, ['own-files']);
+  const demo = (rel) => path.join(f.from, 'skills', 'demo', ...rel.split('/'));
+  for (const rel of ['SKILL.md', 'references/kept.md', 'references/retired.md']) writeText(demo(rel), `${rel} v1\n`);
+  assert.equal(deploy({ ...f, into: project }).ok, true);
+  const copies = [path.join(f.personal, 'demo'), bound(project, 'demo')];
+  for (const copy of copies) {
+    writeText(path.join(copy, 'evals', 'evals.json'), '{}\n');
+    writeText(path.join(copy, 'references', 'kept.md'), 'changed here\n');
+  }
+  writeText(demo('SKILL.md'), 'SKILL.md v2\n');
+  writeText(demo('references/kept.md'), 'references/kept.md v2\n');
+  fs.rmSync(demo('references/retired.md'));
+  for (const dryRun of [true, false]) {
+    const { left, skillConflicts } = deploy({ ...f, into: '', dryRun });
+    assert.deepEqual([left, skillConflicts], [copies.map((dir) => ({ dir, files: ['references/kept.md', 'evals/evals.json'] })), []], `dryRun=${dryRun}`);
+  }
+  for (const copy of copies) {
+    assert.deepEqual(['SKILL.md', 'references/kept.md', 'references/retired.md', 'evals/evals.json'].map((rel) => {
+      try { return fs.readFileSync(path.join(copy, ...rel.split('/')), 'utf8'); } catch { return null; }
+    }), ['SKILL.md v2\n', 'changed here\n', null, '{}\n'], copy);
+  }
+  assert.equal(deployedDrift(f).drifted, 0, 'what an install leaves is counted as drift one would end');
+  // One of the set whose SKILL.md is gone, or whose every file is, is a skill turned off: it is left whole, by each later install too.
+  fs.rmSync(path.join(copies[0], 'SKILL.md'));
+  fs.rmSync(copies[1], { recursive: true });
+  fs.mkdirSync(copies[1]);
+  for (let n = 0; n < 2; n += 1) {
+    assert.deepEqual([deploy({ ...f, into: '' }).skillConflicts, copies.map((dir) => fs.existsSync(path.join(dir, 'SKILL.md')))], [copies, [false, false]]);
+  }
+});
+
+// What githooks/pre-applypatch held from 2026-10-21 to 2026-11-10: one version of the ones `lib/shipped-files.json` lists.
+const OLD_HOOK = `${['#!/bin/sh', '# fetchproof: hand this hook on to what git would have run without the kit (ADR-0112).',
+  '# Every hook name git knows has a copy of this file; hand-on.sh beside it does the work.', 'lib="$(dirname "$0")/hand-on.sh"',
+  '[ -f "$lib" ] || exit 0', '. "$lib"', 'hand_on "${0##*/}" "$@"'].join('\n')}\n`;
+
+// F-28: a first install that stopped part-way was refused the second time, for files "the kit does not ship" that it did, by the command its
+// own words said to run again.
+test('a first install that stopped part-way runs again, an older kit\'s too, and one file that is not the kit\'s refuses it', () => {
+  const f = { ...fixture(), into: '' };
+  fs.rmSync(f.state);
+  const first = { ...f, kitHome: path.join(f.home, 'first', 'fetchproof') };
+  assert.throws(() => copyRefused((to) => to === path.join(first.kitHome, 'lib', 'core.mjs'), () => deploy(first)), { code: 'EACCES' });
+  assert.ok(fs.existsSync(path.join(first.kitHome, 'README.md')), 'the first install wrote nothing, so this checks nothing');
+  const again = deploy(first);
+  assert.deepEqual([again.ok, again.left, again.kept], [true, [], null], again.refused);
+  // One an older kit began holds no record of it.
+  for (const [name, text, ok] of [['older', OLD_HOOK, true], ['theirs', `${OLD_HOOK}# mine\n`, false]]) {
+    const kitHome = path.join(f.home, name, 'fetchproof');
+    writeText(path.join(kitHome, 'githooks', 'pre-applypatch'), text);
+    const result = deploy({ ...f, kitHome });
+    assert.equal(result.ok, ok, `${name}: ${result.refused}`);
+    if (ok) continue;
+    assert.ok(result.refused.includes('it holds files the kit did not write (githooks/pre-applypatch)') && result.refused.includes('Move them out of it'), result.refused);
+    assert.deepEqual(tree(kitHome), { githooks: { 'pre-applypatch': Buffer.from(text).toString('hex') } });
+  }
+});
+
+test('in the kit\'s home a file changed since is copied beside the home before it is replaced, and one the kit did not write stays', () => {
+  const f = { ...fixture(), into: '' };
+  writeText(path.join(f.kitHome, 'lib', 'core.mjs'), '// mine\n');
+  writeText(path.join(f.kitHome, 'notes', 'todo.txt'), 'mine\n');
+  const kept = `${path.resolve(f.kitHome)}.bak-${today()}`;
+  // An install run from there does not take what was changed for what the kit wrote.
+  assert.equal(deploy({ ...f, from: f.kitHome }).ok, true);
+  const before = tree(f.kitHome);
+  const preview = deploy({ ...f, dryRun: true });
+  assert.deepEqual([preview.kept, preview.left, preview.prune], [{ dir: kept, files: ['lib/core.mjs'] }, [{ dir: f.kitHome, files: ['notes/todo.txt'] }], ['orphan.txt']]);
+  assert.ok(deployedDrift(f).kit.changed.includes('lib/core.mjs'), 'an install would replace the file, and doctor does not say that it differs');
+  // No copy, no replacement: nothing in the home is written before the copy is there.
+  assert.throws(() => copyRefused((to) => to.startsWith(kept), () => deploy(f)), { code: 'EACCES' });
+  assert.deepEqual(tree(f.kitHome), before, 'the home was written with no copy kept');
+  const result = deploy(f);
+  assert.deepEqual([result.kept, result.left, result.pruned], [{ dir: `${kept}-2`, files: ['lib/core.mjs'] }, preview.left, preview.prune]);
+  assert.deepEqual(tree(result.kept.dir), { lib: { 'core.mjs': Buffer.from('// mine\n').toString('hex') } });
+  assert.equal(fs.readFileSync(path.join(f.kitHome, 'lib', 'core.mjs'), 'utf8'), '// fixture kit\n');
+  assert.equal(fs.readFileSync(path.join(f.kitHome, 'notes', 'todo.txt'), 'utf8'), 'mine\n');
+  assert.deepEqual([deploy(f).kept, deployedDrift(f).drifted], [null, 0]);
+  // An update that stops part-way leaves files of two versions there, and the next kit knows both for the kit's.
+  for (const rel of ['README.md', 'lib/core.mjs']) writeText(path.join(f.from, ...rel.split('/')), `// v3, ${rel}\n`);
+  assert.throws(() => copyRefused((to) => to === path.join(f.kitHome, 'lib', 'core.mjs'), () => deploy(f)), { code: 'EACCES' });
+  assert.equal(fs.readFileSync(path.join(f.kitHome, 'README.md'), 'utf8'), '// v3, README.md\n', 'nothing was written before the refusal, so this checks nothing');
+  writeText(path.join(f.from, 'README.md'), '// v4, README.md\n');
+  assert.deepEqual([deploy(f).kept, deployedDrift(f).drifted], [null, 0]);
+});
+
+// F-32: with FETCHPROOF_HOME naming a working tree of the kit, an install from another clone took back its edits and removed the files not
+// committed. A repository above the home that does not hold it - a home folder under git - is no such tree.
+test('an install into a kit home that is a git checkout is refused whole while it would undo what is not committed there', () => {
+  requireGit('a kit home that is a checkout');
+  const f = { ...fixture(), into: '' };
+  const git = (cwd, ...args) => {
+    const r = spawnSync('git', args, { cwd, env: { ...f.env, GIT_CONFIG_NOSYSTEM: '1' }, encoding: 'utf8', windowsHide: true });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  const commit = () => { git(f.kitHome, 'add', '-A'); git(f.kitHome, '-c', 'user.name=n', '-c', 'user.email=n@example.invalid', ...fixtureCommitArgs('the kit')); };
+  git(f.home, ...fixtureInitArgs());
+  writeText(path.join(f.kitHome, 'README.md'), '# mine\n');
+  assert.deepEqual(deploy({ ...f, dryRun: true }).kept?.files, ['README.md'], 'a home folder under git stops the update of a kit it does not hold');
+  git(f.kitHome, ...fixtureInitArgs());
+  commit();
+  writeText(path.join(f.from, 'lib', 'new.mjs'), '// new in this kit\n');
+  writeText(path.join(f.kitHome, 'lib', 'core.mjs'), '// my edit\n');
+  writeText(path.join(f.kitHome, 'lib', 'new.mjs'), '// my own, not committed\n');
+  writeText(path.join(f.kitHome, 'lib', 'my-wip.mjs'), '// wip\n');
+  const before = deploymentState(f);
+  for (const dryRun of [true, false]) {
+    const { ok, refused } = deploy({ ...f, dryRun });
+    assert.equal(ok, false, `dryRun=${dryRun}: an install into a checkout with work in it went on`);
+    assert.ok(refused.includes('would write over 2 file(s) there that were changed since the kit wrote them and are not committed: ')
+      && refused.includes('lib/core.mjs') && refused.includes('lib/new.mjs') && !refused.includes('my-wip'), refused);
+  }
+  assert.deepEqual(deploymentState(f), before);
+  commit();
+  assert.equal(deploy(f).ok, true, 'a checkout with nothing to lose is refused');
+  assert.equal(fs.readFileSync(path.join(f.kitHome, 'lib', 'my-wip.mjs'), 'utf8'), '// wip\n');
+  // What that install wrote is not committed, and is the kit's: the next update goes on.
+  writeText(path.join(f.from, 'lib', 'new.mjs'), '// a newer kit\'s\n');
+  assert.deepEqual([deploy(f).ok, fs.readFileSync(path.join(f.kitHome, 'lib', 'new.mjs'), 'utf8')], [true, '// a newer kit\'s\n']);
+});
+
+// A project's skills travel with it, between machines whose kits differ, and neither machine has the other's install state: the record beside
+// them says what they were. A hash does not say which of two versions came first, so the record says that too.
+test('a project shared by two machines: the newer kit updates the older one\'s copies, and the older one leaves the newer one\'s and says so', () => {
+  const [older, newer] = [fixture(), fixture()];
+  const [project] = projectsIn(older, ['shared']);
+  for (const [f, version] of [[older, 'v1'], [newer, 'v2']]) for (const rel of ['skill/SKILL.md', 'skills/demo/SKILL.md']) writeText(path.join(f.from, ...rel.split('/')), `${rel} ${version}\n`);
+  assert.equal(deploy({ ...older, into: project }).ok, true);
+  const dir = path.dirname(bound(project));
+  const record = () => fs.readFileSync(path.join(dir, RECORD), 'utf8');
+  assert.equal(record().includes(older.home) || record().includes(path.basename(older.home)), false, 'a file that is committed names a folder of the operator\'s');
+  // git writes CR LF into a work tree on Windows.
+  for (const name of ['research-first', 'demo']) writeText(path.join(bound(project, name), 'SKILL.md'), readSkill(project, name).replace('\n', '\r\n'));
+  const updated = deploy({ ...newer, into: project });
+  assert.deepEqual([updated.skillConflicts, updated.newer, readSkill(project, 'demo')], [[], [], 'skills/demo/SKILL.md v2\n'], 'the copies another machine\'s kit wrote read as edited');
+  // A kit whose skills changed writes a higher number.
+  const said = JSON.parse(record());
+  for (const skill of Object.values(said.skills)) skill.revision += 1;
+  writeText(path.join(dir, RECORD), JSON.stringify(said));
+  for (const dryRun of [true, false]) {
+    const result = deploy({ ...older, into: project, dryRun });
+    assert.deepEqual([result.newer, result.skillConflicts], [[{ dir, names: ['research-first', 'demo'] }], []], `dryRun=${dryRun}`);
+  }
+  assert.equal(readSkill(project, 'demo'), 'skills/demo/SKILL.md v2\n', 'an older kit replaced a newer one\'s copy');
+  assert.deepEqual(boundDrift({ from: older.from, root: project, env: older.env }).map((s) => s.newer), [true, true]);
+  // An edit is an edit to both.
+  writeText(path.join(bound(project, 'demo'), 'SKILL.md'), 'as the project wrote it\n');
+  for (const f of [older, newer]) assert.deepEqual(deploy({ ...f, into: project }).skillConflicts, [bound(project, 'demo')]);
+});
+
+// F-39: the install put 24 general skills beside research-first, with no way to decline them.
+test('--skill-set off takes the set out of the personal and the bound folders, leaves what was changed, and is remembered until on', () => {
+  const f = fixture();
+  const [project] = projectsIn(f, ['without-the-set']);
+  for (const name of ['demo', 'other']) for (const rel of ['SKILL.md', 'references/more.md']) writeText(path.join(f.from, 'skills', name, ...rel.split('/')), `${name} ${rel}\n`);
+  assert.equal(deploy({ ...f, into: project }).ok, true);
+  writeText(path.join(f.personal, 'other', 'references', 'more.md'), 'mine\n');
+  writeText(path.join(f.personal, 'someone-elses', 'SKILL.md'), 'not the kit\'s\n');
+  const names = (dir) => fs.readdirSync(dir).filter((name) => name !== RECORD).sort();
+  const takenOut = [path.join(f.personal, 'demo'), bound(project, 'demo'), bound(project, 'other')];
+  // A program that stands in the folder of one keeps that folder there, on Windows; no file of it, and it is no skill of anybody's.
+  const rmdir = fs.rmdirSync;
+  fs.rmdirSync = (dir) => { if (dir === takenOut[0]) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }); rmdir(dir); };
+  try {
+    for (const dryRun of [true, false]) {
+      const result = deploy({ ...f, into: '', dryRun, skillSet: 'off' });
+      assert.deepEqual([result.takenOut, result.skillConflicts], [takenOut, [path.join(f.personal, 'other')]], `dryRun=${dryRun}`);
+      assert.equal(fs.readdirSync(takenOut[0]).length, dryRun ? 2 : 0);
+    }
+  } finally { fs.rmdirSync = rmdir; }
+  assert.deepEqual([names(f.personal), names(path.dirname(bound(project)))], [['demo', 'other', 'research-first', 'someone-elses'], ['research-first']]);
+  writeText(path.join(f.from, 'skill', 'SKILL.md'), '# research-first v2\n');
+  const plain = deploy({ ...f, into: '' });
+  assert.deepEqual([plain.skillSetOff, plain.takenOut, plain.skillConflicts, plain.refreshed], [true, [], [], [bound(project)]], 'a later install does not remember it');
+  assert.deepEqual([deployedDrift(f).drifted, names(path.dirname(bound(project)))], [0, ['research-first']]);
+  const on = deploy({ ...f, into: '', skillSet: 'on' });
+  assert.deepEqual([on.skillSetOff, on.left, on.skillConflicts], [false, [{ dir: path.join(f.personal, 'other'), files: ['references/more.md'] }], []]);
+  assert.equal(fs.readdirSync(takenOut[0]).length, 2, 'the folder that stayed was not filled again');
+  assert.deepEqual(names(path.dirname(bound(project))), ['demo', 'other', 'research-first']);
+  assert.equal(JSON.parse(fs.readFileSync(f.state, 'utf8')).skillSet, undefined);
+  // A home folder that is bound as a project has one folder of skills for both: each skill is said once.
+  writeText(f.env.FETCHPROOF_CONFIG, JSON.stringify({ skillRoots: [path.dirname(bound(project))] }));
+  assert.deepEqual(deploy({ ...f, into: '', dryRun: true, skillSet: 'off' }).takenOut, [bound(project, 'demo'), bound(project, 'other')]);
 });
 
 // The phase-2 review of the locks, round 8, 2026-11-15, outside its task, (b): deploy wrote the kit's SKILL.md through a
@@ -530,14 +758,16 @@ test('a link inside the kit\'s home or a personal skill folder that leads out of
 
 // And a mirror removes nothing through a link that stays inside the folder it mirrors, which the judgement lets stand:
 // such a link named another folder of the skill, and the mirror removed the kit's own file there, found through the link
-// first, right after writing it. A file of the folder found through a link is left, with the link.
+// first, right after writing it. A file of the folder found through a link is left, with the link - one the kit wrote at that
+// name once, which it would remove, too (ADR-0305).
 test('a mirror removes no file through a link that stays inside the folder it mirrors', () => {
   const f = fixture();
   writeText(path.join(f.from, 'skills', 'demo', 'SKILL.md'), '# demo v1\n');
-  writeText(path.join(f.from, 'skills', 'demo', 'v2', 'x.md'), '# the kit\'s x\n');
+  for (const dir of ['a-latest', 'v2']) writeText(path.join(f.from, 'skills', 'demo', dir, 'x.md'), '# the kit\'s x\n');
   assert.equal(deploy({ ...f, into: '' }).ok, true);
   const v2 = path.join(f.personal, 'demo', 'v2');
   const latest = path.join(f.personal, 'demo', 'a-latest');
+  for (const dir of [latest, path.join(f.from, 'skills', 'demo', 'a-latest')]) fs.rmSync(dir, { recursive: true });
   fs.symlinkSync(v2, latest, process.platform === 'win32' ? 'junction' : 'dir');
   const result = deploy({ ...f, into: '' });
   assert.equal(result.ok, true, result.refused);

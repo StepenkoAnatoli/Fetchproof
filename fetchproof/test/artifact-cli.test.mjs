@@ -11,8 +11,9 @@ import { test, describe, assert, fs, path, cleanup, KIT_ROOT } from './harness.m
 import { sha256, PATHS } from '../lib/core.mjs';
 import { createArtifact } from '../lib/artifact.mjs';
 import { collectedProject, approvedProject, capturePage, printsAKey, seal, basePackage, IDENTITY, withMachineConfig } from './artifact-fixtures.mjs';
-import { tempDir, requireCapability, makePassingProject, makeProject } from './harness.mjs';
+import { tempDir, requireCapability, makePassingProject, makeProject, corrupt } from './harness.mjs';
 import { openZip } from '../lib/artifact-zip.mjs';
+import { deriveState } from '../lib/artifact-state.mjs';
 import { whatRemains } from '../lib/dispatch.mjs';
 
 describe('artifact-cli');
@@ -365,6 +366,12 @@ test("validate's PASS text says what remains by the package's state, and calls n
   assert.match(none.out, /state=COLLECTION_FAILED/, none.out);
   assert.ok(none.out.includes(`\nThis package is VALID and does NOT authorize building.\nIt holds no usable corpus. ${whatRemains('COLLECTION_FAILED')}\n`), none.out);
   assert.doesNotMatch(none.out, /collected corpus is evidence/i, none.out);
+  // Nor one whose captures travelled and whose table holds no row: handoff fails that in a project (ADR-0199), and a package's state says it.
+  const rowless = collectedProject();
+  corrupt(rowless, PATHS.evidence, (text) => text.split('\n').filter((line) => !line.startsWith('| E-')).join('\n'));
+  const cut = run(['validate', '--file', packageTo('rowless-remains', rowless).file]);
+  assert.deepEqual([cut.code, /state=([A-Z_]+)/.exec(cut.out)?.[1]], [0, 'COLLECTION_FAILED'], `${cut.out}${cut.err}`);
+  assert.deepEqual(deriveState(rowless).handoff.findings, [], 'the package would record a handoff that failed');
 
   const collected = run(['validate', '--file', packageTo('collected-remains', collectedProject()).file]);
   assert.equal(collected.code, 0, `${collected.out}${collected.err}`);

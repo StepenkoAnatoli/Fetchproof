@@ -1,6 +1,6 @@
 # ADR-0190 - The kit vendors lead-orchestrator 2.0, and break-test's parallel-shell lesson
 
-- **Date:** 2026-10-22 (amended 2026-12-23 and 2026-12-24, below)
+- **Date:** 2026-10-22 (amended 2026-12-23, 2026-12-24 and 2026-12-25, below)
 - **Status:** accepted
 - **Area:** `fetchproof/skills/lead-orchestrator/` (`SKILL.md` and its references),
   `fetchproof/skills/break-test/SKILL.md` and `references/probe-recipes.md`, one pointer in
@@ -214,3 +214,22 @@ research project's gate is preflight, which prints `PASS`, `FAIL` or "not gated"
 in the state the rule named. They say "does not PASS" now, which covers the other two (the phase-2 review of the
 docs, round 4, finding 23). The three files' notices, and `NOTICE`, name the change; the baselines recorded above
 stand.
+
+## Amendment, 2026-12-25 - seven received files agree with the kit's rules on a builder, on a quote and on deleting a branch
+
+Fable's review, 2026-12-24, F-75 to F-77.
+
+- gap-audit's and subproject-discovery's `SKILL.md` had an agent use other fetch tools where the kit was not ready, and grade what
+  they brought up to `WELL-SUPPORTED`; on a builder, where `doctor` ends `READY` and nothing may collect, that was all they left it.
+  They stop on a builder now, where a missing fact is a `fact-request`, and a claim that rests on a page the kit did not fetch is
+  `UNVERIFIED`. auto-build's `references/stage-handoffs.md` says so of gap-audit.
+- break-test's recipe for a kit run from a checkout set `FETCHPROOF_HOME` alone, so the commands read the config beside the checkout,
+  and a builder, or a strict or fail-closed machine, ran on the defaults. `references/fetchproof.md` names the machine's own config,
+  and spells the kit's standard place in the project it scaffolds. `SKILL.md` points to that recipe, and collects nothing on a builder.
+- The same two files said that a quote stands on one line of its capture. It may run over a line end (ADR-0087).
+- auto-build's `SKILL.md` and `references/merge-protocol.md` removed every branch and worktree of the run after the merge, where the
+  kit's note leaves deleting a branch to the owner and break-test leaves its own for review. They remove what the Mandate named.
+- gap-audit, subproject-discovery and break-test name the contract's `## Build intent` in the loop they give, as the gate asks for
+  one (ADR-0208, amended that day).
+
+The files' notices, and `NOTICE`, name the change; the baselines recorded above stand.

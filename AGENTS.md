@@ -56,7 +56,7 @@ node fetchproof/bin/handoff.mjs
 ```
 
 It checks that the ledger is present and non-empty, that `research/EVIDENCE.md` is there with
-its table, that every capture an evidence row names is on disk, and that the chain verifies -
+its rows, that every capture an evidence row names is on disk, and that the chain verifies -
 and exit 1 names whatever is missing.
 
 **The remedy depends on the cause, and the command says which.** Do not assume the other
@@ -358,7 +358,7 @@ review and by the record these rules produce.
    wrong, it is written as "nothing to report", never omitted, because a
    report that never admits a mistake cannot be distinguished from one that
    never checked. The three status words and the six fields are taken from
-   Anthropic's careful-coding skill (2026-10-03); the rest of that discipline
+   the careful-coding skill (2026-10-03); the rest of that discipline
    the protocol already carried, and the gate enforces the part a gate can.
 
    **The short form** (ADR-0075). A commit that touches no declared code path

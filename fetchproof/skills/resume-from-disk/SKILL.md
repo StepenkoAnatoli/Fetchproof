@@ -29,3 +29,6 @@ state can be read rather than remembered.
 - Re-verify anything the uncommitted work claims before building on it.
 - Use `skill-router` to pick the next skill from the state just read.
 - If the task cannot be finished, say plainly which state it was left in.
+
+Part of Fetchproof, under the PolyForm Shield License 1.0.0: https://polyformproject.org/licenses/shield/1.0.0
+Required Notice: Copyright Anatoli Stepenko (https://github.com/StepenkoAnatoli/Fetchproof)

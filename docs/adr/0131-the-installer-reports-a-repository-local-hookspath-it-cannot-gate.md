@@ -1,6 +1,6 @@
 # ADR-0131: The installer reports a repository-local hooksPath it cannot gate
 
-Date: 2026-10-03 (amended 2026-11-09, 2026-11-15 and 2026-11-26, below)
+Date: 2026-10-03 (amended 2026-11-09, 2026-11-15, 2026-11-26 and 2026-12-25, below)
 Status: accepted. Lifts the freeze (ADR-0117) for this one check. Refines the override rule (ADR-0081).
 
 ## Context
@@ -116,3 +116,10 @@ Tests: red on 9249599 and green here, offline: an empty local and worktree value
 reader, doctor's warning and `gate-hooks-path`, and install-hooks' dry run; a worktree value naming the machine-wide
 folder over a local `.husky` reported by none of them; the worktree value named first where both scopes hold one (machine);
 an empty value named by `gate-integrity` (checks).
+
+## Amendment, 2026-12-25 - the command that unsets the value is named in a project alone
+
+Found with F-89 of Fable's review (2026-12-24). `install-hooks.mjs` printed that command in every repository that sets a hooks
+folder of its own, and it turns the repository's own hooks off. In a folder that is no project of the kit's nothing asks for that.
+The line that the gate does not run there stays; the command is printed in a project's folder only, as doctor's is (`isProject`;
+ADR-0235, amended that day).

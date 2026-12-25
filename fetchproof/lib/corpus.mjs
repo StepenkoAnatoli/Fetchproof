@@ -15,7 +15,7 @@ import {
   leadsOut, leadsOutWords, leadsOutRefusal, ownPath, realPath, readFileState, fileUnreadable,
 } from './core.mjs';
 import { sketch } from './similarity.mjs';
-import { unlink } from './finding.mjs';
+import { ownLetters, unlink } from './finding.mjs';
 import { parseJsonNoDuplicates } from './release/json.mjs';
 import { today } from './core.mjs';
 import { pathKey } from './artifact-zip.mjs';
@@ -5418,6 +5418,14 @@ function jsonKind(value) {
 }
 
 /**
+ * What `new-project` writes under "Build intent" for somebody to write over, in the words of every scaffold since 0.9.5. An
+ * intent with no word beside them is none, as with a judged section of the brief (ADR-0208, amended 2026-12-25). When the
+ * template's words change, the new ones are added and these stay.
+ */
+const INTENT_PROMPTS = [`What is being built, for whom, and what "done" means. One paragraph, concrete enough
+that a builder who has never seen this project can tell whether the thing works.`];
+
+/**
  * Read the whole corpus as one value. Pure of judgement: it reports, never decides.
  * `sketches: false` leaves the captures unsketched (`readCaptures`): a sketch serves the gate's
  * `corroboration` alone, and a reader that runs no check need not pay for one per capture -
@@ -5637,13 +5645,14 @@ export function readCorpus(root, { sketches = true, strict = false } = {}) {
   // The override log, read once, as the rest of the corpus is (`read`): its records, and the lines that are none
   // (ADR-0236).
   const overrideLines = overrideLog(root, { text: read(PATHS.overrides) });
-  const intent = sectionOf(discoveryText, 'Build intent');
+  const underIntent = sectionOf(discoveryText, 'Build intent');
   return {
     root,
-    intent,
+    // Nothing where the section holds no word beside the scaffold's (`INTENT_PROMPTS`).
+    intent: ownLetters(underIntent, INTENT_PROMPTS) ? underIntent : '',
     intentHeading: /^#{1,6}\s+Build intent\s*$/mi.test(discoveryText ?? ''),
     // The line of a Build intent the text holds and GitHub does not show (`sectionOf`), or 0.
-    intentHidden: !intent && sectionOf(discoveryText, 'Build intent', { shown: false })
+    intentHidden: !underIntent && sectionOf(discoveryText, 'Build intent', { shown: false })
       ? discoveryText.split(/\r?\n/).findIndex((line) => /^#{1,6}\s+[*_`\s]*Build intent[*_`\s]*$/i.test(line)) + 1 : 0,
     discovery: { present: discoveryText !== null, text: discoveryText ?? '', table: unknownsTable },
     // Whether the evidence table travelled at all: the file, and a header row naming its columns.

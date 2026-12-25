@@ -8,8 +8,8 @@ import '../lib/require-node.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseFlags, kitCommand, refuseUnknownFlags, checkFlagValues, writeFailure, NAMED_RUN_REFUSALS } from '../lib/core.mjs';
-import { scaffoldProject, LAYOUT, GATE_MARKERS, validateProject, UNTITLED_TOPIC } from '../lib/scaffold.mjs';
-import { resolveTopic } from '../lib/decompose.mjs';
+import { scaffoldProject, LAYOUT, GATE_MARKERS, validateProject, UNTITLED_TOPIC, kitSpelling } from '../lib/scaffold.mjs';
+import { resolveTopic, keyInTopic } from '../lib/decompose.mjs';
 import { escapeLine, unescapeMarkdown } from '../lib/corpus.mjs';
 import { KIT_HOME } from '../lib/machine.mjs';
 import { printableLine } from '../lib/render.mjs';
@@ -25,12 +25,13 @@ if (flags.help) {
 
   --layout   print the ${LAYOUT.length} entries of the canonical shape and exit
   --force    overwrite existing content (structure is always repaired anyway); each
-             replaced file is kept as <file>.bak-<date>, and a project whose ledger
-             holds entries is refused
-  --kit <p>  how the project should SPELL the kit's location, for a project that will
-             be read somewhere else. Default: this machine's deployed kit. Pass
-             '$HOME/.agents/fetchproof' when the project will travel - single-quoted, so
-             the shell you type it in leaves it for the reader's shell to expand.
+             replaced file is kept as <file>.bak-<date>, your own .gitignore and
+             .gitattributes keep every line, and a project whose ledger holds entries
+             is refused
+  --kit <p>  how the project should SPELL the kit's location. Default: where the kit
+             stands at the standard place, '$HOME/.agents/fetchproof', which each reader's
+             shell expands on its own machine; elsewhere its full path. Type a spelling
+             with $HOME in single quotes, so your shell leaves it as it is.
 
 The four gate markers: ${GATE_MARKERS.join(', ')}
 `);
@@ -45,15 +46,18 @@ if (flags.layout) {
 }
 
 const dir = path.resolve(positional[0] ?? process.cwd());
-// `--kit` exists because a scaffolded project can OUTLIVE THE MACHINE THAT MADE IT.
+// The topic goes into files that are committed: one that holds a key this machine holds is refused before anything is written, as a
+// search with it is (Fable's review, 2026-12-24, F-62; ADR-0306, amended).
+const held = keyInTopic('--topic', typeof flags.topic === 'string' ? flags.topic : '');
+if (held) {
+  process.stderr.write(`new-project: ${held.error}.\n`);
+  process.exit(2);
+}
+// `--kit` exists because a scaffolded project can OUTLIVE THE MACHINE THAT MADE IT. The Actions collector scaffolds on a runner, and
+// every corpus it returned carried `C:/Users/runneradmin/.agents/fetchproof` in its AGENTS.md - a path that existed on nothing but
+// that runner, for the ten minutes it lived. Found by reading a real returned corpus, not by reasoning about the code. Not given, the
+// kit is spelled as every machine reads it, where it stands at the standard place (`kitSpelling`).
 //
-// KIT_HOME is this machine's deployed kit, which is right for a project somebody works in
-// locally and wrong for one that travels. The Actions collector scaffolds on a runner, so
-// every corpus it returned carried `C:/Users/runneradmin/.agents/fetchproof` in its
-// AGENTS.md - a path that existed on nothing but that runner, for the ten minutes it
-// lived, and that the recipient could only be confused by.
-//
-// Found by reading a real returned corpus, not by reasoning about the code.
 // The topic of a contract already here. Without --force the scaffold keeps every existing
 // file, so a different --topic is not applied - and it said only "wrote 0, kept 13", then a
 // fresh project's next steps (found 2026-09-27).
@@ -64,7 +68,7 @@ let result;
 try {
   result = scaffoldProject(dir, {
     topic: typeof flags.topic === 'string' ? flags.topic.trim() : UNTITLED_TOPIC,
-    kit: typeof flags.kit === 'string' && flags.kit.trim() ? flags.kit.trim() : KIT_HOME,
+    kit: typeof flags.kit === 'string' && flags.kit.trim() ? flags.kit.trim() : kitSpelling(KIT_HOME),
     force: Boolean(flags.force),
   });
 } catch (err) {
@@ -122,7 +126,7 @@ for (const finding of shape.findings) process.stdout.write(`  ${finding.severity
 process.stdout.write(`
 Next, from ${dir}:
   1. ${resolveTopic(dir).error ? kitCommand('decompose.mjs', '--topic "<what is being researched>"') : kitCommand('decompose.mjs')}   draft the map
-  2. fill research/DISCOVERY.md's unknowns FROM that map
+  2. write research/DISCOVERY.md's Build intent, and its unknowns FROM that map
   3. write the queries and urls that close them into research/plan.json
   4. ${kitCommand('research.mjs')}   collect
   5. ${kitCommand('preflight.mjs')}   do not build until PASS

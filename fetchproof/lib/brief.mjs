@@ -4,9 +4,9 @@
 // the judged sections' prompts, FROM this definition and lib/audit.mjs reads the judged
 // sections through it, so the writer and its readers cannot drift.
 
-import { PATHS, resolve, readDocument, writeText, today, documentCommand, sha256, foldLineEndings, keepBackup, ownPath } from './core.mjs';
+import { PATHS, resolve, readDocument, writeText, today, documentCommand, kitCommand, sha256, foldLineEndings, keepBackup, ownPath } from './core.mjs';
 import { readCorpus, sectionOf, claimOf, captureOf, escapeAnywhere, escapeAroundCode, escapeLine } from './corpus.mjs';
-import { unlink } from './finding.mjs';
+import { letters, ownLetters } from './finding.mjs';
 import { readPrior, onDiskOf, unrecordedDetail } from './prior.mjs';
 import { renderGateWarnings, printsInCommand } from './render.mjs';
 
@@ -143,6 +143,23 @@ export function draftStamp(text) {
   return { edited: shortHash(rest) !== m[1], inputs: m[2], gate: m[3] ?? 'unknown' };
 }
 
+/** What redrafts a brief, and what becomes of the words in it; `stamp` is its `draftStamp`, null where it has none. */
+export function redraftCommand(stamp) {
+  if (stamp?.edited === false) return kitCommand('brief.mjs');
+  return `${kitCommand('brief.mjs', '--force')} (the ${stamp ? 'edited ' : ''}brief is kept as a backup) and carry your judgements over`;
+}
+
+/**
+ * For a brief whose stamp the kit wrote under its old name, up to 0.9.5: what it is, and the one word to change; '' for any
+ * other. No stamp is read by the old word (ADR-0186), and a redraft, which every report named, puts the review in it aside
+ * (Fable's review, 2026-12-24, F-74).
+ */
+export function oldNameRemedy(text) {
+  return draftStamp(text) || !String(text ?? '').includes('<!-- research-kit:brief-draft ') ? ''
+    : `${PATHS.brief} was drafted by this kit under its old name, so its draft stamp is not read, and whether it is current cannot be checked - `
+      + 'write fetchproof:brief in it wherever it says research-kit:brief, and nothing else in it has to change';
+}
+
 export function briefSection(text, key) {
   const section = BRIEF_SECTIONS.find((s) => s.key === key);
   if (!section) return '';
@@ -151,14 +168,6 @@ export function briefSection(text, key) {
 
 /** A bare `TODO` or `TBD` as a judged section's first word, in upper case (ADR-0014). */
 const STILL_TO_DO = /^[^\p{L}\p{N}]*(?:TODO|TBD)(?![\p{L}\p{N}])/u;
-
-/**
- * Each judged section's prompt sentences in the compared form (`letters`), longest first, so no
- * sentence is taken out of a longer one before the longer one is. A sentence ends at `.` or `;`.
- */
-const PROMPT_LETTERS = new Map(BRIEF_SECTIONS.filter((s) => s.judged).map((s) => [s.key,
-  [...new Set([s.prompt, ...s.earlier].flatMap((p) => p.split(/(?<=[.;])\s+/)).map(letters).filter(Boolean))]
-    .sort((a, b) => b.length - a.length)]));
 
 /**
  * A judged section and how it reads, `status` (ADR-0208): `todo` while the **TODO** marker stands
@@ -171,17 +180,11 @@ const PROMPT_LETTERS = new Map(BRIEF_SECTIONS.filter((s) => s.judged).map((s) =>
  */
 export function judgedSection(text, key) {
   if (!JUDGED_SECTIONS.includes(key)) return null;
+  const { prompt, earlier } = BRIEF_SECTIONS.find((s) => s.key === key);
   const body = briefSection(text, key);
   const status = body.includes(TODO_MARK) || STILL_TO_DO.test(body) ? 'todo'
-    : ownLetters(body, key) ? 'answered' : 'empty';
+    : ownLetters(body, [prompt, ...earlier]) ? 'answered' : 'empty';
   return { key, body, answered: status === 'answered', status };
-}
-
-/** What a judged section holds that the drafter did not write: its letters, the prompt's sentences taken out. */
-function ownLetters(body, key) {
-  let own = letters(body);
-  for (const sentence of PROMPT_LETTERS.get(key) ?? []) own = own.split(sentence).join('');
-  return own;
 }
 
 /**
@@ -196,15 +199,6 @@ function ownLetters(body, key) {
  */
 export function sameAsDrafted(text, drafted) {
   return letters(text) === letters(drafted);
-}
-
-/** A text as the review signals compare it: its letters, marks and digits in order, lower case. */
-function letters(text) {
-  return unlink(String(text ?? '')
-    .normalize('NFKC')
-    .replace(/[[(]\s*quote\s*:/gi, ' '))
-    .toLowerCase()
-    .replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
 }
 
 // ---------------------------------------------------------------- the renderer
@@ -360,13 +354,14 @@ export function renderBrief(root, { force = false, date = today(), corpus = null
   // An untouched draft is the drafter's own output: nothing in it is anybody's judgement.
   const untouched = state === 'draft' && draftStamp(existing)?.edited === false;
   if (!force && !untouched && (state === 'draft' || state === 'authored')) {
-    return { written: false, state, reason: `${PATHS.brief} is ${state} - re-run with --force to overwrite the judgements in it` };
+    return { written: false, state, reason: oldNameRemedy(existing)
+      || `${PATHS.brief} is ${state} - re-run with --force to redraft it: the brief is kept as a backup, and the judgements in it are yours to carry over` };
   }
   if (!force && state === 'legacy') {
     return {
       written: false,
       state,
-      reason: `${PATHS.brief} is a LEGACY brief: it holds the shape but not the marker, so the text cannot tell a pre-marker scaffold from a brief somebody wrote in. Read it, then re-run with --force if it is safe to replace.`,
+      reason: `${PATHS.brief} is a LEGACY brief: it holds the shape but not the marker, so the text cannot tell a pre-marker scaffold from a brief somebody wrote in. Read it, then re-run with --force to redraft it: it is kept as a backup, and what somebody wrote in it is yours to carry over.`,
     };
   }
 
@@ -442,10 +437,12 @@ ${TODO_MARK} - ${BRIEF_SECTIONS[4].prompt}
    so your judgements are preserved.
 `;
 
-  // --force over a brief that holds anybody's judgement keeps it beside the new draft.
-  // It restored the TODOs and kept nothing of the answers it replaced (found 2026-09-27).
+  // A redraft over a brief that holds anybody's words keeps it beside the new draft: --force had
+  // restored the TODOs and kept nothing of the answers it replaced (found 2026-09-27), and a brief
+  // written below the scaffold's marker was drafted over without a word (with F-74, 2026-12-25).
   let backup;
-  if (!untouched && ['draft', 'authored', 'legacy'].includes(state)) backup = keepBackup(root, PATHS.brief, existing, date);
+  const written = state !== 'template' || BRIEF_SECTIONS.some((s) => sectionOf(existing, s.heading, { shown: false }));
+  if (!untouched && written) backup = keepBackup(root, PATHS.brief, existing, date);
   const gate = gatePasses === null ? 'unknown' : (gatePasses ? 'pass' : 'fail');
   const stamped = `${body}\n<!-- fetchproof:brief-draft body=${shortHash(body)} inputs=${briefInputsHash(snapshot)} gate=${gate} -->\n`;
   writeText(file, stamped);

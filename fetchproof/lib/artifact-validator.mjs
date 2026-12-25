@@ -1160,7 +1160,7 @@ function provenanceProblems(projectRoot) {
     return out;
   }
 
-  const handoff = verifyHandoff(projectRoot, { corpus });
+  const handoff = verifyHandoff(projectRoot, { corpus, packaged: true });
   for (const finding of handoff.findings) {
     if (finding.severity !== 'fail') continue;
     const code = finding.name === 'handoff-ledger-missing' ? 'LEDGER-MISSING'

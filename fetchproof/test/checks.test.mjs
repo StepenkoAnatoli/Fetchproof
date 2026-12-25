@@ -8,7 +8,7 @@ import { PATHS, HEADERS, resolve, writeText, readText, today, sha256File, ageInD
 import { KIT_ROOT } from '../lib/scaffold.mjs';
 import { writeRaw, collectOne } from '../lib/collect.mjs';
 import { runResearch, planProblems } from '../lib/research-run.mjs';
-import { readCorpus, captureOf, appendRow } from '../lib/corpus.mjs';
+import { readCorpus, captureOf, appendRow, sectionOf } from '../lib/corpus.mjs';
 import { CHECKS, CHECK_NAMES, runCheck, runChecks, supersededRows } from '../lib/checks.mjs';
 import { verifyLedger, appendFetch } from '../lib/provenance.mjs';
 import { renderBrief } from '../lib/brief.mjs';
@@ -56,10 +56,22 @@ test('discovery-contract: a status that is not CLOSED or KNOWN-UNKNOWN fails', (
   assert.ok(failures(findings).some((f) => f.rule === 'status'));
 });
 
-test('discovery-contract: an empty build intent fails', () => {
-  const dir = makePassingProject();
-  corrupt(dir, PATHS.discovery, (text) => text.replace(/## Build intent[\s\S]*?## Unknowns/, '## Build intent\n\n## Unknowns'));
-  assert.ok(failures(runCheck('discovery-contract', snapshot(dir))).some((f) => f.rule === 'build-intent'));
+// Fable's review, 2026-12-24, F-25: the scaffold's own words under Build intent were read as an intent. The brief gave them as
+// its Intent, and a package made from it authorized building.
+test('discovery-contract: a build intent that is empty, or holds no word beside the scaffold\'s, fails', () => {
+  const asked = sectionOf(fs.readFileSync(path.join(KIT_ROOT, 'template', 'research', 'DISCOVERY.md'), 'utf8'), 'Build intent');
+  const [first, second] = asked.replace(/_/g, '').replace(/\n/g, ' ').split(/(?<=\.) /);
+  assert.ok(first.startsWith('What is being built') && second.endsWith('works.'), 'the premise: the scaffold asks in two sentences');
+  const read = (intent) => {
+    const dir = makePassingProject();
+    corrupt(dir, PATHS.discovery, (text) => text.replace(/## Build intent[\s\S]*?## Unknowns/, () => `## Build intent\n\n${intent}\n\n## Unknowns`));
+    const corpus = snapshot(dir);
+    return [failures(runCheck('discovery-contract', corpus)).map((f) => f.rule), corpus.intent];
+  };
+  for (const none of ['', asked, `${first} ${second}`, `- ${second}\n- ${first}`, `**${first.toUpperCase()}**`]) assert.deepEqual(read(none), [['build-intent'], ''], none);
+  for (const own of [`${asked}\n\nA client that waits its turn.`, `A client that waits its turn. ${second}`, `> ${first}\n\nA CLI, for one team.`, 'What is being built: a CLI.']) {
+    assert.deepEqual(read(own), [[], own], own);
+  }
 });
 
 test('citations: a row whose capture is not on disk fails', () => {
@@ -1818,6 +1830,11 @@ test('hygiene warns brief-unstamped for a drafted brief with no stamp, and for n
   assert.match(found[0].detail, /ADR-0055/);
   assert.match(found[0].detail, /--force/);
   assert.equal(runCheck('hygiene', snapshot(dir)).filter((f) => f.rule === 'brief-stale').length, 0, 'unstamped is not stale');
+  // Fable's review, 2026-12-24, F-74: one drafted by 0.9.5, whose stamp the kit wrote under its old name, was told the same, and
+  // the remedy put its review aside. It is named for what it is, with the one word to change.
+  corrupt(dir, PATHS.brief, (text) => `${text}\n<!-- research-kit:brief-draft body=${'0'.repeat(16)} inputs=${'0'.repeat(16)} gate=pass -->\n`);
+  const [old, ...more] = unstamped(snapshot(dir));
+  assert.deepEqual([more, /under its old name/.test(old.detail), /fetchproof:brief in it wherever it says research-kit:brief/.test(old.detail), /--force/.test(old.detail)], [[], true, true, false], old.detail);
   writeText(resolve(dir, PATHS.brief), '# A brief somebody wrote by hand\n\n## Intent\n\nBuild it.\n');
   assert.equal(unstamped(snapshot(dir)).length, 0, 'a legacy brief was never drafted, so it was never stamped');
 });

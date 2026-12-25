@@ -6,8 +6,8 @@
 // a second thing to be wrong about.
 
 import '../lib/require-node.mjs';
-import { parseFlags, flagList, refuseUnknownFlags, checkFlagValues, readText, resolve, PATHS, kitCommand, exitAfterFlush } from '../lib/core.mjs';
-import { draftStamp } from '../lib/brief.mjs';
+import { parseFlags, flagList, refuseUnknownFlags, checkFlagValues, readText, resolve, PATHS, exitAfterFlush } from '../lib/core.mjs';
+import { draftStamp, redraftCommand } from '../lib/brief.mjs';
 import { runPreflight, fixCommand } from '../lib/preflight.mjs';
 import { CHECKS, CHECK_NAMES } from '../lib/checks.mjs';
 import { isGatedOrRefuse } from '../lib/gate.mjs';
@@ -115,11 +115,12 @@ process.stdout.write(`${heading('verdict')}\n${summary}\n`);
 if (verdict.partial) process.stdout.write(`Not the gate's verdict, as the other checks were not run. For the verdict: ${fixCommand()}\n`);
 
 // The brief says in prose which verdict it was drafted under, and the builder reads it first.
-// When that is no longer this verdict, say so here, where the verdict is.
+// When that is no longer this verdict, say so here, where the verdict is. A gate that fails now is no reason to redraft:
+// closing what fails may leave the brief as current as it was, and a redraft puts its review aside.
 const stamp = draftStamp(readText(resolve(root, PATHS.brief)));
 if (stamp && !verdict.partial && stamp.gate !== 'unknown' && (stamp.gate === 'pass') !== verdict.pass) {
-  process.stdout.write(`\nnote: ${PATHS.brief} was drafted when the gate ${stamp.gate === 'pass' ? 'passed' : 'failed'}, and it ${verdict.pass ? 'passes' : 'fails'} now - `
-    + `redraft it: ${stamp.edited ? kitCommand('brief.mjs', '--force') : kitCommand('brief.mjs')}\n`);
+  process.stdout.write(`\nnote: ${PATHS.brief} was drafted when the gate ${verdict.pass ? `failed, and it passes now - redraft it with ${redraftCommand(stamp)}`
+    : 'passed, and it fails now - what it says of the gate does not hold until the failing lines are closed'}\n`);
 }
 
 if (verdict.failures.length) {

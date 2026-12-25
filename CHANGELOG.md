@@ -5,6 +5,57 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a Build intent that is still the scaffold's own words no longer passes; a brief drafted by 0.9.5 is known as one,
+  and no message has you throw its review away; what the kit installs and writes names its licence; and the skills agree with
+  the kit's rules** (Fable's review, 2026-12-24, F-25, F-38, F-74 to F-79, F-127 and F-128; ADR-0130, ADR-0131, ADR-0186,
+  ADR-0190 and ADR-0208 amended). **A project whose `## Build intent` holds nothing but the scaffold's two lines passed, and fails now:**
+  write there what is being built.
+  - The brief had printed those two lines as its Intent, and a package of it said that building may start. Such a package no
+    longer validates: write the intent, draft the brief again, and package the project again.
+  - Preflight said that a brief of 0.9.5 carries no draft stamp, and to redraft it with `--force`. It names the one word to
+    change in the brief now, after which its stamp is read. A message that has you redraft a brief with your answers in it says
+    that it is kept as a backup and that they are yours to carry over. A brief written below the scaffold's own first line is
+    kept so too; it had been drafted over.
+  - The deployed kit holds its `LICENSE`. Each of its own skills ends with its licence, each received one has a `LICENSE.txt`,
+    and a new project's `AGENTS.md` names the kit's in its last lines. `NOTICE` credits the authors of two MIT-licensed skills
+    that `brainstorming` and `improve-codebase-architecture` follow.
+  - `gap-audit` and `subproject-discovery` stop on a builder, and call a claim that rests on a page the kit did not fetch
+    `UNVERIFIED`. break-test's recipe for a kit that is not deployed keeps your machine's role, policy and posture; it had run
+    on the defaults. auto-build removes the branches your Mandate named and no other. `finding-rewriter` and break-test asked
+    for a quote on one line of the page, which could cut its condition off: it may run over a line end.
+  - Run in a folder that is no research project, `install-hooks.mjs` no longer prints the command that turns a repository's own
+    hooks off.
+  - README's five-minute trial has you write an intent, and QUICKSTART opens the collector's environment to `main` alone, as
+    the README does. Two tests more, offline.
+- **Fixed: an install leaves what you changed or added, in the kit's own folder and in every skill folder, and can do
+  without the 24 general skills; `new-project --force` keeps your `.gitignore`; and a handoff whose evidence rows are gone
+  no longer says OK** (Fable's review, 2026-12-24, F-24, F-28, F-29, F-31, F-32, F-39, F-62, F-88, F-89 and F-91 to F-94;
+  ADR-0305; ADR-0050, ADR-0064, ADR-0111, ADR-0146, ADR-0186, ADR-0199, ADR-0235 and ADR-0306 amended).
+  - In `~/.claude/skills` and in a bound project, a file the kit did not write, or that you changed since, is never removed
+    or written over. The install leaves it and names it, `--dry-run` too. It had removed files you had put in a skill of the
+    kit's and written over references you had edited, and said nothing. `--into` leaves an edited copy as well: to get the
+    kit's, rename or remove yours first.
+  - In the kit's own folder a file you changed is copied to `~/.agents/fetchproof.bak-<date>` and then replaced, and one
+    you added stays. Where `FETCHPROOF_HOME` names a git checkout with such changes not committed, the install stops and
+    names them.
+  - The install keeps `.written-by-fetchproof.json`, a short hash of each file it wrote, in the kit's folder and beside the
+    skills. Commit it with a bound project's skills: an install on another machine tells the kit's copies from edited ones
+    by it, and an older kit leaves what a newer one wrote.
+  - `install.mjs --skill-set off` takes the 24 skills of the set out again, of bound projects too, and no later install
+    writes them until `--skill-set on`.
+  - A first install that stopped part-way can be run again. It had been refused for files "the kit does not ship", and the
+    kit did ship them.
+  - If you upgraded from the kit under its old name and did not rename its configuration, the install and `doctor` say so,
+    with the command that sets your role, posture and edit gate mode again. They had been dropped without a word.
+  - `new-project --force` adds its rules to your `.gitignore` and `.gitattributes` and keeps every line. It had replaced
+    them, so files you ignored were in the next `git add -A`.
+  - A new project spells the kit's place `$HOME/.agents/fetchproof`. Its files had named your home folder, and gave the
+    builder a command that only the collector has. A topic may hold a name in double braces, such as `{{NAME}}`: such a
+    project had failed its own check. A topic that holds a key this machine holds is refused.
+  - `handoff` fails with `handoff-evidence-empty` when the evidence table arrived without its rows.
+  - Outside a project, `doctor` on a builder reports no missing corpus. In a repository that uses husky it no longer writes
+    `research/overrides.log`, or tells you to turn husky off.
+  - `install-hooks.mjs --help` says what `--uninstall` removes and what stays.
 - **Fixed: a save no longer writes over a machine config that does not parse; a commit that alters the evidence of a project
   below a gated top level is blocked; a suite that ran nothing, or ended early, is no longer green; and a kit in a folder
   like `O'Brien` prints commands that run** (Fable's review, 2026-12-24, F-14, F-16, F-26, F-27, F-30, F-40, F-61, F-72, F-80 to
@@ -3133,8 +3184,8 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
      it after the new one on every commit.
   2. Rename the three files the old kit kept beside it: `~/.agents/research-kit.config.json` to
      `~/.agents/fetchproof.config.json`, `~/.agents/research-kit.install.json` to
-     `~/.agents/fetchproof.install.json` (it records the skills and projects the kit installed into;
-     without it the new install leaves the old copies of those skills as somebody else's), and
+     `~/.agents/fetchproof.install.json` (it records the projects the kit installed into; without it
+     the new install does not update them), and
      `~/.agents/research-kit.autocollect.json` to `~/.agents/fetchproof.autocollect.json` (the
      auto-collect settings and daily meter); each file is there only if the old kit wrote it. Rename
      any `RESEARCH_KIT_*` variable you set to `FETCHPROOF_*`.
@@ -3142,11 +3193,9 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
      then `node fetchproof/bin/install-hooks.mjs`, then `node fetchproof/bin/doctor.mjs` until it
      says `READY`. Delete `~/.agents/research-kit`, and `~/.agents/research-kit.config.json.last-good`
      if it is there: it is the old kit's copy of its configuration, and the new kit keeps its own.
-     If the install says it `left <project>/.claude/skills/research-first as it is` because the
-     project edited its copy, and you did not edit it, run
-     `node fetchproof/bin/install.mjs --into <that project>`: the new kit does not read the old
-     kit's copy of the skill, so it cannot tell the copy the old kit wrote from an edited one, and
-     the project keeps commands that name the deleted folder. `--into` replaces the project's copy.
+     If the install says it `left <project>/.claude/skills/research-first as it is`, that copy was
+     changed since the old kit wrote it, and it keeps commands that name the deleted folder: rename
+     or remove it, then run `node fetchproof/bin/install.mjs --into <that project>`.
   4. In an MCP client's configuration, point the server at `~/.agents/fetchproof/bin/mcp-server.mjs`,
      and rename any `RESEARCH_KIT_*` key in its `env` block to `FETCHPROOF_*`: the server reads its
      token from `FETCHPROOF_GITHUB_TOKEN` or `GITHUB_TOKEN`, not `RESEARCH_KIT_GITHUB_TOKEN`.
@@ -3932,7 +3981,7 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 - A plain `install` refreshes every project bound with `--into`, as ADR-0006 says. The install
   state lists them under `boundProjects`; `bound` stays the last-bound path an older kit reads,
   and a project an older kit bound is folded into the list. A research-first or set skill copy
-  the project edited is left as it is and named (`--into` that project replaces it); a project
+  the project edited is left as it is and named; a project
   deleted, or whose skill folder was removed by hand, is dropped; one whose folder cannot be
   reached at all (an unmounted drive, an offline share) is kept and skipped; one that cannot be
   read or written is reported and the install goes on, and the state is written with what was

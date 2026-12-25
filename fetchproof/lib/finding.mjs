@@ -61,6 +61,24 @@ export function unlink(text, put = (label) => label, opener = '[') {
   return out + s.slice(from);
 }
 
+/** A text as the review signals compare it (ADR-0208): its letters, marks and digits in order, lower case. */
+export function letters(text) {
+  return unlink(String(text ?? '')
+    .normalize('NFKC')
+    .replace(/[[(]\s*quote\s*:/gi, ' '))
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
+}
+
+/**
+ * What `text` holds beside `prompts`, words the kit wrote there for somebody to write over: its `letters`, each sentence of
+ * a prompt taken out, the longest first, so that none is taken out of a longer one. A sentence ends at `.` or `;`.
+ */
+export function ownLetters(text, prompts) {
+  const asked = prompts.flatMap((prompt) => prompt.split(/(?<=[.;])\s+/)).map(letters).filter(Boolean);
+  return asked.sort((a, b) => b.length - a.length).reduce((own, sentence) => own.split(sentence).join(''), letters(text));
+}
+
 function stripMarkdown(line) {
   return unlink(unlink(line, () => ' ', '!['))      // images go, links keep their text
     .replace(/`{1,3}([^`]*)`{1,3}/g, '$1')          // code spans

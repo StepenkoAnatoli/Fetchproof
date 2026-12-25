@@ -1,6 +1,6 @@
 # ADR-0306 — A text that holds a key this machine holds is sent to nobody, and written only with the value withheld
 
-- **Date:** 2026-12-25
+- **Date:** 2026-12-25 (amended the same day, below)
 - **Status:** accepted
 - **Area:** `lib/runtime.mjs` (`keyIn`), `lib/search-session.mjs` (`withheld`), `lib/research-run.mjs` (`heldKeyProblems`),
   `lib/requests.mjs`, `lib/decompose.mjs` (`resolveTopic`), `lib/dispatch.mjs` (`keyShapedInput`), `bin/decompose.mjs`,
@@ -53,3 +53,8 @@ Pinned in `test/search-session.test.mjs`, `test/collect.test.mjs`, `test/request
 ## Trigger to revisit
 
 A provider that has to be given a key in the text it is asked.
+
+## Amendment, 2026-12-25 - new-project's topic too
+
+`new-project --topic` wrote a topic that holds such a key into the plan, the contract and the map, which are committed. It
+is refused before anything is written, in the words phase 0 has for it (`keyInTopic` in `lib/decompose.mjs`).

@@ -106,3 +106,6 @@ prevent.
 `P` primary/official carries the design. `S` secondary is context. `L` lead-only -
 forums, video, blogs - is a hint, never proof. Never invent a citation. Record
 contradictions and say which side you trust and why; never average them.
+
+Part of Fetchproof, under the PolyForm Shield License 1.0.0: https://polyformproject.org/licenses/shield/1.0.0
+Required Notice: Copyright Anatoli Stepenko (https://github.com/StepenkoAnatoli/Fetchproof)

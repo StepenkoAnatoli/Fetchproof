@@ -38,9 +38,9 @@ check the day has not moved on.
    `cites-gone-page`: re-research the unknown, or record
    in the row's Finding that the page now answers HTTP 404 (or 410) and why the earlier
    reading still holds.
-5. If a fact changed: record it as a contradiction in the brief (old capture vs new),
-   redraft the brief, and tell the builder which E-## rows moved - `cite-in-code`
-   comments name them.
+5. If a fact changed: redraft the brief (`brief-writer`), record the change in it as a
+   contradiction (old capture vs new), and tell the builder which E-## rows moved -
+   `cite-in-code` comments name them.
 
 ## Rules
 
@@ -51,3 +51,6 @@ check the day has not moved on.
 
 - Never edit an old capture to match the new page. History stays; the new capture
   supersedes it.
+
+Part of Fetchproof, under the PolyForm Shield License 1.0.0: https://polyformproject.org/licenses/shield/1.0.0
+Required Notice: Copyright Anatoli Stepenko (https://github.com/StepenkoAnatoli/Fetchproof)

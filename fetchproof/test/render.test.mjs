@@ -461,12 +461,15 @@ const PRINTED = {
     ["git add -f ${PATHS.ledger}", KIT],
     ["git checkout HEAD -- ${file}", CAPTURE, 2],
     ["git exited ${answer?.status ?? 'without a status'}${answer?.error ? ` (${answer.error.code ?? answer.error.message})` : ''}", WORDS],
+    ["git log --oneline -- ${PATHS.evidence}", KIT],
     ["git log --oneline -- ${file}", CAPTURE],
     ["git rm --cached --quiet -- ${file}", CAPTURE],
     ["git status --porcelain -- ${file}", CAPTURE],
     ["git would read part of the name: ${files.map(printableLine).join(', ')}", WORDS],
   ],
   'lib/installer.mjs': [
+    // Read from a config under the kit's old name as the config is read: a mode the kit has, or the default.
+    ["--mode ${settings.editGate.mode}", KIT],
     ["git cannot read its global config: ${list.message}", WORDS],
     ["git config --global failed: ${set.message}", WORDS, 2],
     ["node \"${path.join(kitHome, ...EDIT_GATE_HOOK.split('/'))}\"", KIT],
