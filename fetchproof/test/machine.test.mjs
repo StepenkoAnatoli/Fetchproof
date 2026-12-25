@@ -4,6 +4,7 @@
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { test, describe, assert, tempDir, fs, path, os, KIT_ROOT, requireGit } from './harness.mjs';
+import * as coreLib from '../lib/core.mjs';
 import { writeText, readText, homeDir } from '../lib/core.mjs';
 import {
   readMachineConfig, loadConfig, saveConfig, posture, machineRole, collectionPolicy, readInstallState, configPath,
@@ -129,7 +130,6 @@ test('unreadable with nothing to hold makes the ROLE unknown, and unknown does n
   const policy = collectionPolicy(env);
   assert.equal(policy.mayCollect, false);
   assert.match(policy.reason, /cannot be established/);
-  assert.match(policy.remedy, /--role collector\|builder/);
 });
 
 test('a role the kit does not know is unknown too - a misspelling is not a default', () => {
@@ -231,10 +231,19 @@ test('an ill-typed posture key resolves to its restrictive state, and is named',
   assert.deepEqual(readMachineConfig(envWith(null).env).illTypedKeys, [], 'an absent config names nothing');
 
   // A retired key is still read as before (ADR-0075 lineage): a valid claudeGate is honoured
-  // and reported retired; an ill-typed one is dropped and reported retired, not ill-typed.
+  // and reported retired; an ill-typed one was dropped and reported retired, not ill-typed.
+  // It is now both: `"hard_block"` under the retired key had read as `ask`, with nothing named, and a save made that the
+  // file's (Fable's review, 2026-12-24, F-86; ADR-0121, amended).
   const retiredValid = readMachineConfig(envWith(JSON.stringify({ claudeGate: 'hard-block' })).env);
   assert.equal(retiredValid.settings.editGate.mode, 'hard-block');
   assert.deepEqual([retiredValid.retiredKeys, retiredValid.illTypedKeys], [['claudeGate'], []]);
+  for (const claudeGate of ['hard_block', null, 1]) {
+    const { env, file } = envWith(JSON.stringify({ claudeGate }));
+    const retiredTypo = readMachineConfig(env);
+    assert.deepEqual([retiredTypo.settings.editGate.mode, retiredTypo.retiredKeys, retiredTypo.illTypedKeys], ['hard-block', ['claudeGate'], ['editGate.mode']], JSON.stringify(claudeGate));
+    saveConfig({ role: 'builder' }, env);
+    assert.deepEqual(JSON.parse(readText(file)), { role: 'builder', editGate: { mode: 'hard-block' } }, 'a save relaxed the gate');
+  }
   // The snapshot path shapes the same way: a held config with an ill-typed key is closed too.
   const held = readMachineConfig(envWith('{"failOpen": fal', { snapshot: '{"failOpen": "false"}' }).env);
   assert.equal(held.settings.failOpen, false);
@@ -538,30 +547,79 @@ test('an unrelated config save preserves the role the operator actually typed', 
   assert.equal(JSON.parse(readText(file)).role, 'collector');
 });
 
-test('a broken config without a usable snapshot refuses an unrelated save and permits a role repair', () => {
-  for (const snapshot of [null, '[]', 'null']) {
-    const original = '{"role":"bui';
-    const { env, file } = envWith(original, { snapshot });
-    assert.throws(() => saveConfig({ failOpen: true }, env), /does not parse.*--role/);
-    assert.equal(readText(file), original, 'a refusal must keep the operator\'s only copy');
-    if (snapshot === null) assert.equal(fs.existsSync(`${file}.last-good`), false);
-    else assert.equal(readText(`${file}.last-good`), snapshot);
-    saveConfig({ role: 'collector' }, env);
-    assert.equal(JSON.parse(readText(file)).role, 'collector');
-    assert.notEqual(JSON.parse(readText(file)).failOpen, false, 'no fallback-closed setting is persisted');
+// Fable's review (2026-12-24), F-16: a save over a config that did not parse was written from the last-good snapshot, or with none
+// `--role` alone - the remedy the refusals printed. One trailing comma, and a builder that was strict and fail-closed was a
+// fail-open collector, its file's own text gone and nothing said. No save writes over what it could not read: whatever is saved and
+// whatever the snapshot holds, the config is refused by the place of its fault and nothing is written (ADR-0303).
+test('a save refuses a config that does not parse or is no object, and writes nothing', () => {
+  const strict = '{\n  "role": "builder",\n  "failOpen": false,\n}\n';
+  for (const [text, problem] of [[strict, 'does not parse (at line 4, column 1)'], ['', 'does not parse (at line 1, column 1)'], ['[1,2]', 'is a JSON array, not an object'],
+    ['"x"', 'is a JSON string, not an object'], ['null', 'is JSON null, not an object']]) {
+    for (const snapshot of [null, '{"role":"builder"}', '[]']) {
+      for (const patch of [{ role: 'collector' }, { failOpen: true }, { serpapiKey: 'unit-test-key' }]) {
+        const { env, file } = envWith(text, { snapshot });
+        for (const dryRun of [true, false]) {
+          let refusal = null;
+          try { saveConfig(patch, env, { dryRun }); } catch (err) { refusal = err; }
+          const label = `${JSON.stringify(text)}, snapshot ${snapshot}, ${JSON.stringify(patch)}, dry run ${dryRun}`;
+          assert.equal(refusal?.code, 'CONFIG-UNREADABLE', `${label}: ${refusal?.message ?? `saved ${readText(file)}`}`);
+          assert.ok(refusal.message.startsWith(`the machine config ${file} ${problem}, `), `${label}: ${refusal.message}`);
+          assert.match(refusal.message, snapshot === null ? /repair it, then run again\.$/ : /; fetchproof\.config\.json\.last-good beside it holds the last one that parsed\.$/, label);
+          assert.doesNotMatch(refusal.message, /--role|delete|move/, label);
+          assert.deepEqual([readText(file), readText(`${file}.last-good`)], [text, snapshot], label);
+        }
+      }
+    }
   }
 });
 
-test('saving from a last-good snapshot retains its raw role and posture values', () => {
-  const { env, file } = envWith('{"role":"bui', {
-    snapshot: '{"role":"Builder","failOpen":"false","editGate":{"mode":"HARD-BLOCK"}}',
-  });
-  saveConfig({ serpapiKey: 'unit-test-key' }, env);
-  const written = JSON.parse(readText(file));
-  assert.equal(written.role, 'Builder');
-  assert.equal(written.failOpen, 'false');
-  assert.equal(written.editGate.mode, 'HARD-BLOCK');
-  assert.equal(written.serpapiKey, 'unit-test-key');
+// Fable's review (2026-12-24), F-26 and F-72: a config of 0600 had a snapshot every account could read, key and all, from the first
+// command that read it, and a key saved where no config was went into two such files, each through a scratch as open. What the kit
+// makes is the user's alone, the snapshot is never more open than the config, and a mode the operator gave the config stays
+// (ADR-0303). The modes are read on POSIX; Windows' folder decides who reads there, and the scratch is asked for the same mode.
+test('a config, its snapshot and their scratch are for the user alone where the kit makes them, and the snapshot is never more open than the config', () => {
+  const posix = process.platform !== 'win32';
+  const read = (env) => readMachineConfig(env);
+  const save = (env) => saveConfig({ serpapiKey: 'unit-test-key' }, env);
+  const text = '{"role":"collector"}';
+  for (const [config, snapshot, act, after] of [
+    [null, null, save, [0o600, 0o600]], [0o600, null, read, [0o600, 0o600]], [0o600, null, save, [0o600, 0o600]], [0o644, null, read, [0o644, 0o600]],
+    [0o600, 0o644, read, [0o600, 0o600]], [0o600, 0o644, save, [0o600, 0o600]], [0o640, 0o644, read, [0o640, 0o640]], [0o640, 0o640, read, [0o640, 0o640]], [0o644, 0o600, read, [0o644, 0o600]],
+  ]) {
+    const { env, file } = envWith(config === null ? null : text, { snapshot: snapshot === null ? null : text });
+    if (config !== null) fs.chmodSync(file, config);
+    if (snapshot !== null) fs.chmodSync(`${file}.last-good`, snapshot);
+    const scratches = [];
+    const real = fs.writeFileSync;
+    fs.writeFileSync = (at, data, options) => { real(at, data, options); scratches.push(posix ? fs.statSync(at).mode & 0o777 : options.mode); };
+    try { act(env); } finally { fs.writeFileSync = real; }
+    const label = `config ${config?.toString(8)}, snapshot ${snapshot?.toString(8)}, a ${act.name}`;
+    if (posix) assert.deepEqual([file, `${file}.last-good`].map((at) => fs.statSync(at).mode & 0o777), after, label);
+    if (posix || config === null) assert.ok(scratches.every((mode) => after.includes(mode)) && (act === read || scratches.length === 2), `${label}: the scratches had ${scratches.map((mode) => mode?.toString(8) ?? "no mode")}`);
+  }
+});
+
+// Fable's review (2026-12-24), F-80: JSON.parse's words quote about ten characters each side of a fault. In the machine config that was
+// the start of a key typed without its quotes, printed by doctor and by every refusal to collect, and no redaction knows a key of a
+// file that does not parse. Such a file is named by the place of its fault, as an editor counts it, and none of its text (ADR-0303).
+test('a machine file that does not parse is named by the place of its fault, and none of its text is repeated', () => {
+  const secret = ['un', 'quoted', 'value', '0123456789'].join('');
+  for (const value of [secret, `'${secret}'`, `"${secret}`]) {
+    const { env, file } = envWith(`{\n  "role": "collector",\n  "serpapiKey": ${value}\n}\n`);
+    const at = value.startsWith('"') ? `at line 3, column ${17 + value.length}` : 'at line 3, column 17';
+    const found = readMachineConfig(env);
+    assert.equal(found.problem, `does not parse (${at})`);
+    const state = { ...env, FETCHPROOF_INSTALL_STATE: file };
+    const said = [found.error, collectionRefusal(collectionPolicy(env))];
+    for (const act of [() => saveConfig({ role: 'builder' }, env), () => readInstallState(state, { strict: true })]) { try { act(); said.push(null); } catch (err) { said.push(err.message); } }
+    for (const words of said) assert.ok(words?.includes(at) && !words.includes(secret.slice(0, 3)), `${value.slice(0, 4)}: ${words}`);
+  }
+  // The place itself, and JSON.parse's own where it gives one.
+  const { jsonFault } = coreLib;
+  for (const [text, line, column] of [['', 1, 1], ['{"a":1,}', 1, 8], ['{\n  "a": 1,\n}', 3, 1], ['{\r\n"a": b\r\n}', 2, 6], ['[1,\r2,\rx]', 3, 1], ['\uFEFF{"a":tru}', 1, 6], ['{"a":1} x', 1, 9], ['[1,2', 1, 5],
+    ['{"a" 1}', 1, 6], ['{1:2}', 1, 2], ['["a\nb"]', 1, 4], ['["\\x"]', 1, 3], ['[01]', 1, 3], [`${'['.repeat(100_000)}`, 1, 100_001]]) {
+    assert.equal(jsonFault(text), `at line ${line}, column ${column}`, JSON.stringify(text.slice(0, 20)));
+  }
 });
 
 test('install-hooks names an unreadable config save refusal without replacing it', () => {
@@ -576,18 +634,26 @@ test('install-hooks names an unreadable config save refusal without replacing it
     env: isolated, encoding: 'utf8', timeout: 60_000, windowsHide: true,
   });
   assert.equal(run.status, 2, `${run.stdout}${run.stderr}`);
-  assert.match(run.stderr, /does not parse.*--role/);
+  assert.match(run.stderr, /does not parse \(at line 1, column 13\), .* Nothing was saved: repair it, then run again\./);
   assert.doesNotMatch(run.stderr, /\n\s+at /);
   assert.equal(readText(file), original);
   assert.equal(fs.existsSync(isolated.FETCHPROOF_INSTALL_STATE), false);
+  // What needs no save works over it, as before: the help, and the uninstall.
+  for (const args of [['--help'], ['--uninstall', '--dry-run'], ['--uninstall']]) {
+    const other = spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'install-hooks.mjs'), ...args], {
+      env: { ...isolated, FETCHPROOF_EDIT_GATE_SETTINGS: path.join(path.dirname(file), 'settings.json') }, encoding: 'utf8', timeout: 60_000, windowsHide: true,
+    });
+    assert.equal(other.status, 0, `${args.join(' ')}: ${other.stdout}${other.stderr}`);
+    assert.equal(readText(file), original, args.join(' '));
+  }
 });
 
 // Found sweeping ADR-0252's class again (2026-11-10): saveConfig read the config with `readText`, and a reading another
 // program refused for a moment was the empty text, which does not parse. The save was then written from the last-good
 // snapshot - a setting the operator wrote by hand since a reader last refreshed it, lost - and with no snapshot to hold,
-// or the snapshot refused too, `--role`, the remedy CONFIG-UNREADABLE gives, wrote the role alone over every other
-// setting. A config or a snapshot that is there and cannot be read is now refused, FILE_UNREADABLE, with nothing written
-// (ADR-0252, amended), and install-hooks names it, exit 2. On the code before, each case below was written.
+// `--role`, the remedy CONFIG-UNREADABLE gave, wrote the role alone over every other setting. A config that is there and
+// cannot be read is now refused, FILE_UNREADABLE, with nothing written (ADR-0252, amended), and install-hooks names it,
+// exit 2. On the code before, each case below was written.
 test('a config another program will not let a save read is not saved from the snapshot or as the role alone: the save refuses it, install-hooks names it', () => {
   const refusing = (files, fn) => {
     const held = new Set(files.map((f) => path.resolve(f)));
@@ -599,23 +665,20 @@ test('a config another program will not let a save read is not saved from the sn
     try { fn(); return null; } catch (err) { return err; } finally { fs.readFileSync = real; }
   };
   const handEdited = '{"role":"collector","failOpen":false,"browserPath":"/opt/chrome/chrome"}';
-  for (const [label, contents, snapshot, patch, refused] of [
+  for (const [label, contents, snapshot, patch] of [
     // A hand edit no reader has seen yet: the snapshot is the config before it.
-    ['the config refused, its snapshot older', handEdited, '{"role":"collector"}', { evidencePolicy: 'strict' }, 'config'],
-    // The remedy CONFIG-UNREADABLE names, followed while the config is still held: no snapshot to hold.
-    ['the config refused, no snapshot, --role', handEdited, null, { role: 'builder' }, 'config'],
-    // A config that does not parse, its snapshot held: the snapshot is the only copy of the settings.
-    ['the snapshot refused under a config that does not parse, --role', '{"role":"bui', handEdited, { role: 'builder' }, 'snapshot'],
+    ['the config refused, its snapshot older', handEdited, '{"role":"collector"}', { evidencePolicy: 'strict' }],
+    ['the config refused, no snapshot, --role', handEdited, null, { role: 'builder' }],
   ]) {
     const { env, file } = envWith(contents, { snapshot });
-    const err = refusing([refused === 'config' ? file : `${file}.last-good`], () => saveConfig(patch, env));
+    const err = refusing([file], () => saveConfig(patch, env));
     assert.equal(err?.code, 'FILE_UNREADABLE', `${label}: ${err ? err.message : `saved ${readText(file)}`}`);
     assert.match(err.message, /cannot be read \(EBUSY\) - another program may be holding it/, label);
     assert.equal(readText(file), contents, `${label}: the config was written`);
     assert.equal(readText(`${file}.last-good`), snapshot, `${label}: the snapshot was written`);
   }
 
-  // install-hooks --role, the remedy, with the config held: named, exit 2, no stack, nothing written.
+  // install-hooks --role with the config held: named, exit 2, no stack, nothing written.
   const { env, file } = envWith(handEdited);
   const preload = path.join(tempDir('fp-config-refused-'), 'refuse.mjs');
   fs.writeFileSync(preload, [
@@ -829,8 +892,15 @@ test('a builder\'s refusal names the collector machine and hands the agent no ro
   assert.doesNotMatch(refusal, /--role|install-hooks/, `the refusal hands over a role declaration:\n${refusal}`);
   assert.match(builder.remedy, /^collect on the collector machine\b/, builder.remedy);
   assert.ok(builder.remedy.includes("this machine's role is the operator's declaration"), builder.remedy);
-  // An unknown role is not this case: its remedy declares one, as ADR-0023 decided.
-  assert.match(collectionPolicy(envWith(JSON.stringify({ role: 'collecter' })).env).remedy, /--role collector\|builder/);
+  // Nor does an unknown role's: it named `install-hooks.mjs --role collector|builder`, and pasted into a shell, where the `|` is
+  // a pipe, that ran `--role collector` and said "builder: command not found" (Fable's review, 2026-12-24, F-30).
+  for (const [text, snapshot] of [['{"role":"collecter"}', null], ['{"role":"bui', null], ['[1,2]', null], ['{"role":"bui', '{"role":"collecter"}']]) {
+    const { env, file } = envWith(text, { snapshot });
+    const unknown = collectionPolicy(env);
+    assert.equal(unknown.role, 'unknown', text);
+    assert.equal(unknown.remedy, `repair ${file} - its "role", collector or builder, is the operator's declaration, not a step of this task`);
+    assert.doesNotMatch(collectionRefusal(unknown), /[|]|--role|install-hooks/, text);
+  }
 });
 
 test('evidencePolicy is the operator\'s call, not the agent\'s', () => {

@@ -476,9 +476,10 @@ refuse() {
   exit "$1"
 }
 
-# The kit's path in the Run line as the kit's own commands name it (spellCommand): in double quotes where it holds
-# white space, which split it in every shell - a profile folder `Ann Lee` gave "Cannot find module '...\Ann'" in bash,
-# PowerShell and cmd.exe alike (the phase-2 review of the CLI output and escaping, round 4, 2026-11-15, finding 7).
+# The kit's path in the Run line as the kit's own commands name it (shellPath in lib/core.mjs): bare where every shell takes it
+# as it is, else in double quotes - a profile folder `Ann Lee` gave "Cannot find module '...\Ann'" in bash, PowerShell and
+# cmd.exe alike (the phase-2 review of the CLI output and escaping, round 4, 2026-11-15, finding 7), and `O'Brien` opened a
+# string (Fable's review, 2026-12-24, F-85).
 #
 # And the Run line names a doctor node can run: KIT_HOME's where this shell finds one there and node did not fail to
 # find the kit there (the probe below leaves its answer in _ran); else the one of the kit this hook belongs to - git ran
@@ -505,7 +506,7 @@ decide_without_gate() {
     fi
     case "$_doctor" in
       '') _run="No doctor node can run is beside this hook or at $KIT_HOME: deploy the kit with install.mjs from a checkout of it, and run that kit's bin/doctor.mjs." ;;
-      *[[:space:]]*) _run="Run: node \"$_doctor\"$_whose" ;;
+      *[!A-Za-z0-9_./:-]*) _run="Run: node \"$_doctor\"$_whose" ;;
       *) _run="Run: node $_doctor$_whose" ;;
     esac
     echo "research gate: $_why - allowing this commit (fail-open). $_run" >&2
@@ -553,11 +554,16 @@ fi
 
 # --- the watchdog -----------------------------------------------------------------
 
+# A program of that name is trusted once it has run a command under a bound. Windows has a timeout.exe of its own that runs
+# none: found first on PATH it refused node's start below, and every commit was the posture's, allowed unjudged on a fail-open
+# machine (Fable's review, 2026-12-24, F-40; ADR-0142, amended).
 WATCHDOG=""
-if command -v timeout >/dev/null 2>&1; then WATCHDOG="timeout $GATE_TIMEOUT"
-elif command -v gtimeout >/dev/null 2>&1; then WATCHDOG="gtimeout $GATE_TIMEOUT"
-fi
-# Where coreutils is absent the gate runs unwatched. A degradation, not a failure.
+for _name in timeout gtimeout; do
+  [ "$("$_name" 10 sh -c 'echo runs' 2>/dev/null </dev/null)" = runs ] || continue
+  WATCHDOG="$_name $GATE_TIMEOUT"
+  break
+done
+# Where none does the gate runs unwatched. A degradation, not a failure.
 
 # --- does node run, and find the kit where this shell found it? -----------------
 #

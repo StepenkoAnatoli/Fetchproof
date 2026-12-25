@@ -416,8 +416,7 @@ const PRINTED = {
     ["node \"$HOME/.agents/fetchproof/bin/${script}\"${args ? ` ${args}` : ''}", KIT],
     // A clone's or a package's research/kit.json can hold any kitPath (round 4 of the review above, finding 1).
     ["node \"${recorded}/bin/${script}\"${args ? ` ${args}` : ''}", RECORDED],
-    ["node ${/\\s/.test(rel) ? `\"${rel}\"` : rel}${args ? ` ${args}` : ''}", KIT],
-    ["node ${spelled}${args ? ` ${args}` : ''}", KIT],
+    ["node ${shellPath(file)}${args ? ` ${args}` : ''}", KIT],
   ],
   'lib/corpus.mjs': [
     ["git mv \"${from}\" \"${from}", IN_COMMAND],
@@ -496,7 +495,7 @@ const PRINTED = {
   ],
   'lib/scaffold.mjs': [
     // The kit's own hook (round 4, finding 6), in double quotes where its path holds white space (finding 7).
-    ["chmod +x ${/\\s/.test(file) ? `\"${file}\"` : file}", KIT],
+    ["chmod +x ${shellPath(file)}", KIT],
   ],
   'lib/transport.mjs': [
     ["npm install -g ${firecrawl.cliInstallSpec()}", KIT, 2],

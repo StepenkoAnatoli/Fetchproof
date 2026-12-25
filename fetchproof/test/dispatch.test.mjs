@@ -1296,6 +1296,13 @@ test('text of a key\'s shape is refused before a dispatch, by its place and neve
   }
   assert.ok(keyShapedInput([['topic', key], ['prior', 'I expect a limit.'], ['urls[0]', `https://a.example/x${token}`]]).error
     .startsWith('topic holds text shaped like a key (aws-access-key-id); urls[0] (a.example/x) holds text shaped like a key (bearer-in-url): '), 'each is named');
+  // A key this machine holds is no text to publish either, and SerpAPI's has no shape to know it by (Fable's review, 2026-12-24, F-62; ADR-0306).
+  const held = { name: 'SERPAPI_API_KEY', value: 'a1b2c3d4'.repeat(8) };
+  const inputs = [['--topic', 'Access keys'], ['--query 1', `why does ${held.value} fail`]];
+  assert.equal(keyShapedInput(inputs), null, 'the premise: it has the shape of no key');
+  const { error, remedy } = keyShapedInput(inputs, [held]);
+  assert.equal(error, '--query 1 holds the value of SERPAPI_API_KEY, a key this machine holds: whoever can read the collector repository can read what its runs are given');
+  assert.equal(remedy, 'leave that text out');
 });
 
 test('fetchCorpus refuses an out_dir it cannot write BEFORE it downloads anything', async () => {

@@ -12,7 +12,7 @@ import path from 'node:path';
 import {
   PATHS, resolve, relative, isInside, realInside, exists, readJson, writeJson, writeText, readText, today,
   readFileState, readTextOrAbsent, fileUnreadable, isRegularFile,
-  makeSlug, sha256, canonicalJson, compareText, leadsOut, leadsOutWords, leadsOutRefusal, realPair, plainPath, parseJson,
+  makeSlug, sha256, canonicalJson, compareText, leadsOut, leadsOutWords, leadsOutRefusal, realPair, plainPath, parseJson, jsonFault,
 } from './core.mjs';
 import { readCorpus, claimOf, captureOf, traceOf, unescapeMarkdown } from './corpus.mjs';
 import { runPreflight } from './preflight.mjs';
@@ -100,9 +100,8 @@ export function readManifestState(root) {
   } catch (err) {
     // JSON.parse's own words are never repeated: they quote the text - its first characters, or a window round the
     // fault - and a manifest that does not parse may be no manifest at all (C61-F5). Where it stops parsing is said by
-    // line and column where JSON.parse gives a position, which quote nothing; where it gives none - a letter or a comment
-    // first, white space alone - nothing is said of where (C64-F4).
-    return { state: 'corrupt', manifest: null, file, error: err instanceof SyntaxError ? `as JSON${jsonFault(err, text)}` : `(${err.message})` };
+    // line and column (`jsonFault`, C64-F4).
+    return { state: 'corrupt', manifest: null, file, error: err instanceof SyntaxError ? `as JSON (${jsonFault(text)})` : `(${err.message})` };
   }
 }
 
@@ -141,21 +140,6 @@ function recordShapeProblem(record) {
 function jsonKind(value) {
   if (Array.isArray(value)) return 'a JSON array';
   return value === null ? 'JSON null' : `a JSON ${typeof value}`;
-}
-
-/**
- * Where a text stops parsing as JSON, by line and column - " (at line 3, column 14)" - when JSON.parse's message gives
- * the position, else ''. The message itself is not repeated: it quotes the text it could not parse.
- */
-function jsonFault(err, text) {
-  const at = /\bat position (\d+)/.exec(String(err?.message ?? ''))?.[1];
-  if (at === undefined) return '';
-  const before = String(text).slice(0, Number(at));
-  // A carriage return alone ends a line too, as an editor shows it: counted by line feeds alone, a file saved with
-  // carriage returns alone was told line 1 (the peer's re-review of 5e8af0b, 2026-11-13, C64-F4).
-  const ends = before.match(/\r\n|\r|\n/g) ?? [];
-  const lineStart = Math.max(before.lastIndexOf('\n'), before.lastIndexOf('\r')) + 1;
-  return ` (at line ${ends.length + 1}, column ${Number(at) - lineStart + 1})`;
 }
 
 /**

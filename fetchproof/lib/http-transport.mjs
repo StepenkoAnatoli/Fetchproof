@@ -168,7 +168,7 @@ function tagPairs(text, { open, tag = 'attributes', close }) {
     const c = nextClose(close(m), bodyStart);
     if (c.at === -1) { pos = at + 1; continue; }   // as the regex does: fail here, try the next position
     const end = c.at + c.len;
-    pairs.push({ index: at, end, open: m, tag: tagMatch, body: text.slice(bodyStart, c.at), whole: text.slice(at, end) });
+    pairs.push({ index: at, end, from: bodyStart, to: c.at, open: m, tag: tagMatch, body: text.slice(bodyStart, c.at), whole: text.slice(at, end) });
     pos = end;
   }
   return pairs;
@@ -491,11 +491,47 @@ const SEMANTIC_MIN_WORDS = 100;
  * 17,385-character <main> around it; Firecrawl captured the same page whole.
  */
 function declaredContent(html) {
+  // Counted once each: with the best one's words counted again for every candidate, a page of one long <main> and many short ones took
+  // time that grew with the square of it (Fable's review, 2026-12-24, F-63).
   const candidates = tagPairs(html, named('main|article'))
-    .map((p) => p.body)
-    .filter((inner) => wordsOf(inner) >= SEMANTIC_MIN_WORDS);
+    .map((p) => ({ inner: p.body, words: wordsOf(p.body) }))
+    .filter(({ words }) => words >= SEMANTIC_MIN_WORDS);
   if (!candidates.length) return null;
-  return candidates.reduce((best, inner) => (wordsOf(inner) > wordsOf(best) ? inner : best));
+  return candidates.reduce((best, one) => (one.words > best.words ? one : best)).inner;
+}
+
+/** How many times over a page's length may be read, in all, in search of blocks whose every word the kept part holds (`leftOut`). */
+const SEARCHES_AT_MOST = 64;
+
+/**
+ * The `blocks` (`tagPairs`) of five words or more that the kept part `best` does not hold, as `{ words, text }`; `places` are its spans
+ * in the page, in order.
+ *
+ * A block whose text stands in the kept part all the same is not lost - a copy for small screens, a notice said twice - so each
+ * was searched for in it from its start, and a page of many small blocks took time that grew with its square: 11.6 s for 760 KB
+ * of short <div>s, about 1.5 hours at the size a page may have, in the collecting process, which has no deadline (Fable's review,
+ * 2026-12-24, F-63). A block's place answers first now, then its words: one that the kept part does not hold - so with every
+ * block left out on the pages this repository keeps - answers with no search. The rest are searched for, up to
+ * SEARCHES_AT_MOST lengths of the page in all; past that a block counts as left out, as what cannot be shown to be kept does.
+ */
+function leftOut(blocks, best, places, pageLength) {
+  const pieces = (text) => text.split(/[\s<>]+/);
+  const held = new Set(pieces(best));
+  let budget = SEARCHES_AT_MOST * pageLength;
+  let at = 0;
+  const inPlace = ({ from, to }) => {
+    while (at + 1 < places.length && places[at + 1].index <= from) at += 1;
+    return places[at].index <= from && to <= places[at].end;
+  };
+  const inWords = (text) => {
+    // The first and last piece may be cut short in the block, so those between them are compared.
+    if (!pieces(text).slice(1, -1).every((piece) => held.has(piece))) return false;
+    budget -= best.length;
+    return budget >= 0 && best.includes(text);
+  };
+  return blocks.filter((block) => !inPlace(block))
+    .map(({ body }) => ({ words: wordsOf(body), text: body }))
+    .filter(({ words, text }) => words >= 5 && !inWords(text) && !text.includes(best));
 }
 
 export function mainContent(html) {
@@ -518,17 +554,19 @@ export function mainContent(html) {
     return { html: declared, dropped, chosenWords: wordsOf(declared), totalWords: wordsOf(cleaned), basis: 'declared' };
   }
 
-  const blocks = tagPairs(cleaned, BLOCKS).map((p) => p.body);
+  const blocks = tagPairs(cleaned, BLOCKS);
 
   // Selection considers only substantial blocks; the DROP analysis considers them all.
   // Filtering short blocks out of both is how a 60-character caveat box - exactly the
   // shape a quota exception takes - disappeared without ever being counted as missing.
   let best = cleaned;
   let bestScore = density(cleaned);
+  // Where the kept part lies in the page: all of it, one block, or its sections.
+  let places = [{ index: 0, end: cleaned.length }];
   for (const block of blocks) {
-    if (block.length <= 200) continue;
-    const value = density(block);
-    if (value > bestScore) { best = block; bestScore = value; }
+    if (block.body.length <= 200) continue;
+    const value = density(block.body);
+    if (value > bestScore) { best = block.body; bestScore = value; places = [block]; }
   }
 
   // A run of sections is the content, not a set of rivals for it (found 2026-09-28):
@@ -537,20 +575,18 @@ export function mainContent(html) {
   // chosen block holds under a quarter of the page's words and the page's sections hold at
   // least half, the sections are taken together, in order.
   const totalWords = wordsOf(cleaned);
-  const sections = tagPairs(cleaned, named('section')).map((p) => p.whole);
-  const sectionWords = sections.reduce((sum, s) => sum + wordsOf(s), 0);
+  const sections = tagPairs(cleaned, named('section'));
+  const sectionWords = sections.reduce((sum, s) => sum + wordsOf(s.whole), 0);
   let basis = 'densest';
   if (sections.length >= 3 && wordsOf(best) < totalWords / 4 && sectionWords >= totalWords / 2) {
-    best = sections.join('\n');
+    best = sections.map((s) => s.whole).join('\n');
     basis = 'sections';
+    places = sections;
   }
 
-  const dropped = blocks
-    .filter((block) => !best.includes(block) && !block.includes(best))
-    .map((block) => ({ words: wordsOf(block), text: block }))
-    // Around a run of sections, as around a declared <main>, a block that is mostly links is
-    // navigation, not content the capture lost.
-    .filter((entry) => entry.words >= 5 && (basis !== 'sections' || linkShare(entry.text) < 0.5));
+  // Around a run of sections, as around a declared <main>, a block that is mostly links is
+  // navigation, not content the capture lost.
+  const dropped = leftOut(blocks, best, places, cleaned.length).filter((entry) => basis !== 'sections' || linkShare(entry.text) < 0.5);
 
   return { html: best, dropped, chosenWords: wordsOf(best), totalWords, basis };
 }
@@ -851,7 +887,7 @@ export function httpDate(value, now = Date.now()) {
 /**
  * How long a server that refused for load asks to be left alone, or null (#313): `{ ms, capped }`.
  *
- * A 429 is an instruction to wait, and a 503 is one when it carries `Retry-After`. The header
+ * A 429 is an instruction to wait, and a 503 or a 403 is one when it carries `Retry-After`. The header
  * is delta-seconds or an HTTP-date (RFC 9110, 10.2.3); a 429 without a usable one waits the
  * minute the Firecrawl parser falls back to (`rateLimitWaitMs`). The number is the server's,
  * so it is capped as the vendor's is, at MAX_RATE_LIMIT_WAIT_MS, and `capped` says the server
@@ -861,7 +897,7 @@ export function httpDate(value, now = Date.now()) {
  */
 export function retryAfter(statusCode, header, { now = Date.now() } = {}) {
   const status = Number(statusCode);
-  if (status !== 429 && status !== 503) return null;
+  if (![403, 429, 503].includes(status)) return null;
   const value = String(header ?? '').trim();
   let asked = null;
   if (/^\d+$/.test(value)) asked = Number(value) * 1000;
@@ -872,6 +908,23 @@ export function retryAfter(statusCode, header, { now = Date.now() } = {}) {
   if (asked === null) return status === 429 ? { ms: MAX_RATE_LIMIT_WAIT_MS, capped: false, said: '' } : null;
   const ms = Math.min(asked, MAX_RATE_LIMIT_WAIT_MS);
   return { ms, capped: asked > ms, said: `${Math.ceil(asked / 1000)}s` };
+}
+
+/**
+ * What a refusal asks of the wait, as both free routes say it: `{ words, wait }` - the words after the status, and the wait as the
+ * adapter's answer carries it - or null when it asks for none.
+ *
+ * A 403 is a rate limit when the server's headers say so, a Retry-After or `x-ratelimit-remaining: 0`, as GitHub documents its own
+ * (docs/decisions/2026-10-02-github-plain-fetch-refusal, E-02). Until 2026-12-25 it was one for the page's words alone.
+ */
+export function asksToWait(statusCode, { header, remaining }) {
+  const status = Number(statusCode);
+  const spent = status === 403 && String(remaining ?? '').trim() === '0';
+  const retry = retryAfter(status, header) ?? (spent ? { ms: MAX_RATE_LIMIT_WAIT_MS, capped: false, said: '' } : null);
+  if (!retry) return null;
+  const when = retry.said ? `the server asks for a retry after ${retry.said}` : spent ? 'x-ratelimit-remaining is 0' : 'the server named no retry time';
+  return { words: status === 503 ? ` - ${when}` : ` - rate limited, ${when}`,
+    wait: { retryAfterMs: retry.ms, ...(retry.capped ? { retryAfterCapped: true } : {}) } };
 }
 
 /** A failed job as the adapter answers it: the error, and the wait the server asked for. */
@@ -1262,11 +1315,8 @@ async function child() {
     // which a 206's range is held to.
     const framed = response.status === 204 || response.status === 304 || response.headers.get('content-length') !== null
       || /\bchunked\b/i.test(response.headers.get('transfer-encoding') ?? '');
-    // A 429, or a 503 with Retry-After, carries the server's wait to the parent's loop (#313).
-    const retry = response.ok ? null : retryAfter(response.status, response.headers.get('retry-after'));
-    const asks = !retry ? ''
-      : response.status === 429 ? ` - rate limited, ${retry.said ? `the server asks for a retry after ${retry.said}` : 'the server named no retry time'}`
-        : ` - the server asks for a retry after ${retry.said}`;
+    // A refusal that asks to wait carries the server's wait to the parent's loop (#313).
+    const asks = response.ok ? null : asksToWait(response.status, { header: response.headers.get('retry-after'), remaining: response.headers.get('x-ratelimit-remaining') });
     process.stdout.write(JSON.stringify({
       ok: response.ok,
       url,
@@ -1280,8 +1330,8 @@ async function child() {
       bodyBytes,
       framed,
       decodeFallback,
-      error: response.ok ? '' : `HTTP ${response.status}${asks}`,
-      ...(retry ? { retryAfterMs: retry.ms, ...(retry.capped ? { retryAfterCapped: true } : {}) } : {}),
+      error: response.ok ? '' : `HTTP ${response.status}${asks?.words ?? ''}`,
+      ...asks?.wait,
     }));
   } catch (err) {
     // The budget running out, before an answer or while its body was still arriving, is said

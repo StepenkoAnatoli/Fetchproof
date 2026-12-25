@@ -1341,18 +1341,12 @@ test('a link at index.json to a file outside the project is never read, and a ma
     `${PATHS.audits}/index.json is not a file of this project by its real path - refusing to read it`,
     `make ${PATHS.audits}/index.json a file of the project, then run again`]);
   assert.equal(readText(secret), `FAKE_SECRET=${FAKE}\n`, 'the file the link names was written');
-  // A manifest of the project that does not parse: said by line and column where JSON.parse gives them, and none of its text.
+  // A manifest of the project that does not parse: said by line and column, and none of its text.
   const tail = '. Refusing to render: treating a corrupt manifest as an empty one restarts the version count and overwrites an immutable audit.';
-  for (const [text, where] of [[`FAKE_SECRET=${FAKE}\n`, null], [`{"version": 1, "topics": {} ${FAKE}}\n`, ' (at line 1, column 29)']]) {
+  for (const [text, where] of [[`FAKE_SECRET=${FAKE}\n`, 'at line 1, column 1'], [`{"version": 1, "topics": {} ${FAKE}}\n`, 'at line 1, column 29']]) {
     fs.rmSync(manifest);
     writeText(manifest, text);
-    const corrupt = writeAudit(dir, { date: '2026-11-13', env: {} });
-    const head = `${manifest} does not parse as JSON`;
-    assert.ok(corrupt.reason?.startsWith(head) && corrupt.reason.endsWith(tail), corrupt.reason);
-    const middle = corrupt.reason.slice(head.length, corrupt.reason.length - tail.length);
-    if (where !== null) assert.equal(middle, where);
-    else assert.ok(middle === '' || /^ [(]at line [0-9]+, column [0-9]+[)]$/.test(middle), corrupt.reason);
-    for (const quoted of ['FAKE', 'not-a-key', 'SECRET']) assert.ok(!corrupt.reason.includes(quoted), corrupt.reason);
+    assert.equal(writeAudit(dir, { date: '2026-11-13', env: {} }).reason, `${manifest} does not parse as JSON (${where})${tail}`);
   }
 });
 

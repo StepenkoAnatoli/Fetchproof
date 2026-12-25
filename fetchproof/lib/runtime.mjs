@@ -935,6 +935,21 @@ export function withoutSecrets(text, env = process.env) {
 }
 
 /**
+ * Whether `text` holds a key this machine holds (`held`: `heldKeys`, machine.mjs): null, or `{ name, shown }` - where the kit reads
+ * that key, and the text with every such value withheld, the only form of it that is recorded or printed.
+ *
+ * The one rule for a text about to be sent or written: a search, a topic, a plan, a request, a dispatch's inputs. The SerpAPI adapter
+ * alone refused a query, for its own key, and the run then gave the same query to the provider beside it and to the failure log
+ * (Fable's review, 2026-12-24, F-62; ADR-0306).
+ */
+export function keyIn(text, held) {
+  const whole = String(text ?? '');
+  const found = held.filter(({ value }) => whole.includes(value)).sort((a, b) => b.value.length - a.value.length);
+  if (!found.length) return null;
+  return { name: found[0].name, shown: found.reduce((shown, { name, value }) => shown.split(value).join(`[${name} withheld]`), whole) };
+}
+
+/**
  * The line of a dead Node process's stderr that says why it ended: Node's `TypeError [CODE]: ...` line, else its last
  * line but the version banner and the braces of a printed error - '' when it printed nothing. One line of at most 300
  * characters, read after `withoutSecrets`: the guard child's rule (ADR-0246), now every fetch child's.

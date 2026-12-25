@@ -114,9 +114,10 @@ export function probeFirecrawl({ cliVersion = null, status = firecrawl.status, r
   const result = {
     installed: true,
     authenticated: Boolean(state.authenticated),
-    // A status check stopped at its deadline, or never run, said nothing about the login: carried, with its words, so
-    // doctor and the run say that, not "not authenticated" (the phase-2 review of the transports, round 2, 2026-11-14,
-    // F4). Only `authenticated` had been kept, and a CLI past its deadline was taken for an anonymous one.
+    // A status check stopped at its deadline, never run, or failed (Fable's review, 2026-12-24, F-129) said nothing about the
+    // login: carried, with its words, so doctor and the run say that, not "not authenticated" (the phase-2 review of the
+    // transports, round 2, 2026-11-14, F4). Only `authenticated` had been kept, and a CLI past its deadline was taken for an
+    // anonymous one.
     ...(state.stopped ? { stopped: true, error: String(state.error ?? '') } : {}),
     // `--status` prints the version, so the separate `--version` spawn bought nothing.
     // When a caller injects `cliVersion` (the tests do), that answer wins.
@@ -129,6 +130,9 @@ export function probeFirecrawl({ cliVersion = null, status = firecrawl.status, r
   if (cache) probeCache = result;
   return result;
 }
+
+/** That a check gave no answer about the login (`stopped`), with its words: such a CLI is asked for nothing it may charge for. */
+const loginUnknown = (state) => `the Firecrawl CLI did not say whether it is logged in: ${String(state.error || 'its status check was stopped').replace(/\.$/, '')}. Run \`firecrawl --status\` to see why`;
 
 /** Tests and long-lived processes need to be able to ask again. */
 export function forgetProbe() {
@@ -262,14 +266,16 @@ export function selectSearch({ explicit = '', env = process.env, config = null, 
     const held = notReady && unfilledReference(env, adapter === searxng ? searxng.URL_ENV : serpapi.KEY_ENV);
     if (held) notReady += ` ${held}.`;
     // The Firecrawl CLI searches only where it is installed and logged in. Named for the searches beside another fetch route,
-    // it was asked neither, and the run failed every search (the same finding). One whose status check exits with an error is
-    // taken as not logged in, as `selectFetch` takes it, and the words hold for both; one whose check was stopped is not refused.
+    // it was asked neither, and the run failed every search (the same finding). One that did not say whether it is logged in is
+    // refused too, as `selectFetch` refuses it.
     if (adapter === firecrawl) {
       const state = probe();
       pagesRun = true;
       if (!state.installed) {
         notReady = `${adapter.name} was selected by ${why}, but the Firecrawl CLI is not on PATH. Install it with npm install -g ${firecrawl.cliInstallSpec()}, then run firecrawl login.`;
-      } else if (!state.authenticated && !state.stopped) {
+      } else if (state.stopped) {
+        notReady = `${adapter.name} was selected by ${why}, but ${loginUnknown(state)}, or choose another search provider.`;
+      } else if (!state.authenticated) {
         notReady = `${adapter.name} was selected by ${why}, but the Firecrawl CLI does not say that it is logged in, and it does not search without a login. Run firecrawl --status to see what it says, and firecrawl login if it is not logged in.`;
       }
     }
@@ -349,13 +355,12 @@ function selectFetch({ explicit = '', env = process.env, probe = probeFirecrawl,
   }
 
   const state = probe();
-  // A CLI whose status check was stopped, or could not run, did not say whether it is logged in. Labelled anonymous,
+  // A CLI whose status check gave no answer (`status`, firecrawl.mjs) did not say whether it is logged in. Labelled anonymous,
   // every page it then scraped on its stored key - and charged for - was stamped `firecrawl-cli-anonymous` in the
   // ledger, which a strict policy refuses, so each was bought twice (the phase-2 review of the transports, round 2,
   // 2026-11-14, F4). Refused before anything is spent, by name; `--transport` chooses a route without asking it.
   if (state.installed && state.stopped) {
-    const err = new Error(`the Firecrawl CLI did not say whether it is logged in: ${state.error || 'its status check was stopped'}. `
-      + 'Run `firecrawl --status` to see why, or choose a route with --transport or FETCHPROOF_TRANSPORT.');
+    const err = new Error(`${loginUnknown(state)}, or choose a route with --transport or FETCHPROOF_TRANSPORT.`);
     err.code = 'FIRECRAWL_STATUS_UNKNOWN';
     throw err;
   }

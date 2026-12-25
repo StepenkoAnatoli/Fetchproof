@@ -1,6 +1,6 @@
 # ADR-0112 — The kit's hooks directory hands every hook on to the repository's own
 
-- **Date:** 2026-10-01 (amended 2026-11-15, below)
+- **Date:** 2026-10-01 (amended 2026-11-15 and 2026-12-25, below)
 - **Status:** accepted; superseded in part by ADR-0113 (the "global hooks directory" bullet: the hooks folder the install replaced runs)
 - **Area:** `githooks/` (`pre-commit` and one pass-on file per git hook name)
 
@@ -75,3 +75,22 @@ changes in this folder:
    the two new ones run the gate beside them and hand on.
 
 The hand-on's word for a recorded folder that is not there (ADR-0225) stays the commit's `pre-commit`'s alone.
+
+## Amendment, 2026-12-25 - the folder git runs now is the one an install replaces, and git's record counts before the state's
+
+Fable's review (2026-12-24), F-27 and F-87. The folder an install replaced is recorded twice: in git's config, where the hooks read
+it, and in the install state, from which the uninstall restores it. Each install took the state's record first and wrote it into
+git. So an operator who set `core.hooksPath` to another folder and installed again was told that it was replaced, while the hooks went
+on handing on to the folder before it, and `--uninstall` restored that one. And of a folder that is gone doctor said to unset git's
+record, which the next install wrote back.
+
+1. **The folder `core.hooksPath` names is the one recorded**, unless it is the kit's own: this one, the one the state says the kit
+   set, or another copy of the gate (ADR-0141).
+2. **Where it is the kit's own, the gate hands on to the folder git has on record**, and that one is kept, as it was recorded or as
+   the operator corrected it, whether or not it is there: its drive may be away.
+3. **Where git has none, the state's record counts only while its folder is there.** One that is gone is written back by nothing.
+4. **An install and an uninstall ask one function**, `replacedFolder`: what the one records, in both places, the other restores. So an
+   uninstall restores no other copy of the kit's gate either, which ADR-0141 had left open. Doctor says of a folder that is not there
+   to correct the record, or to unset it once those hooks are gone for good, as the hook does (ADR-0225).
+
+Rejected: **git's record alone, and none in the state.** The state's brings the hand-on back where a global config was replaced.

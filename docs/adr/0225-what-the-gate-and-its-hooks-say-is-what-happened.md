@@ -1,7 +1,7 @@
 # ADR-0225 — What the gate and its hooks say is what happened: an override says whether it was recorded, a hand-on to no folder is said, a builder's refusal names the collector machine only, and ADR-0008's claim of record is corrected
 
 - **Date:** 2026-11-09
-- **Status:** accepted
+- **Status:** accepted; superseded in part by ADR-0303 (the remedy for a role that is not known)
 - **Area:** `fetchproof/lib/gate.mjs` (`evaluate`'s `GATE_OFF` branch, `gateOffUse`, `suiteOwed`'s
   comment, the header), `fetchproof/lib/machine.mjs` (`collectionPolicy`'s builder remedy, the
   header), `fetchproof/githooks/hand-on.sh`; the preflight, gate, machine and githooks entries of

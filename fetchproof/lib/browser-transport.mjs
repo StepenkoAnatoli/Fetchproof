@@ -15,12 +15,14 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { mainContent, htmlToMarkdown, titleOf, gradeCompleteness, internalBySpelling, bareHost, serverReason, bodyKind, decodeEntities, retryAfter, unframedReason, BINARY_PROBE } from './http-transport.mjs';
+import { mainContent, htmlToMarkdown, titleOf, gradeCompleteness, internalBySpelling, bareHost, serverReason, bodyKind, decodeEntities, asksToWait, unframedReason, BINARY_PROBE } from './http-transport.mjs';
 import httpKeyless from './http-transport.mjs';
-import { REFUSAL_MARKER, makeRenderFolder } from './browser-guard.mjs';
+import { REFUSAL_MARKER, makeRenderFolder, canonicalUrl, documentStatusFromNetLog, isAttachment } from './browser-guard.mjs';
 import { CHILD_OUTPUT_LIMIT, MAX_PAGE_BYTES, outputOverflow, internalRedirectsSetting, partialContentReason, withoutSecrets, stderrReason } from './runtime.mjs';
 import { loadConfig } from './machine.mjs';
 import { removeRetrying } from './core.mjs';
+
+export { documentStatusFromNetLog };
 
 const GUARD_CHILD = fileURLToPath(new URL('./browser-guard.mjs', import.meta.url));
 
@@ -97,9 +99,10 @@ export function browserArgs(url, { uid = typeof process.getuid === 'function' ? 
 /**
  * Run the browser through the guard child, and report its exit as spawnSync would: `status`,
  * `signal`, `stdout`, `stderr`, `error`, plus `refused` (the requests the guard turned away),
- * `truncated` (a DOM past MAX_PAGE_BYTES, dropped rather than kept in part, ADR-0082) and
- * `netLog` (the text of Chromium's net log, '' when none was written, ADR-0137). A stub
- * render that leaves `netLog` out is a render whose status was not observed.
+ * `truncated` (a DOM past MAX_PAGE_BYTES, dropped rather than kept in part, ADR-0082),
+ * `netLog` (the text of Chromium's net log, '' when none was written, ADR-0137) and `download`
+ * (the answer of a page that is itself a file, for which the render was ended; ADR-0185, amended
+ * 2026-12-25). A stub render that leaves `netLog` out is a render whose status was not observed.
  */
 /**
  * How long the parent waits for the guard child: the launch allowance and the render budget -
@@ -174,7 +177,7 @@ export function renderGuarded(binary, args, { url, env = process.env, timeout = 
   return {
     status: report.status ?? null, signal: report.signal ?? null, stdout: report.stdout ?? '', stderr: report.stderr ?? '',
     error: report.errorCode ? Object.assign(new Error(withoutSecrets(report.errorMessage ?? report.errorCode, env)), { code: report.errorCode }) : undefined,
-    refused: report.refused ?? [], truncated: Boolean(report.truncated),
+    refused: report.refused ?? [], truncated: Boolean(report.truncated), download: report.download ?? null,
     requests: Number(report.requests) || 0, pending: Array.isArray(report.pending) ? report.pending : [], elapsedMs: Number(report.elapsedMs) || 0,
     seen: Array.isArray(report.seen) ? report.seen : [], startedAt: typeof report.startedAt === 'string' ? report.startedAt : '',
     startupMs: Number.isFinite(report.startupMs) ? report.startupMs : null,
@@ -224,109 +227,6 @@ export function chromeErrorOf(html) {
   return text.match(/\b(?:NET::)?(ERR_[A-Z_]+)\b/)?.[1] ?? 'ERR_UNKNOWN';
 }
 
-/** A URL as Chromium logs it - canonical, without the fragment it never sends - or '' when it is not one. */
-function canonicalUrl(url) {
-  try { const u = new URL(String(url)); u.hash = ''; return u.href; } catch { return ''; }
-}
-
-/**
- * The HTTP status and final URL of the page asked for, from Chromium's net log - or null when
- * the log does not say (ADR-0137, output-reliability audit G5, 2026-10-03).
- *
- * `--dump-dom` reports no status, so an origin's own "403 Forbidden" page was rendered like
- * any page, graded full, and the collector's ">= 400 is a failed fetch" rule never fired: it
- * reads a number, and every browser capture carried ''. Chromium reports the status itself,
- * in the net log `--log-net-log` writes: `{ constants, events }`, where an event's `type` and
- * its source's `type` are numbers named only by `constants.logEventTypes` and
- * `constants.logSourceType` - so both are resolved through the log's own constants, never by
- * number. The document is the URL_REQUEST source whose first URL_REQUEST_START_JOB names the
- * URL asked for, a "main frame" one first; each redirect starts a new job on that source with
- * its own URL, so the last job's URL is final, and its last HTTP_TRANSACTION_READ_RESPONSE_HEADERS
- * carries the status line in `params.headers[0]`. A job that read no response leaves no status:
- * a redirect's own 302 is not the page's.
- *
- * `log` is the log's text or its parsed JSON. Text that does not parse - Chromium killed at
- * the timeout leaves the file without its closing `]}` - is no status, never a guess.
- *
- * Beside the status, what the same response says about its body (#315): `contentType`,
- * `retryAfter` and `contentRange` (a 206's part, ADR-0246), from the header lines after the status
- * line ('' when absent), and `netError`
- * - the name of the network error the document's read ended in after those headers (an event
- * on its source carrying `net_error`, named through `constants.netError`), '' when it ended
- * cleanly. ERR_ABORTED is not one: it is the browser stopping a load, which the deadline
- * already grades. And `bytes`: the body bytes Chromium read for the last job, the sum of its
- * URL_REQUEST_JOB_FILTERED_BYTES_READ events' `byte_count` (Chrome 154 writes them in the default
- * capture mode), null when the log's constants name no such event - what a 206's range is held to
- * (the phase-2 review of the transports, round 2, 2026-11-14, F7). A body with a content coding is
- * counted as it arrived, by its URL_REQUEST_JOB_BYTES_READ events, which Chromium logs only when a
- * decoder is in the stream, before it (net/url_request/url_request_job.cc): the filtered count is
- * after decoding, and a range counts the coded bytes (RFC 9110, 14.4 and 8.4), so a gzip 206 holding
- * the whole page read "but 5259 bytes arrived" when all 218 had (the phase-2 review of the
- * transports, round 3, 2026-11-15, F4).
- *
- * `navigated`: a main-frame request that began after the document's and answered - a navigation
- * the page made itself, by a meta refresh or a script, which Chromium logs as a request of its own
- * (Chrome 154, 2026-11-14) - read as the document is (`finalUrl`, `statusCode` and the rest), the
- * last such one; null when there is none. The document had been picked by its first URL alone, so
- * a page that answered 200 and sent the browser to a 404 was kept as a full capture of the page
- * asked for, the 404 page as its body (the same review, F3).
- */
-export function documentStatusFromNetLog(log, requested) {
-  let parsed = log;
-  if (typeof log === 'string') { try { parsed = JSON.parse(log); } catch { return null; } }
-  const types = parsed?.constants?.logEventTypes;
-  const sources = parsed?.constants?.logSourceType;
-  const events = parsed?.events;
-  if (!types || !sources || !Array.isArray(events)) return null;
-  const URL_REQUEST = sources.URL_REQUEST;
-  const START_JOB = types.URL_REQUEST_START_JOB;
-  const HEADERS = types.HTTP_TRANSACTION_READ_RESPONSE_HEADERS;
-  if (![URL_REQUEST, START_JOB, HEADERS].every(Number.isInteger)) return null;
-  const want = canonicalUrl(requested);
-  if (!want) return null;
-  const errors = parsed.constants.netError && typeof parsed.constants.netError === 'object' ? parsed.constants.netError : {};
-  const errorName = (code) => {
-    const named = Object.keys(errors).find((key) => errors[key] === code);
-    return named ? (named.startsWith('ERR_') ? named : `ERR_${named}`) : `net error ${code}`;
-  };
-  const aborted = Number.isInteger(errors.ERR_ABORTED) ? errors.ERR_ABORTED : -3;
-  const header = (lines, wanted) => {
-    const line = lines.slice(1).map(String).find((l) => l.slice(0, l.indexOf(':')).trim().toLowerCase() === wanted);
-    return line ? line.slice(line.indexOf(':') + 1).trim() : '';
-  };
-  // The bytes a job's body brought, when the log names the event that counts them; and, for a coded body, as they came.
-  const BYTES = Number.isInteger(types.URL_REQUEST_JOB_FILTERED_BYTES_READ) ? types.URL_REQUEST_JOB_FILTERED_BYTES_READ : null;
-  const RAW = Number.isInteger(types.URL_REQUEST_JOB_BYTES_READ) ? types.URL_REQUEST_JOB_BYTES_READ : null;
-  const fresh = { statusCode: null, contentType: '', contentDisposition: '', retryAfter: '', contentRange: '', netError: '', bytes: null, raw: null };
-  const requests = new Map();   // source id -> { order, first, mainFrame, url, statusCode, contentType, contentDisposition, retryAfter, contentRange, netError, bytes, raw }
-  for (const event of events) {
-    if (event?.source?.type !== URL_REQUEST) continue;
-    const id = event.source.id;
-    const seen = requests.get(id);
-    if (event.type === START_JOB && typeof event.params?.url === 'string') {
-      if (seen) { Object.assign(seen, fresh, { url: event.params.url }); continue; }
-      requests.set(id, { order: requests.size, first: event.params.url, mainFrame: event.params.request_type === 'main frame', url: event.params.url, ...fresh });
-    } else if (event.type === HEADERS) {
-      const lines = Array.isArray(event.params?.headers) ? event.params.headers : [];
-      const status = /^HTTP\/[\d.]+\s+(\d{3})(?:\s|$)/.exec(String(lines[0] ?? ''))?.[1];
-      if (seen && status) Object.assign(seen, { statusCode: Number(status), contentType: header(lines, 'content-type'), contentDisposition: header(lines, 'content-disposition'), retryAfter: header(lines, 'retry-after'), contentRange: header(lines, 'content-range'), netError: '', bytes: BYTES === null ? null : 0, raw: null });
-    } else if (BYTES !== null && event.type === BYTES) {
-      if (seen && seen.statusCode !== null && Number.isInteger(event.params?.byte_count)) seen.bytes += event.params.byte_count;
-    } else if (RAW !== null && event.type === RAW) {
-      if (seen && seen.statusCode !== null && Number.isInteger(event.params?.byte_count)) seen.raw = (seen.raw ?? 0) + event.params.byte_count;
-    } else if (seen && seen.statusCode !== null && !seen.netError) {
-      const code = event.params?.net_error;
-      if (Number.isInteger(code) && code < 0 && code !== aborted) seen.netError = errorName(code);
-    }
-  }
-  const asked = [...requests.values()].filter((r) => canonicalUrl(r.first) === want);
-  const doc = asked.find((r) => r.mainFrame) ?? asked[0];
-  if (!doc || doc.statusCode === null) return null;
-  const answer = (r) => ({ statusCode: r.statusCode, finalUrl: r.url, contentType: r.contentType, contentDisposition: r.contentDisposition, retryAfter: r.retryAfter, contentRange: r.contentRange, netError: r.netError, bytes: r.raw ?? r.bytes });
-  const later = doc.mainFrame ? [...requests.values()].filter((r) => r.mainFrame && r.order > doc.order && r.statusCode !== null) : [];
-  return { ...answer(doc), navigated: later.length ? answer(later.at(-1)) : null };
-}
-
 /** `host[:port]` of a URL, as a refusal names it; the URL itself when it is not one. */
 function hostIn(url) {
   try { return new URL(String(url)).host; } catch { return String(url); }
@@ -349,15 +249,6 @@ function movedWords(observed) {
     ? `the page navigated itself to ${hostIn(observed.navigated.finalUrl)} after it loaded (a script or a meta refresh)`
     : 'the page reloaded itself after it loaded';
 }
-
-/**
- * Whether a response is a download: `Content-Disposition: attachment` (RFC 6266, 4.2 - "the recipient should prompt the
- * user to save the response locally, rather than process it normally"). A navigation to one never commits, so the
- * document the browser shows - and dumps - stays the page asked for: on Chrome 154 a meta refresh to a text/csv
- * attachment left the dump the landing page, its title "Your download will start" (the phase-2 review of the
- * transports, round 3, its saved render, re-read in round 4, 2026-11-26, F8).
- */
-const isAttachment = (disposition) => /^\s*attachment\s*(?:;|$)/i.test(String(disposition ?? ''));
 
 /**
  * How the origin framed the plain-http response for `url`, as the guard saw it (`framed` on its record,
@@ -385,7 +276,7 @@ function shownReasons(observed, seen, { download = false } = {}) {
   const reasons = new Set();
   if (download) {
     reasons.add(`${movedWords(observed)}, and that page answered with a download (${moved.contentType.split(';')[0].trim()}, Content-Disposition: attachment), `
-      + 'which the browser saves and does not show - the capture is the page asked for, without that file');
+      + 'which the browser does not show - the capture is the page asked for, without that file');
   } else if (movedAway(observed)) {
     reasons.add(`${movedWords(observed)}, so the capture may be that page, not the one asked for`);
   }
@@ -492,6 +383,9 @@ export function scrape(url, { render = renderGuarded, browserPath = null, env = 
     return { ok: false, url: target, transport: name, cmd,
       error: 'no Chromium or Chrome found - set browserPath in the machine config or FETCHPROOF_BROWSER to the browser executable' };
   }
+  const notText = (type, statusCode) => ({ ok: false, url: target, transport: name, cmd, statusCode,
+    error: `the response is ${type}, which is not text - the browser transport cannot keep a faithful copy of it. `
+      + 'Fetch it with --transport firecrawl-cli, which converts documents such as PDFs to text, or cite an HTML page that carries the same text.' });
   const result = render(binary, browserArgs(target, { ...(uid === undefined ? {} : { uid }), timeout }), { url: target, env, timeout, allowInternalRedirects, ...(allowMadeUpAddresses ? { allowMadeUpAddresses } : {}) });
   // Why the browser stopped, in its own words: the last FATAL line, else the last ERROR line,
   // else the last line. Learned from live runs on 2026-09-29: a crash ends its stderr with a
@@ -531,6 +425,16 @@ export function scrape(url, { render = renderGuarded, browserPath = null, env = 
       error: `refused to let the page reach ${last.host} - ${last.why}. A page on the web may not send the browser into this machine's network; `
         + `if you meant that address, fetch it directly, or set FETCHPROOF_ALLOW_INTERNAL_REDIRECTS=1.${waited ? ` (${waited})` : ''}` };
   }
+  // The page asked for is itself a file, of which the browser makes no page: it waited for one until it was killed, and
+  // "did not finish rendering" was all that was said. The guard child ends that render (ADR-0185, amended 2026-12-25).
+  if (result.download) {
+    const { statusCode, contentType, contentDisposition } = result.download;
+    const type = contentType.split(';')[0].trim();
+    if (bodyKind(contentType) === 'binary') return notText(type, statusCode);
+    return { ok: false, url: target, transport: name, cmd, statusCode,
+      error: `the response is a download (${type || 'no Content-Type'}${isAttachment(contentDisposition) ? ', Content-Disposition: attachment' : ''}), which the browser does not show - nothing is kept. `
+        + 'Fetch it with --transport http-keyless, which reads the response itself.' };
+  }
   if (result.truncated) {
     return { ok: false, url: target, transport: name, cmd, error: `the rendered page is larger than ${MAX_PAGE_BYTES / (1024 * 1024)} MiB - not kept (ADR-0082)` };
   }
@@ -547,6 +451,13 @@ export function scrape(url, { render = renderGuarded, browserPath = null, env = 
         : `: the browser never made a request in ${Math.round((Number(result.elapsedMs) || 0) / 1000)} s`;
     return { ok: false, url: target, transport: name, cmd, error: `the browser did not finish rendering ${target} within ${Math.round(timeout / 1000)}s${startup}${said}` };
   }
+  // The guard child refused the URL asked for before launching anything: a caller that said
+  // `false` and a target inside this machine's network (ADR-0155), or a URL that is not http or
+  // https (`ESCHEME`, ADR-0211 amended 2026-11-09). The refusal, not a launch failure, is what
+  // happened. And a guard child that ended without a report (`GUARD_EXIT`, ADR-0246) is named as
+  // that: the browser may well have started. So is a render the child would not start without a
+  // profile of its own, or ended for what its page stored (ADR-0185, amended 2026-12-25).
+  if (['EINTERNAL', 'ESCHEME', 'GUARD_EXIT', 'EPROFILE', 'EFBIG'].includes(result.error?.code)) return { ok: false, url: target, transport: name, cmd, error: result.error.message };
   // A signal that is not the timeout's is a crash, and says so (found 2026-09-29: a SIGTRAP
   // 21 seconds in was reported as the 60-second timeout). The timeout's own kill, after a
   // whole dump, is not one.
@@ -561,12 +472,6 @@ export function scrape(url, { render = renderGuarded, browserPath = null, env = 
       : '';
     return { ok: false, url: target, transport: name, cmd, error: `the browser was killed by ${result.signal}${said}${denied}` };
   }
-  // The guard child refused the URL asked for before launching anything: a caller that said
-  // `false` and a target inside this machine's network (ADR-0155), or a URL that is not http or
-  // https (`ESCHEME`, ADR-0211 amended 2026-11-09). The refusal, not a launch failure, is what
-  // happened. And a guard child that ended without a report (`GUARD_EXIT`, ADR-0246) is named as
-  // that: the browser may well have started.
-  if (['EINTERNAL', 'ESCHEME', 'GUARD_EXIT'].includes(result.error?.code)) return { ok: false, url: target, transport: name, cmd, error: result.error.message };
   if (result.error && !timedOut) return { ok: false, url: target, transport: name, cmd, error: `the browser could not start: ${result.error.message}` };
   if (result.status !== 0 && !timedOut) {
     return { ok: false, url: target, transport: name, cmd, error: `the browser exited ${result.status}${said}` };
@@ -608,15 +513,11 @@ export function scrape(url, { render = renderGuarded, browserPath = null, env = 
     if (observed.statusCode < 200 || observed.statusCode >= 300) {
       // The server's reason is read from the dump, which is another document's once the page moved.
       const said = moved ? '' : withoutSecrets(serverReason({ contentType: 'text/html', body: html }), env);
-      // A 429, or a 503 with Retry-After, hands the server's wait to the collector's loop, as
-      // the keyless transport does (#313).
-      const retry = retryAfter(observed.statusCode, observed.retryAfter);
-      const asks = !retry ? ''
-        : observed.statusCode === 429 ? ` - rate limited, ${retry.said ? `the server asks for a retry after ${retry.said}` : 'the server named no retry time'}`
-          : ` - the server asks for a retry after ${retry.said}`;
+      // A refusal that asks to wait hands the server's wait to the collector's loop, as the keyless transport does (#313).
+      const asks = asksToWait(observed.statusCode, { header: observed.retryAfter, remaining: observed.remaining });
       return { ok: false, url: target, transport: name, cmd, statusCode: observed.statusCode,
-        error: `HTTP ${observed.statusCode}${asks}${said ? ` - the server said: "${said}"` : ''}`,
-        ...(retry ? { retryAfterMs: retry.ms, ...(retry.capped ? { retryAfterCapped: true } : {}) } : {}) };
+        error: `HTTP ${observed.statusCode}${asks?.words ?? ''}${said ? ` - the server said: "${said}"` : ''}`,
+        ...asks?.wait };
     }
     // The body did not arrive whole: a decoding failure renders as a blank document and a
     // cut-off body as whatever arrived, and neither is the page (#315). The keyless route
@@ -652,9 +553,7 @@ export function scrape(url, { render = renderGuarded, browserPath = null, env = 
         return { ok: false, url: target, transport: name, cmd, statusCode: shown.statusCode,
           error: `${movedWords(observed)}, and that page answered with ${type}, which is not text - nothing is kept` };
       }
-      return { ok: false, url: target, transport: name, cmd, statusCode: shown.statusCode,
-        error: `the response is ${type}, which is not text - the browser transport cannot keep a faithful copy of it. `
-          + 'Fetch it with --transport firecrawl-cli, which converts documents such as PDFs to text, or cite an HTML page that carries the same text.' };
+      return notText(type, shown.statusCode);
     }
     // A text file the page moved itself to with `Content-Disposition: attachment` is a download, which never commits: the
     // dump is the page asked for, judged by its own type below, graded partial with the download named. It had been read
@@ -665,11 +564,11 @@ export function scrape(url, { render = renderGuarded, browserPath = null, env = 
     if (kind === 'text' && !download) {
       const { text, verbatim } = renderedText(html);
       const type = shown.contentType.split(';')[0].trim();
-      // Nothing rendered is not an empty response: a type Chromium saves rather than shows
-      // (text/csv) leaves an empty document, whatever the body held (review, 2026-10-18).
+      // Nothing rendered is not an empty response: a file Chromium does not show (text/csv) leaves an
+      // empty document, whatever the body held (review, 2026-10-18).
       if (!text.length) {
         return { ok: false, url: target, transport: name, cmd, statusCode: shown.statusCode,
-          error: `the browser rendered no text for the ${type} response - it may have been saved as a download rather than shown; nothing is kept` };
+          error: `the browser rendered no text for the ${type} response - it may be a file, which the browser does not show; nothing is kept` };
       }
       const waited = cutAtDeadline(result, timeout);
       const omitted = [

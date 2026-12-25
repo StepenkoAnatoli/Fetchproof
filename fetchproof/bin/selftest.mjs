@@ -10,7 +10,7 @@ import '../lib/require-node.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseFlags, listFiles, readText, refuseUnknownFlags, checkFlagValues, exists, kitCommand, tolerateClosedStdout, tempFreeSpace, exitAfterFlush, removeTree, PATHSPEC_SWITCHES } from '../lib/core.mjs';
-import { runPending, TEST_TIMEOUT, importTestFiles, describe, test, dominantFailureCause, tempDir, scratchBase, systemName, createTempFolder, folderWindowsReadsAsAnother, gitsShellMisreads, gitRefusesScratch, repositoryOverScratch, findPython } from '../test/harness.mjs';
+import { runPending, testUnderWay, TEST_TIMEOUT, importTestFiles, describe, test, dominantFailureCause, tempDir, scratchBase, systemName, createTempFolder, folderWindowsReadsAsAnother, gitsShellMisreads, gitRefusesScratch, repositoryOverScratch, findPython } from '../test/harness.mjs';
 import { KIT_ROOT } from '../lib/scaffold.mjs';
 import { checkNode, REQUIRED_NODE_MAJOR } from '../lib/runtime.mjs';
 
@@ -74,9 +74,7 @@ if (!files.length) {
 // another cwd crashed the run before any test ran. A relative result file is the caller's,
 // so it is resolved against the folder they started in, before the move.
 const invokedFrom = process.cwd();
-if (process.env.FETCHPROOF_RESULT_FILE) {
-  process.env.FETCHPROOF_RESULT_FILE = path.resolve(invokedFrom, process.env.FETCHPROOF_RESULT_FILE);
-}
+const resultFile = process.env.FETCHPROOF_RESULT_FILE ? path.resolve(invokedFrom, process.env.FETCHPROOF_RESULT_FILE) : null;
 process.chdir(path.resolve(KIT_ROOT, '..'));
 
 // The suite is not portable away from its checkout: its tests judge repository fixtures
@@ -164,10 +162,11 @@ if (tempProblem) {
 // posture config turned 18 gate, preflight and cli tests red (found 2026-10-02,
 // break-test). So the run gets a scratch home of its own and none of those variables.
 // What stays is what describes the HOST or this RUN rather than the operator's setup: the
-// result file and the unsupported opt-in (this runner's), the browser the operator pointed
-// the kit at, the gate timeout, the live-test opt-ins, and the harness's own
-// FETCHPROOF_TEST_* seams.
-const RUN_VARIABLES = new Set(['FETCHPROOF_RESULT_FILE', 'FETCHPROOF_ALLOW_UNSUP', 'FETCHPROOF_BROWSER', 'FETCHPROOF_GATE_TIMEOUT', 'FETCHPROOF_COLLECTION_ENV']);
+// unsupported opt-in (this runner's), the browser the operator pointed the kit at, the gate
+// timeout, the live-test opt-ins, and the harness's own FETCHPROOF_TEST_* seams. The result
+// file's name goes too, read above: this run's result is written by this runner alone, not by
+// one a test started (Fable's review, 2026-12-24, F-125; ADR-0120, amended).
+const RUN_VARIABLES = new Set(['FETCHPROOF_ALLOW_UNSUP', 'FETCHPROOF_BROWSER', 'FETCHPROOF_GATE_TIMEOUT', 'FETCHPROOF_COLLECTION_ENV']);
 const VENDOR_KEYS = new Set(['FIRECRAWL_API_KEY', 'SERPAPI_API_KEY', 'TAVILY_API_KEY']);
 const describesTheRun = (name) => RUN_VARIABLES.has(name) || name.startsWith('FETCHPROOF_TEST_') || name.startsWith('FETCHPROOF_LIVE');
 // git takes a config or a template from more than the home: XDG_CONFIG_HOME, GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM,
@@ -254,6 +253,15 @@ if (over) {
  */
 
 const started = Date.now();
+// The run ends as its verdict says. A test that ends the process, or kit code it calls, had ended the run with its own code: after
+// `process.exit(0)` the later tests never ran and the run was green, with no summary (Fable's review, 2026-12-24, F-126; ADR-0120,
+// amended).
+let verdict = null;
+const end = (code) => { verdict = code; return exitAfterFlush(code); };
+process.on('exit', (code) => {
+  process.exitCode = verdict || code || (verdict === null ? 1 : 0);
+  if (verdict === null) process.stderr.write(`selftest: the run ended before its verdict, with exit ${code}, ${testUnderWay() ? `in the test ${JSON.stringify(testUnderWay())}` : 'while its test files loaded'}.\n`);
+});
 // A file that throws while loading is a named FAIL, not the end of the run.
 for (const { file, error } of await importTestFiles(dir, files)) {
   describe(file.replace(/\.test\.mjs$/, ''));
@@ -263,6 +271,10 @@ for (const { file, error } of await importTestFiles(dir, files)) {
 }
 
 const { failures, failed, passed, unsupported, blocking: allBlocking, errorCodes } = await runPending();
+if (!passed && !failures && !unsupported.length) {
+  process.stderr.write(`selftest: no test ran, as ${files.join(', ')} ${files.length === 1 ? 'holds' : 'hold'} none.\n`);
+  await end(2);
+}
 
 // FETCHPROOF_ALLOW_UNSUP=1 (ADR-0108): a contributor without Python can get a green LOCAL
 // run - unsupported tests are still listed, and the last line says the run was not a full
@@ -286,10 +298,9 @@ const blocking = waiveUnsupported ? 0 : allBlocking;
  * is nothing to read, which is distinguishable from a suite that ran and failed.
  */
 function writeResultFile(code) {
-  const target = process.env.FETCHPROOF_RESULT_FILE;
-  if (!target) return;
+  if (!resultFile) return;
   try {
-    fs.writeFileSync(target, `${JSON.stringify({
+    fs.writeFileSync(resultFile, `${JSON.stringify({
       passed, failures, failed, unsupported: unsupported.length, unsupportedWaived: waiveUnsupported, blocking, exit: code,
       seconds: Number(((Date.now() - started) / 1000).toFixed(1)),
       files: files.length, node: process.versions.node, platform: process.platform,
@@ -311,7 +322,7 @@ function writeResultFile(code) {
     // the louder fact, and its cause is in the log either way.
     resultUnwritten = true;
     process.stderr.write(
-      `FETCHPROOF_RESULT_FILE was set to ${JSON.stringify(target)} and could not be written: ${err.message}\n`
+      `FETCHPROOF_RESULT_FILE was set to ${JSON.stringify(resultFile)} and could not be written: ${err.message}\n`
       + 'The suite result below is still authoritative; only the machine-readable copy is missing - and a green run exits 2 for it.\n');
   }
 }
@@ -340,7 +351,7 @@ if (blocking) {
     process.stdout.write(`\nNo test failed. ${unsupported.length} test${unsupported.length === 1 ? '' : 's'} could not run on this host, and an incomplete run is not a pass (ADR-0108) - this is not a red suite. `
       + 'For a local run here, set FETCHPROOF_ALLOW_UNSUP=1: every test that can run still runs, and CI still blocks. '
       + `cwd: ${process.cwd()} (started in ${invokedFrom})\n`);
-    await exitAfterFlush(1);
+    await end(1);
   }
   process.stdout.write(`\nA red suite stops work. cwd: ${process.cwd()} (started in ${invokedFrom})\n`);
   // 653 failures with one cause behind them is one broken machine, not 653 broken tests,
@@ -352,7 +363,7 @@ if (blocking) {
     process.stdout.write(`Likely single cause: ${cause.count} of ${failures} failures (${percent}%) open with ${cause.code}.\n`);
     process.stdout.write(`  ${cause.code === 'ENOSPC' || cause.code === 'EDQUOT' ? tempFreeSpace() : `one code behind most of a red suite points at one broken thing, not ${failures} broken tests.`}\n`);
   }
-  await exitAfterFlush(1);
+  await end(1);
 }
 
 // The README states a test count in the present tense, and it has now gone stale TWICE:
@@ -397,7 +408,7 @@ if (!positional.length) {
   if (problem) {
     process.stdout.write(`\n${problem}`);
     writeResultFile(1);
-    await exitAfterFlush(1);
+    await end(1);
   }
 }
 
@@ -405,4 +416,4 @@ writeResultFile(0);
 process.stdout.write(waiveUnsupported
   ? `NOT a full pass: every test that ran passed, and ${unsupported.length} could not run on this host (FETCHPROOF_ALLOW_UNSUP=1)\n`
   : 'all tests passed\n');
-await exitAfterFlush(resultUnwritten ? 2 : 0);
+await end(resultUnwritten ? 2 : 0);

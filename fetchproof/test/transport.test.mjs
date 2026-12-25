@@ -227,6 +227,42 @@ test('a real stub CLI runs, and an injected $(...) creates nothing', () => {
   assert.equal(fs.existsSync(marker), false, 'the shell never saw the argument');
 });
 
+// Fable's review, 2026-12-24, F-65: the shim's path went to cmd.exe as one more argument, and `/s /c` takes the first quote and the last
+// off the line, so under a folder with a space - "First Last", "Program Files" - no call ever ran the CLI, and the kit said it was not
+// logged in. The line is built as Node builds one for a shell. The folders cmd.exe, or npm's shim within it, reads otherwise are refused
+// by name, never run: `C:\R&D\npm\firecrawl.cmd` ran `C:\R`.
+test('a .cmd shim in a folder with a space runs with every argument as given, and a folder cmd.exe reads otherwise is refused by name', () => {
+  const root = tempDir('fetchproof-bin-');
+  const shimIn = (folder) => {
+    const dir = path.join(root, folder);
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, 'cli.js'), "console.log(JSON.stringify(process.argv.slice(2)));\n");
+    // The lines npm writes a shim with, its folder read by `SET dp0=%~dp0` among them.
+    fs.writeFileSync(path.join(dir, 'firecrawl.cmd'), ['@ECHO off', 'GOTO start', ':find_dp0', 'SET dp0=%~dp0', 'EXIT /b', ':start', 'SETLOCAL', 'CALL :find_dp0',
+      `"${process.execPath}"  "%dp0%\\cli.js" %*`, ''].join('\r\n'));
+    return { PATH: dir, PATHEXT: '.CMD', ComSpec: process.env.ComSpec || 'cmd.exe', SystemRoot: process.env.SystemRoot, FP_TEST_HELD: 'expanded' };
+  };
+  const argv = ['search', 'two words', 'a !FP_TEST_HELD! b', 'https://x.invalid/?k=!FP_TEST_HELD!', `ends with \\`, `a\\\\`, "it's, a;b=c", `M\u00FCller \u65E5`, '--json'];
+  for (const folder of ['First Last', 'Program Files (x86)!']) {
+    const env = shimIn(folder);
+    const { file, args, verbatim, shell } = firecrawl.resolveInvocation(argv, { env, platform: 'win32' });
+    assert.deepEqual([file, args.slice(0, -1), verbatim, shell], [env.ComSpec, ['/d', '/s', '/v:off', '/c'], true, false]);
+    assert.equal(args.at(-1), `""${path.join(env.PATH, 'firecrawl.cmd')}" search "two words" "a !FP_TEST_HELD! b" "https://x.invalid/?k=!FP_TEST_HELD!" `
+      + `"ends with \\\\" a\\\\ "it's, a;b=c" "M\u00FCller \u65E5" --json"`);
+    if (process.platform === 'win32') {
+      const ran = firecrawl.exec(argv, { env });
+      assert.equal(ran.ok, true, ran.stderr);
+      assert.deepEqual(JSON.parse(ran.stdout), argv);
+    }
+  }
+  for (const folder of ['R&D', 'a^b', 'x%PATH%y']) {
+    const env = shimIn(folder);
+    const refused = firecrawl.search('two words', { env, platform: 'win32', spawn: () => assert.fail(`${folder} reached cmd.exe`) });
+    assert.ok(refused.error.startsWith(`cmd.exe cannot run the Firecrawl CLI from the folder it is installed in, ${env.PATH}: `), refused.error);
+    assert.equal(refused.textRefused, undefined, 'the query is not what was refused');
+  }
+});
+
 test('command() renders for display and nothing executes it', () => {
   const rendered = firecrawl.command(['scrape', 'https://x.invalid/a b']);
   assert.match(rendered, /^firecrawl scrape "https:\/\/x\.invalid\/a b"$/);
@@ -279,12 +315,37 @@ test('a scrape whose stdout holds no page is a failure, never an empty capture',
   assert.equal(fine.ok, true);
 });
 
+// Fable's review, 2026-12-24, F-131: search and map had none of those checks, so each of these was an empty result, and the search's was
+// counted as one paid for: a run whose credits had run out read a quiet topic. A failure is counted by what the adapter reports: nothing.
+test('a search or a map that exits 0 without an answer is a failure with the vendor\'s reason, never an empty result paid for', () => {
+  const ask = (stdout) => [firecrawl.search('q', { execFn: () => ({ ok: true, status: 0, stdout, stderr: '' }) }),
+    firecrawl.map('https://x.invalid/', { execFn: () => ({ ok: true, status: 0, stdout, stderr: '' }) })];
+  for (const [stdout, words] of [
+    ['', /^firecrawl exited 0 and printed nothing - no (results|links) were returned; whether it was charged is not known$/],
+    ['firecrawl cli v1.25.3', /^firecrawl exited 0 but printed no JSON payload that could be read - its output began: "firecrawl cli v1\.25\.3"; whether it was charged is not known$/],
+    ['{"success":false,"error":"upstream unavailable"}', /^firecrawl reported the (search|map of https:\/\/x\.invalid\/) failed: upstream unavailable; whether it was charged is not known$/],
+    ['{"success":false,"error":"Insufficient credits to perform this request."}', /^firecrawl reported the (search|map of https:\/\/x\.invalid\/) failed: Insufficient credits to perform this request\.$/],
+  ]) {
+    for (const result of ask(stdout)) {
+      assert.equal(result.ok, false, `${JSON.stringify(stdout)} was an empty result`);
+      assert.match(result.error, words);
+      assert.equal(result.searchesUsed ?? result.creditsEstimate, undefined, 'a failed answer was counted as one paid for');
+      assert.equal(firecrawl.creditsExhausted(result.error), /Insufficient credits/.test(stdout));
+    }
+  }
+  // An answer that found nothing is one.
+  const [search, map] = ask('{"success":true,"data":{}}');
+  assert.deepEqual([search.ok, search.results, search.searchesUsed, map.ok, map.links], [true, [], 1, true, []]);
+});
+
 test('normalizeSearch and normalizeMap drop what has no URL', () => {
   assert.deepEqual(
     firecrawl.normalizeSearch('{"data":[{"url":"https://a.invalid","title":"A"},{"title":"no url"}]}').map((r) => r.url),
     ['https://a.invalid'],
   );
   assert.deepEqual(firecrawl.normalizeMap('{"links":["https://a.invalid",{"url":"https://b.invalid"},{}]}'), ['https://a.invalid', 'https://b.invalid']);
+  // As the CLI prints it, inside its `data` (firecrawl/cli, v1.25.3, read 2026-12-25): it was an empty map (F-131).
+  assert.deepEqual(firecrawl.normalizeMap('{"success":true,"data":{"links":[{"url":"https://a.invalid","title":"A"}]}}'), ['https://a.invalid']);
 });
 
 // Found 2026-09-29 (Arena break test): one null or non-object row in the CLI's stdout threw on
@@ -1352,10 +1413,19 @@ test('a selection asks for the Firecrawl CLI\'s state where the searches are set
   assert.equal(asked, 0, 'a route that does not use the CLI asked for its state');
   assert.match(pick('firecrawl-cli').notReady, /^firecrawl-cli was selected by --search-transport, but the Firecrawl CLI is not on PATH\./);
   assert.equal(asked, 1);
-  // A status check that says "Not authenticated" and one that exits with an error are read as one state, so the words hold for both.
-  for (const status of [{ ok: true, authenticated: false }, { ok: false, authenticated: false, error: 'the configuration file could not be read' }]) {
-    const said = selectSearch({ explicit: 'firecrawl-cli', env: {}, config: {}, probe: () => probeFirecrawl({ cache: false, cliVersion: () => '1.25.3', status: () => status }) }).notReady;
-    assert.match(said, /^firecrawl-cli was selected by --search-transport, but the Firecrawl CLI does not say that it is logged in\b.* Run firecrawl --status to see what it says, and firecrawl login if /);
+  // Logged out is what the CLI says itself, whatever its exit; any other failed check is not known, and is asked for no search either
+  // (Fable's review, 2026-12-24, F-129).
+  const said = (answer) => selectTransport({ explicit: 'http-keyless', explicitSearch: 'firecrawl-cli', env: {}, config: {},
+    probe: () => probeFirecrawl({ cache: false, cliVersion: () => '1.25.3', status: () => firecrawl.status({ execFn: () => answer }) }) }).search;
+  for (const answer of [{ ok: true, status: 0, stdout: '  Not authenticated', stderr: '' }, { ok: false, status: 1, stdout: '', stderr: 'Error: Not authenticated' }]) {
+    assert.match(said(answer).notReady, /^firecrawl-cli was selected by --search-transport, but the Firecrawl CLI does not say that it is logged in\b.* Run firecrawl --status to see what it says, and firecrawl login if /);
+  }
+  for (const [answer, words] of [[{ ok: false, status: 1, stdout: '', stderr: 'Error: fetch failed' }, 'firecrawl --status exited 1: Error: fetch failed'],
+    [{ ok: false, status: null, stdout: '', stderr: 'the Firecrawl CLI gave no answer.', stopped: true }, 'the Firecrawl CLI gave no answer']]) {
+    const search = said(answer);
+    assert.equal(search.notReady, `firecrawl-cli was selected by --search-transport, but the Firecrawl CLI did not say whether it is logged in: ${words}. `
+      + 'Run `firecrawl --status` to see why, or choose another search provider.');
+    assert.equal(search.pagesRun, true, 'a plan that asks no search is collected all the same');
   }
 });
 
@@ -1675,6 +1745,14 @@ test('Retry-After is read as delta-seconds or an HTTP-date, capped, and defaulte
   assert.equal(firecrawl.retryWaitMs({ error: 'Rate limit exceeded. please retry after 13s' }), 14_000);
   assert.equal(firecrawl.retryWaitMs({ retryAfterMs: 10 ** 9 }), firecrawl.MAX_RATE_LIMIT_WAIT_MS);
   assert.equal(firecrawl.retryWaitMs({ error: 'HTTP 500' }), null);
+  // The two free routes read the server's answer themselves, so the words their errors quote - a page's, or its
+  // Content-Type - ask for no wait (Fable's review, 2026-12-24, F-130).
+  for (const transport of ['http-keyless', 'browser']) {
+    for (const error of ['HTTP 500 - the server said: "Rate limit exceeded - retry after 2 s"', 'the response is rate limit exceeded, which is not text - nothing is kept']) {
+      assert.equal(firecrawl.retryWaitMs({ transport, error }), null, `${transport}: ${error}`);
+    }
+  }
+  assert.equal(firecrawl.retryWaitMs({ transport: 'firecrawl-cli', error: 'Error: Rate limit exceeded. please retry after 13s' }), 14_000, 'the CLI\'s own words');
 });
 
 test('the keyless child answers a 429 with the server\'s Retry-After as retryAfterMs, capped', async () => {
@@ -1686,6 +1764,9 @@ const server = http.createServer((req, res) => {
   if (req.url === '/two') { res.writeHead(429, { 'content-type': 'text/plain', 'retry-after': '2' }); res.end('Too many'); return; }
   if (req.url === '/long') { res.writeHead(503, { 'content-type': 'text/plain', 'retry-after': '99999' }); res.end('Unavailable'); return; }
   if (req.url === '/bare') { res.writeHead(429, { 'content-type': 'text/plain' }); res.end('Too many'); return; }
+  if (req.url === '/spent') { res.writeHead(403, { 'content-type': 'text/plain', 'x-ratelimit-remaining': '0' }); res.end('API rate limit exceeded for 203.0.113.9.'); return; }
+  if (req.url === '/second') { res.writeHead(403, { 'content-type': 'text/plain', 'x-ratelimit-remaining': '9', 'retry-after': '7' }); res.end('Slow down'); return; }
+  if (req.url === '/worded') { res.writeHead(404, { 'content-type': 'text/html' }); res.end('<title>Rate limit exceeded - retry after 2 s</title>'); return; }
   res.writeHead(503, { 'content-type': 'text/plain' }); res.end('Unavailable');
 });
 server.listen(0, '127.0.0.1', () => process.stdout.write('PORT ' + server.address().port + '\\n'));
@@ -1713,6 +1794,16 @@ server.listen(0, '127.0.0.1', () => process.stdout.write('PORT ' + server.addres
     const plain = httpKeyless.scrape(`http://127.0.0.1:${port}/plain`, { env, timeout: 20_000 });
     assert.equal(plain.retryAfterMs, undefined, 'a 503 without Retry-After is a plain failure');
     assert.match(plain.error, /^HTTP 503 - the server said: "Unavailable"/, plain.error);
+    // Fable's review, 2026-12-24, F-130: GitHub's 403 is a rate limit by its headers, and a page's words are none.
+    const spent = httpKeyless.scrape(`http://127.0.0.1:${port}/spent`, { env, timeout: 20_000 });
+    assert.equal(firecrawl.retryWaitMs(spent), 60_000, JSON.stringify(spent));
+    assert.match(spent.error, /^HTTP 403 - rate limited, x-ratelimit-remaining is 0 - the server said: "API rate limit exceeded/, spent.error);
+    const second = httpKeyless.scrape(`http://127.0.0.1:${port}/second`, { env, timeout: 20_000 });
+    assert.equal(second.retryAfterMs, 7000, JSON.stringify(second));
+    assert.match(second.error, /^HTTP 403 - rate limited, the server asks for a retry after 7s/, second.error);
+    const worded = httpKeyless.scrape(`http://127.0.0.1:${port}/worded`, { env, timeout: 20_000 });
+    assert.equal(worded.error, 'HTTP 404 - the server said: "Rate limit exceeded - retry after 2 s"');
+    assert.equal(firecrawl.retryWaitMs(worded), null, 'a page\'s title made the collector wait');
   } finally {
     proc.kill();
   }
@@ -2116,7 +2207,7 @@ test('on the .cmd shim route a stopped CLI is said to be maybe still running, no
   const env = { ...fakeFirecrawl('.cmd'), ComSpec: 'C:/Windows/System32/cmd.exe' };
   const stopped = (argv, opts) => firecrawl.exec(argv, { ...opts, env, platform: 'win32', spawn: (file, args) => {
     assert.equal(path.basename(String(file)).toLowerCase(), 'cmd.exe', 'the premise: the shim route runs cmd.exe');
-    assert.deepEqual(args.slice(0, 3), ['/d', '/s', '/c']);
+    assert.deepEqual(args.slice(0, -1), ['/d', '/s', '/v:off', '/c']);
     return { status: null, signal: 'SIGTERM', error: Object.assign(new Error('spawnSync cmd.exe ETIMEDOUT'), { code: 'ETIMEDOUT' }), stdout: '', stderr: '' };
   } });
   const page = firecrawl.scrape('https://x.invalid/p', { execFn: stopped });
@@ -2145,27 +2236,39 @@ test('a Firecrawl scrape the vendor reports as 206 is graded partial, the reason
 // run labelled the logged-in CLI anonymous: every page it then scraped, and paid for, was stamped
 // `firecrawl-cli-anonymous` in the ledger, which a strict policy refuses. The probe carries the stop,
 // and selection refuses before anything is spent; a route named by the operator is not asked.
-test('a Firecrawl status check stopped at its deadline refuses auto-selection, never labels the CLI anonymous', async () => {
+//
+// So does a check that ran and failed without saying "Not authenticated" - the network down, an account the API did not answer for
+// (Fable's review, 2026-12-24, F-129): it was the same anonymous label, by another door.
+test('a Firecrawl status check that was stopped or failed refuses auto-selection, never labels the CLI anonymous', async () => {
   const { forgetProbe } = await import('../lib/transport.mjs');
   forgetProbe();
   const env = fakeFirecrawl();
-  const status = () => firecrawl.status({ execFn: (argv, opts) => firecrawl.exec(argv, { ...opts, env,
-    spawn: () => ({ status: null, signal: 'SIGTERM', error: Object.assign(new Error('spawnSync firecrawl ETIMEDOUT'), { code: 'ETIMEDOUT' }), stdout: '', stderr: '' }) }) });
-  const probe = () => probeFirecrawl({ cache: false, cliVersion: () => '1.25.3', status });
-  const state = probe();
-  assert.equal(state.installed, true);
-  assert.equal(state.stopped, true, 'the probe dropped the stop');
-  assert.match(state.error, /^the Firecrawl CLI gave no answer within 120s/);
-  let chosen = null;
-  assert.throws(() => { chosen = selectTransport({ env: {}, probe, config: {} }); }, (err) => {
-    assert.equal(err.code, 'FIRECRAWL_STATUS_UNKNOWN');
-    assert.match(err.message, /^the Firecrawl CLI did not say whether it is logged in: the Firecrawl CLI gave no answer within 120s/, err.message);
-    return true;
-  }, `a CLI that did not answer was selected as ${chosen?.name}`);
+  const probing = (answer) => () => probeFirecrawl({ cache: false, cliVersion: () => '1.25.3',
+    status: () => firecrawl.status({ execFn: (argv, opts) => firecrawl.exec(argv, { ...opts, env, spawn: () => ({ signal: null, stdout: '', stderr: '', ...answer }) }) }) });
+  for (const [answer, words] of [
+    [{ status: 1, stderr: 'Error: fetch failed' }, /^firecrawl --status exited 1: Error: fetch failed$/],
+    [{ status: 1 }, /^firecrawl --status exited 1 and printed nothing$/],
+    [{ status: null, signal: 'SIGTERM', error: Object.assign(new Error('spawnSync firecrawl ETIMEDOUT'), { code: 'ETIMEDOUT' }) }, /^the Firecrawl CLI gave no answer within 120s/],
+  ]) {
+    const probe = probing(answer);
+    const state = probe();
+    assert.equal(state.installed, true);
+    assert.equal(state.stopped, true, 'the probe dropped the stop');
+    assert.match(state.error, words);
+    let chosen = null;
+    assert.throws(() => { chosen = selectTransport({ env: {}, probe, config: {} }); }, (err) => {
+      assert.equal(err.code, 'FIRECRAWL_STATUS_UNKNOWN');
+      assert.ok(err.message.startsWith(`the Firecrawl CLI did not say whether it is logged in: ${state.error.replace(/\.$/, '')}. Run `), err.message);
+      return true;
+    }, `a CLI that did not answer was selected as ${chosen?.name}`);
+  }
   // The operator's choice is theirs: no probe is asked.
   assert.equal(selectTransport({ explicit: 'firecrawl-cli', env: {}, probe: () => assert.fail('an explicit route probed the CLI'), config: {} }).name, 'firecrawl-cli');
-  // A CLI that answered, logged out, is still the anonymous route it was.
-  assert.equal(selectTransport({ env: {}, probe: () => ({ installed: true, authenticated: false, version: '1.25.3', credits: null }), config: {} }).name, firecrawl.ANONYMOUS_NAME);
+  // A CLI that answered, logged out, is still the anonymous route it was, and one that exits 0 without a word of its login: a CLI set to
+  // an API of its own, with no key, prints that API's address there (firecrawl/cli, main, read 2026-12-25).
+  for (const answer of [{ status: 0, stdout: '  Not authenticated' }, { status: 1, stdout: '  Not authenticated' }, { status: 0, stdout: '  Custom API URL http://localhost:3002' }]) {
+    assert.equal(selectTransport({ env: {}, probe: probing(answer), config: {} }).name, firecrawl.ANONYMOUS_NAME, JSON.stringify(answer));
+  }
   forgetProbe();
 });
 

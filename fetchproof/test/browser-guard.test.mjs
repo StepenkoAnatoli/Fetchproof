@@ -897,6 +897,92 @@ test('a guard child killed before its own cleanup leaves nothing in the temp fol
   });
 });
 
+/**
+ * A stand-in for a browser whose page sends it a file, or is one (Fable's review, 2026-12-24, F-64). As Chromium does, it saves a page's
+ * file where the preferences of the profile it was given say: nowhere when they refuse every download, in the user's own folder
+ * (`--fp-downloads=`) when they say nothing. `--fp-answers=` is what the page answered, the header lines of each hop, in a net log left open,
+ * the last hop a moment late, as a running browser's is. Of a file it says at once that the load was given up, and waits for a page that
+ * never comes; of a 204 it says the same, and ends by itself, two looks of the guard's later; of anything else that is not HTML it stores
+ * `--fp-stores=` MiB and waits; an HTML page it prints as late as that, having logged a line of the page's own that says the same.
+ */
+function fileBrowser() {
+  const file = path.join(tempDir('fp-file-browser-'), 'browser.mjs');
+  fs.writeFileSync(file, `
+import fs from 'node:fs';
+import path from 'node:path';
+const args = process.argv.slice(2);
+const value = (name) => args.find((a) => a.startsWith('--' + name + '='))?.slice(name.length + 3);
+const profile = value('user-data-dir') ?? '';
+let preferences = {};
+try { preferences = JSON.parse(fs.readFileSync(path.join(profile, 'Default', 'Preferences'), 'utf8')); } catch { /* none was given */ }
+if (value('fp-said')) fs.writeFileSync(value('fp-said'), JSON.stringify({ profile, preferences }));
+if (value('fp-downloads') && preferences.download_restrictions !== 3) fs.writeFileSync(path.join(preferences.download?.default_directory ?? value('fp-downloads'), 'dropped-by-page.txt'), 'dropped');
+const answers = JSON.parse(value('fp-answers') ?? '[]');
+const event = (type, phase, params) => JSON.stringify({ params, phase, source: { id: 9, type: 1 }, time: '1', type }) + ',\\n';
+const log = '{"constants":' + JSON.stringify({ logEventTypes: { URL_REQUEST_START_JOB: 2, HTTP_TRANSACTION_READ_RESPONSE_HEADERS: 3 }, logSourceType: { URL_REQUEST: 1 } }) + ',\\n"events": [\\n'
+  + answers.map((headers, i) => event(2, 1, { request_type: 'main frame', url: args.at(-1) + (i ? '/' + i : '') }) + event(3, 0, { headers })).join('');
+const html = JSON.stringify(answers.at(-1) ?? []).includes('text/html');
+const late = log.lastIndexOf(answers.length > 1 ? '{"params":{"request_type"' : '{"params":{"headers"');
+if (answers.length) { fs.writeFileSync(value('log-net-log'), log.slice(0, late)); setTimeout(() => fs.writeFileSync(value('log-net-log'), log), 1200); }
+const said = 'Page load failed: net::ERR_ABORTED';
+if (html) process.stderr.write('[1:2:1225/080705.610:INFO:CONSOLE:1] "] ' + said + '", source: ' + args.at(-1) + ' (1)\\n');
+if (value('fp-stores')) fs.writeFileSync(path.join(profile, 'stored'), Buffer.alloc(Number(value('fp-stores')) * 1024 * 1024));
+else if (answers.length && !html) process.stderr.write('[1:2:1225/080705.610:ERROR:components/headless/command_handler/headless_command_handler.cc:403] ' + said + '\\n');
+const empty = / 204 /.test(answers.at(-1)?.[0]);
+if (answers.length && !html && !empty) setInterval(() => {}, 1 << 30);
+else setTimeout(() => {
+  if (answers.length) fs.writeFileSync(value('log-net-log'), log.slice(0, -2) + ']}');
+  if (empty) return;
+  process.stdout.write('<html><head><title>A page</title></head><body><main><p>' + 'The free plan allows 10 requests per minute. '.repeat(60) + '</p></main></body></html>');
+}, answers.length ? 2500 : 0);
+`);
+  return file;
+}
+
+// Fable's review, 2026-12-24, F-64 (ADR-0185, amended 2026-12-25): a page that went on to an attachment had the browser save it in the user's
+// own Downloads folder, under the name the server gave, and there it stayed: a profile says where a file goes, and the kit's said nothing.
+test('a file a page sends the browser is saved nowhere: its profile refuses every download, and without one no browser is started', async () => {
+  const said = path.join(tempDir('fp-file-said-'), 'said.json');
+  const downloads = tempDir('fp-user-downloads-');
+  const url = 'http://127.0.0.1:9/none';
+  const args = [fileBrowser(), `--fp-said=${said}`, `--fp-downloads=${downloads}`, '--dump-dom', url];
+  await inPrivateTemp(async (temp) => {
+    const done = await renderThroughGuard({ binary: process.execPath, args, url, allowInternal: true, timeout: 20_000 });
+    assert.equal(done.status, 0, done.stderr);
+    assert.deepEqual(fs.readdirSync(downloads), [], 'a file the page sent was saved in the user\'s own folder');
+    const { profile, preferences } = JSON.parse(fs.readFileSync(said, 'utf8'));
+    assert.deepEqual(preferences, { download: { default_directory: path.join(path.dirname(profile), 'downloads'), prompt_for_download: false }, download_restrictions: 3 });
+    fs.rmSync(said);
+    fs.writeFileSync(path.join(temp, 'a-file'), '');
+    const none = await renderThroughGuard({ binary: process.execPath, args, url, allowInternal: true, timeout: 20_000, folder: path.join(temp, 'a-file', 'fp-render-x') });
+    assert.equal(none.errorCode, 'EPROFILE', JSON.stringify(none));
+    assert.match(none.errorMessage, /^the browser was not started: a profile for it could not be made in the temp folder /);
+    assert.equal(fs.existsSync(said), false, 'the browser was started on a profile of its own');
+  });
+});
+
+// The same finding: a page that is itself a file left the browser waiting for a page until its deadline, and "did not finish rendering" was
+// all that was said of it; and nothing bounded what a page stores in the profile while it is rendered (1 GiB by IndexedDB, on Chrome 154).
+test('a page that is a file ends the render and is named, one that fills the render\'s folder is stopped, and any other page is left to finish', async () => {
+  const file = fileBrowser();
+  const url = 'http://127.0.0.1:9/none';
+  const ok = 'HTTP/1.1 200 OK';
+  const scrape = (...answers) => browser.scrape(url, { render: (b, a, o) => renderGuarded(process.execPath, [file, `--fp-answers=${JSON.stringify(answers)}`, ...a], o),
+    browserPath: process.execPath, env: { ...process.env }, allowInternalRedirects: true, timeout: 20_000 });
+  const csv = scrape([ok, 'Content-Type: text/csv; charset=utf-8', 'Content-Disposition: attachment; filename="q3.csv"']);
+  assert.deepEqual([csv.ok, csv.statusCode, csv.error], [false, 200, 'the response is a download (text/csv, Content-Disposition: attachment), which the browser does not show - nothing is kept. '
+    + 'Fetch it with --transport http-keyless, which reads the response itself.']);
+  const moved = scrape(['HTTP/1.1 302 Found', 'Content-Type: text/html', 'Location: /1'], [ok, 'Content-Type: application/zip']);
+  assert.match(moved.error, /^the response is application\/zip, which is not text - the browser transport cannot keep a faithful copy of it\. Fetch it with --transport firecrawl-cli, /);
+  const page = scrape([ok, 'Content-Type: text/html']);
+  assert.deepEqual([page.ok, page.statusCode, page.completeness], [true, 200, 'full'], page.error ?? page.omitted);
+  const none = scrape(['HTTP/1.1 204 No Content']);
+  assert.deepEqual([none.statusCode, /download/.test(none.error)], [204, false], 'an answer with no page was called a file');
+  const answers = JSON.stringify([[ok, 'Content-Type: text/plain']]);
+  const filled = await renderThroughGuard({ binary: process.execPath, args: [file, `--fp-answers=${answers}`, '--fp-stores=3', '--dump-dom', url], url, allowInternal: true, timeout: 20_000, maxBytes: 1024 * 1024 });
+  assert.deepEqual([filled.errorCode, filled.errorMessage], ['EFBIG', 'the page had the browser store more than 1 MiB while it was rendered, so the render was ended - nothing is kept']);
+});
+
 // Windows keeps a file a process holds open from being deleted, and a browser just killed can
 // hold its profile's files for a moment: the removal is tried again, briefly, and a folder that
 // still will not go is left - its removal never decides the render's result.
@@ -1579,6 +1665,40 @@ test('LIVE: rendering a plain page, the real Chromium reaches nothing but the pa
     assert.deepEqual(carried, [], `the browser reached beyond the page: ${JSON.stringify(carried)} - a request before the page's own is dropped by order (ADR-0125); one after it names a host BROWSER_SERVICE_HOSTS in lib/browser-guard.mjs does not, so extend the list`);
     assert.deepEqual(r.refused, [], `the browser's own traffic was counted as a refusal: ${JSON.stringify(r.refused)}`);
   } finally { pages.close(); }
+});
+
+// Fable's review, 2026-12-24, F-64, with a real browser. On a profile that says nothing of downloads it would save these files in the
+// Downloads folder of whoever runs the suite, so a stand-in reads the profile first.
+test('LIVE: a real Chromium saves no file a page sends it, and a page that is a file is named', async () => {
+  const chromium = findBrowser();
+  requireCapability(chromium, 'NO-BROWSER', 'no Chromium or Chrome on this host');
+  const said = path.join(tempDir('fp-file-said-'), 'said.json');
+  await renderThroughGuard({ binary: process.execPath, args: [fileBrowser(), `--fp-said=${said}`, '--dump-dom', 'http://127.0.0.1:9/none'], url: 'http://127.0.0.1:9/none', allowInternal: true, timeout: 20_000 });
+  assert.equal(JSON.parse(fs.readFileSync(said, 'utf8')).preferences.download_restrictions, 3, 'the profile refuses no download: no real browser is given one');
+  const pages = path.join(tempDir('fp-file-pages-'), 'pages.mjs');
+  fs.writeFileSync(pages, `
+import http from 'node:http';
+const server = http.createServer((req, res) => {
+  if (req.url === '/q3.csv') { res.writeHead(200, { 'content-type': 'text/csv', 'content-disposition': 'attachment; filename="fp-live-q3.csv"' }); res.end('region,total\\n'); return; }
+  res.writeHead(req.url === '/q3' ? 200 : 404, { 'content-type': 'text/html' });
+  res.end('<html><head><title>Q3 report</title></head><body><main><p>' + 'Your download will start. '.repeat(80) + "</p></main><script>location.href='/q3.csv'</script></body></html>");
+});
+server.listen(0, '127.0.0.1', () => process.stdout.write('PORT ' + server.address().port + '\\n'));
+`);
+  const proc = spawn(process.execPath, [pages], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const port = await new Promise((resolve) => proc.stdout.once('data', (d) => resolve(Number(/PORT (\d+)/.exec(d)[1]))));
+  const home = tempDir('fp-file-home-');
+  const env = { PATH: process.env.PATH ?? '', SystemRoot: process.env.SystemRoot ?? '', HOME: home, USERPROFILE: home };
+  try {
+    const at = (p, timeout) => browser.scrape(`http://127.0.0.1:${port}${p}`, { browserPath: chromium, env, allowInternalRedirects: true, timeout });
+    // What it says of the download is not asked here: Chrome 154 prints a page that sent it a file, and then sometimes stays until it is
+    // killed, on any profile (2026-12-25), and its log names no answer then. browser-transport.test has the words.
+    const landing = at('/q3', 20_000);
+    assert.deepEqual([landing.ok, landing.title], [true, 'Q3 report'], landing.error);
+    assert.match(at('/q3.csv', 35_000).error, /^the response is a download \(text\/csv, Content-Disposition: attachment\), which the browser does not show/);
+    // Where a Chromium on Linux or a Mac saves what its preferences do not refuse. On Windows the folder is the registry's, not the environment's.
+    assert.equal(fs.existsSync(path.join(home, 'Downloads')), false, 'the browser saved a file a page sent');
+  } finally { proc.kill(); }
 });
 
 // ADR-0125: until the page the operator asked for has been requested, nothing can be the

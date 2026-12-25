@@ -19,8 +19,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { evaluate, isGated, gatedState, unreadableMarker, projectBelowTopState, isPhaseOneEdit, stdinIsReadable } from '../lib/gate.mjs';
-import { loadConfig, editApproval, approvalCovers } from '../lib/machine.mjs';
-import { PATHS, REPOSITORY_NAMES, askingGit } from '../lib/core.mjs';
+import { loadConfig, editApproval, approvalCovers, landsAt } from '../lib/machine.mjs';
+import { PATHS, REPOSITORY_NAMES, askingGit, parseJson, jsonFault } from '../lib/core.mjs';
 import { printableLine, printableJson, printsAsTyped } from '../lib/render.mjs';
 
 // An ask hands its reason to the agent too. By the kit's capture of the Claude Code hooks
@@ -82,7 +82,9 @@ const failClosed = (why) => {
 
 let payload = {};
 try {
-  payload = JSON.parse(fs.readFileSync(0, 'utf8') || '{}');
+  // By its place alone: the payload holds the edit's text, which can hold a key, and JSON.parse's words quote it (ADR-0303).
+  const sent = fs.readFileSync(0, 'utf8') || '{}';
+  try { payload = parseJson(sent); } catch { throw new SyntaxError(`it stops being JSON ${jsonFault(sent)}`); }
   // JSON that parses to something other than an object is no payload either: the hook cannot tell
   // which file the call edits, so it is answered as one that does not parse. It was read as {} and
   // judged by the cwd - "not a gated project" in an ungated folder, under hard-block on a fail-closed
@@ -101,8 +103,6 @@ try {
     noObjection();
   }
   process.stderr.write(`edit gate: unparsed payload (${printableLine(err.message)}) - not allowing (failOpen: false)\n`);
-  // V8's message quotes the payload, the call's own text - an edit's content among it - so it prints as one line of
-  // `printableLine`, as every line of this hook that quotes what it did not write (ADR-0218, amended).
   failClosed(`the edit gate could not read this call's payload (${printableLine(err.message)}), so it cannot tell which file the call edits`);
 }
 
@@ -221,8 +221,8 @@ function projectRoot(dir) {
 }
 
 // A file is judged by ITS project (#309, ADR-0182), the one the commit gate judges it by: its
-// repository's top level when that is gated - the commit gate then asks the top level's verdict
-// alone - and otherwise its nearest ancestor below the top that is a kit project
+// repository's top level when that is gated - the commit gate then asks a project below it for its
+// integrity alone - and otherwise its nearest ancestor below the top that is a kit project
 // (`isProjectBelowTop`: research/DISCOVERY.md and research/raw/, where one of the four markers
 // had made a data folder in a repository without the kit gated). Judging by the cwd made the
 // verdict depend on where the agent stood: from a monorepo's top level a Write to
@@ -231,10 +231,10 @@ function projectRoot(dir) {
 // ancestors are asked about, bounded by its repository - outside one, by the cwd's project -
 // and git is asked only once some ancestor is gated at all.
 //
-// `guards` are EVERY project above the file within that bound, nearest first: the research/raw/
-// and GATE_OFF refusals hold for each of them, not only the one that judges. One allowed Write
-// of research/research/plan.json had made research/ the nearest "project", and every later
-// write to the real research/raw/ and research/GATE_OFF asked instead of being denied (review
+// `guards` are EVERY project above the file within that bound, nearest first (`guardsOf`): the
+// research/raw/ and GATE_OFF refusals hold for each of them, not only the one that judges. One
+// allowed Write of research/research/plan.json had made research/ the nearest "project", and every
+// later write to the real research/raw/ and research/GATE_OFF asked instead of being denied (review
 // of #309, 2026-10-18). null: the file belongs to no project.
 //
 // A folder below the top level whose research/ could not be looked at had read as no project, and
@@ -255,41 +255,56 @@ function projectRoot(dir) {
 // the bound is a gated project or becomes one, and those two had gone on to the posture, allowed with
 // a note on a fail-open machine (the phase-2 review of the gates and hooks, round 2, 2026-11-13, R4).
 function projectsOf(file) {
-  const ancestors = [];
-  for (let d = path.dirname(file); ; d = path.dirname(d)) {
-    ancestors.push(d);
-    if (path.dirname(d) === d) break;
-  }
+  const ancestors = ancestorsOf(file);
   // A folder whose markers could not be looked at (null) may be the one that judges the file, so
   // it does not end the walk here; whether it decides anything is asked of the bound below.
   if (!ancestors.some((d) => isGated(d) !== false)) return null;
-  let existing = path.dirname(file);
-  while (!fs.existsSync(existing) && path.dirname(existing) !== existing) existing = path.dirname(existing);
-  const bound = repositoryTop(existing) ?? cwdBound(file);
-  if (bound === false) return { unsure: { dir: cwd, state: gatedState(cwd) } };
+  const existing = existingAbove(file);
+  const repository = repositoryTop(existing);
+  const bound = repository ?? cwdBound(file);
+  const guards = guardsOf(file, existing, repository, bound);
+  if (bound === false) return { guards, unsure: { dir: cwd, state: gatedState(cwd) } };
   if (!bound) {
     // In a repository git would not name (`refused`), outside the cwd's project, the file had belonged to no project and
-    // was allowed as "not a gated project", a capture typed into research/raw/ among them. Every project above it guards
-    // it, and what it would be is the posture's, as for a bound that cannot be looked at (ADR-0214, amended 2026-11-15).
+    // was allowed as "not a gated project". What it would be is the posture's, as for a bound that cannot be looked at
+    // (ADR-0214, amended 2026-11-15).
     const why = refused.get(existing);
-    if (!why) return null;
-    const guards = ancestors.filter((d) => isGated(d) !== false || projectBelowTopState(d).project);
-    return { guards, unsure: { dir: guards[0] ?? existing, state: null,
-      why: `the repository ${existing} is in is one git would not name - ${why} - so the edit gate could not tell which project judges this file` } };
+    return why ? { guards, unsure: { dir: guards[0] ?? existing, state: null,
+      why: `the repository ${existing} is in is one git would not name - ${why} - so the edit gate could not tell which project judges this file` } } : { guards };
   }
   const top = gatedState(bound);
-  const below = [];
+  if (top.gated === null) return { guards, unsure: { dir: bound, state: top } };
+  if (top.gated) return { root: bound, guards, unsure: null };
   let unsure = null;
   for (const d of ancestors) {
     if (d === bound || !within(bound, d)) continue;
     const state = projectBelowTopState(d);
-    if (state.project) below.push(d);
-    else if (state.project === null && !below.length && top.gated === false) unsure = { dir: d, state };
+    if (state.project) return { root: d, guards, unsure };
+    if (state.project === null) unsure = { dir: d, state };
   }
-  if (top.gated === null) return { guards: [...below, bound], unsure: { dir: bound, state: top } };
-  const guards = top.gated ? [...below, bound] : below;
-  if (!guards.length) return unsure ? { unsure } : null;
-  return { root: top.gated ? bound : below[0], guards, unsure };
+  return { guards, unsure };
+}
+function ancestorsOf(file) {
+  const ancestors = [];
+  for (let d = path.dirname(file); ; d = path.dirname(d)) {
+    ancestors.push(d);
+    if (path.dirname(d) === d) return ancestors;
+  }
+}
+function existingAbove(file) {
+  let existing = path.dirname(file);
+  while (!fs.existsSync(existing) && path.dirname(existing) !== existing) existing = path.dirname(existing);
+  return existing;
+}
+// Every folder above the file that is a kit project, nearest first: `bound`, the folder that judges, by any of the four markers;
+// any other as a project below a top level (ADR-0182). In a repository, none above its top level. In none, the project a file is
+// in guards it from wherever the session stands: `new-project` makes one without git, and a capture typed into its research/raw/
+// from a folder beside it was no project's (Fable's review, 2026-12-24, F-82; ADR-0182, amended). Where git would not name the
+// repository and no bound is known, each by any marker.
+function guardsOf(file, existing = existingAbove(file), repository = repositoryTop(existing), bound = repository ?? (within(cwd, file) ? cwd : null)) {
+  const byMarker = (d) => (bound ? path.relative(bound, d) === '' : refused.has(existing));
+  return ancestorsOf(file).filter((d) => (!repository || within(repository, d))
+    && (projectBelowTopState(d).project || (byMarker(d) && isGated(d) !== false)));
 }
 let cwdProject;
 const cwdRoot = () => (cwdProject ??= projectRoot(cwd));
@@ -307,7 +322,20 @@ function cwdBound(file) {
 const input = payload.tool_input && typeof payload.tool_input === 'object' ? payload.tool_input : {};
 const targets = [input.file_path, input.notebook_path].filter((t) => typeof t === 'string' && t)
   .map((t) => path.resolve(cwd, t));
-const placed = targets.map((file) => ({ file, ...projectsOf(file) }));
+// `at` is where a write to the file lands. The two refusals below compared the path as it was spelled, and a link in the
+// project, which a clone can carry, or a name Windows reads as another led past them: `research/TODO.md`, a link to a GATE_OFF
+// not there yet, was phase-1 work (Fable's review, 2026-12-24, F-81; ADR-0182, amended). So they hold for both paths, and for
+// every project above either; git is asked of the second only where it is such a place's.
+const lands = (p) => landsAt(p, { unsure: true })?.at ?? p;
+// macOS, as Windows, opens a name in any letter case; `path.relative` compares without it on Windows alone.
+const folded = process.platform === 'darwin' ? (p) => p.toLowerCase() : (p) => p;
+const holds = (place, file) => within(folded(place), folded(file));
+const placed = targets.map((file) => {
+  const at = lands(file);
+  const refusedAt = at !== file && ancestorsOf(at).some((d) => [PATHS.raw, PATHS.gateOff].some((rel) => holds(path.resolve(d, rel), at)));
+  const found = projectsOf(file);
+  return { ...found, file, at, guards: [...(found?.guards ?? []), ...(refusedAt ? guardsOf(at) : [])] };
+});
 const judged = targets.length
   ? placed.filter((t) => t.root)
   : (isGated(cwdRoot()) ? [{ file: null, root: cwdRoot(), guards: [] }] : []);
@@ -345,7 +373,7 @@ function cannotName() {
 // The kit is the one this hook's registration names, as it is spelled there.
 function approves() {
   try {
-    return targets.length > 0 && editApproval(path.resolve(process.argv[1], '..', '..')) === '' && !placed.some((t) => (t.guards ?? []).some(offSwitched))
+    return targets.length > 0 && editApproval(path.resolve(process.argv[1], '..', '..')) === '' && !placed.some((t) => t.guards.some(offSwitched))
       && targets.every((file) => approvalCovers(file, { cwd }));
   } catch { return false; }
 }
@@ -362,22 +390,21 @@ const allow = (reason) => {
 // two deliberate off-switches, editGate.mode=off and research/GATE_OFF, let it through. Asked of
 // every target before anything allows, a target no project judges included: below a bound the
 // gate could not look at, the projects found still guard it (`projectsOf`).
-const gateOffIn = (root) => path.resolve(root, PATHS.gateOff);
-const offSwitched = (root) => loadConfig().editGate.mode === 'off' || fs.existsSync(gateOffIn(root));
-const guarded = (t, inside) => t.file && (t.guards ?? []).some((g) => within(inside(g), t.file) && !offSwitched(g));
-if (placed.some((t) => guarded(t, (g) => path.resolve(g, PATHS.raw)))) {
-  emit('deny', `${PATHS.raw}/ holds fetched evidence: captures and the hash-chained ledger are written only by `
-    + `research.mjs, never by hand. Collect the page with research.mjs (it records the fetch), and put `
-    + `your reading of it in ${PATHS.evidence}.`);
+const offSwitched = (root) => loadConfig().editGate.mode === 'off' || fs.existsSync(path.resolve(root, PATHS.gateOff));
+function refuse(rel, words) {
+  const inIt = (place, t) => holds(place, t.file) || holds(place, t.at);
+  const t = placed.find((one) => one.guards.some((g) => !offSwitched(g) && [path.resolve(g, rel), lands(path.resolve(g, rel))].some((place) => inIt(place, one))));
+  if (t) emit('deny', `${words}${t.guards.some((g) => holds(path.resolve(g, rel), t.file)) ? '' : ` A write to ${printableLine(t.file)} lands there.`}`);
 }
+refuse(PATHS.raw, `${PATHS.raw}/ holds fetched evidence: captures and the hash-chained ledger are written only by `
+  + `research.mjs, never by hand. Collect the page with research.mjs (it records the fetch), and put `
+  + `your reading of it in ${PATHS.evidence}.`);
 // GATE_OFF is an operator override, not phase-1 research. Creating it through Write
 // had disabled both gates before any failing verdict was judged (2026-10-10 audit).
 // Descendants count too: creating GATE_OFF/note creates the directory that existsSync
 // accepts as the override. Keep the same deliberate off-switches as the raw guard.
-if (placed.some((t) => guarded(t, gateOffIn))) {
-  emit('deny', `${PATHS.gateOff} is an operator override that disables both gates, not phase-1 research. `
-    + 'Ask the operator to choose an override; close the unknowns with fetched evidence to pass the gate.');
-}
+refuse(PATHS.gateOff, `${PATHS.gateOff} is an operator override that disables both gates, not phase-1 research. `
+  + 'Ask the operator to choose an override; close the unknowns with fetched evidence to pass the gate.');
 
 if (!judged.length) allow('not a gated project');
 const owed = judged.filter((t) => !t.file || !isPhaseOneEdit(t.root, t.file));

@@ -506,6 +506,27 @@ test('an async provider is a failed ask that says so, and a throw that cannot be
   assert.match(bad.error, /poison threw: a value that cannot be rendered as text/);
 });
 
+// Fable's review, 2026-12-24, F-62 (ADR-0306): the SerpAPI adapter refused a query that held its key, and the session gave the same text
+// to the provider beside it - on a command line, or in an address - and to the failure log, and answered ok, so nobody was told.
+test('a text that holds a key this machine holds is put to no provider, and is logged, recorded and handed back with the value withheld', () => {
+  const key = ['held', 'by', 'this', 'machine', '0123456789'].join('');
+  const held = [{ name: 'SERPAPI_API_KEY', value: key }, { name: "the machine config's serpapiKey", value: `${key}-longer` }];
+  const shown = 'why does [SERPAPI_API_KEY withheld] not work, nor [the machine config\'s serpapiKey withheld]';
+  for (const [name, options] of [['a merge', { searchAdapters: ['search-a', 'fetch'] }], ['one that would degrade', { searchAdapter: 'search-a' }], ['the fetch provider', {}]]) {
+    const asked = { 'search-a': provider({ name: 'search-a' }), fetch: provider({ name: 'fetch' }) };
+    const { s, lines, recorded } = session({ adapter: asked.fetch, held,
+      ...(options.searchAdapter ? { searchAdapter: asked[options.searchAdapter] } : {}), ...(options.searchAdapters ? { searchAdapters: options.searchAdapters.map((one) => asked[one]) } : {}) });
+    const found = s.ask(`why does ${key} not work, nor ${key}-longer`);
+    assert.deepEqual([found.ok, found.query, found.refusedText, found.results], [false, shown, shown, []], name);
+    assert.match(found.error, /^the text holds the value of the machine config's serpapiKey, which a provider would keep as a search term, so nothing was sent: /);
+    assert.deepEqual(recorded.map((row) => row.query), [shown], name);
+    assert.ok(!JSON.stringify([found, lines, recorded, s.meters()]).includes(key), `${name}: the value was kept`);
+    assert.equal(s.meters().searchesAsked, 0, 'a text nobody was given was counted as a search');
+    assert.equal(s.ask('rate limits').ok, true);
+    assert.deepEqual(Object.values(asked).flatMap((one) => one.calls.map(({ text }) => text)).filter((text) => text !== 'rate limits'), [], `${name}: a provider was given the text`);
+  }
+});
+
 test('searchPatiently and mergeByRank live here and stay importable from research-run', () => {
   assert.equal(viaResearchRun, mergeByRank);
   assert.equal(patientlyViaResearchRun, searchPatiently);
@@ -535,6 +556,11 @@ test('searchPatiently waits the retryAfterMs a provider read from the server', (
   assert.equal(gaveUp.ok, false);
   assert.equal(tries, 2, 'one wait at the cap, one more ask');
   assert.deepEqual(waited, [60_000]);
+
+  // That number is all the keyless route says of a wait: the words its error quotes are the page's (Fable's review, 2026-12-24, F-130).
+  const worded = { name: 'http-keyless', search: (q) => { tries += 1; return { ok: false, query: q, results: [], error: 'HTTP 500 - the server said: "Rate limit exceeded"' }; } };
+  searchPatiently(worded, 'q', { limit: 8, sleep: (ms) => waited.push(ms) });
+  assert.deepEqual([tries, waited], [3, [60_000]], 'a search page\'s title made the search wait');
 });
 
 // Review of #313 (2026-10-18): each query waited its own two retries, so ten queries to a

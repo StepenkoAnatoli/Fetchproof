@@ -5,6 +5,56 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a save no longer writes over a machine config that does not parse; a commit that alters the evidence of a project
+  below a gated top level is blocked; a suite that ran nothing, or ended early, is no longer green; and a kit in a folder
+  like `O'Brien` prints commands that run** (Fable's review, 2026-12-24, F-14, F-16, F-26, F-27, F-30, F-40, F-61, F-72, F-80 to
+  F-87, F-90, F-125 and F-126; ADR-0303; ADR-0050, ADR-0063, ADR-0079, ADR-0112, ADR-0120, ADR-0121, ADR-0142 and
+  ADR-0182 amended).
+  - With one trailing comma in `~/.agents/fetchproof.config.json`, `install-hooks.mjs --role collector` could turn a strict
+    builder into a collector that fails open. Every save is refused there now, with the line and column, and nothing is
+    written: repair the file. No message repeats what the file holds, which can be the start of a key.
+  - On Linux and macOS the config, its `.last-good` copy and the file each is written through are made for your account
+    alone. The copy had been open to every account. A config an older kit made keeps its mode: `chmod 600` it.
+  - Where the repository's top level is gated, the commit gate asks of each project below it that a commit touches whether
+    its evidence is whole, and blocks a commit that alters or removes it. Nothing else of that project is asked.
+  - The edit gate refuses a write that reaches `research/raw/` or `research/GATE_OFF` through a link, or by a name Windows reads
+    as another, and guards both in a project outside any repository too.
+  - The gate's suite rule reads how the run ended beside its result file, and wants at least one test that passed. A test that
+    ends the process is no pass, and an error no test awaited is a named failure. On a pass the gate says how many tests
+    this host could not run.
+  - The commit hook tries `timeout` before it trusts it: Windows' own runs no command, and with it first on `PATH` every
+    commit was allowed unjudged.
+  - The installer takes out the kit's own edit hook alone, and names any other of that name. It records the hooks folder git
+    runs now as the one it replaced, and neither the next install nor `--uninstall` brings back one that is gone once you unset
+    it, as `doctor` says to. Two flags of which one was dropped, such as `--uninstall --git-only`, are refused.
+  - A read-only file is refused on Linux and macOS too, a file is on the disk before it takes its name, and the scaffold's
+    `.gitignore` names what a killed write leaves. `doctor` names that line to a project that lacks it. Twelve tests more, offline.
+
+- **Fixed: a key in a query, an address or a topic is sent to nobody; a web page can no longer put a file in your
+  Downloads folder; the Firecrawl CLI runs from a Windows folder with a space in its name; and a search that the CLI
+  failed is told as a failure** (Fable's review, 2026-12-24, F-62 to F-65 and F-129 to F-131; ADR-0306; ADR-0174,
+  ADR-0185, ADR-0194, ADR-0211, ADR-0246, ADR-0274 and ADR-0304 amended).
+  - A text that holds a key this machine holds - Firecrawl's, SerpAPI's or a GitHub token - is refused before anything
+    is sent or written: in a plan, a builder's request, a topic for phase 0, or an input of a collector's run. The
+    refusal names the place and the key, never the text. SerpAPI alone had refused such a query, and the run gave it to
+    the next provider.
+  - The browser route saves nothing that a page sends. Such a file had gone to your own Downloads folder, under the name
+    the page's server gave: if you used `--transport browser`, look there for files you do not know. A page that is
+    itself a file is named as a download in seconds, where the run had waited a minute and said "did not finish
+    rendering". A page that has the browser store more than 512 MiB is stopped.
+  - On Windows, the Firecrawl CLI runs from a folder with a space in its name, such as that of a user named Ann Lee. It
+    had failed as "not recognized as an internal or external command". A folder with `&` or `^` in its name, where npm's
+    own command does not run either, is refused by name.
+  - A search or a map that the CLI ended without an answer is a failure, with the CLI's reason, and says that it may
+    have been charged. It had read as "found 0".
+  - A `firecrawl --status` that failed is no longer read as "not logged in". The run stops before it spends anything and
+    says why.
+  - A page titled "Rate limit exceeded" is judged by its status, so a 404 is gone and is not waited for. A 403 is a rate
+    limit when the server's headers say so. A 403 that an older kit recorded with GitHub's "API rate limit exceeded" is
+    not asked again until the refresh window has passed: `--force` asks at once.
+  - A page of many small blocks is read in seconds. One of 760 KB had taken 12, and one of the largest size a page may
+    have would have taken over an hour.
+
 - **Fixed: a collection that stops keeps the pages it paid for; a page that prints an example key no longer fails its
   package; and a fetched package is checked against the run you asked for and replaces no file** (the review from six
   points of view, 2026-12-24, F-18, F-19, F-43, F-44, F-55 to F-59, F-98 to F-101 and F-116 to F-124; ADR-0301; ADR-0028,

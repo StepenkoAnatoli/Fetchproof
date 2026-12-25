@@ -221,7 +221,7 @@ That file is `~/.agents/fetchproof.config.json`. The other keys it takes are und
 | Path | What it is |
 |---|---|
 | `~/.agents/fetchproof/` | the deployed kit; `install.mjs` overwrites it on every run |
-| `~/.agents/fetchproof.config.json` | this machine's settings: transport, role, evidence policy; the kit keeps the last text of it that parsed beside it, as `fetchproof.config.json.last-good` |
+| `~/.agents/fetchproof.config.json` | this machine's settings: transport, role, evidence policy; the kit keeps the last text of it that parsed beside it, as `fetchproof.config.json.last-good`. No command writes over one that does not parse: repair it by hand |
 | `~/.agents/fetchproof.install.json` | the install record: where the kit was deployed from and to, the `core.hooksPath` it replaced (`--uninstall` puts it back) and the projects bound with `--into`; `doctor` judges the deployment and the commit gate by it |
 | `~/.claude/skills/` | `research-first` and the shipped skill set, including `skill-router`, as siblings; one you edited is left as it is and named |
 | `~/.claude/settings.json` | the edit-time gate, a Claude Code hook; the file as it was is kept beside it, as `settings.json.bak-<date>` |

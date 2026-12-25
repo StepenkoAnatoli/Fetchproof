@@ -929,6 +929,32 @@ test('a plan url carrying a user name or password is refused, and the problem ne
     .map((c) => c.url), ['https://docs.example.com/b']);
 });
 
+// Fable's review, 2026-12-24, F-62 (ADR-0306): a query went to a provider with the key in it, an address to the fetch route and into the
+// ledger, which is never edited, and a `why` into SOURCES.md. The plan is refused as a whole, and its other problems, which quote it, wait.
+test('a plan that holds a key this machine holds is refused by each place, before any other problem, and never quoted', () => {
+  const key = ['held', 'by', 'this', 'machine', '0123456789'].join('');
+  const held = [{ name: 'FIRECRAWL_API_KEY', value: key }];
+  const problems = planProblems({ topic: `limits of ${key}`, depth: key, queries: ['ok', { q: `why does ${key} fail` }, { query: key }],
+    urls: [`https://x.invalid/?k=${key}`, { url: 'https://x.invalid/a', why: `U-1 ${key}` }, { url: 'ftp://x.invalid/b' }], [key]: 1 }, { held });
+  assert.deepEqual(problems.map((problem) => problem.split(' holds the value of FIRECRAWL_API_KEY, a key this machine holds: nothing is sent.')[0]),
+    ['topic', 'depth', 'queries[1]', 'queries[2]', 'urls[0]', 'urls[1]', '[FIRECRAWL_API_KEY withheld]']);
+  assert.ok(!problems.join().includes(key), 'a problem quoted the key');
+  assert.deepEqual(planProblems({ topic: 'limits', queries: ['held by this machine'], urls: ['https://x.invalid/a'] }, { held }), []);
+
+  // A run whose plan nobody judged is held by the session: nothing is sent, and what the run says, returns and writes has no key.
+  const dir = makeProject();
+  const lines = [];
+  const was = process.env.SERPAPI_API_KEY;
+  process.env.SERPAPI_API_KEY = key;
+  try {
+    const adapter = { ...stubAdapter(), search: () => assert.fail('the text was sent') };
+    const run = runResearch(dir, { adapter, plan: { topic: 'Fixture', depth: 'probe', refreshDays: 30, limit: 4, perQuery: 1, maxScrapes: 2, prefer: [], urls: [], queries: [`why does ${key} fail`] }, log: (line) => lines.push(line) });
+    const files = fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8'));
+    assert.ok(!JSON.stringify([run, lines, files]).includes(key), 'the run kept the key');
+    assert.ok(lines.some((line) => line.startsWith('  search refused: why does [SERPAPI_API_KEY withheld] fail - ')), lines.join('\n'));
+  } finally { if (was === undefined) delete process.env.SERPAPI_API_KEY; else process.env.SERPAPI_API_KEY = was; }
+});
+
 test('the contract\'s unknown ids are read from DISCOVERY.md alone, and none declared is nothing to judge', () => {
   const dir = makeProject();
   assert.equal(contractUnknownIds(dir), null, 'no contract');
@@ -1698,12 +1724,13 @@ test('a text/html page the keyless route refused for a NUL byte is not remembere
 // Review of ADR-0174 (2026-10-18): GitHub answers a keyless client `403 ... API rate limit
 // exceeded`, which the wait loop treats as a rate limit; remembered as a standing 403 it would
 // have kept every route away from the page for 30 days. And a proxy's own 405 or 407 is its
-// answer to every page, not this page's. Neither is remembered, on any route.
-test('a 403 that names a rate limit, and a proxy\'s 405 or 407, are never remembered as refusals', () => {
+// answer to every page, not this page's. Neither is remembered, on any route. The route says the limit, from the server's
+// headers; the page's words had said it, and any page can say them (Fable's review, 2026-12-24, F-130).
+test('a 403 its route says is a rate limit, and a proxy\'s 405 or 407, are never remembered as refusals', () => {
   const dir = makeProject();
   let calls = 0;
   const errors = {
-    'https://api.example/repos/a/b': 'HTTP 403 - the server said: "API rate limit exceeded for 203.0.113.9. (But here\'s the good news: Authenticated requests get a higher rate limit.)"',
+    'https://api.example/repos/a/b': 'HTTP 403 - rate limited, x-ratelimit-remaining is 0 - the server said: "API rate limit exceeded for 203.0.113.9. (But here\'s the good news: Authenticated requests get a higher rate limit.)"',
     'https://x.invalid/proxy-auth': 'HTTP 407 - the server said: "Proxy Authentication Required"',
     'https://x.invalid/proxy-method': 'HTTP 405 - the server said: "Method Not Allowed"',
   };

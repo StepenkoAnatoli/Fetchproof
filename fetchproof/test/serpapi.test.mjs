@@ -207,6 +207,9 @@ test('TR-4: transport failures are returned, never thrown (IR-6)', () => {
     assert.equal(r.ok, false);
     assert.equal(r.error, error);
   }
+  // One given up on had been sent, so what it cost is not known, and is said so (Fable's review, 2026-12-24, F-131).
+  const late = serpapi.search('q', { key: SENTINEL, job: stubJob({ ok: false, unanswered: true, error: 'no answer within 2s - the request was abandoned; a retry may succeed' }) });
+  assert.equal(late.error, 'no answer within 2s - the request was abandoned; a retry may succeed. SerpAPI may still have run the search and counted it');
 });
 
 test('TR-4: one search makes exactly ONE request - no retry loop inside the adapter', () => {

@@ -341,3 +341,19 @@ Trigger to revisit:
 
 - Chrome or Edge renames or drops `--webrtc-ip-handling-policy`: a strings scan of the new build is the check.
 - The review's live STUN test is run on a real browser: its result is recorded here.
+
+## Amendment, 2026-12-25 - a status check that failed does not say the CLI is logged out
+
+Fable's review, 2026-12-24, F-129. Point 5 of the amendment of 2026-11-14 covered a `firecrawl --status` that was stopped. One
+that ran and failed was still read as "not authenticated": the run went on as anonymous, on the stored key of a CLI that was
+logged in, and stamped its pages so.
+
+A check that failed is now an unknown state too, unless its own words say "not authenticated". It gives the exit and the line
+that says why. An unknown state spends nothing: a run that would choose the CLI by itself refuses, as before, and so does one
+told to search through it (`--search-transport firecrawl-cli`), which had searched as anonymous.
+
+A CLI that exits 0 and says neither phrase is anonymous as before. The CLI prints that for a self-hosted API without a key
+(its source, 1.25.3, read 2026-12-25), and its logged-out answer exits 0 with "Not authenticated".
+
+Rejected: **asking a second command.** `--status` is the one that answers without a charge. The freeze (ADR-0117) is lifted for
+the search side's refusal by the owner's decision of 2026-12-24 (`fetchproof-audit-rest-owner-decisions.md`).

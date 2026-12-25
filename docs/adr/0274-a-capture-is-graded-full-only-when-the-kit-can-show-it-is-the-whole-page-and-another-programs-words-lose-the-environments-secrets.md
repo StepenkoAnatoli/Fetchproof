@@ -452,3 +452,23 @@ Trigger to revisit:
 - Firecrawl changes `rewriteUrl`, or rewrites another kind of URL: `rewrittenByFirecrawl` follows it.
 - A text/html page with a NUL is seen kept wrong by the browser route: the refusal stands for that route again.
 - A dump after a move to a text attachment is seen that is not the landing page.
+
+## Amendment, 2026-12-25 - a block that is not shown to be kept counts as left out
+
+Fable's review, 2026-12-24, F-63. Each block outside the kept part was searched for in it from its start, so a page of many
+small blocks took time that grew with the square of its size: 11.6 s for 760 KB of short `<div>`s, about 1.5 hours at the 16
+MiB a page may have, in the collecting process, which has no deadline.
+
+A block is now judged by its place in the page, then by its words: one that holds a word the kept part does not is left out
+(`leftOut`). The rest are searched for, up to 64 lengths of the page in all. Past that a block counts as left out and the
+capture as partial: the rule of this decision, for what cannot be shown to be kept. Each candidate for the declared content
+has its words counted once.
+
+The 82 pages this repository keeps with their source, and 18,000 generated ones, give the same capture to the byte. A page
+of 16 MiB takes 13 s.
+
+Rejected: **a deadline for the extraction.** It would hang on the speed of the machine, and two runs would grade one page
+differently. **The word test alone.** A block whose every word stands somewhere in the kept part may still not stand in it.
+
+The words of point 5 of the last amendment are now "which the browser does not show": nothing is saved any more (ADR-0185,
+amended the same day).

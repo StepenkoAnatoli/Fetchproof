@@ -3,7 +3,7 @@
 
 import '../lib/require-node.mjs';
 import { parseFlags, refuseUnknownFlags, checkFlagValues, writeFailure, NAMED_RUN_REFUSALS } from '../lib/core.mjs';
-import { installCommitGate, installEditGate, uninstall, settingsState, retiredRepairNote, ON_FAILURE_SINCE } from '../lib/installer.mjs';
+import { installCommitGate, installEditGate, uninstall, settingsState, ON_FAILURE_SINCE } from '../lib/installer.mjs';
 import { saveConfig, loadConfig, machineRole, ROLES, EDIT_GATE_MODES, editApproval, kitHome, posture, shownHooksPath } from '../lib/machine.mjs';
 import { printableLine } from '../lib/render.mjs';
 
@@ -43,6 +43,16 @@ committer's environment can still let a commit through unjudged.
   process.exit(0);
 }
 
+// Two flags of which one would be dropped are refused as an unknown flag is, before anything runs: `--git-only --mode
+// hard-block` saved no mode, `--fail-open --fail-closed` said both and saved the first, `--edit-only --git-only` installed
+// neither gate, and `--uninstall --git-only` removed both, each with exit 0 (Fable's review, 2026-12-24, F-84; ADR-0063, amended).
+const clashes = [['git-only', 'edit-only'], ['git-only', 'mode'], ['fail-open', 'fail-closed'], ['uninstall', 'git-only'], ['uninstall', 'edit-only'], ['uninstall', 'mode']]
+  .filter((pair) => pair.every((name) => flags[name] !== undefined));
+if (clashes.length) {
+  for (const [one, other] of clashes) process.stderr.write(`--${one} and --${other} cannot be given together: one of them would not be done - give the one you mean\n`);
+  process.exit(2);
+}
+
 try {
   // Read FIRST. Until 2026-10-03 it was read after the role, the posture and the uninstall had
   // run, so `--dry-run --role builder --fail-closed` saved both and `--dry-run --uninstall`
@@ -64,9 +74,8 @@ try {
     process.stderr.write(`unknown role "${role}". Known roles: ${ROLES.join(', ')}\n`);
     process.exit(2);
   }
-  // --fail-open wins when both are given, as it did when it was saved after --fail-closed.
   const failOpen = flags['fail-open'] ? true : (flags['fail-closed'] ? false : undefined);
-  const mode = !flags.uninstall && wantEdit && typeof flags.mode === 'string' ? flags.mode : '';
+  const mode = flags.mode ?? '';
   const editGate = { ...(mode ? { mode } : {}), ...(flags.approve === undefined ? {} : { approve: flags.approve === 'on' }) };
   const patch = {
     ...(role === undefined ? {} : { role }),
@@ -94,6 +103,7 @@ try {
       process.stdout.write(`commit gate: ${would}restore${dryRun ? '' : 'd'} core.hooksPath to ${printableLine(result.commit.restored ?? '(unset)')}\n`);
     }
     process.stdout.write(`edit gate: ${would}remove${dryRun ? '' : 'd'} ${result.edit.removed ?? 0} registration(s)${result.edit.ok ? '' : ` - ${printableLine(result.edit.reason)}`}\n`);
+    if (result.edit.left) process.stdout.write(`  ${printableLine(result.edit.left)}\n`);
     process.exit(result.commit.ok && result.edit.ok ? 0 : 1);
   }
 
@@ -129,12 +139,10 @@ try {
     if (!result.ok) {
       process.stderr.write(`edit gate: ${printableLine(result.reason)}\n`);
       failed = true;
-    } else if (result.dryRun) {
-      process.stdout.write(`would register in ${result.file}: ${result.would}${blocks}\n`);
-      if (result.removed?.length) process.stdout.write(`  ${retiredRepairNote(result.removed)}\n`);
     } else {
-      process.stdout.write(`edit gate: registered in ${result.file}${before === 'retired' ? ' (repaired)' : ''}${blocks}\n`);
-      if (result.note) process.stdout.write(`  ${result.note}\n`);
+      process.stdout.write(result.dryRun ? `would register in ${result.file}: ${result.would}${blocks}\n`
+        : `edit gate: registered in ${result.file}${before === 'retired' ? ' (repaired)' : ''}${blocks}\n`);
+      for (const note of [result.note, result.left].filter(Boolean)) process.stdout.write(`  ${printableLine(note)}\n`);
       if (result.repairedSettings) process.stdout.write('  repaired one known corruption in the settings file; a backup was written beside it\n');
     }
   }

@@ -112,7 +112,7 @@ export function runJob(job, { timeout = DEFAULT_TIMEOUT, spawn = spawnSync, node
   });
   // A child that outlived its timeout is the vendor not answering; say that, not "spawnSync ETIMEDOUT"
   // (found 2026-09-27 on a real run, where it named a node binary instead of SerpAPI).
-  if (result.error?.code === 'ETIMEDOUT') return { ok: false, error: `SerpAPI did not answer within ${timeout / 1000}s - the request was abandoned; a retry may succeed` };
+  if (result.error?.code === 'ETIMEDOUT') return { ok: false, unanswered: true, error: `SerpAPI did not answer within ${timeout / 1000}s - the request was abandoned; a retry may succeed` };
   const overflow = outputOverflow(result, 'SerpAPI');
   if (overflow) return { ok: false, error: overflow };
   // Another program's words, recorded without the environment's secrets; a child that printed nothing is one line of
@@ -371,8 +371,10 @@ export function search(query, {
   const scrub = (value) => redact(value, apiKey);
 
   if (!answer.ok) {
+    // One given up on at its deadline (`unanswered`) had been sent, so the vendor may have counted it: said, as the Firecrawl route
+    // says it (Fable's review, 2026-12-24, F-131). The session counts it among the searches asked either way.
     return { ok: false, query: text, results: [], cmd, provider: name, searchId: null,
-      error: scrub(answer.error || 'serpapi request failed') };
+      error: `${scrub(answer.error || 'serpapi request failed')}${answer.unanswered ? '. SerpAPI may still have run the search and counted it' : ''}` };
   }
 
   const payload = answer.payload;

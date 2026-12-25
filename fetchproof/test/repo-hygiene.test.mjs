@@ -225,18 +225,19 @@ test('lib/gate.mjs names this repository\'s folder for the kit once, as the suit
 // no rule here named it, so `git add research/` would commit one. Asked of git, not read from the
 // files: at the root, and in every nested project, where the root's any-depth rule and the
 // project's own one both cover it.
-test('a recovery claim beside the collector\'s lock is ignored here, at the root and in every nested project', () => {
+// So is what a command killed while it wrote a file leaves beside it, which no rule named either (Fable's review, 2026-12-24, F-83).
+test('a recovery claim beside the collector\'s lock and a killed write\'s scratch are ignored here, at the root and in every nested project', () => {
   if (!inRepository()) return;
   const decisions = path.join(REPO, 'docs', 'decisions');
-  const claim = 'research/raw/.fetches.lock.recover-0123456789abcdef';
-  const paths = [claim, ...fs.readdirSync(decisions)
+  const left = ['research/raw/.fetches.lock.recover-0123456789abcdef', 'research/.EVIDENCE.md.tmp-4321-0a1b2c3d'];
+  const paths = [...left, ...fs.readdirSync(decisions)
     .filter((d) => fs.existsSync(path.join(decisions, d, 'research')))
-    .map((d) => `docs/decisions/${d}/${claim}`)];
-  assert.ok(paths.length > 1, 'no nested project was found to ask about');
+    .flatMap((d) => left.map((rel) => `docs/decisions/${d}/${rel}`))];
+  assert.ok(paths.length > left.length, 'no nested project was found to ask about');
   // check-ignore prints each ignored path as given, and exits 1 when none is.
   const ignored = new Set((git(['check-ignore', '--', ...paths]) ?? '').split('\n').map((l) => l.trim()).filter(Boolean));
   const kept = paths.filter((p) => !ignored.has(p));
-  assert.deepEqual(kept, [], 'a recovery claim left here would be committed by `git add research/`');
+  assert.deepEqual(kept, [], 'a file left here would be committed by `git add research/`');
 });
 
 test('the kit README has no parent-relative link, because it ships standalone', () => {

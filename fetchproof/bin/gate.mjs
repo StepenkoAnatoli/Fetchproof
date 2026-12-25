@@ -63,7 +63,7 @@ modules = modules.map((exports) => new Proxy(exports, {
   },
 }));
 const [
-  { parseFlags, flagList, refuseUnknownFlags, checkFlagValues, kitCommand, PATHS, resolve, isDirectory },
+  { parseFlags, flagList, refuseUnknownFlags, checkFlagValues, kitCommand, PATHS, resolve, exists, isDirectory },
   { evaluate, readStagedPaths, splitPathList, stdinIsReadable, gatedState, unreadableMarker, stagedProjects, trackedContracts, SUITE_RULE, headEvidenceRemoval },
   { posture },
   { recordDiagnostic },
@@ -171,10 +171,20 @@ function undecided() {
 // What is judged: the cwd when it is a gated project; otherwise (#309) each gated project
 // below it that a staged path belongs to - git runs the hook at the repository's top level,
 // and a project scaffolded below it was never judged. `project` names it in what is printed.
+//
+// Below a gated top level such a project is judged too, before it, for the integrity of its evidence alone: an altered
+// capture of one was committed under "the gate passes" (Fable's review, 2026-12-24, F-14; ADR-0182, amended). Not under
+// the top level's own GATE_OFF, which is the whole repository's.
 function projectsToJudge() {
-  if (here.gated) return [{ root: cwd, project: null, stagedPaths: suppliedStaged() }];
-  let staged = suppliedStaged();
-  if (staged === undefined) staged = readStagedPaths(cwd);
+  const top = { root: cwd, project: null, stagedPaths: suppliedStaged() };
+  if (here.gated && (gate === 'edit' || exists(resolve(cwd, PATHS.gateOff)))) return [top];
+  const staged = top.stagedPaths ?? readStagedPaths(cwd);
+  if (here.gated) {
+    if (staged === null) process.stderr.write(UNLISTED);
+    const below = staged === null ? [] : stagedProjects(cwd, staged, { contracts: trackedContracts(cwd) });
+    unsure.push(...below.filter((group) => group.unreadable));
+    return [...below.filter((group) => !group.unreadable).map((group) => ({ ...group, top: cwd, integrity: true })), { ...top, stagedPaths: staged }];
+  }
   if (staged === null) {
     // Outside a repository there is no staged list to read, and nothing below can be staged: the
     // folder stays ungated, as materializeIndex reads no index where there is no .git. Inside one,
@@ -216,15 +226,18 @@ function projectsToJudge() {
 let judged;
 try {
   judged = projectsToJudge();
-} catch (err) {
-  cannotStart(`the gate failed before it found a project to judge (${said(err)}), so nothing was judged`);
+} catch (error) {
+  // A gated top level is one found: its error is the block below.
+  if (!here.gated) cannotStart(`the gate failed before it found a project to judge (${said(error)}), so nothing was judged`);
+  judged = [{ root: cwd, project: null, error }];
 }
 
 const verdicts = [];
 for (const one of judged) {
+  const { integrity = false } = one;
   let stagedPaths = one.stagedPaths;
-  // Acquisition happens inside evaluate after ungated/GATE_OFF checks. It does not
-  // replace an explicitly supplied stdin/list, and an edit has no staged set to read.
+  // Acquisition happens inside evaluate after ungated/GATE_OFF checks: a list not read by now is a gated top level's under
+  // its GATE_OFF. It does not replace an explicitly supplied stdin/list, and an edit has no staged set to read.
   const listStaged = gate === 'commit' && stagedPaths === undefined
     ? () => {
       stagedPaths = readStagedPaths(one.root);
@@ -233,9 +246,10 @@ for (const one of judged) {
     } : null;
   let verdict;
   try {
+    if (one.error) throw one.error;
     // Minutes of silence from a commit hook read as git being broken (the hook says the same of
     // its watchdog), so the suite rule says the suite is running, as it starts it (ADR-0120).
-    verdict = evaluate(one.root, { gate, ...(listStaged ? { listStaged } : { stagedPaths }), ...(one.top ? { top: one.top } : {}), announceSuite });
+    verdict = evaluate(one.root, { gate, ...(listStaged ? { listStaged } : { stagedPaths }), ...(one.top ? { top: one.top } : {}), integrity, announceSuite });
   } catch (err) {
     // An error while a gated project is judged is a block, exit 1, on every machine (the owner's
     // decision of 2026-11-08, D3; ADR-0214). It exited 2, which the hook hands to the posture, so
@@ -253,12 +267,16 @@ for (const one of judged) {
         + 'then commit again; git commit --no-verify overrides, and records nothing - say so in your reply',
     };
   }
+  // Of a project whose evidence is whole there is nothing to say or to log: the commit's verdict is the top level's.
+  if (integrity && verdict.allow && verdict.verdict !== 'override') continue;
   // Only where research/raw/ already is: the log lives there, and creating that folder makes a
   // directory gated - the hook wrote one into a data folder of a repository without the kit.
   try {
     if (isDirectory(resolve(one.root, PATHS.raw))) recordDiagnostic(one.root, { gate, verdict: verdict.verdict, staged: stagedPaths?.length ?? null });
   } catch { /* a read-only checkout must not break the gate */ }
   verdicts.push({ ...one, verdict });
+  // The first block decides, before the top level's verdict, which can run the suite.
+  if (integrity && !verdict.allow) break;
 }
 
 const blocked = verdicts.filter((v) => !v.verdict.allow);
@@ -297,10 +315,12 @@ const NO_COMMAND = 'No command into the folder is printed - cmd.exe, PowerShell 
 // What the gate could not tell is the posture's only when nothing judged blocks; beside a block it is named.
 if (!blocked.length) undecided();
 for (const group of unsure) process.stderr.write(`research gate: ${printableLine(cannotTell(group))}, so it was not judged\n`);
+const unrun = verdicts.at(-1).verdict.unrun ?? 0;
+if (unrun && !flags.quiet) process.stderr.write(`research gate: ${unrun} test${unrun === 1 ? '' : 's'} of the suite could not run on this host and ${unrun === 1 ? 'was' : 'were'} not checked here - CI runs them (ADR-0108)\n`);
 
 if (flags.json) {
-  // One verdict: the first that blocks, or the first. `project` only when it is below the cwd.
-  const { verdict, project } = blocked[0] ?? verdicts[0];
+  // One verdict: the first that blocks, or the commit's. `project` only when it is below the cwd.
+  const { verdict, project } = blocked[0] ?? verdicts.find((v) => !v.integrity);
   process.stdout.write(`${printableJson(JSON.stringify({
     ...(project ? { project } : {}),
     verdict: verdict.verdict,
@@ -363,7 +383,9 @@ const why = breach?.rule === SUITE_RULE
     ? 'The research gate passes. This is the architecture-map rule: the gate needs a known\nstaged path list to check that declared code changes stage docs/ARCHITECTURE.md with them. Overrides:'
     : blocked[0].verdict.judged === 'nothing'
       ? 'The gate could not judge this commit, and a gated project it cannot judge is blocked on\nevery machine, whatever failOpen says (ADR-0214). Overrides:'
-      : 'Phase 1 is not done until preflight prints PASS. Overrides:';
+      : blocked[0].integrity
+        ? 'The verdict on this commit is the top level\'s; of a project below it only the evidence is\njudged, and evidence altered or removed is never committable (ADR-0182, ADR-0093). Overrides:'
+        : 'Phase 1 is not done until preflight prints PASS. Overrides:';
 process.stderr.write(`
 ${why}
   git commit --no-verify        the native escape hatch - git skips this hook, so nothing records it; say so in your reply

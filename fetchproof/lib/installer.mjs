@@ -10,12 +10,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  exists, readText, writeText, ensureDir, readJson, today, sha256, sha256File, parseJson, isDirectory, readFileState, fileUnreadable,
+  exists, readText, writeText, ensureDir, readJson, today, sha256, sha256File, parseJson, jsonFault, isDirectory, readFileState, fileUnreadable,
   leadsOut, leadsOutRefusal, relative, removeFile,
 } from './core.mjs';
 import {
   KIT_HOME, EDIT_GATE_HOOK, RETIRED_EDIT_GATE_HOOKS, RETIRED_KIT_FILES, SKILL_NAME,
-  hooksPath, setHooksPath, setPreviousHooksPath, previousHooksPath, repositoryHooksPath, runtimePaths, skillLocations, skillRoots, readInstallState, writeInstallState,
+  hooksPath, setHooksPath, setPreviousHooksPath, PREVIOUS_HOOKS_KEY, repositoryHooksPath, runtimePaths, skillLocations, skillRoots, readInstallState, writeInstallState,
   loadConfig, ROLES, namesHook, repoTopLevel, runGit, gitFailure, INSTALL_STATE_PATH,
 } from './machine.mjs';
 import { KIT_ROOT, HOOK_MODE, hookExecutability } from './scaffold.mjs';
@@ -113,13 +113,7 @@ export function installCommitGate({ kitHome = KIT_HOME, env = process.env, dryRu
   // later `--uninstall` say the kit had not set it.
   const set = setHooksPath(dir, { scope: 'global', ...gitPaths });
   if (!set.ok) return { ok: false, reason: set.missing ? gitFailure(set) : `git config --global failed: ${set.message}` };
-  const base = repoTopLevel({ ...gitPaths, cwd }) ?? cwd;
-  // With no record of the kit's gate in the state - moved aside, as the refusal of a state that does not parse offers,
-  // or deleted - and core.hooksPath already this gate, the folder it hands on to is the one git records, which the hooks
-  // read (`hand-on.sh`): an install that took core.hooksPath for the folder replaced recorded none, and unset git's record
-  // of the operator's own hooks (round 6 of the phase-2 review of the locks, 2026-11-13, F2; ADR-0252, amended).
-  const recordedInGit = !state.hooksPath && ownGate(previous, dir) ? previousHooksPath(gitPaths) : null;
-  const replaced = [state.previousHooksPath, previous, recordedInGit].find((p) => handsOnTo(p, { own: dir, base })) ?? null;
+  const replaced = replacedFolder(previous, state, { own: dir, gitPaths, cwd });
   setPreviousHooksPath(replaced, gitPaths);
   writeInstallState({ ...state, kitHome, hooksPath: dir, previousHooksPath: replaced }, env);
   return { ok: true, hooksPath: dir, previous, executable: hookExecutability(hook), displaced };
@@ -166,26 +160,32 @@ function installState(env) {
 }
 
 /**
- * Is this a folder the install records as the hand-on (ADR-0112)? Never the kit's own folder:
- * an install over an install would record itself, and the hooks would hand on to themselves.
- * And never another copy of this kit's gate (ADR-0141): doctor tells the operator to unset
- * exactly that record (ADR-0134), and the installer kept it in the install state too, so the
- * next `install-hooks` run - every kit update runs one - wrote it back into git config and the
- * previous implementation's gate blocked commits again, on its outdated checks (the operator's
- * machine, 2026-10-04). The install state and git config now agree once an install has run. A
- * folder that is gone stays recorded: the hooks hand on to nothing there and the uninstall
- * restores it, and an absence at install time may be a drive that is back by the next commit -
- * the installer refuses what it can positively identify, not what it merely fails to find.
+ * The hooks folder a gate of the kit's stands in for, or null: what an install records, in the install state and in git alike, and
+ * what an uninstall restores (ADR-0112, amended). It is the folder git runs, `running`, unless that is a gate of the kit's: this one,
+ * `own`; the one the state says the kit set; or another copy, which doctor says to unset and the install state brought back, so that
+ * its outdated checks blocked commits again (the operator's machine, 2026-10-04; ADR-0141). Then it is the folder that gate hands on
+ * to: git's record, which the hooks read (`hand-on.sh`), there or not, as its drive may be away; else the state's, while its folder is
+ * there. The state's came first, so a folder set since the last install was forgotten, and a record the operator had corrected in
+ * git, or unset as doctor says of a folder that is gone, came back (Fable's review, 2026-12-24, F-27 and F-87). Where git runs no
+ * folder and the state names no gate, git's record is a leftover. A record is kept as typed, and judged as git reads it, `~` its home.
  */
-function handsOnTo(folder, { own, base }) {
-  if (!folder) return false;
-  if (path.resolve(folder) === path.resolve(own)) return false;
-  return handOnState({ previous: folder, base }).state !== 'kit';
+function replacedFolder(running, state, { own, gitPaths, cwd = gitPaths.cwd ?? process.cwd() }) {
+  if (!running && !state.hooksPath) return null;
+  const base = repoTopLevel({ ...gitPaths, cwd }) ?? cwd;
+  // `other` or `missing`; null for no folder, and for a gate of the kit's.
+  const theirs = (folder) => {
+    if (!folder) return null;
+    const read = runGit(['-c', `${PREVIOUS_HOOKS_KEY}=${folder}`, 'config', '--type=path', '--get', PREVIOUS_HOOKS_KEY], gitPaths).out;
+    const at = handOnState({ previous: read || folder, base });
+    return at.state === 'kit' || [own, state.hooksPath].some((gate) => ownGate(at.previous, gate)) ? null : at.state;
+  };
+  const inGit = runGit(['config', '--global', '--get', PREVIOUS_HOOKS_KEY], gitPaths).out;
+  return [running, inGit].find(theirs) ?? (theirs(state.previousHooksPath) === 'other' ? state.previousHooksPath : null);
 }
 
 /** Is git's `core.hooksPath` value this kit's own gate folder, `own`? */
 function ownGate(hooks, own) {
-  return typeof hooks === 'string' && hooks !== '' && path.resolve(hooks) === path.resolve(own);
+  return typeof hooks === 'string' && hooks !== '' && Boolean(own) && path.resolve(hooks) === path.resolve(own);
 }
 
 /**
@@ -221,7 +221,6 @@ export function removeCommitGate({ kitHome = KIT_HOME, env = process.env, gitPat
   // none, the gate the kit set was "not the kit's", left in place, and the state written back holding nothing else.
   const { state, refusal: unread } = installState(env);
   if (unread) return { ok: false, dryRun, reason: `${unread} The commit gate was not removed.` };
-  let previous = state.previousHooksPath ?? null;
   // Restored only while core.hooksPath is still the kit's own folder. The kit may never
   // have set it (an install refused for want of a deployed hook), or the operator may have
   // changed it since - either way it is theirs, and "restoring" it deleted it
@@ -236,14 +235,10 @@ export function removeCommitGate({ kitHome = KIT_HOME, env = process.env, gitPat
   if (!read.ok && read.status !== 1) return { ok: false, dryRun, reason: `${gitFailure(read)} - the commit gate was not removed, and the install state is unchanged` };
   const current = read.ok ? read.out : null;
   // With no record of the kit's gate in the state - moved aside, or deleted - the gate is still known by its path: this
-  // kit's own githooks, and the folder to restore is the one git records, which the hooks hand on to. Read as "not the
-  // kit's", the gate was left in place, exit 0 (round 6 of the phase-2 review of the locks, 2026-11-13, F2).
+  // kit's own githooks. Read as "not the kit's", the gate was left in place, exit 0 (round 6 of the phase-2 review of the
+  // locks, 2026-11-13, F2).
   const own = path.join(kitHome, 'githooks');
   const ours = state.hooksPath ? current === state.hooksPath : ownGate(current, own);
-  if (ours && !state.hooksPath) {
-    const recorded = previousHooksPath(gitPaths);
-    previous = handsOnTo(recorded, { own, base: repoTopLevel(gitPaths) ?? process.cwd() }) ? recorded : null;
-  }
   if (!ours) {
     // The preview answers before anything is written, on this branch as on the next: a dry
     // run that UNSET the installed gate was found on 2026-10-03 (outside audit) - `--dry-run`
@@ -252,8 +247,9 @@ export function removeCommitGate({ kitHome = KIT_HOME, env = process.env, gitPat
     writeInstallState({ ...state, hooksPath: null, previousHooksPath: null }, env);
     return { ok: true, restored: undefined, left: current ?? null };
   }
+  const previous = replacedFolder(current, state, { own, gitPaths });
   if (dryRun) return { ok: true, dryRun: true, restored: previous };
-  const set = setHooksPath(previous ?? null, { scope: 'global', ...gitPaths });
+  const set = setHooksPath(previous, { scope: 'global', ...gitPaths });
   if (!set.ok) {
     return { ok: false, reason: `git config --global failed: ${set.message} - core.hooksPath still names the kit's gate, and the install state is unchanged` };
   }
@@ -285,17 +281,19 @@ function readSettings(file) {
         : { state: 'unfamiliar', settings: {}, text, error: UNFAMILIAR_SHAPE };
     }
     return { state: 'unfamiliar', settings: {}, text };
-  } catch (err) {
+  } catch {
+    // By its place alone: the file's `env` can hold a key, and JSON.parse's words quote what stands there (`jsonFault`).
+    const error = `it does not parse (${jsonFault(text)})`;
     // One known corruption is repairable: a stray line of prose. Anything else is refused.
     const repaired = text.split(/\r?\n/).filter((line) => !/^[A-Za-z][^"{}[\]:,]*;?-?\s*$/.test(line.trim()) || !line.trim()).join('\n');
     try {
       const parsed = parseJson(repaired || '{}');
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && knownHookShape(parsed)) {
-        return { state: 'repairable', settings: parsed, text, repaired, error: err.message };
+        return { state: 'repairable', settings: parsed, text, repaired, error };
       }
-      return { state: 'unfamiliar', settings: {}, text, error: err.message };
+      return { state: 'unfamiliar', settings: {}, text, error };
     } catch {
-      return { state: 'unfamiliar', settings: {}, text, error: err.message };
+      return { state: 'unfamiliar', settings: {}, text, error };
     }
   }
 }
@@ -345,10 +343,50 @@ function knownHookShape(settings) {
       || (Array.isArray(entry.hooks) && entry.hooks.every(isPlainObject))));
 }
 
-/** What the installer replaced, so a rename that changes nothing does not stay silent. */
+/** What the installer replaced beside its own registration, so a rename that changes nothing does not stay silent. */
 export function retiredRepairNote(removed) {
   if (!removed.length) return '';
-  return `replaced ${removed.length} registration(s) left at a retired hook name: ${removed.join(', ')}`;
+  return `replaced ${removed.length} registration(s) of the kit's hook at another path, or at a name it no longer has: ${removed.join(', ')}`;
+}
+
+/** What the installer left: a hook with the gate's name that it does not know for the kit's. */
+const leftNote = (left, file) => (!left.length ? ''
+  : `left ${left.length} registration(s) of a hook that has the gate's name and is not known for the kit's: ${left.join(', ')} - if an older kit wrote ${left.length === 1 ? 'it' : 'one'}, take it out of ${file}`);
+
+/** What the edit hook's second line has said in every version, by which a kit in a folder of any name is known. */
+const HOOK_MARK = 'the edit-time adapter (ADR-0012';
+
+/**
+ * The hook a registered command runs, where it has the name of one the kit ships or shipped: `{ name, file, kits }`; else null.
+ * `kits` says it is the kit's: at the deployed kit's path, whatever version stands there, in a folder named `fetchproof`, or by
+ * what the file says it is. Any other is somebody's own hook of that name. By its name alone `~/.claude/hooks/edit-gate.mjs`, a
+ * user's own, was the kit's, and an install and an uninstall each took it out without a word (Fable's review, 2026-12-24, F-90;
+ * ADR-0063, amended).
+ */
+function namedHook(command, kitHome) {
+  const name = [EDIT_GATE_HOOK, ...RETIRED_EDIT_GATE_HOOKS].find((hook) => namesHook(command, hook));
+  if (!name) return null;
+  const file = registeredPath(command);
+  const deployed = namesHook(command, path.join(kitHome, ...name.split('/')));
+  const inKitFolder = `/${file.split('\\').join('/')}`.toLowerCase().endsWith(`/fetchproof/${name}`);
+  const kits = deployed || inKitFolder || readText(file, '').split('\n').slice(0, 3).join('\n').includes(HOOK_MARK);
+  return { name, file, kits, current: deployed && name === EDIT_GATE_HOOK };
+}
+
+/** The entries of `PreToolUse` without the kit's hooks, and the hooks taken out and left. An entry goes only where the kit's was all it held. */
+function withoutKitHooks(settings, kitHome) {
+  const removed = [];
+  const left = [];
+  const kept = entriesOf(settings).flatMap((entry) => {
+    if (!entry.hooks?.length) return [entry];
+    const hooks = entry.hooks.filter((hook) => {
+      const named = namedHook(String(hook.command ?? ''), kitHome);
+      if (named) (named.kits ? removed : left).push(named);
+      return !named?.kits;
+    });
+    return hooks.length ? [{ ...entry, hooks }] : [];
+  });
+  return { kept, removed, left: left.map(({ file }) => file) };
 }
 
 /**
@@ -366,7 +404,7 @@ export function installEditGate({ kitHome = KIT_HOME, env = process.env, dryRun 
   const file = runtimePaths(env).settingsPath;
   const read = readSettings(file);
   if (read.state === 'unfamiliar') {
-    return { ok: false, reason: `${file} is in a state the installer does not recognise - refusing to rewrite it`, error: read.error };
+    return { ok: false, reason: `${file} is in a state the installer does not recognise${read.error ? ` (${read.error})` : ''} - refusing to rewrite it`, error: read.error };
   }
   // Refused before the dry run answers, as the real run refuses it: nothing is written, no backup either (ADR-0252).
   if (read.state === 'unreadable') return { ok: false, dryRun, reason: read.reason };
@@ -382,18 +420,9 @@ export function installEditGate({ kitHome = KIT_HOME, env = process.env, dryRun 
   if (!exists(hook)) return { ok: false, dryRun, reason: `${hook} is not deployed - run bin/install.mjs first` };
 
   const command = hookCommand(kitHome);
-  const removed = [];
-  const kept = [];
-  for (const entry of entriesOf(read.settings)) {
-    const hooks = (entry.hooks ?? []).filter((hook) => {
-      const text = String(hook.command ?? '');
-      if (namesHook(text, EDIT_GATE_HOOK)) { removed.push(EDIT_GATE_HOOK); return false; }
-      const retired = RETIRED_EDIT_GATE_HOOKS.find((name) => namesHook(text, name));
-      if (retired) { removed.push(retired); return false; }
-      return true;
-    });
-    if (hooks.length) kept.push({ ...entry, hooks });
-  }
+  const { kept, removed: kits, left } = withoutKitHooks(read.settings, kitHome);
+  const removed = [...new Set(kits.filter((hook) => !hook.current).map((hook) => hook.file))];
+  const notes = { removed, note: retiredRepairNote(removed), left: leftNote(left, file) };
   // A fail-closed machine's registration carries `onFailure` and `timeout`; any other keeps the
   // two keys it always had (ADR-0245). Rewritten whole on every install, so a re-install after
   // the posture changed leaves the registration the new posture asks for, and doctor names one
@@ -407,11 +436,12 @@ export function installEditGate({ kitHome = KIT_HOME, env = process.env, dryRun 
   kept.push({ matcher: MATCHER, hooks: [registration] });
 
   const next = { ...read.settings, hooks: { ...(read.settings.hooks ?? {}), PreToolUse: kept } };
-  if (dryRun) return { ok: true, dryRun: true, file, would: command, registration, removed, repaired: read.state === 'repairable' };
+  if (dryRun) return { ok: true, dryRun: true, file, would: command, registration, ...notes, repaired: read.state === 'repairable' };
 
   if (exists(file)) {
     const backup = `${file}.bak-${today()}`;
-    if (!exists(backup)) writeText(backup, read.text);
+    // Open to nobody the file it copies is not: its `env` can hold a key.
+    if (!exists(backup)) writeText(backup, read.text, { mode: fs.statSync(file).mode & 0o777 });
   }
   ensureDir(path.dirname(file));
   writeText(file, `${JSON.stringify(next, null, 2)}\n`);
@@ -421,13 +451,12 @@ export function installEditGate({ kitHome = KIT_HOME, env = process.env, dryRun 
     file,
     command,
     registration,
-    removed: [...new Set(removed.filter((name) => name !== EDIT_GATE_HOOK))],
-    note: retiredRepairNote([...new Set(removed.filter((name) => name !== EDIT_GATE_HOOK))]),
+    ...notes,
     repairedSettings: read.state === 'repairable',
   };
 }
 
-export function removeEditGate({ env = process.env, dryRun = false } = {}) {
+export function removeEditGate({ kitHome = KIT_HOME, env = process.env, dryRun = false } = {}) {
   const file = runtimePaths(env).settingsPath;
   const read = readSettings(file);
   if (read.state === 'absent') return { ok: true, file, removed: 0 };
@@ -435,31 +464,23 @@ export function removeEditGate({ env = process.env, dryRun = false } = {}) {
   // Neither rewritten nor removed: read as `{}`, it held nothing, and the file was deleted (ADR-0252).
   if (read.state === 'unreadable') return { ok: false, dryRun, reason: read.reason };
 
-  let removed = 0;
-  const kept = [];
-  for (const entry of entriesOf(read.settings)) {
-    const hooks = (entry.hooks ?? []).filter((hook) => {
-      const text = String(hook.command ?? '');
-      const ours = namesHook(text, EDIT_GATE_HOOK) || RETIRED_EDIT_GATE_HOOKS.some((name) => namesHook(text, name));
-      if (ours) removed += 1;
-      return !ours;
-    });
-    if (hooks.length) kept.push({ ...entry, hooks });
-  }
+  const { kept, removed: kits, left: others } = withoutKitHooks(read.settings, kitHome);
+  const removed = kits.length;
+  const left = leftNote(others, file);
   // Containers the kit's entry leaves empty go too, and a file with nothing left is removed:
   // --uninstall on a machine that had no settings file left {"hooks": {"PreToolUse": []}}
   // behind (found 2026-09-27). An empty settings file and none behave the same.
-  if (dryRun) return { ok: true, dryRun: true, file, removed };
+  if (dryRun) return { ok: true, dryRun: true, file, removed, left };
   const hooks = { ...(read.settings.hooks ?? {}), PreToolUse: kept };
   if (!kept.length) delete hooks.PreToolUse;
   const next = { ...read.settings, hooks };
   if (!Object.keys(hooks).length) delete next.hooks;
   if (!Object.keys(next).length) {
     removeFile(file);
-    return { ok: true, file, removed, deleted: true };
+    return { ok: true, file, removed, left, deleted: true };
   }
   writeText(file, `${JSON.stringify(next, null, 2)}\n`);
-  return { ok: true, file, removed };
+  return { ok: true, file, removed, left };
 }
 
 /**
@@ -475,8 +496,10 @@ export function removeEditGate({ env = process.env, dryRun = false } = {}) {
  * no longer exists, "a gate that silently gates nothing"; pointing at a hook that exists
  * but is not the deployed kit's is the same failure wearing a working file.
  *
- *   foreign  - our hook name, somebody else's tree
- *   dangling - our hook name, and nothing on disk there
+ *   foreign  - the kit's hook, in another tree of the kit
+ *   dangling - the kit's hook, and nothing on disk there
+ *
+ * The kit's, as the installer knows it (`namedHook`): a user's own hook of the same name is no registration of this gate.
  */
 export function settingsState({ env = process.env, kitHome = KIT_HOME } = {}) {
   const file = runtimePaths(env).settingsPath;
@@ -486,17 +509,11 @@ export function settingsState({ env = process.env, kitHome = KIT_HOME } = {}) {
   if (read.state === 'absent' || read.state === 'unreadable') return 'none';
   if (read.state === 'unfamiliar') return 'unfamiliar';
 
-  const commands = entriesOf(read.settings).flatMap((e) => (e.hooks ?? []).map((h) => String(h.command ?? '')));
-  const ours = commands.filter((c) => namesHook(c, EDIT_GATE_HOOK));
-
-  if (ours.length) {
-    const expected = path.join(kitHome, ...EDIT_GATE_HOOK.split('/'));
-    if (ours.some((c) => namesHook(c, expected))) return 'current';
-    const target = ours.map(registeredPath).find(Boolean);
-    return target && exists(target) ? 'foreign' : 'dangling';
-  }
-  if (commands.some((c) => RETIRED_EDIT_GATE_HOOKS.some((name) => namesHook(c, name)))) return 'retired';
-  return 'none';
+  const kits = entriesOf(read.settings).flatMap((e) => (e.hooks ?? []).map((h) => namedHook(String(h.command ?? ''), kitHome))).filter((hook) => hook?.kits);
+  const ours = kits.filter((hook) => hook.name === EDIT_GATE_HOOK);
+  if (ours.some((hook) => hook.current)) return 'current';
+  if (ours.length) return exists(ours[0].file) ? 'foreign' : 'dangling';
+  return kits.length ? 'retired' : 'none';
 }
 
 /**
@@ -516,12 +533,11 @@ export function editGateRegistration({ env = process.env, kitHome = KIT_HOME } =
   return null;
 }
 
-/** The path inside a registered command, whether or not it is quoted. */
+/** The path of the gate's hook, under its name or a retired one, inside a registered command, whether or not it is quoted. */
 export function registeredPath(command) {
-  const quoted = String(command).match(/"([^"]+)"/);
-  if (quoted) return quoted[1];
-  const bare = String(command).match(/(\S*edit-gate\.mjs)/);
-  return bare ? bare[1] : '';
+  const words = String(command).match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) ?? [];
+  const word = words.find((text) => [EDIT_GATE_HOOK, ...RETIRED_EDIT_GATE_HOOKS].some((name) => namesHook(text, name)));
+  return (word ?? '').replace(/"([^"]*)"|'([^']*)'/g, '$1$2');
 }
 
 // ---------------------------------------------------------------- deploy
@@ -767,7 +783,7 @@ function recordedSetSkills(env, state = readInstallState(env)) {
  * too, which is what an unmounted drive or an offline share looks like, a refusal to look
  * (EACCES), a file where the folder was - is `skipped`: kept in the record, not written, and said.
  * The installer refuses what it can positively identify, not what it merely fails to find
- * (`handsOnTo`, above): a first cut dropped every project it could not see, for good, and a second
+ * (`replacedFolder`, above): a first cut dropped every project it could not see, for good, and a second
  * kept a deleted project for good.
  */
 function boundProjects({ env, into, state }) {
@@ -1172,7 +1188,7 @@ export function deploy({ from = KIT_ROOT, kitHome = KIT_HOME, env = process.env,
 
 export function uninstall({ kitHome = KIT_HOME, env = process.env, gitPaths = {}, dryRun = false } = {}) {
   const commit = removeCommitGate({ kitHome, env, gitPaths, dryRun });
-  const edit = removeEditGate({ env, dryRun });
+  const edit = removeEditGate({ kitHome, env, dryRun });
   return { commit, edit, dryRun };
 }
 

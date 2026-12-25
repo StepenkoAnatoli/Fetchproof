@@ -53,6 +53,19 @@ test('a malformed request is refused, each reason named', () => {
   }
 });
 
+// Fable's review, 2026-12-24, F-62 (ADR-0306): the collector's own key in a request it was sent. The refusal is written beside the request
+// and committed, so it names the field and nothing else is judged: the other problems quote what they find.
+test('a request that holds a key this machine holds is refused by its field, and the refusal never quotes it', () => {
+  const key = ['held', 'by', 'this', 'machine', '0123456789'].join('');
+  const held = [{ name: 'SERPAPI_API_KEY', value: key }];
+  for (const [over, field] of [[{ urls: [`ftp://docs.example.com/${key}`] }, 'urls[0]'], [{ queries: ['x limits', key] }, 'queries[1]'], [{ topic: key }, 'topic'], [{ fact: `why ${key}` }, 'fact']]) {
+    const problems = requestProblems({ ...GOOD, ...over }, { held });
+    assertEqual(problems.length, 1);
+    assert(problems[0].startsWith(`${field} holds the value of SERPAPI_API_KEY, a key this machine holds: `) && !problems[0].includes(key), problems[0]);
+  }
+  assertEqual(requestProblems({ ...GOOD }, { held }).length, 0);
+});
+
 // Found 2026-10-18 (review of #293): a builder request whose topic held a line break passed
 // intake, and the runner's new-project refused it after approval - recorded failed, not refused.
 test('a request topic on two lines is refused at intake', () => {

@@ -17,7 +17,8 @@
 import { sleepSync } from './core.mjs';
 import * as firecrawl from './firecrawl.mjs';
 import { canSearch } from './transport.mjs';
-import { fallbackCost, FREE_SEARCH_PROVIDERS } from './runtime.mjs';
+import { heldKeys } from './machine.mjs';
+import { fallbackCost, FREE_SEARCH_PROVIDERS, keyIn } from './runtime.mjs';
 import { printableLine } from './render.mjs';
 
 /**
@@ -129,7 +130,7 @@ export function searchPatiently(provider, text, { limit, maxRateLimitRetries = 2
     if (r?.ok) { limited?.delete(provider.name); return r; }
     // The provider's own `retryAfterMs` first - the keyless route reads Retry-After (#313) -
     // then the vendor's text; a server that asked past the cap is asked once more, not again.
-    const wait = firecrawl.retryWaitMs(r);
+    const wait = firecrawl.retryWaitMs({ transport: provider.name, ...r });
     if (attempt >= maxRateLimitRetries || lastTry) {
       if (waits && wait !== null) limited?.add(provider.name);
       return r;
@@ -197,6 +198,8 @@ export function searchSession({
   record = () => {},
   credits = null,
   askOne = null,
+  // The keys this machine holds: a text that holds one is put to nobody (`withheld`).
+  held = heldKeys(),
 } = {}) {
   const providers = (searchAdapters ?? []).filter(Boolean);
   const searcher = searchAdapter ?? providers[0] ?? adapter;
@@ -367,12 +370,26 @@ export function searchSession({
     return { ok: true, query: text, results, provider: ranker, providers: [ranker], merged: false, searchId: found.searchId ?? null, degraded: fellBack };
   }
 
+  // Decided here, before any provider is asked: a text that holds a key goes to none of them - one would keep it as a search term, or
+  // show it on a command line - and is logged, recorded and handed back with the value withheld (`keyIn`; ADR-0306). It is one to
+  // reword, as a text every provider refuses is.
+  function withheld({ name: key, shown }) {
+    const error = `the text holds the value of ${key}, which a provider would keep as a search term, so nothing was sent: take it out, and revoke that key where it was issued if the text was committed or shared`;
+    fail(name, shown, error);
+    log(`  search refused: ${shown} - ${error}`);
+    return { ok: false, query: shown, results: [], provider: name, providers: [name], error, refusedText: shown };
+  }
+
   return {
     name,
     meter,
     providers,
     assertReady,
-    ask: (text) => (providers.length > 1 ? askAll(text) : askSingle(text)),
+    ask: (text) => {
+      const key = keyIn(text, held);
+      if (key) return withheld(key);
+      return providers.length > 1 ? askAll(text) : askSingle(text);
+    },
     meters: () => ({
       searchesUsed, searchesOn: { ...searchesOn }, searchesAnswered: { ...searchesAnswered }, searchesAsked, searchCreditsEstimate,
       searchFailures, searchFailuresOn: { ...searchFailuresOn }, degraded,

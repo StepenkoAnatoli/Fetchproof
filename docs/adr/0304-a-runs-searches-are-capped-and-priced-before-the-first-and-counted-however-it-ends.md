@@ -61,3 +61,15 @@ Pinned in `test/collect.test.mjs`, `test/search-seam.test.mjs` and `test/cli.tes
 ## Trigger to revisit
 
 A project whose plans need more than 50 questions a run. Or a search provider that gives more than 100 results.
+
+## Amendment, 2026-12-25 - an exit of 0 without an answer is a failure, whichever command asked
+
+ADR-0005, which is archived and stays as it was written, says "Failure classification happens once, here". It held for
+`scrape` alone. A search or a map that exited 0 and said it had failed, printed nothing, or printed no JSON was an empty
+result: nothing found, two credits counted, the vendor's reason dropped (Fable's review, 2026-12-24, F-131).
+
+The three checks `scrape` had are one helper for the three commands (`answerOf`). A failed answer of a search or a map says
+"whether it was charged is not known", except where the account had run out of credits. A failed scrape says nothing of it: a
+scrape without a document is free (`docs/decisions/2026-09-28-collection-cost-model`). An empty list is still an empty result. A
+search counts as asked however it ends, as ADR-0300 and this record count it. A SerpAPI search that ran out of time says that it
+may have been run and counted.

@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  PATHS, HEADERS, resolve, relative, exists, isDirectory, readText, readJson, readTextOrAbsent, readDocument, readDocumentState,
+  PATHS, HEADERS, resolve, relative, isInside, exists, isDirectory, readText, readJson, readTextOrAbsent, readDocument, readDocumentState,
   writeText, appendLine, listFiles, sha256File, ageInDays, hostOf, parseJson, urlKey, projectFile,
   leadsOut, leadsOutWords, leadsOutRefusal, ownPath, realPath, readFileState, fileUnreadable,
 } from './core.mjs';
@@ -5729,7 +5729,7 @@ export function evidenceAt(root, target, { cwd = process.cwd(), quote = (text) =
     }
   };
   const same = (a, b) => fold(a) === fold(b);
-  const within = (dir, abs) => { const rel = path.relative(fold(dir), fold(abs)); return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel)); };
+  const within = (dir, abs) => same(dir, abs) || isInside(fold(dir), fold(abs));
   const at = real(target);
   const here = real(cwd);
   // Each relative to its own working folder, so that a working folder reached through a link adds nothing.

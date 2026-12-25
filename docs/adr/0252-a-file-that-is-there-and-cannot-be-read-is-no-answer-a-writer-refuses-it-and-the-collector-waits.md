@@ -1,7 +1,8 @@
 # ADR-0252 — A file that is there and cannot be read is no answer: a writer refuses it, and the collector waits on it
 
 - **Date:** 2026-11-10
-- **Status:** accepted; amended, the last time 2026-12-24 (a path that runs through a file is not there)
+- **Status:** accepted; amended, the last time 2026-12-24 (a path that runs through a file is not there); superseded in part by ADR-0303 (a
+  save over a config that does not parse is refused, whatever the snapshot holds)
 - **Area:** `fetchproof/lib/core.mjs` (`readFileState`, `readTextOrAbsent`, `fileUnreadable`, `FILE_UNREADABLE` in
   `NAMED_RUN_REFUSALS`), `fetchproof/lib/corpus.mjs` (`appendRow`, `upsertRow`, `assertTablesWritable`, `readLedger`'s
   `strict`, `ledgerOf`), `fetchproof/lib/provenance.mjs` (`assertAppendable`, `repairLedgerTail`, `rebuildLedger`),

@@ -329,6 +329,105 @@ test('the Fix line says its cd runs from the top level, and a folder beginning w
   assert.ok(blocked.stderr.includes("\nFix: (from the repository's top level) cd docs/decisions/2026-11-14-pricing && node "), JSON.stringify(blocked.stderr));
 });
 
+// Fable's review (2026-12-24), F-14: at a gated top level the hook judged the top alone, so an altered capture of a project below it was
+// committed under "the gate passes". The owner had decided it on 2026-11-08 (D5 b): each project below that a staged path belongs to is
+// asked first, from the index, whether its evidence is whole, and the first that is not blocks the commit. Nothing else of it is
+// asked: the commit's verdict is the top level's (ADR-0182, amended).
+function belowAGatedTop() {
+  requireGit('projects below a gated top level');
+  const top = makePassingProject();
+  const run = gitIn(top);
+  for (const name of ['one', 'two']) makePassingProject(path.join(top, 'docs', 'decisions', name));
+  run(fixtureInitArgs());
+  run(['config', 'user.email', 'fixture@example.invalid']);
+  run(['config', 'user.name', 'Fixture']);
+  run(['add', '-A', '-f']);
+  run(fixtureCommitArgs('three corpora'));
+  const at = (rel) => path.join(top, ...rel.split('/'));
+  const change = (rel, to) => { fs.writeFileSync(at(rel), to(fs.readFileSync(at(rel), 'utf8'))); run(['add', '-f', rel]); };
+  const capture = (project) => run(['ls-files', '--', `${project}/${PATHS.raw}`]).split('\n').find((name) => name.endsWith('.md'));
+  return { top, run, at, change, capture, one: 'docs/decisions/one', two: 'docs/decisions/two' };
+}
+const edited = (text) => `${text}an edit after the fetch\n`;
+const opened = (text) => text.replace('| CLOSED |', '| OPEN |');
+
+test('at a gated top level, altered or removed evidence of a project below it blocks the commit, and the project is named', () => {
+  const { top, run, at, change, capture, one, two } = belowAGatedTop();
+  const altered = (rule) => new RegExp(`^research gate: BLOCKED in ${one} - the evidence was altered after it was fetched \\(provenance/${rule}\\)`, 'm');
+  for (const [state, make, want] of [
+    ['a capture altered', () => change(capture(one), edited), altered('body-unmodified')],
+    ['a ledger line that does not parse', () => change(`${one}/${PATHS.ledger}`, (text) => `${text}<<<<<<< HEAD\n`), altered('ledger-unparsed')],
+    ['a capture deleted', () => run(['rm', '-q', capture(one)]), new RegExp(`BLOCKED in ${one} - .* is recorded in the ledger and being deleted`)],
+    ['altered in two, and gone from the disk', () => { for (const project of [one, two]) { change(capture(project), edited); fs.rmSync(at(project), { recursive: true }); } }, altered('body-unmodified')],
+    ['altered below a top level that fails', () => { change(PATHS.discovery, opened); change(capture(one), edited); }, altered('body-unmodified')],
+  ]) {
+    run(['reset', '-q', '--hard']);
+    make();
+    const r = gateCli(top, []);
+    assert.equal(r.status, 1, `${state}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, want, state);
+    assert.equal(`${r.stdout}${r.stderr}`.match(/^research gate: (?:BLOCKED|allow)/gm).length, 1, `${state}: more than the first block was said\n${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, new RegExp(`${one}/research/GATE_OFF +turn the gate off for that project`), state);
+  }
+  const json = JSON.parse(gateCli(top, ['--json']).stdout);
+  assert.deepEqual([json.project, json.allow], [one, false]);
+});
+
+test('at a gated top level, a project below is asked for whole evidence alone, and only where a staged path is in it', () => {
+  const { top, run, at, change, capture, one, two } = belowAGatedTop();
+  const fresh = 'docs/decisions/fresh';
+  makeProject(at(fresh));
+  run(['add', '-A', '-f']);
+  run(fixtureCommitArgs('one with no evidence yet'));
+  // One unfinished, with a file of its own staged; the other deleted whole; and the fresh one too, the gate's own log left on disk.
+  change(`${one}/${PATHS.discovery}`, opened);
+  change(`${one}/AGENTS.md`, edited);
+  run(['rm', '-r', '-q', two, fresh]);
+  writeText(at(`${fresh}/${PATHS.raw}/.diagnostics.jsonl`), '{}\n');
+  const unfinished = gateCli(top, []);
+  assert.equal(unfinished.status, 0, `${unfinished.stdout}${unfinished.stderr}`);
+  assert.equal(unfinished.stdout.split('\n')[0], 'research gate: allow - the gate passes');
+  assert.doesNotMatch(unfinished.stdout + unfinished.stderr, / in docs\/decisions\//, 'a project below was named');
+  // Altered in HEAD already, and no path of it staged.
+  run(['reset', '-q', '--hard']);
+  change(capture(two), edited);
+  run(fixtureCommitArgs('altered before'));
+  change(`${one}/AGENTS.md`, edited);
+  const elsewhere = gateCli(top, ['--json']);
+  assert.equal(elsewhere.status, 0, `${elsewhere.stdout}${elsewhere.stderr}`);
+  const { project, verdict } = JSON.parse(elsewhere.stdout);
+  assert.deepEqual([project, verdict], [undefined, 'pass']);
+  // Its own GATE_OFF is honoured, named and recorded, as at an ungated top level; the top level's is the whole repository's.
+  change(capture(one), edited);
+  writeText(at(`${one}/${PATHS.gateOff}`), 'deliberate\n');
+  const off = gateCli(top, []);
+  assert.equal(off.status, 0, `${off.stdout}${off.stderr}`);
+  assert.match(off.stdout, /^research gate: OFF in docs\/decisions\/one - .*\nresearch gate: allow - the gate passes\n/);
+  assert.match(fs.readFileSync(at(`${one}/${PATHS.overrides}`), 'utf8'), /GATE_OFF\tcommit gate/);
+  fs.renameSync(at(`${one}/${PATHS.gateOff}`), at(PATHS.gateOff));
+  const all = gateCli(top, []);
+  assert.equal(all.status, 0, `${all.stdout}${all.stderr}`);
+  assert.match(all.stdout, /^research gate: OFF - .*\n/);
+  assert.doesNotMatch(all.stdout, / in docs\/decisions\//);
+});
+
+// Found fixing it: the index is written out as a checkout writes it, so under core.autocrlf=true - Git for Windows' default - each
+// capture of a project without the template's .gitattributes came out with CRLF line ends and read as altered. Its staged text is the
+// one fetched, and every commit of a path in it would have been blocked. A capture staged with CRLF line ends is altered.
+test('at a gated top level, line ends the checkout alone changes do not make evidence below it altered, and staged ones do', () => {
+  const { top, run, change, capture, one } = belowAGatedTop();
+  run(['rm', '-q', `${one}/${PATHS.gitattributes}`]);
+  run(['config', 'core.autocrlf', 'true']);
+  change(`${one}/AGENTS.md`, edited);
+  const converted = gateCli(top, []);
+  assert.equal(converted.status, 0, `${converted.stdout}${converted.stderr}`);
+  run(['config', 'core.autocrlf', 'false']);
+  change(capture(one), (text) => text.replaceAll('\n', '\r\n'));
+  const staged = gateCli(top, []);
+  assert.equal(staged.status, 1, `${staged.stdout}${staged.stderr}`);
+  assert.match(staged.stderr, /BLOCKED in docs\/decisions\/one - .*body-unmodified/);
+});
+
 test('a project below the repository root is judged from the INDEX, not the working tree', () => {
   const { top, project, run } = monorepo({ passing: true });
   assert.equal(gateCli(top, staged('packages/a/src/app.js', 'packages/a/docs/ARCHITECTURE.md')).status, 0, 'a passing project below the root was refused');
@@ -607,10 +706,10 @@ test('ADR-0184: at the top level, git mv research below the top is a move - allo
 });
 
 // Check (e) of the 2026-10-19 review, E1: a copy and `git rm -r research` leave the gate's
-// ignored log, so the top stays gated on disk, and a gated top is the only project the hook judges
-// (ADR-0182). Allowing the move there let code into packages/x unjudged. It blocks, naming what is
-// left and a fix that works: with research/ gone the top is ungated, and packages/x is judged
-// where it went.
+// ignored log, so the top stays gated on disk, and of a project below a gated top the hook judges
+// the evidence alone (ADR-0182). Allowing the move there let code into packages/x unjudged. It
+// blocks, naming what is left and a fix that works: with research/ gone the top is ungated, and
+// packages/x is judged where it went.
 test('ADR-0184: at the top level, a move that leaves untracked files in research/ blocks, naming them, until they go', () => {
   const { top, run, diagnostics } = committedTop();
   newHome(top, run);

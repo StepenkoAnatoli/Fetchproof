@@ -223,7 +223,7 @@ if (queriesValue.error) {
 }
 
 const keyed = keyShapedInput([...['topic', 'prior', 'prefer', 'client-ref'].map((name) => [`--${name}`, flags[name]]),
-  ...['query', 'url'].flatMap((name) => flagList(flags[name]).map((text, i) => [`--${name} ${i + 1}`, text]))]);
+  ...['query', 'url'].flatMap((name) => flagList(flags[name]).map((text, i) => [`--${name} ${i + 1}`, text]))], heldKeys());
 if (keyed) die(EXIT.CANNOT_START, { ...keyed, code: 'BAD_FLAG' });
 
 // So is an --out this process cannot write: found after the wait, it cost a paid run.

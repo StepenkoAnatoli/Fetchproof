@@ -920,6 +920,21 @@ process.exit(red ? 1 : 0);
   assert.equal(fs.existsSync(given.FETCHPROOF_RESULT_FILE), false, 'the scratch result file was left behind');
   fs.rmSync(resolve(dir, 'RED'));
   assert.equal(suiteBreach(dir, ['fetchproof/lib/x.mjs']), null);
+  // The file is not taken for green alone: one was, whatever the runner did after writing it and whatever it counted, or did not
+  // (Fable's review, 2026-12-24, F-125; ADR-0120, amended).
+  const green = { passed: 5, failures: 0, failed: [], unsupported: 0, exit: 0 };
+  for (const [report, then, want] of [
+    [{}, '', /its result counts no test \(passed: undefined, failures: undefined\) - a suite that ran nothing is not green$/],
+    [[], '', /counts no test/],
+    [{ ...green, passed: 0 }, '', /counts no test \(passed: 0, failures: 0\)/],
+    [{ ...green, passed: '5', failures: '0' }, '', /counts no test \(passed: "5", failures: "0"\)/],
+    [green, "process.kill(process.pid, 'SIGKILL');", /the runner still exited (?:SIGKILL|1), while its result says 0 /],
+    [green, 'process.exit(1);', /the runner still exited 1, while its result says 0 /],
+  ]) {
+    writeText(resolve(dir, 'fetchproof/bin/selftest.mjs'), `import fs from 'node:fs';\nfs.writeFileSync(process.env.FETCHPROOF_RESULT_FILE, ${JSON.stringify(JSON.stringify(report))});\n${then}\n`);
+    const breach = suiteBreach(dir, ['fetchproof/lib/x.mjs']);
+    assert.match(breach?.detail ?? 'allowed', want, `${JSON.stringify(report)} ${then}: ${breach?.detail ?? 'allowed'}`);
+  }
   // A runner that crashes before reporting, or refuses to start, as it does for a temp folder it cannot use: the gate said
   // "crashed" of both, and only the runner's own output says which (round 6, 2026-12-23, beside finding 9).
   writeText(resolve(dir, 'fetchproof/bin/selftest.mjs'), 'process.exit(70);\n');
@@ -1715,6 +1730,21 @@ process.exit(1);
   assert.match(blocked.stderr, /BLOCKED - the suite is red: 2 failed, 7 passed/);
   assert.match(blocked.stderr, /This is the suite rule/);
   assert.doesNotMatch(blocked.stderr, /Phase 1 is not done/);
+  // Green, with tests this host could not run: allowed, and said, as they are waived here and nothing had named them (Fable's
+  // review, 2026-12-24, F-61; ADR-0120, amended).
+  const unrun = (count) => writeText(resolve(dir, 'fetchproof/bin/selftest.mjs'), `
+import fs from 'node:fs';
+fs.writeFileSync(process.env.FETCHPROOF_RESULT_FILE, JSON.stringify({ passed: 7, failures: 0, unsupported: ${count}, exit: 0 }));
+`);
+  for (const [count, args, line] of [[40, [], '40 tests of the suite could not run on this host and were not checked here - CI runs them (ADR-0108)'],
+    [1, [], '1 test of the suite could not run on this host and was not checked here - CI runs them (ADR-0108)'], [40, ['--quiet'], null], [0, [], null]]) {
+    unrun(count);
+    const r = spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'gate.mjs'), '--gate', 'commit', ...args, '--staged', 'fetchproof/lib/x.mjs', '--staged', 'docs/ARCHITECTURE.md'],
+      { cwd: dir, encoding: 'utf8', env: { ...process.env, FETCHPROOF_GATE: '' } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const said = r.stderr.split('\n').filter((text) => text.includes('could not run'));
+    assert.deepEqual(said, line === null ? [] : [`research gate: ${line}`], `${count} ${args}`);
+  }
   const docs = gate('docs/ARCHITECTURE.md', 'CHANGELOG.md');
   assert.equal(docs.status, 0, docs.stdout + docs.stderr);
   assert.doesNotMatch(docs.stderr, /suite runs before/, 'a docs-only commit announced a suite it does not owe');
@@ -1783,14 +1813,15 @@ test('the edit gate honours failOpen: false on a payload it cannot read', () => 
     const config = path.join(tempDir(), 'fp.json');
     fs.writeFileSync(config, JSON.stringify(settings));
     const r = spawnSync(process.execPath, [path.join(KIT_ROOT, 'hooks', 'edit-gate.mjs')], {
-      input: '{not json', cwd, encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: config },
+      input: '{"tool_input":{"content": not-a-key-fake}}', cwd, encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: config },
     });
     assert.equal(r.status, 0, r.stderr);
     return editGateAnswer(r);
   };
   const denied = run(failing, { failOpen: false, editGate: { mode: 'hard-block' } });
   assert.equal(denied.permissionDecision, 'deny', denied.permissionDecisionReason);
-  assert.match(denied.permissionDecisionReason, /could not read this call's payload/, 'the reason says the payload was not read');
+  // By the place of the fault: the parser's message quoted the edit's own text (Fable's review, 2026-12-24, F-80).
+  assert.match(denied.permissionDecisionReason, /could not read this call's payload \(it stops being JSON at line 1, column 27\)/, 'the reason says the payload was not read');
   assert.match(denied.permissionDecisionReason, /failOpen: false/, 'and names the posture that decided');
   assert.equal(run(failing, { failOpen: false }).permissionDecision, 'ask', 'the default mode asks');
   assert.equal(run(failing, { failOpen: false, editGate: { mode: 'off' } }).permissionDecision, 'none', 'mode off is off');
@@ -2164,6 +2195,13 @@ test('the commit CLI does not read a project below the top level that it cannot 
   assert.equal(both.status, 1, `exit ${both.status}:\n${both.stdout}${both.stderr}`);
   assert.match(both.stderr, /BLOCKED in packages\/a/);
   assert.match(both.stderr, /research gate: could not tell whether data is a gated project - research\/raw: EACCES.*, so it was not judged/, both.stderr);
+  // Below a top level that is gated and passes it is the posture's too: whether its evidence is whole is not known (Fable's review,
+  // 2026-12-24, F-14; ADR-0182, amended).
+  makePassingProject(top);
+  git(['add', '-A', '-f']);
+  const belowGated = gate(unreadableData, ['data/model.py']);
+  assert.equal(belowGated.status, 2, `exit ${belowGated.status}:\n${belowGated.stdout}${belowGated.stderr}`);
+  assert.match(belowGated.stderr, /could not tell whether data is a gated project - research\/raw: EACCES/, belowGated.stderr);
 });
 
 // The phase-2 review of the CLI output and escaping (2026-11-10), F2: where the posture decides, the commit CLI wrote what
@@ -2341,11 +2379,11 @@ test("the edit gate's question to git is not changed by where the shell sends gi
   for (const name of ['', 'GIT_REDIRECT_STDERR', 'git_redirect_stderr']) {
     const out = editGate(dir, { file_path: path.join(dir, 'src', 'app.js'), content: 'x' }, tempDir(), closed, name ? { [name]: '2>&1' } : {});
     assert.equal(out.permissionDecision, 'none', `${name || 'neither'}: ${out.permissionDecisionReason}`);
-    // The project's captures and its override moved on the default machine too, from denied to allowed (the phase-2 review of the
-    // docs, round 4, 2026-12-24, finding 8).
+    // The project's captures and its override moved on the default machine too (the phase-2 review of the docs, round 4, 2026-12-24,
+    // finding 8). They are guarded from any folder since (Fable's review, 2026-12-24, F-82; ADR-0182, amended).
     for (const file of ['raw/x.md', 'GATE_OFF']) {
       const own = editGate(dir, { file_path: path.join(dir, 'research', file), content: 'x' }, tempDir(), undefined, name ? { [name]: '2>&1' } : {});
-      assert.equal(own.permissionDecision, 'none', `${name || 'neither'}, research/${file}: ${own.permissionDecisionReason}`);
+      assert.equal(own.permissionDecision, 'deny', `${name || 'neither'}, research/${file}: ${own.permissionDecisionReason}`);
     }
   }
 });

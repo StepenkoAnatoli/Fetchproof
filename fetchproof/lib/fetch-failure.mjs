@@ -8,22 +8,13 @@
 // transports - to ask. It imports nothing: it reads strings, and every caller hands it one.
 
 /**
- * A failure that reads as a rate limit, in any transport's wording: Firecrawl's
- * "Rate limit exceeded ... retry after 13s" and the `403 ... API rate limit exceeded` GitHub
- * answers a keyless client. Firecrawl's adapter reads the wait from the same text
- * (`rateLimitWaitMs`, lib/firecrawl.mjs), and asks here first, so "is this a rate limit" has
- * one answer for the wait loop, the collector's memory and the gate.
- */
-export function isRateLimited(errorText) {
-  return /rate limit exceeded/i.test(String(errorText ?? ''));
-}
-
-/**
  * The HTTP status a failure names, as the collector words it ("the page answered HTTP 403") or
  * as the keyless and browser transports word theirs ("HTTP 403 - the server said ..."), or null.
  * Anchored, so a status quoted inside some other failure's text is not read as this one's.
  */
 export const FAILED_STATUS = /^(?:the page answered )?HTTP (\d{3})\b/;
+/** The route's own word, right after the 403 it read, that the refusal is a rate limit (`asksToWait`, http-transport.mjs). */
+const LIMITED = /^HTTP 403 - rate limited\b/;
 /** Statuses that say the page is not there, as opposed to a server that was busy. */
 export const GONE = new Set([404, 410]);
 /**
@@ -63,9 +54,10 @@ const DETERMINISTIC = [
 /**
  * Why a failure will not change by asking again - `{ status: 'gone' | 'refused', why }` - or null.
  *
- * A failure that reads as a rate limit is never one, whatever its status: GitHub answers a
- * keyless client `403 ... API rate limit exceeded`, which the wait loop already treats as "not
- * now". A standing 4xx is the server's answer to the ROUTE that asked (`sameRoute`): a page
+ * A 403 that is a rate limit is never one: GitHub answers a keyless client so, and it is about this
+ * moment. The route says it (`LIMITED`), never the page's words: "rate limit exceeded" was looked for
+ * in the whole text, the page's own title included, so a 404 under that title was never gone (Fable's
+ * review, 2026-12-24, F-130). A standing 4xx is the server's answer to the ROUTE that asked (`sameRoute`): a page
  * that refuses the keyless client is exactly what the browser transport is for (ADR-0088), so
  * another transport is not told the answer one got. A size or binary refusal is about the page
  * whichever route fetched it, and so is a 404 or 410 (ADR-0100) - but a binary refusal is not
@@ -75,10 +67,9 @@ const DETERMINISTIC = [
  */
 export function standingFailure(error, { sameRoute = false, route = '' } = {}) {
   const text = String(error ?? '');
-  if (isRateLimited(text)) return null;
   const status = Number(FAILED_STATUS.exec(text)?.[1]);
   if (GONE.has(status)) return { status: 'gone', why: `answered HTTP ${status}` };
-  if (STANDING(status)) return sameRoute ? { status: 'refused', why: `the page answered HTTP ${status}` } : null;
+  if (STANDING(status)) return sameRoute && !LIMITED.test(text) ? { status: 'refused', why: `the page answered HTTP ${status}` } : null;
   const kit = DETERMINISTIC.find(([pattern]) => pattern.test(text));
   if (!kit || (!sameRoute && kit[2].includes(route))) return null;
   return { status: 'refused', why: kit[1] };
@@ -87,7 +78,7 @@ export function standingFailure(error, { sameRoute = false, route = '' } = {}) {
 /**
  * The HTTP status of a failure `standingFailure` reads as gone (404 or 410), else null. The
  * gate's question (`cites-gone-page`): it names the status in its finding, and asks through
- * `standingFailure` so a rate limit worded with a 404 is not gone here either.
+ * `standingFailure`, so the gate and the collector mean the same by gone.
  */
 export function goneStatus(error) {
   if (standingFailure(error)?.status !== 'gone') return null;

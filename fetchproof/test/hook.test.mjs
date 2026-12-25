@@ -60,7 +60,7 @@ function isolatedConfig(settings = {}) {
 }
 
 function runHook(dir, { env = {}, hook = HOOK } = {}) {
-  return spawnSync(SH, [hook], {
+  return spawnSync(SH, [hook].flat(), {
     cwd: dir,
     encoding: 'utf8',
     timeout: 60_000,
@@ -417,6 +417,13 @@ test('an error while a gated project is judged BLOCKS the commit, on a fail-open
   assert.equal(verdict.allow, false);
   assert.match(verdict.reason, /the gate failed while it judged this project \(TypeError: a defect inside the verdict\)/);
   assert.match(verdict.fix, /--no-verify/);
+  // So is one met while it looks for the projects below a gated top level, which is a project found (ADR-0182, amended 2026-12-25).
+  const looking = brokenKit({ 'gate.mjs': (real) => `export * from ${real};\nexport function stagedProjects() { throw new RangeError('a defect while finding projects'); }\n` });
+  const found = spawnSync(process.execPath, [path.join(looking, 'bin', 'gate.mjs'), '--gate', 'commit', '--json'], {
+    cwd: dir, encoding: 'utf8', env: { ...process.env, FETCHPROOF_CONFIG: isolatedConfig({ failOpen: true }) },
+  });
+  assert.equal(found.status, 1, `exit ${found.status} is handed to the posture:\n${found.stdout}${found.stderr}`);
+  assert.match(JSON.parse(found.stdout).reason, /the gate failed while it judged this project \(RangeError: a defect while finding projects\)/);
 
   requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
   const result = runHook(dir, { env: { FETCHPROOF_HOME: kit, FETCHPROOF_CONFIG: isolatedConfig({ failOpen: true }) } });
@@ -491,8 +498,9 @@ test('a kit that cannot load is decided by the posture: allowed with a line when
 // <KIT_HOME>/bin/doctor.mjs where the same line says the kit is not deployed there, so the one command it printed found
 // no module. Where KIT_HOME holds no doctor, the line names the doctor of the kit the hook belongs to, which git runs it
 // from (<kit>/githooks), and with none there either it names none and says to deploy the kit (ADR-0218, amended
-// 2026-11-27). Each kit here is the hook alone, copied, beside a stand-in doctor.
-test('where the hook decides alone, its Run line names a doctor that is there, in double quotes where its path holds white space', () => {
+// 2026-11-27). Each kit here is the hook alone, copied, beside a stand-in doctor. White space was the one thing looked for: under
+// `O'Brien` the line opened a string in sh and PowerShell (Fable's review, 2026-12-24, F-85; ADR-0050, amended).
+test('where the hook decides alone, its Run line names a doctor that is there, in double quotes where some shell would not take its path bare', () => {
   requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
   const dir = plainRepo();
   const absent = path.join(tempDir(), 'absent.json');
@@ -505,18 +513,19 @@ test('where the hook decides alone, its Run line names a doctor that is there, i
     }
     return path.join(folder, 'githooks', 'pre-commit');
   };
-  for (const name of ['Ann Lee', 'annlee']) {
+  for (const name of ['Ann Lee', "O'Brien", 'annlee']) {
     const kit = path.join(tempDir('fp-hook-own-'), name, 'kit');
     const hook = own(kit);
     const home = path.join(tempDir('fp-hook-home-'), name, 'kit');
-    const open = runHook(dir, { hook, env: { FETCHPROOF_HOME: home, FETCHPROOF_CONFIG: absent } });
+    // Named through the environment: Git for Windows' sh takes the apostrophe of an argument node gives it for a quote.
+    const open = runHook(dir, { hook: ['-c', 'exec sh "$FP_HOOK"'], env: { FP_HOOK: hook, FETCHPROOF_HOME: home, FETCHPROOF_CONFIG: absent } });
     assert.equal(open.status, 0, `${open.stdout}${open.stderr}`);
     assert.ok(open.stderr.includes('the kit is not deployed at'), open.stderr);
     assert.ok(!open.stderr.includes(`${home.split(path.sep).join('/')}/bin/doctor.mjs`), `the Run line names the doctor of the kit that is not deployed:${CH(10)}${open.stderr}`);
     const doctor = `${kit.split(path.sep).join('/')}/bin/doctor.mjs`;
-    const named = /\s/.test(doctor) ? `"${doctor}"` : doctor;
+    const named = /[^A-Za-z0-9_./:-]/.test(doctor) ? `"${doctor}"` : doctor;
     assert.ok(open.stderr.includes(`allowing this commit (fail-open). Run: node ${named} (the kit this hook belongs to)${CH(10)}`), open.stderr);
-    if (name === 'Ann Lee') assert.ok(named.startsWith('"'), 'a doctor path holding a space was named bare');
+    if (name !== 'annlee') assert.ok(named.startsWith('"'), `a doctor path holding ${name} was named bare`);
   }
   const none = runHook(dir, { hook: own(path.join(tempDir('fp-hook-bare-'), 'kit'), { doctor: false }), env: { FETCHPROOF_HOME: path.join(tempDir(), 'kit'), FETCHPROOF_CONFIG: absent } });
   assert.equal(none.status, 0, `${none.stdout}${none.stderr}`);
@@ -527,8 +536,8 @@ test('where the hook decides alone, its Run line names a doctor that is there, i
 // The same review, findings 6 and 7: the fix for a hook git cannot execute named its path bare, so a kit home holding a
 // space split it. It is in double quotes there (ADR-0218, amended 2026-11-15). The platform is set to linux in a child,
 // where the mode bits are read, so every host runs it.
-test('a hook git cannot execute gets a chmod naming its path in double quotes where it holds white space', () => {
-  const files = ['Ann Lee', 'annlee'].map((name) => path.join(tempDir('fp-hook-mode-'), name, 'pre-commit'));
+test('a hook git cannot execute gets a chmod naming its path in double quotes where some shell would not take it bare', () => {
+  const files = ['Ann Lee', "O'Brien", 'annlee'].map((name) => path.join(tempDir('fp-hook-mode-'), name, 'pre-commit'));
   for (const file of files) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     writeText(file, `#!/bin/sh${CH(10)}`);
@@ -545,9 +554,9 @@ test('a hook git cannot execute gets a chmod naming its path in double quotes wh
   assert.ok(Array.isArray(states), `exit ${child.status}: ${child.stderr}`);
   files.forEach((file, at) => {
     assert.equal(states[at].reason, 'not-executable', JSON.stringify(states[at]));
-    assert.equal(states[at].fix, /\s/.test(file) ? `chmod +x "${file}"` : `chmod +x ${file}`, JSON.stringify(states[at]));
+    assert.equal(states[at].fix, /[^A-Za-z0-9_./:-]/.test(file) ? `chmod +x "${file}"` : `chmod +x ${file}`, JSON.stringify(states[at]));
   });
-  assert.ok(states[0].fix.includes('"'), 'a path holding a space was named bare');
+  assert.ok(states[0].fix.includes('"') && states[1].fix.includes('"'), 'a path holding a space or an apostrophe was named bare');
 });
 
 // The phase-2 review of the gates and hooks, round 3 (2026-11-15), finding 9: a node on PATH that cannot start - a version
@@ -628,7 +637,7 @@ test('a kit folder that is a link node does not follow is decided by the posture
   // names the doctor of the kit the hook belongs to, KIT_ROOT here, not the one behind the link.
   const doctor = `${KIT_ROOT.split(path.sep).join('/')}/bin/doctor.mjs`;
   assert.ok(!open.stderr.includes(`${kit.split(path.sep).join('/')}/bin/doctor.mjs`), open.stderr);
-  assert.ok(open.stderr.includes(`Run: node ${/\s/.test(doctor) ? `"${doctor}"` : doctor} (the kit this hook belongs to)`), open.stderr);
+  assert.ok(open.stderr.includes(`Run: node ${/[^A-Za-z0-9_./:-]/.test(doctor) ? `"${doctor}"` : doctor} (the kit this hook belongs to)`), open.stderr);
   const closed = runHook(dir, { env: { FETCHPROOF_HOME: kit, FETCHPROOF_CONFIG: isolatedConfig({ failOpen: false }) } });
   assert.equal(closed.status, 1, `${closed.stdout}${closed.stderr}`);
   assert.ok(closed.stderr.includes('BLOCKING (fail-closed)'), closed.stderr);
@@ -1718,6 +1727,38 @@ test('the hook is watchdogged, and a watchdog kill is an internal error', () => 
   assert.match(text, /-eq 124/, 'a watchdog kill is decided by the posture, never a silent pass');
 });
 
+// Fable's review (2026-12-24), F-40: any program named `timeout` was the watchdog. Windows has one that runs no command: first on PATH,
+// it refused node's start, so on a fail-open machine every commit was allowed unjudged, "node ... could not run here (exit 1)". One is
+// trusted once it has run a command; with none the gate runs unwatched, as on macOS without coreutils (ADR-0142, amended). The
+// stand-ins come first inside the shell, as Git for Windows' own sh puts its folders first.
+test('a timeout that runs no command is no watchdog: the gate judges with the next, or without one', () => {
+  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
+  const dir = makeRepo();
+  corrupt(dir, PATHS.discovery, (text) => text.replace('CLOSED', 'OPEN'));
+  writeText(path.join(dir, 'src', 'app.js'), `export const x = 1;${CH(10)}`);
+  git(dir, ['add', '-A', '-f']);
+  const refuses = ['#!/bin/sh', 'echo "ERROR: Invalid syntax. Default option is not allowed more than 1 time(s)." >&2', 'exit 1', ''].join(CH(10));
+  const runs = ['#!/bin/sh', 'echo "$@" >> "$FP_WATCHED"', 'shift', 'exec "$@"', ''].join(CH(10));
+  // The bound looked for below is the hook's own, and a commit whose operator set another runs this suite with it.
+  const own = { ...process.env, FETCHPROOF_HOME: KIT_ROOT, FETCHPROOF_CONFIG: isolatedConfig() };
+  delete own.FETCHPROOF_GATE_TIMEOUT;
+  for (const [timeout, gtimeout, watched] of [[refuses, refuses, false], [refuses, runs, true]]) {
+    const bin = tempDir('fp-hook-timeout-');
+    for (const [name, text] of [['timeout', timeout], ['gtimeout', gtimeout]]) {
+      writeText(path.join(bin, name), text);
+      fs.chmodSync(path.join(bin, name), 0o755);
+    }
+    const log = path.join(tempDir('fp-hook-watched-'), 'log');
+    const judged = spawnSync(SH, ['-c', 'B=$(cygpath -u "$1" 2>/dev/null) || B=$1; PATH="$B:$PATH"; export PATH; exec sh "$2"', 'sh', bin, HOOK], {
+      cwd: dir, encoding: 'utf8', timeout: 60_000, env: { ...own, FP_WATCHED: log },
+    });
+    assert.equal(judged.status, 1, `code before research got through:${CH(10)}${judged.stdout}${judged.stderr}`);
+    assert.match(judged.stderr, /research gate: BLOCKED - /);
+    const lines = fs.existsSync(log) ? readText(log).split(CH(10)) : [];
+    assert.equal(lines.some((line) => /^120 node .*\/bin\/gate\.mjs --gate commit$/.test(line)), watched, lines.join(CH(10)));
+  }
+});
+
 // Found 2026-09-27 (break-test): with HOME unset - a cron job, a systemd unit, some CI
 // agents - the hook's `set -u` stopped on `$HOME/.agents/...` with "HOME: parameter not
 // set" and exit 2, so EVERY commit was refused by a shell error instead of judged or let
@@ -2695,9 +2736,68 @@ test('a decoy research/research/ does not lift the research/raw/ and GATE_OFF re
   }
 });
 
+// Fable's review (2026-12-24), F-81: the two refusals compared the path as it was spelled, so a write through a link in the project, which
+// a clone can carry, or by a name Windows reads as another, reached research/raw/ and GATE_OFF: phase-1 work, or an ask that did not say
+// where it goes. Where a write lands is judged beside its spelling, for every project above either (ADR-0182, amended).
+test('a write that lands in research/raw/ or at research/GATE_OFF is refused, whatever link or spelling leads there', () => {
+  const { top, project } = nestedRepo();
+  const elsewhere = tempDir('fp-hook-landing-');
+  const link = (to, at) => { fs.symlinkSync(to, at, 'junction'); return at; };
+  const notes = link(path.join(project, 'research'), path.join(project, 'notes'));
+  const shots = link(path.join(project, 'research', 'raw'), path.join(project, 'research', 'shots'));
+  const away = link(project, path.join(elsewhere, 'away'));
+  const second = path.join(top, 'packages', 'b');
+  const captures = path.join(second, 'captures');
+  scaffoldProject(second, { topic: 'a project whose captures lie in another of its folders', kit: KIT_ROOT });
+  fs.renameSync(path.join(second, 'research', 'raw'), captures);
+  link(captures, path.join(second, 'research', 'raw'));
+  const windows = process.platform === 'win32';
+  for (const [cwd, file, decision, said = ''] of [
+    [top, path.join(notes, 'raw', 'x.md'), 'deny', 'lands there.'],
+    [top, path.join(notes, 'GATE_OFF'), 'deny', 'lands there.'],
+    [project, path.join(shots, 'x.md'), 'deny', 'lands there.'],
+    [elsewhere, path.join(away, 'research', 'raw', 'x.md'), 'deny'],
+    [top, path.join(second, 'research', 'raw', 'x.md'), 'deny'],
+    [second, path.join(captures, 'x.md'), 'deny', 'lands there.'],
+    [project, `${project}/research/GATE_OFF.`, windows ? 'deny' : 'none'],
+    [project, `${project}/research/GATE_OFF::$DATA`, windows ? 'deny' : 'none'],
+    [project, `${project}/research/raw./x.md`, windows ? 'deny' : 'none'],
+    [project, path.join(project, 'research', 'GATE_OFF-notes.md'), 'none'],
+    [project, path.join(project, 'research', 'rawness.md'), 'none'],
+  ]) {
+    const out = editHook(cwd, { file_path: file, content: 'x' });
+    assert.equal(out.permissionDecision, decision, `${file}: ${out.permissionDecisionReason}`);
+    if (said) assert.ok(out.permissionDecisionReason.endsWith(`A write to ${file} ${said}`), out.permissionDecisionReason);
+  }
+  // As a clone carries one: the link is a file, and the GATE_OFF it names is not there yet.
+  const todo = path.join(project, 'research', 'TODO.md');
+  requireSymlink('GATE_OFF', todo, 'a link to a GATE_OFF that is not there');
+  assert.equal(editHook(project, { file_path: todo, content: 'x' }).permissionDecision, 'deny', 'a link to a GATE_OFF that is not there yet');
+}, { periods: 2 });
+
+// The same review, F-82: `new-project` makes a project without git, and from a session in another folder its research/raw/ and GATE_OFF
+// were no project's, so a typed capture was allowed. Both are guarded from anywhere now, and nothing else of it is (ADR-0182, amended;
+// ADR-0017: no folder is searched for a project).
+test('a project in no repository guards its research/raw/ and GATE_OFF from a session anywhere, and nothing else', () => {
+  const root = tempDir('fp-hook-no-repository-');
+  const project = path.join(root, 'pricing');
+  scaffoldProject(project, { topic: 'a decision that needs research', kit: KIT_ROOT });
+  writeText(path.join(root, 'data', 'research', 'raw', 'survey.csv'), 'a,b\n');
+  const inNoRepository = { GIT_CEILING_DIRECTORIES: path.dirname(root) };
+  const elsewhere = tempDir('fp-hook-session-');
+  for (const cwd of [elsewhere, root, project]) {
+    for (const [rel, decision] of [['pricing/research/raw/typed.md', 'deny'], ['pricing/research/GATE_OFF', 'deny'], ['pricing/research/MAP.md', 'none'],
+      ['pricing/src/app.js', cwd === elsewhere ? 'none' : 'ask'], ['data/research/raw/survey.csv', 'none']]) {
+      const out = editAnswer(cwd, path.join(root, ...rel.split('/')), {}, inNoRepository);
+      assert.equal(out.permissionDecision, decision, `${rel} from ${cwd}: ${out.permissionDecisionReason}`);
+    }
+  }
+}, { periods: 2 });
+
 test('under a gated top level the edit gate asks the top level, as the commit gate does', () => {
   // This repository's own shape: a gated root holding nested projects (docs/decisions/*). The
-  // commit gate judges every staged path by the root's verdict; so does the edit gate.
+  // commit gate judges every staged path by the root's verdict, and asks of a nested project
+  // only that its evidence is whole; so does the edit gate, which refuses a typed capture there.
   const top = makePassingProject();
   git(top, fixtureInitArgs());
   const nested = path.join(top, 'docs', 'decisions', 'x');

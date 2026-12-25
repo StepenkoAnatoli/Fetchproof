@@ -1,7 +1,7 @@
 # ADR-0250 — The audit family writes in research/audits itself, under a name it can print
 
 - **Date:** 2026-11-10
-- **Status:** accepted
+- **Status:** accepted; amended by ADR-0303 on 2026-12-25 (the place of a fault in the manifest is always said)
 - **Area:** `fetchproof/lib/audit.mjs` (the new `auditTarget` and `targetRefusal`; `zipAudit`, `writeAudit`),
   `fetchproof/bin/audit.mjs` (a render's refusal)
 - **Prompted by:** the re-review of 90d6b4e (2026-11-09), outside its findings, pre-existing: `audit --zip` names its

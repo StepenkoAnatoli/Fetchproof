@@ -277,7 +277,7 @@ test('saving a key refuses a broken unsnapshotted config without replacing or ec
   try {
     const res = await api(ctx, '/api/key/search', { key: KEY });
     assertEqual(res.status, 409, res.text);
-    assert(/does not parse.*--role/.test(res.text), res.text);
+    assert(/does not parse \(at line 1, column 13\).* Nothing was saved: repair it, then run again/.test(res.text), res.text);
     assert(!res.text.includes(KEY), 'the refusal echoed the key');
     assertEqual(readText(m.configFile), original);
     assert(!fs.existsSync(`${m.configFile}.last-good`), 'the refusal created a snapshot');

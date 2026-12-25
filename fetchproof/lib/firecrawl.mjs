@@ -12,8 +12,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { CHILD_OUTPUT_LIMIT, outputOverflow, noAnswerWithin, withoutSecrets, partialContentReason } from './runtime.mjs';
-import { isRateLimited } from './fetch-failure.mjs';
+import { CHILD_OUTPUT_LIMIT, outputOverflow, noAnswerWithin, withoutSecrets, stderrReason, partialContentReason } from './runtime.mjs';
 
 export const name = 'firecrawl-cli';
 /**
@@ -47,10 +46,11 @@ export const CMD_UNSAFE_CHARS = /[%&|<>^()"`\r\n\t]/;
  * planned queries, four refusals, zero credits spent, zero results. That is F01's sibling,
  * "ordinary Windows collection never launches", for the search half.
  *
- * A space is an argument SEPARATOR, not an injection vector: node quotes an argument
- * containing one, and inside double quotes cmd.exe neutralises everything except `%`
- * expansion and a closing `"` - both of which are refused here. The characters that can
- * break out are the ones listed above, and they are still refused rather than re-quoted.
+ * A space is an argument SEPARATOR, not an injection vector: an argument containing one is
+ * quoted (`shimLine`), and inside double quotes cmd.exe neutralises everything except `%`
+ * expansion and a closing `"` - both of which are refused here - and `!`, which it expands only
+ * where delayed expansion is on: the line turns it off. The characters that can break out are
+ * the ones listed above, and they are still refused rather than re-quoted.
  */
 export function cmdSafeArg(value) {
   const text = String(value);
@@ -108,8 +108,23 @@ export function resolveProgramPath(program = PROGRAM, env = process.env, platfor
 }
 
 /**
+ * The line cmd.exe runs a shim by, built as Node builds one for its own `shell`: every part in double quotes that is not plain, and one
+ * more pair round the whole. `/s /c` takes the first quote and the last off whatever follows, so with the shim's path as one more
+ * argument and no pair of its own, a folder with a space was cut at the space: under "First Last" or "Program Files", no call ever ran
+ * the CLI, its login check included (Fable's review, 2026-12-24, F-65). A backslash before a closing quote is doubled, as the program's
+ * own argument reader takes it.
+ */
+function shimLine(parts) {
+  return `"${parts.map((part) => (/^[\w.:/\\-]+$/.test(part) ? part : `"${part.replace(/\\+$/, '$&$&')}"`)).join(' ')}"`;
+}
+
+/** What cmd.exe reads in a shim's own path, in quotes or not: `%name%`, and & and ^ where npm's shim sets its folder with no quotes round it. */
+const SHIM_PATH_UNSAFE = /[&^]|%.*%/;
+
+/**
  * How to invoke it: a real `.exe` is spawned directly; a `.cmd`/`.bat` goes through
- * cmd.exe as argv, and only after every argument passes CMD_SAFE_ARG.
+ * cmd.exe on a line of its own (`shimLine`), and only after its path and every argument
+ * pass: a path is refused with its folder's name, an argument by CMD_SAFE_ARG.
  */
 export function resolveInvocation(argv, { env = process.env, platform = process.platform, program = PROGRAM } = {}) {
   const resolved = resolveProgramPath(program, env, platform);
@@ -118,6 +133,15 @@ export function resolveInvocation(argv, { env = process.env, platform = process.
   const ext = path.extname(resolved).toLowerCase();
   if (platform !== 'win32' || ext === '.exe' || ext === '') {
     return { ok: true, file: resolved, args: argv, shell: false, route: 'direct' };
+  }
+  if (SHIM_PATH_UNSAFE.test(resolved)) {
+    return {
+      ok: false,
+      reason: 'unsafe-shim-folder',
+      detail: `cmd.exe cannot run the Firecrawl CLI from the folder it is installed in, ${path.dirname(resolved)}: it reads & and ^, and a name between two %, as its own. `
+        + 'Install it in a folder without them (npm config set prefix <folder>), or use --transport http-keyless',
+      remedy: 'use --transport http-keyless, which has no interpreter in the route',
+    };
   }
   const unsafe = unsafeCmdArgs(argv);
   if (unsafe) {
@@ -129,7 +153,7 @@ export function resolveInvocation(argv, { env = process.env, platform = process.
     };
   }
   const comspec = env.ComSpec || env.COMSPEC || 'cmd.exe';
-  return { ok: true, file: comspec, args: ['/d', '/s', '/c', resolved, ...argv], shell: false, route: 'cmd-shim' };
+  return { ok: true, file: comspec, args: ['/d', '/s', '/v:off', '/c', shimLine([resolved, ...argv])], shell: false, verbatim: true, route: 'cmd-shim' };
 }
 
 // ---------------------------------------------------------------- the exec seam
@@ -139,7 +163,7 @@ export function exec(argv, { env = process.env, platform = process.platform, spa
   const invocation = resolveInvocation(argv, { env, platform, program });
   if (!invocation.ok) return { ok: false, status: null, stdout: '', stderr: invocation.detail, invocation };
   const result = spawn(invocation.file, invocation.args, {
-    env, timeout, encoding: 'utf8', shell: false, windowsHide: true, maxBuffer: CHILD_OUTPUT_LIMIT,
+    env, timeout, encoding: 'utf8', shell: false, windowsHide: true, windowsVerbatimArguments: invocation.verbatim === true, maxBuffer: CHILD_OUTPUT_LIMIT,
   });
   // Past the limit the output is cut, and a cut JSON answer must not be parsed as one.
   const overflow = outputOverflow(result, 'the Firecrawl CLI');
@@ -426,7 +450,8 @@ export function creditsUsed(stdout) {
 
 export function normalizeMap(stdout) {
   const payload = parsePayload(stdout);
-  const links = payload?.links ?? payload?.data ?? payload ?? [];
+  // `{"success":true,"data":{"links":[...]}}` is what the CLI's `map --json` prints (firecrawl/cli, v1.25.3, read 2026-12-25).
+  const links = payload?.links ?? payload?.data?.links ?? payload?.data ?? payload ?? [];
   if (!Array.isArray(links)) return [];
   return links.map((link) => (typeof link === 'string' ? link : link?.url)).filter((url) => typeof url === 'string' && url);
 }
@@ -483,6 +508,29 @@ function optionShaped(value, what) {
       + 'A page\'s URL begins with http:// or https://.';
 }
 
+/**
+ * What the CLI answered to a call it exited 0 on: `{ payload }`, or `{ error }` where that is no answer - nothing printed, no JSON that
+ * can be read, or the vendor's own `success: false` with its reason (#316). One reading for the three commands: search and map had none,
+ * so each of the three was an empty result, and a search's was counted as one that had been paid for (Fable's review, 2026-12-24, F-131).
+ *
+ * `call` names it, and never by a query: a failure's words are read for a rate limit and for spent credits. An answer that was lost may
+ * have been charged, and so may a search or a map the vendor says failed - of a scrape alone it documents that one which returns no
+ * page is free (docs/decisions/2026-09-28-collection-cost-model) -, so the words say it is not known. For want of credits none is.
+ */
+function answerOf(stdout, { call, lacks, paid = true, env = process.env }) {
+  const text = String(stdout ?? '').trim();
+  const unknown = '; whether it was charged is not known';
+  if (!text) return { error: `firecrawl exited 0 and printed nothing - ${lacks}${unknown}` };
+  // What the CLI printed, quoted into a failure, is its words, not a page: without the environment's secrets (the
+  // phase-2 review of the transports, round 2, 2026-11-14, F1).
+  const payload = parsePayload(text);
+  if (payload === null) return { error: `firecrawl exited 0 but printed no JSON payload that could be read - its output began: ${JSON.stringify(withoutSecrets(text, env).slice(0, 100))}${unknown}` };
+  if (payload?.success !== false) return { payload };
+  // One line, bounded, as a server's own reason is.
+  const said = typeof payload.error === 'string' ? withoutSecrets(payload.error, env).replace(/\s+/g, ' ').trim().slice(0, 300) : '';
+  return { error: `firecrawl reported ${call} failed${said ? `: ${said}` : ', and gave no reason'}${paid && !creditsExhausted(said) ? unknown : ''}` };
+}
+
 export function scrape(url, { execFn = exec, ...opts } = {}) {
   // `--max-age 0`: a scrape is a live fetch. Without it the vendor serves a cached copy up to
   // two days old, and a capture stamped with today's date could be yesterday's page (ADR-0139).
@@ -498,27 +546,9 @@ export function scrape(url, { execFn = exec, ...opts } = {}) {
   // An exit of 0 is not a page. A cut payload, an empty stdout and a payload with no text
   // each became a capture of 0 characters - a ledger entry and an evidence row with nothing
   // behind them (found 2026-10-02, break-test pass 3). Each is a failed fetch, named.
-  const stdout = String(result.stdout ?? '');
-  if (!stdout.trim()) {
-    return { ok: false, url, error: 'firecrawl exited 0 and printed nothing - no page was returned', cmd: command(argv), transport: name };
-  }
-  const payload = parsePayload(stdout);
-  // What the CLI printed, quoted into a failure, is its words, not a page: without the environment's secrets (the
-  // phase-2 review of the transports, round 2, 2026-11-14, F1).
-  const env = opts.env ?? process.env;
-  if (payload === null) {
-    return { ok: false, url, cmd: command(argv), transport: name,
-      error: `firecrawl exited 0 but printed no JSON payload that could be read - its output began: ${JSON.stringify(withoutSecrets(stdout.trim(), env).slice(0, 100))}` };
-  }
-  // The vendor said the scrape failed, and why: that is the failure, not "no page text"
-  // (#316 - `{"success": false, "error": "Page could not be fetched: timeout"}` was recorded
-  // as an empty page). One line, bounded, as a server's own reason is.
-  if (payload?.success === false) {
-    const said = typeof payload.error === 'string' ? withoutSecrets(payload.error, env).replace(/\s+/g, ' ').trim().slice(0, 300) : '';
-    return { ok: false, url, cmd: command(argv), transport: name,
-      error: `firecrawl reported the scrape of ${url} failed${said ? `: ${said}` : ', and gave no reason'}` };
-  }
-  const page = normalizeScrape(stdout, url);
+  const answer = answerOf(result.stdout, { call: `the scrape of ${url}`, lacks: 'no page was returned', paid: false, env: opts.env });
+  if (answer.error) return { ok: false, url, error: answer.error, cmd: command(argv), transport: name };
+  const page = normalizeScrape(result.stdout, url);
   if (!page.markdown) {
     return { ok: false, url, cmd: command(argv), transport: name,
       error: `firecrawl's payload held no page text for ${url} - an empty page is not a capture` };
@@ -548,6 +578,8 @@ export function search(query, { limit = 8, execFn = exec, ...opts } = {}) {
     return failed('a Windows .cmd shim cannot take this query safely - leave out % & | < > ^ ( ) ", backticks, tabs and line breaks', true);
   }
   if (!result.ok) return failed(result.stderr || `firecrawl exited ${result.status}`);
+  const answer = answerOf(result.stdout, { call: 'the search', lacks: 'no results were returned', env: opts.env });
+  if (answer.error) return failed(answer.error);
   const results = normalizeSearch(result.stdout);
   // Counted, as the SerpAPI adapter counts its own (found 2026-09-27: Firecrawl searches cost
   // credits and the kit recorded none). The cost is an ESTIMATE (`searchCredits`), by the
@@ -564,7 +596,9 @@ export function map(url, { limit = 50, execFn = exec, ...opts } = {}) {
   const refused = optionShaped(url, 'URL');
   if (refused) return { ok: false, url, error: refused, cmd: command(argv), links: [] };
   const result = execFn(argv, opts);
-  if (!result.ok) return { ok: false, url, error: result.stderr || `firecrawl exited ${result.status}`, cmd: command(argv), links: [] };
+  const error = result.ok ? answerOf(result.stdout, { call: `the map of ${url}`, lacks: 'no links were returned', env: opts.env }).error
+    : result.stderr || `firecrawl exited ${result.status}`;
+  if (error) return { ok: false, url, error, cmd: command(argv), links: [] };
   return { ok: true, url, cmd: command(argv), links: normalizeMap(result.stdout) };
 }
 
@@ -575,10 +609,15 @@ export function status({ execFn = exec, ...opts } = {}) {
   const argv = ['--status'];
   const result = execFn(argv, opts);
   if (!result.ok) {
-    // `stopped`: the CLI was stopped, or never ran, before it said whether it is logged in - which is not "logged out"
-    // (the phase-2 review of the transports, round 2, 2026-11-14, F4).
-    return { ok: false, authenticated: false, credits: null, transport: name, error: result.stderr || 'firecrawl status failed',
-      ...(result.stopped ? { stopped: true } : {}) };
+    // `stopped`: the check ended before the CLI said whether it is logged in - stopped, never run (the phase-2 review of the
+    // transports, round 2, 2026-11-14, F4), or failed with other words than "Not authenticated": the network down, an account the
+    // API did not answer for. Such an exit read as "logged out", so pages scraped on the stored key, and charged for, were stamped
+    // anonymous (Fable's review, 2026-12-24, F-129). The CLI prints "Not authenticated", and exits 0, when it is logged out.
+    const printed = stripAnsi(`${result.stderr ?? ''}\n${result.stdout ?? ''}`);
+    const why = stderrReason(printed, opts.env);
+    return { ok: false, authenticated: false, credits: null, transport: name,
+      error: Number.isInteger(result.status) ? `firecrawl --status exited ${result.status}${why ? `: ${why}` : ' and printed nothing'}` : result.stderr || 'firecrawl status failed',
+      ...(/\bnot authenticated\b/i.test(printed) ? {} : { stopped: true }) };
   }
   return { ok: true, transport: name, ...parseStatus(result.stdout) };
 }
@@ -733,9 +772,7 @@ export const MAX_RATE_LIMIT_WAIT_MS = 60_000;
 
 export function rateLimitWaitMs(errorText) {
   const text = String(errorText ?? '');
-  // Whether this is a rate limit at all is lib/fetch-failure.mjs's answer (ADR-0194), so the
-  // gate, which does not import a transport, reads a failure as this wait loop does.
-  if (!isRateLimited(text)) return null;
+  if (!/rate limit exceeded/i.test(text)) return null;
   const retry = text.match(/retry after (\d+)\s*s/i);
   // Capped at the minute that clears a per-minute window: the number is the vendor's text,
   // and "retry after 999999999999s" was slept as given, with the corpus lock held, so every
@@ -750,9 +787,13 @@ export function rateLimitWaitMs(errorText) {
  * The wait a failed result asks for, in milliseconds, or null: the result's own
  * `retryAfterMs` first - a transport that read a `Retry-After` header hands the server's
  * number over (#313) - and the vendor's error text after it. Capped like the text's number.
+ *
+ * The keyless and browser routes read the server's answer themselves, so that number is all they say of a
+ * wait: the words their errors quote are the page's, and one titled "Rate limit exceeded" made the
+ * collector wait a minute for each try, whatever it had answered (Fable's review, 2026-12-24, F-130).
  */
 export function retryWaitMs(result) {
   const asked = result?.retryAfterMs;
   if (Number.isFinite(asked) && asked >= 0) return Math.min(asked, MAX_RATE_LIMIT_WAIT_MS);
-  return rateLimitWaitMs(result?.error);
+  return ['http-keyless', 'browser'].includes(result?.transport) ? null : rateLimitWaitMs(result?.error);
 }

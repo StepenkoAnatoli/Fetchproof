@@ -476,8 +476,7 @@ export function createAutoCollect({
   });
 
   function inside(root, target) {
-    const rel = path.relative(root, target);
-    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+    return path.relative(root, target) === '' || isInside(root, target);
   }
 
   function throughExistingAncestor(target) {

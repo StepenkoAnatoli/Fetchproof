@@ -1,7 +1,7 @@
 # ADR-0142: The suite's budget follows the gate's watchdog
 
 Date: 2026-10-05
-Status: accepted; amended 2026-12-24 (the budget is 185 minutes and the hook's watchdog 11220 s,
+Status: accepted; amended 2026-12-25 (a watchdog is trusted once it has run a command) and 2026-12-24 (the budget is 185 minutes and the hook's watchdog 11220 s,
 by a new slowest run, whose count of tests the guarding test keeps). Amends ADR-0120 in two
 numbers and one sentence: the suite's budget (was 20 minutes), the hook's watchdog in the
 kit's checkout (was 1500 s), and "unless the operator set `FETCHPROOF_GATE_TIMEOUT`, which is
@@ -146,3 +146,10 @@ Rejected:
 - **Leave out a run on a loaded machine.** That is how this PC commits: other work runs beside the hook. A budget that is too
   long only tells of a hang later; one too short blocks a green tree.
 - **Time the suite in the test.** The hook's own run would judge itself, on whatever host it is on.
+
+## Amendment, 2026-12-25 - a watchdog is trusted once it has run a command
+
+Fable's review (2026-12-24), F-40. The hook took any program named `timeout` for the watchdog. Windows has one that waits and runs
+nothing. First on PATH, it refused to start node, the hook said that node could not run here, and on a machine that fails open
+every commit was allowed unjudged. The hook now asks `timeout`, then `gtimeout`, to run one command, and the first that does is the
+watchdog. With neither the gate runs unwatched, as on a Mac without coreutils.

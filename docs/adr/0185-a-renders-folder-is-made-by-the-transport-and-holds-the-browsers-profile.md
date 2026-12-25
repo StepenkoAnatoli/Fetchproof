@@ -101,3 +101,47 @@ temporary profile, it is not asked to make one.
 - A LIVE run that still finds `HeadlessChrome*` in the suite's TEMP.
 - Partly removed `fp-render-*` folders seen in the temp folder in normal use. Killing the
   browser's process tree is then the next step.
+
+## Amendment, 2026-12-25 - what a page has the browser save or store stays in the folder, and is bounded
+
+Fable's review, 2026-12-24, F-64. The profile this decision gives the browser said nothing of downloads, and Chromium
+saves a page's file in the user's own Downloads folder whatever profile it runs on. So a page that went on to an
+attachment left a file there, under the name its server gave. A page that was itself a file left the browser waiting for
+a page until its deadline, and the run said "did not finish rendering". And nothing bounded what a page stores in the
+profile: IndexedDB took 1 GiB in one render, all the probe asked for.
+
+1. **The profile refuses every download** (`makeProfile`). Its `Default/Preferences` set `download_restrictions` to 3, which
+   the DownloadRestrictions policy names "Block all downloads", and name a download folder beside the profile, for a
+   browser that reads only that.
+2. **Without that profile nothing is rendered** (`EPROFILE`). This replaces decision 1's "A render is never refused for
+   it": a temp folder that takes no folder had left the browser on a profile of its own, and its downloads the user's.
+3. **A render whose folder passes 512 MiB is ended** (`EFBIG`). The guard child looks once a second. The pages rendered for
+   this amendment left 6 to 11 MB.
+4. **A page that is a file ends its render and is named** (`EDOWNLOAD`). Headless Chromium says on stderr that it gave the
+   page's load up, "Page load failed: net::ERR_ABORTED", within a second of the request, and then waits for a page until it
+   is killed. The guard child takes the page's answer from the net log, which can lag some seconds, and ends the render. A
+   body that is not text is refused in ADR-0105's words, which stand. Any other is called a download, by its type and its
+   attachment header, and the refusal names the keyless route, which reads the response.
+
+Run with Chrome 154 and Edge 154 on Windows 11, headless, on pages of the probe's own at 127.0.0.1. A navigation, a click, a
+frame, a blob, a window and a print saved nothing, and those pages were captured. An attachment, a ZIP, a CSV, an endless
+file, a redirect to one, and text/plain that holds a NUL were named some seconds after they were asked for.
+
+Pinned with a stand-in browser in `test/browser-guard.test.mjs` and `test/browser-transport.test.mjs`, and by a LIVE test,
+which looks at the profile with the stand-in before a real browser is given one.
+
+Rejected:
+
+- **The download folder alone** (the review's fix). The file is then written while the page runs, up to the bound.
+- **DownloadRestrictions as a policy.** A policy is the machine's own, and would reach the user's own browser.
+- **`Browser.setDownloadBehavior` over DevTools.** A second connection to the browser, for what a file says.
+- **A list of the types Chromium saves.** It goes stale, and then ends the render of a page that a later Chromium shows. A
+  file known by its bytes alone is on no list. The browser's own word covers both.
+
+Consequences: a page that has the browser store more than the bound in one render is refused. Where a Chromium says
+that line in other words, a file takes the whole deadline, as before. Chrome 154 prints a page that sent it a file and
+then sometimes stays until it is killed: 5 of 18 renders on this profile, 9 of 12 on the old one. Such a page is kept,
+as partial, as it was. A policy of the machine on downloads outranks a profile's preferences, and a browser with a temp
+folder of its own, as one packaged as a snap has, sees neither the profile nor the log (neither was tried). The two
+refusals are new: the freeze (ADR-0117) is lifted for them by the owner's decision of 2026-12-24
+(`fetchproof-audit-rest-owner-decisions.md`). Revisit when a Chromium saves a page's file on this profile.

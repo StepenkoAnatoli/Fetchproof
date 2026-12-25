@@ -354,7 +354,7 @@ async function callTool(message, deps) {
       const queries = queriesInput({ queries: args.queries ?? [], urls: args.urls ?? [] });
       if (queries.error) return ok(message.id, { isError: true, content: [text(redact(`${queries.error}. urls takes page addresses starting with https://`))] });
       const keyed = keyShapedInput([...['topic', 'prior', 'prefer', 'client_ref'].map((key) => [key, args[key]]),
-        ...['queries', 'urls'].flatMap((key) => (args[key] ?? []).map((value, i) => [`${key}[${i}]`, value]))]);
+        ...['queries', 'urls'].flatMap((key) => (args[key] ?? []).map((value, i) => [`${key}[${i}]`, value]))], heldKeys(deps.env));
       if (keyed) return ok(message.id, { isError: true, content: [text(redact(`${keyed.error}\n\nfix: ${keyed.remedy}`))] });
       const started = await deps.dispatch({
         repository: args.repository,

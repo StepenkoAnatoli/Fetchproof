@@ -16,9 +16,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { PATHS, exists, presence, readText, readFileState, readTextOrAbsent, writeText, ensureDir, readJson, nowIso, parseJson, homeDir, shownPath, isInside, askingGit, envWithout, ownIndex, PATHSPEC_SWITCHES, REPOSITORY_NAMES, repositoryChosenBy } from './core.mjs';
+import { PATHS, exists, presence, readText, readFileState, readTextOrAbsent, writeText, ensureDir, readJson, nowIso, parseJson, jsonFault, homeDir, shownPath, isInside, askingGit, envWithout, ownIndex, PATHSPEC_SWITCHES, REPOSITORY_NAMES, repositoryChosenBy } from './core.mjs';
 
-import { kitCommand } from './core.mjs';
 // ---------------------------------------------------------------- anchors (ADR-0012)
 
 /**
@@ -279,8 +278,12 @@ function shape(raw) {
     // Present: taken as typed, or resolved to the restrictive mode and named (ADR-0121).
     settings.editGate.mode = postureKey('editGate.mode', raw.editGate.mode, (v) => EDIT_GATE_MODES.includes(v), DEFAULTS.editGate.mode);
     if (raw.claudeGate !== undefined) retired.push('claudeGate');
-  } else if (EDIT_GATE_MODES.includes(raw.claudeGate)) { settings.editGate.mode = raw.claudeGate; retired.push('claudeGate'); }
-  else if (raw.claudeGate !== undefined) retired.push('claudeGate');
+  } else if (raw.claudeGate !== undefined) {
+    // Read as the key that replaced it is: `"claudeGate": "hard_block"` had read as `ask`, with nothing named (Fable's review,
+    // 2026-12-24, F-86; ADR-0121).
+    settings.editGate.mode = postureKey('editGate.mode', raw.claudeGate, (v) => EDIT_GATE_MODES.includes(v), DEFAULTS.editGate.mode);
+    retired.push('claudeGate');
+  }
   // A key nothing reads: `failopen` and `evidence_policy` left a machine its operator had made strict on the defaults, and doctor
   // said READY (the review from six points of view, 2026-12-24, F-7; ADR-0180). A name that starts with no letter - `//`, `_note`,
   // `$schema` - is a note in a file that takes no comments.
@@ -338,9 +341,30 @@ function fileVersion(file) {
  */
 function refreshSnapshot(file, text, versionBeforeRead) {
   const snapshot = lastGoodPath(file);
-  if (readText(snapshot) === text) return;
+  if (readText(snapshot) === text && (process.platform === 'win32' || privateMode(snapshot, file) === modeOf(snapshot))) return;
   if (versionBeforeRead === null || fileVersion(file) !== versionBeforeRead) return;
-  try { writeText(snapshot, text); } catch { /* snapshot is best-effort */ }
+  try { writeText(snapshot, text, { mode: privateMode(snapshot, file) }); } catch { /* snapshot is best-effort */ }
+}
+
+/**
+ * The mode a file that can hold a key is written with: this user's alone where the kit makes it, else the one it has, which the
+ * operator may have set. The config's snapshot, given `beside` it, is open to nobody the config is not. A new file took the umask's
+ * mode, so a config of 0600 had a copy every account could read, key and all, from the first command that read it (Fable's review,
+ * 2026-12-24, F-26 and F-72; ADR-0303). On Windows the folder's permissions decide, and a mode says nothing of who reads.
+ */
+function privateMode(file, beside = null) {
+  return modeOf(file) & (beside === null ? 0o777 : modeOf(beside) | 0o600);
+}
+const modeOf = (file) => { try { return fs.statSync(file).mode & 0o777; } catch { return 0o600; } };
+
+/**
+ * The object a machine file's text holds, `{ raw }`, or `{ problem }`, what is wrong with it: where it stops parsing, or what it
+ * parses to. None of the text is repeated, as the config can hold a key (`jsonFault`).
+ */
+function objectIn(text) {
+  let raw;
+  try { raw = parseJson(text); } catch { return { problem: `does not parse (${jsonFault(text)})` }; }
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? { raw } : { problem: `is ${jsonKind(raw)}, not an object` };
 }
 
 /** What a parsed config is when it is not an object, for the error that says so. */
@@ -398,13 +422,11 @@ export function readMachineConfig(env = process.env, { refreshLastGood = true } 
   try {
     if (!seen.present) throw Object.assign(new Error(seen.error.code ?? seen.error.message), { code: 'CONFIG-NOT-SEEN' });
     if (read.absent || read.unreadable) throw Object.assign(new Error(read.unreadable ?? 'cannot be read (ENOENT)'), { code: 'CONFIG-NOT-READ', notFile: Boolean(read.notFile) });
-    const raw = parseJson(text ?? '');
     // JSON that parses to something other than an object is no config the kit can read
     // (#310). It was shaped as `{}` and reported readable - `[1,2]` or `"hello"` was a
     // fail-open collector - while the hook's reader, which wants a `{`, failed it closed.
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-      throw Object.assign(new Error(`${jsonKind(raw)}, not an object`), { code: 'CONFIG-NOT-OBJECT' });
-    }
+    const { raw, problem } = objectIn(text ?? '');
+    if (problem) throw new Error(problem);
     const { settings, retired, illTyped, unknown } = shape(raw);
     if (refreshLastGood) refreshSnapshot(file, text, versionBeforeRead);
     return { settings, state: 'readable', source: file, error: null, retiredKeys: retired, illTypedKeys: illTyped, unknownKeys: unknown };
@@ -416,8 +438,7 @@ export function readMachineConfig(env = process.env, { refreshLastGood = true } 
     // `unread`: the file is there and its reading was refused; `notFile`: something other than a file is at the name.
     const unseen = err.code === 'CONFIG-NOT-SEEN';
     const kind = unseen ? { unseen } : err.code !== 'CONFIG-NOT-READ' ? {} : err.notFile ? { notFile: true } : { unread: true };
-    const problem = err.code === 'CONFIG-NOT-OBJECT' ? `is ${err.message}`
-      : unseen ? `cannot be looked at (${err.message})` : err.code === 'CONFIG-NOT-READ' ? err.message : `does not parse (${err.message})`;
+    const problem = unseen ? `cannot be looked at (${err.message})` : err.message;
     const snapshot = readJson(lastGoodPath(file), null);
     if (snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot)) {
       const { settings, retired, illTyped, unknown } = shape(snapshot);
@@ -453,12 +474,13 @@ export function loadConfig(env = process.env, { refreshLastGood = true } = {}) {
 /**
  * Writing drops retired keys, so the migration happens through normal use.
  *
- * The config, and the last-good snapshot where the config does not parse, are each read once, and one that is there
- * and cannot be read is refused, `FILE_UNREADABLE`, with nothing written (`readTextOrAbsent`, ADR-0252). Read as the
- * empty text, a reading another program refused for a moment did not parse: the save was written from the snapshot,
- * losing what the operator had written since a reader last refreshed it, and with the snapshot refused too or not
- * there, `--role` - the remedy CONFIG-UNREADABLE names, "does not parse", of a file that parses - wrote the role alone
- * over every other setting (found sweeping ADR-0252's class again, 2026-11-10).
+ * The config is read once, and one that is there and cannot be read is refused, `FILE_UNREADABLE`, with nothing written
+ * (`readTextOrAbsent`, ADR-0252). Read as the empty text, a reading another program refused for a moment did not parse, and
+ * the save wrote over settings it had not seen (found sweeping ADR-0252's class again, 2026-11-10). And one that is read and
+ * does not parse, or is no object, is refused too, `CONFIG-UNREADABLE`, whatever is saved: the save was written from the
+ * last-good snapshot, or with none `--role` alone, over what the operator had typed - a builder that was strict and
+ * fail-closed, one trailing comma in its config, became a fail-open collector, and nothing was said (Fable's review,
+ * 2026-12-24, F-16; ADR-0303).
  *
  * `dryRun` reads and decides as the save does - refusing what it would refuse - and writes nothing: install-hooks'
  * preview answers what its save would (round 5 of the phase-2 review of the locks, 2026-11-13, F3).
@@ -466,35 +488,20 @@ export function loadConfig(env = process.env, { refreshLastGood = true } = {}) {
 export function saveConfig(patch, env = process.env, { dryRun = false } = {}) {
   const file = configPath(env);
   const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-  const rawFrom = (text) => {
-    const raw = parseJson(text ?? '');
-    if (!object(raw)) throw new Error('config must be a JSON object');
-    return raw;
-  };
-  let current = {};
-  const own = readTextOrAbsent(file, null);
-  if (own !== null) {
-    try { current = rawFrom(own); }
-    catch {
-      const held = readTextOrAbsent(lastGoodPath(file), null);
-      try { current = rawFrom(held); }
-      catch {
-        if (!Object.hasOwn(patch, 'role') || !ROLES.includes(patch.role)) {
-          throw Object.assign(new Error(`machine config ${file} does not parse as a JSON object; repair it or declare the role with --role collector|builder before saving`), {
-            code: 'CONFIG-UNREADABLE',
-          });
-        }
-      }
-    }
+  const { raw, problem } = objectIn(readTextOrAbsent(file, '{}'));
+  if (problem) {
+    const kept = exists(lastGoodPath(file)) ? `; ${path.basename(lastGoodPath(file))} beside it holds the last one that parsed` : '';
+    throw Object.assign(new Error(`the machine config ${file} ${problem}, and a save would write over what it holds. Nothing was saved: repair it, then run again${kept}.`), { code: 'CONFIG-UNREADABLE' });
   }
+  let current = raw;
   // Save declarations, not the resolved role/posture. A typo remains available for
   // doctor to name until the operator patches that field. Only the existing retired
   // spelling is migrated here; it must keep its mode when its old key is dropped. An `editGate` that is no object
   // holds the edit gate at the restrictive mode, whatever the retired key says (`shape`): a save of another key of
   // it writes that mode down, so that `--approve on` does not relax the gate (ADR-0298).
   const flat = current.editGate !== undefined && !object(current.editGate);
-  if (!flat && current.editGate?.mode === undefined && EDIT_GATE_MODES.includes(current.claudeGate)) {
-    current = { ...current, editGate: { ...(object(current.editGate) ? current.editGate : {}), mode: current.claudeGate } };
+  if (!flat && current.editGate?.mode === undefined && current.claudeGate !== undefined) {
+    current = { ...current, editGate: { ...current.editGate, mode: shape(current).settings.editGate.mode } };
   }
   const next = {
     ...current,
@@ -506,8 +513,9 @@ export function saveConfig(patch, env = process.env, { dryRun = false } = {}) {
   for (const retired of Object.keys(RETIRED_CONFIG_KEYS)) delete next[retired];
   if (dryRun) return next;
   ensureDir(path.dirname(file));
-  writeText(file, `${JSON.stringify(next, null, 2)}\n`);
-  writeText(lastGoodPath(file), `${JSON.stringify(next, null, 2)}\n`);
+  const text = `${JSON.stringify(next, null, 2)}\n`;
+  writeText(file, text, { mode: privateMode(file) });
+  writeText(lastGoodPath(file), text, { mode: privateMode(lastGoodPath(file), file) });
   return next;
 }
 
@@ -584,18 +592,19 @@ export function collectionPolicy(env = process.env) {
   }
   if (role === 'unknown') {
     // Not a default and not a guess: the machine's role could not be established, so the
-    // metered, credit-spending half of the kit stays shut until somebody says which it is.
+    // metered, credit-spending half of the kit stays shut until somebody says which it is. The remedy is the file's repair: it
+    // named `install-hooks.mjs --role collector|builder` too, an agent's next step as above, and pasted into a shell that ran
+    // `--role collector` (Fable's review, 2026-12-24, F-30; ADR-0303).
     return {
       role,
       mayCollect: false,
       reason: read.resolvedFrom === 'fallback-closed'
         ? `this machine's role cannot be established: ${read.source} ${read.problem} and ${read.unseen || read.unread ? 'no last-good snapshot beside it can be read' : 'there is no last-good snapshot'}`
         : `this machine's ${read.resolvedFrom === 'snapshot' ? `last-good snapshot (${read.snapshotSource})` : 'config'} names a role the kit does not know ("${readJson(read.snapshotSource ?? read.source, {})?.role ?? 'unreadable value'}")`,
-      // A config the filesystem would not show, one this user may not read and a folder at its name are neither repaired
-      // nor declared into where they are (doctor's fixes, ADR-0234).
-      remedy: read.resolvedFrom === 'fallback-closed' && (read.unseen || read.unread || read.notFile)
-        ? `${read.unseen ? UNSEEN_CONFIG_FIX : read.unread ? UNREAD_CONFIG_FIX : NOT_A_FILE_CONFIG_FIX}; then declare the role, if that file does not: ${kitCommand('install-hooks.mjs', '--role collector|builder')}`
-        : `repair the config, or declare the role: ${kitCommand('install-hooks.mjs', '--role collector|builder')}`,
+      // A config the filesystem would not show, one this user may not read and a folder at its name are not repaired
+      // where they are (doctor's fixes, ADR-0234).
+      remedy: `${read.unseen ? UNSEEN_CONFIG_FIX : read.unread ? UNREAD_CONFIG_FIX : read.notFile ? NOT_A_FILE_CONFIG_FIX : `repair ${read.source}`}`
+        + ' - its "role", collector or builder, is the operator\'s declaration, not a step of this task',
     };
   }
   return { role, mayCollect: true, reason: '', remedy: '' };
@@ -881,14 +890,7 @@ export function readInstallState(env = process.env, { strict = false } = {}) {
  */
 function installStateValue(file, text) {
   if (text === null) return null;
-  let raw;
-  let problem = '';
-  try {
-    raw = parseJson(text);
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) problem = `is ${jsonKind(raw)}, not an object`;
-  } catch (err) {
-    problem = `does not parse (${err.message})`;
-  }
+  const { raw, problem } = objectIn(text);
   if (!problem) return raw;
   // Moved aside, the state's projects and skill hashes are forgotten; the hooks folder is not, since git records it too
   // and the installer takes git's record where the state holds none over the kit's own gate. "Which forgets what it
@@ -950,12 +952,15 @@ const compared = (p) => p.split(path.sep).join('/').normalize('NFC').toLowerCase
  * Where a write to `file` lands, every link followed, and the folder it lands in; or null where that cannot be told - a link that names
  * nothing, a folder this user may not search, a file with a second name (a hard link), and on Windows a path on no drive letter, whose
  * share can be a folder of this machine, or one that Windows reads as another: a colon in a name, a dot or a space at its end.
+ *
+ * `unsure` answers of these what can be said - what a link that names nothing would make, the name Windows opens - and null only of a
+ * folder this user may not search. It is what a refusal asks, which a link that a clone carries must not pass; an approval asks without.
  */
-function landsAt(file) {
-  const told = (p) => process.platform !== 'win32' || /^[a-z]:(?:[/](?:[^/:]*[^/:. ])?)*$/.test(compared(p));
+export function landsAt(file, { unsure = false, links = 40 } = {}) {
+  const told = (p) => unsure || process.platform !== 'win32' || /^[a-z]:(?:[/](?:[^/:]*[^/:. ])?)*$/.test(compared(p));
   if (!told(file)) return null;
   const below = [];
-  for (let at = file; ; at = path.dirname(at)) {
+  for (let at = unsure ? asWindowsOpens(file) : file; ; at = path.dirname(at)) {
     try {
       fs.lstatSync(at);
     } catch (err) {
@@ -966,12 +971,24 @@ function landsAt(file) {
     try {
       const real = fs.realpathSync.native(at);
       const stat = fs.statSync(real);
-      if (!told(real) || (stat.isFile() && stat.nlink > 1)) return null;
+      if (!told(real) || (!unsure && stat.isFile() && stat.nlink > 1)) return null;
       return { at: path.join(real, ...below), folder: stat.isDirectory() ? real : path.dirname(real) };
     } catch {
-      return null;
+      if (!unsure || links === 0) return null;
+      // A link that names nothing: a write makes what it names. What is no link is a folder this user may not search.
+      try {
+        const named = path.resolve(fs.realpathSync.native(path.dirname(at)), fs.readlinkSync(at));
+        return landsAt(path.join(named, ...below), { unsure, links: links - 1 });
+      } catch { return null; }
     }
   }
+}
+
+/** The path Windows opens for `p`: in each name no stream, which begins at a colon, and no dot or space at its end. */
+function asWindowsOpens(p) {
+  if (process.platform !== 'win32') return p;
+  const { root } = path.parse(p);
+  return path.join(root, ...p.slice(root.length).split(path.sep).map((name) => name.replace(/:.*$/, '').replace(/[. ]+$/, '')));
 }
 
 /**

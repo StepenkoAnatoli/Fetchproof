@@ -582,6 +582,9 @@ test('fetch_corpus refuses a share or a device path, and collect what begins lik
     const said = await refusal('collect', { repository: 'o/r', topic: 't', [key]: value });
     assert.ok(said.startsWith(`${name} holds text shaped like a key (`) && /ends? without a package/.test(said) && said.includes('address without it') && !said.includes(shaped), said);
   }
+  // And a key the server holds, whatever its shape (Fable's review, 2026-12-24, F-62; ADR-0306).
+  const holding = deps({ env: { ...TOKEN_ENV, SERPAPI_API_KEY: 'a1b2c3d4'.repeat(8) }, dispatch: async () => assert.fail('a run was dispatched') });
+  assert.match((await handle(call('collect', { repository: 'o/r', topic: `limits of ${'a1b2c3d4'.repeat(8)}` }), holding)).result.content[0].text, /^topic holds the value of SERPAPI_API_KEY, a key this machine holds: /);
   const dashes = deps({ dispatch: async ({ inputs }) => { assert.equal(inputs.prior, '- a list, or a -- in the middle'); return { workflowRunId: 7, runUrl: null, htmlUrl: null }; } });
   assert.notEqual((await handle(call('collect', { repository: 'o/r', topic: '-1 degrees', prior: '- a list, or a -- in the middle' }), dashes)).result.isError, true);
 });

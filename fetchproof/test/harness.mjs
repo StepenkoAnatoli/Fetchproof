@@ -23,7 +23,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createEmptyProject, scaffoldProject, KIT_ROOT } from '../lib/scaffold.mjs';
 import { appendFetch, entryHash } from '../lib/provenance.mjs';
 import { writeRaw } from '../lib/collect.mjs';
-import { PATHS, resolve, writeText, appendLine, today, tempBase, kitCommand, askingGit, removeTree, WINDOWS_DEVICE_NAME } from '../lib/core.mjs';
+import { PATHS, resolve, writeText, appendLine, today, tempBase, kitCommand, askingGit, removeTree, isInside, WINDOWS_DEVICE_NAME } from '../lib/core.mjs';
 /** The rule for a temp folder whose path Git's own shell can misread: the kit's, as the commit gate asks it of its scratch too. */
 export { gitsShellMisreads } from '../lib/core.mjs';
 import { checkPython } from '../lib/runtime.mjs';
@@ -398,10 +398,18 @@ export function dominantFailureCause({ failures = 0, errorCodes = [] } = {}) {
   return { code: top.code, count: top.count, share };
 }
 
+/** The test `runPending` is running, by its label; null before the first. */
+export const testUnderWay = () => underWay;
+let underWay = null;
+
 /**
  * Runs every queued test, awaiting each. Returns the failure count and, since 2026-10-04
  * (break-test pass 5), the failing tests' labels: a count cannot show one test starting to
  * fail while another starts to pass, and the result file CI publishes carried only the count.
+ *
+ * An error no test awaited - a promise it left behind, a throw in its timer - fails the test under way, and one that comes after
+ * the last fails the run: the first ended it with node's stack, no test named and no result file, and the second was never seen,
+ * "all tests passed" (Fable's review, 2026-12-24, F-126; ADR-0120, amended). So a test is judged one turn of the loop after it ends.
  */
 export async function runPending({ log = (line) => process.stdout.write(`${line}\n`) } = {}) {
   let failures = 0;
@@ -409,31 +417,50 @@ export async function runPending({ log = (line) => process.stdout.write(`${line}
   const failed = [];
   const unsupported = [];
   const codes = new Map();
+  const fail = (label, err) => {
+    failures += 1;
+    failed.push(label);
+    const code = errorCodeOf(err);
+    if (code) codes.set(code, (codes.get(code) ?? 0) + 1);
+    log(`FAIL  ${label}\n        ${String(err?.message ?? err).split('\n').join('\n        ')}`);
+  };
+  const strays = [];
+  const stray = (err) => { strays.push(new Error(`an error no test awaited, left behind here or by a test before: ${err?.message ?? err}`)); };
+  process.on('unhandledRejection', stray);
+  process.on('uncaughtException', stray);
   for (const entry of pending.splice(0)) {
     const label = entry.file ? `${entry.file} > ${entry.name}` : entry.name;
-    let settled;
+    underWay = label;
+    const errors = [];
     try {
-      settled = entry.fn();
+      const settled = entry.fn();
       // A timed-out test's promise is swallowed, so its late rejection cannot crash the
       // runner over a test already judged and attributed.
       if (settled && typeof settled.then === 'function') settled.catch(() => {});
       await watchdog(label, Promise.resolve(settled), entry.periods);
+    } catch (err) {
+      errors.push(err);
+    }
+    await new Promise((done) => { setImmediate(done); });
+    const [err] = errors;
+    if (err instanceof Unsupported && !strays.length) {
+      // Reported separately from a product assertion failure, and still blocking.
+      unsupported.push({ label, code: err.code, reason: err.reason });
+      log(`UNSUP ${label}\n        ${err.code}: ${err.reason}`);
+      continue;
+    }
+    errors.push(...strays.splice(0));
+    if (errors.length) fail(label, errors.find((one) => !(one instanceof Unsupported)));
+    else {
       passed += 1;
       log(`ok    ${label}`);
-    } catch (err) {
-      if (err instanceof Unsupported) {
-        // Reported separately from a product assertion failure, and still blocking.
-        unsupported.push({ label, code: err.code, reason: err.reason });
-        log(`UNSUP ${label}\n        ${err.code}: ${err.reason}`);
-        continue;
-      }
-      failures += 1;
-      failed.push(label);
-      const code = errorCodeOf(err);
-      if (code) codes.set(code, (codes.get(code) ?? 0) + 1);
-      log(`FAIL  ${label}\n        ${String(err.message).split('\n').join('\n        ')}`);
     }
   }
+  underWay = 'after the last test';
+  await new Promise((done) => { setTimeout(done, 50); });
+  if (strays.length) fail(underWay, strays[0]);
+  process.off('unhandledRejection', stray);
+  process.off('uncaughtException', stray);
   return {
     failures, failed, passed, unsupported, blocking: failures + unsupported.length,
     errorCodes: [...codes].map(([code, count]) => ({ code, count })).sort((a, b) => b.count - a.count),
@@ -565,10 +592,9 @@ export function scratchBase() {
 
   const repoRoot = path.resolve(KIT_ROOT, '..');
   const asked = tempBase();
-  const rel = path.relative(systemName(repoRoot), systemName(asked));
-  const insideRepo = rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  const [repo, at] = [systemName(repoRoot), systemName(asked)];
 
-  if (!insideRepo) {
+  if (path.relative(repo, at) !== '' && !isInside(repo, at)) {
     scratchRoot = asked;
     return asked;
   }

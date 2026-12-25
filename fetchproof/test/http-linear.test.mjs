@@ -215,6 +215,23 @@ test('the timing check reports a shape only when a measurement taken again, seco
 // ~200 ms run is preempted all the way through, so CPU contention inflated exactly the ratio under
 // test: 8.2x of 9 in CI (2026-10-01), then 24-40x of 24 on correct code with six busy loops on two
 // cores (break-test PR #182, 1 to 3 runs in 10-12 red).
+// Fable's review, 2026-12-24, F-63: what the bounded search answers, past its bound too. A block that lies in the kept part is never searched
+// for; one outside it is left out by a word the kept part has not; and one the kept part holds as text, a notice said twice, is kept as long
+// as searches are left, and counts as left out after them.
+test('a page of many small blocks loses none it keeps, and each that is not shown to be kept counts as left out', () => {
+  const blocks = (n, text) => Array.from({ length: n }, (_, i) => `<div>${text(i)}</div>`).join('');
+  const inside = linear.mainContent(`${'w '.repeat(500)}${blocks(500, (i) => `one two three four w${i}`)}`);
+  assert.deepEqual([inside.basis, inside.dropped.length], ['densest', 0]);
+  const kept = `<div>${'a rule of the kept part that is said here, '.repeat(200)}</div>`;
+  const beside = (n, text) => linear.mainContent(`${kept}${blocks(n, text)}`).dropped.length;
+  assert.equal(beside(500, (i) => `a rule of the page about w${i}`), 500);
+  assert.equal(beside(20, () => 'rule of the kept part that is said here, a rule'), 0);
+  assert.equal(beside(20, () => 'ule of the kept part that is said here, a rul'), 0, 'its text is in the kept part, cut inside a word');
+  assert.equal(beside(20, () => 'said is that part kept the of rule a'), 20, 'the words are there, the text is not');
+  const many = beside(500, () => 'rule of the kept part that is said here, a rule');
+  assert.ok(many > 0 && many < 500, `${many} of 500 counted as left out`);
+});
+
 test('extraction time grows linearly with a page of unclosed tags, not quadratically', () => {
   const shapes = {
     'unclosed <div>': (n) => '<div>word '.repeat(n),
@@ -283,6 +300,13 @@ test('extraction time grows linearly with a page of unclosed tags, not quadratic
     // where it ends. Here each tag follows a `<!--` that ends at its '>', with no `-->` anywhere:
     // that none follows is remembered, and searched for again from each comment, it read 7.7-8.0x.
     'an unterminated <!-- with a ">" before each tag': (n) => '<!-- x> <b class="a">w '.repeat(n / 4),
+    // Fable's review, 2026-12-24, F-63: each block was searched for in the kept part from its start, and the words of the longest
+    // <main> were counted again for each other one. The third is what those searches cost now: blocks outside the kept part that
+    // hold none but its words, which its place and its words do not answer. Without the bound on them it reads as the first did.
+    // On a fraction of n, for a red to answer in a minute.
+    'short blocks, each a word of its own, after a long text': (n) => `${'w '.repeat(2.5 * n)}${Array.from({ length: n / 32 }, (_, i) => `<div>w${i}</div>`).join('')}`,
+    'one long <main>, then short ones': (n) => `<main>${'word '.repeat(n / 2)}</main>${`<main>${'word '.repeat(100)}</main>`.repeat(n / 200)}`,
+    'short blocks of the kept part\'s words, outside it': (n) => `<div>${'one two three four five six '.repeat(n / 4)}</div>${'<div>six five four three two one</div>'.repeat(n / 16)}`,
   };
   const { slow } = superlinearShapes(shapes, { bound: 4 });
   assert.deepEqual(slow, [], `extraction is superlinear:\n  ${slow.join('\n  ')}`);

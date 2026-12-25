@@ -1,7 +1,8 @@
 # ADR-0184 - A commit that removes HEAD's evidence is judged, unless its project goes whole
 
 - **Date:** 2026-10-19
-- **Status:** accepted; amended 2026-10-20 by check (c) of the 2026-10-19 review (F2): the top
+- **Status:** accepted; amended by ADR-0182 on 2026-12-25 (below a gated top level the hook now judges the evidence, and
+  a move with the old `research/` left still blocks, as nothing else there is judged); amended 2026-10-20 by check (c) of the 2026-10-19 review (F2): the top
   level's evidence moved whole below it is a move, not judged where it was - and by check (e)
   (E1, E2): a move takes the top level's `research/` out of the index whole, and one that leaves
   it on disk blocks until it goes

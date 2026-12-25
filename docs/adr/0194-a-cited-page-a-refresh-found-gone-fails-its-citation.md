@@ -1,6 +1,6 @@
 # ADR-0194 — A cited page that a refresh found gone fails its citation
 
-- **Date:** 2026-10-25 (amended 2026-12-24, below)
+- **Date:** 2026-10-25 (amended 2026-12-24 and 2026-12-25, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/checks.mjs` (`evidence-supersession`, the new failure
   `cites-gone-page`), the new `fetchproof/lib/fetch-failure.mjs` (the failure classifier, moved
@@ -173,3 +173,10 @@ found the page gone, not the last entry.
 
 The collector's `recentlyGone` still reads the last entry, on purpose: after a 404 and then a 503 it asks the page again,
 and that is how the state ends. No citation of the 45 corpora moves. A correction of an existing check, so no new rule.
+
+## Amendment, 2026-12-25 - a route says that it was rate limited, the page's words do not
+
+`isRateLimited`, which decision 6 moved here, looked for "rate limit exceeded" in the whole of a failure, the page's own title
+included. So a 404 under that title was no gone page, and its citation passed (Fable's review, 2026-12-24, F-130). It is gone:
+a 404 or 410 is read first, whatever the page says of itself. ADR-0174's amendment of the same day has the rule. No ledger of
+the 45 corpora holds such a failure.

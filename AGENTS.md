@@ -147,7 +147,8 @@ Two things this rule exists to prevent, both of which have already happened once
   be cited, it belongs in a nested project.
 - **Do not cite this repository's preflight as validation for a nested one.** The root
   verdict judges the root corpus. A nested project is verified with its own directory as
-  the working directory, and nothing else counts.
+  the working directory, and nothing else counts. Of a nested project a commit touches, the
+  commit gate asks only that its evidence is whole (ADR-0182).
 
 ## Resuming after an interruption: resume, do not restart
 

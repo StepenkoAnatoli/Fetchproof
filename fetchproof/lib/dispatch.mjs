@@ -24,7 +24,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { writeBytes, tempBase, removeTree, compareText, PATHS } from './core.mjs';
-import { fetchFailure } from './runtime.mjs';
+import { fetchFailure, keyIn } from './runtime.mjs';
 import { openZip, ZipError, ZIP_LIMITS } from './artifact-zip.mjs';
 import { validateArtifact, credentialsIn, MANIFEST_PATH } from './artifact-validator.mjs';
 import { readVariable, unfilledReference } from './machine.mjs';
@@ -120,8 +120,18 @@ export function queriesInput({ queries = [], urls = [] } = {}) {
  * PRIOR.md, the reference in README-FIRST.md - so the run paid for its pages and then ended without a package (the review
  * from six points of view, 2026-12-24, F-19; ADR-0301). An input is named by its place, and an address by its host and path
  * too where those hold no such text, which is never quoted.
+ *
+ * And one holds a key this machine holds (`heldKeys`, which the caller reads), of whatever shape: SerpAPI's has none, and what a run is
+ * given stands on its page (`keyIn`; ADR-0306).
  */
-export function keyShapedInput(inputs) {
+export function keyShapedInput(inputs, heldKeys = []) {
+  const held = inputs.map(([name, text]) => [name, keyIn(text, heldKeys)]).filter(([, key]) => key);
+  if (held.length) {
+    return {
+      error: `${held.map(([name, key]) => `${name} holds the value of ${key.name}, a key this machine holds`).join('; ')}: whoever can read the collector repository can read what its runs are given`,
+      remedy: 'leave that text out',
+    };
+  }
   const shapes = (text) => credentialsIn([[`project/${PATHS.plan}`, text]]).map((found) => found.pattern).join(', ');
   const named = inputs.map(([name, text]) => [name, String(text ?? '')]).filter(([, text]) => shapes(text)).map(([name, text]) => {
     const at = /^\s*https?:[\\/]*(?:[^\\/?#]*@)?([^?#\s]*)/i.exec(text)?.[1] ?? '';

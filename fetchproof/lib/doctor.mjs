@@ -86,7 +86,7 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
           ? f('critical', 'machine-config', `${read.source} ${read.problem}, where the config file should be. ${resolution}`, NOT_A_FILE_CONFIG_FIX)
           : f('critical', 'machine-config',
             `${read.source} exists and ${read.problem}. ${resolution}`,
-            'repair or delete the config file; the kit keeps a <config>.last-good snapshot beside it'));
+            `repair ${read.source}${read.resolvedFrom === 'snapshot' ? `; ${read.snapshotSource} holds the last one that parsed` : ''}`));
   } else {
     out.push(f('pass', 'machine-config', `${read.state} (${read.source}); posture: ${post.failOpen ? 'fail-open' : 'fail-closed'}`));
   }
@@ -486,13 +486,13 @@ export function gateHealth(root, { env = process.env, gitPaths: given = {}, reco
       // git runs it (#309): at the repository's top level. Below it, the gate judges a staged
       // path by its nearest project - its research/DISCOVERY.md tracked or staged, with
       // research/raw/ or the contract new-project rendered (ADR-0182) - unless the top level is
-      // itself gated, and then its verdict is the one asked, never this project's. doctor said a
-      // bare pass from packages/a.
+      // itself gated, and then its verdict is the one asked, and this project's evidence is judged
+      // for its integrity alone. doctor said a bare pass from packages/a.
       const below = isGated(root) ? topLevelAbove(root, gitPaths) : null;
       const rootState = below ? gatedState(below) : null;
       if (below && rootState.gated) {
         out.push(f('warn', 'gate-commit',
-          `${global} (pre-commit ${state.mode.reason}) - but this project is below the repository root (${below}), where git runs the commit gate, and that root is itself a gated project: the commit gate judges every staged path by the root's verdict, never by this project's`));
+          `${global} (pre-commit ${state.mode.reason}) - but this project is below the repository root (${below}), where git runs the commit gate, and that root is itself a gated project: the commit gate judges every staged path by the root's verdict, and of this project asks only that its evidence is whole`));
       } else if (below && rootState.gated === null) {
         // The commit gate cannot tell whether that root is gated, and hands every commit there to
         // the machine's posture (ADR-0214); doctor said it judged this project (ADR-0235).
@@ -561,8 +561,8 @@ export function gateHealth(root, { env = process.env, gitPaths: given = {}, reco
       'git config --global --unset fetchproof.previousHooksPath'));
   } else if (handOn.state === 'missing') {
     out.push(f('warn', 'gate-hand-on',
-      `the hooks folder the install replaced, ${handOn.previous}, no longer exists - the hooks hand on to nothing there`,
-      'git config --global --unset fetchproof.previousHooksPath'));
+      `the hooks folder the install replaced, ${handOn.previous}, is not there - the hooks hand on to nothing until it is`,
+      'correct fetchproof.previousHooksPath in git\'s global config, or if those hooks are gone for good: git config --global --unset fetchproof.previousHooksPath'));
   }
 
   const runtime = runtimePaths(env);

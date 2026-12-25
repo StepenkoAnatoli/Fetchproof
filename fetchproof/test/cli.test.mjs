@@ -617,6 +617,32 @@ test('a search the kit refuses for its text is named to be reworded, under no co
   assert.doesNotMatch(second.out, /cannot be asked/, second.all);
 });
 
+// Fable's review, 2026-12-24, F-62 (ADR-0306), on the shipped commands: a plan's query and address, and the topic phase 0 maps, reached
+// the CLI's command line, the map, the ledger and the terminal with the key in them, the dry run's preview too.
+test('a key this machine holds, in a plan or a topic, reaches no provider, no file and no line of output', () => {
+  const account = countingAccount();
+  const env = { ...account.env, FIRECRAWL_API_KEY: FAKE_KEY };
+  const plan = { topic: 'held keys', depth: 'probe', maxScrapes: 2, refreshDays: 30, limit: 4, perQuery: 1, prefer: [], queries: [], urls: [] };
+  const words = (where) => `${where} holds the value of FIRECRAWL_API_KEY, a key this machine holds: nothing is sent`;
+  for (const [command, flags, own, where] of [
+    ['research.mjs', ['--transport', 'firecrawl-cli'], { queries: [{ q: `why does ${FAKE_KEY} fail`, why: 'U-1' }, { q: 'rate limits', why: 'U-1' }] }, 'queries[0]'],
+    ['research.mjs', ['--transport', 'firecrawl-cli', '--dry-run'], { urls: [`https://docs.example.com/?k=${FAKE_KEY}`] }, 'urls[0]'],
+    ['decompose.mjs', ['--transport', 'firecrawl-cli', '--topic', `limits of ${FAKE_KEY}`], { topic: 'Untitled topic' }, '--topic'],
+    ['decompose.mjs', ['--dry-run'], { topic: `limits of ${FAKE_KEY}` }, 'the topic in research/plan.json'],
+  ]) {
+    const root = project('held keys');
+    fs.writeFileSync(path.join(root, 'research', 'plan.json'), JSON.stringify({ ...plan, ...own }));
+    const before = fs.readdirSync(root, { recursive: true }).length;
+    const r = run(command, flags, { root, env });
+    assert.equal(r.status, 2, r.all);
+    assert.ok(r.err.includes(words(where)) && !r.all.includes(FAKE_KEY), r.all);
+    assert.doesNotMatch(r.out, /phase 0: draft/, 'the help stands under the refusal, and its last line is what auto-collect records');
+    assert.equal(fs.readdirSync(root, { recursive: true }).length, before, 'a file was written');
+    assert.ok(!fs.readFileSync(path.join(root, 'research', 'MAP.md'), 'utf8').includes(FAKE_KEY));
+  }
+  assert.deepEqual(account.asked(), [], 'a provider was asked');
+});
+
 // Round 5 (2026-12-24), finding 5: `--fallback` moves the searches of the account that ran dry, and the stopped run said "its searches
 // go to http-keyless" of one left on the provider the operator had chosen, which is asked again. The address is a dead port.
 test('a stopped run does not send the searches of another provider to http-keyless with the pages', () => {
@@ -1741,6 +1767,9 @@ test('collect-remote --json refuses a bad flag value or an unknown flag with a J
   const topic = run('collect-remote.mjs', ['--json', '--repository', 'o/r', '--topic', `limits of AKIA${'Q'.repeat(16)}`], { root: project() });
   assert.deepEqual([topic.status, JSON.parse(topic.out).code, topic.all.includes('AKIA')], [3, 'BAD_FLAG', false], topic.all);
   assert.match(JSON.parse(topic.out).error, /^--topic holds text shaped like a key \(aws-access-key-id\): /);
+  // A key this machine holds is refused whatever its shape (Fable's review, 2026-12-24, F-62; ADR-0306).
+  const holding = run('collect-remote.mjs', ['--json', '--repository', 'o/r', '--topic', `limits of ${FAKE_KEY}`], { root: project(), env: { SERPAPI_API_KEY: FAKE_KEY } });
+  assert.match(JSON.parse(holding.out).error, /^--topic holds the value of SERPAPI_API_KEY, a key this machine holds: /, holding.all);
   // A refusal names a stray argument, and a token pasted as one is redacted, in either mode.
   const secret = `github_pat_${'A1b2C3d4E5'.repeat(4)}`;
   for (const mode of [[], ['--json']]) {
@@ -2042,10 +2071,16 @@ test('install\'s next steps name the kit it installed, not the download it ran f
 
 // ADR-0050: a path with a space is double-quoted as it is, never JSON-escaped. JSON.stringify
 // doubled every backslash of a Windows path: "C:\\Users\\John Smith\\...".
-test('a printed command quotes a path with a space plainly, on Windows too', () => {
+test('a printed command quotes a path some shell would not take bare, plainly, on Windows too', () => {
   assert.equal(spellCommand('C:\\Users\\John Smith\\.agents\\fetchproof\\bin\\doctor.mjs'),
     'node "C:\\Users\\John Smith\\.agents\\fetchproof\\bin\\doctor.mjs"');
   assert.equal(spellCommand('/opt/kit/bin/doctor.mjs', '--help'), 'node /opt/kit/bin/doctor.mjs --help');
+  // Bare only where every shell takes it so. An apostrophe opened a string in PowerShell and sh, `&` and `;` ended the command, and
+  // Git Bash, the shell an agent has on Windows, dropped each backslash (Fable's review, 2026-12-24, F-85; ADR-0050, amended).
+  for (const folder of ["C:\\Users\\O'Brien", 'C:\\Users\\Ann', '/home/a&b', '/home/a(b)', '/home/a;b', '/home/a*b', '/home/~b', '/home/añb', '/home/#b']) {
+    assert.equal(spellCommand(`${folder}/doctor.mjs`), `node "${folder}/doctor.mjs"`, folder);
+  }
+  for (const folder of ['/home/ann.b_c-d', 'C:/kit', 'fetchproof/bin']) assert.equal(spellCommand(`${folder}/doctor.mjs`), `node ${folder}/doctor.mjs`, folder);
 });
 
 // A file written into a project travels, so it cannot name this machine's absolute path. When
@@ -2075,6 +2110,10 @@ test('a kit inside the project it writes into is spelled from the project root',
   const elsewhere = tempDir('fp-elsewhere-');
   assert.equal(documentCommand('brief.mjs', '', { root: elsewhere, home: tempDir('fp-home-') }),
     spellCommand(path.join(KIT_ROOT, 'bin', 'brief.mjs')));
+  // One inside it, in a folder some shell would not take bare, is quoted as every printed path is (Fable's review, 2026-12-24, F-85).
+  const vendored = path.join(elsewhere, 'a&b', 'fetchproof');
+  fs.mkdirSync(vendored, { recursive: true });
+  assert.equal(documentCommand('brief.mjs', '', { kit: vendored, root: elsewhere, home: tempDir('fp-home-') }), 'node "a&b/fetchproof/bin/brief.mjs"');
 });
 
 test('every command the kit tells you to run, runs from where you are', () => {
@@ -2155,6 +2194,9 @@ test('a flag given a bad value, or none, is refused before anything runs', () =>
     ['install-hooks.mjs', ['--dry-run', '--role'], /--role needs a value/],
     ['install-hooks.mjs', ['--dry-run', '--approve', 'true'], /--approve must be one of on, off/],
     ['install-hooks.mjs', ['--dry-run', '--approve'], /--approve needs a value/],
+    // Two flags of which one was dropped, or both done where one was asked, in silence, exit 0 (Fable's review, 2026-12-24, F-84).
+    ...[['git-only', 'edit-only'], ['git-only', 'mode', 'off'], ['fail-open', 'fail-closed'], ['uninstall', 'git-only'], ['uninstall', 'edit-only'], ['uninstall', 'mode', 'off']]
+      .map(([one, other, ...value]) => ['install-hooks.mjs', ['--dry-run', `--${other}`, ...value, `--${one}`], new RegExp(`^--${one} and --${other} cannot be given together`)]),
     ['new-project.mjs', [path.join(tempDir('fp-value-np-'), 'p'), '--topic'], /--topic needs a value/],
     ['evidence-context.mjs', ['--all', '--limit', 'abc'], /--limit must be a whole number/],
     ['evidence-context.mjs', ['--unknown'], /--unknown needs a value/],

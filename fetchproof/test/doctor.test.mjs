@@ -297,7 +297,11 @@ test('searches set to a Firecrawl CLI that cannot search are no pass, and no lin
       assert.equal(cli.at(-1).severity, role === 'collector' ? 'info' : 'pass', cli.at(-1).detail);
       for (const f of cli) assert.doesNotMatch(f.detail, /does not need it/, role);
     }
-    assert.deepEqual([READY, STOPPED].map((probe) => health(pinned, probe).line.severity), ['pass', 'pass'], role);
+    assert.equal(health(pinned, READY).line.severity, 'pass', role);
+    // One that did not answer is unknown, and nothing is spent on an unknown state (Fable's review, 2026-12-24, F-129).
+    const unknown = health(pinned, STOPPED).line;
+    assert.equal(unknown.severity, 'info', `${role}: ${unknown.detail}`);
+    assert.match(unknown.detail, refusing);
     const typed = health({ role, transport: 'http-keyless', searchTransport: 'searxng', searxngUrl: 'localhost:8080' }, ABSENT);
     assert.equal(typed.line.severity, 'info', typed.line.detail);
     assert.match(typed.line.detail, /^searxng was selected by machine config, but SEARXNG_URL\/searxngUrl must be an http\(s\) URL; got "localhost:8080"\./);
@@ -314,12 +318,17 @@ test('the role and its consequence are reported on every run', () => {
 
 test('an unreadable machine config is a blocking CRITICAL that names the resolved posture', () => {
   const { env, configFile } = machine({});
-  writeText(configFile, '{"failOpen": fal');
+  writeText(configFile, '{"serpapiKey": unquoted0123');
   const findings = machineHealth({ env, probe: READY });
   const finding = find(findings, 'machine-config');
   assert.equal(finding.severity, 'critical');
-  assert.match(finding.detail, /does not parse/);
+  assert.match(finding.detail, /does not parse \(at line 1, column 16\)/);
   assert.match(finding.detail, /fail-CLOSED/);
+  // None of the file's text: JSON.parse's words quoted the start of the key (Fable's review, 2026-12-24, F-80). And no fix that
+  // loses it, or that a shell reads as two commands (F-16, F-30).
+  assert.ok(findings.every((f) => !`${f.detail} ${f.fix ?? ''}`.includes('unq')), JSON.stringify(findings));
+  assert.equal(finding.fix, `repair ${configFile}`);
+  assert.doesNotMatch(find(findings, 'machine-role').fix, /[|]|--role/);
 });
 
 // #310: JSON that parses to a non-object is unreadable, and doctor does not say it does not parse.
@@ -972,7 +981,7 @@ test('installEditGate writes exactly one registration, pointing at the current h
 test('a registration at a RETIRED name is REPLACED, not doubled, and the repair is reported', () => {
   const { env, settingsFile } = machine({
     settings: {
-      hooks: { PreToolUse: [{ matcher: MATCHER, hooks: [{ type: 'command', command: `node "/old/kit/${RETIRED_EDIT_GATE_HOOKS[0]}"` }] }] },
+      hooks: { PreToolUse: [{ matcher: MATCHER, hooks: [{ type: 'command', command: `node "/old/fetchproof/${RETIRED_EDIT_GATE_HOOKS[0]}"` }] }] },
     },
   });
   assert.equal(settingsState({ env, kitHome: KIT_ROOT }), 'retired', 'an un-upgraded machine reads as repairable, not healthy or broken');
@@ -1010,11 +1019,63 @@ test("the operator's OTHER hooks and unknown keys survive the write", () => {
 });
 
 test('a settings file the installer does not recognise is REFUSED, never rewritten', () => {
-  const { env, settingsFile } = machine({ settings: '[[[ not settings at all' });
-  const result = installEditGate({ kitHome: KIT_ROOT, env });
-  assert.equal(result.ok, false);
-  assert.match(result.reason, /does not recognise/);
-  assert.equal(readText(settingsFile), '[[[ not settings at all', 'the file is untouched');
+  // Its `env` can hold a key, so the refusal names the place of the fault and none of the text (Fable's review, 2026-12-24, F-80).
+  for (const [text, at] of [['[[[ not settings at all', 'at line 1, column 5'], ['{\n  "env": { "PROVIDER_API_KEY": unquoted0123 }\n}\n', 'at line 2, column 32']]) {
+    const { env, settingsFile } = machine({ settings: text });
+    const result = installEditGate({ kitHome: KIT_ROOT, env });
+    assert.equal(result.ok, false);
+    assert.ok(result.reason.startsWith(`${settingsFile} is in a state the installer does not recognise (it does not parse (${at})) - `), result.reason);
+    assert.doesNotMatch(JSON.stringify(result), /unq|not settings/);
+    assert.equal(readText(settingsFile), text, 'the file is untouched');
+  }
+});
+
+// Fable's review (2026-12-24), F-90: every hook named hooks/edit-gate.mjs was taken for the kit's. A user's own, in ~/.claude/hooks, was
+// taken out by an install and by an uninstall with nothing printed, and an entry that lists no hook went with it. Out goes the kit's
+// alone - at the deployed path, in a folder named fetchproof whatever its letter case, or by what the file says it is - each one
+// that is not this install's own is named, and so is one that is left (ADR-0063, amended).
+test("the installer takes out the kit's own edit hook alone, wherever it is registered, and names what it takes out and what it leaves", () => {
+  const { dir, env, settingsFile } = machine();
+  const own = path.join(dir, '.claude', 'hooks', 'edit-gate.mjs');
+  writeText(own, '#!/usr/bin/env node\n// a formatter of the operator\'s own\n');
+  const elsewhere = path.join(dir, 'a checkout', EDIT_GATE_HOOK);
+  writeText(elsewhere, readText(path.join(KIT_ROOT, EDIT_GATE_HOOK)));
+  const gone = `/gone/Fetchproof/${RETIRED_EDIT_GATE_HOOKS[1]}`;
+  const run = (command) => ({ type: 'command', command });
+  const theirs = [{ matcher: 'Write', hooks: [run(`node "${own}"`), run('node /theirs.mjs')] }, { matcher: 'Edit' }];
+  const only = (PreToolUse) => writeText(settingsFile, JSON.stringify({ hooks: { PreToolUse } }));
+  only(theirs);
+  assert.equal(settingsState({ env, kitHome: KIT_ROOT }), 'none', "a hook of the operator's own read as this gate");
+  only([...theirs, { matcher: MATCHER, hooks: [run(`node "${elsewhere}"`), run(`node '${gone}'`)] }]);
+  assert.equal(settingsState({ env, kitHome: KIT_ROOT }), 'foreign');
+  if (process.platform !== 'win32') fs.chmodSync(settingsFile, 0o600);
+  const entries = () => readJson(settingsFile).hooks.PreToolUse;
+  for (const [label, act] of [['a dry run', () => installEditGate({ kitHome: KIT_ROOT, env, dryRun: true })], ['the install', () => installEditGate({ kitHome: KIT_ROOT, env })]]) {
+    const result = act();
+    assert.equal(result.ok, true, result.reason);
+    assert.equal(result.note, `replaced 2 registration(s) of the kit's hook at another path, or at a name it no longer has: ${elsewhere}, ${gone}`, label);
+    assert.ok(result.left.startsWith(`left 1 registration(s) of a hook that has the gate's name and is not known for the kit's: ${own} - `) && result.left.endsWith(`take it out of ${settingsFile}`), `${label}: ${result.left}`);
+  }
+  assert.deepEqual(entries().slice(0, 2), theirs);
+  assert.equal(entries().length, 3);
+  assert.equal(settingsState({ env, kitHome: KIT_ROOT }), 'current');
+  // The copy it keeps of the file is as closed as the file: its `env` can hold a key.
+  const backup = fs.readdirSync(dir).find((name) => name.startsWith('settings.json.bak-'));
+  if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(dir, backup)).mode & 0o777, 0o600);
+  const again = installEditGate({ kitHome: KIT_ROOT, env });
+  assert.deepEqual([again.note, entries().length], ['', 3], 'an install over itself');
+  const removed = removeEditGate({ kitHome: KIT_ROOT, env });
+  assert.deepEqual([removed.removed, removed.left.includes(own), entries()], [1, true, theirs]);
+  // And the command prints both, installing and uninstalling.
+  only([...theirs, { matcher: MATCHER, hooks: [run(`node "${elsewhere}"`)] }]);
+  const left = "\\n {2}left 1 registration\\(s\\) of a hook that has the gate's name";
+  for (const [flag, before] of [['--edit-only', "\\n {2}replaced 1 registration\\(s\\) of the kit's hook at another path.*"], ['--uninstall', 'edit gate: would remove 1 registration\\(s\\)']]) {
+    const cli = spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'install-hooks.mjs'), flag, '--dry-run'], {
+      cwd: dir, env: { ...env, HOME: dir, USERPROFILE: dir, FETCHPROOF_HOME: KIT_ROOT, GIT_CONFIG_GLOBAL: path.join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' }, encoding: 'utf8', timeout: 60_000, windowsHide: true,
+    });
+    assert.equal(cli.status, 0, cli.stdout + cli.stderr);
+    assert.match(cli.stdout, new RegExp(before + left), flag);
+  }
 });
 
 // Found 2026-09-30, break-test. The settings file belongs to the RUNTIME, so the shape of
@@ -1062,12 +1123,8 @@ test('a PreToolUse node of the wrong type is REFUSED by name, not thrown at', ()
 
 // The shapes the walkers DO handle, asserted beside the refusals so a guard that refused
 // everything would fail here rather than passing vacuously. An entry with no `hooks` key
-// and an empty list are both the documented shape.
-//
-// The two entries that carry NO hooks are dropped by the write, as they always were
-// (`if (hooks.length) kept.push(...)`): a registration with nothing in it gates nothing.
-// What this asserts is that the one that carries a real command survives, and that the
-// unknown top-level keys survive with it.
+// and an empty list are both the documented shape. The two entries that carry no hooks were
+// dropped by the write; they are the operator's, and stay (Fable's review, 2026-12-24, F-90).
 test('the shapes the installer does walk still install, and the operator keeps their entries', () => {
   const { env, settingsFile } = machine({
     settings: {
@@ -1084,9 +1141,9 @@ test('the shapes the installer does walk still install, and the operator keeps t
   const result = installEditGate({ kitHome: KIT_ROOT, env });
   assert.equal(result.ok, true, result.reason);
   const hooks = readJson(settingsFile).hooks.PreToolUse;
-  assert.equal(hooks.length, 2, "the operator's real hook and ours; the two that gate nothing are dropped");
+  assert.deepEqual(hooks.slice(0, 3), [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'node /theirs.mjs' }] }, { matcher: 'Edit' }, { matcher: 'Write', hooks: [] }]);
+  assert.equal(hooks.length, 4);
   assert.equal(readJson(settingsFile).model, 'keep-me');
-  assert.ok(hooks.some((e) => e.matcher === 'Bash' && e.hooks[0].command === 'node /theirs.mjs'));
   assert.equal(settingsState({ env, kitHome: KIT_ROOT }), 'current');
 });
 
@@ -1149,7 +1206,7 @@ test('a dry run reports the refusal the real run would give, not a promise it wo
 test('removeEditGate takes out a retired entry too', () => {
   const { env, settingsFile } = machine({
     settings: { hooks: { PreToolUse: [
-      { matcher: MATCHER, hooks: [{ type: 'command', command: `node "/old/${RETIRED_EDIT_GATE_HOOKS[0]}"` }] },
+      { matcher: MATCHER, hooks: [{ type: 'command', command: `node "/old/fetchproof/${RETIRED_EDIT_GATE_HOOKS[0]}"` }] },
       { matcher: 'Bash', hooks: [{ type: 'command', command: 'node /theirs.mjs' }] },
     ] } },
   });
@@ -2046,7 +2103,7 @@ test('doctor inside a bound project compares the project\'s copy and names it wh
 // --- a registration must point at the DEPLOYED kit, not merely name the hook ------
 
 test('a registration naming our hook in SOMEBODY ELSE\'S tree is foreign, not current', () => {
-  const foreignKit = tempDir('fetchproof-foreign-');
+  const foreignKit = path.join(tempDir('fetchproof-foreign-'), 'fetchproof');
   writeText(path.join(foreignKit, 'hooks', 'edit-gate.mjs'), '// another checkout entirely\n');
   const { env } = machine({
     settings: { hooks: { PreToolUse: [{ matcher: MATCHER, hooks: [{ type: 'command', command: `node "${path.join(foreignKit, 'hooks', 'edit-gate.mjs')}"` }] }] } },
@@ -2075,7 +2132,7 @@ test('a registration pointing at the deployed kit is current', () => {
 
 test('doctor reports foreign and dangling as BLOCKERS, with the repair', async () => {
   const { runDoctor } = await import('../lib/doctor.mjs');
-  const foreignKit = tempDir('fetchproof-foreign2-');
+  const foreignKit = path.join(tempDir('fetchproof-foreign2-'), 'fetchproof');
   writeText(path.join(foreignKit, 'hooks', 'edit-gate.mjs'), '// elsewhere\n');
   const { env } = machine({
     settings: { hooks: { PreToolUse: [{ matcher: MATCHER, hooks: [{ type: 'command', command: `node "${path.join(foreignKit, 'hooks', 'edit-gate.mjs')}"` }] }] } },
@@ -2093,6 +2150,9 @@ test('registeredPath reads the path out of a command, quoted or bare', async () 
   assert.equal(registeredPath('node "C:/a b/fetchproof/hooks/edit-gate.mjs"'), 'C:/a b/fetchproof/hooks/edit-gate.mjs');
   assert.equal(registeredPath('node /opt/kit/hooks/edit-gate.mjs'), '/opt/kit/hooks/edit-gate.mjs');
   assert.equal(registeredPath('node /opt/kit/hooks/other.mjs'), '');
+  // The hook's own path, whatever stands before it, and under a retired name too.
+  assert.equal(registeredPath('"C:/Program Files/nodejs/node.exe" "C:/a b/fetchproof/hooks/edit-gate.mjs" --x'), 'C:/a b/fetchproof/hooks/edit-gate.mjs');
+  assert.equal(registeredPath(`node '/opt/kit/${RETIRED_EDIT_GATE_HOOKS[0]}'`), `/opt/kit/${RETIRED_EDIT_GATE_HOOKS[0]}`);
 });
 
 // ---------------------------------------------------------------- the Node this machine runs
@@ -2557,12 +2617,73 @@ test('install-hooks records the hooks folder it replaced where the hooks can rea
   removeCommitGate({ env, gitPaths });
   assert.equal(get('fetchproof.previousHooksPath'), '', 'uninstall left the record behind');
   assert.equal(get('core.hooksPath'), '/opt/myhooks');
+  // A folder set since the last install is the one the next replaces: it said "(was /opt/others)" and recorded the first again, so
+  // the hooks went on handing on to that one and the uninstall restored it (Fable's review, 2026-12-24, F-27; ADR-0112, amended).
+  assert.equal(installCommitGate({ kitHome: KIT_ROOT, env, gitPaths }).ok, true);
+  spawnSync('git', ['config', '--global', 'core.hooksPath', '/opt/others'], { env: gitPaths.env });
+  assert.equal(installCommitGate({ kitHome: KIT_ROOT, env, gitPaths }).previous, '/opt/others');
+  assert.deepEqual([get('fetchproof.previousHooksPath'), readJson(env.FETCHPROOF_INSTALL_STATE).previousHooksPath], ['/opt/others', '/opt/others']);
+  removeCommitGate({ env, gitPaths });
+  assert.equal(get('core.hooksPath'), '/opt/others');
 
   const fresh = machine();
   const freshPaths = { env: { ...process.env, GIT_CONFIG_GLOBAL: path.join(fresh.dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' } };
   assert.equal(installCommitGate({ kitHome: KIT_ROOT, env: fresh.env, gitPaths: freshPaths }).ok, true);
   assert.equal(spawnSync('git', ['config', '--global', '--get', 'fetchproof.previousHooksPath'], { env: freshPaths.env, encoding: 'utf8' }).stdout.trim(), '',
     'a machine with no hooks folder before the kit got a record of one');
+});
+
+// Fable's review (2026-12-24), F-87: of a replaced hooks folder that is gone doctor says to unset git's record, and the next install wrote
+// it back from the install state: the warning returned, and an uninstall restored the folder that is gone. What the operator had
+// corrected in git was written over the same way. Git's record, which the hooks read, counts first; the state's while its folder is
+// there. A folder that is only away is dropped by neither (ADR-0112, amended).
+test("an install keeps git's record of the hooks folder it replaced, and writes back none that is gone", () => {
+  requireGit('the recorded previous hooks folder');
+  const { dir, env } = machine({ settings: {} });
+  const gitPaths = { cwd: dir, env: { ...process.env, HOME: dir, GIT_CONFIG_GLOBAL: path.join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' } };
+  const git = (...args) => spawnSync('git', ['config', '--global', ...args], { env: gitPaths.env, encoding: 'utf8' }).stdout.trim();
+  const key = 'fetchproof.previousHooksPath';
+  const recorded = (kitHome = KIT_ROOT) => {
+    const done = installCommitGate({ kitHome, env, gitPaths, cwd: dir });
+    assert.equal(done.ok, true, done.reason);
+    return [git('--get', key), readJson(env.FETCHPROOF_INSTALL_STATE).previousHooksPath];
+  };
+  const project = makeProject();
+  const warning = () => find(gateHealth(project, { env, gitPaths: { ...gitPaths, cwd: project }, record: false }), 'gate-hand-on');
+  const folder = (name) => { writeText(path.join(dir, name, 'pre-commit'), '#!/bin/sh\n# husky\n'); return path.join(dir, name).split(path.sep).join('/'); };
+  const [first, second] = [folder('first'), folder('second')];
+  git('core.hooksPath', first);
+  assert.deepEqual(recorded(), [first, first]);
+  fs.renameSync(first, `${first}.away`);
+  assert.deepEqual(recorded(), [first, first], 'a folder that is only away was dropped');
+  assert.match(warning().detail, /^the hooks folder the install replaced, .*first, is not there - the hooks hand on to nothing until it is$/);
+  fs.renameSync(`${first}.away`, first);
+  git(key, second);
+  const restored = () => removeCommitGate({ kitHome: KIT_ROOT, env, gitPaths, dryRun: true }).restored;
+  assert.equal(restored(), second, "an uninstall restores the folder before the operator's correction");
+  assert.deepEqual(recorded(), [second, second], "the operator's correction was written over");
+  // Gone for good: doctor's own step, and it lasts.
+  fs.renameSync(second, `${second}.gone`);
+  const step = warning().fix.match(/: git (config --global --unset \S+)$/)?.[1].split(' ');
+  assert.equal(spawnSync('git', step, { env: gitPaths.env }).status, 0);
+  assert.equal(restored(), null, 'an uninstall before the next install restores a folder that is gone');
+  assert.deepEqual([recorded(), warning()], [['', null], undefined], 'the next install wrote back a folder that is gone');
+  removeCommitGate({ kitHome: KIT_ROOT, env, gitPaths });
+  assert.equal(git('--get', 'core.hooksPath'), '');
+  // With no gate installed a record in git is a leftover: git runs no hooks folder, so this install replaces none.
+  git(key, folder('left'));
+  assert.deepEqual(recorded(), ['', null]);
+  // The kit moved, and its old home is gone: the hooks folder there is the kit's own, not one it replaced. And a folder is kept as it
+  // was typed, and looked for where git reads it.
+  const old = path.join(dir, 'old', 'fetchproof');
+  writeText(path.join(old, 'githooks', 'pre-commit'), readText(path.join(KIT_ROOT, 'githooks', 'pre-commit')));
+  folder('third');
+  git('core.hooksPath', '~/third');
+  assert.deepEqual(recorded(old), ['~/third', '~/third']);
+  fs.rmSync(old, { recursive: true });
+  assert.deepEqual(recorded(), ['~/third', '~/third'], "the kit's old home was recorded as the folder replaced");
+  git('--unset', key);
+  assert.deepEqual(recorded(), ['~/third', '~/third'], 'a folder that is there was not written back');
 });
 
 // Found sweeping ADR-0252's class again (2026-11-10): the installer read its install state with a reader that answered
@@ -2738,6 +2859,7 @@ test('install-hooks does not record, or resurrect, a hand-on to another copy of 
     set(gitPaths, 'fetchproof.previousHooksPath', old);
     writeInstallState({ kitHome: KIT_ROOT, hooksPath: path.join(KIT_ROOT, 'githooks'), previousHooksPath: old }, env);
     spawnSync('git', ['config', '--global', '--unset', 'fetchproof.previousHooksPath'], { env: gitPaths.env });
+    assert.equal(removeCommitGate({ kitHome: KIT_ROOT, env, gitPaths, dryRun: true }).restored, null, 'an uninstall restores the old kit\'s gate');
 
     assert.equal(installCommitGate({ kitHome: KIT_ROOT, env, gitPaths, cwd: dir }).ok, true);
     assert.equal(get(gitPaths, 'fetchproof.previousHooksPath'), '', 'the next install wrote the old kit\'s folder back into git config');

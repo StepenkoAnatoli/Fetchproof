@@ -1873,6 +1873,12 @@ test('two subdomains of one company are one voice; two owners on one platform ar
   assert.equal(siteOf('https://api.example.co.uk/x'), 'example.co.uk');
   assert.notEqual(siteOf('https://alice.github.io/a'), siteOf('https://bob.github.io/b'));
   assert.notEqual(siteOf('https://firecrawl.dev/'), siteOf('https://serpapi.com/'));
+  // A port is no part of a site, and an address is one whole: http://1.2.3.4:8080 was the site "3.4", so one host was two voices and
+  // two addresses ending alike were one (Fable's review, 2026-12-24, F-86).
+  for (const [url, site] of [['http://1.2.3.4:8080/', '1.2.3.4'], ['http://1.2.3.4/', '1.2.3.4'], ['http://9.9.3.4:8080/', '9.9.3.4'], ['http://localhost:3000/a', 'localhost'],
+    ['https://docs.example.com:8443/', 'example.com'], ['https://docs.example.co.uk.:8443/', 'example.co.uk'], ['http://[2001:db8::1]:8080/', '[2001:db8::1]'], ['http://[2001:db8::1]/', '[2001:db8::1]']]) {
+    assert.equal(siteOf(url), site, url);
+  }
 });
 
 // Found 2026-10-01 (break-test, PR #188): `findings.push(...check.run(...))` passes every
@@ -2042,6 +2048,16 @@ test('cites-gone-page: a 410 in the keyless wording, by another transport than t
   assert.match(gone[0].detail, /found the page gone \(HTTP 410\)/);
 });
 
+// Fable's review, 2026-12-24, F-130: "rate limit exceeded" was looked for in the whole recorded text, which quotes the page's own
+// title, so a page that answered 404 under that title was a rate limit and never gone. The status is read, and the route says a limit.
+test('cites-gone-page: a 404 is gone whatever the page says of itself, a rate limit included', () => {
+  for (const answer of [transportError('HTTP 404 - the server said: "rate limit exceeded, retry after 30s"'), errorPage(404, 'Rate limit exceeded')]) {
+    const dir = makePassingProject();
+    refreshAnswered(dir, answer);
+    assert.deepEqual(goneFindings(dir).map((f) => f.status), [404], JSON.stringify(readCorpus(dir).ledger.entries.at(-1).error));
+  }
+});
+
 test('cites-gone-page: a refresh asked under another spelling of the URL is the same page, by urlKey', () => {
   const dir = makePassingProject();
   refreshAnswered(dir, errorPage(404), { url: 'http://www.example.invalid/docs/limits/#reading' });
@@ -2066,8 +2082,7 @@ test('cites-gone-page: a busy server, a standing refusal, a rate limit or the ki
     'a standing 403': errorPage(403, 'Forbidden'),
     'a 401': errorPage(401, 'Unauthorized'),
     'a 429': errorPage(429, 'Too Many Requests'),
-    'GitHub\'s rate-limited 403': transportError('HTTP 403 - the server said: "API rate limit exceeded for 203.0.113.9"'),
-    'a 404 worded as a rate limit': transportError('HTTP 404 - the server said: "rate limit exceeded, retry after 30s"'),
+    'GitHub\'s rate-limited 403': transportError('HTTP 403 - rate limited, x-ratelimit-remaining is 0 - the server said: "API rate limit exceeded for 203.0.113.9"'),
     'a timeout': transportError('the page did not answer within 60 s'),
     'an unanchored 404': transportError('404 not found'),
     // FAILED_STATUS is anchored: "HTTP 404" quoted inside other text is not the page's answer

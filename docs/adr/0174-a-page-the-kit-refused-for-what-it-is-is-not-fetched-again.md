@@ -138,3 +138,22 @@ would fetch it again for nothing. Consequences: a text/html page the keyless rou
 the browser route's next run, where it had been turned away for 30 days; recorded refusals are unchanged, and
 preflight's verdicts do not move. Revisit when the browser route is seen to keep such a page wrong, or a label other
 than text/html is seen to reach Chromium's HTML parser unsniffed.
+
+## Amendment, 2026-12-25 - a rate limit is what the route calls one
+
+Fable's review, 2026-12-24, F-130. "A failure whose text reads as a rate limit is not standing" was asked of the page's
+words too. A 404 titled "Rate limit exceeded" was waited on for a minute a try, never remembered, and never gone for the
+gate (ADR-0194). A page that answered 500 under such a title was waited on as well.
+
+1. **The keyless and the browser route say it themselves**, right after the status: `HTTP 403 - rate limited, ...`. They
+   read the server's headers (`asksToWait`): a 429; a 403 with `Retry-After` or `x-ratelimit-remaining: 0`, as GitHub
+   documents its own (`docs/decisions/2026-10-02-github-plain-fetch-refusal`, E-02); a 503 with `Retry-After` is waited for
+   and is no rate limit. A page's words are quoted after that and read by nobody.
+2. **A 403 the route calls rate limited is not remembered. Any other 403 is**, for the route that asked.
+3. **The Firecrawl CLI's own words are read as before** (`rateLimitWaitMs`): the CLI has no other way to say it.
+
+Rejected: **waiting until `x-ratelimit-reset`.** It can be an hour away, and the wait for one page is capped at a minute a
+try. **Reading the older ledgers' words.** They cannot be told from a page's.
+
+Consequences: a 403 that an older kit recorded with GitHub's words, "API rate limit exceeded", now stands for its route
+until the refresh window has passed, or `--force`. No verdict of the 45 corpora moves.

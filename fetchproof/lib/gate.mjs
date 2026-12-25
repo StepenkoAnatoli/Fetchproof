@@ -190,8 +190,9 @@ function contractOnDisk(file) {
 }
 
 /**
- * The gated projects a commit's staged paths belong to, when the top level the hook runs at
- * is not one (#309): each path goes to its NEAREST project below `top` (`isProjectBelowTop`),
+ * The projects below the top level the hook runs at that a commit's staged paths belong to (#309),
+ * judged whole where the top level is not gated and for their evidence's integrity where it is
+ * (ADR-0182): each path goes to its NEAREST project below `top` (`isProjectBelowTop`),
  * and keeps its path relative to that project. A path under no project is in no group. Not a
  * search: the directories asked about are the staged paths' own parents, remembered per
  * directory. `contracts` - the directories whose research/DISCOVERY.md the index tracks
@@ -477,6 +478,9 @@ function runnerSaid(file) {
  * The runner's exit code is read with the gate's own definition of red: an unsupported test
  * (no Chromium, no Python - ADR-0108) is not red, so the run is given the local opt-in. The
  * budget is `suiteBudgetMs()`: the operator's gate timeout, when set, governs it (ADR-0142).
+ *
+ * `exit` is how the process ended, and says so where the file says otherwise: the status was never read, so a runner that wrote a
+ * green file and was then killed was green (Fable's review, 2026-12-24, F-125; ADR-0120, amended).
  */
 export function runSuiteHere(root, { timeout = suiteBudgetMs() } = {}) {
   const resultFile = path.join(tempBase(), `fp-suite-${process.pid}-${Date.now()}.json`);
@@ -510,7 +514,8 @@ export function runSuiteHere(root, { timeout = suiteBudgetMs() } = {}) {
     });
     if (run.error?.code === 'ETIMEDOUT') return { timedOut: true, seconds: Math.round(timeout / 100) / 10 };
     const result = readJson(resultFile);
-    if (result && typeof result === 'object') return result;
+    const ended = run.status ?? run.signal;
+    if (result && typeof result === 'object') return { ...result, exit: result.exit === ended ? ended : `${ended}, while its result says ${JSON.stringify(result.exit)}` };
     const said = runnerSaid(wordsFile);
     return said ? { noResult: true, said } : null;
   } catch {
@@ -767,7 +772,8 @@ function suiteFailureIdentifiers(failed) {
   return `; failing tests: ${shown.join('; ')}${labels.length > 5 ? `; ${labels.length - 5} more identifiers omitted` : ''}`;
 }
 
-export function suiteBreach(root, stagedPaths, { top = null, run = () => runSuiteOnCommit(root, { top }), announce = null } = {}) {
+/** The suite rule's block, or null: no suite is owed, or it is green. `unrun` is then given the count of tests this host could not run. */
+export function suiteBreach(root, stagedPaths, { top = null, run = () => runSuiteOnCommit(root, { top }), announce = null, unrun = null } = {}) {
   if (!suiteOwed(root, stagedPaths)) return null;
   const fix = `make the suite green (node ${KIT_DIR}/bin/selftest.mjs), then commit again; git commit --no-verify overrides, and records nothing - say so in your reply`;
   // Called right before the run, so what a caller says about the suite running is true.
@@ -794,10 +800,15 @@ export function suiteBreach(root, stagedPaths, { top = null, run = () => runSuit
       fix: `if the suite is only slow on this host, time a run (node ${KIT_DIR}/bin/selftest.mjs prints its seconds, and names a test that hangs) and set FETCHPROOF_GATE_TIMEOUT to twice that plus ${GATE_REST_S} for the commit (in sh: FETCHPROOF_GATE_TIMEOUT=<seconds> git commit ...) - the hook's watchdog; the suite gets it less ${GATE_REST_S} s, or half of one under ${2 * GATE_REST_S} s (ADR-0142); git commit --no-verify overrides, and records nothing - say so in your reply`,
     };
   }
-  const failures = Number(result.failures) || 0;
+  // A result that counts no test is no green one: `{}`, `[]`, a count written as text and `passed: 0` each had been
+  // (Fable's review, 2026-12-24, F-125; ADR-0120, amended).
+  const { passed, failures } = result;
+  if (![passed, failures].every(Number.isInteger) || passed + failures < 1) {
+    return { rule: SUITE_RULE, detail: `the suite was run and its result counts no test (passed: ${JSON.stringify(passed)}, failures: ${JSON.stringify(failures)}) - a suite that ran nothing is not green`, fix };
+  }
   const unsupported = Number(result.unsupported) || 0;
   if (failures > 0) {
-    const red = `the suite is red: ${failures} failed, ${Number(result.passed) || 0} passed${unsupported ? `, ${unsupported} unsupported` : ''}${suiteFailureIdentifiers(result.failed)} - a red suite stops work (ADR-0120)`;
+    const red = `the suite is red: ${failures} failed, ${passed} passed${unsupported ? `, ${unsupported} unsupported` : ''}${suiteFailureIdentifiers(result.failed)} - a red suite stops work (ADR-0120)`;
     if (result.misreadIn) {
       return {
         rule: SUITE_RULE,
@@ -811,7 +822,7 @@ export function suiteBreach(root, stagedPaths, { top = null, run = () => runSuit
   // set (ADR-0108), or its own last check (the README's test count against the run), which exits 1 with no test failed.
   // Of the first the gate had said "every test passed", and named the count (the phase-2 review of the tests and harness,
   // round 6, 2026-12-23, finding 1). The runner's output names what to fix.
-  const exit = result.exit === undefined ? 0 : Number(result.exit);
+  const { exit = 0 } = result;
   if (exit !== 0) {
     if (unsupported && Number(result.blocking) > 0) {
       return {
@@ -830,6 +841,7 @@ export function suiteBreach(root, stagedPaths, { top = null, run = () => runSuit
       fix: 'stage nothing while the commit\'s suite runs, then commit again; git commit --no-verify overrides, and records nothing - say so in your reply',
     };
   }
+  if (unrun && unsupported) unrun(unsupported);
   return null;
 }
 
@@ -986,6 +998,9 @@ function gitCapture(args, { cwd, env = process.env, input = undefined, encoding 
  * While the verdict fails, the commit gate blocks staged changes OUTSIDE `research/`
  * and allows changes confined to it: committing collected evidence is the workflow, and
  * blocking it would make the gate a nuisance and guarantee its removal.
+ *
+ * `integrity` asks of a project below a gated top level, whose own verdict is the commit's, only what is never committable:
+ * evidence altered (`INTEGRITY_RULES`) or removed (ADR-0182, amended). The commit judges every other rule by the top level.
  */
 export function evaluate(root, { gate = 'commit', stagedPaths = undefined, corpus = null, env = process.env, record = true,
   // Only the CLI's default commit invocation supplies this private lazy acquisition.
@@ -997,6 +1012,7 @@ export function evaluate(root, { gate = 'commit', stagedPaths = undefined, corpu
   // The repository's top level, when the project is below it (#309): where git runs, and
   // what the index's paths are relative to. null: the project is the top level, as before.
   top = null,
+  integrity = false,
   // Injectable for the same reason: the staged text of one path (the architecture map).
   stagedText = (rel) => readStagedText(root, rel, { top }),
   // The staged deletions under the project's research/raw/, relative to the project, or null
@@ -1030,8 +1046,8 @@ export function evaluate(root, { gate = 'commit', stagedPaths = undefined, corpu
   // found the project another way - the commit CLI, by the contract the index tracks below the top
   // level - has found a project the gate cannot judge, which blocks, as an index the gate cannot
   // read does (ADR-0214). The two hooks ask first, and a project they have not found goes to the
-  // posture.
-  const marked = gatedState(root);
+  // posture. What the index holds of a project's evidence does not rest on what the disk shows of it.
+  const marked = integrity ? { gated: true } : gatedState(root);
   if (marked.gated === null) {
     return {
       ...base, verdict: 'block', allow: false, judged: 'nothing',
@@ -1098,6 +1114,7 @@ export function evaluate(root, { gate = 'commit', stagedPaths = undefined, corpu
       if (removal?.movedTo) return takenBlock(movedLeftover(root, removal.movedTo));
       if (removal?.whole) return removedWhole(removal);
       if (removal) return takenBlock(removal);
+      if (integrity) return { ...base, verdict: 'pass', allow: true, judged: 'index', reason: INTACT, findings: [] };
       // The working tree is gated and the index holds no corpus at all: research/ is
       // untracked. Reporting that as "your contract is missing" sends the operator to
       // look for a file that is sitting right there. The real defect is that the
@@ -1114,7 +1131,8 @@ export function evaluate(root, { gate = 'commit', stagedPaths = undefined, corpu
     }
     if (materialised.ok) {
       scratch = materialised.dir;
-      snapshot = readCorpus(materialised.root ?? materialised.dir);
+      // A sketch serves the corroboration check alone, and `integrity` asks provenance alone: most of its time went to them.
+      snapshot = readCorpus(materialised.root ?? materialised.dir, { sketches: !integrity });
       judged = 'index';
     } else if (materialised.reason === 'not-a-repository') {
       // No index exists to read, which is not a failure to read one. A gated project
@@ -1166,7 +1184,7 @@ export function evaluate(root, { gate = 'commit', stagedPaths = undefined, corpu
   // the repository's - GATE_OFF and a repository-local hooksPath are facts about here.
   const context = verdictContext(root, { corpus: snapshot, env });
   context.gate = readGateState(root, env);
-  const preflight = runPreflight(root, { context, env });
+  const preflight = runPreflight(root, { context, env, only: integrity ? ['provenance'] : [] });
   base.judged = judged;
   if (indexNote) base.indexNote = indexNote;
 
@@ -1191,14 +1209,16 @@ export function evaluate(root, { gate = 'commit', stagedPaths = undefined, corpu
     }
     // The suite rule runs LAST, because it is the expensive one: a map breach is answered
     // in a millisecond, and the suite is only paid for by a commit that can otherwise pass.
-    const suite = gate === 'commit' ? suiteBreach(root, stagedPaths, { top, ...(runSuite ? { run: runSuite } : {}), announce: announceSuite }) : null;
+    // `unrun` is said on a pass: any number of tests could go unrun with nothing said (Fable's review, 2026-12-24, F-61).
+    let unrun = 0;
+    const suite = gate === 'commit' ? suiteBreach(root, stagedPaths, { top, ...(runSuite ? { run: runSuite } : {}), announce: announceSuite, unrun: (count) => { unrun = count; } }) : null;
     if (suite) {
       return {
         ...base, verdict: 'block', allow: false, preflight, breach: suite,
         reason: suite.detail, fix: suite.fix, findings: preflight.failures,
       };
     }
-    return { ...base, verdict: 'pass', allow: true, preflight, reason: 'the gate passes', findings: [] };
+    return { ...base, verdict: 'pass', allow: true, preflight, reason: 'the gate passes', ...(unrun ? { unrun } : {}), findings: [] };
   }
 
   // What phase 1 may commit: the corpus, and the project's own scaffolding (ADR-0048).
@@ -1213,7 +1233,10 @@ export function evaluate(root, { gate = 'commit', stagedPaths = undefined, corpu
   // an open unknown, a gap, a missing brief are the normal state of phase 1. Evidence whose
   // bytes or chain no longer match what was fetched is not unfinished, it is altered, and it
   // never enters history: whether it did used to depend on what else was staged.
-  const altered = preflight.failures.filter((f) => f.check === 'provenance' && INTEGRITY_RULES.includes(f.rule));
+  // Below a gated top level, a capture that this checkout's line-ending conversion alone changes is as it was fetched: its staged text
+  // holds no CRLF (a project without the template's .gitattributes, under core.autocrlf=true). The top level answers as it did.
+  const converted = (f) => integrity && f.kind === 'line-endings' && stagedText(rawPath(f.file))?.includes('\r\n') === false;
+  const altered = preflight.failures.filter((f) => f.check === 'provenance' && INTEGRITY_RULES.includes(f.rule) && !converted(f));
 
   if (gate === 'commit' && altered.length) {
     // A cited capture whose ledger line is on disk and not staged - a page collected since HEAD, its capture and its row
@@ -1255,6 +1278,7 @@ export function evaluate(root, { gate = 'commit', stagedPaths = undefined, corpu
       staged: outsideResearch,
     };
   }
+  if (integrity) return { ...base, verdict: 'pass', allow: true, preflight, reason: INTACT, findings: [] };
 
   if (gate === 'commit' && Array.isArray(outsideResearch) && outsideResearch.length === 0) {
     return {
@@ -1551,6 +1575,7 @@ function evidenceRemoval(snapshot, stagedPaths, { listDeleted, headLedger, diskL
   };
 }
 
+const INTACT = 'none of its evidence is altered or removed';
 const REMOVED_WHOLE = 'no path in this project stays tracked after the commit - a project deleted or moved whole is not judged where it was (ADR-0184)';
 const RESEARCH = path.posix.dirname(PATHS.raw);
 const movedText = (prefix) => `the evidence HEAD holds here moves to ${prefix}/${PATHS.raw}/ - the ledger with every entry HEAD records, and each capture HEAD holds, unchanged`;
@@ -1560,7 +1585,8 @@ const movedReason = (prefix) => `${movedText(prefix)} - so it is not judged wher
  * The block for a move whose old research/ is still on disk at a gated top level, holding only
  * files git does not track - the gate's own ignored log after a copy and `git rm -r research`
  * (check (e) of the 2026-10-19 review, E1). The top stays gated, and a gated top is the only
- * project the hook judges (ADR-0182), so allowing it would let the moved project in unjudged.
+ * project the hook judges whole (ADR-0182), so allowing it would let the moved project in on its
+ * evidence's integrity alone.
  * The files are named (a count and the first three) so the operator can check them before
  * deleting anything; the printed `git clean` deletes only what git does not track. With research/
  * gone the top level is ungated, and the moved project is judged where it went. One literal
@@ -1571,7 +1597,7 @@ function movedLeftover(root, prefix, { run = gitCapture } = {}) {
   const files = typeof text === 'string' ? text.split('\0').filter(Boolean) : [];
   const named = files.length ? ` (${files.length}: ${files.slice(0, 3).join(', ')}${files.length > 3 ? ', ...' : ''})` : '';
   return {
-    reason: `${movedText(prefix)} - but ${RESEARCH}/ is still here, holding only files git does not track${named}, so this top level stays gated and ${prefix} would not be judged where it went (ADR-0184)`,
+    reason: `${movedText(prefix)} - but ${RESEARCH}/ is still here, holding only files git does not track${named}, so this top level stays gated and ${prefix} would be judged where it went for its evidence alone (ADR-0184)`,
     fix: `check those files and move out any you keep, then delete ${RESEARCH}/ here (git clean -f -d -x -- ${RESEARCH} deletes only what git does not track; -n in place of -f lists it), and commit again - with ${RESEARCH}/ gone this top level is not gated, and ${prefix} is judged where it went`,
   };
 }

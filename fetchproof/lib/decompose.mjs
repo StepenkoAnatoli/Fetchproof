@@ -16,6 +16,8 @@ import {
   readCorpus, cacheDecision, tableRow, parseCapture, parseTable, sectionOf, assertTablesWritable,
   escapeRawHtml, escapeUrl, escapeLine, codeSpan, duplicateKey,
 } from './corpus.mjs';
+import { heldKeys } from './machine.mjs';
+import { keyIn } from './runtime.mjs';
 import { seedRows, UNIVERSAL_DIMENSIONS } from './dimensions.mjs';
 import { unlink } from './finding.mjs';
 import { collectOne, assertHeadersWritable, DEFAULT_SOURCE_TYPE } from './collect.mjs';
@@ -154,6 +156,9 @@ function scrubError(text) {
  * with the corpus's reader, such a reading was no plan: "this project has no topic yet", which an auto-collect topic
  * request recorded as failed for good, under the help's last line, and another project's `--topic` was accepted and
  * collected for (round 5 of the phase-2 review of the locks, 2026-11-13, F2).
+ *
+ * A topic that holds a key this machine holds is `{ error, key }`, the key named and never quoted: each part of it is a search, and
+ * the map is written under it and committed (`keyIn`; ADR-0306).
  */
 export function resolveTopic(root, asked) {
   const planFile = resolve(root, PATHS.plan);
@@ -174,6 +179,10 @@ export function resolveTopic(root, asked) {
   const own = typeof plan?.topic === 'string' && plan.topic.trim() && plan.topic.trim() !== UNTITLED_TOPIC
     ? plan.topic.trim() : '';
   const given = typeof asked === 'string' ? asked.trim() : '';
+  for (const [where, topic] of [['--topic', given], [`the topic in ${PATHS.plan}`, own]]) {
+    const key = keyIn(topic, heldKeys());
+    if (key) return { error: `${where} holds the value of ${key.name}, a key this machine holds: nothing is sent or written. Take it out, and revoke that key where it was issued if it was committed or shared`, key: key.name };
+  }
   const same = (a, b) => a.replace(/\s+/g, ' ').toLowerCase() === b.replace(/\s+/g, ' ').toLowerCase();
   if (!given && !own) return { error: 'this project has no topic yet - pass --topic "<what is being researched>"' };
   if (!given) return { topic: own };

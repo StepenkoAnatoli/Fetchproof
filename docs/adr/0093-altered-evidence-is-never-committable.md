@@ -1,6 +1,6 @@
 # ADR-0093 — Altered evidence is never committable, whatever else is staged
 
-- **Date:** 2026-09-29 (amended 2026-11-09, 2026-11-15, 2026-11-26 and 2026-12-24, below)
+- **Date:** 2026-09-29 (amended 2026-11-09, 2026-11-15, 2026-11-26 and 2026-12-24, below; since 2026-12-25 it holds for a project below a gated top level too, ADR-0182)
 - **Status:** accepted
 - **Area:** `lib/gate.mjs`, the commit gate
 - **Amends:** ADR-0048. The phase-1 allowance still holds, now for completeness findings only.

@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PATHS, resolve, exists, isDirectory, readText, readTextOrAbsent, readDocument, writeText, ensureDir, listFiles, today, keepBackup, ownPath } from './core.mjs';
+import { PATHS, resolve, exists, isDirectory, readText, readTextOrAbsent, readDocument, writeText, ensureDir, listFiles, today, keepBackup, ownPath, shellPath } from './core.mjs';
 import { readCorpus, escapeLine } from './corpus.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -44,9 +44,9 @@ export function hookExecutability(file) {
   if (process.platform === 'win32') return { ok: true, reason: 'no-executable-bit-on-this-platform', file };
   const mode = fs.statSync(file).mode & 0o777;
   if (mode & 0o111) return { ok: true, reason: 'executable', file, mode };
-  // The hook's path as the kit's own commands name it (spellCommand): in double quotes where it holds white space, which
-  // split it (the phase-2 review of the CLI output and escaping, round 4, 2026-11-15, finding 7).
-  return { ok: false, reason: 'not-executable', file, mode, fix: `chmod +x ${/\s/.test(file) ? `"${file}"` : file}` };
+  // The hook's path as the kit's own commands name one: a white space in it split it (the phase-2 review of the CLI output
+  // and escaping, round 4, 2026-11-15, finding 7).
+  return { ok: false, reason: 'not-executable', file, mode, fix: `chmod +x ${shellPath(file)}` };
 }
 
 // ---------------------------------------------------------------- template rendering

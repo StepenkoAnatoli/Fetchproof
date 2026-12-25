@@ -6442,6 +6442,9 @@ test('the kit\'s one rule for a file of the project: inside, out through a link,
   assert.equal(judged('research/none/x.md'), null, 'nothing there yet, under folders of the project');
   assert.equal(judged(PATHS.evidence), null, 'a file of the project');
   assert.deepEqual(leadsOut(root, path.join(root, '..', 'elsewhere.md')), { problem: 'outside', link: null }, 'a name spelled out of the project');
+  // Two dots that only begin a name lead nowhere (Fable's review, 2026-12-24, F-86); a folder beside one of such a name is outside.
+  for (const rel of ['..notes/x.md', 'research/..notes.md', '...']) assert.equal(judged(rel), null, rel);
+  assert.deepEqual([core.isInside(root, `${root}..notes`), core.isInside(root, path.dirname(root)), core.isInside(root, root)], [false, false, false]);
   fs.mkdirSync(at('research/kept'));
   fs.symlinkSync(at('research/kept'), at('research/alias'), 'junction');
   assert.equal(judged('research/alias/x.md'), null, 'a link to a folder of the project');
@@ -6880,9 +6883,10 @@ test('every call that writes or removes a file is pinned, and each that can reac
     'lib/auto-collect.mjs createAutoCollect removeTree': [1, TEMPORARY],
     'lib/auto-collect.mjs createAutoCollect writeJson': [2, judged('refuseRequestLinks', 'lib/auto-collect.mjs createAutoCollect', 'lib/requests.mjs applyRequest')],
     'lib/brief.mjs renderBrief writeText': [1, judged('ownPath')],
+    'lib/browser-guard.mjs makeProfile mkdirSync': [1, TEMPORARY],
+    'lib/browser-guard.mjs makeProfile writeFileSync': [1, TEMPORARY],
     'lib/browser-guard.mjs makeRenderFolder mkdtempSync': [1, TEMPORARY],
-    'lib/browser-guard.mjs renderThroughGuard mkdirSync': [1, TEMPORARY],
-    'lib/browser-guard.mjs renderThroughGuard removeRetrying': [1, TEMPORARY],
+    'lib/browser-guard.mjs renderThroughGuard removeRetrying': [2, TEMPORARY],
     'lib/browser-transport.mjs renderGuarded remove': [1, TEMPORARY],
     'lib/browser-transport.mjs retryLeftBehind remove': [1, TEMPORARY],
     'lib/collect.mjs writeRaw writeText': [1, judged('assertCapturePath')],
@@ -6903,7 +6907,7 @@ test('every call that writes or removes a file is pinned, and each that can reac
     'lib/core.mjs writeBytes ensureDir': [1, HANDS],
     'lib/core.mjs writeBytes renameRetrying': [1, HANDS],
     'lib/core.mjs writeBytes removeFile': [1, HANDS],
-    'lib/core.mjs writeBytes writeFileSync': [4, HANDS],
+    'lib/core.mjs writeBytes writeFileSync': [2, HANDS],
     'lib/core.mjs writeJson writeText': [1, HANDS],
     'lib/core.mjs writeText writeBytes': [1, HANDS],
     'lib/corpus.mjs appendChecked writeText': [2, HANDS],

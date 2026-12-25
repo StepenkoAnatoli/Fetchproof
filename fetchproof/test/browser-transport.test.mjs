@@ -404,13 +404,29 @@ test('a page that moves itself to a text download is kept as the page asked for,
     assert.ok(!r.markdown.includes('script-code-marker'), `${type}: a body script was kept as text`);
     assert.equal(r.completeness, 'partial');
     assert.equal(r.omitted, `the page navigated itself to data.example after it loaded (a script or a meta refresh), and that page answered with a download (${type.split(';')[0]}, `
-      + 'Content-Disposition: attachment), which the browser saves and does not show - the capture is the page asked for, without that file');
+      + 'Content-Disposition: attachment), which the browser does not show - the capture is the page asked for, without that file');
   }
   // A text file the page moved to that is not a download is shown, and kept as its text, as before.
   const shown = scrapeWith(asked, RENDERED_TEXT('region,total'), netLog([[asked, 200]], { after: hopEvents([['https://data.example/q3.txt', 200, { headers: ['content-type: text/plain'] }]], 99) }));
   assert.equal(shown.ok, true, shown.error);
   assert.equal(shown.markdown, 'region,total');
   assert.match(shown.omitted, /^the page navigated itself to data\.example after it loaded \(a script or a meta refresh\), so the capture may be that page, not the one asked for$/, shown.omitted);
+});
+
+// Fable's review, 2026-12-24, F-64 (ADR-0185, amended 2026-12-25): what the guard child reports of a render it ended or would not start, read
+// by the transport. The browser it killed for that has a signal, which had been all that was said.
+test('a page that is a file is refused as one, and a render the guard child ended or did not start is told in its words', () => {
+  const at = (code, result = {}) => browser.scrape('https://x.example/q3', { ...renderWith({ status: null, signal: 'SIGKILL', error: Object.assign(new Error('said by the guard child'), { code }), ...result }), browserPath: '/opt/chrome', env: {} });
+  const file = (contentType, contentDisposition = '') => at('EDOWNLOAD', { download: { statusCode: 200, contentType, contentDisposition } });
+  const zip = file('application/zip', 'attachment');
+  assert.match(zip.error, /^the response is application\/zip, which is not text - the browser transport cannot keep a faithful copy of it\. /);
+  assert.deepEqual(standingFailure(zip.error), { status: 'refused', why: 'the response is not text' });
+  for (const [answer, words] of [[['text/plain; charset=utf-8'], 'text/plain'], [['', 'attachment'], 'no Content-Type, Content-Disposition: attachment']]) {
+    const r = file(...answer);
+    assert.deepEqual([r.ok, r.statusCode, r.error], [false, 200, `the response is a download (${words}), which the browser does not show - nothing is kept. Fetch it with --transport http-keyless, which reads the response itself.`]);
+    assert.equal(standingFailure(r.error), null, 'another route reads it');
+  }
+  for (const code of ['EPROFILE', 'EFBIG']) assert.equal(at(code).error, 'said by the guard child');
 });
 
 // The same review, F6: Chromium renders whatever bytes come under a text/html label, so on real Chrome 154 random bytes
@@ -491,6 +507,11 @@ test('a 429 the browser rendered carries the server\'s Retry-After as retryAfter
   assert.match(limited.error, /^HTTP 429 - rate limited, the server asks for a retry after 3s/, limited.error);
   const plain = scrapeWith(asked, FORBIDDEN, netLog([[asked, 503]]));
   assert.equal(plain.retryAfterMs, undefined);
+  // GitHub's 403 for a rate limit, by its header, as the keyless route reads it (Fable's review, 2026-12-24, F-130).
+  const spent = scrapeWith(asked, FORBIDDEN, netLog([[asked, 403, { headers: ['content-type: text/html', 'x-ratelimit-remaining: 0'] }]]));
+  assert.equal(spent.retryAfterMs, 60_000, JSON.stringify(spent));
+  assert.match(spent.error, /^HTTP 403 - rate limited, x-ratelimit-remaining is 0 - the server said: "403 Forbidden"/, spent.error);
+  assert.equal(scrapeWith(asked, FORBIDDEN, netLog([[asked, 403, { headers: ['content-type: text/html', 'x-ratelimit-remaining: 12'] }]])).retryAfterMs, undefined);
 });
 
 test('with no net log the status is not guessed: the capture is partial and says the status was not observed', () => {

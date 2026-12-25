@@ -1,8 +1,9 @@
 # ADR-0063 — Uninstall restores core.hooksPath only while it is still the kit's
 
 - **Date:** 2026-09-27
-- **Status:** accepted
-- **Area:** `lib/installer.mjs` (`removeCommitGate`), `bin/install-hooks.mjs --uninstall`
+- **Status:** accepted; amended 2026-12-25 (the installer takes out the kit's own edit hook alone, and `install-hooks` refuses two
+  flags of which one would not be done); which recorded folder it restores is ADR-0112's rule, amended the same day
+- **Area:** `lib/installer.mjs` (`removeCommitGate`, `installEditGate`, `removeEditGate`), `bin/install-hooks.mjs`
 
 ## Context
 
@@ -31,3 +32,24 @@ Either way the install state forgets both values, so a later install records a f
 
 The kit installing a per-repository hooks path, where "the kit's own" would need a
 different test.
+
+## Amendment, 2026-12-25 - the installer takes out the kit's own edit hook alone, and refuses flags of which one would not be done
+
+Fable's review (2026-12-24), F-84 and F-90. The freeze (ADR-0117) is lifted for the refusal of item 3 by the owner's decision of
+2026-12-24 that everything the review found is fixed (`fetchproof-audit-rest-owner-decisions.md`).
+
+What this record says of `core.hooksPath` did not hold for the edit gate. By ADR-0012 every hook named `hooks/edit-gate.mjs`, or
+by a retired name, was the kit's. An operator's own hook of that name, in `~/.claude/hooks`, was taken out by each install and each
+uninstall with nothing said, and so was an entry that lists no hook.
+
+1. **A registration is the kit's** where the hook it runs is at the deployed kit's path, whatever version stands there, or in a
+   folder named `fetchproof`, in any letter case, or says in its first lines that it is the kit's edit hook, as every version of
+   it has. An install replaces those and an uninstall removes them, and each one at another path or by a retired name is named.
+2. **Any other is left**, and a line names it and the settings file it stands in. `settingsState` counts it as no registration of
+   this gate.
+3. **`install-hooks.mjs` refuses two flags of which one would not be done**, with exit 2, as it refuses an unknown flag:
+   `--git-only` beside `--edit-only` or `--mode`, `--fail-open` beside `--fail-closed`, and `--uninstall` beside `--git-only`,
+   `--edit-only` or `--mode`. One of each pair was dropped without a word, and `--uninstall --git-only` removed both gates.
+
+Rejected: **the file's own words alone.** A registration whose file is gone would never be taken out. **The folder's name alone.** A
+checkout can have any name.

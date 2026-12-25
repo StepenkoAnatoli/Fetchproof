@@ -15,7 +15,8 @@ import { creditsPolicy } from './credits.mjs';
 import { searchSession, searchPatiently, mergeByRank } from './search-session.mjs';
 import * as wayback from './witness.mjs';
 import { internalBySpelling } from './http-transport.mjs';
-import { internalRedirectsSetting } from './runtime.mjs';
+import { heldKeys } from './machine.mjs';
+import { internalRedirectsSetting, keyIn } from './runtime.mjs';
 import { printableLine, printableJson } from './render.mjs';
 
 // The asking of the search providers moved to `search-session.mjs` (ADR-0135); both names
@@ -100,9 +101,22 @@ const unknownIds = (why) => {
   return tag ? [tag[1]] : uniq((String(why ?? '').match(/\bU-\d+\b/gi) ?? []).map((id) => id.toUpperCase()));
 };
 
-export function planProblems(plan, { unknowns = null } = {}) {
+/**
+ * Each place in `file` - a plan or a builder's request, parsed - that holds a key this machine holds, named and never quoted: the run
+ * would send it to a provider, a query or an address, and write it into the project, which is committed (`keyIn`; ADR-0306). Judged
+ * before any other problem, whose words quote what they find.
+ */
+export function heldKeyProblems(file, held = heldKeys()) {
+  return Object.entries(file).flatMap(([field, value]) => (Array.isArray(value) ? value.map((one, i) => [`${field}[${i}]`, one]) : [[field, value]]))
+    .map(([place, value]) => [place, keyIn(JSON.stringify([place, value]), held)]).filter(([, key]) => key)
+    .map(([place, key]) => `${keyIn(place, held)?.shown ?? place} holds the value of ${key.name}, a key this machine holds: nothing is sent. Take it out, and revoke that key where it was issued if this file was committed or shared`);
+}
+
+export function planProblems(plan, { unknowns = null, held = heldKeys() } = {}) {
   const out = [];
   if (!plan || typeof plan !== 'object' || Array.isArray(plan)) return ['the plan must be a JSON object'];
+  const keyed = heldKeyProblems(plan, held);
+  if (keyed.length) return keyed;
   if (plan.depth !== undefined && !DEPTHS.includes(plan.depth)) out.push(`depth must be one of ${DEPTHS.join(', ')}, not ${JSON.stringify(plan.depth)}`);
   for (const [key, min, max] of [['refreshDays', 0], ['maxScrapes', 0], ['limit', 1, MOST_RESULTS], ['perQuery', 1], ['maxSearches', 1, MOST_SEARCHES]]) {
     if (plan[key] !== undefined && !(Number.isInteger(plan[key]) && plan[key] >= min && plan[key] <= (max ?? Infinity))) {
@@ -790,7 +804,8 @@ ${compatibility.remedy}`);
       if (!found.ok) {
         if (found.refusedText) entry.refused = { text: found.refusedText, reason: found.error };
         else if (!credits.stopped) entry.failed = String(found.error || 'no reason was given');
-        searchOutcomes.push({ query: text.slice(0, 200), failed: true });
+        // As the session shows it: a text that holds a key, with the value withheld.
+        searchOutcomes.push({ query: found.query.slice(0, 200), failed: true });
         continue;
       }
       answered.set(key, { text, found });

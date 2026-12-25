@@ -189,3 +189,24 @@ for decisions 2 and 3, by the owner's instruction of 2026-11-06 and the decision
 Trigger to revisit: an operator who needs a page another scheme serves - a local `file:` page -
 rendered and kept. Reopen with the case in hand: rendering one is a new capability under
 ADR-0117, and the guard sees nothing such a page loads from disk.
+
+## Amendment, 2026-12-25 - the shim's line is written as Node writes one for a shell
+
+Fable's review, 2026-12-24, F-65. On Windows an npm install of the CLI is a `.cmd` file, run through cmd.exe with every
+argument held to a character set (C1). The file's own path was not held to anything. A folder with a space, the default for a
+user named "Ann Lee", failed as "not recognized as an internal or external command", and one with `&` or `^` was cut there.
+
+ADR-0020, which is archived and stays as it was written, holds the arguments. This adds what holds of the line:
+
+1. **The line is written whole** (`shimLine`): each part that needs it in quotes, one more pair round all of it, passed
+   verbatim after `/d /s /v:off /c`. So does Node build one for `shell: true`. `/v:off` keeps `!` a character where the machine
+   turned delayed expansion on. A folder with spaces, parentheses, commas, `=`, `!` or letters past ASCII runs.
+2. **A folder cmd.exe would read otherwise is refused by its name**: one with `&` or `^`, which npm's own shim cannot run in, or
+   with a name between two `%`. The refusal says where to install, or to use `--transport http-keyless`.
+3. **The rule for the arguments stands as it is.** Every one it lets through arrives unchanged, in a plain folder and in one
+   with a space.
+
+Tried with the shim npm writes, in 29 folders. Rejected: **running the script the shim names with node.** The kit would have
+to read npm's file and choose its interpreter. **Escaping `&` and `^`.** The line would pass, and the shim's own lines would not.
+The refusal in point 2 is new: the freeze (ADR-0117) is lifted for it by the owner's decision of 2026-12-24
+(`fetchproof-audit-rest-owner-decisions.md`).

@@ -208,6 +208,52 @@ test("the runner removes a vendor key, a kit variable or a name that changes how
   for (const name of ['FETCHPROOF_LIVE', 'FETCHPROOF_TEST_STANDIN']) assert.ok(left.includes(name), `${name}, which describes the run, was removed`);
 });
 
+// Fable's review (2026-12-24), F-125: the result file's path stayed in the environment, so a test, or a runner one starts, could write the
+// run's result, which the commit gate reads. The runner reads the name and takes it out, in any letter case, before a test file loads
+// (ADR-0120, amended).
+test("the runner alone writes the run's result: no test file, test or child of one is given the file's name", () => {
+  const listing = ["import { spawnSync } from 'node:child_process';", "import { test, describe } from './harness.mjs';", "describe('env');",
+    "const named = (names) => names.filter((name) => name.toUpperCase() === 'FETCHPROOF_RESULT_FILE');", 'const atLoad = named(Object.keys(process.env));',
+    "test('lists the names it was given', () => {", "  const child = spawnSync(process.execPath, ['-p', 'JSON.stringify(Object.keys(process.env))'], { encoding: 'utf8', windowsHide: true });",
+    '  console.log(JSON.stringify({ seen: [atLoad, named(Object.keys(process.env)), named(JSON.parse(child.stdout))] }));', '});', ''].join(LF);
+  const repo = scratchSuite({ 'env.test.mjs': listing }, '# Kit\n\n1 tests, offline, no key and no network.\n');
+  const file = path.join(tempDir('fp-result-name-'), 'result.json');
+  const result = runWhole(repo, { ...withoutKeysOrKitVariables(process.env), FETCHPROOF_RESULT_FILE: file, ...(process.platform === 'win32' ? {} : { fetchproof_result_file: `${file}.other` }) });
+  assert.equal(result.status, 0, output(result));
+  assert.ok(result.stdout.includes(`{"seen":[[],[],[]]}${LF}`), output(result));
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).passed, 1, 'the run left no result of its own');
+});
+
+// Fable's review (2026-12-24), F-126: "all tests passed" of a run in which no test ran; a test that ends the process ended the run, green
+// after `process.exit(0)`, with the later tests unrun and nothing said; an error that came after the last test was never seen; and one
+// that a test left behind, or `throw null`, ended the run with node's stack, no test named and no result file. A run ends as its
+// verdict says, and each of these is one (ADR-0120, amended).
+test('a run in which no test ran, or that a test ends, is no pass, and an error no test awaited is a named failure', () => {
+  const suite = (...lines) => ["import { test, describe } from './harness.mjs';", "describe('s');", ...lines, ''].join(LF);
+  const second = "test('two', async () => { await new Promise((done) => setTimeout(done, 40)); });";
+  // A timer set one turn on: set in the test itself it can fire before the runner's own turn on a loaded machine.
+  const later = (words) => `test('one', () => { setImmediate(() => setTimeout(() => { throw new Error('${words}'); }, 1)); });`;
+  const stray = (label, words) => new RegExp(`^FAIL {2}${label}\\n {8}an error no test awaited, left behind here or by a test before: ${words}$`, 'm');
+  for (const [label, text, status, out, err, failed] of [
+    ['no test', suite(), 2, /^$/, /^selftest: no test ran, as a\.test\.mjs holds none\.\n$/, null],
+    ['process.exit(0) in a test', suite("test('one', () => {});", "test('two', () => process.exit(0));"), 1, /^ok {4}s > one\n$/, /^selftest: the run ended before its verdict, with exit 0, in the test "s > two"\.\n$/, null],
+    ['process.exit(0) as a file loads', suite('process.exit(0);'), 1, /^$/, /^selftest: the run ended before its verdict, with exit 0, while its test files loaded\.\n$/, null],
+    ['a throw after the last test', suite(later('late')), 1, stray('after the last test', 'late'), /^$/, ['after the last test']],
+    ['a promise left behind', suite("test('one', () => { Promise.reject(new Error('left')); });", second), 1, stray('s > one', 'left'), /^$/, ['s > one']],
+    ['a throw in a timer', suite(later('timer'), second), 1, stray('s > two', 'timer'), /^$/, ['s > two']],
+    ['throw null', suite("test('one', () => { throw null; });", second), 1, /^FAIL {2}s > one\n {8}null$/m, /^$/, ['s > one']],
+  ]) {
+    const repo = scratchSuite({ 'a.test.mjs': text }, `# Kit${LF}${LF}${text.split("test('").length - 1} tests, offline, no key and no network.${LF}`);
+    const file = path.join(repo, 'result.json');
+    const result = runWhole(repo, { ...withoutKeysOrKitVariables(process.env), FETCHPROOF_RESULT_FILE: file });
+    assert.equal(result.status, status, `${label}: ${output(result)}`);
+    assert.match(result.stdout, out, label);
+    assert.match(result.stderr, err, label);
+    assert.doesNotMatch(result.stdout, /all tests passed/, label);
+    assert.deepEqual(fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).failed : null, failed, label);
+  }
+});
+
 // The phase-2 review of the tests and harness, round 6, 2026-12-23, finding 2: python.org's install manager - what its
 // download page gives Windows - finds the Pythons it installed under %LocalAppData%\Python, and the first look at Python
 // came after the runner had moved that folder to the scratch home. So on a host with Python the manager's `python3` found

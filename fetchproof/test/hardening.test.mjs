@@ -5,7 +5,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import os from 'node:os';
-import { test, describe, assert, makePassingProject, makeProject, corrupt, tempDir, fs, path, appendLine, KIT_ROOT, requireSymlink } from './harness.mjs';
+import { test, describe, assert, makePassingProject, makeProject, corrupt, tempDir, fs, path, appendLine, KIT_ROOT, requireSymlink, requireCapability } from './harness.mjs';
 import { PATHS, HEADERS, resolve, readText, writeText, writeJson, tolerateClosedStdout, canonicalJson, sha256, tempBase, tempFreeSpace } from '../lib/core.mjs';
 // Read off the namespace, so a missing helper fails its own test, not the file.
 import * as core from '../lib/core.mjs';
@@ -138,7 +138,8 @@ test('F16: an unreadable config with nothing to hold refuses metered collection'
   assert.equal(machineRole(env), 'unknown');
   const policy = collectionPolicy(env);
   assert.equal(policy.mayCollect, false, 'collector is the role that may spend credits - it is not a fallback');
-  assert.match(policy.remedy, /--role/);
+  // The file's repair, and no command that declares the role (Fable's review, 2026-12-24, F-30; ADR-0303).
+  assert.match(policy.remedy, /^repair .*config\.json - its "role", collector or builder, is the operator's declaration/);
 });
 
 test('F16: a misspelled role is unknown, not a silent default', () => {
@@ -746,6 +747,31 @@ test('writeText keeps the replaced file\'s mode, and writes through a symlink to
   writeText(link, 'new\n');
   assert.ok(fs.lstatSync(link).isSymbolicLink(), 'the symlink was replaced by a file');
   assert.equal(fs.readFileSync(real, 'utf8'), 'new\n', 'the write did not reach the link target');
+});
+
+// Fable's review (2026-12-24), F-83: on Linux and macOS the rename asked the folder alone, so a file its owner had made read-only
+// was written over; Windows refused it. It is refused everywhere, by its name, as a plain write is. And the new text is on the
+// disk before it takes the name, so that a power cut leaves the old text or the new, not an empty file (ADR-0079, amended).
+test('writeText refuses a file this user may not write, by its name, and syncs what it renames into place', () => {
+  const dir = tempDir('fp-read-only-');
+  const target = path.join(dir, 'EVIDENCE.md');
+  fs.writeFileSync(target, 'the review\n');
+  fs.chmodSync(target, 0o444);
+  try {
+    let writable = true;
+    try { fs.closeSync(fs.openSync(target, 'r+')); } catch { writable = false; }
+    requireCapability(!writable, 'READ-ONLY-WRITTEN', 'this account writes a read-only file (root on POSIX), so a file it may not write cannot be made');
+    let refusal = null;
+    try { writeText(target, 'NEW\n'); } catch (err) { refusal = err; }
+    assert.ok(['EACCES', 'EPERM'].includes(refusal?.code), refusal?.message ?? 'the read-only file was written over');
+    assert.equal(refusal.target, target);
+    assert.deepEqual([fs.readFileSync(target, 'utf8'), fs.readdirSync(dir)], ['the review\n', ['EVIDENCE.md']]);
+  } finally { fs.chmodSync(target, 0o644); }
+  const real = fs.writeFileSync;
+  const synced = [];
+  fs.writeFileSync = (file, data, options) => { synced.push(options?.flush); real(file, data, options); };
+  try { writeText(target, 'NEW\n'); writeText(path.join(dir, 'new.md'), 'NEW\n'); } finally { fs.writeFileSync = real; }
+  assert.deepEqual([synced, fs.readFileSync(target, 'utf8')], [[true, true], 'NEW\n']);
 });
 
 // Found 2026-09-28 (break-test): ADR-0079's rule - a rewrite replaces the file whole or

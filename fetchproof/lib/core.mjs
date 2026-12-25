@@ -124,7 +124,8 @@ export function homeDir() {
 
 export function isInside(root, abs) {
   const rel = path.relative(root, abs);
-  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+  // A name that only begins with two dots, `..notes`, is one inside (Fable's review, 2026-12-24, F-86).
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 }
 
 /**
@@ -770,9 +771,14 @@ export function ensureDir(p) {
  * in one step within a filesystem. The replaced file's mode is kept (a 0600 config stays
  * 0600); a symlinked target is written through to the file it names; a dangling link is
  * written directly, as before. The scratch file never outlives a failure.
+ *
+ * Whole after a power cut too: the scratch is on the disk before it takes the name. And a file this user may not write is
+ * refused, as a plain write is: a rename asks the folder alone, so on Linux and macOS a file made read-only was written over.
+ * `mode` is the file's, there before or not; without it a file keeps its own and a new one gets the umask's. The scratch has
+ * it from its first byte (Fable's review, 2026-12-24, F-83 and F-26; ADR-0079, amended).
  */
-export function writeText(p, text) {
-  return writeBytes(p, text, 'utf8');
+export function writeText(p, text, options = {}) {
+  return writeBytes(p, text, 'utf8', options);
 }
 
 /**
@@ -1143,30 +1149,30 @@ function nameWindowsReadsAsAnother(p, platform) {
 }
 
 /** `platform` is the tests' seam: Windows's refusal of a name it reads as another is checked on every platform. */
-export function writeBytes(p, data, encoding = null, { platform = process.platform } = {}) {
+export function writeBytes(p, data, encoding = null, { platform = process.platform, mode = null } = {}) {
   const readAsAnother = nameWindowsReadsAsAnother(p, platform);
   if (readAsAnother) throw Object.assign(new Error(`${readAsAnother}: ${p}`), { code: readAsAnother, target: p });
   ensureDir(path.dirname(p));
   let target = p;
-  let mode = null;
+  let there = null;
   try {
     target = fs.realpathSync(p);
-    mode = fs.statSync(target).mode & 0o7777;
+    there = fs.statSync(target).mode & 0o7777;
   } catch {
     try {
       if (fs.lstatSync(p).isSymbolicLink()) {                       // dangling link
-        if (encoding === null) fs.writeFileSync(p, data);
-        else fs.writeFileSync(p, data, encoding);
+        fs.writeFileSync(p, data, { encoding, mode: mode ?? 0o666 });
         return p;
       }
     } catch { /* p does not exist yet: a new file */ }
     target = p;
   }
+  const last = mode ?? there;
   const scratch = path.join(path.dirname(target), `.${scratchStem(path.basename(target))}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`);
   try {
-    if (encoding === null) fs.writeFileSync(scratch, data);
-    else fs.writeFileSync(scratch, data, encoding);
-    if (mode !== null) fs.chmodSync(scratch, mode);
+    if (there !== null) fs.accessSync(target, fs.constants.W_OK);
+    fs.writeFileSync(scratch, data, { encoding, mode: last ?? 0o666, flush: true });
+    if (last !== null) fs.chmodSync(scratch, last);
     renameRetrying(scratch, target);
   } catch (err) {
     try { removeFile(scratch); } catch { /* left: the refusal below is the one to say */ }
@@ -1446,6 +1452,40 @@ export function parseJson(text) {
   return JSON.parse(t.charCodeAt(0) === 0xFEFF ? t.slice(1) : t);
 }
 
+/**
+ * Where `text` stops being JSON, as an editor counts it - "at line 3, column 14" - and none of what stands there. JSON.parse's own
+ * words quote about ten characters each side of the fault: in the machine config that was the start of a key typed without its
+ * quotes, and no redaction knows a key of a file that does not parse (Fable's review, 2026-12-24, F-80). A carriage return
+ * alone ends a line too.
+ */
+export function jsonFault(text) {
+  const t = String(text ?? '').replace(/^\uFEFF/, '');
+  const closing = [];                       // what ends each object and array that is open, the innermost last
+  let at = 0;
+  const eat = (token) => {
+    token.lastIndex = at;
+    const there = token.test(t);
+    if (there) at = token.lastIndex;
+    return there;
+  };
+  const string = () => eat(/"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*/y) && t[at] === '"' && Boolean(at += 1);
+  for (let next = 'value'; ;) {
+    eat(/[ \t\r\n]*/y);
+    const c = t[at];
+    const value = next.startsWith('value');
+    if (c !== undefined && c === closing.at(-1) && (next === 'more' || next.endsWith('end'))) { closing.pop(); at += 1; next = 'more'; }
+    else if (next === 'more' && c === ',' && closing.length) { at += 1; next = closing.at(-1) === '}' ? 'key' : 'value'; }
+    else if (next === 'colon' && c === ':') { at += 1; next = 'value'; }
+    else if (next.startsWith('key') && string()) next = 'colon';
+    else if (value && c === '{') { closing.push('}'); at += 1; next = 'key or end'; }
+    else if (value && c === '[') { closing.push(']'); at += 1; next = 'value or end'; }
+    else if (value && (c === '"' ? string() : eat(/(?:-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)/y))) next = 'more';
+    else break;
+  }
+  const lines = t.slice(0, at).split(/\r\n|\r|\n/);
+  return `at line ${lines.length}, column ${lines.at(-1).length + 1}`;
+}
+
 export function readJson(p, fallback = null) {
   const text = readText(p);
   if (text === null) return fallback;
@@ -1662,9 +1702,10 @@ const SHARED_SUFFIXES = new Set([
  * company describing itself, "independent on hostname alone" (found 2026-09-28).
  */
 export function siteOf(url) {
-  const host = hostOf(url).toLowerCase().replace(/\.$/, '');
-  if (!host || /^[\d.]+$/.test(host) || host.includes(':') && !host.includes('.')) return host;
-  const labels = host.replace(/:\d+$/, '').split('.');
+  // Without its port, which is no part of a site: with it, http://1.2.3.4:8080 was the site "3.4" (Fable's review, 2026-12-24, F-86).
+  const host = hostOf(url).toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '');
+  if (!host || /^[\d.]+$/.test(host) || host.includes(':')) return host;
+  const labels = host.split('.');
   if (labels.length <= 2) return labels.join('.');
   const lastTwo = labels.slice(-2).join('.');
   return SHARED_SUFFIXES.has(lastTwo) ? labels.slice(-3).join('.') : lastTwo;
@@ -1946,13 +1987,7 @@ export function documentCommand(script, args = '', { kit = fileURLToPath(new URL
   // with the file, so it is spelled from the project root, where the kit's commands are run.
   // The absolute path made the committed research/TIMELINE.md unreproducible on any other
   // checkout (found 2026-09-29, break-test).
-  if (root) {
-    const inside = path.relative(real(root), real(kit));
-    if (inside && !inside.startsWith('..') && !path.isAbsolute(inside)) {
-      const rel = [...inside.split(path.sep), 'bin', script].join('/');
-      return `node ${/\s/.test(rel) ? `"${rel}"` : rel}${args ? ` ${args}` : ''}`;
-    }
-  }
+  if (root && isInside(real(root), real(kit))) return spellCommand(relative(real(root), path.join(real(kit), 'bin', script)), args);
   if (real(kit) === real(path.join(home, '.agents', 'fetchproof'))) return homeCommand(script, args);
   return spellCommand(path.join(kit, 'bin', script), args);
 }
@@ -2009,14 +2044,19 @@ export function homeCommand(script, args = '') {
   return `node "$HOME/.agents/fetchproof/bin/${script}"${args ? ` ${args}` : ''}`;
 }
 
-/**
- * `node <file> [args]`, the file double-quoted as it is when it holds a space (ADR-0050).
- * It was JSON.stringify, which doubled every backslash of a Windows path.
- */
+/** `node <file> [args]`, the file as a printed command names a path (`shellPath`, ADR-0050). */
 export function spellCommand(file, args = '') {
-  const spelled = /\s/.test(file) ? `"${file}"` : file;
-  return `node ${spelled}${args ? ` ${args}` : ''}`;
+  return `node ${shellPath(file)}${args ? ` ${args}` : ''}`;
 }
+
+/**
+ * A path as a printed command names it: bare where it is letters, digits and `_ . / : -` alone, which every shell takes as they are,
+ * else in double quotes, as it is - JSON.stringify doubled every backslash of a Windows path. It was quoted for white space only, so
+ * a profile folder such as `C:\Users\O'Brien` opened a string in PowerShell and sh, `&` and `;` ended the command, and Git Bash,
+ * the shell of an agent's tool on Windows, dropped every backslash (Fable's review, 2026-12-24, F-85; ADR-0050, amended). In
+ * double quotes sh and PowerShell still read a `$` and a backtick, and cmd.exe a `%`: no one spelling reaches all three there.
+ */
+export const shellPath = (file) => (/^[A-Za-z0-9_./:-]+$/.test(file) ? file : `"${file}"`);
 
 /**
  * One page's identity across its spellings: host without www., path without a trailing

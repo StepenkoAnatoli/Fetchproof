@@ -38,6 +38,19 @@ const STDERR_HEAD_LINES = 30;
  * the page went with it.
  */
 export const KILL_GRACE_MS = 3000;
+/**
+ * How often a running render is looked at, and the most its folder may hold. A page has the browser store what it likes in
+ * its profile: IndexedDB took 1 GiB, all a probe asked for, on Chrome 154 (2026-12-25), where the pages rendered that day
+ * left 6 to 11 MB (Fable's review, 2026-12-24, F-64; ADR-0185, amended 2026-12-25).
+ */
+const WATCH_MS = 1000;
+const MAX_RENDER_BYTES = 512 * 1024 * 1024;
+/**
+ * What headless Chromium logs when the page it was given never became one: an attachment, a type it saves, bytes it takes for a
+ * file. Chrome 154 said it 0.1 to 0.2 s after the answer of each, and of no page it showed (2026-12-25). A page's own console
+ * line does not end so.
+ */
+const GIVEN_UP = /\] Page load failed: net::ERR_ABORTED\s*$/;
 
 const normalizeHost = bareHost;
 
@@ -495,8 +508,7 @@ const RENDER_FOLDER_PREFIX = 'fp-render-';
 
 /**
  * A new, empty folder for one render: the browser's profile and its net log go in it, and it
- * goes with the render (ADR-0185). null when none can be made - the browser then runs on a
- * profile of its own choosing, and without a net log, as it did before; never a render refused.
+ * goes with the render (ADR-0185). null when none can be made, and nothing is then rendered.
  */
 export function makeRenderFolder() {
   try { return fs.mkdtempSync(path.join(tempBase(), RENDER_FOLDER_PREFIX)); } catch { return null; }
@@ -508,15 +520,60 @@ function isRenderFolder(dir) {
 }
 
 /**
+ * The browser's profile, in the render's folder; null when it cannot be made. What a page sends the browser as a file -
+ * by a navigation, a click its script makes, a frame - Chromium saved in the user's own Downloads folder, under the name
+ * the server gave, whatever profile it ran on (Fable's review, 2026-12-24, F-64). So the profile's preferences refuse every
+ * download (3, "Block all downloads" in the DownloadRestrictions policy) and name a folder of the render's for a browser
+ * that reads only that (ADR-0185, amended 2026-12-25).
+ */
+function makeProfile(dir) {
+  const profile = path.join(dir, 'profile');
+  const downloads = path.join(dir, 'downloads');
+  try {
+    for (const folder of [path.join(profile, 'Default'), downloads]) fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(profile, 'Default', 'Preferences'), JSON.stringify({ download: { default_directory: downloads, prompt_for_download: false }, download_restrictions: 3 }));
+    return profile;
+  } catch { return null; }
+}
+
+/** The bytes in a folder a browser is writing in: what is gone, or held, by the time it is looked at counts as nothing. */
+function folderBytes(dir) {
+  let entries;
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return 0; }
+  return entries.reduce((sum, entry) => {
+    if (entry.isDirectory()) return sum + folderBytes(path.join(dir, entry.name));
+    try { return sum + fs.statSync(path.join(dir, entry.name)).size; } catch { return sum; }
+  }, 0);
+}
+
+/**
  * Run `binary` through a guard that exempts only the `host:port` of `url`: `args` are its flags
  * ending in `--dump-dom <url>`; the guard's flags are inserted before those two. Resolves to Chromium's exit as spawnSync would report
  * it, plus `refused`, `truncated` and `netLog` (ADR-0137). `folder` is the render's folder the
  * transport made (ADR-0185); without one, this render makes its own. `since` is when the launch
  * allowance began, on this process's monotonic clock (`performance.now()`): the guard child's
- * own start, 0 (ADR-0188); without one, the launch.
+ * own start, 0 (ADR-0188); without one, the launch. A render is ended before its time, named by its
+ * `errorCode`, when its folder passes `maxBytes` (`EFBIG`) and when the page asked for is a file
+ * (`EDOWNLOAD`), whose answer is then `download`.
  */
-export async function renderThroughGuard({ binary, args, url, timeout = 60_000, allowInternal = false, allowMadeUpAddresses = false, upstream = null, proxies = null, bypass = '', lookup = dns.lookup, folder = null, since = null } = {}) {
+export async function renderThroughGuard({ binary, args, url, timeout = 60_000, allowInternal = false, allowMadeUpAddresses = false, upstream = null, proxies = null, bypass = '', lookup = dns.lookup, folder = null, since = null, maxBytes = MAX_RENDER_BYTES } = {}) {
   const asked = new URL(url);
+  // The render's folder (ADR-0185): the browser's profile and its net log - for the origin's
+  // HTTP status `--dump-dom` does not report (ADR-0137) - are written there, read once the
+  // browser is gone, or as they stand when the kill has not ended it within KILL_GRACE_MS, and
+  // removed with the folder on every way out. Without --user-data-dir,
+  // Chromium made a HeadlessChrome profile in the temp folder per render and left it there,
+  // killed or not (B1, 2026-10-19). The transport makes the folder and removes it again after
+  // this child, so a child killed before its finally leaves nothing either. Without a profile of
+  // the kit's a page's files would go to the user's own folder: nothing is rendered then.
+  const dir = isRenderFolder(folder) ? folder : makeRenderFolder();
+  const profile = dir && makeProfile(dir);
+  if (!profile) {
+    removeRetrying(dir);
+    return { status: null, signal: null, stdout: '', stderr: '', errorCode: 'EPROFILE', refused: [], truncated: false,
+      errorMessage: `the browser was not started: a profile for it could not be made in the temp folder ${tempBase()}, and on another it would save the files a page sends in your own Downloads folder` };
+  }
+  const logFile = path.join(dir, 'net-log.json');
   // The host and port asked for are exempt from the literal-address judgment; a name among
   // them is still judged by what it resolves to (ADR-0155).
   const exempt = [`${asked.hostname.replace(/^\[|\]$/g, '').includes(':') ? `[${asked.hostname.replace(/^\[|\]$/g, '')}]` : asked.hostname}:${asked.port || (asked.protocol === 'https:' ? 443 : 80)}`];
@@ -528,25 +585,11 @@ export async function renderThroughGuard({ binary, args, url, timeout = 60_000, 
   const clock = { timer: null, started: 0, firstRequestAt: null, timedOut: false, kill: () => {} };
   const arm = (ms = timeout) => { clearTimeout(clock.timer); clock.timer = setTimeout(() => { clock.timedOut = true; clock.kill(); }, ms); };
   const guard = await startGuard({ allowInternal, allowMadeUpAddresses, exempt, upstream, proxies, bypass, lookup, pageFirst: true, onFirstRequest: () => { if (clock.firstRequestAt !== null) return; clock.firstRequestAt = Date.now(); arm(); } });
-  // The render's folder (ADR-0185): the browser's profile and its net log - for the origin's
-  // HTTP status `--dump-dom` does not report (ADR-0137) - are written there, read once the
-  // browser is gone, or as they stand when the kill has not ended it within KILL_GRACE_MS, and
-  // removed with the folder on every way out. Without --user-data-dir,
-  // Chromium made a HeadlessChrome profile in the temp folder per render and left it there,
-  // killed or not (B1, 2026-10-19). The transport makes the folder and removes it again after
-  // this child, so a child killed before its finally leaves nothing either. A folder that
-  // cannot be made means no profile flag and no log, which the transport grades as a status
-  // not observed - never a render refused for it.
-  const dir = isRenderFolder(folder) ? folder : makeRenderFolder();
-  let profile = null;
-  if (dir) { try { fs.mkdirSync(path.join(dir, 'profile'), { recursive: true }); profile = path.join(dir, 'profile'); } catch { profile = null; } }
-  const logFile = profile ? path.join(dir, 'net-log.json') : null;
   // False when the render was reported without the browser's exit: the browser still holds
   // the folder, so it is tried once here, and again by the transport (ADR-0188).
   let exitSeen = true;
   try {
-    const own = profile ? [`--user-data-dir=${profile}`, `--log-net-log=${logFile}`] : [];
-    const argv = [...args.slice(0, -2), ...guardFlags(guard.port), ...own, ...args.slice(-2)];
+    const argv = [...args.slice(0, -2), ...guardFlags(guard.port), `--user-data-dir=${profile}`, `--log-net-log=${logFile}`, ...args.slice(-2)];
     const rendered = await new Promise((resolve) => {
       let child;
       // Its own process group on POSIX, so a timeout kills the helpers Chromium forks too: left
@@ -582,15 +625,30 @@ export async function renderThroughGuard({ binary, args, url, timeout = 60_000, 
       arm(Math.max(0, timeout - (Number.isFinite(since) ? Math.max(0, performance.now() - since) : 0)));
       const started = Date.now();
       clock.started = started;
+      // What the browser would go on with for nothing: a page that fills the disk, and one that is a file, of which it says
+      // that the load was given up (`GIVEN_UP`) and then waits for a page until it is killed. The log holds the answer a few
+      // seconds later, while the browser still runs; a 204 or 205 is given up too, and is no file.
+      let ended = null;
+      let givenUp = false;
+      const watch = setInterval(() => {
+        if (folderBytes(dir) > maxBytes) {
+          ended = { errorCode: 'EFBIG', errorMessage: `the page had the browser store more than ${Math.round(maxBytes / (1024 * 1024))} MiB while it was rendered, so the render was ended - nothing is kept` };
+        } else if (givenUp) {
+          const download = documentStatusFromNetLog(soFar(readNetLog(logFile)), url);
+          if (/^2(?!0[45])/.test(download?.statusCode)) ended = { errorCode: 'EDOWNLOAD', errorMessage: 'the page is a file, which the browser does not show', download };
+        }
+        if (ended) { clearInterval(watch); kill(); }
+      }, WATCH_MS);
       const settle = (status, signal) => {
         if (settled) return;
         settled = true;
+        clearInterval(watch);
         clearTimeout(clock.timer);
         clearTimeout(grace);
         const timedOut = clock.timedOut;
         resolve({
           status, signal, stdout: Buffer.concat(out).toString('utf8'), stderr: stderrKept(),
-          errorCode: timedOut ? 'ETIMEDOUT' : null, errorMessage: timedOut ? `the browser did not finish within ${timeout}ms` : null,
+          errorCode: timedOut ? 'ETIMEDOUT' : null, errorMessage: timedOut ? `the browser did not finish within ${timeout}ms` : null, ...ended,
           refused: guard.refused, truncated, requests: guard.seen.length, pending: guard.pending(), elapsedMs: Date.now() - started, startedAt: new Date(started).toISOString(),
           startupMs: clock.firstRequestAt === null ? null : clock.firstRequestAt - started,
           // The whole record as a timeline from the launch: where a slow render's time went. And, for a plain-http
@@ -608,6 +666,7 @@ export async function renderThroughGuard({ binary, args, url, timeout = 60_000, 
       child.stderr.on('data', (chunk) => {
         for (const line of String(chunk).split('\n')) {
           if (!line) continue;
+          if (GIVEN_UP.test(line)) givenUp = true;
           if (errHead.length < STDERR_HEAD_LINES) { errHead.push(line); continue; }
           errLines.push(line);
         }
@@ -616,6 +675,7 @@ export async function renderThroughGuard({ binary, args, url, timeout = 60_000, 
       child.on('error', (err) => {
         if (settled) return;
         settled = true;
+        clearInterval(watch);
         clearTimeout(clock.timer);
         clearTimeout(grace);
         resolve({ status: null, signal: null, stdout: '', stderr: stderrKept(), errorCode: err.code ?? 'SPAWN', errorMessage: err.message, refused: guard.refused, truncated });
@@ -637,9 +697,123 @@ export async function renderThroughGuard({ binary, args, url, timeout = 60_000, 
 
 /** The net log's text, '' when there is none or it is past MAX_PAGE_BYTES (dropped whole, ADR-0082). */
 function readNetLog(file) {
-  if (!file) return '';
   try { return fs.statSync(file).size > MAX_PAGE_BYTES ? '' : fs.readFileSync(file, 'utf8'); } catch { return ''; }
 }
+
+/** A net log still being written, closed after its last whole event: Chromium ends each with a comma and a line end. */
+const soFar = (log) => `${log.slice(0, log.lastIndexOf('},\n') + 1)}]}`;
+
+/** A URL as Chromium logs it - canonical, without the fragment it never sends - or '' when it is not one. */
+export function canonicalUrl(url) {
+  try { const u = new URL(String(url)); u.hash = ''; return u.href; } catch { return ''; }
+}
+
+/**
+ * The HTTP status and final URL of the page asked for, from Chromium's net log - or null when
+ * the log does not say (ADR-0137, output-reliability audit G5, 2026-10-03).
+ *
+ * `--dump-dom` reports no status, so an origin's own "403 Forbidden" page was rendered like
+ * any page, graded full, and the collector's ">= 400 is a failed fetch" rule never fired: it
+ * reads a number, and every browser capture carried ''. Chromium reports the status itself,
+ * in the net log `--log-net-log` writes: `{ constants, events }`, where an event's `type` and
+ * its source's `type` are numbers named only by `constants.logEventTypes` and
+ * `constants.logSourceType` - so both are resolved through the log's own constants, never by
+ * number. The document is the URL_REQUEST source whose first URL_REQUEST_START_JOB names the
+ * URL asked for, a "main frame" one first; each redirect starts a new job on that source with
+ * its own URL, so the last job's URL is final, and its last HTTP_TRANSACTION_READ_RESPONSE_HEADERS
+ * carries the status line in `params.headers[0]`. A job that read no response leaves no status:
+ * a redirect's own 302 is not the page's.
+ *
+ * `log` is the log's text or its parsed JSON. Text that does not parse - Chromium killed at
+ * the timeout leaves the file without its closing `]}` - is no status, never a guess.
+ *
+ * Beside the status, what the same response says about its body (#315): `contentType`,
+ * `retryAfter`, `remaining` (`x-ratelimit-remaining`) and `contentRange` (a 206's part, ADR-0246), from the header lines after the
+ * status line ('' when absent), and `netError`
+ * - the name of the network error the document's read ended in after those headers (an event
+ * on its source carrying `net_error`, named through `constants.netError`), '' when it ended
+ * cleanly. ERR_ABORTED is not one: it is the browser stopping a load, which the deadline
+ * already grades. And `bytes`: the body bytes Chromium read for the last job, the sum of its
+ * URL_REQUEST_JOB_FILTERED_BYTES_READ events' `byte_count` (Chrome 154 writes them in the default
+ * capture mode), null when the log's constants name no such event - what a 206's range is held to
+ * (the phase-2 review of the transports, round 2, 2026-11-14, F7). A body with a content coding is
+ * counted as it arrived, by its URL_REQUEST_JOB_BYTES_READ events, which Chromium logs only when a
+ * decoder is in the stream, before it (net/url_request/url_request_job.cc): the filtered count is
+ * after decoding, and a range counts the coded bytes (RFC 9110, 14.4 and 8.4), so a gzip 206 holding
+ * the whole page read "but 5259 bytes arrived" when all 218 had (the phase-2 review of the
+ * transports, round 3, 2026-11-15, F4).
+ *
+ * `navigated`: a main-frame request that began after the document's and answered - a navigation
+ * the page made itself, by a meta refresh or a script, which Chromium logs as a request of its own
+ * (Chrome 154, 2026-11-14) - read as the document is (`finalUrl`, `statusCode` and the rest), the
+ * last such one; null when there is none. The document had been picked by its first URL alone, so
+ * a page that answered 200 and sent the browser to a 404 was kept as a full capture of the page
+ * asked for, the 404 page as its body (the same review, F3).
+ */
+export function documentStatusFromNetLog(log, requested) {
+  let parsed = log;
+  if (typeof log === 'string') { try { parsed = JSON.parse(log); } catch { return null; } }
+  const types = parsed?.constants?.logEventTypes;
+  const sources = parsed?.constants?.logSourceType;
+  const events = parsed?.events;
+  if (!types || !sources || !Array.isArray(events)) return null;
+  const URL_REQUEST = sources.URL_REQUEST;
+  const START_JOB = types.URL_REQUEST_START_JOB;
+  const HEADERS = types.HTTP_TRANSACTION_READ_RESPONSE_HEADERS;
+  if (![URL_REQUEST, START_JOB, HEADERS].every(Number.isInteger)) return null;
+  const want = canonicalUrl(requested);
+  if (!want) return null;
+  const errors = parsed.constants.netError && typeof parsed.constants.netError === 'object' ? parsed.constants.netError : {};
+  const errorName = (code) => {
+    const named = Object.keys(errors).find((key) => errors[key] === code);
+    return named ? (named.startsWith('ERR_') ? named : `ERR_${named}`) : `net error ${code}`;
+  };
+  const aborted = Number.isInteger(errors.ERR_ABORTED) ? errors.ERR_ABORTED : -3;
+  const header = (lines, wanted) => {
+    const line = lines.slice(1).map(String).find((l) => l.slice(0, l.indexOf(':')).trim().toLowerCase() === wanted);
+    return line ? line.slice(line.indexOf(':') + 1).trim() : '';
+  };
+  // The bytes a job's body brought, when the log names the event that counts them; and, for a coded body, as they came.
+  const BYTES = Number.isInteger(types.URL_REQUEST_JOB_FILTERED_BYTES_READ) ? types.URL_REQUEST_JOB_FILTERED_BYTES_READ : null;
+  const RAW = Number.isInteger(types.URL_REQUEST_JOB_BYTES_READ) ? types.URL_REQUEST_JOB_BYTES_READ : null;
+  const fresh = { statusCode: null, contentType: '', contentDisposition: '', retryAfter: '', remaining: '', contentRange: '', netError: '', bytes: null, raw: null };
+  const requests = new Map();   // source id -> { order, first, mainFrame, url, statusCode, contentType, contentDisposition, retryAfter, remaining, contentRange, netError, bytes, raw }
+  for (const event of events) {
+    if (event?.source?.type !== URL_REQUEST) continue;
+    const id = event.source.id;
+    const seen = requests.get(id);
+    if (event.type === START_JOB && typeof event.params?.url === 'string') {
+      if (seen) { Object.assign(seen, fresh, { url: event.params.url }); continue; }
+      requests.set(id, { order: requests.size, first: event.params.url, mainFrame: event.params.request_type === 'main frame', url: event.params.url, ...fresh });
+    } else if (event.type === HEADERS) {
+      const lines = Array.isArray(event.params?.headers) ? event.params.headers : [];
+      const status = /^HTTP\/[\d.]+\s+(\d{3})(?:\s|$)/.exec(String(lines[0] ?? ''))?.[1];
+      if (seen && status) Object.assign(seen, { statusCode: Number(status), contentType: header(lines, 'content-type'), contentDisposition: header(lines, 'content-disposition'), retryAfter: header(lines, 'retry-after'), remaining: header(lines, 'x-ratelimit-remaining'), contentRange: header(lines, 'content-range'), netError: '', bytes: BYTES === null ? null : 0, raw: null });
+    } else if (BYTES !== null && event.type === BYTES) {
+      if (seen && seen.statusCode !== null && Number.isInteger(event.params?.byte_count)) seen.bytes += event.params.byte_count;
+    } else if (RAW !== null && event.type === RAW) {
+      if (seen && seen.statusCode !== null && Number.isInteger(event.params?.byte_count)) seen.raw = (seen.raw ?? 0) + event.params.byte_count;
+    } else if (seen && seen.statusCode !== null && !seen.netError) {
+      const code = event.params?.net_error;
+      if (Number.isInteger(code) && code < 0 && code !== aborted) seen.netError = errorName(code);
+    }
+  }
+  const asked = [...requests.values()].filter((r) => canonicalUrl(r.first) === want);
+  const doc = asked.find((r) => r.mainFrame) ?? asked[0];
+  if (!doc || doc.statusCode === null) return null;
+  const answer = (r) => ({ statusCode: r.statusCode, finalUrl: r.url, contentType: r.contentType, contentDisposition: r.contentDisposition, retryAfter: r.retryAfter, remaining: r.remaining, contentRange: r.contentRange, netError: r.netError, bytes: r.raw ?? r.bytes });
+  const later = doc.mainFrame ? [...requests.values()].filter((r) => r.mainFrame && r.order > doc.order && r.statusCode !== null) : [];
+  return { ...answer(doc), navigated: later.length ? answer(later.at(-1)) : null };
+}
+
+/**
+ * Whether a response is a download: `Content-Disposition: attachment` (RFC 6266, 4.2 - "the recipient should prompt the
+ * user to save the response locally, rather than process it normally"). A navigation to one never commits, so the
+ * document the browser shows - and dumps - stays the page asked for: on Chrome 154 a meta refresh to a text/csv
+ * attachment left the dump the landing page, its title "Your download will start" (the phase-2 review of the
+ * transports, round 3, its saved render, re-read in round 4, 2026-11-26, F8).
+ */
+export const isAttachment = (disposition) => /^\s*attachment\s*(?:;|$)/i.test(String(disposition ?? ''));
 
 // ---------------------------------------------------------------- the child half
 

@@ -1307,9 +1307,9 @@ function collectorCheckout({ hideDotfiles = true } = {}) {
     fs.mkdirSync(path.join(dir, '.git', 'info'), { recursive: true });   // no template copied it (fixtureInitArgs)
     fs.appendFileSync(path.join(dir, '.git', 'info', 'exclude'), '.*\n!.gitignore\n');
   }
-  // The last is a recovery claim a process killed inside a stale-lock recovery leaves beside the
-  // lock (ADR-0226).
-  for (const byproduct of ['.usage.jsonl', '.failures.jsonl', '.diagnostics.jsonl', '.fetches.lock', '.fetches.lock.recover-0123456789abcdef']) {
+  // The last two are a recovery claim a process killed inside a stale-lock recovery leaves beside the
+  // lock (ADR-0226), and a capture's scratch, which one killed while it wrote leaves (Fable's review, 2026-12-24, F-83).
+  for (const byproduct of ['.usage.jsonl', '.failures.jsonl', '.diagnostics.jsonl', '.fetches.lock', '.fetches.lock.recover-0123456789abcdef', '.page.md.tmp-4321-0a1b2c3d']) {
     fs.writeFileSync(resolve(dir, `research/raw/${byproduct}`), '{}\n');
   }
   fs.writeFileSync(resolve(dir, PATHS.overrides), 'override\n');
@@ -1320,7 +1320,7 @@ function tracked(dir) {
   return spawnSync('git', ['ls-files'], { cwd: dir, encoding: 'utf8' }).stdout.split('\n').filter(Boolean);
 }
 
-const MACHINE_LOCAL = /(^|\/)\.(usage|diagnostics|failures)\.jsonl$|\.fetches\.lock(\.recover-[^/]*)?$|overrides\.log$/;
+const MACHINE_LOCAL = /(^|\/)\.(usage|diagnostics|failures)\.jsonl$|\.fetches\.lock(\.recover-[^/]*)?$|overrides\.log$|\.tmp-[^/]*$/;
 
 for (const [label, printed] of [
   ['the handoff push remedy', () => HANDOFF_REMEDY],
@@ -1339,8 +1339,9 @@ for (const [label, printed] of [
 // ADR-0226's own open item (2026-11-09): a recovery claim, `.fetches.lock.recover-<nonce>`, is
 // machine-local as the lock beside it is, and the template's rules named the lock alone - so the
 // printed `git add research/` committed a claim a killed recovery left. Here no rule hides
-// dotfiles, as the two tests above add one: the template's own lines decide.
-test('a recovery claim left beside the lock is kept out of the corpus commit by the template\'s rules alone, as the lock is', () => {
+// dotfiles, as the two tests above add one: the template's own lines decide. Nor did they name what a command killed while
+// it wrote a file leaves beside it (Fable's review, 2026-12-24, F-83).
+test('a recovery claim and a killed write\'s scratch are kept out of the corpus commit by the template\'s rules alone, as the lock is', () => {
   const dir = collectorCheckout({ hideDotfiles: false });
   runPrinted(dir, HANDOFF_REMEDY);
   const files = tracked(dir);

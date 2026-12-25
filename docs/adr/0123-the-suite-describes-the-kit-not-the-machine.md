@@ -1,7 +1,7 @@
 # ADR-0123: The suite describes the kit, not the machine it runs on
 
 Date: 2026-10-02
-Status: accepted
+Status: accepted; amended by ADR-0120 on 2026-12-25 (the runner takes the result file's name out too, once it has read it)
 
 ## Context
 

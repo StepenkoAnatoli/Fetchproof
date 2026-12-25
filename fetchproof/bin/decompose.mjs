@@ -49,8 +49,8 @@ const resolved = flags.help || flags.recipes ? null : resolveTopic(root, flags.t
 if (resolved?.error) process.stderr.write(`${printableLines(resolved.error)}\n\n`);
 // A mismatch is not a usage question: the help would only bury the one line that matters. Nor is a plan.json that cannot
 // be read, and auto-collect records a topic request's failure by the last line printed: it was the help's (round 5 of
-// the phase-2 review of the locks, 2026-11-13, F2).
-if (resolved?.error && (flags.topic || resolved.unreadable)) await leave(2);
+// the phase-2 review of the locks, 2026-11-13, F2). Nor is a topic that holds a key.
+if (resolved?.error && (flags.topic || resolved.unreadable || resolved.key)) await leave(2);
 
 if (flags.help || resolved?.error) {
   process.stdout.write(`decompose - phase 0: draft research/MAP.md, seeded with the universal checklist.

@@ -18,7 +18,7 @@ import net from 'node:net';
 import crypto from 'node:crypto';
 import { HEADERS, parseJson, readText, readFileState, readDocument, writeJson, writeText, removeFile, today, nowIso, ownPath } from './core.mjs';
 import { duplicateKey, parseTable, appendRow, assertTablesWritable } from './corpus.mjs';
-import { DEPTH_SCRAPES, planFrom, taggedRequest } from './research-run.mjs';
+import { DEPTH_SCRAPES, planFrom, taggedRequest, heldKeyProblems } from './research-run.mjs';
 import { internalTarget, internalBySpelling } from './http-transport.mjs';
 import { configPath } from './machine.mjs';
 import { withLockFile } from './provenance.mjs';
@@ -69,9 +69,11 @@ export function urlProblem(url) {
  * is the collector's cap: a request asking for more is refused, not quietly trimmed, so the
  * builder learns the limit instead of receiving less than it asked for.
  */
-export function requestProblems(request, { perRequestPages = AUTO_COLLECT_DEFAULTS.perRequestPages } = {}) {
+export function requestProblems(request, { perRequestPages = AUTO_COLLECT_DEFAULTS.perRequestPages, held } = {}) {
   const out = [];
   if (!request || typeof request !== 'object' || Array.isArray(request)) return ['the request must be a JSON object'];
+  const keyed = heldKeyProblems(request, held);
+  if (keyed.length) return keyed;
   for (const key of Object.keys(request)) if (!FIELDS.has(key)) out.push(`unknown field "${key}" - a request has ${[...FIELDS].join(', ')}`);
   for (const key of ['fact', 'blocks']) {
     if (!text(request[key])) out.push(`"${key}" is required text`);

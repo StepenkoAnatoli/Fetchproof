@@ -1,7 +1,8 @@
 # ADR-0120 — A red suite blocks a commit in the kit's own checkout
 
 - **Date:** 2026-10-01
-- **Status:** accepted; amended by ADR-0142 (the suite's budget is 185 minutes, the hook's
+- **Status:** accepted; amended, the last time 2026-12-25 (a result counts where the run ended as it
+  says, a run ends as its verdict says, and what could not run is said); amended by ADR-0142 (the suite's budget is 185 minutes, the hook's
   watchdog in the kit's checkout is 11220 s, and `FETCHPROOF_GATE_TIMEOUT` governs both);
   superseded in part by ADR-0183 (the runner is the commit's, run in a scratch repository built
   from the index being committed, not the checkout's working tree)
@@ -228,3 +229,26 @@ the owner's instruction of 2026-11-06 and decisions of 2026-11-08: no flag, chec
    output went nowhere. The run's standard error goes to a file beside its result file, and the last line of it that is the
    runner's refusal, or the error it ended on, stands in the block. Without such a line the words are as before. A file and
    not a pipe: a program a test left running would hold a pipe open, and the gate would wait for its end.
+
+## Amendment, 2026-12-25 - a result counts where the run ended as it says, a run ends as its verdict says, and what could not run is said
+
+Fable's review (2026-12-24), F-61, F-125 and F-126. The freeze (ADR-0117) is lifted for it by the owner's decision of 2026-12-24
+that everything the review found is fixed (`fetchproof-audit-rest-owner-decisions.md`).
+
+1. **The gate reads how the run ended beside its result file.** It read the file alone, so a runner that wrote a green one and was
+   then killed was green, and so were `{}`, `[]`, counts written as text and `passed: 0`. A result is green now only where `passed` and
+   `failures` are whole numbers that count at least one test, and the process ended with the exit code the file names.
+2. **The runner alone has the file's name.** It stayed in the environment of every test, and of every program a test starts. The
+   runner reads it and takes it out, in any letter case, before a test file loads.
+3. **A run ends as its verdict says**, which goes beyond ADR-0021. A run in which no test was registered said "all tests passed".
+   `process.exit(0)` in a test, or in the kit's code it calls, ended the run green, with the later tests unrun and nothing said. An
+   error that came after the last test was never seen, and a promise a test left behind to reject, a throw in its timer, or a
+   `throw null` ended the run with Node's stack, no test named and no result file.
+   - No test ran: exit 2, naming the files.
+   - The process ends before the verdict: exit 1, or the code it ended with, and a line that names the test under way.
+   - An error no test awaited fails the test under way, by name, and after the last test it fails the run as "after the last test".
+     A test is judged one turn of the event loop after it ends, and the run 50 ms after its last test. Such an error can come from
+     an earlier test than the one it is counted against, and its words say so. One that comes later is not seen.
+4. **What could not run is said.** The gate's run waives the tests this host cannot run (ADR-0108), so a commit passed with any
+   number of them unrun and nothing said. On a pass the gate now prints how many, and that CI runs them. The commit is allowed as
+   before, and `--quiet` leaves the line out.
