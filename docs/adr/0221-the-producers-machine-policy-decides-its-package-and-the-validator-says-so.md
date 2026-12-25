@@ -1,7 +1,7 @@
 # ADR-0221 — The producer's machine policy decides its package, and the validator says so
 
 - **Date:** 2026-11-08
-- **Status:** accepted
+- **Status:** accepted; amended by ADR-0301 (two more warnings are printed as notes)
 - **Area:** `fetchproof/lib/artifact-state.mjs` (`derive`: the producer's context, read without a
   write), `fetchproof/lib/preflight.mjs` (`verdictContext` reads the machine config once and takes
   `refreshLastGood`; `EVIDENCE_POLICY_CHECKS` exported), `fetchproof/lib/machine.mjs`

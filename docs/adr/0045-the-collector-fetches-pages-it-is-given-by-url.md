@@ -1,7 +1,7 @@
 # ADR-0045 — The collector fetches pages it is given by URL
 
 - **Date:** 2026-09-27
-- **Status:** accepted
+- **Status:** accepted; amended by ADR-0301 (an address that holds text shaped like a key is not dispatched)
 - **Area:** remote collection, dispatch inputs
 - **Depends on:** ADR-0031 (dispatch returns the run id), ADR-0035 (what a dispatch input discloses)
 
@@ -29,7 +29,8 @@ supported `urls`, fetched directly, but no dispatch input reached them.
   repository, so the whole `queries` input appears there, URLs included. The plan step's
   own log line prints counts only, so it adds no second copy. The input descriptions say
   so, because the person typing a URL is the one who can keep a secret out of it. Never
-  send a signed or token-bearing URL.
+  send a signed or token-bearing URL. [2026-12-25: `collect-remote` and the MCP `collect` tool
+  refuse one that holds text shaped like a key; ADR-0301.]
 - `queriesInput` in `lib/dispatch.mjs` builds the input for `collect-remote --url` and the
   MCP `collect` tool's `urls`. It refuses a non-http(s) URL before dispatch, so a typo is
   caught on the caller's machine and never searched as text on the runner.

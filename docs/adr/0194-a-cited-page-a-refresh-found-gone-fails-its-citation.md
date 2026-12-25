@@ -1,6 +1,6 @@
 # ADR-0194 — A cited page that a refresh found gone fails its citation
 
-- **Date:** 2026-10-25
+- **Date:** 2026-10-25 (amended 2026-12-24, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/checks.mjs` (`evidence-supersession`, the new failure
   `cites-gone-page`), the new `fetchproof/lib/fetch-failure.mjs` (the failure classifier, moved
@@ -160,3 +160,16 @@ moves no committed verdict.
 - A cited row's Finding names the status as content and its page is found gone (the blind spot
   under Consequences).
 - The owner's 1.0 decision on the freeze (ADR-0117), or the ADR-0145 comparison reports.
+
+## Amendment, 2026-12-24 - gone until it is fetched again
+
+The Consequences kept one way out: a later failure of another kind was the URL's last word. So a 404 followed by a 503 was
+gone no more, and running the collector again on a bad day turned the gate green (Fable's review, 2026-12-24, F-41).
+
+A page found gone now stays gone until a scrape gets it: one that landed on the URL, or one that asked for it and landed
+elsewhere, which is a move (ADR-0193). A server's error, a timeout, a rate limit or a refusal got no page and ends nothing.
+The status and the day named are the last ones that found it gone. Decision 1 reads so from now on: the last failure that
+found the page gone, not the last entry.
+
+The collector's `recentlyGone` still reads the last entry, on purpose: after a 404 and then a 503 it asks the page again,
+and that is how the state ends. No citation of the 45 corpora moves. A correction of an existing check, so no new rule.

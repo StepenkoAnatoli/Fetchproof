@@ -21,7 +21,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createEmptyProject, scaffoldProject, KIT_ROOT } from '../lib/scaffold.mjs';
-import { appendFetch } from '../lib/provenance.mjs';
+import { appendFetch, entryHash } from '../lib/provenance.mjs';
 import { writeRaw } from '../lib/collect.mjs';
 import { PATHS, resolve, writeText, appendLine, today, tempBase, kitCommand, askingGit, removeTree, WINDOWS_DEVICE_NAME } from '../lib/core.mjs';
 /** The rule for a temp folder whose path Git's own shell can misread: the kit's, as the commit gate asks it of its scratch too. */
@@ -901,6 +901,22 @@ export function corrupt(dir, rel, transform) {
 
 export function here(url) {
   return path.dirname(fileURLToPath(url));
+}
+
+/**
+ * A project's ledger rewritten entry by entry, `more` added after the last, and chained again with the kit's own hash, as a hand
+ * or another tool would leave it: the chain verifies, and only the edit differs.
+ */
+export function rechained(dir, edit = () => ({}), more = []) {
+  corrupt(dir, PATHS.ledger, (text) => {
+    const held = text.split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    let prev = '0'.repeat(64);
+    return `${[...held.map((entry) => ({ ...entry, ...edit(entry) })), ...more.map((entry, i) => ({ seq: held.length + i + 1, ...entry }))].map((made) => {
+      const { entrySha256, ...entry } = { ...made, prev };
+      prev = entryHash(entry);
+      return JSON.stringify({ ...entry, entrySha256: prev });
+    }).join('\n')}\n`;
+  });
 }
 
 export { fs, path, os, appendLine, KIT_ROOT };

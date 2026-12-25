@@ -1,6 +1,6 @@
 # ADR-0093 — Altered evidence is never committable, whatever else is staged
 
-- **Date:** 2026-09-29 (amended 2026-11-09, 2026-11-15 and 2026-11-26, below)
+- **Date:** 2026-09-29 (amended 2026-11-09, 2026-11-15, 2026-11-26 and 2026-12-24, below)
 - **Status:** accepted
 - **Area:** `lib/gate.mjs`, the commit gate
 - **Amends:** ADR-0048. The phase-1 allowance still holds, now for completeness findings only.
@@ -126,3 +126,24 @@ commit -a` and `--include` too, and the words cover both ways at no cost).
 Tests: red on 9249599 and green here, offline: a commit that names the capture and the row, from the temporary index
 git makes for it, told to name the ledger; the printed `git add -f` alone leaving it blocked, and the ledger named among
 the paths clearing it (gate). The words of the existing test of item 1 follow the reason (gate).
+
+## Amendment, 2026-12-24 - the kit rewrites no ledger, and a recorded rewrite is named
+
+`rebuildLedger` could change old entries and chain the ledger anew, with a `migration` entry to say so. Nothing called it.
+A ledger so rewritten verifies as one never touched does, the commit gate lets it pass where each entry keeps its `seq` and
+files (ADR-0184), and no check named the entry (Fable's review, 2026-12-24, F-96).
+
+The function is gone. `provenance` warns of each `migration` entry, `ledger-migrated`: its line, its day and its reason,
+and that the entries above it were chained anew then, so the ledger git holds from before is the one to compare with.
+
+It stays a warning, under every evidence policy: the chain cannot say whether a rewrite was honest, and no step would end
+a failure. The kit's own corpus has two such entries, of 2026, in lines 6 and 8 of its ledger, and passes with two warnings
+more. `--strict` counts them, as every warning.
+
+The freeze (ADR-0117) is lifted for it by the owner's decision of 2026-12-24: everything the review found is fixed
+(`fetchproof-audit-rest-owner-decisions.md`).
+
+Rejected:
+
+- **Fail it.** An old project would be locked out for a rewrite its history explains.
+- **Keep the function for a later migration.** Git keeps it. The next one can be written for the entries it changes.

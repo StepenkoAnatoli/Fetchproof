@@ -46,13 +46,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { dispatchCollection, getRunSummary, fetchCorpus, tokenFromEnv, namingToken, redact, DispatchError, queriesInput, usableOutDir } from './dispatch.mjs';
+import { dispatchCollection, getRunSummary, fetchCorpus, tokenFromEnv, namingToken, redact, DispatchError, queriesInput, keyShapedInput, usableOutDir, savedNote, PARTIAL_KEPT, NOT_THE_COLLECTORS } from './dispatch.mjs';
 import { KIT_VERSION, tempBase } from './core.mjs';
 import { checkClientRef } from './artifact.mjs';
+import { heldKeys } from './machine.mjs';
 import { printable, printableJson, cleanStrings } from './render.mjs';
 
-// What remains after a PASS, in the words collect-remote prints too (ADR-0232).
-import { whatRemains } from './dispatch.mjs';
+// What remains after a PASS, and what a warning says, in the words collect-remote prints too (ADR-0232).
+import { whatRemains, noteLines } from './dispatch.mjs';
 
 /**
  * DUAL-ERA, and the reason is that the specification is ahead of every client.
@@ -128,7 +129,7 @@ export const TOOLS = Object.freeze([
         topic: { type: 'string', minLength: 1, description: 'What to research. Visible to anyone who can read that repository.' },
         prefer: { type: 'string', description: 'Optional, comma-separated. Domains that OWN the fact - e.g. "tavily.com". On a shared host name the path - "github.com/actions/upload-artifact", not "github.com". Ranked above pages merely about it.' },
         queries: { type: 'array', items: { type: 'string' }, description: 'Optional. The actual search queries. Without them the topic is used verbatim, which matches the words rather than the subject when the topic is made of common ones.' },
-        urls: { type: 'array', items: { type: 'string' }, description: 'Optional. Pages you already know (http or https), fetched directly instead of searched - an API response, a changelog post. Each counts against max_pages. With urls and no queries, nothing is searched. Visible to anyone who can read that repository, like the topic: never a signed or token-bearing URL.' },
+        urls: { type: 'array', items: { type: 'string' }, description: 'Optional. Pages you already know (http or https), fetched directly instead of searched - an API response, a changelog post. Each counts against max_pages. With urls and no queries, nothing is searched. Visible to anyone who can read that repository, like the topic: never a signed or token-bearing URL. Text shaped like a key is refused, in this and in every other argument: such a run would pay and end without a package.' },
         prior: { type: 'string', description: 'Optional. What you EXPECT the evidence to say, and what you know you cannot know yet. Registered on the runner and chained ahead of the first page, so it can only be supplied now. Nothing grades it - being wrong is the point (ADR-0039).' },
         max_pages: { type: 'integer', minimum: 1, maximum: 25, description: 'Pages to collect, at most what depth allows. Each costs at least one credit, a PDF one more for each of its pages. Default 8.' },
         // Every tier research.mjs has, as collect.yml and collect-remote offer them: without deep a
@@ -146,8 +147,8 @@ export const TOOLS = Object.freeze([
     description:
       'Fetch the artifact a completed collection produced, validate it, and return a link to it. '
       + 'Reports whether the run is still going rather than blocking. '
-      + 'ALWAYS read buildAuthorized in the result: it is false for every freshly collected corpus, '
-      + 'and false means do not build from this.',
+      + 'ALWAYS read buildAuthorized in the result: false means do not build from this, and it is false for '
+      + 'everything the collector makes, so true is a package something else put on the run.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -155,7 +156,7 @@ export const TOOLS = Object.freeze([
       properties: {
         repository: { type: 'string', description: 'owner/name' },
         workflow_run_id: { type: 'integer', minimum: 1, description: 'The id `collect` returned' },
-        out_dir: { type: 'string', description: 'Where to save the package. Default: a new private folder in the system temp directory.' },
+        out_dir: { type: 'string', description: 'Where to save the package: a folder on this machine, not a share. No file there is replaced. Default: a new private folder in the system temp directory.' },
       },
     },
   },
@@ -352,6 +353,9 @@ async function callTool(message, deps) {
     if (name === 'collect') {
       const queries = queriesInput({ queries: args.queries ?? [], urls: args.urls ?? [] });
       if (queries.error) return ok(message.id, { isError: true, content: [text(redact(`${queries.error}. urls takes page addresses starting with https://`))] });
+      const keyed = keyShapedInput([...['topic', 'prior', 'prefer', 'client_ref'].map((key) => [key, args[key]]),
+        ...['queries', 'urls'].flatMap((key) => (args[key] ?? []).map((value, i) => [`${key}[${i}]`, value]))]);
+      if (keyed) return ok(message.id, { isError: true, content: [text(redact(`${keyed.error}\n\nfix: ${keyed.remedy}`))] });
       const started = await deps.dispatch({
         repository: args.repository,
         inputs: {
@@ -417,14 +421,14 @@ async function callTool(message, deps) {
       return ok(message.id, {
         isError: true,
         structuredContent: { status: state.status, conclusion: state.conclusion, ready: false },
-        content: [text(`The run finished ${shown(state.conclusion)}. No corpus was produced; open ${shown(state.htmlUrl ?? 'the run')} and read the first failing step.`)],
+        content: [text(`The run finished ${shown(state.conclusion)}. No corpus was produced; open ${shown(state.htmlUrl ?? 'the run')} and read the first failing step. ${PARTIAL_KEPT}`)],
       });
     }
 
     // A problem the download adds names the way back in this server's words: "--run-id" is
     // collect-remote's flag, and this caller has none (a residual of #442; ADR-0232).
     const got = await deps.corpus({
-      repository: args.repository, runId: args.workflow_run_id, token, outDir,
+      repository: args.repository, runId: args.workflow_run_id, token, outDir, heldKeys: heldKeys(deps.env),
       downloadAgain: `call fetch_corpus again with workflow_run_id ${args.workflow_run_id}`,
     });
     const { validation, file } = got;
@@ -434,7 +438,10 @@ async function callTool(message, deps) {
       state: validation.state,
       reviewedBy: validation.reviewedBy,
       packageId: validation.packageId,
-      workflowRunId: args.workflow_run_id,
+      // The package's own source, and beside it what was asked for: the run asked for stood in the package's place.
+      repository: validation.repository,
+      workflowRunId: validation.workflowRunId,
+      requested: { repository: args.repository, workflowRunId: args.workflow_run_id },
       errors: validation.errors,
     };
     if (validation.status !== 'PASS') {
@@ -460,6 +467,8 @@ async function callTool(message, deps) {
     const what = validation.state === 'COLLECTION_FAILED'
       ? `This package holds no usable corpus (${validation.state}).`
       : `This is a COLLECTED CORPUS (${validation.state}), not an approved brief.`;
+    const saved = savedNote(got);
+    const notes = [...noteLines(validation.warnings ?? []), ...(saved ? [`note: ${saved}`] : [])].map((line) => shown(line));
     const selfAttested = 'The manifest is self-attested: PASS shows that nothing in this package changed after it was written, '
       + 'not who wrote it or from what. Check it against the source commit it names.';
     return ok(message.id, {
@@ -468,8 +477,8 @@ async function callTool(message, deps) {
       content: [
         text(`${validation.buildAuthorized
           ? `This package is an APPROVED brief: the gate passed, and the brief declares it was reviewed by: ${validation.reviewedBy}. `
-            + 'Read README-FIRST.md and project/research/BRIEF.md for gate warnings and known unknowns before building.'
-          : `${what} buildAuthorized is false: do not build from it. ${whatRemains(validation.state)}`}\n\n${selfAttested}`),
+            + `Read README-FIRST.md and project/research/BRIEF.md for gate warnings and known unknowns before building. ${NOT_THE_COLLECTORS}`
+          : `${what} buildAuthorized is false: do not build from it. ${whatRemains(validation.state)}`}\n\n${selfAttested}${notes.length ? `\n\n${notes.join('\n')}` : ''}`),
         resourceLink(file, {
           name: shown(String(file).split(/[\\/]/).pop()),
           description: `Fetchproof corpus from run ${args.workflow_run_id}, validated ${validation.status}`,
@@ -534,7 +543,14 @@ export function validateArgs(tool, args) {
     if (!reference.ok) return redact(reference.detail);
     // As collect-remote refuses one (#293): the runner's new-project would, after the dispatch.
     if (/[\r\n]/.test(args.topic ?? '')) return 'topic must be one line';
+    // And one that begins like an option, which the collector of an older kit hands its commands as a word of their own:
+    // `--file=<path>` as the prior registered a file of the runner's in its place (the review from six points of view,
+    // 2026-12-24, F-116).
+    for (const key of ['topic', 'prior']) if ((args[key] ?? '').trim().startsWith('--')) return `${key} must not begin with --`;
   }
+  // A path of two separators is a share or a device: Windows opens a session to the host it names, offering it the
+  // user's credentials, when the folder is made (the review from six points of view, 2026-12-24, F-57).
+  if (tool.name === 'fetch_corpus' && /^[\\/]{2}/.test(args.out_dir ?? '')) return 'out_dir must be a folder on this machine, not a share or a device path';
   return null;
 }
 

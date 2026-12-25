@@ -347,7 +347,8 @@ and on Windows a .NET handle opened without sharing:
 - **F5. An old record's audit** (`readAuditFile` in `continuedSlug`, left as a report by the trigger above): ADR-0250,
   amended the same day.
 - **F6 (words). A refusal after the fetch.** A table refused once the page was fetched - the window the Consequences
-  above name - said "run again"; the next run takes the capture for a cache hit and writes no row for it.
+  above name - said "run again"; the next run takes the capture for a cache hit and writes no row for it. *(Since 2026-12-25
+  that run writes the rows, and the refusal says so: ADR-0240, amended.)*
 - **F7 (words). The prior's read-back.** `prior` judged the registration it had just made from the ledger read back
   after it, not strictly: a reading refused there was no ledger, and a prior on record before every page was "the gate
   will fail it", exit 1.
@@ -849,8 +850,9 @@ was refused.
 
 `readFileState` reads ENOTDIR as absent, as `presence` does, and `writeFailure` names the file that stands where a folder
 belongs and says to move it: `could not write research/raw: EEXIST (something already exists where a folder should be: move
-research/raw out of the way).` Both systems now say the same. The installer reads a skill copy by the same reader. No refusal
-is added.
+research/raw out of the way).` Both systems now say the same. The installer reads a skill copy by the same reader, and since
+2026-12-25 the daily page meter is read by it too: its own reader knew ENOENT alone, so on Linux and macOS a file at `~/.agents`
+was a meter another program held. No refusal is added.
 
 Rejected alternative: **an answer of its own for "a file is in the way".** Each caller would have to say it, and the write that
 follows says it once.

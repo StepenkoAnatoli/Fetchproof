@@ -6,6 +6,7 @@
 // whether an unknown is closed, and it will not change a status. That judgement is the
 // protocol's, and it belongs to a person.
 
+import '../lib/require-node.mjs';
 import { parseFlags, refuseUnknownFlags, checkFlagValues, exitAfterFlush } from '../lib/core.mjs';
 import { readCorpus } from '../lib/corpus.mjs';
 import { evidenceContext, renderContext } from '../lib/evidence-context.mjs';

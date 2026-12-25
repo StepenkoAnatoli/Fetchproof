@@ -185,12 +185,29 @@ function pidAlive(pid) {
   }
 }
 
+/** Whose process ids this process can ask about: its pid namespace's on Linux, unless it will not say, and the system's elsewhere. */
+function pidSpace() {
+  if (process.platform !== 'linux') return process.platform;
+  try { return fs.readlinkSync('/proc/self/ns/pid'); } catch { return undefined; }
+}
+
+/**
+ * Whether a holder's pid is one this process can ask about: on this host, and in its `space` (`pidSpace`). WSL takes the name of
+ * the Windows computer it runs on, and a container can be given its host's: a live collector's pid is no process there, and its
+ * lock was taken as a dead one's while it held the section (Fable's review, 2026-12-24, F-95; ADR-0025, amended). A lock with no
+ * `space`, an older kit's, is judged by its host alone, as before, and an older kit reads past the field.
+ */
+function here(holder) {
+  const space = pidSpace();
+  return holder?.host === os.hostname() && !(holder.space && space && holder.space !== space);
+}
+
 /**
  * May this holder be broken?
  *
  *   same host, pid alive  -> NEVER. However old the lock is, somebody is using it.
  *   same host, pid gone   -> yes, at once. It crashed.
- *   another host          -> only after a generous bound; we cannot ask, so we wait.
+ *   another host, or another system or container on this one (`here`) -> only after a generous bound; we cannot ask, so we wait.
  *   no pid at all         -> a stub from a crash or the create/write window; a short bound.
  *
  * And one rule before them, the only one that asks this module's own memory: a lock naming this
@@ -212,7 +229,7 @@ export function lockRecoverable(file, holder) {
       ? { recoverable: true, why: `a holder with no pid, untouched for ${Math.round(since / 1000)}s` }
       : { recoverable: false, why: 'a holder with no pid, possibly mid-write' };
   }
-  if (holder.host === os.hostname()) {
+  if (here(holder)) {
     // ADR-0025, and it is load-bearing: a live holder is NEVER broken, however old the
     // lock is. Age-based eviction was tried and rejected because a collection legitimately
     // holds the section across many slow requests, so evicting on age evicted the CORRECT
@@ -230,9 +247,10 @@ export function lockRecoverable(file, holder) {
       ? { recoverable: false, why: `pid ${holder.pid} is alive` }
       : { recoverable: true, why: `pid ${holder.pid} is gone` };
   }
+  const by = holder.host === os.hostname() ? `another system or container on ${holder.host}` : holder.host;
   return since > FOREIGN_STALE_MS
-    ? { recoverable: true, why: `held by ${holder.host}, untouched for ${Math.round(since / 60_000)}m` }
-    : { recoverable: false, why: `held by ${holder.host}, which this machine cannot ask about` };
+    ? { recoverable: true, why: `held by ${by}, untouched for ${Math.round(since / 60_000)}m` }
+    : { recoverable: false, why: `held by ${by}, which this process cannot ask about` };
 }
 
 /** The holder a lock file names, or null when what it holds does not parse. */
@@ -352,7 +370,7 @@ export function recoveryClaimPrefix(lock) {
 export function recoverStaleLock(file) {
   const dir = path.dirname(file);
   const prefix = recoveryClaimPrefix(path.basename(file));
-  const self = { pid: process.pid, host: os.hostname(), thread: threadId, nonce: crypto.randomBytes(8).toString('hex'), at: nowIso() };
+  const self = { pid: process.pid, host: os.hostname(), space: pidSpace(), thread: threadId, nonce: crypto.randomBytes(8).toString('hex'), at: nowIso() };
   const own = `${prefix}${self.nonce}`;
   createExclusive(path.join(dir, own), self);
   try {
@@ -360,7 +378,7 @@ export function recoverStaleLock(file) {
       if (!name.startsWith(prefix) || name === own) continue;
       const other = path.join(dir, name);
       const writer = readHolder(other);
-      const left = writer?.pid === self.pid && writer?.host === self.host && writer?.thread === self.thread;
+      const left = writer?.pid === self.pid && here(writer) && writer?.thread === self.thread;
       if (!left) {
         const verdict = lockRecoverable(other, writer);
         if (!verdict.recoverable) {
@@ -501,8 +519,9 @@ function pointsAtFolder(file) {
 function heldRefusal(file, why, blocker, words = COLLECTOR_WORDS) {
   const what = blocker.claim ? 'recovery claim' : 'lock';
   const pid = blocker.holder?.pid;
-  const own = Boolean(pid) && pid === process.pid && blocker.holder?.host === os.hostname();
-  const live = Boolean(words.live) && !own && !blocker.claim && Number.isInteger(pid) && blocker.holder?.host === os.hostname();
+  const near = here(blocker.holder);
+  const own = Boolean(pid) && pid === process.pid && near;
+  const live = Boolean(words.live) && !own && !blocker.claim && Number.isInteger(pid) && near;
   const age = Math.round(lockAge(blocker.file) / 60_000);
   // What the lock file and a claim's name hold is quoted as one line: they are another process's words - another
   // host's, in a folder a sync tool shares, or a file a cloned corpus carried - and research and decompose print this
@@ -519,7 +538,8 @@ function heldRefusal(file, why, blocker, words = COLLECTOR_WORDS) {
   const claimed = `${path.dirname(blocker.file)}${path.sep}${printableLine(path.basename(blocker.file))}`;
   const removed = removal(blocker.file);
   const remove = removed ? `: ${removed}` : NO_COMMAND;
-  const look = !Number.isInteger(pid) ? null
+  // A pid of another host's, system's or container's is looked up there: here, its number is no process or another's.
+  const look = !Number.isInteger(pid) || !near ? null
     : process.platform === 'win32' ? `tasklist -FI "PID eq ${pid}"` : `ps -p ${pid} -o pid,comm,args`;
   const refusal = new Error(
     `${words.section} is still held (${printableLine(why)}): ${file}. ${words.outcome}\n`
@@ -533,7 +553,7 @@ function heldRefusal(file, why, blocker, words = COLLECTOR_WORDS) {
           + `To see which process it is: ${look}\n`
           + `If it is not a fetchproof process, the one that took the lock has ended and its number now belongs to another program: delete the lock file${remove}`
         : (pid
-          ? `If pid ${shownPid} is not a fetchproof run, its number has been REUSED and the ${what} is stale${look ? `:\n  ${look}` : '.'}\n`
+          ? `If pid ${shownPid} is not a fetchproof run${near ? '' : ' there'}, its number has been REUSED and the ${what} is stale${look ? `:\n  ${look}` : '.'}\n`
             + `A live pid is never evicted automatically, because ${words.slow} looks identical to a hung one.\n`
           : '')
         + (blocker.claim
@@ -546,7 +566,7 @@ function heldRefusal(file, why, blocker, words = COLLECTOR_WORDS) {
 
 function acquire(file, { waitMs = LOCK_WAIT_MS, words = COLLECTOR_WORDS } = {}) {
   ensureDir(path.dirname(file));
-  const token = { pid: process.pid, host: os.hostname(), nonce: crypto.randomBytes(8).toString('hex'), at: nowIso() };
+  const token = { pid: process.pid, host: os.hostname(), space: pidSpace(), nonce: crypto.randomBytes(8).toString('hex'), at: nowIso() };
   // `waitMs` is a test seam in the same spirit as `materializeIndex`'s injectable git: the
   // wait is 120 s, and a refusal that can only be reached by waiting it out is a refusal no
   // test can afford to pin. Nothing outside the suite passes it to `withLock`; the meter's
@@ -1179,59 +1199,6 @@ export function repairLedgerTail(root) {
       return { repaired: false, reason: 'chain-broken-before-tail', problems: broken };
     }
     return { repaired: true, reason: torn ? 'tail-dropped' : 'newline-added', line: lines.length, remaining: verifyLedger(root, { corpus: { ledger } }).problems };
-  }, { outcome: 'The ledger was not changed.' });
-}
-
-/**
- * The one sanctioned rewrite: re-chain entries after a metadata migration, recording
- * per-entry `migrations` and a chained `op: 'migration'` boundary. It refuses a chain
- * that is broken for any reason other than the hashes it is about to recompute.
- */
-export function rebuildLedger(root, migrate, { note = 'metadata migration' } = {}) {
-  // As repairLedgerTail: a ledger that is not the project's own file is refused, `LINK_OUT` (ADR-0270), and taking the
-  // lock would create research/raw/ where no ledger is.
-  ownPath(root, resolve(root, PATHS.ledger));
-  if (!exists(resolve(root, PATHS.ledger))) {
-    return { rebuilt: false, reason: 'ledger-missing', problems: [{ rule: 'ledger-missing', detail: `${PATHS.ledger} is absent` }] };
-  }
-  return withLock(root, () => {
-    // Read once, and a ledger that is there and cannot be read is refused, FILE_UNREADABLE (`readTextOrAbsent`,
-    // ADR-0252): verified from one reading and rebuilt from a second, a second reading another program refused for
-    // a moment held no entries, and the ledger was written over with the migration boundary alone, every entry
-    // gone (round 4 of the phase-2 review of the locks, 2026-11-10, F1's class).
-    const ledger = readLedger(root, { strict: true });
-    const before = verifyLedger(root, { corpus: { ledger } });
-    const blocking = before.problems.filter((p) => p.rule !== 'entry-hash' && p.rule !== 'prev' && p.rule !== 'body-unmodified');
-    if (blocking.length) return { rebuilt: false, reason: 'chain-broken', problems: blocking };
-
-    const file = resolve(root, PATHS.ledger);
-    const entries = ledger.entries;
-    const out = [];
-    let prev = GENESIS;
-    let changed = 0;
-    for (const original of entries) {
-      const { line, ...entry } = original;
-      const next = { ...entry, ...(migrate ? migrate({ ...entry }) : {}) };
-      const migrations = Array.isArray(entry.migrations) ? [...entry.migrations] : [];
-      const fields = Object.keys(next).filter((k) => k !== 'entrySha256' && k !== 'prev' && k !== 'migrations' && canonicalJson(next[k]) !== canonicalJson(entry[k]));
-      if (fields.length) { migrations.push({ at: nowIso(), note, fields }); changed += 1; }
-      if (migrations.length) next.migrations = migrations;
-      next.prev = prev;
-      delete next.entrySha256;
-      next.entrySha256 = entryHash(next);
-      prev = next.entrySha256;
-      out.push(next);
-    }
-    const boundary = {
-      seq: (out[out.length - 1]?.seq ?? 0) + 1,
-      at: nowIso(), op: 'migration', url: '', type: '', raw: '', bodySha256: '',
-      transport: '', completeness: 'unspecified', cmd: '', note, entries: out.length, changed,
-      prev,
-    };
-    boundary.entrySha256 = entryHash(boundary);
-    out.push(boundary);
-    writeText(file, `${out.map((e) => JSON.stringify(e)).join('\n')}\n`);
-    return { rebuilt: true, entries: out.length, changed };
   }, { outcome: 'The ledger was not changed.' });
 }
 

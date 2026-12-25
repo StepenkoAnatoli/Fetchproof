@@ -530,10 +530,11 @@ export function verifyHandoff(root, { corpus = null, now = new Date() } = {}) {
   // sync tool had dropped or a filter rewritten (found 2026-10-02, break-test).
   if (!snapshot.evidenceFile.present) {
     // One not read because it leads out of the project through a link is in the checkout, as the link: named so, with the
-    // step that ends it (`file-outside`, ADR-0270; the phase-2 review of the locks, round 8, 2026-11-15, F10's class).
+    // step that ends it (`file-outside`, ADR-0270; the phase-2 review of the locks, round 8, 2026-11-15, F10's class). One
+    // that is not UTF-8 text is there and holds no table the kit can read (ADR-0302).
     const outside = snapshot.evidenceFile.outside;
     findings.push({
-      name: 'handoff-evidence-missing',
+      name: outside?.encoding ? 'handoff-evidence-unparsed' : 'handoff-evidence-missing',
       severity: 'fail',
       detail: outside
         ? `${PATHS.evidence} ${outside.what}, so it was not read - the table whose rows name the captures cannot be checked; ${outside.fix}`

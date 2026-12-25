@@ -2,8 +2,11 @@
 // Page markdown in, one line of prose out.
 
 import { test, describe, assert , fs, path, KIT_ROOT, equalWork } from './harness.mjs';
-import { quoteAnchors, unreadableQuoteMarkers } from '../lib/quotes.mjs';
+import { quoteAnchors, unreadableQuoteMarkers, normalizeForMatch, anchorFound } from '../lib/quotes.mjs';
 import { sameAsDrafted } from '../lib/brief.mjs';
+import { outlineOf } from '../lib/decompose.mjs';
+// As a namespace: on code without `unlink` the file still loads, and its test fails for its reason.
+import * as extractor from '../lib/finding.mjs';
 import { firstFinding, findingWithContext, sentences, score, explainScore, RULES, MAX_CHARS, EXCERPT_CHARS } from '../lib/finding.mjs';
 
 describe('finding');
@@ -82,6 +85,38 @@ test('an underscore inside an identifier is the identifier, not emphasis', () =>
   assert.match(filters, /snake_case_name/, filters);
   const emphasis = firstFinding('The limit is _5,000 requests_ per hour with __no exception__ for 3 retries.');
   assert.equal(emphasis, 'The limit is 5,000 requests per hour with no exception for 3 retries.', 'emphasis at a word\'s edge still goes');
+});
+
+// Fable's review, 2026-12-24, F-42: every reader of page text had the same two patterns for a link and an image, each going back
+// to the page's end from every `[`, and two rules did so from every digit. A page of 400 KB of `[` held the commit gate past the
+// time its hook waits. The answers are the old ones, and the time is in proportion to the page.
+test('a page of brackets, digits or spaces is read in time in proportion to it, and each link as the patterns read it', () => {
+  const bits = ['[', ']', '(', ')', '!', '![', '](', '[a](b)', '![a](b)', 'a', ' ', '\n'];
+  let seed = 20261224;
+  const next = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+  let links = 0;
+  for (let i = 0; i < 4000; i += 1) {
+    const text = Array.from({ length: 1 + next(16) }, () => bits[next(bits.length)]).join('');
+    const both = text.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1');
+    assert.equal(extractor.unlink(text), both, JSON.stringify(text));
+    assert.equal(extractor.unlink(text, () => ' ', '!['), text.replace(/!\[[^\]]*\]\([^)]*\)/g, ' '), JSON.stringify(text));
+    if (both !== text) links += 1;
+  }
+  assert.ok(links > 500, `only ${links} of 4000 texts held a link, so the answers prove little`);
+  // By the processor time each takes, which a busy host adds nothing to: `equalWork` would weigh runs of a few milliseconds by the
+  // clock on the wall. Each case but the last took the patterns 7 to 13 s on two old cores, and takes less than 0.1 s there now.
+  const run = (piece, n) => piece.repeat(n / piece.length);
+  for (const [name, read, text] of [
+    ['the comparison, [', normalizeForMatch, run('[', 50_000)], ['the comparison, [a](', normalizeForMatch, run('[a](', 100_000)], ['the comparison, ![a](', normalizeForMatch, run('![a](', 100_000)],
+    ['the extractor, [', firstFinding, run('[', 60_000)], ['the extractor, ![', firstFinding, run('![', 60_000)], ['the review signal, [', (t) => sameAsDrafted(t, 'x'), run('[', 50_000)],
+    ['the rules, digits', score, run('7', 50_000)], ['the rules, 1,1,', score, run('1,', 40_000)], ['an outline', outlineOf, `## a${run(' ', 2000)}b`],
+    ['a cell of backticks', unreadableQuoteMarkers, run('`', 80_000)], ['a quote of one long word', (t) => anchorFound(['a'.repeat(1000)], t), run('a', 80_000)],
+  ]) {
+    const from = process.cpuUsage();
+    read(text);
+    const { user, system } = process.cpuUsage(from);
+    assert.ok(user + system < 1_000_000, `${name}: ${Math.round((user + system) / 1000)} ms of processor time for ${text.length} characters`);
+  }
 });
 
 test('links keep their text and lose their target', () => {

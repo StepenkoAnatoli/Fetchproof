@@ -211,11 +211,13 @@ export function printableLine(text, options) {
 // or one joiner, spells nothing alone, but a run of them spells a text as well - in base 4, or in base 2 - for a reader
 // that decodes it, and the words said they "spell nothing" (round 4, 2026-11-15, finding 10). They print as typed as
 // ADR-0218's second, fifth and seventh amendments decided, which is the owner's to reverse (amended 2026-11-15).
-const UNTYPED = /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}\p{Cs}[\p{Default_Ignorable_Code_Point}--[\p{Join_Control}\u00AD\u200B\u2060\uFEFF]]]/v;
+// Built as the module runs, here and below: written out, the `v` flag, new in Node 20, is a syntax error that ends every
+// command on an older Node before `require-node.mjs` can name the one it needs (Fable's review, 2026-12-24, F-105).
+const UNTYPED = new RegExp(String.raw`[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}\p{Cs}[\p{Default_Ignorable_Code_Point}--[\p{Join_Control}\u00AD\u200B\u2060\uFEFF]]]`, 'v');
 // An emoji Unicode recommends (UTS #51's RGI emoji set: emoji-sequences.txt and emoji-zwj-sequences.txt) is one picture,
 // and what its sequence holds - an emoji's U+FE0F, a subdivision flag's tag characters - hides nothing: such a folder
 // prints as typed, as one an emoji picker named does.
-const RGI_EMOJI = /\p{RGI_Emoji}/gv;
+const RGI_EMOJI = new RegExp(String.raw`\p{RGI_Emoji}`, 'gv');
 
 /**
  * Whether a folder a printed command or path names - the text the operator types or copies as given - prints as it is:

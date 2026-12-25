@@ -325,3 +325,20 @@ running the workflow's own step scripts locally, before and after. The plan now 
 public query about the vendor. And only `FIRECRAWL_API_KEY` reached the collection step, so the
 merged search the header promised to test after a `lib/serpapi.mjs` change was never exercised;
 `SERPAPI_API_KEY` is now passed through, optional.
+
+## Amendment, 2026-12-25 - the live test's keys go to its metered transport, the page bound holds past the shell's range, and the environment admits one branch
+
+Prompted by the review from six points of view, 2026-12-24, F-117, F-119, F-120 and F-124.
+
+1. **`live-collection.yml` gives both keys to `firecrawl-cli` alone.** The marker is checked for that transport only, "the
+   keyless route reads no credential", and the steps behind it gave the keys to all three: a keyless dispatch read a
+   key unchecked, and searched SerpAPI with one. The browser transport's searches go to the keyless route (ADR-0088).
+2. **`max_pages` holds at most two digits** in both workflows. Past the shell's range both comparisons are an error and
+   neither is true, so 99999999999999999999 went on.
+3. **The set-up admits `main` alone to the environment.** Any branch's workflow may name an environment, so "only the
+   collector can read it" was not true of a repository two people push to. The README's step has the setting now.
+4. **The suite's Windows leg has 90 minutes**, and its other legs 60. The suite alone takes a two-core Windows PC up to 30,
+   the limit the leg had. The figure is not measured: set it from the leg's own time.
+
+Rejected: **checking the marker for every transport**, which would ask a keyless dispatch for an environment it has no use
+for. What a stopped collection keeps is ADR-0301's. The rest of this record stands.

@@ -1,7 +1,7 @@
 # ADR-0243 — A dispatch whose answer was lost names its run as started and where to find it, and the remote route's words follow what happened
 
 - **Date:** 2026-11-09
-- **Status:** accepted
+- **Status:** accepted; amended by ADR-0301 (a stopped run may offer what it had collected, and its words say so)
 - **Area:** `fetchproof/lib/dispatch.mjs` (`dispatchCollection` and the new `findTheRun`,
   `startedRemedy` and `mayHaveStartedRemedy`; `readJsonBody`'s new `notJson` and `cut`; `getRun`'s
   404; `listArtifacts`), `fetchproof/lib/mcp.mjs` (`fetch_corpus`'s PASS text),

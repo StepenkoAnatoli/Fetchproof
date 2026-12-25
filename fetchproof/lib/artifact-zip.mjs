@@ -33,7 +33,7 @@
 // package onto disk is the validator's decision, into a private temp directory it made,
 // after this module has already said the container is safe.
 
-import { hash } from 'node:crypto';
+import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { WINDOWS_DEVICE_NAME } from './core.mjs';
 
@@ -104,9 +104,9 @@ function fail(code, message, entry = null) {
  * validation lists the first problems of each kind, not of each code, so a hundred names ending in
  * a space do not hide the one that climbs out of the archive (the phase-2 review of the remote
  * route, round 3, 2026-11-13, R3-F2; ADR-0263, amended). The kind is the validator's to count by
- * and is never part of a report.
+ * and is never part of a report. `folder` says the name is a folder's, given without its slash.
  */
-export function checkEntryName(name) {
+export function checkEntryName(name, { folder = false } = {}) {
   if (typeof name !== 'string' || name.length === 0) {
     return { ok: false, code: 'ZIP-PATH', kind: 'an empty name', detail: 'an entry has an empty name' };
   }
@@ -172,6 +172,15 @@ export function checkEntryName(name) {
       detail: `entry "${name}" contains ${JSON.stringify(banned[0])}, which Windows does not allow in a name: an extractor there writes another (Python's zipfile writes "_", so GATE?OFF lands as GATE_OFF), and ":" opens a stream of another file`,
     };
   }
+  // Two names Info-ZIP's unzip writes as another on every system (`unzipReadings`): `GATE_OFF;1` and GATE_OFF with a DEL
+  // in it validated as files of their own and were extracted as GATE_OFF (the review from six points of view,
+  // 2026-12-24, F-18; ADR-0271, amended).
+  if (name.includes(DEL)) {
+    return { ok: false, code: 'ZIP-PATH', kind: 'a name holding a DEL character', detail: `entry "${name}" holds a DEL character (U+007F), which Info-ZIP's unzip leaves out of the name it writes` };
+  }
+  if (!folder && VMS_VERSION.test(name)) {
+    return { ok: false, code: 'ZIP-PATH', kind: 'a file name ending in a VMS version', detail: `entry "${name}" ends in ";" and any digits after it, a VMS file version to Info-ZIP's unzip, which writes "${name.replace(VMS_VERSION, '')}"` };
+  }
   for (const segment of segments) {
     if (/[. ]$/.test(segment)) {
       return { ok: false, code: 'ZIP-PATH', kind: 'a segment ending in a dot or a space', detail: `entry "${name}" has a segment ending in a dot or a space, which Windows drops: "${segment}" is "${segment.replace(/[. ]+$/, '')}" there` };
@@ -193,7 +202,7 @@ export function checkEntryName(name) {
  * the last segment holds a `:`, also the file before it, whose stream it opens. The reader refuses each such name
  * (`checkEntryName`), but a refusal of one rule is one kind, so a hundred names ending in a space hid one that Windows
  * writes as `.git`, `GATE_OFF` or a second brief (the phase-2 review of the remote route, round 4, 2026-11-13, R4-F7):
- * the validator judges what each is written as too (ADR-0271). An empty list for a name the reader admits. A name
+ * the validator judges what each is written as too (ADR-0271). A name the reader admits is read as itself. A name
  * shaped like a short name (`GIT~1`) opens whichever file already holds that alias, which no reading here can say.
  *
  * Each is read, first, as a path is read there: to its first NUL, and with a backslash for a separator. Python's zipfile
@@ -204,19 +213,57 @@ export function checkEntryName(name) {
  * on every system: read as written, 101 names or fields holding a NUL or a backslash hid one these write as `GATE_OFF`,
  * `.git` or a second brief (the phase-2 review of the remote route, round 6, 2026-11-15, R6-F4).
  */
-export function windowsReadings(name) {
+function windowsReadings(name) {
+  const read = asPath(name);
+  const segments = read.split('/');
+  const last = segments.at(-1);
+  return [
+    trimmed(read.replace(WINDOWS_REFUSES, '_')),
+    ...(last.includes(':') ? [trimmed([...segments.slice(0, -1), last.slice(0, last.indexOf(':'))].join('/'))] : []),
+  ];
+}
+
+/** `name` as a path is read where it is written: to its first NUL, a backslash for a separator (`windowsReadings`). */
+function asPath(name) {
   const text = String(name);
   const nul = text.indexOf(NUL);
-  const read = (nul === -1 ? text : text.slice(0, nul)).split(BACKSLASH).join('/');
-  const trim = (segments) => segments.map((segment) => segment.replace(/[. ]+$/, '')).filter((segment) => segment !== '').join('/');
-  const segments = read.split('/');
-  const out = new Set([trim(segments.map((segment) => segment.replace(WINDOWS_REFUSES, '_')))]);
-  const last = segments.at(-1);
-  if (last.includes(':')) out.add(trim([...segments.slice(0, -1), last.slice(0, last.indexOf(':'))]));
-  out.delete(text);
-  out.delete(text.replace(/\/$/, ''));
-  out.delete('');
-  return [...out];
+  return (nul === -1 ? text : text.slice(0, nul)).split(BACKSLASH).join('/');
+}
+
+/** Each segment's trailing dots and spaces dropped, and the empty segments with them. */
+function trimmed(text) {
+  return text.split('/').map((segment) => segment.replace(/[. ]+$/, '')).filter((segment) => segment !== '').join('/');
+}
+
+/**
+ * The names Info-ZIP's UnZip 6.0 writes for `name` (the review from six points of view, 2026-12-24, F-18; ADR-0271,
+ * amended). The build Linux, macOS and Git for Windows ship leaves out of each name the characters below U+0020, DEL and
+ * the byte 0xFF, drops a `;` and the digits after it where they end a file's name - a VMS version - and writes `_`,
+ * where it runs on Windows, for a character Windows refuses (`mapname`, `unix/unix.c` 550-680). And a build without
+ * Unicode support, Git for Windows' own, first reads the bytes of an entry made by FAT, HPFS or NTFS, as the kit's
+ * producer marks its own, through the table `oem2iso_850`, UTF-8 or not (`fileio.c`, `do_string`; `ebcdic.h` 259-277):
+ * a character each of whose bytes that table makes ASCII, or the 0xFF left out, is written in ASCII alone
+ * (`UNZIP_SPELLS`). By run, UnZip 6.00: `GATE`, U+0718, `OFF` as GATE_OFF, `.g`, U+0558, `t` as .git, and
+ * `collection`, U+0118, `summary.md` over the summary, each from a package that validated with building authorized.
+ */
+function unzipReadings(name) {
+  const read = asPath(name);
+  return [read, read.replace(UNZIP_SPELLED, (character) => UNZIP_SPELLS.get(character))]
+    .map((text) => trimmed(text.replace(UNZIP_DROPS, '').replace(WINDOWS_REFUSES, '_').replace(VMS_VERSION, '')));
+}
+
+/**
+ * The names an extractor writes for `name` where it does not write `name` itself, `[{ as, by }]`: each once, with the
+ * first extractor that writes it so (`windowsReadings`, `unzipReadings`). A name the reader admits has none, or one,
+ * UnZip's of a character past ASCII.
+ */
+export function namesWritten(name) {
+  const own = String(name).replace(/\/$/, '');
+  const out = new Map();
+  for (const [by, readings] of [['Windows', windowsReadings(name)], ["Info-ZIP's unzip", unzipReadings(name)]]) {
+    for (const as of readings) if (as !== '' && as !== own && !out.has(as)) out.set(as, by);
+  }
+  return [...out].map(([as, by]) => ({ as, by }));
 }
 
 /**
@@ -227,9 +274,27 @@ export function windowsReadings(name) {
  * there or fails.
  */
 const WINDOWS_REFUSES = /[<>:"|?*\x01-\x1f]/g;
-/** U+0000 and U+005C, by number, so neither is typed here (the reason `checkEntryName` gives for its NUL). */
+/** U+0000, U+005C and U+007F, by number, so none is typed here (the reason `checkEntryName` gives for its NUL). */
 const NUL = String.fromCharCode(0);
 const BACKSLASH = String.fromCharCode(92);
+const DEL = String.fromCharCode(127);
+/** What UnZip takes for a VMS version at the end of a file's name, and drops. */
+const VMS_VERSION = /;[0-9]*$/;
+/** The characters UnZip leaves out of a name: those `isprint` refuses, past the NUL that ends one. */
+const UNZIP_DROPS = /[\x01-\x1f\x7f]/g;
+/** The bytes `oem2iso_850` makes ASCII, and 0x98, which it makes the 0xFF UnZip leaves out: what each is written as. */
+const OEM_ASCII = new Map(Object.entries({
+  '+': [0xbb, 0xbc, 0xbf, 0xc3, 0xc5, 0xc8, 0xc9, 0xce, 0xd9, 0xda], '-': [0xc2, 0xc4, 0xca, 0xcb, 0xcd], i: [0xd5], _: [0xdc], '=': [0xf2], '': [0x98],
+}).flatMap(([as, bytes]) => bytes.map((byte) => [byte, as])));
+/** Every character whose UTF-8 bytes are all among those, and the ASCII UnZip writes for it: U+0118 is C4 98, `-`. */
+const UNZIP_SPELLS = (() => {
+  const after = [...OEM_ASCII.keys()].filter((byte) => byte < 0xc0);
+  const tails = (n) => (n === 0 ? [[]] : tails(n - 1).flatMap((tail) => after.map((byte) => [...tail, byte])));
+  return new Map([...OEM_ASCII.keys()].filter((byte) => byte >= 0xc0)
+    .flatMap((lead) => tails(lead < 0xe0 ? 1 : 3).map((tail) => [lead, ...tail]))
+    .map((bytes) => [Buffer.from(bytes).toString('utf8'), bytes.map((byte) => OEM_ASCII.get(byte)).join('')]));
+})();
+const UNZIP_SPELLED = new RegExp(`[${[...UNZIP_SPELLS.keys()].join('')}]`, 'gu');
 
 /**
  * The key a set or a map of names keeps `name` by: the name itself, or, for one longer than an entry name may be
@@ -249,7 +314,7 @@ const BACKSLASH = String.fromCharCode(92);
 export function nameKey(name, limit = ZIP_LIMITS.maxNameLength) {
   const text = String(name);
   if (text.length <= limit) return text;
-  return text.isWellFormed() ? `${LONG_NAME}${hash('sha256', text)}` : `${LONG_NAME}${LONE_SURROGATE}${hash('sha256', Buffer.from(text, 'utf16le'))}`;
+  return text.isWellFormed() ? `${LONG_NAME}${crypto.hash('sha256', text)}` : `${LONG_NAME}${LONE_SURROGATE}${crypto.hash('sha256', Buffer.from(text, 'utf16le'))}`;
 }
 /** U+D800, alone: the first unit of a long name's key (`nameKey`); and the mark of a key hashed from UTF-16. */
 const LONG_NAME = String.fromCharCode(0xd800);
@@ -835,6 +900,10 @@ export function readCentralDirectory(buf, { limits = ZIP_LIMITS } = {}) {
     at = nameEnd + extraLength + commentLength;
   }
   if (at !== eocd) fail('ZIP-READ', `central directory entry ${entries.length} runs past the end of the central directory, into the end record`);
+  const end = eocd + 22 + buf.readUInt16LE(eocd + 20);
+  if (end !== buf.length) {
+    fail('ZIP-READ', `the archive's end record ends it at byte ${end}, its comment counted, and the file ends at ${buf.length}`);
+  }
   const problems = [];
   if (entries.length !== totalEntries || diskEntries !== totalEntries) {
     const counts = diskEntries === totalEntries ? `counts ${totalEntries}` : `counts ${totalEntries} in all and ${diskEntries} on this disk, which libarchive's tar reads as an archive of local headers alone`;
@@ -844,7 +913,7 @@ export function readCentralDirectory(buf, { limits = ZIP_LIMITS } = {}) {
       detail: `the central directory holds ${entries.length} record${entries.length === 1 ? '' : 's'} and the end record ${counts}: Python's zipfile reads the directory to its size, and libarchive's tar, Windows' own tar.exe among them, and Info-ZIP's unzip to the end record, whatever the count says, so an extractor writes every record - each judged here as an entry - and the count is not the one the archive's writer wrote`,
     });
   }
-  return { entries, totalEntries, problems };
+  return { entries, totalEntries, problems, offset: cdOffset };
 }
 
 // ---------------------------------------------------------------- the name an extractor writes
@@ -1254,7 +1323,7 @@ export function inspectEntries(entries, { limits = ZIP_LIMITS } = {}) {
     if (encoding) problems.push({ code: 'ZIP-PATH', kind: ENCODING_KIND, detail: encoding, path: entry.name });
     for (const block of blocks) problems.push({ ...block, path: entry.name });
     if (encoding || blocks.some((block) => block.kind === UNICODE_PATH_KIND)) continue;
-    const named = checkEntryName(entry.name.replace(/\/$/, '') || entry.name);
+    const named = checkEntryName(entry.name.replace(/\/$/, '') || entry.name, { folder: entry.isDirectory });
     if (!named.ok) {
       problems.push({ code: named.code, kind: named.kind, detail: named.detail, path: entry.name });
       continue;
@@ -1327,6 +1396,22 @@ export function inspectEntries(entries, { limits = ZIP_LIMITS } = {}) {
           path: entry.name,
         });
       }
+    }
+  }
+
+  // A name admitted that an extractor writes over another entry's (`unzipReadings`; the review from six points of view,
+  // 2026-12-24, F-18). Compared with the names the package holds, not with what is written for them: that unzip writes
+  // many Cyrillic letters as one, and a project may hold two files it cannot tell apart.
+  for (const file of files) {
+    for (const { as, by } of namesWritten(file)) {
+      const over = folded.get(pathKey(as));
+      if (over === undefined || over === file) continue;
+      problems.push({
+        code: 'ZIP-CASE-COLLISION',
+        kind: 'a name written over another entry',
+        detail: `"${file}" is written as "${as}" by ${by} built without Unicode support, as Git for Windows' is, over "${over}", which this package holds too`,
+        path: file,
+      });
     }
   }
 
@@ -1486,6 +1571,44 @@ export function inspectLocalHeaders(buf, entries, { limits = ZIP_LIMITS } = {}) 
   return problems;
 }
 
+/** The bytes a data descriptor holds (APPNOTE 4.3.9): with its signature or without, its sizes in 4 bytes or, as ZIP64, 8. */
+const DESCRIPTOR_LENGTHS = new Set([12, 16, 20, 24]);
+const DESCRIPTOR_SIGNATURE = Buffer.from([0x50, 0x4b, 0x07, 0x08]);
+
+/**
+ * The first byte of the archive that no directory record accounts for, as one problem, or none: the entries, by where
+ * their local headers begin, must fill the file from its first byte to the directory at `offset`, each beginning where
+ * the one before it ends, its data descriptor with it where bit 3 says one follows. The reader asked only that each
+ * record's own header and body be there, so a local header no record names - in front of the first entry, or between
+ * two - was seen by no check, and an extractor that reads an archive front to back writes it as it writes any other:
+ * libarchive's tar from a pipe, Java's ZipInputStream, Perl's IO::Uncompress::Unzip, which listed one first of an
+ * approved package that validated with building authorized (the review from six points of view, 2026-12-24, F-44, and a
+ * run in Perl 5.40; ADR-0289, amended). Such a reader ends a stored body whose size its header leaves to a descriptor at
+ * the first signature of one, so a body so stored may hold none; and it ends a deflated body where the deflated data
+ * end, which `readEntry` holds to the size.
+ */
+function inspectLayout(buf, entries, offset) {
+  const unread = (entry, detail) => [{ code: 'ZIP-READ', kind: 'an archive its entries do not fill', detail: `${detail}: an extractor that reads the archive front to back, as libarchive's tar does from a pipe, would read other entries there than the directory lists`, path: entry?.name }];
+  const inOrder = [...entries].sort((a, b) => a.localOffset - b.localOffset);
+  let end = 0;
+  let deferred = false;
+  for (const entry of [...inOrder, null]) {
+    const at = entry === null ? offset : entry.localOffset;
+    const gap = at - end;
+    if (deferred ? !DESCRIPTOR_LENGTHS.has(gap) : gap !== 0) {
+      return unread(entry, `${entry === null ? 'the central directory' : `entry "${entry.name}"`} begins at byte ${at}, and what is listed before it ends at byte ${end}${deferred ? ', where a data descriptor of 12, 16, 20 or 24 bytes follows' : ''}`);
+    }
+    if (entry === null) break;
+    const start = at + 30 + buf.readUInt16LE(at + 26) + buf.readUInt16LE(at + 28);
+    end = start + entry.compressedSize;
+    deferred = (buf.readUInt16LE(at + 6) & DATA_DESCRIPTOR) !== 0;
+    if (deferred && entry.method === 0 && buf.subarray(start, end).includes(DESCRIPTOR_SIGNATURE)) {
+      return unread(entry, `entry "${entry.name}" is stored with its size left to a data descriptor, and its body holds a descriptor's signature`);
+    }
+  }
+  return [];
+}
+
 // ---------------------------------------------------------------- reading a body
 
 // `zlib.crc32` is native, but Node added it in 22.2.0, and the kit's commands still start on any
@@ -1532,10 +1655,17 @@ export function readEntry(buf, entry, { limits = ZIP_LIMITS } = {}) {
   if (entry.method === 0) {
     body = Buffer.from(raw);
   } else {
+    let read;
     try {
-      body = zlib.inflateRawSync(raw, { maxOutputLength: ceiling });
+      const { buffer, engine } = zlib.inflateRawSync(raw, { maxOutputLength: ceiling, info: true });
+      body = buffer;
+      read = engine.bytesWritten;
     } catch (err) {
       fail('ZIP-READ', `entry "${entry.name}" could not be decompressed: ${err.message}`, entry.name);
+    }
+    // Bytes behind the deflated data, inside the size, are bytes no record names (`inspectLayout`).
+    if (read !== raw.length) {
+      fail('ZIP-READ', `entry "${entry.name}" ends after ${read} of the ${raw.length} compressed bytes the directory gives it`, entry.name);
     }
   }
   if (body.length !== entry.uncompressedSize) {
@@ -1559,7 +1689,10 @@ export function openZip(buf, { limits = ZIP_LIMITS } = {}) {
   const directory = readCentralDirectory(buf, { limits });
   const { entries } = directory;
   const inspected = inspectEntries(entries, { limits });
-  const problems = [...directory.problems, ...inspected.problems, ...inspectLocalHeaders(buf, entries, { limits })];
+  const local = inspectLocalHeaders(buf, entries, { limits });
+  const problems = [...directory.problems, ...inspected.problems, ...local];
+  // Asked once each entry has a local header that agrees with its record: one that has none is named above.
+  if (local.length === 0) problems.push(...inspectLayout(buf, entries, directory.offset));
   const { totalBytes } = inspected;
   const files = entries.filter((e) => !e.isDirectory);
   // By `nameKey`, so a long name's text is never what the map hashes (R7-F2, above), and a name found by its key is

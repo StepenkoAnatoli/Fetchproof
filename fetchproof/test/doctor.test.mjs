@@ -13,6 +13,7 @@ import { installEditGate, removeEditGate, installCommitGate, removeCommitGate, s
 import * as installerLib from '../lib/installer.mjs';
 import { DEFAULTS, saveConfig, EDIT_GATE_HOOK, RETIRED_EDIT_GATE_HOOKS, KIT_HOME, hooksPath, previousHooksPath, collectionPolicy, posture } from '../lib/machine.mjs';
 import { GATE_REST_S } from '../lib/gate.mjs';
+import { printsAKey } from './artifact-fixtures.mjs';
 
 describe('doctor');
 
@@ -142,6 +143,60 @@ test('secret cap: doctor retains critical hits alongside incomplete coverage', (
   assert.match(scan.detail, /incomplete/i);
   assert.equal(report.ok, false, 'actual detected keys still block doctor readiness');
   assert.equal(report.blocking.filter((finding) => finding.name === 'secret').length, 2000);
+});
+
+// The review from six points of view, 2026-12-24, F-19, in doctor's own scan: it named the first line of a pattern in a file and
+// no other, so an example key that stays in a file hid the operator's own further down, on every run.
+const RULE_6 = 'the key never belongs in this repository (Rule 6)';
+test('the secret scan names every line of a pattern in a file, in one finding', () => {
+  const dir = makeProject();
+  const { env } = machine();
+  const key = `AKIA${'Q'.repeat(16)}`;
+  for (const [body, where] of [[`one\n${key}\n`, '2 matches'], [`${key}\n\n${key} ${key}\n`, '1, 3 match'], [`${key}\n`.repeat(12), '1, 2, 3, 4, 5, 6, 7, 8, 9, 10 (12 lines in all) match']]) {
+    writeText(path.join(dir, 'notes.md'), body);
+    const report = runDoctor(dir, { env, probe: READY, record: false });
+    assert.deepEqual(report.findings.filter((x) => x.name === 'secret').map((x) => [x.severity, x.detail]), [['critical', `notes.md:${where} aws-access-key-id - ${RULE_6}`]]);
+  }
+});
+
+// The same: what the kit drafts from a page that prints an example key was critical, "a committed key is a leaked key", in a corpus
+// whose package passes. It is the package's warning, by the package's own judgment, in each project of the repository by that
+// project's captures (ADR-0030). A key this machine holds, and what no captured page prints, stay critical: the address a page was
+// asked for at, which may carry the operator's own token, among them.
+test('doctor says a page\'s text in the files the kit writes as the package says it, and any other key stays critical', () => {
+  const { root, key } = printsAKey({ at: `https://keys.example/access?token=${'e5f6a7b8'.repeat(3)}` });
+  const nested = 'docs/decisions/2026-12-25-keys/';
+  fs.cpSync(path.join(root, 'research'), path.join(root, nested, 'research'), { recursive: true });
+  const { env } = machine();
+  const secrets = (over = {}) => {
+    const report = runDoctor(root, { env: { ...env, FIRECRAWL_API_KEY: '', ...over }, probe: READY, record: false });
+    const found = report.findings.filter((x) => x.name === 'secret');
+    assert.deepEqual(report.blocking.filter((x) => x.name === 'secret'), found.filter((x) => x.severity === 'critical'));
+    assert.equal(find(report.findings, 'secret-scan'), undefined, 'a scan that found text of a key\'s shape says "no match"');
+    return found.map((x) => [x.severity, x.detail, x.fix]).sort();
+  };
+  const fix = 'read that text before it goes to anybody else: a page may print such a string as an example, or have one in its address. research/raw/ is never edited, so if it is a credential in use, revoke it where it was issued';
+  const warned = (project, file, line, pattern) => ['warn', `${project}research/${file}:${line} matches the ${pattern} credential pattern, in text ${project}research/raw/ holds`, fix];
+  const critical = (where) => ['critical', `${where} - ${RULE_6}`, 'move it to the CLI config or the environment, then rotate it: a committed key is a leaked key'];
+  const rows = [['EVIDENCE.md', 14], ['SOURCES.md', 8]];
+  const printed = (project) => rows.flatMap(([file, line]) => ['aws-access-key-id', 'bearer-in-url'].map((pattern) => warned(project, file, line, pattern)));
+  const asked = (project) => rows.map(([file, line]) => critical(`${project}research/${file}:${line} matches bearer-in-url`));
+  assert.deepEqual(secrets(), [nested, ''].flatMap((project) => [...printed(project), ...asked(project)]).sort());
+
+  // Beside it a key no other file holds, and three that stand only in what is no captured page of this project: the machine's own
+  // log, a link to a file elsewhere, and the other project's capture. And the page's key in a person's file.
+  const keys = (over) => secrets(over).filter(([severity, detail]) => severity === 'critical' && detail.includes('aws-access-key-id'));
+  const capture = (text) => `---\nurl: https://keys.example/other\n---\n\n${text}\n`;
+  const away = path.join(tempDir('fp-linked-'), 'notes.md');
+  const own = ['Z', 0, 1, 2].map((c) => `AKIA${String(c).repeat(16)}`);
+  [path.join(root, PATHS.usage), away, path.join(root, nested, PATHS.raw, 'other.md')].forEach((file, i) => fs.writeFileSync(file, capture(own[i + 1])));
+  fs.symlinkSync(away, path.join(root, PATHS.raw, 'linked.md'), 'junction');
+  fs.appendFileSync(path.join(root, PATHS.evidence), `\n${own.join('\n')}\n`);
+  writeText(path.join(root, 'research', 'notes.md'), `${key}\n`);
+  assert.deepEqual(keys(), [critical('research/EVIDENCE.md:16, 17, 18, 19 match aws-access-key-id'), critical('research/notes.md:1 matches aws-access-key-id')]);
+  // Held by this machine, the page's key is the operator's own wherever a capture prints it.
+  assert.deepEqual(keys({ FIRECRAWL_API_KEY: key }), [critical(`${nested}research/EVIDENCE.md:14 matches aws-access-key-id`), critical(`${nested}research/SOURCES.md:8 matches aws-access-key-id`),
+    critical('research/EVIDENCE.md:14, 16, 17, 18, 19 match aws-access-key-id'), critical('research/SOURCES.md:8 matches aws-access-key-id'), critical('research/notes.md:1 matches aws-access-key-id')].sort());
 });
 
 // Found 2026-10-02 (break-test pass 3, a fake CLI reporting v2.0.0): doctor printed

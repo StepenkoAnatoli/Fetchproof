@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // bin/install.mjs - deploy the kit, the skill and the skill set; role-aware next steps.
 
+import '../lib/require-node.mjs';
 import path from 'node:path';
 import { parseFlags, refuseUnknownFlags, checkFlagValues, writeFailure, spellCommand, tolerateClosedStdout } from '../lib/core.mjs';
 import { deploy } from '../lib/installer.mjs';

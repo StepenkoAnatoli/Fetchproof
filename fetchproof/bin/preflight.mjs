@@ -5,6 +5,7 @@
 // never will: the gate resolves one project from where it stands, and a second root is
 // a second thing to be wrong about.
 
+import '../lib/require-node.mjs';
 import { parseFlags, flagList, refuseUnknownFlags, checkFlagValues, readText, resolve, PATHS, kitCommand, exitAfterFlush } from '../lib/core.mjs';
 import { draftStamp } from '../lib/brief.mjs';
 import { runPreflight, fixCommand } from '../lib/preflight.mjs';
@@ -22,7 +23,7 @@ if (flags.help) {
   node fetchproof/bin/preflight.mjs [options]
 
   --checks           list the check registry and exit
-  --check <name>     run one check (repeatable)
+  --check <name>     run one check (repeatable): PARTIAL, never PASS, as only all of them are the verdict
   --strict           promote every warning to a failure
   --json             machine-readable verdict
   --quiet            print only the verdict line
@@ -75,6 +76,7 @@ if (!isGatedOrRefuse('preflight', root, { done: 'Nothing was judged.' })) {
 if (flags.json) {
   process.stdout.write(`${printableJson(JSON.stringify({
     pass: verdict.pass,
+    ...(verdict.partial ? { partial: true, checks: verdict.checks } : {}),
     counts: verdict.counts,
     evidencePolicy: verdict.evidencePolicy,
     // A failure a promotion made says so (independent audit 2026-11-04, FP-066 (B-14)): the
@@ -87,7 +89,7 @@ if (flags.json) {
       severity, check, rule, detail, ...(promoted ? { promoted, promotedFrom: 'warn' } : {}),
     })),
   }, null, 2))}\n`);
-  await exitAfterFlush(verdict.pass ? 0 : 1);
+  await exitAfterFlush(verdict.failures.length ? 1 : 0);
 }
 
 if (!flags.quiet) {
@@ -104,18 +106,23 @@ if (!flags.quiet) {
 const policyLabel = flags.strict
   ? `--strict, over evidencePolicy=${verdict.evidencePolicy}`
   : `evidencePolicy=${verdict.evidencePolicy}`;
-const summary = `${verdict.pass ? 'PASS' : 'FAIL'}  ${verdict.counts.fail} blocking, ${verdict.counts.warn} warning(s), ${verdict.counts.pass} passing  [${policyLabel}]`;
+// A part of the checks is named for what it is: a line of it began PASS, which an agent told to wait for one can show
+// (Fable's review, 2026-12-24, F-34).
+const word = verdict.failures.length ? 'FAIL' : verdict.partial ? 'PARTIAL' : 'PASS';
+const part = verdict.partial ? `${verdict.checks.length} of ${CHECKS.length} checks: ${verdict.checks.join(', ')}; ` : '';
+const summary = `${word}  ${verdict.counts.fail} blocking, ${verdict.counts.warn} warning(s), ${verdict.counts.pass} passing  [${part}${policyLabel}]`;
 process.stdout.write(`${heading('verdict')}\n${summary}\n`);
+if (verdict.partial) process.stdout.write(`Not the gate's verdict, as the other checks were not run. For the verdict: ${fixCommand()}\n`);
 
 // The brief says in prose which verdict it was drafted under, and the builder reads it first.
 // When that is no longer this verdict, say so here, where the verdict is.
 const stamp = draftStamp(readText(resolve(root, PATHS.brief)));
-if (stamp && stamp.gate !== 'unknown' && (stamp.gate === 'pass') !== verdict.pass) {
+if (stamp && !verdict.partial && stamp.gate !== 'unknown' && (stamp.gate === 'pass') !== verdict.pass) {
   process.stdout.write(`\nnote: ${PATHS.brief} was drafted when the gate ${stamp.gate === 'pass' ? 'passed' : 'failed'}, and it ${verdict.pass ? 'passes' : 'fails'} now - `
     + `redraft it: ${stamp.edited ? kitCommand('brief.mjs', '--force') : kitCommand('brief.mjs')}\n`);
 }
 
-if (!verdict.pass) {
+if (verdict.failures.length) {
   process.stdout.write(`\nDo not start building. Each failing line names what is unproven and where.\nRe-run after collecting: ${fixCommand()}\n`);
 }
-await exitAfterFlush(verdict.pass ? 0 : 1);
+await exitAfterFlush(verdict.failures.length ? 1 : 0);

@@ -113,6 +113,8 @@ test('an EVIDENCE.md that did not travel is named: absent, or holding no evidenc
   writeText(resolve(garbled, PATHS.evidence), '\u0000\u0001\u0002 not a table\n');
   report = verifyHandoff(garbled);
   assert.ok(names(report).includes('handoff-evidence-unparsed'), names(report).join(', '));
+  assert.ok(report.findings.some((f) => f.detail.startsWith(`${PATHS.evidence} is not UTF-8 text at line 1, and the kit reads UTF-8, so it was not read`)
+    && f.detail.endsWith('; save it as UTF-8')), JSON.stringify(report.findings));
   assert.match(report.remedy, /Something did not travel/);
 
   const header = makePassingProject();

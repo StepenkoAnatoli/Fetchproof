@@ -1,7 +1,7 @@
 # ADR-0148: The collector serves builder requests (auto-collect)
 
 - **Date:** 2026-10-07
-- **Status:** accepted; amended by ADR-0173 (decision 4, last sentence: with no topics folder approved, a topic request waits), ADR-0296 (decision 4: in a repository only the shell names, a topic request waits) and ADR-0300 (decision 4: a daily limit on paid searches)
+- **Status:** accepted; amended by ADR-0173 (decision 4, last sentence: with no topics folder approved, a topic request waits), ADR-0296 (decision 4: in a repository only the shell names, a topic request waits) and ADR-0300 (decision 4: a daily limit on paid searches); amended 2026-12-25, below (decision 3: with the mode `off`, Check now pulls and lists)
 - **Area:** lifts the feature freeze (ADR-0117) for one item: **the collector serves builder
   requests**. That one item has three parts: the request file format
   `research/requests/<id>.json` and its result file `<id>.result.json`; the auto-collect
@@ -45,7 +45,7 @@ perhaps GitHub Actions.
    the per-request cap is **refused, not trimmed**, so the builder learns the limit. A refusal
    is written to `<id>.result.json` with every reason and pushed back.
 3. **The collector listens.** In mode `auto` the panel's loop, on its interval (or on "Check
-   now"), runs `git pull --ff-only`. For each request without a result it validates the
+   now" *(amended 2026-12-25: which in mode `off` pulls and lists, and stops there)*), runs `git pull --ff-only`. For each request without a result it validates the
    request, writes its contract row (a new OPEN `U-n`, or the row it names) and its
    `plan.json` entries, and writes a plan for that run alone (`<id>.plan.json`, `maxScrapes`
    = the request's pages). It then runs the same `research.mjs --plan <that file>` and then
@@ -101,3 +101,21 @@ perhaps GitHub Actions.
 ## Expires when
 
 The owner decides on 1.0, or option b or c is built - each gets its own ADR.
+
+## Amendment, 2026-12-25 - with the mode off, Check now pulls and lists
+
+Decision 3 gives the loop to the mode `auto`. "Check now" ran it in `off` too: it collected every waiting request, committed
+and pushed, for an operator who had switched collecting off. `panel.mjs --help` said that the panel never collects. And
+the mode is the machine's: once saved, it collects for whatever project a later panel shows, and nothing said so (Fable's
+review, 2026-12-24, F-35).
+
+In `off` the button now pulls, lists the requests, and collects, writes, commits and pushes nothing. In `auto` it collects, as
+before. The help, the page and the README say which, and that collecting may spend credits. A panel that starts while
+`auto` is saved says so, for the project it shows, with the interval.
+
+A bug fix under ADR-0117: decisions 3 and 5 already say it.
+
+Rejected:
+
+- **Ask before a check in `off`.** The operator has answered: the mode is off.
+- **Call the button "Collect now".** In `off` it does not.

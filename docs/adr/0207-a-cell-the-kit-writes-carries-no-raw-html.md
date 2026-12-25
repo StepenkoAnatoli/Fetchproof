@@ -1,6 +1,6 @@
 # ADR-0207 — A cell the kit writes carries no raw HTML: each `<` is escaped, but a URL's
 
-- **Date:** 2026-11-08 (amended twice the same day, three times on 2026-11-09, five times on 2026-11-10, three times on 2026-11-13, once on 2026-11-15 and once on 2026-11-27, below)
+- **Date:** 2026-11-08 (amended twice the same day, three times on 2026-11-09, five times on 2026-11-10, three times on 2026-11-13, once on 2026-11-15, once on 2026-11-27 and once on 2026-12-24, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/corpus.mjs` (`escapeRawHtml`; `escapedCells` behind `appendRow` and
   `upsertRow`), `fetchproof/lib/artifact-state.mjs` (`findingsReviewState`),
@@ -1016,3 +1016,16 @@ Trigger to revisit: as the amendments above.
   reader now refuses, through `writeCheck`, and leaves it as it was (corpus.test.mjs: H1, and the blocks of batch 6),
   in the words of the reader's refusal: a closed block below the table in words of its own ("the text below the table
   at line N that the checks read is not shown as Markdown on GitHub").
+
+## Amendment, 2026-12-24 - a cell of the timeline that would hold a link is a code span
+
+A failed fetch's error quotes the page's title. A title that held the Markdown of an image put one into TIMELINE.md, which
+each preview of the file fetched, and a link in a title read as the kit's own (Fable's review, 2026-12-24, F-97).
+`escapeRawHtml`, which the first amendment put on the timeline's detail, covers the `<` alone.
+
+A cell of the timeline that holds a `[`, a `<` or a backtick is written with `codeSpan`, and the detail of a failed fetch
+always is. So is the error of a failed search in the map. Any other cell is written as before. A bug fix; no format changes.
+The repository's own TIMELINE.md, which CI regenerates and compares, changes in its four lines of failed fetches.
+
+Rejected: a backslash before each `[`. A reader of the file itself would see them in every such title, and the error is
+the vendor's words, which a code span shows as they are.

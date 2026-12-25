@@ -16,7 +16,7 @@
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { resolve, readText, exists } from './core.mjs';
+import { resolve, readText, exists, projectFile } from './core.mjs';
 
 export const BUNDLE_INDEX = 'BUNDLE_INDEX.md';
 
@@ -77,9 +77,10 @@ export function parseManifest(text) {
   return rows;
 }
 
+/** The SHA-256 of the project's `file`; null for one that is not there, is no regular file or lies outside the project. */
 export function sha256Of(root, file) {
-  const full = resolve(root, file);
-  if (!exists(full)) return null;
+  const { abs: full, problem } = projectFile(root, file);
+  if (problem) return null;
   // BYTES, not decoded text. `sha256sum` hashed the file as it sat on disk, and a digest
   // taken over a utf8 round-trip is a different number the moment a byte is not valid
   // utf8. This repository pins line endings (ADR-0020) precisely so the comparison stays
@@ -96,11 +97,15 @@ export function sha256Of(root, file) {
  *
  * Reports. Judges nothing: a changed file is a fact about this repository's history, and
  * the only thing that would make it a problem is nobody knowing about it.
+ *
+ * A row naming a file outside this folder, by its path or through a link, is listed as `outside` and not read. The
+ * manifest is the project's, and `doctor` reads it in any project that holds one: joined onto the root as it stood,
+ * `../outside.txt` was read, and called unchanged (the review from six points of view, 2026-12-24, F-100).
  */
 export function verifyBundle(root, { expected = EXPECTED_TO_DRIFT } = {}) {
   const manifestPath = resolve(root, BUNDLE_INDEX);
   if (!exists(manifestPath)) {
-    return { ok: false, present: false, reason: `${BUNDLE_INDEX} is not in this project`, rows: [], unchanged: [], drifted: [], unexpected: [], missing: [] };
+    return { ok: false, present: false, reason: `${BUNDLE_INDEX} is not in this project`, rows: [], unchanged: [], drifted: [], unexpected: [], missing: [], outside: [] };
   }
 
   const rows = parseManifest(readText(manifestPath, ''));
@@ -109,8 +114,10 @@ export function verifyBundle(root, { expected = EXPECTED_TO_DRIFT } = {}) {
   const drifted = [];
   const unexpected = [];
   const missing = [];
+  const outside = [];
 
   for (const row of rows) {
+    if (projectFile(root, row.file).problem === 'outside') { outside.push(row.file); continue; }
     const actual = sha256Of(root, row.file);
     if (actual === null) { missing.push(row.file); continue; }
     if (actual === row.sha256) { unchanged.push(row.file); continue; }
@@ -118,13 +125,14 @@ export function verifyBundle(root, { expected = EXPECTED_TO_DRIFT } = {}) {
   }
 
   return {
-    ok: unexpected.length === 0 && missing.length === 0,
+    ok: unexpected.length === 0 && missing.length === 0 && outside.length === 0,
     present: true,
     rows,
     unchanged,
     drifted,
     unexpected,
     missing,
+    outside,
   };
 }
 
@@ -135,5 +143,6 @@ export function bundleSummary(result) {
   if (result.drifted.length) parts.push(`${result.drifted.length} changed as expected (corpus, map, ADR index)`);
   if (result.unexpected.length) parts.push(`${result.unexpected.length} changed UNEXPECTEDLY: ${result.unexpected.join(', ')}`);
   if (result.missing.length) parts.push(`${result.missing.length} missing: ${result.missing.join(', ')}`);
+  if (result.outside.length) parts.push(`${result.outside.length} outside this folder, not read: ${result.outside.join(', ')}`);
   return parts.join('; ');
 }

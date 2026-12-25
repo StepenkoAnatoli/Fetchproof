@@ -129,6 +129,18 @@ export function readVariable(env, name) {
   return unfilledReference(env, name) ? '' : String(env[name] ?? '').trim();
 }
 
+/**
+ * The keys and tokens this machine holds where the kit reads one, `[{ name, value }]`: the environment's and the machine
+ * config's. For one comparison, `credentialsIn`'s (artifact-validator.mjs; ADR-0301), of a package or a project. A value under
+ * 16 characters is left out: no vendor the kit calls issues so short a key, and a stand-in like "test" is a word of
+ * ordinary text. The Firecrawl CLI's own login is the CLI's, and is not read.
+ */
+export function heldKeys(env = process.env) {
+  const held = ['FIRECRAWL_API_KEY', 'SERPAPI_API_KEY', 'FETCHPROOF_GITHUB_TOKEN', 'GITHUB_TOKEN'].map((name) => ({ name, value: readVariable(env, name) }));
+  held.push({ name: "the machine config's serpapiKey", value: loadConfig(env, { refreshLastGood: false }).serpapiKey.trim() });
+  return held.filter(({ value }) => value.length >= 16);
+}
+
 // ---------------------------------------------------------------- config, in three states
 
 /**

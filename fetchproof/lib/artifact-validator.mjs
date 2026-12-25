@@ -14,7 +14,8 @@
 //
 //   - no network: nothing here imports a transport, and the only I/O is on the file the
 //     caller named plus a temp directory this module creates
-//   - no credentials: `process.env` is never read
+//   - no credentials: `process.env` is never read; a caller that holds a key hands it in, for one
+//     comparison (`credentialsIn`)
 //   - no execution: the ZIP is parsed as data; nothing from it is imported or spawned
 //   - no shell
 //   - no write outside a private `fs.mkdtemp` directory, removed in a `finally`
@@ -29,13 +30,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sha256, tempBase, looksBinary, removeTree, HEADERS, PATHS } from './core.mjs';
-import { openZip, pathKey, nameKey, foldBound, forbiddenSegment, gitDirectories, windowsReadings, ZipError, ZIP_LIMITS, ENCODING_KIND } from './artifact-zip.mjs';
+import { openZip, pathKey, nameKey, foldBound, forbiddenSegment, gitDirectories, namesWritten, ZipError, ZIP_LIMITS, ENCODING_KIND } from './artifact-zip.mjs';
 import { recoveryClaimPrefix } from './provenance.mjs';
 import { parseJsonNoDuplicates } from './release/json.mjs';
 import { validateJsonSchema } from './release/schema.mjs';
-import { readCorpus, parseTable, rawPath, ledgerOf } from './corpus.mjs';
+import { readCorpus, parseTable, parseCapture, rawPath, ledgerOf } from './corpus.mjs';
 import { verifyHandoff } from './handoff.mjs';
-import { SECRET_PATTERNS } from './doctor.mjs';
 import { derivePortableState } from './artifact-state.mjs';
 import { EVIDENCE_POLICY_CHECKS } from './preflight.mjs';
 
@@ -53,25 +53,33 @@ export const SUPPORTED_FORMAT_MAJOR = 2;
 // the `human` reviewer, so a package made before is still a package this kit produced.
 export const OLDEST_FORMAT_MAJOR = 1;
 
-/** Files a package must never carry. Machine-local state, overrides, and credentials. */
-const FORBIDDEN_PAYLOAD = Object.freeze([
-  'project/research/raw/.usage.jsonl',
-  'project/research/raw/.diagnostics.jsonl',
-  'project/research/raw/.failures.jsonl',
-  'project/research/raw/.fetches.lock',
-  'project/research/overrides.log',
-  'project/research/GATE_OFF',
-]);
-
 /**
- * Machine-local files a package must never carry, named by a prefix: a recovery claim beside the
- * collector's lock, its writer's nonce after it (ADR-0226). An approved package carrying one
- * validated PASS until 2026-11-09.
+ * What a package holds, one list for the side that writes it and the side that reads it (the review from six points of
+ * view, 2026-12-24, F-43; ADR-0301): the files the producer `makes`, and of the project the `files` by name and the
+ * `folders` whole, but for what is left out of them everywhere - `machineLocal` state and overrides, a recovery claim
+ * beside the collector's lock, by its `prefixes`, its writer's nonce after it (ADR-0226), and credential files by name
+ * (`credential`). The producer collects by it, and the validator refuses a declared file outside it: it had asked only
+ * that each file be declared, and the manifest is the package author's, so `project/.claude/settings.json`, which can
+ * name a command for an agent's host to run, and `project/CLAUDE.md` travelled in an approved package that authorized
+ * building. No producer since the format began has written a file outside it.
  */
-const FORBIDDEN_PREFIX = Object.freeze([`project/${recoveryClaimPrefix(PATHS.lock)}`]);
+export const PACKAGE_HOLDS = Object.freeze({
+  makes: Object.freeze([README_PATH, MANIFEST_PATH, MANIFEST_DIGEST_PATH, 'reports/collection-summary.md', 'reports/problems.json', 'schemas/artifact-manifest.schema.json']),
+  files: Object.freeze(['AGENTS.md', 'START_HERE.md', '.gitattributes', '.gitignore']),
+  folders: Object.freeze(['research', 'docs']),
+  machineLocal: Object.freeze([PATHS.usage, PATHS.diagnostics, PATHS.failures, PATHS.lock, PATHS.overrides, PATHS.gateOff]),
+  prefixes: Object.freeze([recoveryClaimPrefix(PATHS.lock)]),
+  credential: /(^|\/)\.env(\..*)?(\/|$)|\.pem$|\.key$/i,
+});
 
-/** Secret-bearing filenames, refused by NAME as well as by content. */
-const FORBIDDEN_NAME = /(^|\/)\.env(\.|$)|\.pem$|\.key$/i;
+/** Files a package must never carry, as ZIP paths: `PACKAGE_HOLDS.machineLocal`. */
+const FORBIDDEN_PAYLOAD = Object.freeze(PACKAGE_HOLDS.machineLocal.map((rel) => `project/${rel}`));
+
+/** Whether `name` is a file a package holds, spelled as the producer spells it. */
+function isPackageFile(name) {
+  return PACKAGE_HOLDS.makes.includes(name) || PACKAGE_HOLDS.files.some((file) => name === `project/${file}`)
+    || PACKAGE_HOLDS.folders.some((folder) => name.startsWith(`project/${folder}/`));
+}
 
 /**
  * The remedy of the refusal of a name past ASCII not flagged as UTF-8 (`ENCODING_KIND`). Windows' own writers zip such a
@@ -131,7 +139,7 @@ export function spelledAnotherWay(name, key = null) {
 }
 
 /**
- * The path the kit reads that `written` - a name as Windows writes an entry the reader refused (`windowsReadings`) -
+ * The path the kit reads that `written` - a name as an extractor writes an entry named otherwise (`namesWritten`) -
  * spells another way, as `spelledAnotherWay` answers, or else is, in its own spelling too: `{ spelled, path }` or null.
  * `project/research/BRIEF.md.` is written as the brief itself there, and is a path of its own elsewhere (ADR-0271).
  * `project/` and `project/research/` hold every such path, so being them is no finding. `key`, where given, is the
@@ -183,7 +191,7 @@ const NUL = String.fromCharCode(0);
 const BACKSLASH = String.fromCharCode(92);
 
 /**
- * The extractors that read a name ending it at its first NUL, or splitting it at its backslashes, as `windowsReadings`
+ * The extractors that read a name ending it at its first NUL, or splitting it at its backslashes, as `namesWritten`
  * reads it: Python's zipfile ends a name at its NUL on every system and splits it at a backslash on Windows
  * (`_sanitize_filename`, `Lib/zipfile/__init__.py` 404-420, 3.14.7), libarchive's tar reads a name to its NUL
  * (`archive_string.c`, `mbsnbytes`, 3.7.2) and Info-ZIP's unzip too, libarchive's Windows writer splits a path at a
@@ -275,6 +283,7 @@ export function validateArtifact({
   limits = ZIP_LIMITS,
   schema = null,
   tempRoot = tempBase(),
+  heldKeys = [],
 } = {}) {
   const errors = [];
   const warnings = [];
@@ -286,20 +295,25 @@ export function validateArtifact({
   // Each problem decides the verdict; at most MAX_PROBLEMS_PER_KIND of one kind are listed (ADR-0263, amended). A
   // code raised for more than one rule passes the rule as `kind`, in words, which the problem does not carry.
   const listed = new Map();     // the code and the kind -> problems listed
-  const unlisted = new Map();   // the code and the kind -> { code, kind, count } found past the limit
-  const reject = (verdict, code, message, { kind = null, ...about } = {}) => {
-    status = worse(status, verdict);
+  const unlisted = new Map();   // the code and the kind -> { code, kind, count, into } found past the limit
+  const list = (into, code, message, { kind = null, ...about } = {}) => {
     const at = JSON.stringify([code, kind]);
     const count = listed.get(at) ?? 0;
     if (count >= MAX_PROBLEMS_PER_KIND) {
-      const past = unlisted.get(at) ?? { code, kind, count: 0 };
+      const past = unlisted.get(at) ?? { code, kind, count: 0, into };
       past.count += 1;
       unlisted.set(at, past);
       return;
     }
     listed.set(at, count + 1);
-    errors.push(problem(code, message, about));
+    into.push(problem(code, message, about));
   };
+  const reject = (verdict, code, message, about) => {
+    status = worse(status, verdict);
+    list(errors, code, message, about);
+  };
+  /** A warning a package can draw many of, listed by the same limit; it decides no verdict. */
+  const warn = (code, message, about) => list(warnings, code, message, about);
 
   // ---- names: every name an extractor writes, judged from the names alone ----------
   // The checks that read a package's names and nothing else: a never-packaged path, a credential file by name, a `.git`,
@@ -308,11 +322,12 @@ export function validateArtifact({
   // a space, or a manifest whose digest does not match, ended the validation before them, and the FAIL report named no
   // `.git`, repository or credential the package held, where ADR-0263's amendment said it named every kind (the phase-2
   // review of the remote route, round 4, 2026-11-13, R4-F6; ADR-0263, amended again). Each name is judged as it is
-  // written and, where Windows writes another (`windowsReadings`: a name the reader refuses for a trailing dot or space,
-  // a character Windows does not allow, a NUL or a backslash - round 6, 2026-11-15, R6-F4), as that one too, so a
-  // hundred names of one rule hide none Windows writes as `.git`, `GATE_OFF` or a brief (R4-F7; ADR-0271). And an entry
-  // the reader refused for a Unicode Path field naming another file is judged as each name its fields give, and as
-  // Windows writes those, which an extractor writes in its place: the refusals were one kind, and a hundred hid a field
+  // written and, where Windows or Info-ZIP's unzip writes another (`namesWritten`: a name the reader refuses for a
+  // trailing dot or space, a character Windows does not allow, a NUL or a backslash - round 6, 2026-11-15, R6-F4 - a DEL
+  // or a VMS version, and one holding a character past ASCII that unzip writes in ASCII), as that one too, so a hundred
+  // names of one rule hide none written as `.git`, `GATE_OFF` or a brief (R4-F7; ADR-0271). And an entry the reader
+  // refused for a Unicode Path field naming another file is judged as each name its fields give, and as those are
+  // written, which an extractor writes in its place: the refusals were one kind, and a hundred hid a field
   // naming `project/.git/config`, `GATE_OFF` or a second brief (round 5, 2026-11-14, R5-F4; ADR-0263, amended). Run
   // once, where the validation stops or after the inventory.
   let zip = null;
@@ -351,7 +366,7 @@ export function validateArtifact({
       const measured = text.endsWith('/') ? text.slice(0, -1) : text;
       if (measured.length <= limits.maxNameLength) return true;
       if (longUsed + foldBound(measured) > longRoom) return false;
-      const cost = [measured, ...windowsReadings(measured)].reduce((sum, as) => sum + foldBound(as), 0);
+      const cost = [measured, ...namesWritten(measured).map(({ as }) => as)].reduce((sum, as) => sum + foldBound(as), 0);
       if (longUsed + cost > longRoom) return false;
       longUsed += cost;
       return true;
@@ -397,18 +412,21 @@ export function validateArtifact({
       reject('FAIL', 'ZIP-PATH', `${unjudged} more ${one ? 'name - an entry\'s, or one a Unicode Path extra field gives - was' : 'names - entries\', or ones Unicode Path extra fields give - were'} not judged as names are: a validation judges as many names fields give as a package may hold entries, ${limits.maxEntries}, and names longer than ${limits.maxNameLength} characters until what NFKC may make of them reaches ${longRoom} characters, the most it makes of ${limits.maxEntries} entries' names; an extractor may write ${one ? 'it' : 'each'} all the same`,
         { kind: 'names past what a validation judges', remedy: 'this package is not safe to extract; regenerate it from the original corpus' });
     }
-    // Each reading `{ name, as, field, folded }`: `as` the name written, `field` the field's name it comes from, or null,
-    // and `folded` the `pathKey` of `as` without its trailing slash - the one fold of it every check below reads.
+    // Each reading `{ name, as, by, field, folded }`: `as` the name written, `by` who writes it so where it is not the
+    // name given, `field` the field's name it comes from, or null, and `folded` the `pathKey` of `as` without its trailing
+    // slash - the one fold of it every check below reads.
     const asWritten = (name) => {
-      const readings = [{ as: name, field: null }, ...windowsReadings(name).map((as) => ({ as, field: null }))];
-      for (const field of byField.get(keyOf(name)) ?? []) readings.push(...[field, ...windowsReadings(field)].map((as) => ({ as, field })));
+      const readings = [name, ...(byField.get(keyOf(name)) ?? [])].flatMap((given, i) => {
+        const field = i === 0 ? null : given;
+        return [{ as: given, by: null, field }, ...namesWritten(given).map((reading) => ({ ...reading, field }))];
+      });
       const seen = new Set();
       return readings.filter(({ as }) => { const key = keyOf(as); return !seen.has(key) && seen.add(key); })
         .map((reading) => ({ name, ...reading, folded: pathKey(reading.as.replace(/\/$/, '')) }));
     };
-    const subject = ({ name, as, field }) => {
-      if (field === null) return as === name ? name : `${name}, which Windows writes as ${as},`;
-      return `${name}, whose Unicode Path extra field names ${field},${as === field ? '' : ` which Windows writes as ${as},`}`;
+    const subject = ({ name, as, by, field }) => {
+      if (field === null) return as === name ? name : `${name}, which ${by} writes as ${as},`;
+      return `${name}, whose Unicode Path extra field names ${field},${as === field ? '' : ` which ${by} writes as ${as},`}`;
     };
     const files = entryNames.files.flatMap((name) => asWritten(name).map((reading) => ({ ...reading, folder: false })));
     const folders = entryNames.folders.flatMap((name) => asWritten(name).map((reading) => ({ ...reading, folder: true })));
@@ -417,7 +435,7 @@ export function validateArtifact({
     // extractor on Windows or macOS writes `research/gate_off` onto GATE_OFF, a folder of that
     // name answers the gate's `exists()` as a file does, and a file below it makes the folder.
     const forbidden = new Map(FORBIDDEN_PAYLOAD.map((name) => [pathKey(name), name]));
-    const forbiddenPrefixes = FORBIDDEN_PREFIX.map(pathKey);
+    const forbiddenPrefixes = PACKAGE_HOLDS.prefixes.map((prefix) => pathKey(`project/${prefix}`));
     for (const reading of [...files, ...folders]) {
       const { name, as, folder, folded: key } = reading;
       let hit = forbidden.get(key);
@@ -436,7 +454,7 @@ export function validateArtifact({
     }
     for (const reading of files) {
       const { name, as } = reading;
-      if (name === MANIFEST_PATH || name === MANIFEST_DIGEST_PATH || !FORBIDDEN_NAME.test(as)) continue;
+      if (name === MANIFEST_PATH || name === MANIFEST_DIGEST_PATH || !PACKAGE_HOLDS.credential.test(as)) continue;
       reject('FAIL', 'SECRET-DETECTED', `${subject(reading)} is a credential file by name and must never be packaged`,
         { kind: 'a credential file by name', path: name, remedy: 'rotate anything this package may have exposed, then regenerate the artifact' });
     }
@@ -463,7 +481,7 @@ export function validateArtifact({
     // left it; such a package validated PASS and authorized building, and `git status` in its
     // extracted `project/` ran the fsmonitor its config named (reproduced 2026-11-09, git 2.55, whose
     // safe.bareRepository is `all`). Judged from the names alone, by `pathKey`, so a file merely named
-    // config or HEAD still travels (ADR-0241) - and from the names Windows writes, so a name it writes
+    // config or HEAD still travels (ADR-0241) - and from the names extractors write, so a name written
     // as HEAD counts as HEAD.
     const listedAs = new Map([...files, ...folders].map((reading) => [keyOf(reading.as.replace(/\/$/, '')), reading]));
     const repositories = gitDirectories(files.map((f) => f.as), folders.map((f) => f.as), { fileKeys: files.map((f) => f.folded), directoryKeys: folders.map((f) => f.folded) });
@@ -471,9 +489,9 @@ export function validateArtifact({
       carriesRepository = true;
       const list = `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
       const respelled = paths.map((p) => listedAs.get(keyOf(p))).filter((r) => r !== undefined && r.name.replace(/\/$/, '') !== r.as.replace(/\/$/, ''));
-      const byWindows = respelled.filter((r) => r.field === null).map((r) => r.name);
       const byFields = respelled.filter((r) => r.field !== null).map((r) => r.name);
-      const how = (byWindows.length ? ` (as Windows writes ${byWindows.join(', ')})` : '')
+      const writers = [...new Set(respelled.filter((r) => r.field === null).map((r) => r.by))];
+      const how = writers.map((by) => ` (as ${by} writes ${respelled.filter((r) => r.field === null && r.by === by).map((r) => r.name).join(', ')})`).join('')
         + (byFields.length === 1 ? ` (as the Unicode Path extra field of ${byFields[0]} names it)` : '')
         + (byFields.length > 1 ? ` (as the Unicode Path extra fields of ${byFields.join(', ')} name them)` : '');
       reject('FAIL', 'FILE-UNDECLARED',
@@ -486,7 +504,7 @@ export function validateArtifact({
     // to a validator on Windows or macOS, which approved the package, and no brief at all on
     // Linux. Refused, not read as the path it stands for (ADR-0032): an extraction on a
     // filesystem that does not fold case has no such path either. Judged from the names alone,
-    // so the verdict is the same on every machine. A name Windows writes as such a path - its own
+    // so the verdict is the same on every machine. A name an extractor writes as such a path - its own
     // spelling included, `BRIEF.md.` written as `BRIEF.md` - is that path there and another elsewhere.
     const held = new Map();   // a path the kit reads -> whether the package holds it, asked once for each path
     const holds = (kitPath) => {
@@ -690,9 +708,13 @@ export function validateArtifact({
 
     const payload = zip.names.filter((n) => n !== MANIFEST_PATH && n !== MANIFEST_DIGEST_PATH);
     for (const name of payload) {
-      if (byPath.has(name)) continue;
-      reject('FAIL', 'FILE-UNDECLARED', `${name} is in the package but not declared in the manifest`,
-        { kind: 'a file the manifest does not declare', path: name, remedy: 'every payload file must be declared; regenerate the artifact' });
+      if (!byPath.has(name)) {
+        reject('FAIL', 'FILE-UNDECLARED', `${name} is in the package but not declared in the manifest`,
+          { kind: 'a file the manifest does not declare', path: name, remedy: 'every payload file must be declared; regenerate the artifact' });
+      } else if (!isPackageFile(name)) {
+        reject('FAIL', 'FILE-UNDECLARED', `${name} is declared, and no Fetchproof package holds such a file: of a project it holds ${PACKAGE_HOLDS.files.join(', ')} and what is below ${PACKAGE_HOLDS.folders.map((folder) => `${folder}/`).join(' and ')}`,
+          { kind: 'a file no package holds', path: name, remedy: 'regenerate the artifact from the original corpus with the kit, which packs no other file' });
+      }
     }
     for (const [name] of byPath) {
       if (name === MANIFEST_PATH || name === MANIFEST_DIGEST_PATH) continue;
@@ -743,25 +765,9 @@ export function validateArtifact({
     }
 
     // ---- secrets, by content ---------------------------------------------------------
-    // A finding here is a FAIL rather than a warning. A package that carries a credential
-    // has already been written to a runner's disk and an artifact store; treating that as
-    // advisory would let it be forwarded while somebody decides.
-    for (const [name, body] of bodies) {
-      if (body.length > 512 * 1024) continue;
-      // A binary body is outside the scan, as a large one is (ADR-0128): `docs/` travels
-      // whole, and one vendored DLL carrying the PEM marker it parses had the patterns
-      // failing a package with no secret in it.
-      if (looksBinary(body)) continue;
-      let text;
-      try { text = body.toString('utf8'); } catch { continue; }
-      for (const pattern of SECRET_PATTERNS) {
-        const match = pattern.re.exec(text);
-        if (!match) continue;
-        const line = text.slice(0, match.index).split('\n').length;
-        reject('FAIL', 'SECRET-DETECTED',
-          `${name}:${line} matches the ${pattern.name} credential pattern`,
-          { kind: `the ${pattern.name} credential pattern in a file's text`, path: name, remedy: 'treat the credential as compromised and rotate it, then regenerate the artifact without it' });
-      }
+    for (const { fails, message, ...about } of credentialsIn(bodies, heldKeys)) {
+      if (fails) reject('FAIL', 'SECRET-DETECTED', message, about);
+      else warn('CREDENTIAL-SHAPED-TEXT', message, about);
     }
     if (manifest.privacy?.containsSecrets === true) {
       reject('FAIL', 'SECRET-DETECTED', 'the manifest declares privacy.containsSecrets: true',
@@ -879,6 +885,11 @@ export function validateArtifact({
     }
   }
 
+  /** One problem for each kind of `into` that reached the limit. */
+  function pastTheLimit(into) {
+    return [...unlisted.values()].filter((past) => past.into === into).map(({ code, kind, count }) => unlistedProblems(code, kind, count));
+  }
+
   function report() {
     // `buildAuthorized` is false unless the package says true AND nothing was wrong with
     // it. A failed package cannot authorize a build however its fields read.
@@ -890,6 +901,7 @@ export function validateArtifact({
       // type and alphabet. Do not echo malformed values through text or JSON consumers.
       packageId: manifestSchemaValid ? manifest.packageId : null,
       clientRef: manifestSchemaValid ? manifest.clientRef : null,
+      repository: manifestSchemaValid ? manifest.source?.repository ?? null : null,
       workflowRunId: manifestSchemaValid ? manifest.source?.workflowRunId ?? null : null,
       // A 1.x package's HUMAN_REVIEW_REQUIRED is reported under its 2.0.0 name, so a consumer
       // switches on one state whichever format it was handed (ADR-0107).
@@ -898,10 +910,145 @@ export function validateArtifact({
       // The reviewer's own declaration (format 1.1.0, ADR-0074); a 1.0.0 package has none.
       reviewedBy: manifestSchemaValid ? manifest.review?.by ?? 'undeclared' : 'undeclared',
       // Each kind past the limit is closed by one problem saying how many more were found (ADR-0263, amended).
-      errors: [...errors, ...[...unlisted.values()].map(({ code, kind, count }) => unlistedProblems(code, kind, count))],
-      warnings,
+      errors: [...errors, ...pastTheLimit(errors)],
+      warnings: [...warnings, ...pastTheLimit(warnings)],
     };
   }
+}
+
+// ---------------------------------------------------------------- credentials in a file's text
+
+/** A word of an address or a file's name: small letters but for a capital first, figures, or the one behind the other, `rfc9110`, `5g`. */
+const WORD = '(?:[A-Z]?[a-z]{0,30}\\d*|\\d+[a-z]{1,30})';
+
+/** The shapes a key has, for a package's files here and for a project's in `doctor`'s scan, which says what it covers. */
+export const SECRET_PATTERNS = Object.freeze([
+  { name: 'firecrawl-key', re: /\bfc-[A-Za-z0-9]{16,}\b/ },
+  // Not words joined by hyphens, as an address holds them, `sk-hynix-reports-its-results`, and a capture's name, which ends in a
+  // digest - but for a key of Helicone's or Langfuse's, whose groups of small letters and figures may read like words.
+  { name: 'openai-style-key', re: new RegExp(`\\bsk-(?!(?!(?:helicone|lf)-)(?:${WORD}[-_]){0,40}(?:${WORD}|[\\da-f]{8})(?![A-Za-z0-9_-]))[A-Za-z0-9_-]{16,}\\b`) },
+  { name: 'github-token', re: /\bgh[pousr]_[A-Za-z0-9]{16,}\b/ },
+  // The form the kit's own pages ask for, as `redact` (dispatch.mjs) spells it.
+  { name: 'github-fine-grained-token', re: /\bgithub_pat_[A-Za-z0-9_]{20,}\b/ },
+  { name: 'aws-access-key-id', re: /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/ },
+  { name: 'google-api-key', re: /\bAIza[A-Za-z0-9_-]{20,}\b/ },
+  { name: 'slack-token', re: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/ },
+  { name: 'private-key-block', re: /-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----/ },
+  { name: 'bearer-in-url', re: /[?&](?:api[_-]?key|access[_-]?token|token)=[A-Za-z0-9._-]{12,}/i },
+]);
+
+/** The folder of the captures, their sources and the ledger, as a ZIP path. */
+const RAW_FOLDER = 'project/research/raw/';
+
+/**
+ * The project's files the kit writes from what it captured, as ZIP paths: the tables the collector fills, the map, the brief
+ * and the timeline drafted from them, the witness log and the audits.
+ */
+const FROM_CAPTURES = Object.freeze([PATHS.evidence, PATHS.sources, PATHS.map, PATHS.brief, PATHS.timeline, PATHS.witnesses, PATHS.audits]
+  .map((rel) => `project/${rel}`));
+
+/** Whether `name` is one of them, the copy a redraft kept of one (`keepBackup`), or a file the producer makes, which quotes the gate. */
+function fromCaptures(name) {
+  return PACKAGE_HOLDS.makes.includes(name) || FROM_CAPTURES.some((at) => name === at || name.startsWith(`${at}/`) || name.startsWith(`${at}.bak-`));
+}
+
+/**
+ * The text a page printed, of a file below research/raw/: the body of a capture, as the kit reads one (`readCaptures`), and ''
+ * of any other. A capture's front matter and the ledger hold the address the page was asked for at, which may carry the
+ * operator's own token (ADR-0301).
+ */
+function printed(name, body) {
+  if (!name.startsWith(RAW_FOLDER) || /^\.|\/|\.source\.html$/.test(name.slice(RAW_FOLDER.length))) return '';
+  const { front, body: page } = parseCapture(body.toString('utf8'));
+  return front.url ? page : '';
+}
+
+/** The characters looked at, at most, to find in the captures what the kit's own files hold: sixty texts in 140 MB, a thousand in 8. */
+const MAX_COMPARED = 2 ** 33;
+
+/**
+ * `text` as its page shows it, for one comparison: without Markdown's marks and invisible characters. The kit takes marks out
+ * of the sentence it drafts, and a person types none of them.
+ */
+const shown = (text) => text.replace(/[*_`~\\\u00AD\u200B-\u200F\u2060\uFEFF]+/g, '');
+
+/**
+ * Every match of a credential pattern in `body`, `{ pattern, line, texts }`, a pattern at a time, in order. `texts` is what
+ * a page has to print for the match to be its own: the text matched, and after a PEM header, which marks a key and is none,
+ * each line of the key below it, up to its last. A body of more than 512 KB is not read, nor a binary one, as `docs/` travels
+ * whole, and one vendored DLL carrying the PEM marker it parses had failed a package with no secret in it (ADR-0128).
+ */
+function* shapesIn(body) {
+  if (body.length > 512 * 1024 || looksBinary(body)) return;
+  const text = body.toString('utf8');
+  for (const { name, re } of SECRET_PATTERNS) {
+    let line = 1;
+    let from = 0;
+    for (const { 0: matched, index } of text.matchAll(new RegExp(re, `${re.flags}g`))) {
+      line += text.slice(from, index).split('\n').length - 1;
+      from = index;
+      const texts = [matched];
+      if (matched.endsWith('-----')) {
+        const [below] = text.slice(index + matched.length).split('-----', 1);
+        texts.push(...below.match(/[A-Za-z0-9+/=]{40,}/g) ?? []);
+      }
+      yield { pattern: name, line, texts };
+    }
+  }
+}
+
+/**
+ * The credentials the text of a package's `files` holds - `[name, body]` each - as `[{ fails, kind, message, path, remedy }]`,
+ * none quoted, and a key's shape with its `pattern` and the lines it is `at`: the package fails for one that `fails`, and says the
+ * others as warnings (the review from six points of view, 2026-12-24, F-19; ADR-0301). `doctor` judges a project by it too.
+ *
+ * A match of a key's shape fails it, as ADR-0032 decided - a package has reached a runner's disk and an artifact store by
+ * the time it is judged - but for text a page printed: a page may print such a string as its example or its own public key,
+ * as `doctor`'s scan leaves `research/raw/` out for (ADR-0140), and a capture is never edited. Every package of such a corpus
+ * failed, with "rotate it, then regenerate the artifact without it" for a remedy nobody could follow, and the collector lost
+ * a corpus it had paid for. So a match below `research/raw/` is a warning, and so is one in a file the kit writes from there
+ * (`fromCaptures`) where a captured page prints the text (`printed`, `shown`). Each match is judged, so none stands behind
+ * another. A key this machine holds itself (`heldKeys`, `[{ name, value }]`, which the caller reads) is no example wherever it
+ * stands, so that very value fails the package in any file, captures, large files and binaries among them.
+ */
+export function credentialsIn(files, heldKeys = []) {
+  const all = [...files].map(([name, body]) => ({ name, body, holds: heldKeys.filter((held) => body.includes(held.value)) }));
+  const unprinted = new Set();
+  for (const { name, body } of all) if (fromCaptures(name)) for (const { texts } of shapesIn(body)) for (const text of texts) unprinted.add(shown(text));
+  let compared = 0;
+  for (const { name, body, holds } of all) {
+    // A capture that holds a key of this machine's is in no package, so it speaks for nothing in one.
+    if (!unprinted.size || holds.length) continue;
+    const page = shown(printed(name, body));
+    compared += page.length * unprinted.size;
+    if (compared > MAX_COMPARED) break;
+    for (const text of unprinted) if (page.includes(text)) unprinted.delete(text);
+  }
+
+  const found = [];
+  for (const { name, body, holds } of all) {
+    for (const held of holds) {
+      found.push({ fails: true, kind: 'a key this machine holds', path: name,
+        message: `${name} holds the value of ${held.name}, a key this machine holds`,
+        remedy: 'revoke that key where it was issued and set the new one here, then package the project again: nobody edits a capture, and the old value is then no key' });
+    }
+    const matches = new Map();
+    for (const { pattern, line, texts } of shapesIn(body)) {
+      const captured = name.startsWith(RAW_FOLDER) || (fromCaptures(name) && !texts.some((text) => unprinted.has(shown(text))));
+      const key = `${pattern} ${captured}`;
+      if (!matches.has(key)) matches.set(key, { pattern, captured, lines: new Set() });
+      matches.get(key).lines.add(line);
+    }
+    for (const { pattern, captured, lines } of matches.values()) {
+      const at = `${name}:${[...lines].slice(0, 10).join(', ')}${lines.size > 10 ? ` (${lines.size} lines in all)` : ''} ${lines.size === 1 ? 'matches' : 'match'}`;
+      const message = `${at} the ${pattern} credential pattern`;
+      const about = { kind: `the ${pattern} credential pattern in a file's text`, path: name, pattern, at };
+      found.push(captured
+        ? { ...about, fails: false, message: `${message}, in text research/raw/ holds`, remedy: 'read that text before it goes to anybody else: a page may print such a string as an example, or have one in its address. research/raw/ is never edited, so if it is a credential in use, revoke it where it was issued' }
+        : { ...about, fails: true, message, remedy: 'treat the credential as compromised and rotate it, then regenerate the artifact without it' });
+    }
+  }
+  return found;
 }
 
 // ---------------------------------------------------------------- format eras

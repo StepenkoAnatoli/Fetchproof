@@ -1,6 +1,6 @@
 # ADR-0230 — Doctor holds a Node to the floor the READMEs state; four commands, not every one, refuse below 22
 
-- **Date:** 2026-11-09
+- **Date:** 2026-11-09 (amended the same day, on 2026-11-14, 2026-11-15 and 2026-12-24, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/runtime.mjs` (`nodeLine`, `belowStatedFloor`, `STATED_NODE_FLOOR`), the
   `node` finding in `doctor`; the comment above selftest's own refusal (`fetchproof/bin/selftest.mjs`);
@@ -195,3 +195,30 @@ Rejected:
   where it is read and held by doctor.
 - **Name the 24 line's floor without a patch number ("24.14+").** 24.13.1 is the first good build, and a floor
   that leaves it out fails a Node the kit can use.
+
+## Amendment, 2026-12-24 - a Node that cannot run the kit is told which one it needs, by every command
+
+On Node 18 every command ended in `SyntaxError: Invalid regular expression flags` and a stack. Node reads every module a
+command imports before it runs the first of them, and `render.mjs` wrote out two regular expressions with the `v` flag, new
+in Node 20. `artifact-zip.mjs` imported `hash` from `node:crypto` by its name, which ends a command the same way before
+20.12, and on 21.0 to 21.6 (Fable's review, 2026-12-24, F-105).
+
+1. **`lib/require-node.mjs` is the first import of every file in `bin/` and of the edit hook.** Where Node lacks what the kit
+   calls, `crypto.hash`, it says `node X; this kit needs 22 or newer` and what to install, and exits 3, as `requireRuntime`
+   does. `lib/node-floor.mjs`, which imports nothing, holds the rule (`nodeCannotRun`) with `checkNode` and its words.
+2. **`bin/gate.mjs` asks before it loads the kit, and exits 2**, so the machine's posture decides, as for a kit that cannot
+   load (ADR-0214). The edit hook had ended with an error, and still does: only its words are new.
+3. **From 20.12 up to 22 nothing changes.** The commands start there as they did. Doctor, selftest and the four commands
+   name the floor, and the owner's open question stays open.
+4. **No module of the kit holds what ended a command on Node 18:** a regular expression with the `v` flag written out, or a
+   builtin's export imported by a name that Node lacks. The two expressions are built as the module runs, and
+   `crypto.hash` is taken from the module's default export. A test in the runtime group holds this, and the first import
+   of each command. A Node before 16 cannot read the kit's syntax at all (`??=`), and still ends in a syntax error.
+
+The freeze (ADR-0117) is lifted for it by the owner's decision of 2026-12-24: everything the review found is fixed
+(`fetchproof-audit-rest-owner-decisions.md`).
+
+Rejected:
+
+- **Every command calls `requireRuntime`.** It would refuse 20.12 to 21, where the commands work: the owner's question.
+- **A CI leg on Node 18.** A whole leg for one message. The test reads the sources instead.

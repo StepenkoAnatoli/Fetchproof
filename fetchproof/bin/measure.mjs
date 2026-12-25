@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // bin/measure.mjs - how well this project's citations hold up, without a judge (ADR-0089).
 
+import '../lib/require-node.mjs';
 import { parseFlags, refuseUnknownFlags, checkFlagValues, kitCommand } from '../lib/core.mjs';
 import { measureCorpus, renderMeasure } from '../lib/measure.mjs';
 import { isGatedOrRefuse } from '../lib/gate.mjs';

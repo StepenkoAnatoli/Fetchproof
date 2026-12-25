@@ -4,8 +4,9 @@
 // It PRINTS what lib/audit.mjs returns. It used to walk the raw index itself with a
 // second sort, which made the reader below it dead code and the ordering unsettleable.
 
+import '../lib/require-node.mjs';
 import { parseFlags, refuseUnknownFlags, checkFlagValues, PATHS, kitCommand, writeFailure, exitAfterFlush, NAMED_RUN_REFUSALS } from '../lib/core.mjs';
-import { writeAudit, listVersions, resolveVersion, zipAudit, readAuditFile } from '../lib/audit.mjs';
+import { writeAudit, listVersions, resolveVersion, zipAudit, readAuditFile, manifestRefusal } from '../lib/audit.mjs';
 import { heading, printableLines, printableLine, printsAsTyped, printsInCommand } from '../lib/render.mjs';
 import { isGatedOrRefuse } from '../lib/gate.mjs';
 import { GATE_MARKERS } from '../lib/scaffold.mjs';
@@ -45,7 +46,7 @@ if (flags.help) {
   --show <topic>        print one topic's latest audit
   --version <v>         with --show, print that version
   --zip [--topic <s>]   bundle a topic's latest audits into one .zip attachment
-  --force               render even when unchanged
+  --force               render even when unchanged: the version keeps its date and its files
 
 An audit renders only when the gate passes: a snapshot of an unproven corpus is a
 snapshot of a claim nobody checked.
@@ -83,6 +84,13 @@ if (flags.zip) {
   }
   process.stdout.write(`${shown(result.file)}  (${result.count} file(s), ${result.bytes} bytes)\n`);
   process.exit(0);
+}
+
+// A manifest that is there and cannot be read is not "no audits yet" (F-122); --zip judged it above.
+const unread = flags.list || typeof flags.show === 'string' ? manifestRefusal(root) : null;
+if (unread) {
+  process.stderr.write(`${shown(unread.reason)}\n${unread.fix ? `${shown(unread.fix)}\n` : ''}`);
+  process.exit(unread.exit);
 }
 
 if (flags.list) {

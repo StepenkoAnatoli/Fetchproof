@@ -1,6 +1,6 @@
 # ADR-0244 — A split row folds where its Status reads and is refused where GitHub shows another ID or Status, a near-miss ID is named and not read, and a retrieval date is an ISO day
 
-- **Date:** 2026-11-09; decision 1 reworked 2026-11-10, before it merged, on the reader gate's first
+- **Date:** 2026-11-09 (amended 2026-12-24, below); decision 1 reworked 2026-11-10, before it merged, on the reader gate's first
   batch of random pages
 - **Status:** accepted
 - **Area:** `fetchproof/lib/corpus.mjs` (`foldColumn`, `STATUS_WORDS` and `unshownCell`, asked by the
@@ -257,3 +257,22 @@ with one row edited, through `runPreflight`.
 - A collector, an import or a template is found writing retrieval dates in another form - a time
   without an offset, a local format: the grammar then needs a stated zone.
 - A near-miss evidence row ID is found repeated as `dangling-citation` across many unknowns.
+
+## Amendment, 2026-12-24 - a cell too many is refused where a check would take something else from Evidence
+
+The second trigger fired: `| U-1 | q | why | CLOSED | | E-01 |` passed as cited, over an Evidence cell that GitHub shows empty
+(Fable's review, 2026-12-24, F-103). `unshownCell` now compares two more cells with the ones GitHub shows, the contract's
+Evidence and the map's Covered by, by what a check takes from them: whether the cell holds a word, the ids it cites, and
+the reviewer's notes in it. Where they differ the row is refused, as for another ID or Status, and the words add that the
+`|` may be one too many.
+
+So the last part of decision 1 is narrower: a `|` right of Status passes with its warning where the ids stand before it, as
+in `E-01 and a | b`, and fails where one stands after it. An empty cell typed after the last still passes. The rejected
+alternative "compare every cell the checks read" stays rejected: a `|` in a Finding keeps its Raw cell.
+
+None of the 45 corpora holds such a row. Of the 1,961 frozen renders the reader judged, 12 are refused for it.
+
+The freeze (ADR-0117) is lifted for it by the owner's decision of 2026-12-24: everything the review found is fixed
+(`fetchproof-audit-rest-owner-decisions.md`).
+
+Rejected: refusing every row with a cell too many. FP-038's own row, a `|` in the prose of Evidence, would fail again.

@@ -411,6 +411,19 @@ test('a result that is not an object, and results that are not an array, never r
   assert.deepEqual(got.results, [], 'a string is not a list of results');
 });
 
+// Fable's review, 2026-12-24, F-67: the URL parser drops a line break, so a URL holding one was a web page to `isWebUrl`, and was written into MAP.md,
+// and logged, as the lines it held.
+test('a result\'s URL is one line: one holding white space or a control character is taken as the URL parser writes it', () => {
+  const plain = 'https://x.example/a%20b?q=caf\u00e9#c';
+  const results = ['https://x.example/a\n# b', ' https://x.example/c d', 'https://x.example/e\u001b[2J', plain, 'no URL\nat all'].map((url) => ({ url, title: 'T' }));
+  for (const merged of [false, true]) {
+    const one = { name: 'a', search: () => ({ ok: true, results }) };
+    const { s } = session({ adapter: provider({ name: 'f' }), searchAdapter: one, ...(merged ? { searchAdapters: [one, provider({ name: 'b' })] } : {}) });
+    const urls = s.ask('q').results.map((row) => row.url).filter((url) => !url.includes('//b.example'));
+    for (const url of ['https://x.example/a#%20b', 'https://x.example/c%20d', 'https://x.example/e%1B[2J', plain]) assert.ok(urls.includes(url), `${url} is not among ${JSON.stringify(urls)}`);
+  }
+});
+
 // Found 2026-10-03 probing: `assertReady` read `notReady` off the search side only, so a merge
 // whose partner could not run was not refused - each query would have failed on it and been
 // covered by the other, a search spent for nothing on every query. The selection never

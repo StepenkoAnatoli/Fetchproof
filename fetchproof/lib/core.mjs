@@ -676,6 +676,39 @@ export function looksBinary(data) {
 }
 
 /**
+ * A document of a project - the contract, a table, the map, the brief, the plan - read as `readFileState` reads a file, once
+ * its bytes are UTF-8 text: one with a UTF-16 mark, a NUL or bytes that are not UTF-8 is `{ unreadable, encoding, line }`,
+ * `line` the first such, 0 for a mark. Decoded as UTF-8 whatever it held, a table saved by PowerShell's `Out-File` was written
+ * back with the next row, every letter past ASCII replaced for good; and a file that was one contract as UTF-8 and another to
+ * every editor passed the gate (Fable's review, 2026-12-24, F-20 and F-45; ADR-0302). A UTF-8 mark is read, as before. Not for
+ * a log the kit appends to: a power loss leaves NULs at a ledger's end, which `doctor --fix-arity` has to read.
+ */
+export function readDocumentState(p, options = {}) {
+  const state = readFileState(p, { ...options, bytes: true });
+  if (!state.bytes) return state;
+  const { bytes, size } = state;
+  // Text that is not the bytes it came from, written out again, held some that are not UTF-8.
+  const text = (part) => { const read = part.toString('utf8'); return part.includes(0) || !Buffer.from(read, 'utf8').equals(part) ? null : read; };
+  const whole = text(bytes);
+  if (whole !== null) return { text: whole, size };
+  if ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff)) return { unreadable: 'is saved as UTF-16', encoding: true, line: 0 };
+  let line = 1;
+  for (let from = 0; ; line += 1) {
+    const end = bytes.indexOf(0x0a, from);
+    if (end < 0 || text(bytes.subarray(from, end)) === null) return { unreadable: `is not UTF-8 text at line ${line}`, encoding: true, line };
+    from = end + 1;
+  }
+}
+
+/** `readTextOrAbsent` for a document (`readDocumentState`): what every writer of one reads it with. */
+export function readDocument(p, absent = null) {
+  const state = readDocumentState(p, { retry: true });
+  if (state.text !== undefined) return state.text;
+  if (state.absent) return absent;
+  throw fileUnreadable(p, state);
+}
+
+/**
  * May a path the corpus RECORDS - a ledger entry's raw, an evidence Raw cell - be read?
  * `{ abs, problem }`: problem is null, or the first rule it breaks, in order:
  *   'outside'  not inside the project by path, or (it exists) by real path - a link out
@@ -922,7 +955,9 @@ export function shownPath(p, cwd = process.cwd()) {
 export function fileUnreadable(p, state) {
   const abs = path.resolve(String(p));
   const shown = shownPath(abs);
-  const err = new Error(state.notFile
+  const err = new Error(state.encoding
+    ? `${shown} ${state.unreadable}, and the kit reads and writes UTF-8. Nothing was written to it; save it as UTF-8, then run again.`
+    : state.notFile
     ? `${shown} ${state.unreadable}, where the kit reads and writes a file. Nothing was written to it; move it out of the way - `
       + 'putting back the file it replaced, if it replaced one - then run again.'
     : `${shown} ${state.unreadable} - another program may be holding it, or this account may not be allowed to read it. `
@@ -930,6 +965,7 @@ export function fileUnreadable(p, state) {
   err.code = 'FILE_UNREADABLE';
   err.file = abs;
   err.unreadable = state.unreadable;
+  if (state.encoding) err.fix = 'save it as UTF-8, then run again';   // the step, where no wait ends it
   return err;
 }
 

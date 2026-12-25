@@ -178,6 +178,37 @@ test('F13: a holder on another host is waited for, not broken - we cannot ask ab
   fs.rmSync(lock);
 });
 
+// Fable's review, 2026-12-24, F-95: WSL takes the name of the Windows computer it runs on, and a container can be given its
+// host's, so a live collector's pid was no process to a second run there: it took the lock and entered beside the first.
+test("F13: a holder in another system or container of this host's name is waited for, and one that names neither is judged as before", () => {
+  const dir = makeProject();
+  const lock = resolve(dir, PATHS.lock);
+  const at = new Date().toISOString();
+  const gone = { pid: 999_999, host: os.hostname(), nonce: 'theirs', at };
+  const enter = (holder, claim = null) => {
+    writeText(lock, JSON.stringify(holder));
+    if (claim) writeText(`${lock}.recover-00000000feedbeef`, JSON.stringify(claim));
+    try { return withLock(dir, () => 'entered', { waitMs: 60 }); } catch (err) { return err; }
+  };
+  const mine = withLock(dir, () => JSON.parse(readText(lock)).space);
+  assert.match(mine, process.platform === 'linux' ? /^pid:\[\d+\]$/ : new RegExp(`^${process.platform}$`));
+  const other = mine === 'win32' ? 'pid:[4026532221]' : 'win32';
+  const held = enter({ ...gone, space: other });
+  assert.equal(held.code, 'LOCK_HELD', held.message ?? held);
+  assert.ok(held.message.includes(`held by another system or container on ${os.hostname()}, which this process cannot ask about`), held.message);
+  assert.match(held.message, /If pid 999999 is not a fetchproof run there, its number has been REUSED/);
+  assert.doesNotMatch(held.message, /tasklist|ps -p/, 'the refusal looks the pid up here');
+  // As the lock, so the claim of a recovery: this process's own number there is no leftover of its own.
+  const recovering = enter(gone, { pid: process.pid, host: os.hostname(), space: other, thread: 0, nonce: '00000000feedbeef', at });
+  assert.equal(recovering.code, 'LOCK_HELD', recovering.message ?? recovering);
+  assert.match(recovering.message, /recovering it: held by another system or container/);
+  for (const name of [lock, `${lock}.recover-00000000feedbeef`]) fs.utimesSync(name, new Date(Date.now() - 30 * 60_000), new Date(Date.now() - 30 * 60_000));
+  assert.equal(withLock(dir, () => 'entered', { waitMs: 60 }), 'entered', 'the other-host bound');
+  // A lock an older kit wrote, and one of this very system: a pid that is gone, recovered at once.
+  assert.equal(enter(gone), 'entered');
+  assert.equal(enter({ ...gone, space: mine }), 'entered');
+});
+
 test('F13: a lock whose process is gone is recovered, not waited on', () => {
   const dir = makeProject();
   const lock = resolve(dir, PATHS.lock);

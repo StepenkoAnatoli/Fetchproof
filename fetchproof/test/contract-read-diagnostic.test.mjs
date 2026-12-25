@@ -60,3 +60,27 @@ test('discovery-contract: a second unknowns table GitHub shows fails the gate, n
     + 'its rows into the table at line 10 and remove this header, or put the table in an HTML comment if it is a copy kept for the record']]);
   assert.equal(runPreflight(dir, { env: {} }).pass, false, 'an OPEN unknown GitHub shows in a second table passed preflight');
 });
+
+// Fable's review, 2026-12-24, F-21, F-46, F-47, F-102 and F-103: five contracts that GitHub shows with a question left open, or
+// with no intent, and that passed.
+test('a contract GitHub shows otherwise than the checks read it fails the gate, at the line that ends it', () => {
+  const row = '| U-1 | What is the free-tier limit? | It decides the design | CLOSED | E-01 |';
+  const cases = {
+    'the table read folded away above its copy with every row OPEN': [(text) => {
+      const table = text.slice(text.indexOf('| ID |')).trimEnd();
+      return `${text.replace(table, `<details>\n\n${table}\n\n</details>`)}\n${table.replace('Why it blocks the build', 'Why it matters').replace('CLOSED', 'OPEN')}\n`;
+    }, 'hygiene/table-split'],
+    'a second Status column': [(text) => text.replace(/^(\| ID .*)$/m, '$1 Status |').replace(/^(\|---.*)$/m, '$1---|').replace(/^(\| U-1 .*)\| CLOSED (.*)$/m, '$1| OPEN $2 CLOSED |'), 'hygiene/table-split'],
+    'a CLOSED table in the front matter': [(text) => `---\ntitle: Discovery\n\n| ID | Unknown | Why it blocks the build | Status | Evidence |\n|---|---|---|---|---|\n${row}\n---\n\n${text.replace('CLOSED', 'OPEN')}`, 'hygiene/table-split'],
+    'its intent in a comment': [(text) => text.replace(/(## Build intent[\s\S]*?)(?=\n## )/, '<!--\n$1\n-->\n'), 'discovery-contract/build-intent'],
+    'its citation in a cell GitHub drops': [(text) => text.replace('| CLOSED | E-01:', '| CLOSED | | E-01:'), 'hygiene/table-split'],
+  };
+  for (const [shape, [change, rule]] of Object.entries(cases)) {
+    const dir = makePassingProject();
+    const before = fs.readFileSync(resolve(dir, PATHS.discovery), 'utf8');
+    corrupt(dir, PATHS.discovery, change);
+    assert.notEqual(fs.readFileSync(resolve(dir, PATHS.discovery), 'utf8'), before, shape);
+    const { failures } = runPreflight(dir, { env: {} });
+    assert.ok(failures.some((f) => `${f.check}/${f.rule}` === rule && /^research\/DISCOVERY\.md:\d+ /.test(f.detail)), `${shape}: ${JSON.stringify(failures.map((f) => f.detail))}`);
+  }
+});

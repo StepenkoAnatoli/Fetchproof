@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // bin/install-hooks.mjs - install, repair, or remove the two gates; declare the role.
 
+import '../lib/require-node.mjs';
 import { parseFlags, refuseUnknownFlags, checkFlagValues, writeFailure, NAMED_RUN_REFUSALS } from '../lib/core.mjs';
 import { installCommitGate, installEditGate, uninstall, settingsState, retiredRepairNote, ON_FAILURE_SINCE } from '../lib/installer.mjs';
 import { saveConfig, loadConfig, machineRole, ROLES, EDIT_GATE_MODES, editApproval, kitHome, posture, shownHooksPath } from '../lib/machine.mjs';

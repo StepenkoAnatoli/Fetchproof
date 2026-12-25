@@ -203,6 +203,18 @@ export function findingsReviewState(root, corpus) {
   return { reviewed: unrewritten.length === 0 && unresolved.length === 0, unrewritten, unresolved };
 }
 
+/** The warnings a reader of the text is shown: the rest say how an approval was re-derived, and stay in --json (ADR-0221). */
+const READ_ALOUD = new Set(['BELOW-PORTABLE-BASELINE', 'CREDENTIAL-SHAPED-TEXT', 'SOURCE-NOT-COMPARED']);
+
+/**
+ * A validation's warnings as the lines `validate`, `create`, collect-remote and the MCP server print of them: each
+ * message, and after the last of those that share a remedy, that remedy once.
+ */
+export function noteLines(warnings) {
+  const notes = warnings.filter((w) => READ_ALOUD.has(w.code));
+  return notes.flatMap((w, i) => [`note: ${w.message}`, ...(w.remedy && w.remedy !== notes[i + 1]?.remedy ? [`      ${w.remedy}`] : [])]);
+}
+
 /**
  * `whatRemains(state)` -> what is left to do with a package that validated PASS and does not
  * authorize building, by the state its manifest gives: the sentence collect-remote and the MCP

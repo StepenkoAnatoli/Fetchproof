@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // bin/export-warc.mjs - the corpus as one .warc.gz, a copy for archive tools (ADR-0090).
 
+import '../lib/require-node.mjs';
 import fs from 'node:fs';
 import { parseFlags, refuseUnknownFlags, checkFlagValues, kitCommand, operatorPath, writeBytes, writeFailure, isInside, leadsOut, leadsOutRefusal } from '../lib/core.mjs';
 import { exportWarc, readWarc } from '../lib/warc.mjs';
@@ -23,9 +24,9 @@ if (flags.help) {
 One warcinfo record, then per fetched capture a resource record (the page text the kit
 kept - never an HTTP exchange it did not store) and a metadata record (transport,
 completeness, the capture file's hash, the block's own hash and the ledger's sequence
-number). A capture changed since its fetch, or a ledger entry with no date, is left out and
-named, and the command exits 2 (INCOMPLETE); a clean export exits 0. The corpus and its
-ledger remain the evidence; this is a copy.
+number). A capture changed since its fetch, or whose ledger entry holds no hash of it or no
+UTC time, is left out and named, and the command exits 2 (INCOMPLETE); a clean export exits 0.
+The corpus and its ledger remain the evidence; this is a copy.
 `);
   process.exit(0);
 }

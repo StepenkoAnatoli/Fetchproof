@@ -14,6 +14,7 @@
 // be treated as a non-blocking error before v2.1.214 - emitting the wrapper is the
 // correct side of that fix. `hard-block` stays behind editGate.mode.
 
+import '../lib/require-node.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';

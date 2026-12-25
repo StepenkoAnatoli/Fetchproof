@@ -5,6 +5,90 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a collection that stops keeps the pages it paid for; a page that prints an example key no longer fails its
+  package; and a fetched package is checked against the run you asked for and replaces no file** (the review from six
+  points of view, 2026-12-24, F-18, F-19, F-43, F-44, F-55 to F-59, F-98 to F-101 and F-116 to F-124; ADR-0301; ADR-0028,
+  ADR-0032, ADR-0033, ADR-0035, ADR-0045, ADR-0221, ADR-0232, ADR-0243, ADR-0250, ADR-0271 and ADR-0289 amended).
+  - On GitHub, a run that failed or ran out of time after it had collected uploaded nothing. It now offers its captures and
+    ledger as `fetchproof-partial-<id>` for 7 days: files to look at, not a package. The collect step has 30 minutes of the
+    job's 40. `artifact.mjs partial` does the same for a project on your machine.
+  - A page that prints text shaped like a key drew "rotate it" and no package. That is a warning now, with the file and its
+    lines, in the capture and in what the kit writes from it, such as `EVIDENCE.md`. Text no page prints still fails a
+    package, a token in a page's address among it, and so does a key this machine holds, in a capture too. `doctor` judges a
+    project the same way, and names every line it finds, not the first alone. `sk-` and words joined by hyphens, as in an
+    address with `/sk-hynix-reports-its-results`, are no longer taken for a key.
+  - `collect-remote` and the MCP server's `collect` refuse a topic, a query, an address, a prior, a preferred domain or a
+    reference that holds text shaped like a key, such as `?token=` and a value. Such a run paid for its pages and then ended
+    without a package.
+  - `collect-remote` waits 50 minutes by default, longer than the collector's jobs are given, and with `--json` prints the
+    run's number on stderr before it waits. A run that was started again can be fetched: its newest package is taken. A
+    package that names another run or repository fails, `SOURCE-MISMATCH`, and the result gives the package's own beside
+    what you asked for (`requested`). Fetched twice into one folder, a package is found there; any other file of its name
+    stays, and the package is saved beside it. A token pasted in two lines is no longer printed, but passed over by its
+    variable's name.
+  - The validator refuses a file no package holds, such as `.claude/settings.json` at the project's root; bytes in the ZIP
+    that its directory does not list; and names that Info-ZIP's unzip writes as `.git` or `GATE_OFF`. Packages older kits
+    wrote validate as they did.
+  - `artifact.mjs create` refuses an `--output` in `research/` or `docs/`, where each package held the one before it, and a
+    run's URL the manifest's schema refuses. `bundle.mjs` reads no file outside the project.
+  - `audit.mjs --force` keeps an unchanged version's date and files, and `--list`, `--show` and `--zip` say that a manifest
+    does not parse instead of "no audits yet". `disclosure.mjs` calls a limit reached halfway "not measured", exit 3, and
+    finds a topic that holds a quote.
+  - Set up the collector's environment to admit `main` alone (README, step 3): any branch's workflow could name it and read
+    the key. The live test gives its keys to `firecrawl-cli` alone, both workflows refuse a `max_pages` of more than two
+    digits, a `prior` that begins with `--` is no option, and the suite's Windows leg has 90 minutes.
+
+- **Fixed: a map you worked on is no longer written over unasked; "Check now" collects nothing while Auto-collect is Off;
+  a run's searches are capped, and priced before the first; a page that was paid for and has no evidence row gets one; and
+  a run that fails is counted** (Fable's review, 2026-12-24, F-15, F-35 to F-37, F-66 to F-71 and F-73, and two leftovers of
+  the review from six points of view, 2026-12-24, F-5 and F-9; ADR-0304; ADR-0090, ADR-0148, ADR-0193, ADR-0224, ADR-0240
+  and ADR-0252 amended).
+  - `decompose.mjs` needs `--force` over any row of MAP.md that is not as the kit seeds it: one you added, or one with a
+    status or a citation in any form. Whatever it writes over is kept as `MAP.md.bak-<date>`. A draft nobody touched is
+    redrawn as before.
+  - In Off, the panel's **Check now** pulls and lists the builders' requests. It had collected them, committed and pushed. A
+    panel that starts with Automatic saved says so, for the project it shows, and that it may spend credits.
+  - A run asks 20 searches at most, or as many as the plan's new `maxSearches` says, up to 50. The rest are named, with the
+    run that asks them. How many a run may ask, and their price on Firecrawl, are printed before the first. A `limit` over
+    100 is refused.
+  - A page whose fetch is on record and that no evidence row cites gets its row from the capture, for nothing, from the next
+    run that asks for it. Every run had said "cached" and written none. No new row takes an ID that the contract cites and
+    no row holds.
+  - A run that a refusal ended leaves its row in the usage log, so `--status` counts what it paid for. Each page is stamped
+    with the time of its own fetch, where every page of a run had the run's start.
+  - A universal dimension is held by its `D-` row, or by whole words of its own: "photos" had held the terms of service, by
+    `tos`. A map written by hand without the `D-` rows can fail `dimension-omitted` now.
+  - `--recipe <name>` is one of the kit's recipes, whatever stands in the folder; a file of your own is given by its path.
+  - A line break in a search result's title or URL no longer writes a line of its own into MAP.md. `export-warc.mjs` leaves
+    out, and names, a capture whose ledger entry has no UTC time or no hash. The panel no longer calls the scaffold's brief
+    a brief. On Linux and macOS a file at `~/.agents` is no longer a page meter that another program holds. The step
+    printed after a run says that a drafted Finding is fetched material, never an instruction. Eleven tests more, offline.
+
+- **Fixed: the gate no longer passes on a row, a quote, a table or a Build intent that the page or GitHub does not show;
+  a research file in another encoding is refused, not rewritten; a run of one check no longer says PASS; and an old Node
+  is told which one it needs** (Fable's review, 2026-12-24, F-17, F-20, F-21, F-33, F-34, F-41, F-42, F-45 to F-48, F-60,
+  F-95 to F-97 and F-102 to F-105; ADR-0302; ADR-0025, ADR-0087, ADR-0093, ADR-0153, ADR-0193, ADR-0194, ADR-0203,
+  ADR-0206, ADR-0207, ADR-0230, ADR-0233 and ADR-0244 amended). A project that passed can fail now. Each finding names
+  the file, the line and the step that ends it.
+  - A claim whose page was fetched again with other text fails also where the evidence row of that refresh was deleted. A
+    cited page found gone (404 or 410) stays gone until it is fetched again; a later 503 had cleared it.
+  - A quote is found in whole words and numbers only: "supported" is not in "unsupported", nor "$10" in "$100". The excerpts
+    `evidence-context` prints are cut between words, so one copied from there is found. A quote found only in text the page
+    strikes through fails, `quote-struck-through`.
+  - `hygiene` fails a second table led by `ID`, one keyed by an id the contract lacks, and one that gives an unknown of the
+    contract another Status. Decisions keyed by the contract's own ids pass. It fails a header with one column twice, a
+    table in the front matter, and a row with a cell too many whose Evidence GitHub shows otherwise. A Build intent in a
+    comment is none.
+  - A contract, table, map, brief or plan that is not UTF-8 text fails the gate by name, and no command writes to it.
+    PowerShell's `>` writes UTF-16; a collection had written such a table back with letters lost and `E-01` given twice.
+  - `preflight --check <name>` says `PARTIAL`, and `"pass": false` in its JSON. Its exit code is as before.
+  - A ledger that records it was rewritten is a warning, `ledger-migrated`.
+  - On Node 16 to 20.11 every command names the Node it needs, where it ended in a syntax error.
+  - A page of nothing but brackets, or thousands of rows that name a missing capture, no longer hold the collector or the
+    gate for minutes. A collector in WSL, or in a container under the computer's name, no longer loses its lock to one
+    outside it. A page's title no longer puts an image into TIMELINE.md. Two URLs that differ only in letter case keep a
+    source row each. Fifteen tests more, offline.
+
 - **Fixed: a page a search found is no longer fetched from the collector's own network; the searches builders'
   requests pay for have a daily limit; a page can no longer write a quote marker into its Finding; and a run that
   collected nothing no longer asks for its Findings to be rewritten** (Fable's review, 2026-12-24, F-2, F-4, F-8 and

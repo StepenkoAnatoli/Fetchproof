@@ -488,8 +488,11 @@ const PRINTED = {
     ["ps -p ${pid}", WHOLE],
     ["tasklist -FI \"PID eq ${pid}\"", WHOLE],
   ],
+  'lib/node-floor.mjs': [
+    ["node ${version}", WORDS, 2],
+  ],
   'lib/runtime.mjs': [
-    ["node ${version}", WORDS, 9],
+    ["node ${version}", WORDS, 7],
   ],
   'lib/scaffold.mjs': [
     // The kit's own hook (round 4, finding 6), in double quotes where its path holds white space (finding 7).

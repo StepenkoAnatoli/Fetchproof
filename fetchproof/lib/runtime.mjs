@@ -12,13 +12,10 @@
 
 import http from 'node:http';
 import { spawn as spawnChild, spawnSync } from 'node:child_process';
+import { checkNode, hostLacks, nodeParts, INSTALL_STATED_FLOOR, REQUIRED_NODE_MAJOR } from './node-floor.mjs';
 
-/**
- * Node 22 is the floor a command refuses to start below - each command that calls
- * `requireRuntime`, and selftest (`checkNode`): the kit uses `structuredClone` on arrays and
- * modern ESM only. Doctor holds a Node to the higher floor the READMEs state (`nodeLine`).
- */
-export const REQUIRED_NODE_MAJOR = 22;
+export { checkNode, INSTALL_STATED_FLOOR, REQUIRED_NODE_MAJOR } from './node-floor.mjs';
+
 /**
  * The Node the READMEs state the kit needs (ADR-0159): 22.22.1 or newer on the 22 line, or
  * 24.13.1 or newer. Doctor fails a Node below it and names it in these words (ADR-0230). It
@@ -27,39 +24,12 @@ export const REQUIRED_NODE_MAJOR = 22;
  */
 const STATED_NODE_FLOOR = 'Node 22.22.1+ or 24.13.1+';
 /**
- * What to install to meet that floor, in the words of every Node finding that names one: doctor's
- * for a Node below it and for one that cannot use a proxy, `checkNode`'s for a Node a command
- * refuses, and `honourEnvProxy`'s line. `checkNode` had said "install Node 22+", which takes in the
- * builds doctor fails since ADR-0230 (the fresh-eyes review of the transport fixes, 2026-11-09, F4),
- * and the proxy advice "Node 22.21 or later", the same builds (the phase-2 review of the
- * transports, round 2, 2026-11-14, F12). It names no LTS phase: a phase changes on the release
- * schedule's dates, and "Node 24 (Active LTS)" was false from 2026-10-20, when 24 entered
- * maintenance; 26 has been the Active LTS since 2026-10-28 (nodejs/Release, schedule.json, read
- * 2026-11-14; the same review, F11). "Node 24" took in 24.0.0 to 24.13.0, which lose windows-1252
- * (the phase-2 review of the transports, round 3, 2026-11-15, F2).
- */
-export const INSTALL_STATED_FLOOR = 'install Node 22.22.1 or newer on the 22 line, Node 24.13.1 or newer on the 24 line, or Node 26, from nodejs.org';
-/**
  * The oldest Python the conformance runners are promised to work on, and the one CI pins
  * (ADR-0078). Measured 2026-09-28: all three runners agree with Node on 3.10 through 3.13;
  * 3.11 is the oldest of those still maintained. README and CI must name this same number.
  */
 export const REQUIRED_PYTHON = { major: 3, minor: 11 };
 const PYTHON_FLOOR = `${REQUIRED_PYTHON.major}.${REQUIRED_PYTHON.minor}`;
-
-/** `{ ok, detail }` - ok when this Node is new enough to run the kit at all. */
-export function checkNode(version = process.versions.node) {
-  const major = Number(String(version).split('.')[0]);
-  if (!Number.isFinite(major)) return { ok: false, detail: `could not read a Node version from ${JSON.stringify(version)}` };
-  return major >= REQUIRED_NODE_MAJOR
-    ? { ok: true, detail: `node ${version}` }
-    : { ok: false, detail: `node ${version}; this kit needs ${REQUIRED_NODE_MAJOR} or newer`, fix: `${INSTALL_STATED_FLOOR}, then reopen the terminal` };
-}
-
-function nodeParts(version) {
-  const [major, minor, patch] = String(version).split('.').map(Number);
-  return { major, minor: Number.isFinite(minor) ? minor : 0, patch: Number.isFinite(patch) ? patch : 0 };
-}
 
 /**
  * Whether this Node's TextDecoder reads `windows-1252` as windows-1252. From 22.13.0 up to
@@ -791,7 +761,7 @@ export function requireRuntime({ node = true, git = false, python = false, run =
 
   const failed = checks.filter(([, result]) => !result.ok);
   if (failed.length) {
-    write(`this host cannot run that command:\n${failed.map(([name, r]) => `  ${name}: ${r.detail}\n    ${r.fix ?? ''}`).join('\n')}\n`);
+    write(hostLacks(failed));
     exit(3);
   }
   return Object.fromEntries(checks.map(([name, result]) => [name, result.detail]));

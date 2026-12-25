@@ -29,6 +29,7 @@
 // The token needs exactly one permission - Actions: read and write, on the one repository
 // holding the collector workflow. See the front-page README.
 
+import '../lib/require-node.mjs';
 import { requireRuntime, honourEnvProxy } from '../lib/runtime.mjs';
 import { createStdioLoop, exitWhenSettled, handle, SUPPORTED_VERSIONS, SERVER_INFO, TOOLS } from '../lib/mcp.mjs';
 import { tokenFromEnv, TOKEN_VARS, redact } from '../lib/dispatch.mjs';

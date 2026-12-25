@@ -135,7 +135,7 @@ node "$HOME/.agents/fetchproof/bin/handoff.mjs"
 | Command | What it answers |
 |---|---|
 | `doctor.mjs` | machine + project + gate + chain health, with the exact fix per problem (`--fix-arity` finishes the ledger's last line: drops a torn one, or adds the newline a whole one lacks) |
-| `preflight.mjs` | the verdict (`--checks`, `--check <name>`, `--strict`, `--json`) |
+| `preflight.mjs` | the verdict (`--checks`, `--strict`, `--json`; `--check <name>` runs one part of it and says `PARTIAL`, never `PASS`) |
 | `gate.mjs` | the verdict for a hook (`--gate commit\|edit`, `--staged-stdin`, `--posture`) |
 | `research.mjs` | collect (`--depth`, `--refresh-days`, `--force`, `--dry-run`, `--status`, `--transport`, `--fallback`, `--witness`); stops and exits 2 when the account runs out (ADR-0129) |
 | `prior.mjs` | register what you expect **before** collecting, chained so it cannot be moved or rewritten afterwards; with no argument, prints the one on record |
@@ -158,7 +158,7 @@ node "$HOME/.agents/fetchproof/bin/handoff.mjs"
 | `property-vector-conformance.mjs` + `.py` | exported property vectors, in two languages |
 | `property-replay.mjs` | replay a captured property failure deterministically |
 | `evidence-context.mjs` | what one unknown rests on (`--unknown U-5`, `--all`, `--json`), read-only |
-| `artifact.mjs` | the portable package: `create` (derives authorization, never takes it) and `validate` (offline, read-only) |
+| `artifact.mjs` | the portable package: `create` (derives authorization, never takes it), `validate` (offline, read-only) and `partial` (what a stopped run had collected, as files) |
 | `collect-remote.mjs` | run the collector on GitHub and bring the result back (`--repository`, `--topic`, `--query`, `--url`, `--prefer`, `--prior`, `--json`) |
 | `mcp-server.mjs` | the collector as an MCP server over stdio, for an agent that speaks the protocol |
 | `disclosure.mjs` | what a stranger can read of a workflow run (`--repository`, `--run`, `--topic`), unauthenticated and read-only |
@@ -206,6 +206,9 @@ panel then:
 3. adds the request's `U-n` row and its `plan.json` entries;
 4. runs the same `research.mjs`, then preflight;
 5. commits the corpus with its ledger, plus `<id>.result.json` beside the request, and pushes.
+
+In Off, **Check now** pulls and lists the requests, and collects nothing. The machine keeps the mode you
+save, for whatever project a panel shows, and a panel that starts in Automatic says so (ADR-0148).
 
 The builder pulls and reads the result. A refused request gets its reasons in the result.
 The panel shows every request, and the pages and paid searches used or reserved today with
@@ -287,6 +290,14 @@ it was written, not who wrote it or from what: an `EVIDENCE.md` rewritten with a
 rewritten to match validates `PASS`. Check it against the source commit it names
 (`source.repository` at `source.commit`) before you rely on it. `README-FIRST.md` and
 `validate`'s text for a `PASS` say the same (ADR-0221).
+
+**A page may print text shaped like a key**, as an example. In a capture, and in a file the kit writes
+from its captures where a captured page prints that text (`EVIDENCE.md`, for one), that is a `note`
+which names the file and its lines, and the package still validates: read them before the package
+goes to anybody else. Anywhere else it fails the package, a token in a page's address included, and so
+does a key your machine holds, wherever it stands. `doctor` judges a project the same way.
+`collect-remote` and the MCP server's `collect` refuse to dispatch such text, as the run would pay for
+its pages and then end without a package (ADR-0301).
 
 **Authorization is derived, never requested.** There is no `--build-authorized`, and the
 CLI **refuses** it rather than ignoring it:
@@ -410,7 +421,9 @@ nothing should.
 **Put the secret in the environment, not in repository secrets.** A repository secret
 resolves too, and collection would work - but any workflow in the repository could read
 it. A `scope-check` job declaring no environment fails the run if it can see the credential
-at all, which is how that is caught rather than assumed.
+at all, which is how that is caught rather than assumed. The environment keeps it from a workflow
+that does not name it, and any branch can hold one that does: admit `main` alone under its
+**Deployment branches and tags**, or whoever can push a branch can read the key.
 
 The variable is not ceremony. A workflow naming an environment that does **not** exist does
 not fail — GitHub creates one, with no protection rules and no secrets. After a typo in the
@@ -425,10 +438,10 @@ still work" and "collect this, for a person" have different approvers):
 |---|---|
 | **secret** `FIRECRAWL_API_KEY` | the metered credential for the transport test |
 | **variable** `FETCHPROOF_LIVE_ENV=live-collection` | proves the environment exists (since 2026-09-26) |
-| **secret** `SERPAPI_API_KEY` *(optional)* | present, the test searches SerpAPI and the fetch provider merged, which is what exercises `lib/serpapi.mjs` |
+| **secret** `SERPAPI_API_KEY` *(optional)* | present, a run on `firecrawl-cli` searches SerpAPI and Firecrawl merged, which is what exercises `lib/serpapi.mjs` |
 
-Without the variable a metered run refuses before it reads the key or spends anything. The
-keyless route (`transport: http-keyless`) needs neither.
+Without the variable a metered run refuses before it reads the key or spends anything. The two
+free transports, `http-keyless` and `browser`, need neither, and a run on one is given no key.
 
 **A missing credential refuses; it never degrades.** A keyless corpus would be a measurably
 worse one under the same artifact name. An account that runs out of credits mid-run is
@@ -460,7 +473,8 @@ Unauthenticated, on this repository, 2026-09-21:
 
 The topic appeared in **none** of the readable responses. A stranger learns the *shape* of
 a run — that one happened, when, how long, what the steps were called, that an artifact of
-N bytes exists — and not its subject or its contents.
+N bytes exists — and not its subject or its contents. The summary on the run's page, which the
+probe does not read, adds the host of each page collected, and a host can name the subject.
 
 That is why the collector keeps the topic out of the run name and the artifact name: to a
 stranger those names are the disclosure surface, and they are the part the workflow governs.
@@ -626,7 +640,7 @@ node fetchproof/bin/selftest.mjs gate hook
 
 The first runs all of it, the second only the test files whose names hold `gate` or `hook`.
 
-3350 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
+3411 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
 the assertions settled (ADR-0021), and each test is raced against a watchdog
 (`FETCHPROOF_TEST_TIMEOUT`, default 60s; a test that says so is given up to ten periods). A
 child process the quote-search and lock-attempt tests wait for is given half of one, in whole

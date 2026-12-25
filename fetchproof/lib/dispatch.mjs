@@ -23,14 +23,14 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { writeBytes, tempBase, removeTree } from './core.mjs';
+import { writeBytes, tempBase, removeTree, compareText, PATHS } from './core.mjs';
 import { fetchFailure } from './runtime.mjs';
 import { openZip, ZipError, ZIP_LIMITS } from './artifact-zip.mjs';
-import { validateArtifact, MANIFEST_PATH } from './artifact-validator.mjs';
+import { validateArtifact, credentialsIn, MANIFEST_PATH } from './artifact-validator.mjs';
 import { readVariable, unfilledReference } from './machine.mjs';
 // The words for what remains after a PASS live with the package's states, so a command that never fetches
 // (bin/artifact.mjs) can say them without importing this module, whose functions default to the network.
-export { whatRemains } from './artifact-state.mjs';
+export { whatRemains, noteLines } from './artifact-state.mjs';
 
 /** The version whose dispatch response carries the run id. Changing this is a decision. */
 export const API_VERSION = '2026-03-10';
@@ -114,12 +114,43 @@ export function queriesInput({ queries = [], urls = [] } = {}) {
 }
 
 /**
- * The token, from the environment only. Never an argument, never a file. A variable holding a reference nothing filled in is
+ * Why a collection is not dispatched with these `inputs`, `[name, text]` each, as `{ error, remedy }`, or null: one holds text
+ * of a key's shape, by the package's own judgment (`credentialsIn`). Each stands in a file of the run's project that a package
+ * fails for such text - the topic in DISCOVERY.md, a query, an address and a domain to prefer in plan.json, the prior in
+ * PRIOR.md, the reference in README-FIRST.md - so the run paid for its pages and then ended without a package (the review
+ * from six points of view, 2026-12-24, F-19; ADR-0301). An input is named by its place, and an address by its host and path
+ * too where those hold no such text, which is never quoted.
+ */
+export function keyShapedInput(inputs) {
+  const shapes = (text) => credentialsIn([[`project/${PATHS.plan}`, text]]).map((found) => found.pattern).join(', ');
+  const named = inputs.map(([name, text]) => [name, String(text ?? '')]).filter(([, text]) => shapes(text)).map(([name, text]) => {
+    const at = /^\s*https?:[\\/]*(?:[^\\/?#]*@)?([^?#\s]*)/i.exec(text)?.[1] ?? '';
+    return `${name}${at && !shapes(at) ? ` (${at})` : ''} holds text shaped like a key (${shapes(text)})`;
+  });
+  return named.length ? {
+    error: `${named.join('; ')}: a run given it would pay for its pages and then end without a package, which may not hold such text`,
+    remedy: 'leave that text out: a page needs an address without it',
+  } : null;
+}
+
+/**
+ * Why the variable's value is no token, or '': the text of a reference nothing filled in, or a value holding a character no
+ * token holds. One pasted in two lines went into the request's header, which Node refuses by an error that quotes it, and
+ * `redact`, which knows a token by its shape, left the second line in what the MCP server answered and collect-remote
+ * printed, under "check connectivity, then retry" (the review from six points of view, 2026-12-24, F-58).
+ */
+function noToken(env, name) {
+  return unfilledReference(env, name) || (/[^\x21-\x7e]/.test(readVariable(env, name))
+    ? `${name} holds a line break, a space or another character no token holds: set it again, the token alone` : '');
+}
+
+/**
+ * The token, from the environment only. Never an argument, never a file. A variable whose value is no token (`noToken`) is
  * passed over for the next, and `detail` says so.
  */
 export function tokenFromEnv(env = process.env) {
-  const passedOver = TOKEN_VARS.map((name) => unfilledReference(env, name)).filter(Boolean).join('; ');
-  const from = TOKEN_VARS.find((name) => readVariable(env, name)) ?? null;
+  const passedOver = TOKEN_VARS.map((name) => noToken(env, name)).filter(Boolean).join('; ');
+  const from = TOKEN_VARS.find((name) => readVariable(env, name) && !noToken(env, name)) ?? null;
   if (from) return { token: readVariable(env, from), from, detail: passedOver };
   return {
     token: null,
@@ -242,6 +273,11 @@ function checkMs(value, { name, code, remedy }) {
  * check of F06).
  */
 export const REQUEST_TIMEOUT_MS = 60_000;
+/**
+ * How long a run is waited for unless the caller says: longer than collect.yml lets its two jobs take, 5 and 40 minutes, one
+ * after the other (ADR-0301), which cli.test.mjs holds it to. A run that first waits for a runner may outlast it.
+ */
+export const WAIT_MS = 50 * 60_000;
 export const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 
 /**
@@ -595,7 +631,7 @@ export async function getRun({ repository, runId, token, fetch: doFetch = global
  *
  * A failed poll that may pass on its own - no connection, a 429 or 5xx, a body that is not
  * JSON - is retried, up to MAX_POLL_RETRIES in a row, each reported through `onRetry`. A watch
- * lasts up to 30 minutes, and every failed poll used to be fatal: one dropped connection ended
+ * lasts up to `WAIT_MS`, and every failed poll used to be fatal: one dropped connection ended
  * it with RUN_FAILED while the run went on unwatched (found 2026-10-01, break-test). A refusal
  * a retry cannot change - 401, 403, 404 - still ends it at once, but for the one 404 below, and no
  * retry outlasts the deadline.
@@ -634,7 +670,7 @@ export async function waitForRun({
   fetch: doFetch = globalThis.fetch,
   api = GITHUB_API,
   intervalMs = 10_000,
-  timeoutMs = 30 * 60_000,
+  timeoutMs = WAIT_MS,
   dispatched = false,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   now = () => Date.now(),
@@ -965,6 +1001,74 @@ export function downloadRemedy(err, wayBack) {
 
 
 /**
+ * What collect-remote and the MCP server say of a run that did not succeed, and of a package that claims an approval
+ * (the review from six points of view, 2026-12-24, F-59 and F-56; ADR-0301). The collector never makes an approved
+ * package, and neither said that one on this route came from elsewhere.
+ */
+export const PARTIAL_KEPT = 'If it had collected pages, the run\'s page offers them for some days as an artifact named fetchproof-partial-<id>: files, not a package.';
+export const NOT_THE_COLLECTORS = 'The collector never makes an approved package: it collects, and the review comes after. So another workflow, or somebody, put this one on the run: see which on its page before you build from it.';
+
+/**
+ * What to say of a saved package beside its path, or '': `already` when that very package was there, `left` when another
+ * file has the artifact's name and was not replaced (`fetchCorpus`).
+ */
+export function savedNote({ already = false, left = null }) {
+  if (already) return 'it was there already, byte for byte';
+  return left ? `${left} is there already and is not this package, so it was left as it is` : '';
+}
+
+/**
+ * Whether GitHub knows `names`, two, as one repository, by the number it gives each: it answers a renamed or moved
+ * repository's former name with the repository itself, by a redirect.
+ */
+async function sameRepository(names, { token, fetch: doFetch, api }) {
+  const ids = await withDeadline(REQUEST_TIMEOUT_MS, {
+    what: `the read of ${names.join(' and ')}`, remedy: () => null,
+  }, (signal) => Promise.all(names.map(async (name) => {
+    const [owner, repo] = splitRepository(name);
+    const response = await callApi(doFetch, `${api}/repos/${owner}/${repo}`, { headers: headers(token), redirect: 'follow', signal }, { api });
+    if (response.status === 404) return null;
+    if (!response.ok) throw new DispatchError('HTTP', `HTTP ${response.status}`, { status: response.status });
+    return (await readJsonBody(response, `could not read ${name}`, signal))?.id ?? null;
+  })));
+  return ids[0] !== null && ids[0] === ids[1];
+}
+
+/**
+ * `validation`, of the package that run `runId` of `repository` held, failed where the package names another run or
+ * another repository as its source (the review from six points of view, 2026-12-24, F-56; ADR-0301). The validator cannot
+ * ask it, holding the package alone, and its caller did not: a package made elsewhere came home PASS, and both callers
+ * wrote the run asked for over the package's own, the one field a reader is told to compare.
+ *
+ * Names GitHub holds for one repository are not two: letter case, and a former name, which is asked of GitHub
+ * (`sameRepository`) only where the names differ. Where it cannot be asked the package is not failed, and a warning says
+ * so. A re-run's attempt is not compared: it is the same run.
+ */
+async function fromThisRun(validation, { repository, runId, token, fetch: doFetch, api }) {
+  const { repository: named, workflowRunId: run } = validation;
+  if (named === null || run === null) return validation;   // a manifest that does not hold, which the validation says
+  if (run === runId) {
+    if (named.toLowerCase() === String(repository).toLowerCase()) return validation;
+    try {
+      if (await sameRepository([named, repository], { token, fetch: doFetch, api })) return validation;
+    } catch (err) {
+      if (err.code !== 'REPOSITORY') {
+        return { ...validation, warnings: [...validation.warnings, { code: 'SOURCE-NOT-COMPARED', path: MANIFEST_PATH, remedy: null,
+          message: `the package names ${named} as its repository, and GitHub could not be asked whether that is a former name of ${repository} (${err.message})` }] };
+      }
+    }
+  }
+  return {
+    ...validation,
+    status: validation.status === 'BLOCKED' ? 'BLOCKED' : 'FAIL',
+    buildAuthorized: false,
+    errors: [...validation.errors, { code: 'SOURCE-MISMATCH', path: MANIFEST_PATH,
+      message: `the package names run ${run} of ${named} as its source, and it was fetched from run ${runId} of ${repository}`,
+      remedy: 'do not use it: the collector names its own run in the package it uploads. See on the run\'s page what uploaded this one' }],
+  };
+}
+
+/**
  * The most bytes a file name may hold, counted as UTF-8: ext4, the usual Linux filesystem, holds
  * 255, and a name within them is within the 255 UTF-16 units NTFS holds too, since no character
  * takes fewer UTF-8 bytes than UTF-16 units. Judged the same on every host, as the separators are
@@ -973,10 +1077,10 @@ export function downloadRemedy(err, wayBack) {
 const MAX_FILE_NAME_BYTES = 255;
 
 /**
- * `fetchCorpus(...)` -> `{ file, validation, artifact }`.
+ * `fetchCorpus(...)` -> `{ file, validation, artifact, already, left }`.
  *
  * Download, unwrap GitHub's outer ZIP, write it down, and judge it with the validator a
- * human would run. ONE implementation, called by both `bin/collect-remote.mjs` and the
+ * human would run, and by the run it was asked of (`fromThisRun`). ONE implementation, called by both `bin/collect-remote.mjs` and the
  * MCP server - the approved brief is explicit that a second copy of this is how the
  * vendor package name came to be wrong in two workflows at once. The list and the download
  * each end within their own deadline (ADR-0223).
@@ -991,6 +1095,7 @@ export async function fetchCorpus({
   repository, runId, token, outDir = null,
   fetch: doFetch = globalThis.fetch, api = GITHUB_API,
   expectedClientRef = null,
+  heldKeys = [],
   downloadAgain = `download it again from run ${runId}`,
 } = {}) {
   // The folder is checked first: the download is the slow, rate-limited part, and an
@@ -1013,10 +1118,14 @@ export async function fetchCorpus({
   folder(true);
 
   const artifacts = await listArtifacts({ repository, runId, token, fetch: doFetch, api });
-  const wanted = artifacts.filter((a) => !a.expired && a.name.startsWith('fetchproof-corpus-v1-'));
-  if (wanted.length !== 1) {
-    throw new DispatchError('NO_ARTIFACT', `expected one corpus artifact on run ${runId}, found ${wanted.length}`, {
-      remedy: wanted.length === 0
+  // GitHub lists the artifacts of every attempt, so a run that was run again after it had uploaded holds two of one name:
+  // the newest is its last attempt's (the review from six points of view, 2026-12-24, F-118).
+  const wanted = artifacts.filter((a) => !a.expired && a.name.startsWith('fetchproof-corpus-v1-'))
+    .sort((a, b) => compareText(b.created_at, a.created_at) || b.id - a.id);
+  const names = new Set(wanted.map((a) => a.name)).size;
+  if (names !== 1) {
+    throw new DispatchError('NO_ARTIFACT', `expected one corpus artifact on run ${runId}, found ${names}`, {
+      remedy: names === 0
         // Told apart, because the two have different fixes: one is a broken run, the
         // other is a run whose artifact has aged out.
         ? 'the run produced no package, or its artifact has expired; check the upload step, or re-collect'
@@ -1025,43 +1134,56 @@ export async function fetchCorpus({
   }
   const dir = folder(false);
   const bytes = await downloadArtifact({ repository, artifactId: wanted[0].id, token, fetch: doFetch, api });
-  const { bytes: pkg, unwrapped, name, unreadable } = unwrapArtifact(bytes);
+  const { bytes: pkg, unreadable } = unwrapArtifact(bytes);
 
   // A name from the API is data, never a path (found 2026-10-01, break-test): joined as it
-  // came, `fetchproof-corpus-v1-/../../../pwned` wrote the package outside --out. A wrapper's
-  // entry is flattened to its file name; an artifact name that is not a plain file name is
-  // refused. Both separators and ':' everywhere - a name is judged the same on every host.
-  const fileName = unwrapped ? String(name).split(/[\\/]/).pop() : `${wanted[0].name}.zip`;
+  // came, `fetchproof-corpus-v1-/../../../pwned` wrote the package outside --out. An artifact
+  // name that is not a plain file name is refused, both separators and ':' everywhere - a name
+  // is judged the same on every host. It is the one name the package is saved under: the entry
+  // in GitHub's wrapper named the file before, whatever it was called, so an artifact could
+  // replace any `.zip` in the folder, and an MCP client names the folder (the review from six
+  // points of view, 2026-12-24, F-57).
+  const { name } = wanted[0];
   const ownName = { remedy: 'nothing was written. The corpus artifact must be named fetchproof-corpus-v1-<id> - check what uploaded it' };
-  if (!fileName || fileName === '.' || fileName === '..' || /[\\/:\x00-\x1f]/.test(fileName)) {
-    throw new DispatchError('ARTIFACT_NAME', `the artifact's name is not a plain file name: ${JSON.stringify(unwrapped ? name : wanted[0].name)}`, ownName);
+  if (/[\\/:\x00-\x1f]/.test(name)) {
+    throw new DispatchError('ARTIFACT_NAME', `the artifact's name is not a plain file name: ${JSON.stringify(name)}`, ownName);
   }
-  // Nor is a name longer than a file name may be (a residual of #442; ADR-0232): its write failed,
-  // as UNKNOWN on Windows and as OUT_DIR "could not inspect" on Linux, and both pointed back to the
-  // run, whose next download meets the same name. The artifact's own error: no way back is offered.
-  const length = Buffer.byteLength(fileName, 'utf8');
-  if (length > MAX_FILE_NAME_BYTES) {
-    throw new DispatchError('ARTIFACT_NAME',
-      `the artifact's name is too long to be a file name: ${length} bytes as UTF-8, where a file name holds at most ${MAX_FILE_NAME_BYTES}; `
-        + `it begins ${JSON.stringify([...fileName].slice(0, 40).join(''))}`, ownName);
-  }
-  const file = path.join(dir, fileName);
-  let target;
-  try { target = fs.lstatSync(file); }
-  catch (err) {
-    if (err.code !== 'ENOENT') throw new DispatchError('OUT_DIR', `could not inspect ${file} (${err.code ?? err.message})`, {
-      remedy: 'choose a writable output folder without a symbolic link at the package name',
+  // Nor is a file that is there ever replaced: the same bytes are this package, brought home before,
+  // and any other file keeps its name while the package takes the next, `-2` and on.
+  let file;
+  let already = false;
+  for (let n = 1; ; n += 1) {
+    const fileName = `${name}${n === 1 ? '' : `-${n}`}.zip`;
+    // Nor is a name longer than a file name may be (a residual of #442; ADR-0232): its write failed,
+    // as UNKNOWN on Windows and as OUT_DIR "could not inspect" on Linux, and both pointed back to the
+    // run, whose next download meets the same name. The artifact's own error: no way back is offered.
+    const length = Buffer.byteLength(fileName, 'utf8');
+    if (length > MAX_FILE_NAME_BYTES) {
+      throw new DispatchError('ARTIFACT_NAME',
+        `the artifact's name is too long to be a file name: ${length} bytes as UTF-8, where a file name holds at most ${MAX_FILE_NAME_BYTES}; `
+          + `it begins ${JSON.stringify([...fileName].slice(0, 40).join(''))}`, ownName);
+    }
+    file = path.join(dir, fileName);
+    let target;
+    try { target = fs.lstatSync(file); }
+    catch (err) {
+      if (err.code !== 'ENOENT') throw new DispatchError('OUT_DIR', `could not inspect ${file} (${err.code ?? err.message})`, {
+        remedy: 'choose a writable output folder without a symbolic link at the package name',
+      });
+    }
+    if (target?.isSymbolicLink()) throw new DispatchError('OUT_DIR', `${file} is a symbolic link; the package write must not be redirected`, {
+      remedy: 'remove the link or choose another writable output folder',
     });
+    already = target?.isFile() === true && target.size === pkg.length && fs.readFileSync(file).equals(pkg);
+    if (already || !target?.isFile()) break;
   }
-  if (target?.isSymbolicLink()) throw new DispatchError('OUT_DIR', `${file} is a symbolic link; the package write must not be redirected`, {
-    remedy: 'remove the link or choose another writable output folder',
-  });
-  // Whole or not at all (ADR-0079), as writeArtifact is: a failed write must not empty a
-  // package already at this name (Arena break test 10, 2026-09-28).
-  writeBytes(file, pkg);
+  const left = path.basename(file) === `${name}.zip` ? null : `${name}.zip`;
+  // Whole or not at all (ADR-0079), as writeArtifact is (Arena break test 10, 2026-09-28).
+  if (!already) writeBytes(file, pkg);
 
-  const validation = validateArtifact({ file, expectedClientRef });
-  if (!unreadable) return { file, artifact: wanted[0], validation };
+  const validation = await fromThisRun(validateArtifact({ file, expectedClientRef, heldKeys }), { repository, runId, token, fetch: doFetch, api });
+  const saved = { file, artifact: wanted[0], already, left };
+  if (!unreadable) return { ...saved, validation };
   // The wrapper is judged, and FAILs, but for the wrong reason: "manifest.json is not in the
   // package", whose remedy is to regenerate a package the damage may not be in. Why the package
   // inside did not read is the finding, and a download is the cheap thing to repeat (review of
@@ -1081,5 +1203,5 @@ export async function fetchCorpus({
     remedy: `${downloadAgain}; if it fails the same way, the stored artifact is damaged - re-collect`,
   };
   const replaced = (e) => (notZip ? e.code === unreadable.code && e.message === unreadable.message : e.code === 'MANIFEST-MISSING');
-  return { file, artifact: wanted[0], validation: { ...validation, errors: [problem, ...validation.errors.filter((e) => !replaced(e))] } };
+  return { ...saved, validation: { ...validation, errors: [problem, ...validation.errors.filter((e) => !replaced(e))] } };
 }

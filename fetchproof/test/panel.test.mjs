@@ -4,12 +4,12 @@
 
 import http from 'node:http';
 import vm from 'node:vm';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { test, describe, assert, assertEqual, tempDir, fs, path, makeProject, requireGit, requireSymlink, fixtureInitArgs, KIT_ROOT } from './harness.mjs';
 import { writeText, readText } from '../lib/core.mjs';
 import { createPanel, PANEL_COMMANDS, PANEL_HOST, MAX_BODY_BYTES, keyProblem, projectTopic, builderInstructions } from '../lib/panel.mjs';
-import { writeResult, recordTrustedResult, setPaused, readAutoCollect } from '../lib/requests.mjs';
+import { writeResult, recordTrustedResult, setPaused, readAutoCollect, saveAutoCollect } from '../lib/requests.mjs';
 
 describe('panel');
 
@@ -85,7 +85,7 @@ test('an oversized POST receives the 413 JSON refusal and the panel keeps answer
 test('a complete JSON body at the panel limit reaches route handling', async () => {
   const ctx = await started({ project: makeProject(undefined, { content: true }) });
   try {
-    const body = `"${'x'.repeat(MAX_BODY_BYTES - 2)}"`;
+    const body = `{"pad":"${'x'.repeat(MAX_BODY_BYTES - 10)}"}`;
     assertEqual(Buffer.byteLength(body), MAX_BODY_BYTES);
     const res = await api(ctx, '/api/not-a-route', body);
     assertEqual(res.status, 404);
@@ -188,6 +188,30 @@ test('a POST that is not JSON is refused, so a plain cross-site form cannot reac
     const res = await request(ctx.port, { method: 'POST', route: '/api/run', headers: { 'x-panel-token': ctx.panel.token, 'content-type': 'text/plain' }, body: '{"command":"doctor"}' });
     assertEqual(res.status, 415);
   } finally { await ctx.panel.close(); }
+});
+
+// Fable's review, 2026-12-24, F-73: a `null` was read for its fields and answered 500, whose words send the operator to a terminal that said nothing.
+test('a body that is no JSON object is refused with 400 on every route, and an error of the panel\'s own is printed where its answer says', async () => {
+  const m = machine();
+  writeText(m.configFile, JSON.stringify({ role: 'collector', serpapiKey: KEY }));
+  const ctx = await started({ machine: m, project: makeProject() });
+  const { write } = process.stderr;
+  let printed = '';
+  try {
+    for (const route of ['/api/project', '/api/key/search', '/api/autocollect', '/api/requests/check', '/api/requests/resume', '/api/run']) {
+      for (const body of ['null', '[]', '"x"', '3']) {
+        const res = await api(ctx, route, body);
+        assert.deepEqual([res.status, res.json], [400, { error: 'the request is not a JSON object' }], `${route} ${body}`);
+      }
+    }
+    ctx.panel.autoCollect.resume = () => { throw new Error(`a fault of the panel at ${KEY}${String.fromCharCode(27)}[2J`); };
+    process.stderr.write = (chunk) => { printed += chunk; return true; };
+    const res = await api(ctx, '/api/requests/resume', {});
+    process.stderr.write = write;
+    assert.deepEqual([res.status, res.json.error], [500, 'the panel hit an error; the terminal that started it has the detail']);
+    assert.match(printed, /^panel: Error: a fault of the panel at /);
+    assert(/\n +at /.test(printed) && !printed.includes(KEY) && !printed.includes(String.fromCharCode(27)), printed);
+  } finally { process.stderr.write = write; await ctx.panel.close(); }
 });
 
 test('the page is served with a strict content policy and no referrer, and carries no token', async () => {
@@ -612,6 +636,7 @@ test('while the panel\'s own cycle collects, the meter\'s lock is free, settings
     during.resume = (await api(ctx, '/api/requests/resume', {})).status;
     return { code: 1, output: 'offline failed exit', accounting: { type: 'fetchproof-accounting', spent: 1, stoppedOn: '' } };
   });
+  saveAutoCollect({ mode: 'auto' }, m.env);
   ctx = await started({ machine: m, project, autoExec });
   try {
     await ctx.panel.autoCollect.cycle({ force: true });
@@ -636,7 +661,7 @@ test('while the panel\'s own cycle collects, the meter\'s lock is free, settings
 test('a meter the panel cannot lock is refused with the lock\'s words, and nothing is changed or collected', async () => {
   const m = machine();
   const meterFile = path.join(m.dir, 'fetchproof.autocollect.json');
-  writeText(meterFile, `${JSON.stringify({ mode: 'off', dailyPages: 20 })}\n`);
+  writeText(meterFile, `${JSON.stringify({ mode: 'auto', dailyPages: 20 })}\n`);
   const before = readText(meterFile);
   const lock = path.join(m.dir, 'fetchproof.autocollect.lock');
   fs.mkdirSync(lock);
@@ -656,6 +681,47 @@ test('a meter the panel cannot lock is refused with the lock\'s words, and nothi
     fs.rmSync(lock, { recursive: true, force: true });
     await ctx.panel.close();
   }
+});
+
+// Fable's review, 2026-12-24, F-35 (ADR-0148, amended): with Auto-collect Off a press of Check now pulled, collected each waiting request, committed and
+// pushed, under a page that said collecting is for Automatic. And a mode saved once collects for whatever project a later panel shows, unsaid.
+test('Check now collects nothing while Auto-collect is Off: it pulls and lists what waits', async () => {
+  for (const mode of ['off', 'auto']) {
+    const m = machine();
+    saveAutoCollect({ mode }, m.env);
+    let researched = 0;
+    const git = [];
+    const { project, autoExec } = meterCycle(async () => { researched += 1; return { code: 1, output: 'offline failed exit', accounting: { type: 'fetchproof-accounting', spent: 0, searches: 0, stoppedOn: '' } }; });
+    const ctx = await started({ machine: m, project, autoExec: (command, args, options) => { if (command === 'git') git.push(args[0]); return autoExec(command, args, options); } });
+    try {
+      const folder = path.join(project, 'research', 'requests');
+      const before = fs.readdirSync(folder);
+      const res = await api(ctx, '/api/requests/check', {});
+      assertEqual(res.status, 200, res.text);
+      if (mode === 'auto') { assertEqual(researched, 1, 'the premise: Automatic collects on the same press'); continue; }
+      assert.deepEqual([researched, res.json.requests.map((one) => [one.id, one.status]), fs.readdirSync(folder)], [0, [['attempt', 'queued']], before]);
+      assert.deepEqual([git.includes('pull'), git.filter((command) => ['add', 'commit', 'push'].includes(command))], [true, []], git.join(' '));
+    } finally { await ctx.panel.close(); }
+  }
+});
+
+test('a panel started with a saved Automatic mode says that it collects, for which project and how often', async () => {
+  const m = machine();
+  writeText(m.configFile, '{"role":"collector"}');
+  saveAutoCollect({ mode: 'auto', intervalMinutes: 7 }, m.env);
+  const project = makeProject(undefined, { content: true });
+  const child = spawn(process.execPath, [path.join(KIT_ROOT, 'bin', 'panel.mjs'), '--no-open', '--project', project], { env: m.env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  let said = '';
+  let timer;
+  try {
+    await new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error(`the start says only: ${said}`)), 20_000);
+      child.on('exit', () => reject(new Error(`the panel ended: ${said}`)));
+      child.stdout.on('data', (chunk) => { said += chunk; if (/Auto-collect .*\n/.test(said)) resolve(); });
+    });
+  } finally { clearTimeout(timer); child.removeAllListeners('exit'); child.kill(); }
+  assert(said.includes(`\n  project: ${project}\n`), said);
+  assert(said.includes('Automatic on this machine: every 7 minute(s) the builders\' requests of this project are collected, which may spend credits.'), said);
 });
 
 test('the brief is read from the project and never written', async () => {
@@ -705,7 +771,7 @@ test('bin/panel.mjs refuses an unknown flag and a bad port before listening', ()
   assertEqual(port.status, 2);
   const help = spawnSync(process.execPath, [bin, '--help'], { encoding: 'utf8' });
   assertEqual(help.status, 0);
-  assert(/never collects/.test(help.stdout), help.stdout);
+  assert(/collects nothing while Auto-collect is Off/.test(help.stdout) && /may spend credits/.test(help.stdout), help.stdout);
 });
 
 test('connecting a builder hands it the phase-2 steps of the kit: handoff, preflight, the brief, and never collect', async () => {
@@ -717,7 +783,7 @@ test('connecting a builder hands it the phase-2 steps of the kit: handoff, prefl
   assert(!/research\.mjs|decompose\.mjs/.test(text), 'a collecting command reached the builder');
   assert(text.includes('$HOME/.agents/fetchproof/bin/'), 'the text names a path that does not travel');
   const missing = builderInstructions({ brief: false });
-  assert(/does not exist yet/.test(missing), 'a missing brief is not said');
+  assert(/is not written yet/.test(missing), 'a missing brief is not said');
   assert.doesNotMatch(missing, /the collector has finished phase 1/i,
     'missing-brief instructions claim that research is finished');
   assert.doesNotMatch(text, /what you verified: verified preflight PASS and handoff checks/,
@@ -730,6 +796,11 @@ test('connecting a builder hands it the phase-2 steps of the kit: handoff, prefl
   try {
     const state = (await api(ctx, '/api/state')).json;
     assert(state.builderInstructions.includes('"Hand-off topic"'), 'the state does not carry the builder text');
+    // The brief the scaffold writes is none, whatever its file says of itself (Fable's review, 2026-12-24, F-73).
+    assert.deepEqual([state.brief, state.builderInstructions.includes('is not written yet')], [false, true]);
+    writeText(path.join(project, 'research', 'BRIEF.md'), '# Brief\n\n## Decision\n\nBuild the importer.\n');
+    const written = (await api(ctx, '/api/state')).json;
+    assert.deepEqual([written.brief, written.builderInstructions.includes('is present')], [true, true]);
   } finally { await ctx.panel.close(); }
 });
 

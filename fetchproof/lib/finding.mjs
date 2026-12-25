@@ -36,10 +36,33 @@ const NAV_LIKE = /^[\w\s/|·—–-]{0,40}$/;
 /** A tier-hero block: a pricing card's stacked fragments, not a sentence about price. */
 const TIER_HERO = /^\s*\$?\d[\d,.]*\s*(\/\s*(mo|month|yr|year|user))?\s*$/i;
 
+/**
+ * `text` with each Markdown link, and each image, written as `put` gives it: its text by default. With `opener`
+ * `![`, the images alone. The answers of `/!?\[([^\]]*)\]\([^)]*\)/g`, which every reader of page text here had its own copy
+ * of, in one pass: that pattern read on to the next `]` and `)` from every `[`, so a page of 100 KB of `[` cost the
+ * collector and each later preflight seconds, and one of 400 KB more than the commit hook waits for the gate (Fable's
+ * review, 2026-12-24, F-42). Every opener before one `]` ends at that `]`, so the first answers for all of them.
+ */
+export function unlink(text, put = (label) => label, opener = '[') {
+  const s = String(text ?? '');
+  let out = '';
+  let from = 0;
+  for (let at = s.indexOf(opener); at >= 0;) {
+    const close = s.indexOf(']', at + opener.length);
+    if (close < 0) break;
+    if (s[close + 1] !== '(') { at = s.indexOf(opener, close + 1); continue; }
+    const end = s.indexOf(')', close + 2);
+    if (end < 0) break;
+    const image = opener === '[' && s[at - 1] === '!';
+    out += s.slice(from, image ? at - 1 : at) + put(s.slice(at + opener.length, close));
+    from = end + 1;
+    at = s.indexOf(opener, from);
+  }
+  return out + s.slice(from);
+}
+
 function stripMarkdown(line) {
-  return String(line)
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')          // images
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')        // links keep their text
+  return unlink(unlink(line, () => ' ', '!['))      // images go, links keep their text
     .replace(/`{1,3}([^`]*)`{1,3}/g, '$1')          // code spans
     .replace(/[*~]{1,3}/g, '')                       // emphasis
     // An underscore is emphasis only at a word's edge; inside a word it is the word -
@@ -125,7 +148,8 @@ function fromTable(lines, index) {
 export const RULES = [
   // --- what the sentence says -------------------------------------------------------
   { name: 'measured-quantity', weight: 4, why: 'a counted limit is the thing a design rests on',
-    test: (t) => /\b\d[\d,]*\s*(credits?|requests?|pages?|calls?|tokens?|rpm|per (minute|second|hour|day|month))\b/i.test(t) },
+    // Its last group of digits alone: read from every group, a run of `1,1,1,` cost the square of its length (F-42).
+    test: (t) => /\b\d+,*\s*(credits?|requests?|pages?|calls?|tokens?|rpm|per (minute|second|hour|day|month))\b/i.test(t) },
   { name: 'retention', weight: 3, why: 'how long data is kept is a decision input, and pages state it plainly',
     test: (t) => /\b(retain(s|ed)?|retention|delete[sd]?|stored? for|for \d+ days?)\b/i.test(t) },
   { name: 'metering-rule', weight: 4, why: 'HOW usage is counted decides a collector design as much as the limit itself, and such sentences often carry no digit at all',
@@ -133,7 +157,7 @@ export const RULES = [
   { name: 'limit-vocabulary', weight: 3, why: 'the words a page uses when it is stating a bound',
     test: (t) => /\b(limit|quota|rate|maximum|max|minimum|per team|per key|concurrent)\b/i.test(t) },
   { name: 'price', weight: 3, why: 'a currency amount is concrete and checkable, in every form a page writes one - Stripe states its rate as "2.9% + 30 cents per successful card charge", which a leading-symbol pattern cannot see at all',
-    test: (t) => /[$€£¥]\s?\d/.test(t) || /\d\s?[¢€£]/.test(t) || /\d+(\.\d+)?%\s*\+/.test(t) || /\bper (successful|transaction|charge)\b/i.test(t) },
+    test: (t) => /[$€£¥]\s?\d/.test(t) || /\d\s?[¢€£]/.test(t) || /\d%\s*\+/.test(t) || /\bper (successful|transaction|charge)\b/i.test(t) },
   { name: 'obligation', weight: 2, why: 'must/requires/prohibits is a rule, not a description',
     test: (t) => /\b(must|requires?|supports?|returns?|allows?|prohibit(s|ed)?|permitted|includes?)\b/i.test(t) },
   { name: 'version', weight: 2, why: 'a version pins a claim to something that can be re-checked',
@@ -415,13 +439,25 @@ export function findingWithContext(markdown, fallback = '') {
       if (excerpt.length > EXCERPT_CHARS) break;
     }
   }
-  if (excerpt.length > EXCERPT_CHARS) excerpt = `${excerpt.slice(0, EXCERPT_CHARS).trimEnd()}…`;
+  if (excerpt.length > EXCERPT_CHARS) excerpt = `${excerpt.slice(0, wholeWords(excerpt, 0, EXCERPT_CHARS).to).trimEnd()}…`;
 
   return { finding: noMarker(cap(best.text)), excerpt, heading: best.heading ?? '', signals: best.signals, score: best.value };
 }
 
 /** How much of the surrounding paragraph a reviewer needs to confirm the sentence. */
 export const EXCERPT_CHARS = 420;
+
+/**
+ * The part `from` to `to` of a text, less a word it breaks off at either end: `{ from, to }`, each moved in to the nearest space, by
+ * no more than 40 characters or a quarter of the part, or left where there is none that near, as in a long address. A quote is
+ * found in whole words only (`ComparedText`, quotes.mjs), so one copied to the end of an excerpt that broke a word off was not.
+ */
+export function wholeWords(text, from, to) {
+  const near = Math.min(40, (to - from) >> 2);
+  const breaks = (at) => at > 0 && at < text.length && !/\s/.test(text.slice(at - 1, at + 1));
+  const back = breaks(to) ? text.slice(to - near, to).search(/\s\S*$/) : -1;
+  return { from: breaks(from) ? from + text.slice(from, from + near).search(/\s/) + 1 : from, to: back < 0 ? to : to - near + back };
+}
 
 /**
  * Page markdown in, one line of prose out.

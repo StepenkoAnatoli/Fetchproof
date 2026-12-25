@@ -13,6 +13,8 @@ import { resolve, PATHS, HEADERS } from '../lib/core.mjs';
 import { runPreflight } from '../lib/preflight.mjs';
 import { readCorpus } from '../lib/corpus.mjs';
 import { evidenceContext, renderContext, excerptFor } from '../lib/evidence-context.mjs';
+import { quoteAnchors, anchorFound } from '../lib/quotes.mjs';
+import { findingWithContext } from '../lib/finding.mjs';
 import { printable } from '../lib/render.mjs';
 import { collectOne } from '../lib/collect.mjs';
 import { runCheck } from '../lib/checks.mjs';
@@ -135,6 +137,26 @@ test('the excerpt is bounded, so the command cannot print the page', () => {
   const body = `${'padding. '.repeat(200)}\n\nThe free plan allows 10 requests per minute.`;
   const excerpt = excerptFor(body, 'free plan requests per minute', { limit: 120 });
   assert(excerpt.length <= 121, `excerpt is ${excerpt.length} chars, which is not bounded`);
+});
+
+// A quote is found in whole words only since Fable's review (2026-12-24, F-33), and an excerpt broke a word off at either end
+// of its budget: a quote copied from what the kit itself printed, to its end, would have failed as no word of the page's.
+test('an excerpt breaks no word off at either end, so a quote copied from it whole is found', () => {
+  const words = 'Every paying workspace additionally receives notifications, administrators, integrations and extended retention. ';
+  const claim = 'The free plan allows 500 requests per minute.';
+  const page = `${words.repeat(6)}${claim} ${words.repeat(6)}`;
+  const whole = (excerpt) => quoteAnchors(`[quote: ${excerpt}]`).every((anchor) => anchorFound(anchor.fragments, page));
+  for (let limit = 12; limit < 200; limit += 1) {
+    const excerpt = excerptFor(page, claim, { limit });
+    assert(excerpt.startsWith('…') && excerpt.endsWith('…') && excerpt.length <= limit + 1 && /\w/.test(excerpt), `limit ${limit}: ${excerpt}`);
+    // In a smaller window a word may be longer than what is given up for it.
+    if (limit >= 80) assert(whole(excerpt), `limit ${limit}: ${excerpt}`);
+  }
+  for (let n = 0; n < 40; n += 1) {
+    const { excerpt } = findingWithContext(`${claim} ${'a '.repeat(n)}${words.repeat(6)}`, 'x');
+    const [anchor] = quoteAnchors(`[quote: ${excerpt}]`);
+    assert(excerpt.endsWith('…') && anchorFound(anchor.fragments, `${claim} ${'a '.repeat(n)}${words.repeat(6)}`), excerpt);
+  }
 });
 
 // Found 2026-09-27 reviewing collector run 36300088606: its capture was one JSON document with

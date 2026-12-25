@@ -153,6 +153,20 @@ test('JSON Schema conformance runner rejects duplicate keys and UTF-8 BOM input'
   }
 });
 
+// The review from six points of view, 2026-12-24, F-101: two of the release layer's schemas named the packages R28 to R32, where
+// the validators, and the other schemas, take R33 too, so a ledger record or a roster grant for R33 was refused by its schema alone.
+test('every schema that lists the release packages lists the ones the validators take', () => {
+  const dir = path.resolve('fetchproof/schemas');
+  const lists = (value, at = '') => (value && typeof value === 'object'
+    ? Object.entries(value).flatMap(([key, inner]) => (key === 'enum' && inner.includes?.('R28') ? [[at, inner]] : lists(inner, `${at}/${key}`))) : []);
+  const found = fs.readdirSync(dir).filter((name) => name.endsWith('.json'))
+    .flatMap((name) => lists(JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'))).map(([at, names]) => [`${name}${at}`, names]))
+    // The envelope's one condition, on the packages below the last, is not a list of them.
+    .filter(([at]) => !at.includes('/if/'));
+  assert.ok(found.length >= 8, `only ${found.length} lists were found`);
+  for (const [at, names] of found) assert.deepEqual(names.filter((name) => /^R\d+$/.test(name)), ['R28', 'R29', 'R30', 'R31', 'R32', 'R33'], at);
+});
+
 test('validateEnvelope catches a payload hash mismatch and a future schema revision', async () => {
   const { validateEnvelope } = await import('../lib/release-validator.mjs');
   const entry = registryFor().artifacts[0];

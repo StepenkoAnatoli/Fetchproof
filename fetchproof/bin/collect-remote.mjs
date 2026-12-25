@@ -4,7 +4,8 @@
 // The one command an AI agent or a desktop app needs. It dispatches, learns which run it
 // started, waits, downloads, unwraps GitHub's outer ZIP, and validates with the same code
 // a human would run. It prints the run id BEFORE it waits, so a caller that dies mid-wait
-// can still find its run.
+// can still find its run: on stdout, and with --json, whose stdout is one value at the end,
+// on stderr.
 //
 // THERE IS NO --token FLAG. The token is read from the environment, because a credential
 // on a command line is in the shell history, in `ps`, and in any log that echoes its own
@@ -24,18 +25,22 @@
 //      --run-id <n> picks it up again
 //
 // 0 DOES NOT AUTHORIZE BUILDING. A collected corpus is evidence with three review
-// steps outstanding. Read `buildAuthorized`, which is false for everything this command
-// will ever return, because a freshly collected corpus has not been reviewed by anybody.
+// steps outstanding. Read `buildAuthorized`, which is false for everything the collector
+// makes, because a freshly collected corpus has not been reviewed by anybody: true is a
+// package something else put on the run.
 
+import '../lib/require-node.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseFlags, flagList, canonicalJson, checkFlagValues, refuseUnknownFlags } from '../lib/core.mjs';
 import { requireRuntime, honourEnvProxy } from '../lib/runtime.mjs';
+import { heldKeys } from '../lib/machine.mjs';
 import { checkClientRef } from '../lib/artifact.mjs';
 import { printable, printableFile, printableJson, cleanStrings, renderProblems } from '../lib/render.mjs';
 import {
   dispatchCollection, waitForRun, MAX_POLL_RETRIES, fetchCorpus, downloadRemedy, queriesInput, usableOutDir,
-  tokenFromEnv, namingToken, redact, DispatchError, API_VERSION, TOKEN_VARS, whatRemains,
+  tokenFromEnv, namingToken, redact, DispatchError, API_VERSION, TOKEN_VARS, WAIT_MS, keyShapedInput, whatRemains, noteLines, savedNote,
+  PARTIAL_KEPT, NOT_THE_COLLECTORS,
 } from '../lib/dispatch.mjs';
 
 const HELP = `collect-remote - run the collector on GitHub Actions and bring the result back.
@@ -69,13 +74,18 @@ const HELP = `collect-remote - run the collector on GitHub Actions and bring the
   --runner ubuntu-latest|windows-latest   default ubuntu-latest
   --workflow <file.yml>     default collect.yml
   --ref <branch>            default main
-  --out <dir>               where to save the artifact (default .)
-  --timeout <seconds>       how long to wait (default 1800)
+  --out <dir>               where to save the artifact (default .). No file there is
+                            replaced.
+  --timeout <seconds>       how long to wait (default ${WAIT_MS / 1000})
   --no-wait                 dispatch and exit, printing the run id
   --run-id <n>              pick up a run already dispatched - after --no-wait, a timeout
                             (exit 4) or a lost connection - instead of dispatching another.
                             Waits for it, then downloads and judges it. Takes no --topic.
-  --json                    machine-readable result
+  --json                    machine-readable result, one value at the end; the run's number
+                            goes to stderr as soon as there is one
+
+Whatever of these holds text shaped like a key, ?token=<value> among it, is refused before
+the dispatch: a package may not hold such text, so the run would pay and end without one.
 
 The token is read from the environment: ${TOKEN_VARS.join(' or ')}.
 There is no --token flag, on purpose.
@@ -194,6 +204,12 @@ checkFlagValues(flags, {
   'run-id': {}, query: {}, url: {},
 }, { exit: EXIT.CANNOT_START, report });
 
+// One that begins like an option is a word of its own to the commands an older kit's collector runs: `--file=<path>` as
+// the prior registered a file of the runner's in its place (the review from six points of view, 2026-12-24, F-116).
+for (const name of ['topic', 'prior']) {
+  if (typeof flags[name] === 'string' && flags[name].trim().startsWith('--')) refuse(`--${name} must not begin with --`);
+}
+
 const clientReference = checkClientRef(flags['client-ref']);
 if (!clientReference.ok) refuse(clientReference.detail);
 
@@ -205,6 +221,10 @@ if (queriesValue.error) {
   process.stderr.write(`${redact(queriesValue.error)}\n  fix: --url takes a page address starting with https://\n`);
   process.exit(EXIT.CANNOT_START);
 }
+
+const keyed = keyShapedInput([...['topic', 'prior', 'prefer', 'client-ref'].map((name) => [`--${name}`, flags[name]]),
+  ...['query', 'url'].flatMap((name) => flagList(flags[name]).map((text, i) => [`--${name} ${i + 1}`, text]))]);
+if (keyed) die(EXIT.CANNOT_START, { ...keyed, code: 'BAD_FLAG' });
 
 // So is an --out this process cannot write: found after the wait, it cost a paid run.
 // `--no-wait` downloads nothing, so it has no folder to check. Checked, not created: the
@@ -225,7 +245,7 @@ await honourEnvProxy();
 const repository = String(flags.repository);
 const workflow = String(flags.workflow ?? 'collect.yml');
 const ref = String(flags.ref ?? 'main');
-const timeoutMs = Number(flags.timeout ?? 1800) * 1000;
+const timeoutMs = flags.timeout === undefined ? undefined : Number(flags.timeout) * 1000;
 
 const inputs = {
   topic: String(flags.topic).trim(),
@@ -265,7 +285,11 @@ if (pickUp) {
 // answered whose answer was then lost - NO_RUN_ID, or a TIMEOUT naming its status - started one,
 // and its remedy says where to find it (ADR-0223, ADR-0243).
 say(`token from ${from}${detail && ` (passed over: ${detail})`}, API version ${API_VERSION}`);
-say(`run ${started.workflowRunId}  ${printable(redact(started.htmlUrl ?? ''))}`);
+const runLine = `run ${started.workflowRunId}  ${printable(redact(started.htmlUrl ?? ''))}`;
+// With --json nothing was printed until the wait was over, so an agent whose shell stopped the command before that held a
+// paid run it could not name (the review from six points of view, 2026-12-24, F-55).
+if (!json) say(runLine);
+else if (!flags['no-wait']) process.stderr.write(`${runLine}\n`);
 
 if (flags['no-wait']) {
   const payload = { workflowRunId: started.workflowRunId, runUrl: started.runUrl, htmlUrl: started.htmlUrl, waited: false };
@@ -310,7 +334,7 @@ if (run.conclusion !== 'success') {
     error: `the run finished ${run.conclusion}`,
     workflowRunId: started.workflowRunId,
     htmlUrl: run.html_url ?? started.htmlUrl,
-    remedy: 'open the run and read the first failing step; nothing was downloaded',
+    remedy: `open the run and read the first failing step; nothing was downloaded. ${PARTIAL_KEPT}`,
   });
 }
 
@@ -325,7 +349,7 @@ try {
     repository, runId: started.workflowRunId, token,
     // The way back a problem of the download names, in this command's words (ADR-0232).
     downloadAgain: `download it again with --run-id ${started.workflowRunId}`,
-    outDir, expectedClientRef: inputs.client_ref ?? null,
+    outDir, expectedClientRef: inputs.client_ref ?? null, heldKeys: heldKeys(),
   });
 } catch (err) {
   const e = err instanceof DispatchError ? err : new DispatchError('UNKNOWN', err.message);
@@ -349,8 +373,8 @@ const { file, validation: result } = got;
 // problems are below (re-review of #442's follow-up). The folder is the operator's own, and prints as
 // it is: escaped with the name, a folder spelled with a joiner named one that does not exist (second
 // pass).
-say(`saved ${printableFile(file, { clean: redact })}`);
-
+const saved = savedNote(got);
+say(`saved ${printableFile(file, { clean: redact })}${saved && `\nnote: ${printable(redact(saved))}`}`);
 
 // Redacted string by string but `file`, the path this command wrote, which a consumer opens: the
 // artifact's name in it is one GitHub shows anyone who can read the repository, and the saved line
@@ -358,7 +382,8 @@ say(`saved ${printableFile(file, { clean: redact })}`);
 const payload = {
   ...cleanStrings({
     ...result,
-    workflowRunId: started.workflowRunId,
+    // Beside the package's own repository and run, which this field stood in the place of.
+    requested: { repository, workflowRunId: started.workflowRunId },
     htmlUrl: run.html_url ?? started.htmlUrl,
     apiVersion: API_VERSION,
   }, redact),
@@ -381,6 +406,9 @@ else {
     // 2026-11-04, FP-074 (F-11); ADR-0232).
     say(whatRemains(result.state));
   }
+  if (result.buildAuthorized) say(`\n${NOT_THE_COLLECTORS}`);
+  const notes = noteLines(result.warnings);
+  if (notes.length) say(`\n${notes.map((line) => printable(redact(line))).join('\n')}`);
   // PASS is integrity, not authenticity, as validate says: an EVIDENCE.md rewritten with a manifest
   // rewritten to match validates PASS (independent audit 2026-11-04, FP-084; ADR-0221). This command
   // did not say it.

@@ -385,8 +385,23 @@ test('the live workflow hands the search key to collection, so the search seam i
   const file = workflow('live-collection.yml');
   const text = fs.readFileSync(file, 'utf8');
   const step = text.slice(text.indexOf('name: collect into a scratch project'), text.indexOf('name: a ledger was written'));
-  assert(/SERPAPI_API_KEY:\s*\$\{\{\s*secrets\.SERPAPI_API_KEY\s*\}\}/.test(step),
+  assert(/SERPAPI_API_KEY:\s*\$\{\{\s*[^}]*\bsecrets\.SERPAPI_API_KEY\b[^}]*\}\}/.test(step),
     'the collection step does not receive SERPAPI_API_KEY, so the search provider is never tested');
+});
+
+test('the live workflow gives a key to the metered transport alone, whose environment it checked', () => {
+  // The review from six points of view, 2026-12-24, F-120: the marker check runs for firecrawl-cli only, "the keyless route
+  // reads no credential", and the steps behind it handed both keys to every transport, so a keyless dispatch read a
+  // repository-level key unchecked and spent a SerpAPI search.
+  const text = fs.readFileSync(workflow('live-collection.yml'), 'utf8').split('\n').filter((line) => !line.trim().startsWith('#')).join('\n');
+  const holding = text.split(/^ {6}- /m).slice(1).filter((step) => step.includes('secrets.'));
+  assertEqual(holding.length, 2, 'the steps that name a secret were not found - this test is vacuous');
+  for (const step of holding) {
+    const metered = /^ {8}if: inputs\.transport == 'firecrawl-cli'$/m.test(step);
+    for (const [line] of step.matchAll(/^.*\bsecrets\..*$/gm)) {
+      assert(metered || /: \$\{\{ inputs\.transport == 'firecrawl-cli' && secrets\.[A-Z_]+ \|\| '' \}\}$/.test(line), `a transport that needs no key is given one: ${line.trim()}`);
+    }
+  }
 });
 
 test('the live workflow requires integrity, not research sufficiency', () => {

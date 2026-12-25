@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // bin/panel.mjs - the desktop panel: keys, doctor, update, the topic and the builder side,
-// in a browser tab served from 127.0.0.1 (ADR-0147). It runs the kit's own commands and
-// never collects.
+// in a browser tab served from 127.0.0.1 (ADR-0147). It runs the kit's own commands, and
+// collects for builders' requests alone, while auto-collect is Automatic (ADR-0148).
 
+import '../lib/require-node.mjs';
 import path from 'node:path';
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -26,7 +27,9 @@ if (flags.help) {
   --no-open            print the address instead of opening the browser
 
 The page runs doctor, handoff, preflight and install, and saves the SerpAPI key to the
-machine config. It never collects. Stop it with Ctrl+C.
+machine config. It collects nothing while Auto-collect is Off, as it is until you change it.
+In Automatic, which this machine remembers, it collects the builders' requests of the project
+shown, which may spend credits, for as long as a panel runs. Stop it with Ctrl+C.
 `);
   process.exit(0);
 }
@@ -52,6 +55,11 @@ try {
 }
 
 process.stdout.write(`panel: ${address.url}\n  project: ${project}\n  Ctrl+C stops it. The address carries a one-time token; do not share it.\n`);
+// A mode saved in an earlier panel holds here, for whatever project this one shows, and nothing said so (F-35).
+const auto = panel.autoCollect.status();
+if (auto.settings.mode === 'auto' && !auto.blocked) {
+  process.stdout.write(`  Auto-collect is Automatic on this machine: ${auto.paused ? 'paused, and once you press Resume' : `every ${auto.settings.intervalMinutes} minute(s)`} the builders' requests of this project are collected, which may spend credits. Off, on the page, ends it.\n`);
+}
 
 /** Hand the address to the desktop's browser. The URL is ours: digits, dots, a hex token. */
 function openBrowser(url) {

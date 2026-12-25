@@ -6,7 +6,7 @@
 // Every scrape spends a credit, so the budget is a first-class input: a tier caps the
 // run, a cache hit is never an attempt, and `--dry-run` spends nothing.
 
-import { PATHS, HEADERS, resolve, readJson, readText, today, hostOf, uniq, sleepSync, urlKey, operatorPath, ownPath, leadsOut, isInside } from './core.mjs';
+import { PATHS, HEADERS, resolve, readJson, readText, readDocument, today, hostOf, uniq, sleepSync, urlKey, operatorPath, ownPath, leadsOut, isInside } from './core.mjs';
 import * as firecrawl from './firecrawl.mjs';
 import { readCorpus, cacheDecision, appendJsonLine, parseTable, assertTablesWritable } from './corpus.mjs';
 import { assertAppendable } from './provenance.mjs';
@@ -31,6 +31,13 @@ export const DEPTH_SCRAPES = Object.freeze({
 });
 
 export const DEPTHS = Object.freeze(Object.keys(DEPTH_SCRAPES));
+
+/** The most results a search is asked for: Firecrawl's maximum, by its CLI reference (docs/decisions/2026-10-02-firecrawl-cli-1-25). */
+export const MOST_RESULTS = 100;
+
+/** The searches one run asks where the plan sets no `maxSearches`, and the most it may set (ADR-0304). */
+export const SEARCHES_A_RUN = 20;
+export const MOST_SEARCHES = 50;
 
 /**
  * `readPlan(root, file)` - the plan to run, defaulting to the project's own.
@@ -97,9 +104,9 @@ export function planProblems(plan, { unknowns = null } = {}) {
   const out = [];
   if (!plan || typeof plan !== 'object' || Array.isArray(plan)) return ['the plan must be a JSON object'];
   if (plan.depth !== undefined && !DEPTHS.includes(plan.depth)) out.push(`depth must be one of ${DEPTHS.join(', ')}, not ${JSON.stringify(plan.depth)}`);
-  for (const [key, min] of [['refreshDays', 0], ['maxScrapes', 0], ['limit', 1], ['perQuery', 1]]) {
-    if (plan[key] !== undefined && !(Number.isInteger(plan[key]) && plan[key] >= min)) {
-      out.push(`${key} must be a whole number of at least ${min}, not ${JSON.stringify(plan[key])}`);
+  for (const [key, min, max] of [['refreshDays', 0], ['maxScrapes', 0], ['limit', 1, MOST_RESULTS], ['perQuery', 1], ['maxSearches', 1, MOST_SEARCHES]]) {
+    if (plan[key] !== undefined && !(Number.isInteger(plan[key]) && plan[key] >= min && plan[key] <= (max ?? Infinity))) {
+      out.push(`${key} must be a whole number ${max ? `from ${min} to ${max}` : `of at least ${min}`}, not ${JSON.stringify(plan[key])}`);
     }
   }
   const text = (v) => typeof v === 'string' && v.trim() !== '';
@@ -187,14 +194,15 @@ export function readPlan(root, file = '') {
  * phase-2 review of the locks, 2026-11-10, F2; ADR-0252).
  */
 export function planFrom(plan) {
-  if (!plan || typeof plan !== 'object' || Array.isArray(plan)) return { topic: '', depth: 'quick', refreshDays: 30, limit: 8, perQuery: 3, maxScrapes: 10, prefer: [], queries: [], urls: [] };
+  if (!plan || typeof plan !== 'object' || Array.isArray(plan)) return { topic: '', depth: 'quick', refreshDays: 30, limit: 8, perQuery: 3, maxScrapes: 10, maxSearches: SEARCHES_A_RUN, prefer: [], queries: [], urls: [] };
   return {
     topic: plan.topic ?? '',
     depth: DEPTHS.includes(plan.depth) ? plan.depth : 'quick',
     refreshDays: Number.isFinite(plan.refreshDays) ? plan.refreshDays : 30,
-    limit: Number.isFinite(plan.limit) ? plan.limit : 8,
+    limit: Number.isFinite(plan.limit) ? Math.min(plan.limit, MOST_RESULTS) : 8,
     perQuery: Number.isFinite(plan.perQuery) ? plan.perQuery : 3,
     maxScrapes: Number.isFinite(plan.maxScrapes) ? plan.maxScrapes : 10,
+    maxSearches: Number.isFinite(plan.maxSearches) ? Math.min(plan.maxSearches, MOST_SEARCHES) : SEARCHES_A_RUN,
     prefer: preferList(plan.prefer),
     queries: Array.isArray(plan.queries) ? plan.queries : [],
     urls: Array.isArray(plan.urls) ? plan.urls : [],
@@ -394,13 +402,47 @@ function witnessCapture(root, url, raw, lookup, log) {
 }
 
 /**
+ * Runs `work(usage)` and writes its row of the usage log, `usage.row(cut)`, once, as it ends: `cut` is the error that ended it,
+ * if one did, and the row says `interrupted` with its code. `row` gives null for a run that spent nothing. Written at the end
+ * alone, a run a refusal ended left none, and `--status` counted none of the searches it had paid for (Fable's review,
+ * 2026-12-24, F-71). A killed run still leaves none.
+ */
+export function withUsage(root, work) {
+  const usage = { row: () => null };
+  const write = (cut) => {
+    const row = usage.row(cut);
+    if (row) appendJsonLine(root, PATHS.usage, { at: new Date().toISOString(), ...row, ...(cut ? { interrupted: String(cut.code ?? cut.name ?? 'error') } : {}) });
+  };
+  let result;
+  try {
+    result = work(usage);
+  } catch (err) {
+    // The refusal is the one to read: a log that cannot be written then is not named over it.
+    try { write(err ?? {}); } catch { /* as said */ }
+    throw err;
+  }
+  write();
+  return result;
+}
+
+/** What a search on `meter` can cost where Firecrawl is asked it, or ''. */
+const searchPrice = (meter, limit) => (meter.split(' + ').includes(firecrawl.name) ? `, at up to ${firecrawl.searchCredits(limit)} Firecrawl credits each` : '');
+
+/** The line that says how many searches a run asks at most, and at what price, before the first (ADR-0304). */
+export const searchesAhead = (count, meter, limit) => `  searches   up to ${count} on ${meter}${searchPrice(meter, limit)}`;
+
+/**
  * Run the plan.
  *
  * `{ transport, budget, attempts, spent, cached, failed, results, discovered }`.
  * Nothing is collected when `dryRun` is set - `attempts` still shows what it would
  * cost, against the same cap - and a cache hit never counts against the budget.
  */
-export function runResearch(root, {
+export function runResearch(root, options) {
+  return withUsage(root, (usage) => runPlan(root, options, usage));
+}
+
+function runPlan(root, {
   adapter,
   // The SEARCH side (ADR-0027). Absent means "the fetch adapter", which is what every
   // caller did before the split - so an un-updated caller behaves exactly as before.
@@ -425,14 +467,18 @@ export function runResearch(root, {
   witness = false,
   witnessLookup = null,
   only = [],
-  date = today(),
-  now = new Date(),
+  // The clock each page is timed by as it is fetched - its ledger entry, its capture and its rows alike (`collectOne`). A caller
+  // that fixes `now`, the run's own time, fixes it too; `date` fixes the captures' day alone.
+  now: fixed = null,
+  clock = fixed ? () => fixed : () => new Date(),
+  date = '',
   maxRateLimitRetries = 2,
   sleep = sleepSync,
   log = () => {},
   // Given the run's search session as it is made, so a caller can read its meters however the run ends.
   onSession = () => {},
-} = {}) {
+} = {}, usage) {
+  const now = fixed ?? clock();
   // What ran out of rate-limit retries in this run - a search provider, a host a page is on -
   // is asked again without being waited for, so the waits do not add up per query and per page.
   const searchLimited = new Set();
@@ -514,8 +560,9 @@ ${compatibility.remedy}`);
     // clone's link at a log had each row appended to the file it named (the phase-2 review of the locks, round 7,
     // 2026-11-13, F7 and F1's class). And the contract, which the run reads to skip the searches of CLOSED unknowns: linked
     // out, it was read as no contract, nothing was CLOSED, and every run paid again for what it skips (round 8,
-    // 2026-11-15, F3).
+    // 2026-11-15, F3). So would one that is not UTF-8 text be (`readDocument`, ADR-0302).
     for (const rel of [PATHS.raw, PATHS.usage, PATHS.failures, PATHS.discovery, ...(witness ? [PATHS.witnesses] : [])]) ownPath(root, resolve(root, rel));
+    readDocument(resolve(root, PATHS.discovery));
     assertAppendable(root);
     // And an evidence or sources table no reader reads, which the writer would refuse only
     // after the fetch, leaving the capture with no row (ADR-0204). A dry run too, as above.
@@ -531,6 +578,7 @@ ${compatibility.remedy}`);
   const settings = plan ?? readPlan(root);
   const tier = depth || settings.depth;
   const budget = Math.min(settings.maxScrapes, DEPTH_SCRAPES[tier] ?? DEPTH_SCRAPES.quick);
+  const maxSearches = settings.maxSearches ?? SEARCHES_A_RUN;
   const freshness = refreshDays === null ? settings.refreshDays : refreshDays;
   const corpus = readCorpus(root);
 
@@ -544,10 +592,13 @@ ${compatibility.remedy}`);
   // it makes them. `spent` is what it actually cost. A dry run has attempts and no
   // spend; conflating the two made a preview ignore the very cap it was previewing.
   let attempts = 0;
-  // Searches a dry run would make; a real run counts `searchesUsed` instead.
-  let wouldSearch = 0;
+  // The searches asked, or that a dry run would ask, against `maxSearches`; and the questions it leaves.
+  let searched = 0;
+  const overSearches = new Set();
   let spent = 0;
   let cached = 0;
+  // Of those cached, the pages whose missing evidence row was written from the capture (`collectOne`).
+  let restored = 0;
   let failed = 0;
   let overBudget = 0;
   // What the run leaves undone, for the run that does the rest (`restOfRun`): each page over the budget or uncollected, as a
@@ -630,11 +681,42 @@ ${compatibility.remedy}`);
   // The plan's entries this run may ask, in the plan's order: what has no answer once they are gone through is left.
   const asks = [];
 
-  for (const query of settings.queries) {
-    const text = typeof query === 'string' ? query : query.q;
-    if (!text) continue;
-    if (only.length && !only.some((needle) => text.toLowerCase().includes(needle.toLowerCase()))) continue;
-    const why = typeof query === 'object' ? (query.why ?? '') : '';
+  // A run that a refusal ends has spent what it has: its row of the usage log is written too (`withUsage`).
+  //
+  // A run that only searched still spent something - on a different meter. Logging only
+  // when `spent` was non-zero would make a search-only run invisible in the usage record
+  // (DR-1). A search outcome alone writes it too: keyless search and SearXNG report no usage,
+  // and no provider does on a failed ask, so a run whose search failed or found nothing left
+  // no row, and auto-collect, which reads `searchOutcomes` from it, recorded the request as
+  // collected with 0 pages (review of the 2026-10-19 sweep). Such a row says `searchesUsed: 0`,
+  // which `searchUsage` skips, so no meter moves.
+  usage.row = (cut) => {
+    const { searchesUsed, searchesOn, searchCreditsEstimate, searchFailures, degraded } = session.meters();
+    const paid = spent + (cut?.spent === 1 ? 1 : 0);
+    if (dryRun || !(paid || searchesUsed || searchOutcomes.length)) return null;
+    return {
+      depth: tier, budget, attempts, spent: paid, cached, failed,
+      transport: adapter.name,
+      ...(credits.fellBack ? { fellBackTo: credits.fellBack.to } : {}),
+      ...(credits.stopped ? { stopped: credits.stopped.during } : {}),
+      searchTransport: session.name,
+      searchesUsed,
+      searchesOn,
+      ...(searchCreditsEstimate ? { searchCreditsEstimate } : {}),
+      searchFailures,
+      degraded,
+      ...(searchOutcomes.length ? { searchOutcomes } : {}),
+    };
+  };
+
+  const entries = settings.queries.map((query) => ({
+    query, text: typeof query === 'string' ? query : query.q, why: typeof query === 'object' ? (query.why ?? '') : '',
+  })).filter(({ text }) => text && (!only.length || only.some((needle) => text.toLowerCase().includes(needle.toLowerCase()))));
+  // Fewer are asked where a question stands in the plan twice, or the run stops.
+  const most = Math.min(entries.filter(({ why }) => force || !closedUnknowns(why).length).length, maxSearches);
+  if (!dryRun && most) log(searchesAhead(most, session.meter, settings.limit));
+
+  for (const { query, text, why } of entries) {
     const prefer = uniq([...preferList(settings.prefer), ...preferList(typeof query === 'object' ? query?.prefer : null)]);
     const closed = closedUnknowns(why);
     if (closed.length && !force) {
@@ -654,6 +736,14 @@ ${compatibility.remedy}`);
       log(`  skipped   search "${text}" - credits exhausted, the run stopped`);
       continue;
     }
+    // The cap binds a dry run too, as the page budget does (ADR-0304).
+    if (!earlier && searched >= maxSearches) {
+      overSearches.add(key);
+      const reason = `search cap reached (maxSearches ${maxSearches})`;
+      discovered.push({ query: text, results: [], note: `not run - ${reason}` });
+      log(`  skipped   search "${text}" - ${reason}`);
+      continue;
+    }
     if (earlier && dryRun) {
       const reason = `same query as "${earlier.text}", searched once`;
       discovered.push({ query: text, results: [], note: `not run - ${reason}` });
@@ -663,7 +753,7 @@ ${compatibility.remedy}`);
     if (dryRun) {
       answered.set(key, { text });
       discovered.push({ query: text, results: [], note: 'search not run under --dry-run' });
-      wouldSearch += 1;
+      searched += 1;
       // Named, because a preview that omits the searches previews nothing for a plan made of
       // them (found 2026-09-27). Pages are not known until the search runs; the query and the
       // meter it would spend on are.
@@ -695,6 +785,8 @@ ${compatibility.remedy}`);
       log(`  skipped   search "${text}" - ${reason}; its results ranked for this entry`);
     } else {
       found = session.ask(text);
+      // One refused for its text was not sent, and takes no place under the cap.
+      if (!found.refusedText) searched += 1;
       if (!found.ok) {
         if (found.refusedText) entry.refused = { text: found.refusedText, reason: found.error };
         else if (!credits.stopped) entry.failed = String(found.error || 'no reason was given');
@@ -705,7 +797,8 @@ ${compatibility.remedy}`);
       discovered.push({ query: text, results: found.results, provider: found.provider, searchId: found.searchId });
       noteOutcome(found.results, found.provider);
     }
-    const captured = (row) => cacheDecision(corpus.captures, row.url, { refreshDays: freshness, force, now, ledger: corpus.ledger.entries, rows: corpus.evidence }).hit;
+    const decided = (row) => cacheDecision(corpus.captures, row.url, { refreshDays: freshness, force, now, ledger: corpus.ledger.entries, rows: corpus.evidence });
+    const captured = (row) => decided(row).hit;
     const eligible = found.results.filter((row) => isWebUrl(row?.url) && !captured(row));
     // Those inside this machine's network it would pick, by the same rule, are passed over; the next best takes each one's place.
     const inside = selectCandidates(eligible.filter((row) => foundPage.refuses(row.url)), { prefer, perQuery: settings.perQuery, seen, query: text });
@@ -722,7 +815,9 @@ ${compatibility.remedy}`);
       held: held.map((row) => row.url), targets: picked.map((row) => row.url),
       ...(inside.length ? { passedOver: inside.map((row) => row.url) } : {}),
     });
-    for (const candidate of picked) {
+    // A captured page no evidence row cites is a target too, which costs nothing: its row is written from the capture (F-68).
+    const rowless = held.filter((row) => decided(row).uncited && !seen.has(urlKey(row.url)));
+    for (const candidate of [...rowless, ...picked]) {
       // Discovered by a search, not chosen by a person: context until an agent reads the
       // page and promotes it. Ranking preference is not source authority. The target row is
       // this coordinator's, and the two paths spell it differently (ADR-0135 leaves that):
@@ -843,6 +938,7 @@ ${compatibility.remedy}`);
           force,
           date,
           now,
+          clock,
           transportName: fetcher.name,
           // Empty for a plan URL: this run ranked nothing for it. A person wrote it down, or an earlier run left it.
           discoveredBy: target.rankedBy ?? '',
@@ -873,42 +969,21 @@ ${compatibility.remedy}`);
     }
     if (outcome.status === 'collected') spent += 1;
     if (outcome.status === 'cached') cached += 1;
+    if (outcome.restored) restored += 1;
     if (outcome.status === 'failed') { failed += 1; spent += 1; }
     results.push({ ...target, ...outcome });
     log(`  ${outcome.status.padEnd(9)} ${target.url}${outcome.reason ? ` - ${outcome.reason}` : ''}`);
     if (witness && !dryRun && outcome.status === 'collected') witnessCapture(root, target.url, outcome.entry?.file, witnessLookup ?? wayback.lookup, log);
   }
 
-  // A run that only searched still spent something - on a different meter. Logging only
-  // when `spent` was non-zero would make a search-only run invisible in the usage record
-  // (DR-1). A search outcome alone writes it too: keyless search and SearXNG report no usage,
-  // and no provider does on a failed ask, so a run whose search failed or found nothing left
-  // no row, and auto-collect, which reads `searchOutcomes` from it, recorded the request as
-  // collected with 0 pages (review of the 2026-10-19 sweep). Such a row says `searchesUsed: 0`,
-  // which `searchUsage` skips, so no meter moves.
   const { searchesUsed, searchesOn, searchesAnswered, searchCreditsEstimate, searchFailures, searchFailuresOn, degraded } = session.meters();
-  if (!dryRun && (spent || searchesUsed || searchOutcomes.length)) {
-    appendJsonLine(root, PATHS.usage, {
-      at: new Date().toISOString(), depth: tier, budget, attempts, spent, cached, failed,
-      transport: adapter.name,
-      ...(credits.fellBack ? { fellBackTo: credits.fellBack.to } : {}),
-      ...(credits.stopped ? { stopped: credits.stopped.during } : {}),
-      searchTransport: session.name,
-      searchesUsed,
-      searchesOn,
-      ...(searchCreditsEstimate ? { searchCreditsEstimate } : {}),
-      searchFailures,
-      degraded,
-      ...(searchOutcomes.length ? { searchOutcomes } : {}),
-    });
-  }
-
   return {
     transport: adapter.name,
     searchTransport: session.name,
-    depth: tier, budget, maxScrapes: settings.maxScrapes, attempts, spent, cached, failed,
-    // Pages the budget left out this run, and what the run that fetches them needs to know (`restOfRun`).
+    depth: tier, budget, maxScrapes: settings.maxScrapes, attempts, spent, cached, restored, failed,
+    // Pages the budget and questions the cap left out this run, and what the run that does the rest needs to know (`restOfRun`).
     overBudget,
+    maxSearches, overSearches: overSearches.size,
     rest,
     // What actually landed on disk, as distinct from what the run cost. `spent` is
     // collected + failed, because a failed fetch can still consume budget; reporting it as
@@ -917,7 +992,7 @@ ${compatibility.remedy}`);
     searchesUsed, searchesOn, searchesAnswered, searchCreditsEstimate, searchFailures, searchFailuresOn, degraded,
     // What a search is priced by: every provider each is asked of, and how many results it asks for.
     searchMeter: session.meter, searchLimit: settings.limit,
-    ...(dryRun ? { wouldSearch } : {}),
+    ...(dryRun ? { wouldSearch: searched } : {}),
     // { from, to, reason } once the run switched transports (ADR-0086), and `searches` where
     // another route answered its searches (ADR-0295), else null.
     fellBack: credits.fellBack,
@@ -989,16 +1064,16 @@ export function restLines(run, plan, { force = false, only = false, collector = 
   if (collector) {
     const some = [urls.length && `${urls.length} page(s) to fetch`, searches && `${searches} search(es) to ask`].filter(Boolean).join(' and ');
     const lines = uniq([...urls.map((page) => page.url), ...queries.map((entry) => String(entry.q ?? entry).trim())]);
-    return `${why}This run left ${some}, and a page of another run cannot be added to its package. To have any of them, start the collector again: give its queries a line for each you want, and for each page you need of this package, and set a depth and max_pages that allow them all.
+    return `${why}This run left ${some}, and a page of another run cannot be added to its package. To have any of them, start the collector again: give its queries a line for each you want, and for each page you need of this package, and set a depth and max_pages that allow them all${searches > run.maxSearches ? `; a run asks ${run.maxSearches} search(es) at most` : ''}.
 ${lines.map((line) => `  ${printableLine(line)}\n`).join('')}`;
   }
   const left = [urls.length && `fetch the ${urls.length} page(s) left`, searches && `ask the ${searches} search(es) left`].filter(Boolean).join(' and ');
   const budget = Math.min((rest.plan ?? plan).maxScrapes, DEPTH_SCRAPES[run.depth]);
-  const each = urls.length > budget ? `, up to ${budget} page(s) a run` : '';
+  const most = [urls.length > budget && `${budget} page(s)`, searches > run.maxSearches && `${run.maxSearches} search(es)`].filter(Boolean).join(' and ');
+  const each = most && `, up to ${most} a run`;
   if (!rest.plan) return `${why}To ${left}, run the same command again${force && !rest.force ? ' without --force' : ''}${each}.\n`;
-  const price = run.searchMeter.split(' + ').includes(firecrawl.name) ? `, at up to ${firecrawl.searchCredits(run.searchLimit)} Firecrawl credits each` : '';
   const alone = force ? ' The same command alone starts over.'
-    : asksAgain ? ` The same command alone asks ${asksAgain} search(es) on ${run.searchMeter} again${price}, and may find other pages.` : '';
+    : asksAgain ? ` The same command alone asks ${asksAgain} search(es) on ${run.searchMeter} again${searchPrice(run.searchMeter, run.searchLimit)}, and may find other pages.` : '';
   return `${why}To ${left}, save this plan to a file and run the same command with --plan <that file>${only && !queries.length ? ' and without --only' : ''}${each}.${alone}
 ${printableJson(JSON.stringify(rest.plan)).replace(/\{"(?:url|q)":/g, '\n  $&')}
 `;

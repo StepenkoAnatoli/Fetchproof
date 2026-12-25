@@ -4,6 +4,7 @@
 // It asks the arrival question and names whatever is missing. It cannot repair anything:
 // the machine that asks cannot collect the missing bytes.
 
+import '../lib/require-node.mjs';
 import { parseFlags, refuseUnknownFlags, checkFlagValues, kitCommand, exitAfterFlush } from '../lib/core.mjs';
 import { verifyHandoff, handoffRemedy, CORPUS_ADD } from '../lib/handoff.mjs';
 import { machineRole } from '../lib/machine.mjs';

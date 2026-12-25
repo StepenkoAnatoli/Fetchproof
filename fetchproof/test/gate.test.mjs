@@ -3,10 +3,10 @@
 
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { test, describe, assert, makePassingProject, makeProject, corrupt, tempDir, fs, path, KIT_ROOT, requireGit, fixtureInitArgs, fixtureCommitArgs, editGateAnswer } from './harness.mjs';
+import { test, describe, assert, makePassingProject, makeProject, corrupt, rechained, tempDir, fs, path, KIT_ROOT, requireGit, fixtureInitArgs, fixtureCommitArgs, editGateAnswer } from './harness.mjs';
 import { PATHS, resolve, writeText, readText, writeJson, sha256File, tempBase, today } from '../lib/core.mjs';
 import { writeRaw } from '../lib/collect.mjs';
-import { appendFetch, rebuildLedger } from '../lib/provenance.mjs';
+import { appendFetch } from '../lib/provenance.mjs';
 import { evaluate, isGated, splitPathList, architectureMapBreach, loadGateConfig, DEFAULT_CODE_PATHS, suiteBreach, suiteOwed, runSuiteHere, isKitCheckout, SUITE_RULE, SUITE_TIMEOUT_MS } from '../lib/gate.mjs';
 // The suite budget's helpers are read off the namespace, so a missing one fails its own test, not the file.
 import * as gateLib from '../lib/gate.mjs';
@@ -518,12 +518,12 @@ test('diff-scope: removing the ledger, or a ledger entry with its capture, block
     assert.match(verdict.reason, /loses the entry HEAD records \(seq 2\)/);
   }
   {
-    // The one sanctioned rewrite keeps every entry's seq and file, and stays committable.
+    // A ledger chained anew with every entry's seq and file kept stays committable, and preflight names the entry that records it.
     const { dir, run } = committedProject();
-    assert.equal(rebuildLedger(dir, null, { note: 'fixture migration' }).rebuilt, true);
+    rechained(dir, () => ({}), [{ op: 'migration', at: '2026-11-08T00:00:00.000Z', note: 'fixture migration' }]);
     run(['add', '-f', PATHS.ledger]);
     const verdict = judgeIndex(dir);
-    assert.equal(verdict.allow, true, `the sanctioned ledger migration was refused: ${verdict.reason}`);
+    assert.equal(verdict.allow, true, `a ledger chained anew was refused: ${verdict.reason}`);
   }
 });
 

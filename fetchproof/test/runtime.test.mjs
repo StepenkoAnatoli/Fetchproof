@@ -10,6 +10,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { test, describe, assert, tempDir, fs, path, KIT_ROOT } from './harness.mjs';
+import { nodeCannotRun } from '../lib/node-floor.mjs';
 import { boundedText, boundedBody, charsetOf, decoderFor, nodeLine, nodeDecodesWindows1252 } from '../lib/runtime.mjs';
 import * as runtime from '../lib/runtime.mjs';
 import * as httpKeyless from '../lib/http-transport.mjs';
@@ -314,6 +315,41 @@ test('nodeLine fails a Node below 22.22.1, naming the floor the READMEs state; 2
   assert.ok(older.detail.includes(floor), `below 22 the finding names a floor doctor itself fails: ${older.detail}`);
   for (const ok of ['22.22.1', '22.23.3', '24.13.1', '26.0.0']) assert.equal(nodeLine(ok).level, 'pass', `${ok} is at or above the stated floor`);
   for (const odd of ['23.0.0', '23.3.0', '25.4.0']) assert.equal(nodeLine(odd).level, 'warn', `${odd} is an odd line, never LTS`);
+});
+
+// Fable's review, 2026-12-24, F-105: on Node 18 every command ended in "SyntaxError: Invalid regular expression flags", before
+// a line of the kit had run. The first module of each says which Node the kit needs - which it can only while Node reads the
+// rest: a regular expression with the `v` flag written out, or a builtin's export imported by a name that Node lacks, ends the
+// command first. A name that is new here: see when Node added it, and list it only if Node 18 has it.
+test('a Node too old to run the kit is told which one it needs by every command, before the rest of the kit runs', () => {
+  for (const old of ['16.20.2', '18.20.4', '20.11.1', '21.6.2']) assert.match(nodeCannotRun(old)?.detail ?? '', /^node \S+; this kit needs 22 or newer$/, old);
+  for (const runs of ['20.12.0', '21.7.0', '22.0.0', '24.20.0']) assert.equal(nodeCannotRun(runs), null, runs);
+  const sources = (dir) => fs.readdirSync(path.join(KIT_ROOT, dir)).filter((name) => name.endsWith('.mjs'))
+    .map((name) => [`${dir}/${name}`, fs.readFileSync(path.join(KIT_ROOT, dir, name), 'utf8')]);
+  for (const [name, text] of [...sources('bin'), ...sources('hooks')]) {
+    if (name !== 'bin/gate.mjs') assert.equal(text.match(/^import .*$/m)[0], "import '../lib/require-node.mjs';", `the first import of ${name}`);
+  }
+  const since16 = ['execFileSync', 'fileURLToPath', 'pathToFileURL', 'spawn', 'spawnSync', 'threadId'];
+  for (const [name, text] of ['bin', 'hooks', 'lib', 'lib/release'].flatMap(sources)) {
+    const byName = [...text.matchAll(/^import .*[{]([^}]*)[}] from 'node:/gm)].flatMap(([, list]) => list.split(',').map((one) => one.trim().split(' ')[0]));
+    assert.deepEqual(byName.filter((one) => !since16.includes(one)), [], `${name} imports by name what an older Node may lack`);
+    const code = text.split('\n').filter((line) => !/^\s*(\/\/|\*)/.test(line)).join('\n');
+    assert.doesNotMatch(code, /\/[dgimsuy]*v[dgimsuy]*(?=[\s.,;)\]])/, `${name} writes out a regular expression with the v flag`);
+  }
+  const preload = path.join(tempDir('fp-old-node-'), 'old.mjs');
+  const run = (version, script, ...args) => {
+    fs.writeFileSync(preload, `import crypto from 'node:crypto';\ncrypto.hash = undefined;\nObject.defineProperty(process, 'versions', { value: { ...process.versions, node: '${version}' } });\n`);
+    const r = spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, path.join(KIT_ROOT, script), ...args], { encoding: 'utf8', windowsHide: true, input: '' });
+    return [r.status, r.stdout, r.stderr];
+  };
+  const words = (said) => new RegExp(`^${said} \\S*18\\.20\\.4; this kit needs 22 or newer[^]*install Node 22\\.22\\.1 or newer`);
+  for (const [script, code, said] of [['bin/preflight.mjs', 3, 'this host cannot run that command:\\n {2}node: node'], ['bin/doctor.mjs', 3, 'this host cannot run that command:\\n {2}node: node'],
+    ['bin/gate.mjs', 2, 'gate: internal error - node']]) {
+    const [status, out, err] = run('18.20.4', script);
+    assert.deepEqual([status, out], [code, ''], `${script}: ${err}`);
+    assert.match(err, words(said), script);
+  }
+  assert.equal(run('20.12.0', 'bin/preflight.mjs', '--checks')[0], 0, 'a Node that runs the kit is not refused');
 });
 
 // The phase-2 review of the transports, round 3 (2026-11-15), F2: `nodeDecodesWindows1252` judged the 22 line alone, from

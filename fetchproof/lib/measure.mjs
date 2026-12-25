@@ -9,7 +9,7 @@
 import { readCorpus, captureOf, parseCapture, rawPath } from './corpus.mjs';
 import { verifyLedger } from './provenance.mjs';
 import { resolve, readText, siteOf, exists } from './core.mjs';
-import { quoteAnchors, anchorFound, quoteTooShort, quoteTooManyFragments, unreadableQuoteMarkers, comparedCaptures } from './quotes.mjs';
+import { quoteAnchors, quotePlace, quoteTooShort, quoteTooManyFragments, unreadableQuoteMarkers, comparedCaptures } from './quotes.mjs';
 
 const share = (part, whole) => (whole ? Math.round((part / whole) * 1000) / 10 : null);
 
@@ -54,7 +54,7 @@ export function measureCorpus(root, { corpus = null } = {}) {
       quotes += 1;
       // A quote of more fragments than a quote may hold is refused by the gate and never compared
       // (ADR-0217): it counts as a quote not found, as a marker the gate cannot read does.
-      const found = Boolean(capture) && !quoteTooManyFragments(anchor) && anchorFound(anchor.fragments, compared.of(capture.file));
+      const found = Boolean(capture) && !quoteTooManyFragments(anchor) && quotePlace(anchor, compared.of(capture.file)) === 'found';
       if (found) quotesFound += 1;
       if (found && !quoteTooShort(anchor)) usable.add(row);
     }
@@ -70,7 +70,7 @@ export function measureCorpus(root, { corpus = null } = {}) {
   // Quote coverage (ADR-0195): a CLOSED unknown counts once when ANY row it cites holds a usable
   // quote - "usable" and "found" exactly as the `citations` check judges them: the row's capture
   // by `captureOf` (the Raw cell, else the URL's newest capture, the gate's own resolution),
-  // `parseCapture(...).body`, `quoteTooShort` on the compared text (ADR-0191), `anchorFound`.
+  // `parseCapture(...).body`, `quoteTooShort` on the compared text (ADR-0191), `quotePlace`.
   // Stricter than the check's compare step, on purpose: a quote short on its compared text but
   // long on its raw text - `[Free plan](https://...)` - is still compared by the check (ADR-0191
   // review F1, 2026-10-25) yet warns quote-too-short, so it is not usable here. Do not swap in

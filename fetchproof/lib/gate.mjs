@@ -1354,8 +1354,8 @@ export function readHeadLedger(root, { top = null, run = gitCapture } = {}) {
   return typeof text === 'string' ? text : null;
 }
 
-/** A ledger entry as a commit keeps it (#312): by seq and the files it names, so the sanctioned
- *  `rebuildLedger` migration, which keeps both, keeps the entry. */
+/** A ledger entry as a commit keeps it (#312): by seq and the files it names, so a ledger chained anew
+ *  with both kept keeps the entry; preflight names one that records it was (ADR-0093, amended 2026-12-24). */
 function ledgerKey(entry) {
   const posix = (p) => String(p).split('\\').join('/').replace(/^\.\//, '');
   return `${entry.seq}\0${posix(entry.raw ?? '')}\0${posix(entry.source ?? '')}`;
@@ -1415,8 +1415,7 @@ export function headHolds(root, files, { top = null, run = gitCapture } = {}) {
 /**
  * What a commit takes away from the evidence HEAD holds (#312), as a block's reason and fix, or
  * null when it takes nothing. Three ways: the ledger itself deleted; an entry HEAD records gone
- * from the staged ledger (by seq and file, so the sanctioned `rebuildLedger` migration, which
- * keeps both, passes); a staged deletion of a capture or its ADR-0140 source that HEAD's or the
+ * from the staged ledger (by seq and file, so a ledger chained anew with both kept passes); a staged deletion of a capture or its ADR-0140 source that HEAD's or the
  * staged ledger names. git is asked only when the staged list names a path under research/raw/,
  * or is unknown; deletions git cannot list block, since none can be assumed.
  */

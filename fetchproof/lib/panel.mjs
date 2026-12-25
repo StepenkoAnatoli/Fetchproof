@@ -7,8 +7,8 @@
 //   - which project folder it is looking at, chosen explicitly, never searched for;
 //   - the project's topic and BRIEF.md, read and never written (ADR-0056).
 //
-// It never collects on a command from the page. The one way pages are fetched through it is
-// auto-collect (ADR-0148): a builder's request file, validated, run on a collector only,
+// It collects nothing of its own. The one way pages are fetched through it is auto-collect
+// (ADR-0148), while its mode is Automatic: a builder's request file, validated, run on a collector only,
 // within the per-request and daily caps the operator set here, by the same research.mjs. A
 // builder machine refuses it, as it refuses research.mjs itself.
 //
@@ -25,12 +25,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { KIT_VERSION, readJson, readText, homeCommand, leadsOut, envWithout, REPOSITORY_NAMES } from './core.mjs';
+import { KIT_VERSION, readJson, readText, readDocumentState, homeCommand, leadsOut, envWithout, REPOSITORY_NAMES } from './core.mjs';
+import { briefState } from './brief.mjs';
 import { KIT_HOME, configPath, readMachineConfig, saveConfig, runGit } from './machine.mjs';
 import { SEARCH_KEY } from './transport.mjs';
 import { createAutoCollect, execFile, notStarted } from './auto-collect.mjs';
 import { REQUESTS_DIR, saveAutoCollect } from './requests.mjs';
-import { printableLine } from './render.mjs';
+import { printableLine, printableLines } from './render.mjs';
 
 const SELF_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const PANEL_KIT_ROOT = path.resolve(SELF_DIR, '..');
@@ -88,6 +89,17 @@ export function projectTopic(project) {
 }
 
 /**
+ * Whether the project holds a brief: the scaffold's, which every project has, is none, as `brief.mjs --state` says (Fable's review,
+ * 2026-12-24, F-73). One that leads out or cannot be read is there; `/api/brief` and the checks name what is wrong with it.
+ */
+function hasBrief(project) {
+  const file = path.join(project, 'research', 'BRIEF.md');
+  if (leadsOut(project, file)) return true;
+  const read = readDocumentState(file);
+  return !read.absent && (read.text === undefined || briefState(read.text) !== 'template');
+}
+
+/**
  * What the collector hands a builder: the push on this machine, then the builder's own steps.
  * The builder is any AI agent or a person, on another machine; this text is
  * pasted to it. It restates the kit's rule, not a new one: the collector collects, the
@@ -105,7 +117,7 @@ export function builderInstructions({ topic = '', brief = false } = {}) {
   const collector = [
     brief
       ? 'research/BRIEF.md is present. Complete the checks below before handing off dependent work.'
-      : 'research/BRIEF.md does not exist yet - phase 1 is unfinished. The collector must complete it before dependent building.',
+      : 'research/BRIEF.md is not written yet - phase 1 is unfinished. The collector must complete it before dependent building.',
     'On the collector (this machine), verify handoff, preflight PASS, and reviewed research:',
     `  ${homeCommand('handoff.mjs')}`,
     `  ${homeCommand('preflight.mjs')}`,
@@ -253,13 +265,14 @@ export function createPanel({
     take(name) { if (running) return false; running = name; return true; },
     release(name) { if (running === name) running = null; },
   };
+  const redact = (text) => SEARCH_KEY.redact(text, SEARCH_KEY.read(env, readMachineConfig(env).settings));
   const auto = createAutoCollect({
     project: () => currentProject,
     env,
     kitRoot,
     nodePath,
     exec: autoExec,
-    redact: (text) => SEARCH_KEY.redact(text, SEARCH_KEY.read(env, readMachineConfig(env).settings)),
+    redact,
     lock,
   });
   let port = 0;
@@ -279,7 +292,7 @@ export function createPanel({
   function state() {
     const read = readMachineConfig(env);
     const topic = projectTopic(currentProject);
-    const brief = fs.existsSync(path.join(currentProject, 'research', 'BRIEF.md'));
+    const brief = hasBrief(currentProject);
     return {
       kitVersion: KIT_VERSION,
       role: read.settings.role,
@@ -325,7 +338,11 @@ export function createPanel({
       req.on('end', () => {
         if (oversized) return;
         const text = Buffer.concat(chunks).toString('utf8');
-        try { resolve(text ? JSON.parse(text) : {}); } catch { reject(Object.assign(new Error('the request is not JSON'), { status: 400 })); }
+        let body = {};
+        try { if (text) body = JSON.parse(text); } catch { reject(Object.assign(new Error('the request is not JSON'), { status: 400 })); return; }
+        // Every route reads the body's fields: a `null` answered 500 (Fable's review, 2026-12-24, F-73).
+        if (body && typeof body === 'object' && !Array.isArray(body)) resolve(body);
+        else reject(Object.assign(new Error('the request is not a JSON object'), { status: 400 }));
       });
       req.on('error', reject);
     });
@@ -461,6 +478,7 @@ export function createPanel({
         return await api(req, res, route);
       } catch (err) {
         if (err.status === 413) res.setHeader('Connection', 'close');
+        if (!err.status) process.stderr.write(`panel: ${printableLines(redact(String(err.stack ?? err)))}\n`);
         return refuse(res, err.status ?? 500, err.status ? err.message : 'the panel hit an error; the terminal that started it has the detail');
       }
     }

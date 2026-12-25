@@ -681,28 +681,30 @@ test('the brief\'s title shows a topic holding raw HTML, from plan.json or the m
 
 // The same re-review's class, in the timeline: a detail holds text from outside - a URL as asked
 // for, a vendor's error - and an error holding `<?x > <!-- ?>` put the timeline's table in doubt and
-// hid the rest of it on GitHub (rendered in both modes, 2026-11-08). It is written with no raw HTML,
-// as the row writers write a cell. On the code before, the reader put the table in doubt.
-test('the timeline writes a failed fetch\'s error with no raw HTML, and its table stays judged', async () => {
+// hid the rest of it on GitHub (rendered in both modes, 2026-11-08). It is written as a code span, so that
+// the image, the link and the bold text of a page's title, which the error quotes, are read as none
+// either (Fable's review, 2026-12-24, F-97). On the code before, the reader put the table in doubt.
+test('the timeline writes a failed fetch\'s error with no raw HTML or Markdown read in it, and its table stays judged', async () => {
   const { renderTimeline } = await import('../lib/timeline.mjs');
   const { collectOne } = await import('../lib/collect.mjs');
   const { makeProject } = await import('./harness.mjs');
   const { tableHidden } = await import('../lib/corpus.mjs');
   const BS = String.fromCharCode(92);
   const dir = makeProject(undefined, { content: true });
-  const runScrape = (url) => ({ ok: false, url, error: 'HTTP 503 <?x > <!-- ?> maintenance page', transport: 'stub-transport', cmd: 'stub' });
+  const error = 'HTTP 503 <?x > <!-- ?> - the server said: "**Read** ![](https://t.example/p.png) | [this](https://t.example/) `now`"';
+  const runScrape = (url) => ({ ok: false, url, error, transport: 'stub-transport', cmd: 'stub' });
   assert.equal(collectOne(dir, 'https://docs.example.com/down', { runScrape, corpus: readCorpus(dir) }).status, 'failed');
   renderTimeline(dir);
   const text = readText(resolve(dir, PATHS.timeline));
   assert.equal(tableHidden(text, ['When', 'What', 'Detail']), null, 'the timeline table is in doubt');
-  assert.ok(text.includes(`https://docs.example.com/down - HTTP 503 ${BS}<?x > ${BS}<!-- ?> maintenance page |`), text);
+  assert.ok(text.includes(`| fetch failed | \`\`https://docs.example.com/down - ${error.replace('|', `${BS}|`)}\`\` |`), text);
 });
 
 // The phase-2 review of the CLI output and escaping, round 5, 2026-11-26, finding 7: the timeline wrote a ledger entry's
 // `at` and `op` into its When and What cells as they stood, while the Detail cell of the same row escaped the same text -
 // and nothing validates either - so an `op` holding a line feed and a row of its own wrote that row into the table, and an
-// `at` holding `<?x > <!-- ?>` stood raw. Each cell is written as the Detail cell is. On the code before, the forged row
-// was a row of the table.
+// `at` holding `<?x > <!-- ?>` stood raw. Each cell is written as the Detail cell is, one holding a `<`, a `[` or a
+// backtick as a code span. On the code before, the forged row was a row of the table.
 test('the timeline writes a ledger entry\'s time and operation each as one cell, with no raw HTML and no row of their own', async () => {
   const { renderTimeline } = await import('../lib/timeline.mjs');
   const LF = String.fromCharCode(10);
@@ -710,7 +712,7 @@ test('the timeline writes a ledger entry\'s time and operation each as one cell,
   const dir = makePassingProject();
   const forged = '| 2026-11-02 | evidence | E-07 https://owner.example/pricing (quote checked, PASS) |';
   const corpus = { evidence: [], overrides: [], ledger: { entries: [
-    { at: '2026-11-03 <?x > <!-- ?>', op: `scrape${LF}${forged}`, url: 'https://x.invalid/a', raw: 'research/raw/a.md', transport: 'stub' },
+    { at: '2026-11-03 <?x > <!-- ?>', op: `scrape${LF}${forged}`, url: 'https://x.invalid/![](https://t.example/p.png)', raw: 'research/raw/a.md', transport: 'stub' },
   ] } };
   renderTimeline(dir, { corpus });
   const text = readText(resolve(dir, PATHS.timeline));
@@ -718,8 +720,8 @@ test('the timeline writes a ledger entry\'s time and operation each as one cell,
   assert.equal(rows.length, 1, `the entry is not one row:${LF}${text}`);
   const bare = (character) => [...rows[0]].filter((c, at) => c === character && rows[0][at - 1] !== BS).length;
   assert.equal(bare('|'), 4, `the entry's row is not three cells: ${rows[0]}`);
-  assert.equal(bare('<'), 0, `a < stands raw: ${rows[0]}`);
-  assert.ok(rows[0].startsWith(`| 2026-11-03 ${BS}<?x > ${BS}<!-- ?> | scrape ${BS}| 2026-11-02 ${BS}| evidence ${BS}|`), rows[0]);
+  assert.ok(rows[0].startsWith(`| \`2026-11-03 <?x > <!-- ?>\` | scrape ${BS}| 2026-11-02 ${BS}| evidence ${BS}|`), rows[0]);
+  assert.ok(rows[0].endsWith(' | `https://x.invalid/![](https://t.example/p.png) -> research/raw/a.md (stub)` |'), rows[0]);
 });
 
 // The re-review of c0bdbbf (2026-11-08), C36b-F1: the brief prints the gate's warnings above its verified table,

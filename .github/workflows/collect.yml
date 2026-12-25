@@ -52,7 +52,9 @@ name: collect
 #
 # The topic appeared in none of the readable responses. So a stranger learns the SHAPE of
 # a run - that one happened, when, how long it took, what the steps were called, that an
-# artifact of N bytes exists - and not its subject or its contents.
+# artifact of N bytes exists - and not its subject or its contents. One thing more is written
+# for whoever can open the run's page: its summary names the host of each page collected, and
+# a host can name the subject. No probe reads that page (the review from six points of view, 2026-12-24, F-123).
 #
 # AND THE SIGNED-IN SURFACE IS DIFFERENT. MEASURED 2026-09-22, AND IT IS NOT SAFE.
 #
@@ -245,11 +247,17 @@ jobs:
     name: collect
     needs: scope-check
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 30
+    # Ten minutes more than the collect step's own limit: what it had collected when it ran out of
+    # time is kept in them, at the end of this job.
+    timeout-minutes: 40
     # THE CREDENTIAL SCOPE. Naming an environment is what lets the Firecrawl key live
     # where only a job that names it can read it; a repository secret is readable by every
     # workflow in the repository, including one added in a pull request. The `scope-check`
     # job above proves that no copy stands outside it.
+    #
+    # Any workflow file, on any branch, may name it: whoever can push a branch can read the key,
+    # unless the environment's own setting "Deployment branches and tags" admits main alone
+    # (the review from six points of view, 2026-12-24, F-119).
     #
     # It is ALSO where protection rules would go - required reviewers, a wait timer - and
     # this repository deliberately has NONE configured. A reviewer approving a dispatch is
@@ -290,7 +298,8 @@ jobs:
         env:
           MAX_PAGES: ${{ inputs.max_pages }}
         run: |
-          case "$MAX_PAGES" in (''|*[!0-9]*) echo "::error::max_pages must be a whole number"; exit 1;; esac
+          # Two digits at most: past the range of the test below, it is an error and not true, and the run went on.
+          case "$MAX_PAGES" in (''|*[!0-9]*|???*) echo "::error::max_pages must be a whole number from 1 to 25"; exit 1;; esac
           if [ "$MAX_PAGES" -lt 1 ] || [ "$MAX_PAGES" -gt 25 ]; then
             echo "::error::max_pages=$MAX_PAGES is outside 1..25"
             echo "This workflow spends real credits. A larger run belongs on a machine where"
@@ -422,6 +431,7 @@ jobs:
             echo "SCRATCH=$RUNNER_TEMP/collect-project"
             echo "ARTIFACT_NAME=fetchproof-corpus-v1-$suffix"
             echo "ARTIFACT_PATH=$RUNNER_TEMP/fetchproof-corpus-v1-$suffix.zip"
+            echo "PARTIAL_NAME=fetchproof-partial-$suffix"
           } >> "$GITHUB_ENV"
           echo "artifact will be named fetchproof-corpus-v1-$suffix"
 
@@ -474,6 +484,9 @@ jobs:
             // the 75 at 25 pages up to 16. The dry run below prints that price. The pages stay
             // bounded by maxScrapes and perQuery exactly as before.
             plan.limit = Math.max(Number(process.env.MAX_PAGES) * 3, 10);
+            // Every line the dispatcher wrote is asked, up to the most a run may: the 20 the
+            // scaffold sets would leave the rest to a second run, whose pages are another package.
+            plan.maxSearches = 50;
             // Preferred domains - prefer the page that OWNS the fact - restored on
             // the path everyone actually uses. Applied to every query - runResearch unions
             // plan.prefer with the per-query list.
@@ -545,10 +558,15 @@ jobs:
           cd "$SCRATCH"
           node -e '
             const { execFileSync } = require("node:child_process");
-            execFileSync(process.execPath, [`${process.env.KIT}/bin/prior.mjs`, process.env.PRIOR], { stdio: "inherit" });
+            // After "--" a word is text, whatever it begins with: "--file=<path>" as the prior registered that file of
+            // the runner, and it travelled in the package (the review from six points of view, 2026-12-24, F-116).
+            execFileSync(process.execPath, [`${process.env.KIT}/bin/prior.mjs`, "--", process.env.PRIOR], { stdio: "inherit" });
           '
 
       - name: collect
+        id: collect
+        # Below the job's, which is cut off whole: 25 slow pages can take longer than this.
+        timeout-minutes: 30
         env:
           FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
           # The SEARCH side is a separate seam and a separate meter (ADR-0027). With this key
@@ -626,6 +644,10 @@ jobs:
         id: package
         env:
           CLIENT_REF: ${{ inputs.client_ref }}
+          # For one comparison, and never printed: a package holding either key's own value is refused, where text a page
+          # prints that is only shaped like a key is a warning (ADR-0301).
+          FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
+          SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
         run: |
           set -e
           cd "$SCRATCH"
@@ -678,6 +700,34 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # WHAT WAS PAID FOR IS KEPT WHEN THE RUN STOPS SHORT OF A PACKAGE.
+      #
+      # Any step that failed after the collection, and its time limit, ended the job with nothing uploaded: the
+      # captures, and the ledger that says what was bought, went with the runner (the review from six points of view, 2026-12-24, F-59).
+      # These are the files a package would hold, but any one a package fails for, under a name no
+      # command of the kit takes for a package (ADR-0301).
+      - name: keep what a stopped run had collected
+        id: partial
+        if: (failure() || cancelled()) && steps.collect.outcome != 'skipped' && steps.upload.outcome != 'success'
+        env:
+          FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
+          SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
+        run: |
+          if node "$KIT/bin/artifact.mjs" partial --root "$SCRATCH" --output "$RUNNER_TEMP/partial"; then
+            echo "kept=yes" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1, resolved 2026-09-26
+        id: keep
+        if: (failure() || cancelled()) && steps.partial.outputs.kept == 'yes'
+        with:
+          name: ${{ env.PARTIAL_NAME }}
+          path: ${{ runner.temp }}/partial
+          # The ledger is a dotfile, which this action leaves out unless told.
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
       - name: the repository is unchanged
         run: |
           if [ -n "$(git status --porcelain)" ]; then
@@ -704,8 +754,9 @@ jobs:
       # them, and a run cancelled before its package step is told so (the phase-2 review of the
       # remote route, 2026-11-10, F7; ADR-0243, amended). A package that validates and was not
       # uploaded - the upload failed, or the run was cancelled or stopped before it - is said to be
-      # that, with nothing to download, and no longer "This artifact" with a file inside it to read
-      # (round 2, 2026-11-13, R2-F4). The outcomes are GitHub's own
+      # that, with no package to download, and no longer "This artifact" with a file inside it to read
+      # (round 2, 2026-11-13, R2-F4). Where the run kept what it had collected, the last sentence
+      # names that artifact and says what it is. The outcomes are GitHub's own
       # (`steps.<id>.outcome`: success, failure, cancelled or skipped; `job.status`).
       - name: sanitized summary
         if: always()
@@ -714,6 +765,7 @@ jobs:
           PACKAGED: ${{ steps.package.outcome }}
           VALIDATED: ${{ steps.validate.outcome }}
           UPLOADED: ${{ steps.upload.outcome }}
+          PARTIAL: ${{ steps.keep.outcome }}
         run: |
           cd "$SCRATCH" 2>/dev/null || exit 0
           node -e '
@@ -753,9 +805,11 @@ jobs:
               }
               const [{ validateArtifact }, { whatRemains }] = await Promise.all([kit("artifact-validator.mjs"), kit("dispatch.mjs")]);
               const result = validateArtifact({ file: pkg });
-              if (result.status !== "PASS") {
+              // The step that packages the corpus compares it with the keys too, which this one is not given: its refusal stands.
+              const status = process.env.PACKAGED === "failure" && result.status === "PASS" ? "FAIL" : result.status;
+              if (status !== "PASS") {
                 const step = ["success", "failure"].includes(process.env.VALIDATED ?? "") ? "The step that validates it" : "The step that packages the corpus";
-                return `**The package did not validate (${result.status}).** ${step} names its problems${uploaded ? "" : ", and it was not uploaded"}: do not review or build from it.`;
+                return `**The package did not validate (${status}).** ${step} names its problems${uploaded ? "" : ", and it was not uploaded"}: do not review or build from it.`;
               }
               if (!uploaded) {
                 const why = process.env.JOB_STATUS === "cancelled" ? "The run was cancelled before its upload step took it."
@@ -763,14 +817,16 @@ jobs:
                     : "The run stopped before its upload step, and its log names the step that failed.";
                 const was = result.buildAuthorized ? "an APPROVED brief" : result.state === "COLLECTION_FAILED" ? "a package that holds no usable corpus"
                   : "a COLLECTED CORPUS, not an approved brief";
-                return `**A package was written and not uploaded:** there is nothing to download from this run. ${why} It validated as ${was}.`;
+                return `**A package was written and not uploaded:** there is no package to download from this run. ${why} It validated as ${was}.`;
               }
               if (result.buildAuthorized) return "**This package is an APPROVED brief.** `README-FIRST.md` inside it says what to read before building.";
               const what = result.state === "COLLECTION_FAILED" ? "**This package holds no usable corpus.**"
                 : "**This artifact is a COLLECTED CORPUS, not an approved brief.**";
               return `${what} It does not authorize building. ${whatRemains(result.state)} \`manifest.json\` carries the authorization state.`;
             };
+            const kept = process.env.PARTIAL === "success"
+              ? ` What the run had collected is in the artifact ${process.env.PARTIAL_NAME}: the captures, the ledger and the other project files a package would hold. It is not a package, and nothing has judged it.` : "";
             verdict()
               .catch(() => "The package could not be read for this summary: the step that validates it says why.")
-              .then((last) => fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${[...out, "", last].join("\n")}\n`));
+              .then((last) => fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${[...out, "", `${last}${kept}`].join("\n")}\n`));
           ' || true

@@ -55,7 +55,10 @@ jobs:
         # sits under a symlink. Add macos-latest here if that changes.
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # The Windows leg's is not measured: the suite alone takes a two-core Windows PC up to 30 minutes, the
+    # limit this leg had for the suite and everything else it runs. Set it from the leg's own time, about twice
+    # it (the review from six points of view, 2026-12-24, F-124).
+    timeout-minutes: ${{ contains(matrix.os, 'windows') && 90 || 60 }}
     defaults:
       run:
         # Windows runners default to pwsh. Every step here is POSIX shell, and
@@ -229,7 +232,7 @@ jobs:
       matrix:
         node: ['24', '26']
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, resolved 2026-09-26
 
@@ -262,7 +265,7 @@ jobs:
   archive-tree:
     name: archive tree
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, resolved 2026-09-26
 

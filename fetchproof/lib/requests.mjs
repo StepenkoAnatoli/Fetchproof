@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 import crypto from 'node:crypto';
-import { HEADERS, parseJson, readText, readFileState, readTextOrAbsent, writeJson, writeText, removeFile, today, nowIso, ownPath } from './core.mjs';
+import { HEADERS, parseJson, readText, readFileState, readDocument, writeJson, writeText, removeFile, today, nowIso, ownPath } from './core.mjs';
 import { duplicateKey, parseTable, appendRow, assertTablesWritable } from './corpus.mjs';
 import { DEPTH_SCRAPES, planFrom, taggedRequest } from './research-run.mjs';
 import { internalTarget, internalBySpelling } from './http-transport.mjs';
@@ -274,7 +274,7 @@ export function listRequests(project) {
 
 /**
  * The status of a contract unknown, or '' when it is not present. A contract that is there and cannot be read
- * is refused, `FILE_UNREADABLE` (`readTextOrAbsent`, ADR-0252): read as the empty text it held no rows, and a
+ * is refused, `FILE_UNREADABLE` (`readDocument`, ADR-0252): read as the empty text it held no rows, and a
  * resumed request was refused for good as naming "no row of research/DISCOVERY.md", its partial result
  * rewritten and pushed (round 4 of the phase-2 review of the locks, 2026-11-10, F2's class). A contract behind a link is
  * not read: refused `LINK_OUT` as the request's writes refuse it (`refuseLinkedPath`), the resumed request waits - read
@@ -282,7 +282,7 @@ export function listRequests(project) {
  */
 export function contractUnknownStatus(project, id) {
   refuseLinkedPath(project, 'research/DISCOVERY.md');
-  const table = parseTable(readTextOrAbsent(path.join(project, 'research', 'DISCOVERY.md'), ''), HEADERS.unknowns);
+  const table = parseTable(readDocument(path.join(project, 'research', 'DISCOVERY.md'), ''), HEADERS.unknowns);
   const row = table.rows.find((entry) => String(entry.cells[0] ?? '').trim() === id);
   return String(row?.cells[3] ?? '').trim().toUpperCase();
 }
@@ -313,7 +313,7 @@ function earlierUnknown(plan, id) {
  * not exist, or is CLOSED.
  *
  * Each file is read once, and every reading comes before the first write. A contract or a plan.json that
- * is there and cannot be read is refused, `FILE_UNREADABLE` (`readTextOrAbsent`, ADR-0252), with nothing
+ * is there and cannot be read is refused, `FILE_UNREADABLE` (`readDocument`, ADR-0252), with nothing
  * written, and the collector leaves the request waiting. The contract was read three times - judged, its
  * ids taken, then read again to add the row - each reading answering the empty text for any failure: all
  * three refused wrote the contract over with its header and the one new row, its build intent and every
@@ -326,8 +326,8 @@ export function applyRequest(project, id, request, pages) {
   const planFile = `${REQUESTS_DIR}/${id}.plan.json`;
   refuseRequestLinks(project, id);
   const planPath = path.join(project, 'research', 'plan.json');
-  const source = readTextOrAbsent(planPath, null);
-  const contract = readTextOrAbsent(path.join(project, 'research', 'DISCOVERY.md'), '');
+  const source = readDocument(planPath, null);
+  const contract = readDocument(path.join(project, 'research', 'DISCOVERY.md'), '');
   let plan;
   try {
     if (source === null) throw new Error('research/plan.json is missing');
@@ -514,17 +514,14 @@ function readStoredMeter(env) {
         : 'Repair it - one JSON object, as the panel saves it - or delete it to start again from the defaults: deleting it forgets today\'s spend, the pause and which results this collector wrote, and those requests are then collected again.'}`,
     },
   });
-  let stat;
-  try {
-    stat = fs.statSync(file);
-  } catch (err) {
-    return err.code === 'ENOENT' ? { stored: {}, unreadable: null } : unreadable(`(${err.code ?? err.message})`, true);
-  }
-  if (!stat.isFile()) return unreadable(`is ${stat.isDirectory() ? 'a directory' : 'not a file'}, not the meter's JSON file`);
-  let text;
-  try { text = fs.readFileSync(file, 'utf8'); } catch (err) { return unreadable(`(${err.code ?? err.message})`, true); }
+  // Read as every file of the kit is: nothing is at a path that runs through a file either, which Linux and macOS answer
+  // with ENOTDIR (the review from six points of view, 2026-12-24, F-9's class).
+  const read = readFileState(file);
+  if (read.absent) return { stored: {}, unreadable: null };
+  if (read.notFile) return unreadable(`${read.unreadable}, not the meter's JSON file`);
+  if (read.text === undefined) return unreadable(`(${read.code ?? read.unreadable})`, true);
   let stored;
-  try { stored = parseJson(text); } catch (err) { return unreadable(`does not parse as JSON (${err.message})`); }
+  try { stored = parseJson(read.text); } catch (err) { return unreadable(`does not parse as JSON (${err.message})`); }
   if (!stored || typeof stored !== 'object' || Array.isArray(stored)) {
     return unreadable(`holds ${Array.isArray(stored) ? 'a JSON array' : stored === null ? 'JSON null' : `a JSON ${typeof stored}`}, not a JSON object`);
   }

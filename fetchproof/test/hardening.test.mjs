@@ -449,7 +449,7 @@ test('F26: a fine-grained GitHub token, the form the docs ask for, is a hit; a r
   const config = (value) => `${JSON.stringify({ mcpServers: { fetchproof: { command: 'node', env: { FETCHPROOF_GITHUB_TOKEN: value } } } }, null, 2)}\n`;
   const token = fixtureKey(`github${'_pat_'}`, `${'A1b2C3d4E5'.repeat(2)}_${'f6G7h8I9j0'.repeat(5)}`);
   writeText(file, config(token));
-  assert.deepEqual(scanForSecrets(dir).hits.map((h) => [h.file, h.line, h.pattern]), [['.mcp.json', 6, 'github-fine-grained-token']]);
+  assert.deepEqual(scanForSecrets(dir).hits.map((h) => [h.at, h.pattern]), [['.mcp.json:6 matches', 'github-fine-grained-token']]);
   assert.ok(!redact(`the server echoed ${token}`).includes('A1b2C3d4E5'), 'the redactor and the scan know the same forms');
   for (const said of ['${FETCHPROOF_GITHUB_TOKEN}', `github${'_pat_'}...your token...`]) {
     writeText(file, config(said));
@@ -695,9 +695,9 @@ test('timeline errors with CR/LF or pipes stay inside one readable table row', (
   const rows = lines.filter((line) => line.includes('fetch failed'));
   assert.equal(rows.length, 3);
   assert.deepEqual(rows, [
-    '| 2026-10-13 01:02 UTC | fetch failed | https://x.invalid/page - Error: failed |',
-    '| 2026-10-13 01:02 UTC | fetch failed | https://x.invalid/page - Error: retry \\| later |',
-    '| 2026-10-13 01:02 UTC | fetch failed | https://x.invalid/page - Error: second third |',
+    '| 2026-10-13 01:02 UTC | fetch failed | `https://x.invalid/page - Error: failed` |',
+    '| 2026-10-13 01:02 UTC | fetch failed | `https://x.invalid/page - Error: retry \\| later` |',
+    '| 2026-10-13 01:02 UTC | fetch failed | `https://x.invalid/page - Error: second third` |',
   ]);
 });
 
@@ -1240,7 +1240,7 @@ function boundBy(src, into) {
 /** Every name the file binds, by import or by declaration. A local shadows a builtin. */
 function namesInScope(src) {
   const names = new Set();
-  for (const m of src.matchAll(/\bimport\s+([\s\S]*?)\s+from\s*['"][^'"]+['"]/g)) boundBy(m[1], names);
+  for (const m of src.matchAll(/\bimport\s+([^'"]*?)\s+from\s*['"][^'"]+['"]/g)) boundBy(m[1], names);
   for (const m of src.matchAll(/\bexport\s+\{([^}]*)\}\s+from\s*['"][^'"]+['"]/g)) boundBy(`{${m[1]}}`, names);
   for (const m of src.matchAll(/\b(?:const|let|var)\s+(\{[\s\S]*?\}|[A-Za-z_$][\w$]*)\s*=\s*require\(\s*['"][^'"]+['"]\s*\)/g)) boundBy(m[1], names);
   const add = (raw) => {
@@ -1390,6 +1390,11 @@ test('the builtin scan keeps its place through template literals, their substitu
       "export const where = path.join('a', 'b');",
       '/** the end */',
     ], []],
+    ['an import that binds nothing leaves the next one its names', [
+      "import './first.mjs';",
+      "import fs from 'node:fs';",
+      "export const there = fs.existsSync(os.homedir());",
+    ], ['os']],
     ['a slash after a name, a ) or a ] divides', [
       'const total = 8, totals = [8];',
       'export const a = total / os.cpus().length / 2;',

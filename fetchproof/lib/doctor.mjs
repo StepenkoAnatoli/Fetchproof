@@ -24,11 +24,13 @@ import { cliInstallSpec, cliCompatibility } from './firecrawl.mjs';
 import { nodeLine, nodeHonoursEnvProxy, proxyFor, unusableProxy, unusableForFetch, proxyRemedy, envProxyChoice, internalRedirectsSetting, INTERNAL_REDIRECTS_VARIABLE, INSTALL_STATED_FLOOR } from './runtime.mjs';
 import { upstreamRefusal, parseUpstream } from './browser-guard.mjs';
 import { verifyBundle, bundleSummary } from './bundle.mjs';
+import { SECRET_PATTERNS, credentialsIn } from './artifact-validator.mjs';
 import {
   posture, machineRole, collectionPolicy, readMachineConfig, retiredEnvNotes,
   askedOf, hooksPath, hooksPathEffective, runtimePaths, skillLocations,
   readInstallState, runGit, gitFailure, isGitRepo, repositoryHooksPath, previousHooksPath, repoTopLevel, RETIRED_CONFIG_KEYS, nearestConfigKey, editApproval, RETIRED_EDIT_GATE_HOOKS,
   EDIT_GATE_HOOK, KIT_HOME, kitHome, INSTALL_STATE_PATH, namesHook, UNSEEN_CONFIG_FIX, UNREAD_CONFIG_FIX, NOT_A_FILE_CONFIG_FIX, shownHooksPath, sameHooksFolder,
+  heldKeys,
 } from './machine.mjs';
 
 import { kitCommand } from './core.mjs';
@@ -630,18 +632,6 @@ export function editGateState(settings) {
  * `sk-`, so `doctor` on a folder holding OpenSSH reported fourteen committed keys that
  * were none (2026-10-02, ADR-0128). A `.pem` is text and stays caught.
  */
-export const SECRET_PATTERNS = Object.freeze([
-  { name: 'firecrawl-key', re: /\bfc-[A-Za-z0-9]{16,}\b/ },
-  { name: 'openai-style-key', re: /\bsk-[A-Za-z0-9_-]{16,}\b/ },
-  { name: 'github-token', re: /\bgh[pousr]_[A-Za-z0-9]{16,}\b/ },
-  // The form the kit's own pages ask for, as `redact` (dispatch.mjs) spells it.
-  { name: 'github-fine-grained-token', re: /\bgithub_pat_[A-Za-z0-9_]{20,}\b/ },
-  { name: 'aws-access-key-id', re: /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/ },
-  { name: 'google-api-key', re: /\bAIza[A-Za-z0-9_-]{20,}\b/ },
-  { name: 'slack-token', re: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/ },
-  { name: 'private-key-block', re: /-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----/ },
-  { name: 'bearer-in-url', re: /[?&](?:api[_-]?key|access[_-]?token|token)=[A-Za-z0-9._-]{12,}/i },
-]);
 
 const SECRET_SKIP_DIRS = new Set(['node_modules', '.git', 'research/raw']);
 // A capture is page content, not a committed credential: the root's `research/raw` has
@@ -652,8 +642,25 @@ const SECRET_SKIP_DIRS = new Set(['node_modules', '.git', 'research/raw']);
 const isRawFolder = (rel) => rel === 'research/raw' || rel.endsWith('/research/raw');
 const SECRET_MAX_BYTES = 512 * 1024;
 
-export function scanForSecrets(root, { maxFiles = 2000 } = {}) {
-  const hits = [];
+/** The files in the captures' folder of the project at `home`, `[name in a package, text]` each, but for a link, which may lead out of it. */
+function capturesOf(root, home) {
+  let entries;
+  try { entries = fs.readdirSync(resolve(root, `${home}${PATHS.raw}`), { withFileTypes: true }); } catch { return []; }
+  return entries.filter((entry) => entry.isFile()).map((entry) => `${PATHS.raw}/${entry.name}`)
+    .map((rel) => [`project/${rel}`, readText(resolve(root, `${home}${rel}`), '')]);
+}
+
+/**
+ * `{ hits, scanned, ... }`, a hit for each pattern in a file, `{ file, pattern, at, captures, remedy }`: `at` names every line
+ * of it, where the first alone was named, and an example that stays in a file hid the operator's own key further down. Each
+ * match is judged as a package of its project judges it (`credentialsIn`): text a captured page prints, in a file the kit
+ * writes from it, is no committed key, and has a hit of its own that names their folder, `captures`, null in any other (the review
+ * from six points of view, 2026-12-24, F-19; ADR-0301). `keys` are the ones this machine holds, no example in any file.
+ */
+export function scanForSecrets(root, { maxFiles = 2000, keys = [] } = {}) {
+  // The files with a match, by the project each is in - a decision under docs/ is one of its own (ADR-0030) - and by the
+  // name it has in a package of that project.
+  const matched = new Map();
   let scanned = 0;
   let skippedLarge = 0;
   let skippedBinary = 0;
@@ -694,15 +701,19 @@ export function scanForSecrets(root, { maxFiles = 2000 } = {}) {
       if (text === null) continue;
       if (looksBinary(text)) { skippedBinary += 1; continue; }
       scanned += 1;
-      for (const pattern of SECRET_PATTERNS) {
-        const match = text.match(pattern.re);
-        if (!match) continue;
-        const line = text.slice(0, match.index).split('\n').length;
-        hits.push({ file: childRel, line, pattern: pattern.name });
-      }
+      if (!SECRET_PATTERNS.some(({ re }) => re.test(text))) continue;
+      const [, home = '', packed = childRel] = /^(.*\/)?(research\/.*)$/s.exec(childRel) ?? [];
+      if (!matched.has(home)) matched.set(home, []);
+      matched.get(home).push([`project/${packed}`, text]);
     }
   };
   walk(root, '');
+
+  const hits = [...matched].flatMap(([home, files]) => credentialsIn([...files, ...capturesOf(root, home)], keys)
+    .filter(({ pattern, path: name }) => pattern && !name.startsWith(`project/${PATHS.raw}/`))
+    .map(({ fails, path: name, pattern, at, remedy }) => ({
+      file: name.replace('project/', () => home), pattern, at: at.replace('project/', () => home), captures: fails ? null : `${home}${PATHS.raw}/`, remedy,
+    })));
 
   return {
     hits,
@@ -835,13 +846,12 @@ export function runDoctor(root, { env = process.env, gitPaths = {}, probe = prob
   const malformed = corpus.overridesMalformed ?? [];
   if (malformed.length) findings.push(f('warn', 'overrides-malformed', malformedOverridesDetail(malformed)));
 
-  const secrets = scanForSecrets(root);
-  if (secrets.hits.length) {
-    for (const hit of secrets.hits) {
-      findings.push(f('critical', 'secret',
-        `${hit.file}:${hit.line} matches ${hit.pattern} - the key never belongs in this repository (Rule 6)`,
+  const secrets = scanForSecrets(root, { keys: heldKeys(env) });
+  for (const { at, pattern, captures, remedy } of secrets.hits) {
+    findings.push(captures
+      ? f('warn', 'secret', `${at} the ${pattern} credential pattern, in text ${captures} holds`, remedy)
+      : f('critical', 'secret', `${at} ${pattern} - the key never belongs in this repository (Rule 6)`,
         'move it to the CLI config or the environment, then rotate it: a committed key is a leaked key'));
-    }
   }
   if (secrets.capped) {
     findings.push(f('warn', 'secret-scan', secrets.coverage));

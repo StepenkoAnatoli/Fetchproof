@@ -2,12 +2,11 @@
 // Severity policy is the OPERATOR's machine config, not the agent's pick.
 
 import { spawnSync } from 'node:child_process';
-import { test, describe, assert, makePassingProject, corrupt, tempDir, fs, path, KIT_ROOT } from './harness.mjs';
+import { test, describe, assert, makePassingProject, corrupt, rechained, tempDir, fs, path, KIT_ROOT } from './harness.mjs';
 import { PATHS, resolve, writeText } from '../lib/core.mjs';
 import { runPreflight, verdictContext, readGateState, fixCommand } from '../lib/preflight.mjs';
 import { readCorpus } from '../lib/corpus.mjs';
 import { CHECK_NAMES } from '../lib/checks.mjs';
-import { rebuildLedger } from '../lib/provenance.mjs';
 
 describe('preflight');
 
@@ -166,9 +165,9 @@ test('preflight --json names a failure a promotion made, and the warning it was'
 
 test('evidencePolicy=strict fails transport and completeness findings; pluralist warns', () => {
   const dir = makePassingProject();
-  // Re-chain through the sanctioned migration path: editing the JSON by hand would
-  // break the entry hash, and then the failure under test would be the wrong one.
-  rebuildLedger(dir, () => ({ transport: 'agent page fetch' }), { note: 'restate the transport' });
+  // Chained again: the edit alone would break the entry hash, and then the failure under
+  // test would be the wrong one.
+  rechained(dir, () => ({ transport: 'agent page fetch' }));
 
   const pluralist = runPreflight(dir, { env: envWith({ evidencePolicy: 'pluralist' }) });
   assert.equal(pluralist.pass, true, 'the pluralist operator gets a warning');
@@ -192,12 +191,12 @@ test('the evidence policy hardens evidence checks, and leaves hygiene alone', ()
 
   const strictEnv = envWith({ evidencePolicy: 'strict' });
   const hygieneOnly = runPreflight(dir, { env: strictEnv, only: ['hygiene'] });
-  assert.equal(hygieneOnly.pass, true, 'an uncited capture is untidy, not unproven - hygiene is not an evidence-policy check');
+  assert.deepEqual(hygieneOnly.failures, [], 'an uncited capture is untidy, not unproven - hygiene is not an evidence-policy check');
   assert.ok(hygieneOnly.warnings.length > 0, 'and it should still have said something');
 
   // The mirror: a check that IS in the policy set does harden, on the same project.
   const corroborationOnly = runPreflight(dir, { env: strictEnv, only: ['corroboration'] });
-  assert.equal(corroborationOnly.pass, false, 'a single-sourced unknown must fail under evidencePolicy=strict');
+  assert.ok(corroborationOnly.failures.length, 'a single-sourced unknown must fail under evidencePolicy=strict');
   assert.ok(corroborationOnly.failures.some((f) => f.promoted === 'evidencePolicy=strict'),
     'and the promotion must be attributed, so a reader can tell a policy failure from a rule failure');
 
@@ -211,6 +210,33 @@ test('--check runs a subset, and an unknown name is an error naming the registry
   const one = runPreflight(dir, { only: ['citations'] });
   assert.deepEqual([...new Set(one.findings.map((f) => f.check))], ['citations']);
   assert.throws(() => runPreflight(dir, { only: ['nope'] }), /Known checks/);
+});
+
+// Fable's review, 2026-12-24, F-34: `--check hygiene` printed "PASS  0 blocking ..." and `"pass": true` of a project whose
+// capture was edited, to an agent told not to build before it sees a PASS.
+test('a run of some of the checks is PARTIAL: no line of it begins PASS, its JSON holds no pass, and it still exits by what it found', () => {
+  const dir = makePassingProject();
+  const [capture] = readCorpus(dir).captures.byFile.keys();
+  corrupt(dir, capture, (text) => text.replace('10 requests', '900 requests'));
+  const env = envWith({ evidencePolicy: 'pluralist' });
+  const run = (...args) => {
+    const r = spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'preflight.mjs'), ...args], { cwd: dir, encoding: 'utf8', windowsHide: true, env });
+    return { status: r.status, out: r.stdout, json: args.includes('--json') && JSON.parse(r.stdout) };
+  };
+  for (const args of [[], ['--quiet'], ['--show-pass']]) {
+    const { status, out } = run('--check', 'hygiene', ...args);
+    assert.equal(status, 0, out);
+    assert.match(out, /^PARTIAL {2}0 blocking, 0 warning\(s\), 1 passing {2}\[1 of \d+ checks: hygiene; evidencePolicy=pluralist\]\nNot the gate's verdict, .* node .*preflight\.mjs"?\n$/m);
+    assert.doesNotMatch(out, /^\W*PASS/m);
+  }
+  const { json } = run('--check', 'hygiene', '--json');
+  assert.deepEqual([json.pass, json.partial, json.checks, json.counts.fail], [false, true, ['hygiene'], 0]);
+  const failing = run('--check', 'hygiene', '--check', 'provenance');
+  assert.deepEqual([failing.status, /^FAIL {2}1 blocking, .*\[2 of \d+ checks: provenance, hygiene; /m.test(failing.out)], [1, true], failing.out);
+  // Every check asked for by name is the verdict.
+  const whole = run('--json');
+  assert.deepEqual(run('--json', ...CHECK_NAMES.flatMap((name) => ['--check', name])), whole);
+  assert.deepEqual([whole.status, whole.json.partial], [1, undefined]);
 });
 
 test('verdictContext reads the corpus, the gate state and the policy TOGETHER', () => {

@@ -14,6 +14,7 @@ import crypto from 'node:crypto';
 import { test, describe, assert, makePassingProject, corrupt, fs, tempDir, KIT_ROOT } from './harness.mjs';
 import { PATHS, resolve, readText } from '../lib/core.mjs';
 import { collectOne, writeRaw } from '../lib/collect.mjs';
+import { runResearch } from '../lib/research-run.mjs';
 import { readCorpus, parseCapture } from '../lib/corpus.mjs';
 import { runCheck, supersededRows } from '../lib/checks.mjs';
 import { verifyLedger, appendFetch } from '../lib/provenance.mjs';
@@ -399,10 +400,11 @@ test('KNOWN GAP: recheck 15 (E6) - a redesign keeps the sentence under a new "En
 });
 
 // Found 2026-10-26 (Stage 7 gap audit, gap 2): Firecrawl writes struck-through text as ~~...~~,
-// the matcher keeps the tildes, and its indexOf finds a quote inside the span. The shape is the
+// the matcher kept the tildes, and its indexOf found a quote inside the span. The shape is the
 // EUDR corpus's (docs/decisions/2026-09-22-eudr-dates, the Wikipedia capture), where a postponed
-// application date is struck through beside the new one. The matcher is not changed here.
-test('KNOWN GAP: a quote found only inside a struck-through span of the new capture passes (gap 2, EUDR shape)', () => {
+// application date is struck through beside the new one. A quote found there alone is lost since
+// 2026-12-24 (Fable's review, F-60): the page took the words back.
+test('a quote found only inside a struck-through span of the new capture reopens (gap 2, EUDR shape)', () => {
   const DATED = 'Large operators must comply with the regulation from 30 December 2025.';
   const dir = quotedProject([DATED]);
   legacyBaseline(dir, `# Application\n\n${`${DATED} `.repeat(10)}\n`);
@@ -410,7 +412,8 @@ test('KNOWN GAP: a quote found only inside a struck-through span of the new capt
   const { entry } = refresh(dir, struck);
   const body = parseCapture(readText(resolve(dir, entry.file))).body;
   assert.equal(body.replace(/~~[^~]*~~/g, '').includes(DATED.slice(0, -1)), false, 'the quote occurs outside the struck span, so this proves nothing');
-  survived(dir, 'a quote that is struck through on the refreshed page');
+  const detail = reopened(dir, 'a quote that is struck through on the refreshed page');
+  assert.ok(detail.includes(`E-01's quote "${DATED}" is only in struck-through text in E-02's capture ${entry.file}.`), detail);
 });
 
 // Found 2026-10-26 (Stage 7 gap audit, gap 3): the recheck uses the matcher's ellipsis rule, so
@@ -733,6 +736,61 @@ test('a refreshed row whose page then moved is rechecked against where it landed
   const detail = reopened(dir, 'a refresh, then a move to a homepage', { moved: true });
   assert.ok(detail.startsWith(`U-1 rests on E-01, and ${MOVE_LINE(LANDED, DAY3)}, recorded as E-03. `), detail);
   assert.ok(detail.includes(`E-01's quote "${SENTENCE}" is not in E-03's capture ${entry.file}.`), detail);
+});
+
+// Fable's review, 2026-12-24, F-17: a refresh of a changed page fails the citation of the old row because of the row it
+// adds, and with that one row deleted the gate was green again, over a ledger that holds the newer capture.
+const dropRow = (dir, id) => {
+  corrupt(dir, PATHS.evidence, (text) => text.replace(new RegExp(`^\\| ${id} \\|.*\\n`, 'm'), ''));
+  assert.equal(rowOf(dir, id), undefined, `the fixture did not remove ${id}, so this proves nothing`);
+};
+const CHANGED = `# Limits\n\n${PAID.concat(' ').repeat(30)}`;
+
+test('a refresh whose evidence row was deleted fails the citation, naming the capture no row names; the row put back, it is judged again (F-17)', () => {
+  // Judged before any earlier refresh: E-02 still holds the quote, and the newest capture is E-03's.
+  for (const pages of [[CHANGED], [SAME_PAGE, CHANGED]]) {
+    const dir = quotedProject();
+    const { entry, row } = pages.map((page, i) => refresh(dir, page, { date: [DAY2, DAY3][i] })).at(-1);
+    const whole = readText(resolve(dir, PATHS.evidence));
+    dropRow(dir, row.id);
+    const { findings, mine } = about(dir);
+    assert.deepEqual(mine.map((f) => [f.rule, f.severity, f.file]), [['cites-superseded-row', 'fail', entry.file]], JSON.stringify(findings));
+    assert.ok(mine[0].detail.includes(`${entry.file}, that no evidence row names. Put its row back in ${PATHS.evidence} - from git, by hand `), mine[0].detail);
+    assert.ok(mine[0].detail.includes(', or by a run of research.mjs whose plan names the page, which writes it from a capture still fresh - then re-read it, '), mine[0].detail);
+    assert.ok(mine[0].detail.endsWith(LIMIT_LINE), mine[0].detail);
+    assert.equal(runPreflight(dir, { env: pluralistEnv() }).pass, false, 'the gate passed over the capture no row names');
+    fs.writeFileSync(resolve(dir, PATHS.evidence), whole);
+    reopened(dir, 'the row put back');
+    // And by a run, as its words say (F-68): nothing is fetched while the capture is fresh.
+    dropRow(dir, row.id);
+    const adapter = { name: 'firecrawl-cli', runScrape: () => { throw new Error('a page was fetched'); } };
+    const run = runResearch(dir, { adapter, now: new Date(`${entry.retrieved}T12:00:00Z`), plan: { topic: 'limits', depth: 'quick', refreshDays: 30, limit: 8, perQuery: 3, maxScrapes: 4, prefer: [], queries: [], urls: [LIMITS_URL] } });
+    assert.deepEqual([run.cached, run.restored, run.spent, readText(resolve(dir, PATHS.evidence))], [1, 1, 0, whole]);
+    reopened(dir, 'the row a run wrote');
+  }
+});
+
+test('silent (d): a newer capture a row names, by a blank Raw cell or in another spelling, a page that is back at its first bytes, and a row nobody cites (F-17)', () => {
+  const blank = quotedProject();
+  refresh(blank, SAME_PAGE);
+  blankRaw(blank, 'E-02');
+  reopened(blank, 'a blank Raw cell names the newest capture of its URL');
+  const respelled = quotedProject();
+  const { entry } = refresh(respelled, SAME_PAGE);
+  corrupt(respelled, PATHS.evidence, (text) => text.replace(entry.file, entry.file.toUpperCase()));
+  assert.equal(about(respelled).mine.some((f) => f.file), false, 'a row that spells the capture otherwise was read as no row');
+  // The page changed and changed back on one day: the third fetch reuses the first capture, which E-01 names.
+  const back = quotedProject();
+  refresh(back, CHANGED, { date: DAY1 });
+  dropRow(back, 'E-02');
+  assert.equal(about(back).mine.length, 1, 'the changed page must fail before it changes back, or this proves nothing');
+  appendFetch(back, { ...readCorpus(back).ledger.entries.find((e) => e.raw === rowOf(back, 'E-01').raw), at: `${DAY1}T12:00:00.000Z` });
+  assert.deepEqual(about(back).mine, [], 'the newest capture is the one E-01 names');
+  const uncited = quotedProject();
+  corrupt(uncited, PATHS.discovery, (text) => text.replace('| CLOSED | E-01: 10 requests per minute, 1,000 credits |', '| KNOWN-UNKNOWN | day one: read the limits page |'));
+  refresh(uncited, CHANGED);
+  dropRow(uncited, 'E-02');
+  assert.deepEqual(about(uncited).findings.filter((f) => f.severity !== 'pass'), [], 'a capture of a page nobody cites stays a warning of hygiene');
 });
 
 // A row whose capture no fetch recorded has no scrape for a move to come after; provenance fails

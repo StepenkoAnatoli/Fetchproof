@@ -133,6 +133,54 @@ test('a cache hit spends nothing and never touches the adapter', () => {
   assert.equal(called, 0);
 });
 
+// Fable's review, 2026-12-24, F-68 (ADR-0240, amended): a collector stopped between a page's ledger entry and its rows left the page paid for with
+// no row, and every run for `refreshDays` said "cached" of it and wrote none.
+test('a fresh capture on record that no row cites gets its rows from the capture, once, and nothing is fetched', () => {
+  const dir = makeProject();
+  const [named, found] = ['https://x.invalid/limits', 'https://y.invalid/limits'];
+  const adapter = stubAdapter({ results: [{ url: found, title: 'Rate limits' }] });
+  const plan = { topic: 'Fixture', depth: 'quick', refreshDays: 30, limit: 8, perQuery: 1, maxScrapes: 10, prefer: [], queries: [{ q: 'rate limits', why: 'U-2' }], urls: [{ url: named, type: 'P', why: 'U-1' }] };
+  const files = [PATHS.evidence, PATHS.sources].map((rel) => resolve(dir, rel));
+  const before = files.map((file) => readText(file));
+  const kept = () => files.map((file) => readText(file));
+  assert.equal(runResearch(dir, { adapter, plan }).collected, 2);
+  const rows = kept();
+
+  // Stopped before the rows of either page.
+  files.forEach((file, i) => writeText(file, before[i]));
+  let fetched = 0;
+  const counting = { ...adapter, runScrape: (url) => { fetched += 1; return adapter.runScrape(url); } };
+  const lines = [];
+  runResearch(dir, { adapter: counting, plan, dryRun: true, log: (line) => lines.push(line) });
+  assert.match(lines.find((line) => line.includes(named)), /cached .*no evidence row cites it, so a run writes one from it$/);
+  assert.deepEqual(kept(), before, 'a dry run wrote a row');
+  const again = runResearch(dir, { adapter: counting, plan, log: (line) => lines.push(line) });
+  assert.deepEqual([again.cached, again.restored, again.spent, fetched], [2, 2, 0, 0]);
+  assert.deepEqual(kept(), rows, 'the rows are not the ones the collection was to write');
+  assert.ok(lines.some((line) => line.endsWith('no evidence row cited it, so E-01 was written from it')), lines.join('\n'));
+  assert.equal(runResearch(dir, { adapter: counting, plan }).restored, 0);
+  assert.deepEqual([kept(), fetched], [rows, 0], 'a second row was written');
+
+  // Cited in any way a reader takes, it gets none: by its URL alone, or by the capture's name in another spelling.
+  const cell = readCorpus(dir).evidence[0].raw;
+  for (const spelled of ['', cell.toUpperCase(), cell.replaceAll('/', String.fromCharCode(92))]) {
+    writeText(files[0], rows[0].replace(cell, spelled));
+    assert.equal(runResearch(dir, { adapter: counting, plan }).restored, 0, spelled);
+  }
+  // Nor where another collector wrote the row since this run read the table.
+  writeText(files[0], before[0]);
+  const stale = readCorpus(dir);
+  writeText(files[0], rows[0]);
+  assert.equal(collectOne(dir, named, { runScrape: counting.runScrape, corpus: stale }).restored, undefined);
+  assert.deepEqual([kept(), fetched], [rows, 0]);
+
+  // Rows lost while the contract cites one, and written again in another order: the ID it cites goes to no other page.
+  writeText(resolve(dir, PATHS.discovery), ['## Unknowns', '', `| ${HEADERS.unknowns.join(' | ')} |`, `|${HEADERS.unknowns.map(() => '---').join('|')}|`, '| U-1 | limits? | why | CLOSED | E-01: 10 a minute |', ''].join('\n'));
+  writeText(files[0], before[0]);
+  assert.equal(runResearch(dir, { adapter: counting, plan: { ...plan, queries: [], urls: [found, named] } }).restored, 2);
+  assert.deepEqual(readCorpus(dir).evidence.map((row) => [row.id, row.url]), [['E-02', found], ['E-03', named]]);
+});
+
 // A fixed day, and a moment within the refresh window of it, so a capture planted here and the
 // one the collector writes land on one name whatever the clock says.
 const STRAY_DAY = '2026-10-01';
@@ -949,6 +997,35 @@ test('a run collects the plan\'s urls and stops at the budget', () => {
   assert.equal(run.spent, DEPTH_SCRAPES.probe);
   assert.ok(run.results.some((r) => r.status === 'skipped' && /budget exhausted/.test(r.reason)),
     'the third URL is named, not silently dropped');
+});
+
+// Fable's review, 2026-12-24, F-37 (ADR-0304): depth and maxScrapes bound the pages alone, and every query of a plan was searched - 100 at depth probe,
+// each asking for as many results as the plan said - with nothing said before the first.
+test('a run asks no more searches than maxSearches allows, says how many before the first, and names the rest', () => {
+  const queries = Array.from({ length: 100 }, (_, i) => `question ${i}`);
+  const go = (plan, options = {}) => {
+    const dir = makeProject();
+    const lines = [];
+    const asked = [];
+    let saidFirst = '';
+    const adapter = { ...stubAdapter(), name: 'firecrawl-cli', search: (query) => { saidFirst ||= lines.at(-1); asked.push(query); return { ok: true, query, results: [] }; } };
+    const run = runResearch(dir, { adapter, plan: { topic: 'Fixture', depth: 'probe', refreshDays: 30, limit: 24, perQuery: 1, maxScrapes: 10, prefer: [], urls: [], ...plan }, log: (line) => lines.push(line), ...options });
+    return { run, asked, saidFirst };
+  };
+  const plain = go({ queries });
+  assert.deepEqual(plain.asked, queries.slice(0, 20));
+  assert.equal(plain.saidFirst, '  searches   up to 20 on firecrawl-cli, at up to 6 Firecrawl credits each');
+  assert.deepEqual([plain.run.overSearches, plain.run.rest.searches, plain.run.rest.queries], [80, 80, queries.slice(20)]);
+  assert.match(plain.run.discovered[20].note, /^not run - search cap reached \(maxSearches 20\)$/);
+
+  // A question written twice is asked once, and takes one place; a dry run is bound by the cap and prices nothing it does not ask.
+  const twice = ['a', 'A', 'b', 'c', 'd'];
+  assert.deepEqual(go({ queries: twice, maxSearches: 3 }).asked, ['a', 'b', 'c']);
+  const dry = go({ queries: twice, maxSearches: 3 }, { dryRun: true });
+  assert.deepEqual([dry.asked, dry.run.wouldSearch, dry.run.overSearches], [[], 3, 1]);
+
+  assert.deepEqual(planProblems({ queries, limit: 100, maxSearches: 50 }), []);
+  assert.deepEqual(planProblems({ queries, limit: 101, maxSearches: 51 }), ['limit must be a whole number from 1 to 100, not 101', 'maxSearches must be a whole number from 1 to 50, not 51']);
 });
 
 // Found 2026-09-27 reading the merge in runResearch: a per-query `prefer` written as a
@@ -1813,7 +1890,7 @@ const LEFT = {
   burst: { q: 'rate limits burst', why: 'U-3' },
   marked: { q: '"rate limits" (all plans)', why: 'U-3' },
   // The words of a run that repeats nothing by being run again, of one that does so without --force, and of one that needs its own plan.
-  again: /^To .*, run the same command again(, up to \d+ page\(s\) a run)?\.$/,
+  again: /^To .*, run the same command again(, up to .* a run)?\.$/,
   plain: /^To .*, run the same command again without --force\.$/,
   alone: /^To .*, save this plan to a file and run the same command with --plan <that file>/,
   // The words in their parts: why the searches among them failed, the line that names the command, and the plan printed below it.
@@ -1864,8 +1941,9 @@ async function followWhatIsLeft(states) {
     else {
       assert.equal(Number(/fetch the (\d+) page\(s\) left/.exec(line)?.[1] ?? 0), pages.length, `${name}: the pages left: ${line}`);
       assert.equal(Number(/ask the (\d+) search\(es\) left/.exec(line)?.[1] ?? 0), open.length, `${name}: the searches left: ${line}`);
-      const most = Math.min(plan.maxScrapes || pages.length, DEPTH_SCRAPES.probe);
-      assert.equal(/, up to (\d+) page\(s\) a run\./.exec(line)?.[1] ?? '', pages.length > most ? String(most) : '', `${name}: ${line}`);
+      const budget = Math.min(plan.maxScrapes || pages.length, DEPTH_SCRAPES.probe);
+      const most = [pages.length > budget && `${budget} page(s)`, open.length > plan.maxSearches && `${plan.maxSearches} search(es)`].filter(Boolean).join(' and ');
+      assert.equal(/, up to (.*) a run\./.exec(line)?.[1] ?? '', most, `${name}: ${line}`);
     }
     // Beside a plan of its own, what the same command would do again: the whole of it where it is forced, else each answered
     // question the plan asks on every run, which is one an unknown of is not CLOSED.
@@ -1918,6 +1996,12 @@ test('what the summary says of the pages and searches a run left does them, in e
     ['stopped at the second search', { urls, queries }, { credits: 2 }, alone],
     ['stopped at a page', { queries }, { credits: 5 }, alone],
     ['stopped at a page the plan names, forced', { urls }, { credits: 1, force: true }, plain],
+    // Searches over the cap (ADR-0304).
+    ['searches over the cap', { queries: [free, paid, LEFT.burst], maxSearches: 1 }, {}, alone],
+    ['searches over the cap, and pages over the budget', { urls, queries: [free, paid, LEFT.burst], maxSearches: 1 }, {}, alone],
+    ['searches over the cap, forced', { queries, maxSearches: 1 }, { force: true }, alone],
+    ['the one search the cap allows failed', { queries, maxSearches: 1 }, { fails: [free.q] }, again],
+    ['the first search was refused for its text, and takes no place under the cap', { queries: [LEFT.marked, free], maxSearches: 1 }, { refuses: [LEFT.marked.q] }, /^$/],
   ]);
 
   // The printed plan is the run's own, less what it did: a page a search found keeps the type the kit gives one, its reason, and
@@ -1928,6 +2012,11 @@ test('what the summary says of the pages and searches a run left does them, in e
   const { topic, depth, refreshDays, ...rest } = JSON.parse(restLines(run, plan).split('\n').slice(1).join(''));
   assert.deepEqual([topic, depth, refreshDays, rest.queries], ['left over', 'probe', 7, []]);
   assert.deepEqual(rest.urls, [1, 2].map((n) => ({ url: `https://rate-limits-paid.example/${n}`, type: 'S', why: 'U-2', from: 'search' })));
+  // On the GitHub collector's runner the cap is said beside the lines a new dispatch is to be given (ADR-0304).
+  for (const [maxSearches, said] of [[1, /that allow them all; a run asks 1 search\(es\) at most\.$/m], [2, /that allow them all\.$/m]]) {
+    const capped = planFrom({ topic: 'left over', depth: 'normal', limit: 4, queries: [free, paid, LEFT.burst], maxSearches });
+    assert.match(restLines(runResearch(makeProject(), { adapter: account().adapter, plan: capped }), capped, { collector: true }), said);
+  }
   // A price is named where Firecrawl is asked to search, beside another provider too, and on no other route.
   for (const meter of ['firecrawl-cli', 'serpapi + firecrawl-cli']) assert.match(restLines({ ...run, searchMeter: meter }, plan), /at up to 2 Firecrawl credits each/, meter);
   for (const meter of ['http-keyless', 'searxng', 'serpapi']) assert.doesNotMatch(restLines({ ...run, searchMeter: meter }, plan), /Firecrawl|credit/, meter);
@@ -2451,6 +2540,25 @@ test('a scrape is stamped with the moment it happened, not midnight of its day',
   assert.equal(retrieved && retrieved[1], '2026-10-08', 'the day the capture was retrieved stays the day');
 });
 
+// Fable's review, 2026-12-24, F-66: every scrape of a run was stamped with the run's start, and a failure with its own time, so a page fetched
+// after a failure stood before it, in the timeline and in a WARC. The day of a page's capture and rows is its entry's, across midnight too.
+test('each page of a run is stamped with the time its own fetch returned, and its capture and rows with that day', () => {
+  const dir = makeProject();
+  let time = Date.parse('2026-12-24T23:59:56Z');
+  const adapter = { ...stubAdapter(), runScrape: (url) => { time += 3000; return stubAdapter({ fail: url.endsWith('/b') }).runScrape(url); } };
+  runResearch(dir, { adapter, clock: () => new Date(time), plan: { depth: 'quick', maxScrapes: 10, refreshDays: 30, queries: [], urls: ['a', 'b', 'c'].map((name) => `https://x.invalid/${name}`) } });
+  const { ledger, evidence, captures } = readCorpus(dir);
+  assert.deepEqual(ledger.entries.map((e) => [e.op, e.at]), [['scrape', '2026-12-24T23:59:59.000Z'], ['fail', '2026-12-25T00:00:02.000Z'], ['scrape', '2026-12-25T00:00:05.000Z']]);
+  const days = ['2026-12-24', '2026-12-25'];
+  assert.deepEqual([evidence.map((row) => row.retrieved), captures.entries.map((entry) => entry.retrieved), parseTable(readText(resolve(dir, PATHS.sources)), HEADERS.sources).rows.map((row) => row.Retrieved)], [days, days, days]);
+
+  // Phase 0's pages are stamped so too.
+  const mapped = makeProject();
+  const results = ['d', 'e'].map((name) => ({ url: `https://x.invalid/${name}`, title: 'Rate limits' }));
+  decompose(mapped, { topic: 'Rate limits', adapter: { ...adapter, search: (query) => ({ ok: true, query, results }) }, maxScrapes: 2, clock: () => new Date(time) });
+  assert.deepEqual(readCorpus(mapped).ledger.entries.map((e) => e.at), ['2026-12-25T00:00:08.000Z', '2026-12-25T00:00:11.000Z']);
+});
+
 test('fresh search hits leave selection room while same-run and plan aliases stay deduplicated', () => {
   const fresh = searchCacheFixture({ seedDate: '2026-10-08' });
   assert.equal(fresh.before.hit, true);
@@ -2852,11 +2960,13 @@ test('a research run whose fresh capture of the page another program holds pays 
   assert.equal(fetched, 0);
 });
 
+const LATER_RUN = 'and a later run that asks for the page writes its rows from them, for nothing, while the capture is fresh.';
+
 // Round 5 of the phase-2 review of the locks (2026-11-13), F6: a table refused once the page was fetched - its capture
 // written, its ledger entry appended - said "run again"; the next run takes the capture for a cache hit and writes no
 // row for it, so the capture stood uncited. The refusal now says what it leaves and what recovers it: the capture by
-// name, and the rows to add by hand. What it says of the next run is checked here too.
-test('a table refused after the fetch names the capture it leaves and the row to add by hand', () => {
+// name, and the run that writes its rows (F-68, above). What it says of that run is checked here too.
+test('a table refused after the fetch names the capture it leaves, and the next run writes its rows', () => {
   for (const rel of [PATHS.evidence, PATHS.sources]) {
     const dir = makePassingProject();
     const url = 'https://example.invalid/docs/new';
@@ -2879,12 +2989,12 @@ test('a table refused after the fetch names the capture it leaves and the row to
     const capture = real.call(fs, ledgerFile, 'utf8').trim().split('\n').map((line) => JSON.parse(line)).filter((e) => e.url === url).at(-1)?.raw;
     assert.ok(capture && fs.existsSync(resolve(dir, capture)), `${rel}: the premise: the capture was kept`);
     assert.ok(refusal.message.includes(`The page was fetched before this refusal: its capture ${capture} and its ledger entry are kept`), `${rel}: ${refusal.message}`);
-    assert.ok(refusal.message.includes(`add its row to ${PATHS.evidence} by hand, with the page's URL, the capture's date and ${capture} in the Raw cell, `
-      + `and the page's row to ${PATHS.sources}.`), `${rel}: ${refusal.message}`);
-    // As it says: the next run, nothing refused, takes the capture for a cache hit and writes no row for it.
+    assert.ok(refusal.message.endsWith(LATER_RUN), `${rel}: ${refusal.message}`);
+    // As it says: the next run, nothing refused, writes the page's rows from the capture, and pays for nothing.
     assert.equal(collectOne(dir, url, { runScrape, corpus: readCorpus(dir), transportName: 'stub' }).status, 'cached', rel);
     assert.equal(fetched, 1, rel);
-    assert.deepEqual(readCorpus(dir).evidence.map((row) => row.id), ['E-01'], rel);
+    assert.deepEqual(readCorpus(dir).evidence.map((row) => [row.id, row.raw === capture]), [['E-01', false], ['E-02', true]], rel);
+    assert.equal(parseTable(readText(resolve(dir, PATHS.sources)), HEADERS.sources).rows.filter((row) => row.URL === url).length, 1, rel);
   }
 });
 
@@ -3011,8 +3121,8 @@ test('a hold that outlasts the wait between the fetch and the ledger entry says 
 // sync or backup client reading EVIDENCE.md - let the kit read it once the page was fetched, and refused the rename onto
 // it, EPERM, past the rename's retry. The refusal was the system's alone, "could not write research/EVIDENCE.md": it
 // named neither the capture it left nor the row to add, and the run again took the capture for a cache hit and wrote no
-// row. It says now what a table refused for its reading says (round 5, F6): the capture by name, and the rows to add.
-test('a table write the system refuses after the fetch names the capture it leaves and the row to add by hand', () => {
+// row. It says now what a table refused for its reading says (round 5, F6).
+test('a table write the system refuses after the fetch names the capture it leaves, and the next run writes its rows', () => {
   for (const rel of [PATHS.evidence, PATHS.sources]) {
     const dir = makePassingProject();
     const url = 'https://example.invalid/docs/new';
@@ -3044,13 +3154,13 @@ test('a table write the system refuses after the fetch names the capture it leav
     assert.ok(capture && fs.existsSync(resolve(dir, capture)), `${rel}: the premise: the capture was kept`);
     const words = writeFailure(refusal, dir) ?? '';
     assert.ok(words.startsWith(`could not write ${path.join(...rel.split('/'))}: EPERM (`), `${rel}: ${words || refusal?.message}`);
-    assert.ok(words.includes(`The page was fetched before this refusal: its capture ${capture} and its ledger entry are kept, and the next run takes `
-      + `the capture for a cache hit and writes no row for it - add its row to ${PATHS.evidence} by hand, with the page's URL, the capture's date `
-      + `and ${capture} in the Raw cell${rel === PATHS.sources ? `, and the page's row to ${PATHS.sources}` : ''}.`), `${rel}: ${words}`);
+    assert.ok(words.includes(`The page was fetched before this refusal: its capture ${capture} and its ledger entry are kept, ${LATER_RUN}`), `${rel}: ${words}`);
     assert.equal(refusal.spent, 1, rel);
-    // As it says: the next run, nothing refused, takes the capture for a cache hit and writes no row for it.
+    // As it says: the next run, nothing refused, writes the page's rows from the capture, and pays for nothing.
     assert.equal(collectOne(dir, url, { runScrape, corpus: readCorpus(dir), transportName: 'stub' }).status, 'cached', rel);
     assert.equal(fetched, 1, rel);
+    assert.equal(readCorpus(dir).evidence.filter((row) => row.raw === capture).length, 1, rel);
+    assert.equal(parseTable(readText(resolve(dir, PATHS.sources)), HEADERS.sources).rows.filter((row) => row.URL === url).length, 1, rel);
   }
 });
 

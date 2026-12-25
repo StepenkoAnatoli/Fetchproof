@@ -12,7 +12,7 @@ import { documentGroups, closestPair, MIN_SHINGLES, SHINGLE_WORDS } from './simi
 import { coverageOfUniversals } from './dimensions.mjs';
 import { verifyLedger } from './provenance.mjs';
 import { readPrior, onDiskOf, unrecordedDetail, PRIOR_PATH } from './prior.mjs';
-import { quoteAnchors, anchorFound, quoteTooShort, quoteTooShortOnRaw, quoteTooManyFragments, unreadableQuoteMarkers, comparedCaptures, MIN_QUOTE_WORDS, MIN_QUOTE_CHARS, MAX_QUOTE_FRAGMENTS } from './quotes.mjs';
+import { quoteAnchors, quotePlace, quoteTooShort, quoteTooShortOnRaw, quoteTooManyFragments, unreadableQuoteMarkers, comparedCaptures, MIN_QUOTE_WORDS, MIN_QUOTE_CHARS, MAX_QUOTE_FRAGMENTS } from './quotes.mjs';
 import { draftStamp, briefInputsHash, briefState } from './brief.mjs';
 import { goneStatus, standingFailure } from './fetch-failure.mjs';
 import { rawPath, spellingKey, misspelledCapture, misspelledCitation, misspellingFix, TWO_SPELLINGS } from './corpus.mjs';
@@ -76,9 +76,11 @@ function discoveryContract(corpus) {
   if (!corpus.intent.trim()) {
     // Missing and empty are different fixes: a renamed heading read as "is empty" while the
     // intent sat under its new name (found 2026-09-27).
-    out.push(finding('fail', 'discovery-contract', 'build-intent', corpus.intentHeading === false
-      ? `${PATHS.discovery} has no "## Build intent" heading - the gate reads the intent from under that exact heading`
-      : '## Build intent is empty - state what is being built, for whom, and what "done" means'));
+    out.push(finding('fail', 'discovery-contract', 'build-intent', corpus.intentHidden
+      ? `${PATHS.discovery}:${corpus.intentHidden} heads a Build intent that GitHub does not show - the heading or its text stands in a comment, a code block, `
+        + 'an HTML block or a link definition; move it out, so that whoever reads the contract sees what is being built'
+      : corpus.intentHeading === false ? `${PATHS.discovery} has no "## Build intent" heading - the gate reads the intent from under that exact heading`
+        : '## Build intent is empty - state what is being built, for whom, and what "done" means'));
   }
   if (!corpus.unknowns.length) {
     out.push(finding('fail', 'discovery-contract', 'no-unknowns',
@@ -147,11 +149,14 @@ export function hiddenTable(corpus, rel) {
     : `the table is there, but hygiene's table-split at ${rel}:${why.line} names what keeps it from GitHub - make that fix`;
 }
 
-/** A quote's first 40 characters, for a finding that does not print the whole of it. */
-function quoteOpening(quote) {
+/** A quote's first `size` characters, for a finding that does not print the whole of it. */
+function quoteOpening(quote, size = 40) {
   const chars = [...quote];
-  return chars.length > 40 ? `${chars.slice(0, 40).join('')}...` : quote;
+  return chars.length > size ? `${chars.slice(0, size).join('')}...` : quote;
 }
+
+/** Where a quote is that is not `found` (`quotePlace`), before its capture's name. */
+const PLACE = { missing: 'is not in', cut: 'is only inside a longer word or number in', struck: 'is only in struck-through text in' };
 
 /**
  * The captures one check call compares quotes with, each read and normalized once for the call
@@ -272,11 +277,13 @@ function citations(corpus) {
           if (quoteTooShortOnRaw(anchor)) continue;
         }
         // The capture as compared, read and normalized once for the whole check (ADR-0217).
-        if (!anchorFound(anchor.fragments, compared.of(capture.file))) {
-          out.push(finding('fail', 'citations', 'quote-not-found',
-            `${row.id} quotes "${anchor.quote}", which does not occur in ${capture.file} - copy the passage from the capture, or drop the marker and paraphrase`,
-            { row: row.id, line: row.line }));
-        }
+        const place = quotePlace(anchor, compared.of(capture.file));
+        if (place === 'found') continue;
+        out.push(finding('fail', 'citations', place === 'struck' ? 'quote-struck-through' : 'quote-not-found',
+          `${row.id} quotes "${anchor.quote}", which ${place === 'missing' ? 'does not occur in' : PLACE[place]} ${capture.file} - `
+          + (place === 'struck' ? 'the page took those words back: quote what it says now, or copy its ~~ marks into the quote to cite them as withdrawn'
+            : 'copy the passage from the capture, or drop the marker and paraphrase'),
+          { row: row.id, line: row.line }));
       }
     }
   }
@@ -341,6 +348,14 @@ function provenance(corpus) {
 
   if (!out.some((f) => f.severity !== 'pass')) {
     out.push(finding('pass', 'provenance', 'chain-intact', `chain of ${chain.entries.length} entries verifies`));
+  }
+  // A ledger rewritten and chained again verifies as one never touched does, and the entry that says so was named by nothing
+  // (Fable's review, 2026-12-24, F-96). The kit writes none now.
+  for (const entry of chain.entries.filter((e) => e.op === 'migration')) {
+    const why = quoteOpening(String(entry.reason || entry.note || ''), 200);
+    out.push(finding('warn', 'provenance', 'ledger-migrated',
+      `${PATHS.ledger}:${entry.line} records that the ledger was rewritten on ${String(entry.at ?? '').slice(0, 10) || 'a day it does not say'}${why ? `: "${why}"` : ''} - the entries `
+      + 'above it were chained anew then, so compare them with the ledger git holds from before', { line: entry.line, file: PATHS.ledger }));
   }
   return out;
 }
@@ -918,17 +933,20 @@ function isReleasedHistory(corpus, row, superseded = supersededRows(corpus)) {
  * stayed current, and a claim resting on a deleted page passed the gate: the quiet failure
  * ADR-0026 exists to prevent (found 2026-10-25, plan v0.4 §8).
  *
- * Gone means: the LAST ledger entry for the row's URL (a scrape or a fail, by urlKey, whichever
- * transport ran it) is a failure the collector's own `standingFailure` reads as gone, recorded
- * after the scrape that wrote the row's capture. "Last" and "after" are ledger POSITION, not the
+ * Gone means: after the scrape that wrote the row's capture the ledger records a failure for the
+ * row's URL (by urlKey, whichever transport ran it) that the collector's own `standingFailure`
+ * reads as gone, and no scrape of that URL since. A later failure of another kind - a 503, a
+ * timeout, a rate limit, a refusal - got no page either and ends nothing: until 2026-12-24 only
+ * the URL's last entry was read, so running the collector again on a bad day turned the gate green
+ * (Fable's review, F-41). "Since" and "after" are ledger POSITION, not the
  * entries' dates: the ledger is append-only and hash-chained, so its order is the order the
  * fetches happened, while until 2026-10-04 a scrape entry carried midnight of its day and a
  * fail the real time, so dates put a morning 404 after the scrape that followed it. A page that
  * came back - a scrape after the 404 - is current again, and a refresh that replaced the row is
  * `cites-superseded-row`'s to report. So is a page that moved: a later scrape that ASKED for the
  * row's URL and got content, wherever it landed, ends the gone state, and the move is judged
- * instead (ADR-0193 decision 8). Filed under the landed URL, that scrape is not the URL's last
- * entry, so until 2026-10-26 the earlier 404 stayed the last word and the reader was told a
+ * instead (ADR-0193 decision 8). That scrape is filed under the landed URL, so until 2026-10-26
+ * the earlier 404 stayed the last word and the reader was told a
  * moved page was gone (G1-fix review 1, C). A row whose capture no fetch recorded has no scrape to be
  * after; provenance fails it already. A blank Raw cell is the capture its URL names, as
  * `supersededRows` ranks it.
@@ -956,23 +974,19 @@ function goneAfterScrape(corpus, row, rank, fetches, { findingExempts = true } =
 }
 
 /**
- * ADR-0194's ledger question for one URL, with no row in it: is the LAST entry filed under `url`
- * (by urlKey) a fail `goneStatus` reads as gone, after ledger position `after`, with no scrape
- * that asked for `url` since? `{ status, day }` or null. `goneAfterScrape` asks it of a row's URL
+ * ADR-0194's ledger question for one URL, with no row in it: is there a fail filed under `url`
+ * (by urlKey) that `goneStatus` reads as gone, after ledger position `after`, with no scrape
+ * that landed on `url` or asked for it since? `{ status, day }` of the last, or null. `goneAfterScrape` asks it of a row's URL
  * after the row's capture; a moved citation also asks it of the address the move came through,
  * after the move, and an ordinary refresh of the address its replacement's own fetch asked for,
  * after that fetch (`goneThroughOwnAsk`; ADR-0193 decision 8).
  */
 function goneSince(corpus, url, after, fetches) {
   const key = urlKey(url);
-  const last = fetches.last.get(key);
-  if (last === undefined || last <= after) return null;
-  const entry = corpus.ledger.entries[last];
-  if (entry.op !== 'fail') return null;
-  if ((fetches.askedScrape.get(key) ?? -1) > last) return null;
-  const status = goneStatus(entry.error);
-  if (status === null) return null;
-  return { status, day: String(entry.at ?? '').slice(0, 10) };
+  const at = fetches.gone.get(key) ?? -1;
+  if (at <= after || at < Math.max(fetches.landedScrape.get(key) ?? -1, fetches.askedScrape.get(key) ?? -1)) return null;
+  const entry = corpus.ledger.entries[at];
+  return { status: goneStatus(entry.error), day: String(entry.at ?? '').slice(0, 10) };
 }
 
 /**
@@ -995,26 +1009,29 @@ function goneThroughOwnAsk(corpus, row, rank, fetches) {
 /**
  * The ledger's positions, keyed once per corpus, each urlKey -> its LAST position:
  * - `last`: each URL's last scrape-or-fail entry, by the URL it was filed under;
+ * - `gone`: each URL's last failure that found the page gone (`goneStatus`), by the same URL;
  * - `landedScrape`: each URL's last scrape, by the URL it landed on (its `url`);
  * - `askedScrape`: each URL's last scrape, by the URL it asked for (`requestedUrl` of its
  *   command; a command naming no URL is read as asking for where it landed).
- * Only scrapes enter the last two: a failure is ADR-0194's (gone) or changes nothing, never a
+ * No failure enters the last two: it is ADR-0194's (gone) or changes nothing, never a
  * move. Until 2026-10-26 a move was found by walking the ledger once per citation, three URL
  * parses a step (G1-fix review 1, F: 4 s at 1000 entries and 300 citations).
  */
 function fetchIndex(entries) {
   const last = new Map();
+  const gone = new Map();
   const landedScrape = new Map();
   const askedScrape = new Map();
   (entries ?? []).forEach((e, i) => {
     if ((e?.op !== 'scrape' && e?.op !== 'fail') || !e.url) return;
     const landed = urlKey(e.url);
     last.set(landed, i);
+    if (e.op === 'fail' && goneStatus(e.error) !== null) gone.set(landed, i);
     if (e.op !== 'scrape') return;
     landedScrape.set(landed, i);
     askedScrape.set(urlKey(requestedUrl(e.cmd) || e.url), i);
   });
-  return { last, landedScrape, askedScrape };
+  return { last, gone, landedScrape, askedScrape };
 }
 
 /**
@@ -1043,8 +1060,8 @@ function fetchIndex(entries) {
  * three joins won, so a later move of the old address was judged over the row's own URL - a
  * pass where the row's URL had lost the quote, a reopen where it had kept it. A later scrape that
  * landed on the row's URL - the page came back, or a refresh through the redirect again - is the
- * last word and an ordinary refresh, `supersededRows`' to judge, even when no row names its
- * capture (hygiene warns `uncited-capture`): wider than "asked for", and said so in ADR-0193
+ * last word and an ordinary refresh, `supersededRows`' to judge, or `unnamedRefresh`'s when no
+ * row names its capture: wider than "asked for", and said so in ADR-0193
  * decision 8. Only scrapes count (`fetchIndex`). A trailing slash or `www.` is one urlKey, so not
  * a move.
  */
@@ -1073,6 +1090,25 @@ function movedAfterScrape(corpus, row, rank, fetches) {
     through: urlKey(asked) === key ? null : row.url,
     row: named.length ? named[named.length - 1] : null,
   };
+}
+
+/**
+ * The newest capture of a cited row's page, kept by a later refresh of its URL, when no evidence row names it:
+ * `{ file, day }`, or null. A refresh of a changed page writes a capture, a ledger entry and a row, and
+ * `supersededRows` reads rows alone: with that one row deleted the old row was current again, and a claim the kit's
+ * own ledger shows replaced passed (Fable's review, 2026-12-24, F-17). Asked of a page that has not moved since
+ * (`movedAfterScrape`, which judges the capture it landed on). `named` holds the captures the rows name, each by its
+ * `spellingKey`: a Raw cell that spells one otherwise names it, and is `raw-spelling`'s to report.
+ */
+function unnamedRefresh(corpus, row, rank, fetches, named) {
+  if (!row?.url) return null;
+  const own = rank.get(row.raw || captureOf(corpus, row)?.file);
+  const at = fetches.landedScrape.get(urlKey(row.url)) ?? -1;
+  if (own === undefined || at <= own) return null;
+  const { [own]: was, [at]: now } = corpus.ledger.entries;
+  const file = rawPath(now.raw);
+  if (!file || named.has(spellingKey(file)) || (was.bodySha256 && was.bodySha256 === now.bodySha256)) return null;
+  return { file, day: String(now.at ?? '').slice(0, 10) };
 }
 
 // What the recheck can say, and what it cannot: it ends every pass and every reopen of a
@@ -1171,9 +1207,11 @@ function quoteRecheck(corpus, rank, id, replacement, gone, compared) {
 
   const baseline = namedCaptureBody(corpus, old, compared);
   if (baseline.problem) return { reason: `${baseline.problem}, so its quote has no baseline to recheck.` };
-  const unfounded = usable.find((anchor) => !anchorFound(anchor.fragments, compared.of(baseline.capture.file)));
+  // The first usable quote not found in `file`, with how it stands there.
+  const lostIn = (file) => usable.map((anchor) => ({ quote: anchor.quote, place: quotePlace(anchor, compared.of(file)) })).find(({ place }) => place !== 'found');
+  const unfounded = lostIn(baseline.capture.file);
   if (unfounded) {
-    return { reason: `${old.id}'s quote "${unfounded.quote}" is not in its own capture ${baseline.capture.file}, so it has no baseline to recheck against.` };
+    return { reason: `${old.id}'s quote "${unfounded.quote}" ${PLACE[unfounded.place]} its own capture ${baseline.capture.file}, so it has no baseline to recheck against.` };
   }
 
   const fresh = namedCaptureBody(corpus, replacement, compared);
@@ -1197,9 +1235,9 @@ function quoteRecheck(corpus, rank, id, replacement, gone, compared) {
   if (Number.isInteger(status) && status >= 400) {
     return { reason: `${replacement.id}'s capture ${file} is an HTTP ${status} page - words found on an error page are not the page's.` };
   }
-  const lost = usable.find((anchor) => !anchorFound(anchor.fragments, compared.of(file)));
+  const lost = lostIn(file);
   if (!lost) return { survived: true, file };
-  return { reason: `${old.id}'s quote "${lost.quote}" is not in ${replacement.id}'s capture ${file}. `
+  return { reason: `${old.id}'s quote "${lost.quote}" ${PLACE[lost.place]} ${replacement.id}'s capture ${file}. `
     + driftAttribution(corpus, rank, old, replacement, fresh.capture) };
 }
 
@@ -1270,6 +1308,7 @@ function evidenceSupersession(corpus) {
   const byId = new Map();
   for (const e of corpus.evidence) if (!byId.has(e.id.toUpperCase())) byId.set(e.id.toUpperCase(), e);
   const rowOf = (id) => byId.get(id.toUpperCase());
+  const named = new Set(corpus.evidence.map((e) => spellingKey(e.raw || captureOf(corpus, e)?.file)));
 
   // A citation of a superseded row reopens (ADR-0026) unless its quoted words survived the
   // refresh (ADR-0193). Either way the citation stays where it is: moving it is the act of
@@ -1280,6 +1319,16 @@ function evidenceSupersession(corpus) {
       // is the newest word on that page, so it is judged before - and instead of - any earlier
       // refresh that superseded the row by URL.
       const moved = movedAfterScrape(corpus, rowOf(id), rank, fetches);
+      const unnamed = moved ? null : unnamedRefresh(corpus, rowOf(id), rank, fetches, named);
+      if (unnamed) {
+        out.push(finding('fail', 'evidence-supersession', 'cites-superseded-row',
+          `${unknown.id} rests on ${id}, and the refresh on ${unnamed.day} kept a newer capture of its page, ${unnamed.file}, that no evidence row names. `
+          + `Put its row back in ${PATHS.evidence} - from git, by hand with the page's URL, the capture's date and that file in the Raw cell, or by `
+          + 'a run of research.mjs whose plan names the page, which writes it from a capture still fresh - then re-read it, and move the citation or record why the earlier reading '
+          + `still holds. ${REFRESH_LIMIT}`,
+          { row: unknown.id, line: unknown.line, superseded: id, file: unnamed.file }));
+        continue;
+      }
       const replacement = superseded.get(id.toUpperCase());
       if (!moved && !replacement) continue;
       const gone = goneAfterScrape(corpus, rowOf(id), rank, fetches, { findingExempts: false });
@@ -1593,9 +1642,10 @@ function corpusShape(corpus) {
     if (problem.kind === 'malformed-id' || problem.kind === 'table-split') continue;   // hygiene's, as a fail
     // A file of the corpus that leads out of the project through a link, or whose link names nothing or loops, is not read
     // (`file-outside`, ADR-0270), and blocks as a capture outside does (ADR-0076): the corpus has to live in the project.
+    // One that is not UTF-8 text is not read either (`file-encoding`, ADR-0302).
     const blocking = problem.kind === 'raw-dangling' || problem.kind === 'plan-unparsed' || problem.kind === 'kit-unparsed'
       || problem.kind === 'capture-outside' || problem.kind === 'raw-outside' || problem.kind === 'capture-too-large' || problem.kind === 'capture-unreadable'
-      || problem.kind === 'file-outside';
+      || problem.kind === 'file-outside' || problem.kind === 'file-encoding';
     out.push(finding(blocking ? 'fail' : 'warn', 'corpus-shape', problem.kind,
       `${problem.artifact ?? ''}${problem.line ? `:${problem.line}` : ''} ${problem.detail ?? problem.file ?? ''}`.trim(),
       { line: problem.line, file: problem.file }));

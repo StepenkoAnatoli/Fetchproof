@@ -654,3 +654,18 @@ Consequences:
   never-held restores' tests, here and in `cli.test.mjs`, expect each case's check.
 
 Trigger to revisit: unchanged.
+
+## Amendment, 2026-12-25 - a version keeps its date, and a manifest that cannot be read is not "no audits"
+
+Prompted by the review from six points of view, 2026-12-24, F-122.
+
+1. **`--force` renders an unchanged version again under the date it was recorded with.** It took the day's, so v0.1 had a
+   second file, the manifest named that one, and the first was recorded nowhere, though an audit is immutable. A lost
+   file is written back; one holding other bytes is refused as before (`IMMUTABLE_AUDIT`), on any day and not only on
+   the first.
+2. **`--list`, `--show` and `--zip` say what is wrong with a manifest that does not parse, cannot be read or is no file of
+   the project** (`manifestRefusal`), on stderr, exit 1, or 2 where another program holds it. They said "no audits yet",
+   exit 0, and the bundle named the render, which refuses it, as the way on.
+
+Rejected: **the next version for a forced render**, which would record two versions of one corpus. No code or flag is added.
+The rest of this record stands.

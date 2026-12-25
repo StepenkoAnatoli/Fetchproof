@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // bin/brief.mjs - draft the phase-1 -> phase-2 handoff, and report the brief's state.
 
+import '../lib/require-node.mjs';
 import { parseFlags, PATHS, refuseUnknownFlags, checkFlagValues, kitCommand, writeFailure, NAMED_RUN_REFUSALS } from '../lib/core.mjs';
 import { renderBrief, briefState, JUDGED_SECTIONS, judgedSection } from '../lib/brief.mjs';
 import { readCorpus } from '../lib/corpus.mjs';

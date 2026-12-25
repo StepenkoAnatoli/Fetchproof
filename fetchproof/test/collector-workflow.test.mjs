@@ -61,6 +61,10 @@ test('collection runs in the environment that holds its key', () => {
   assert.ok(/^\s*environment:\s*research-collection\s*$/m.test(body),
     'the job must declare `environment: research-collection` - it keeps the key from every job that does not, '
     + 'and any protection rule its owner sets is there');
+  // Any branch's workflow may name it, so the set-up an operator follows admits main alone (the review from six points of view, 2026-12-24, F-119).
+  const readme = fs.readFileSync(path.join(REPO, 'README.md'), 'utf8').split(/\s+/).join(' ');
+  assert.match(readme, /Under \*\*Deployment branches and tags\*\* choose \*\*Selected branches and tags\*\* and add `main`/);
+  assert.doesNotMatch(readme, /only the collector can read/);
 });
 
 test('a missing or auto-created environment stops the run BEFORE it spends', () => {
@@ -396,9 +400,16 @@ test("the step summary says a package that validated and was not uploaded is tha
   for (const [what, pkg, outcomes, why] of cases) {
     const summary = summaryOf(pkg, outcomes);
     assert.ok(summary.includes('| artifact | (a package was written and not uploaded) |'), `${what}: ${summary}`);
-    assert.ok(summary.endsWith(`\n**A package was written and not uploaded:** there is nothing to download from this run. ${why}\n`), `${what}: ${summary}`);
+    assert.ok(summary.endsWith(`\n**A package was written and not uploaded:** there is no package to download from this run. ${why}\n`), `${what}: ${summary}`);
     assert.doesNotMatch(summary, /This artifact|inside it|inside the package|fetchproof-corpus-v1-run-123/, `${what}: ${summary}`);
+    // The review from six points of view, 2026-12-24, F-59: where the run kept what it had collected, the last sentence says so.
+    const kept = summaryOf(pkg, { ...outcomes, PARTIAL: 'success', PARTIAL_NAME: 'fetchproof-partial-run-123' });
+    assert.equal(kept, summary.replace(/\n$/, ' What the run had collected is in the artifact fetchproof-partial-run-123: the captures, the ledger and the other '
+      + 'project files a package would hold. It is not a package, and nothing has judged it.\n'), what);
   }
+  // The step that packages the corpus holds the keys and compares them; this one does not, and that step's refusal stands (F-19).
+  assert.ok(summaryOf(collected, { JOB_STATUS: 'failure', PACKAGED: 'failure', VALIDATED: 'skipped', UPLOADED: 'skipped' })
+    .endsWith('\n**The package did not validate (FAIL).** The step that packages the corpus names its problems, and it was not uploaded: do not review or build from it.\n'));
   // Uploaded, the last words are as before.
   assert.ok(summaryOf(collected).endsWith(`\n**This artifact is a COLLECTED CORPUS, not an approved brief.** It does not authorize building. ${whatRemains('REVIEW_IN_PROGRESS')} `
     + '`manifest.json` carries the authorization state.\n'));
@@ -505,6 +516,26 @@ test('the package is validated before it is uploaded', () => {
   assert.ok(validated !== -1, 'nothing validates the package');
   assert.ok(uploaded !== -1, 'nothing uploads the package');
   assert.ok(validated < uploaded, 'the package must be validated before it is handed to anyone');
+});
+
+// The review from six points of view, 2026-12-24, F-59: after the collect step had spent credits, any later failure, and the
+// job's own time limit, ended the run with nothing uploaded. The collect step ends before the job does, and what it had
+// collected is uploaded under a name fetchCorpus takes for no package (dispatch.test.mjs).
+test('a run that stops after it collected uploads what it had, in time, under a name that is not a package\'s', () => {
+  const [job] = jobsOf(body).filter(({ name }) => name === 'collect');
+  const steps = job.body.split(/^ {6}- /m).slice(1);
+  const at = (re) => { const found = steps.filter((step) => re.test(step)); assert.equal(found.length, 1, `${found.length} steps match ${re}`); return steps.indexOf(found[0]); };
+  const minutes = (text, indent) => Number(text.match(new RegExp(`^ {${indent}}timeout-minutes: (\\d+)$`, 'm'))?.[1]);
+  const [collect, whole, keep, upload] = [at(/^name: collect\n/), at(/^ {10}name: \$\{\{ env\.ARTIFACT_NAME \}\}$/m), at(/artifact\.mjs" partial /), at(/^ {10}name: \$\{\{ env\.PARTIAL_NAME \}\}$/m)];
+  assert.ok(collect < whole && whole < keep && keep < upload, 'the package comes first, and what is kept without one after it');
+  assert.ok(minutes(steps[collect], 8) + 5 <= minutes(job.body, 4), 'the collect step leaves the job no time to keep what it collected');
+  assert.match(steps[keep], /^ {8}if: \(failure\(\) \|\| cancelled\(\)\) && steps\.collect\.outcome != 'skipped' && steps\.upload\.outcome != 'success'$/m);
+  assert.match(steps[upload], /^ {8}if: \(failure\(\) \|\| cancelled\(\)\) && steps\.partial\.outputs\.kept == 'yes'$/m);
+  assert.match(steps[upload], /^ {10}include-hidden-files: true$/m, 'the ledger is a dotfile, which the action leaves out unless told');
+  for (const [step, id] of [[collect, 'collect'], [whole, 'upload'], [keep, 'partial'], [upload, 'keep']]) assert.match(steps[step], new RegExp(`^ {8}id: ${id}$`, 'm'));
+  assert.match(body, /echo "PARTIAL_NAME=fetchproof-partial-\$suffix"/);
+  // The two steps that compare a file with the keys are given them, and no step prints one (above).
+  for (const step of [at(/"create",/), keep]) for (const key of ['FIRECRAWL_API_KEY', 'SERPAPI_API_KEY']) assert.ok(steps[step].includes(`${key}: \${{ secrets.${key} }}`), `${key}: ${steps[step].slice(0, 60)}`);
 });
 
 test('the upload fails rather than succeeding with nothing', () => {
@@ -728,10 +759,15 @@ test('every job in every workflow has its own time limit', () => {
     const jobs = jobsOf(executable(fs.readFileSync(path.join(WORKFLOWS, name), 'utf8')));
     assert.ok(jobs.length > 0, `${name}: no jobs were found, so this test would prove nothing`);
     for (const job of jobs) {
-      assert.ok(/^ {4}timeout-minutes:\s*\d+\s*$/m.test(job.body),
+      assert.ok(/^ {4}timeout-minutes:\s*(?:\d+|\$\{\{ contains\(matrix\.os, 'windows'\) && \d+ \|\| \d+ \}\})\s*$/m.test(job.body),
         `${name}: job "${job.name}" has no timeout-minutes, so it may run for GitHub's default six hours`);
     }
   }
+  // The suite takes a two-core Windows PC up to 30 minutes, the limit its Windows leg had for the suite and all it runs beside
+  // it: one no faster is cancelled with no test failing (the review from six points of view, 2026-12-24, F-124).
+  const [, windows, others] = jobsOf(fs.readFileSync(path.join(WORKFLOWS, 'offline-suite.yml'), 'utf8')).find(({ name }) => name === 'platform').body
+    .match(/^ {4}timeout-minutes: \$\{\{ contains\(matrix\.os, 'windows'\) && (\d+) \|\| (\d+) \}\}$/m) ?? [];
+  assert.ok(Number(windows) >= 60 && Number(others) >= 60, `the platform legs have ${windows} and ${others} minutes`);
 });
 
 test('no failure elsewhere can cancel a platform leg, the Windows one included', () => {
@@ -781,6 +817,14 @@ test('a dispatched line that is a URL is fetched, not searched', () => {
   assert.deepEqual(plan.queries.map((q) => q.q), ['upload-artifact v7 release notes']);
   assert.deepEqual(plan.urls.map((u) => u.url), [url]);
   assert.equal(plan.urls[0].type, 'S', 'the collector may not claim a page is primary; the reviewer promotes it');
+});
+
+test('a dispatched plan lets a run ask every line it was given, up to the most the kit takes', async () => {
+  const { planProblems, MOST_SEARCHES } = await import('../lib/research-run.mjs');
+  const { plan } = runPlan(Array.from({ length: 30 }, (_, i) => `question ${i + 1}`).join('\n'));
+  assert.equal(plan.queries.length, 30);
+  assert.equal(plan.maxSearches, MOST_SEARCHES, 'the scaffold\'s own cap leaves lines of the dispatch unasked');
+  assert.deepEqual(planProblems(plan), []);
 });
 
 test('URLs alone do not fall back to searching the topic, and nothing at all still does', () => {

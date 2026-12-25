@@ -430,7 +430,7 @@ test('a failed run is an error that names where to look', async () => {
   const d = deps({ summary: async () => ({ status: 'completed', conclusion: 'failure', htmlUrl: 'https://h', runId: 42 }) });
   const r = await handle(call('fetch_corpus', { repository: 'o/r', workflow_run_id: 42 }), d);
   assert.equal(r.result.isError, true);
-  assert.match(r.result.content[0].text, /first failing step/);
+  assert.match(r.result.content[0].text, /first failing step\. If it had collected pages, .* an artifact named fetchproof-partial-<id>: files, not a package\.$/);
 });
 
 test('an out_dir it cannot write is refused before the run is even read', async () => {
@@ -537,6 +537,53 @@ test('an approved corpus says so instead, and the two texts cannot both appear',
   assert.match(r.result.content[0].text, /warnings/i);
   assert.match(r.result.content[0].text, /APPROVED brief/);
   assert.ok(!/do not build/i.test(r.result.content[0].text));
+});
+
+// The review from six points of view, 2026-12-24, F-56: the reply gave the run asked for in the place of the package's, so the
+// field its reader is told to compare always agreed; and of a package claiming an approval it said "the gate passed", though
+// the collector never makes one: on this route it is always something else's.
+test('fetch_corpus gives the package\'s own repository and run beside the ones asked for, and says an approved package is not the collector\'s', async () => {
+  const validation = { status: 'PASS', buildAuthorized: true, state: 'APPROVED_BRIEF', packageId: 'FP-Y', reviewedBy: 'agent', repository: 'elsewhere/x', workflowRunId: 999, errors: [], warnings: [] };
+  const fetched = async (over) => (await handle(call('fetch_corpus', { repository: 'o/r', workflow_run_id: 42 }), deps({ corpus: async () => ({ file: '/tmp/x.zip', validation: { ...validation, ...over }, left: 'x.zip' }) }))).result;
+  const approved = await fetched({});
+  const { repository, workflowRunId, requested } = approved.structuredContent;
+  assert.deepEqual([repository, workflowRunId, requested], ['elsewhere/x', 999, { repository: 'o/r', workflowRunId: 42 }]);
+  const notTheirs = /The collector never makes an approved package: .* see which on its page before you build from it\./;
+  assert.match(approved.content[0].text, notTheirs);
+  assert.ok(approved.content[0].text.endsWith('\n\nnote: x.zip is there already and is not this package, so it was left as it is'), approved.content[0].text);
+  const collected = await fetched({ buildAuthorized: false, state: 'REVIEW_REQUIRED', warnings: [...['x.md:3', 'y.md:5'].map((at) => ({ code: 'CREDENTIAL-SHAPED-TEXT', message: `${at} matches the aws-access-key credential pattern`, remedy: 'read that line' })), { code: 'PREFLIGHT-single-source', message: 'not read aloud' }] });
+  assert.doesNotMatch(collected.content[0].text, notTheirs);
+  assert.match(collected.content[0].text, /\n\nnote: x\.md:3 matches the aws-access-key credential pattern\nnote: y\.md:5 matches the aws-access-key credential pattern\n      read that line\nnote: x\.zip is there already/);
+  assert.doesNotMatch(collected.content[0].text, /not read aloud/);
+  // F-19: the keys this server holds go to the validation, for its one comparison.
+  const asked = deps();
+  await handle(call('fetch_corpus', { repository: 'o/r', workflow_run_id: 42 }), asked);
+  assert.ok(asked.seen.corpus.heldKeys.some((key) => key.name === 'FETCHPROOF_GITHUB_TOKEN' && key.value === TOKEN_ENV.FETCHPROOF_GITHUB_TOKEN));
+});
+
+// The same review, F-57: `out_dir` may name a share, and making the folder has Windows open a session to the host it names,
+// offering it the user's credentials, before anything is asked of GitHub. F-116: a topic or a prior that begins like an
+// option is one to the collector's commands, `--file=<path>` reading a file of the runner's. And F-19: a run given text of a
+// key's shape paid for its pages and then ended without a package.
+test('fetch_corpus refuses a share or a device path, and collect what begins like an option or holds text shaped like a key, before anything is asked', async () => {
+  const BS = String.fromCharCode(92);
+  const untouched = deps({ summary: async () => assert.fail('the run was read'), dispatch: async () => assert.fail('a run was dispatched') });
+  const refusal = async (tool, args) => { const r = (await handle(call(tool, args), untouched)).result; assert.equal(r.isError, true); return r.content[0].text; };
+  for (const out_dir of [`${BS}${BS}host${BS}share${BS}x`, '//host/share', `/${BS}host/share`, `${BS}${BS}?${BS}C:${BS}x`, `${BS}${BS}.${BS}pipe${BS}x`]) {
+    assert.match(await refusal('fetch_corpus', { repository: 'o/r', workflow_run_id: 42, out_dir }), /out_dir must be a folder on this machine, not a share or a device path/, out_dir);
+  }
+  for (const key of ['topic', 'prior']) {
+    for (const value of ['--file=/etc/os-release', '  --help']) {
+      assert.match(await refusal('collect', { repository: 'o/r', topic: 't', [key]: value }), new RegExp(`${key} must not begin with --`), `${key} ${value}`);
+    }
+  }
+  const shaped = `sk-${'abcd1234'.repeat(3)}`;
+  for (const [key, value, name] of [...['topic', 'prior', 'prefer', 'client_ref'].map((k) => [k, shaped, k]), ['queries', ['limits', shaped], 'queries[1]'], ['urls', [`https://keys.example/a?token=${shaped}`], 'urls[0] (keys.example/a)']]) {
+    const said = await refusal('collect', { repository: 'o/r', topic: 't', [key]: value });
+    assert.ok(said.startsWith(`${name} holds text shaped like a key (`) && /ends? without a package/.test(said) && said.includes('address without it') && !said.includes(shaped), said);
+  }
+  const dashes = deps({ dispatch: async ({ inputs }) => { assert.equal(inputs.prior, '- a list, or a -- in the middle'); return { workflowRunId: 7, runUrl: null, htmlUrl: null }; } });
+  assert.notEqual((await handle(call('collect', { repository: 'o/r', topic: '-1 degrees', prior: '- a list, or a -- in the middle' }), dashes)).result.isError, true);
 });
 
 test('an invalid package is flagged isError even though the call succeeded', async () => {

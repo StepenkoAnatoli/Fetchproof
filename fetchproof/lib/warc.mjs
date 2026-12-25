@@ -12,7 +12,7 @@
 
 import zlib from 'node:zlib';
 import { projectFile, sha256 } from './core.mjs';
-import { readLedger, readCorpus, parseCapture, fs, rawPath } from './corpus.mjs';
+import { readLedger, readCorpus, parseCapture, fs, rawPath, isIsoTime } from './corpus.mjs';
 
 const CRLF = '\r\n';
 const SPEC = 'https://iipc.github.io/warc-specifications/specifications/warc-format/warc-1.1/';
@@ -65,7 +65,7 @@ export function exportWarc(root) {
   const topic = typeof plan?.topic === 'string' ? plan.topic.trim() : '';
   const scrapes = ledger.entries.filter((e) => e.op === 'scrape' && e.raw);
   // The latest fetch time, not the clock: the same corpus must export the same bytes.
-  const date = ledger.entries.map((e) => String(e.at ?? '')).filter(Boolean).sort().pop()
+  const date = ledger.entries.map((e) => e.at).filter((at) => isIsoTime(at)).sort().pop()
     || '1970-01-01T00:00:00Z';
 
   const infoId = uuidFrom(`warcinfo:${ledger.entries.map((e) => e.entrySha256 ?? '').join(',')}`);
@@ -96,17 +96,23 @@ export function exportWarc(root) {
       }[problem] });
       continue;
     }
-    // WARC-Date is mandatory (WARC 1.1). An entry the export cannot date is left out and
-    // named, never written as a record with an empty date (rank 7, 2026-10-03 gap audit).
-    const dated = String(entry.at ?? '').trim();
-    if (!dated) {
-      skipped.push({ file: entry.raw, seq: entry.seq, reason: 'the ledger entry carries no date, and WARC-Date is mandatory' });
+    // WARC-Date is mandatory, and a UTC time (WARC 1.1). An entry the export cannot date is left out and
+    // named, never written as a record with an empty date (rank 7, 2026-10-03 gap audit), nor with a text that is no time
+    // (Fable's review, 2026-12-24, F-70).
+    if (!isIsoTime(entry.at)) {
+      skipped.push({ file: entry.raw, seq: entry.seq, reason: 'the ledger entry carries no date that is a UTC time, and WARC-Date is mandatory' });
+      continue;
+    }
+    // Nor is one that holds no hash of its capture: whether the file is still the page fetched is not known (F-70). No kit in this
+    // repository's history wrote a scrape without one.
+    if (!entry.bodySha256) {
+      skipped.push({ file: entry.raw, seq: entry.seq, reason: 'the ledger entry carries no hash of the capture, so nothing says it is the page that was fetched' });
       continue;
     }
     let raw = null;
     try { raw = fs.readFileSync(abs); } catch { /* named below */ }
     if (raw === null) { skipped.push({ file: entry.raw, seq: entry.seq, reason: 'the capture could not be read' }); continue; }
-    if (entry.bodySha256 && sha256(raw) !== entry.bodySha256) {
+    if (sha256(raw) !== entry.bodySha256) {
       skipped.push({ file: entry.raw, seq: entry.seq, reason: 'the capture changed since it was fetched - its hash no longer matches the ledger' });
       continue;
     }
@@ -124,7 +130,7 @@ export function exportWarc(root) {
     plain.push({
       id: resourceId,
       bytes: warcRecord({
-        type: 'resource', id: resourceId, date: dated,
+        type: 'resource', id: resourceId, date: entry.at,
         fields: [['WARC-Target-URI', entry.url], ['WARC-Warcinfo-ID', infoId]],
         contentType: 'text/markdown; charset=utf-8',
         block,
@@ -133,7 +139,7 @@ export function exportWarc(root) {
     plain.push({
       id: metaId,
       bytes: warcRecord({
-        type: 'metadata', id: metaId, date: dated,
+        type: 'metadata', id: metaId, date: entry.at,
         fields: [['WARC-Target-URI', entry.url], ['WARC-Concurrent-To', resourceId], ['WARC-Warcinfo-ID', infoId]],
         contentType: 'application/warc-fields',
         block: warcFields([
@@ -142,7 +148,7 @@ export function exportWarc(root) {
           ...(front.omitted ? [['omitted', front.omitted]] : []),
           ['evidence-type', entry.type || ''],
           ['capture-file', entry.raw],
-          ['capture-sha256', entry.bodySha256 || sha256(raw)],
+          ['capture-sha256', entry.bodySha256],
           ['body-sha256', sha256(block)],
           ['ledger-seq', entry.seq],
           ['ledger-entry-sha256', entry.entrySha256 || ''],

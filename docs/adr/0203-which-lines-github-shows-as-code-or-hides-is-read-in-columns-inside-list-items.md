@@ -1,6 +1,6 @@
 # ADR-0203 — Which lines GitHub shows as code or hides is read in columns, inside list items
 
-- **Date:** 2026-11-06 (amended 2026-11-07 to 2026-11-15, and on 2026-11-27)
+- **Date:** 2026-11-06 (amended 2026-11-07 to 2026-11-15, and on 2026-11-27 and 2026-12-24)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/corpus.mjs` (`hiddenLines`, `footnoteRefs`, `feedHtml`, `parseTable`,
   `notATable`, `tableHidden`; by the amendment of 2026-11-10, `doubtWords`; by the ones after it, `cellTag`, `readTable`'s later
@@ -2122,3 +2122,25 @@ of named classes, C79's leftovers 0 and 0. Real files: 0 of the seven roots' Mar
 
 Trigger to revisit: a page a review or a user shows that the reader judges while GitHub hides its table, in a shape of
 this amendment; or a real file the new refusals refuse.
+
+## Amendment, 2026-12-24 - the front matter, and the lines a section is read from
+
+- **Front matter.** GitHub takes the lines between a `---` on a file's first line and the next `---` out of the Markdown and
+  shows their data as a table of its own (the GitHub blog, "Viewing YAML Metadata in your Documents", 2013-09-27, updated
+  2019-01-04, read 2026-12-24). A contract's table written there is no table on GitHub, and the kit judged it (Fable's
+  review, 2026-12-24, F-47). The post does not say what is shown where the lines are no YAML, and GitHub's Markdown API,
+  which the frozen renders come from, does not treat them as front matter. So the kit does not say the table is hidden: it
+  is in doubt, by decision 8's one path (`doubtOf`, kind `front`), `hygiene` fails it and the writers refuse. Without a second
+  `---` the block runs to the next `...`, which ends a YAML document too.
+- **The cost.** A file that opens with a thematic break, and has another below its table, is refused the same way. The step
+  says so: a line above the first `---` ends it. No corpus file of this repository opens with one.
+- **A section.** `sectionOf` read every line of the file, so a Build intent inside a comment passed the gate (F-102). It now
+  takes a heading only from a line GitHub shows as text, and answers nothing where GitHub shows no line of the section's
+  body. `build-intent` fails and names the line of the one that is hidden. A heading in the front matter is still read, as
+  nothing on record says what GitHub shows of it where the block is no YAML. The two readers that ask whether a write would
+  lose somebody's words still read every line (`shown: false`).
+
+The freeze (ADR-0117) is lifted for it by the owner's decision of 2026-12-24: everything the review found is fixed
+(`fetchproof-audit-rest-owner-decisions.md`).
+
+Rejected: reading a hidden Build intent and warning. The person who opens the contract sees none.

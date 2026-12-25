@@ -46,7 +46,7 @@
 
   <section class="card wide" id="requests-card">
     <h2>Builder requests</h2>
-    <p class="muted">The builder decides what is collected: it pushes one file per fact to <code id="requests-folder">research/requests/</code>. In Automatic, this machine pulls, collects each request with the same research.mjs, runs preflight, commits the corpus with its ledger and pushes. When credits run out it pauses and waits for you.</p>
+    <p class="muted">The builder decides what is collected: it pushes one file per fact to <code id="requests-folder">research/requests/</code>. In Automatic, this machine pulls, collects each request of the project shown with the same research.mjs, which may spend credits, runs preflight, commits the corpus with its ledger and pushes - on its interval and when you press Check now. When credits run out it pauses and waits for you. In Off, Check now pulls and lists the requests, and collects nothing.</p>
     <form id="auto-form" class="row">
       <label for="auto-mode">Auto-collect</label>
       <select id="auto-mode"><option value="off">Off</option><option value="auto">Automatic</option></select>

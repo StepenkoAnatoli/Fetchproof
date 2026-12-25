@@ -1,7 +1,7 @@
 # ADR-0240 — A capture no ledger entry records and no evidence row cites is no cache hit, and its page is fetched again
 
 - **Date:** 2026-11-09
-- **Status:** accepted
+- **Status:** accepted; amended 2026-11-10 and 2026-12-25, below
 - **Area:** `fetchproof/lib/corpus.mjs` (`cacheDecision`), `fetchproof/lib/collect.mjs` (`collectOne`,
   its dry run, `refreshCaptures`), `fetchproof/lib/research-run.mjs` (the budget's and a search's
   question to the cache), `fetchproof/lib/decompose.mjs` (phase 0's)
@@ -187,3 +187,31 @@ supersession reads it; with the ledger lost, no capture is recorded, so a future
 cites ranks below its page's other captures while the supersession orders its row by its date.
 Tested in `collect.test.mjs`: a stray dated 2099-01-01 is not the current capture once its page is
 recorded, on that day or with the page recorded the day before, and the page is fetched once.
+
+## Amendment, 2026-12-25 - a capture on record that no row cites gets its row
+
+The other window stands between the ledger entry and the rows. A collector stopped there left a page paid for with no row.
+It is no stray, so for `refreshDays` each run said "cached", wrote no row and did not say so. Only `hygiene/uncited-capture`
+named it (Fable's review, 2026-12-24, F-68).
+
+1. **The row is written from the capture**, by the run that next names or finds its page while the capture is fresh.
+   `cacheDecision` says `uncited` on such a hit, and `collectOne` writes the row the collection was to write: the capture's day,
+   the ledger's source type, a Finding drafted from its text for an agent to rewrite. SOURCES.md gets its row where it has
+   none. Nothing is fetched, the log and the summary say it, and a dry run says that a run would.
+2. **A capture a row cites gets no second one**, whatever way a reader takes it: its Raw cell, another spelling of it, or the
+   URL with the cell empty. The table is read again under the lock, as another collector may have written the row.
+3. **No row takes an ID that the contract cites and no row holds**, a page just fetched included. Rows lost with an older
+   copy of the table come back in the order of the plan, and a citation would have come to rest on another page, with the
+   gate green.
+4. A table refused after a page's fetch says that a later run writes the rows (ADR-0252), and a citation whose refresh has no
+   row names such a run beside git and the hand (ADR-0193).
+
+A row deleted on purpose comes back while its capture is fresh and the plan names or finds its page. One that nobody cites
+does no harm.
+
+A bug fix under ADR-0117: no command, flag, check, key or format is added.
+
+Rejected:
+
+- **Name it and write nothing.** The operator would copy by hand what the kit holds.
+- **Write the rows of every such capture on any run.** A run touches the pages of its plan.

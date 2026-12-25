@@ -2,10 +2,10 @@
 // hardening design, §8: a hand-typed capture, a post-hoc edit, and a removed line each
 // fail the gate, by name.
 
-import { test, describe, assert, makePassingProject, makeProject, corrupt, tempDir, fs, path, appendLine, requireSymlink } from './harness.mjs';
+import { test, describe, assert, makePassingProject, makeProject, corrupt, rechained, tempDir, fs, path, appendLine, requireSymlink } from './harness.mjs';
 import { PATHS, resolve, sha256, writeText, readText } from '../lib/core.mjs';
 import { verifyHandoff } from '../lib/handoff.mjs';
-import { appendFetch, verifyLedger, repairLedgerTail, rebuildLedger, withLock, entryHash, isLineEndingRewrite, hashText, recordOverride } from '../lib/provenance.mjs';
+import { appendFetch, verifyLedger, repairLedgerTail, withLock, entryHash, isLineEndingRewrite, hashText, recordOverride } from '../lib/provenance.mjs';
 import { runPreflight } from '../lib/preflight.mjs';
 import { readCorpus } from '../lib/corpus.mjs';
 import { traceOf } from '../lib/corpus.mjs';
@@ -98,21 +98,6 @@ test('a hand-typed raw file with no ledger entry fails fetch-entry-exists', () =
   assert.ok(verdict.failures.some((finding) => finding.rule === 'fetch-entry-exists'),
     verdict.failures.map((finding) => `${finding.check}/${finding.rule}`).join(', '));
 });
-
-// The ledger rewritten entry by entry and chained again with the kit's own hash, as a hand or
-// another tool would leave it: the chain verifies, and only the edit differs.
-function rechained(dir, edit) {
-  corrupt(dir, PATHS.ledger, (text) => {
-    let prev = '0'.repeat(64);
-    return `${text.split('\n').filter(Boolean).map((line) => {
-      const entry = { ...JSON.parse(line), ...edit(JSON.parse(line)), prev };
-      delete entry.entrySha256;
-      entry.entrySha256 = entryHash(entry);
-      prev = entry.entrySha256;
-      return JSON.stringify(entry);
-    }).join('\n')}\n`;
-  });
-}
 
 // Independent audit 2026-11-04, FP-035 (B-5): the Raw cell was read with every backslash a
 // separator and the ledger's `raw` as written, so an entry naming its capture with backslashes - a
@@ -260,8 +245,8 @@ test('the rename for two spellings prints no command for a name a shell would re
   assert.ok(texts.preflight.includes('typing each name for your shell: no command is printed'), texts.preflight);
 });
 
-// Arena, 2026-09-28 (the F-02 follow-up): the two sanctioned ledger rewrites opened the
-// ledger with writeFileSync, which empties it first. A repair or a migration cut short by a
+// Arena, 2026-09-28 (the F-02 follow-up): the sanctioned ledger rewrite opened the
+// ledger with writeFileSync, which empties it first. A repair cut short by a
 // full disk left a truncated ledger - the one file that proves every capture was fetched.
 test('a ledger rewrite cut short leaves the ledger as it was', () => {
   const cutShort = (dir, rewrite) => {
@@ -281,7 +266,6 @@ test('a ledger rewrite cut short leaves the ledger as it was', () => {
   const torn = makePassingProject();
   fs.appendFileSync(resolve(torn, PATHS.ledger), '{"seq": 9, "url": "https://ex');
   cutShort(torn, repairLedgerTail);
-  cutShort(makePassingProject(), (dir) => rebuildLedger(dir, () => ({})));
 });
 
 test('a torn tail is repairable; a chain broken in the middle is not', () => {
@@ -403,40 +387,27 @@ test('the entry hash omits entrySha256 and is order-independent', () => {
   assert.equal(entryHash({ ...a, entrySha256: 'ignored' }), entryHash(a));
 });
 
-test('rebuildLedger records per-entry migrations and a chained boundary', () => {
+// Fable's review, 2026-12-24, F-96: a ledger chained anew verifies, so an edited capture with its new hash in the entry passed,
+// and the entry that records the rewrite was named by no check. Each is a warning now, beside the pass of the chain.
+test('a ledger that records it was rewritten is named at each such entry, and its chain still verifies', () => {
   const dir = makePassingProject();
-  appendFetch(dir, { op: 'scrape', url: 'https://example.invalid/two', raw: '', bodySha256: '', transport: '' });
-
-  const result = rebuildLedger(dir, (entry) => (entry.transport ? {} : { transport: 'agent page fetch' }), { note: 'stamp the transport' });
-  assert.equal(result.rebuilt, true);
-  assert.equal(result.changed, 1);
-
-  const after = verifyLedger(dir);
-  assert.equal(after.ok, true, after.problems.map((p) => p.detail).join('; '));
-  const entries = readCorpus(dir).ledger.entries;
-  const boundary = entries[entries.length - 1];
-  assert.equal(boundary.op, 'migration');
-  assert.ok(entries.some((entry) => Array.isArray(entry.migrations) && entry.migrations[0].fields.includes('transport')));
+  const of = () => runPreflight(dir, { env: {} }).findings.filter((f) => f.check === 'provenance').map((f) => [f.severity, f.rule, f.detail]);
+  const pass = (n) => ['pass', 'chain-intact', `chain of ${n} entries verifies`];
+  assert.deepEqual(of(), [pass(1)]);
+  rechained(dir, () => ({}), [{ op: 'migration', at: '2026-09-13T18:28:29.235Z', reason: 'stamp the transport' }, { op: 'migration', note: 'x'.repeat(300) }]);
+  const named = (line, when, why) => ['warn', 'ledger-migrated', `${PATHS.ledger}:${line} records that the ledger was rewritten on ${when}: "${why}" - the entries `
+    + 'above it were chained anew then, so compare them with the ledger git holds from before'];
+  assert.deepEqual(of(), [pass(3), named(2, '2026-09-13', 'stamp the transport'), named(3, 'a day it does not say', `${'x'.repeat(200)}...`)]);
+  assert.equal(runPreflight(dir, { env: {} }).pass, true);
 });
 
-test('rebuildLedger refuses a chain broken for any other reason', () => {
-  const dir = makePassingProject();
-  corrupt(dir, PATHS.ledger, (text) => `${text}not json at all\n`);
-  const result = rebuildLedger(dir, () => ({}));
-  assert.equal(result.rebuilt, false);
-  assert.equal(result.reason, 'chain-broken');
-});
-
-// Found 2026-09-28 (Arena break test 7): both took the ledger lock before looking for the
+// Found 2026-09-28 (Arena break test 7): it took the ledger lock before looking for the
 // ledger, and taking it creates research/raw/ - one of the four gate markers. So
 // `doctor.mjs --fix-arity` run in a folder that is not a project turned it into a gated
 // project missing its whole scaffold, which the next doctor run reported as 7 blockers.
-test('repair and rebuild with no ledger write nothing, not even the lock folder', () => {
+test('a repair with no ledger writes nothing, not even the lock folder', () => {
   const dir = tempDir('fp-no-ledger-');
   assert.equal(repairLedgerTail(dir).reason, 'ledger-missing');
-  const rebuilt = rebuildLedger(dir, () => ({}));
-  assert.equal(rebuilt.rebuilt, false);
-  assert.equal(rebuilt.reason, 'ledger-missing');
   assert.deepEqual(fs.readdirSync(dir), [], 'a folder with no ledger was given one of the gate markers');
 });
 
@@ -634,13 +605,10 @@ test('an entry is never chained onto a ledger another program will not let the w
   assert.deepEqual(verifyLedger(dir).problems, []);
 });
 
-// Round 4 of the phase-2 review of the locks (2026-11-10), F1's class, found writing its fixes: the ledger's two
-// rewrites judged it from one reading and wrote from another. rebuildLedger verified the chain, then read the ledger
-// again to rebuild it, and a second reading another program refused for a moment held no entries: the ledger was
-// written over with the migration boundary alone, every entry gone. repairLedgerTail read back the ledger it had just
-// written to ask whether the chain still links, and a refused reading was a chain with nothing to break: a repair that
-// a chain broken before the tail refuses was kept. Each now judges the one text it read or wrote (ADR-0252).
-test('a ledger rewrite judges the text it read or wrote, never a later reading: a rebuild keeps every entry, and a repair a broken chain refuses is not kept', () => {
+// Round 4 of the phase-2 review of the locks (2026-11-10), F1's class, found writing its fixes: repairLedgerTail read back
+// the ledger it had just written to ask whether the chain still links, and a refused reading was a chain with nothing to
+// break: a repair that a chain broken before the tail refuses was kept. It judges the one text it wrote (ADR-0252).
+test('a ledger repair judges the text it wrote, never a later reading: one a broken chain refuses is not kept', () => {
   const laterReadingsRefused = (file, rewrite) => {
     const real = fs.readFileSync;
     let readings = 0;
@@ -652,16 +620,6 @@ test('a ledger rewrite judges the text it read or wrote, never a later reading: 
     };
     try { return rewrite(); } finally { fs.readFileSync = real; }
   };
-  const dir = makePassingProject();
-  appendFetch(dir, { op: 'scrape', url: 'https://example.invalid/two', raw: '', bodySha256: '', transport: '' });
-  const before = readCorpus(dir).ledger.entries.map((e) => [e.seq, e.url]);
-  const rebuilt = laterReadingsRefused(resolve(dir, PATHS.ledger), () => rebuildLedger(dir, () => ({})));
-  assert.equal(rebuilt.rebuilt, true, JSON.stringify(rebuilt));
-  const after = readCorpus(dir).ledger.entries;
-  assert.deepEqual(after.slice(0, -1).map((e) => [e.seq, e.url]), before, 'the rebuilt ledger lost its entries');
-  assert.equal(after.at(-1).op, 'migration');
-  assert.equal(verifyLedger(dir).ok, true);
-
   // Break the middle, then tear the tail: the repair is refused, and the ledger left as it was.
   const broken = makePassingProject();
   corrupt(broken, PATHS.ledger, (text) => text.replace('"url":"https://example.invalid/docs/limits"', '"url":"https://example.invalid/rewritten"'));
@@ -710,7 +668,7 @@ test('a ledger another program will not let the tail repair read is not "ledger-
 // first characters. A ledger that is not the project's own file is refused by the writers, `LINK_OUT`, nothing looked at
 // or written, and read by the readers as no ledger, named for the link it is - none of its text (ADR-0270). The override
 // log a GATE_OFF records is refused the same way. A ledger linked to a file of the project is the project's own.
-test('a ledger that is a link out of the project is never repaired, rebuilt or quoted, and an override log so linked is never written', () => {
+test('a ledger that is a link out of the project is never repaired or quoted, and an override log so linked is never written', () => {
   const SECRET = 'not-a-ledger-fake-secret';
   const outside = path.join(tempDir('fp-ledger-outside-'), 'notes.txt');
   const text = `${SECRET} line one\n{"seq":1,"op":"scrape","note":"${SECRET}"`;
@@ -721,7 +679,6 @@ test('a ledger that is a link out of the project is never repaired, rebuilt or q
   requireSymlink(outside, ledger, 'a link at the ledger to a file outside the project');
   const refusedSo = (err) => err?.code === 'LINK_OUT' && err.message.startsWith(`${PATHS.ledger} is a link that leads out of the project.`) && !err.message.includes(SECRET);
   assert.throws(() => repairLedgerTail(dir), refusedSo, 'the tail repair');
-  assert.throws(() => rebuildLedger(dir, (entry) => entry), refusedSo, 'the rebuild');
   assert.equal(fs.readFileSync(outside, 'utf8'), text, 'the file the link names was written');
   const chain = verifyLedger(dir);
   assert.equal(chain.present, false, JSON.stringify(chain).slice(0, 300));

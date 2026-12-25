@@ -2,7 +2,7 @@
 
 - **Date:** 2026-09-28
 - **Status:** accepted; amended by ADR-0126 (a quote under three words but at least 40 characters is not short) and
-  2026-12-24, below (a page cannot write a marker)
+  2026-12-24, twice, below (a page cannot write a marker; whole words, and words a page took back)
 - **Area:** `lib/quotes.mjs`, `lib/checks.mjs` (`citations`: `quote-not-found`, `quote-too-short`)
 - **Evidence:** `docs/decisions/2026-09-28-quote-anchors/` (U-01..U-03)
 
@@ -68,3 +68,35 @@ Rejected:
 - **A second guard where the gate reads.** The gate cannot tell a page's marker from a reviewer's.
 - **Take the marker out.** What stands around it can close up into another: `[[quote: quote: x]`.
 - **A bracket that only looks like `[`.** A person would read a marker there.
+
+## Amendment, 2026-12-24 - whole words, and words a page took back
+
+A quote the check found could say the opposite of its page: "supported on Windows 11" was found in "unsupported on Windows
+11", "$10" in "$100", and a sentence the page had struck out counted as the page's word (Fable's review, 2026-12-24, F-33
+and F-60).
+
+1. **Each fragment begins and ends at the edge of a word or a number**, beside an ellipsis too. A word is a run of letters,
+   marks and digits, with the hyphens inside it: "commercial use" is not in "non-commercial use". A number holds the points
+   and commas between its digits. A word also ends where the page has something the comparison drops or spells out - a
+   link's syntax, emphasis, a code mark, a footnote's number, a long dash - and beside a character of a script that puts no
+   space between its words. A quote may begin after an apostrophe inside a word, as in `l'offre`.
+2. **A quote found only in text the page strikes through fails**, by a rule of its own, `quote-struck-through`. Struck means
+   between the `~~` marks a capture holds. A quote that copies a `~~` shows what it quotes, and is found.
+3. The finding says how the quote stands there, and so do the recheck after a refresh (ADR-0193) and `measure`.
+4. The excerpts the kit prints (`evidence-context`) are cut between words, where they had been cut inside one: a quote
+   copied to the end of an excerpt is still found.
+
+All 558 quotes in the repository's 45 corpora are found as before.
+
+What it does not see: words struck by raw HTML, `<s>` or `<del>`; a page the keyless transport fetched, whose capture keeps
+no strike-through; and the two gaps ADR-0193 names, a new heading above the words and a changed passage under an ellipsis.
+The README says once what a found quote does not prove.
+
+The freeze (ADR-0117) is lifted for it by the owner's decision of 2026-12-24: everything the review found is fixed
+(`fetchproof-audit-rest-owner-decisions.md`).
+
+Rejected:
+
+- **Edges at spaces alone.** Three of the 558 quotes end where a link of the page's does.
+- **A hyphen ends a word.** The page's "non-commercial use" would carry "commercial use".
+- **Fail a quote whenever a struck copy of it stands in the page.** The page may say it again in its present text.

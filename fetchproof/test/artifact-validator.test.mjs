@@ -6,19 +6,21 @@
 // directory the harness removes.
 
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import zlib from 'node:zlib';
 import { test, describe, assert, fs, path, os, cleanup, tempDir, requirePython, makeProject, withinCost, KIT_ROOT } from './harness.mjs';
 import { sha256, canonicalJson, writeBytes, writeFailure } from '../lib/core.mjs';
 import { validateArtifact, authorizationProblems, ledgerNamesSpelledAnotherWay, SUPPORTED_FORMAT_MAJOR } from '../lib/artifact-validator.mjs';
 import { legacyBriefInputsHash } from '../lib/artifact-state.mjs';
 import { renderBrief, briefSection, JUDGED_SECTIONS, TODO_MARK } from '../lib/brief.mjs';
+import { firstFinding } from '../lib/finding.mjs';
 import { readCorpus } from '../lib/corpus.mjs';
 import { ZIP_LIMITS, openZip, checkEntryName, pathKey, forbiddenSegment, gitDirectories } from '../lib/artifact-zip.mjs';
 import * as artifactZip from '../lib/artifact-zip.mjs';
 import { crc32 } from '../lib/archive.mjs';
 import { entryHash } from '../lib/provenance.mjs';
 import {
-  rawZip, seal, basePackage, collectedProject, approvedProject, writeFixture, withMachineConfig,
+  rawZip, seal, basePackage, collectedProject, approvedProject, capturePage, writeFixture, withMachineConfig,
 } from './artifact-fixtures.mjs';
 
 describe('artifact-validator');
@@ -834,6 +836,64 @@ test('a local header giving its sizes as ZIP64 is refused for that, not as a dis
   assert.equal(deferred.read('a.md').toString('utf8'), data);
 });
 
+// The review from six points of view, 2026-12-24, F-44: the reader opened what the directory lists and asked nothing of the
+// bytes between, so a package holding another entry in front, 5,000 bytes behind its end record, or a second record inside one,
+// validated PASS and authorized building, while an extractor that reads front to back - Perl's and Java's stream readers, tar
+// from a pipe - meets the unlisted entry. The entries fill the file now, from its first byte to its directory, and the
+// directory's end record ends it. What ordinary writers leave - descriptors of each form, a comment, folder entries - is read.
+test('an archive holding bytes its directory does not list is refused, wherever they stand, and what ordinary writers leave is read', () => {
+  const hidden = rawZip([{ name: 'project/research/NOT_LISTED.md', data: 'not listed' }]);
+  const local = hidden.subarray(0, hidden.readUInt32LE(hidden.length - 6));
+  // `zip` with `bytes` put in at `at`, every offset past it moved.
+  const withBytes = (zip, at, bytes) => {
+    const out = Buffer.concat([zip.subarray(0, at), bytes, zip.subarray(at)]);
+    const eocd = zip.length - 22;
+    const directory = zip.readUInt32LE(eocd + 16);
+    for (let p = directory, n = 0; n < zip.readUInt16LE(eocd + 10); n += 1) {
+      const offset = zip.readUInt32LE(p + 42);
+      if (offset >= at) out.writeUInt32LE(offset + bytes.length, p + bytes.length + 42);
+      p += 46 + zip.readUInt16LE(p + 28) + zip.readUInt16LE(p + 30) + zip.readUInt16LE(p + 32);
+    }
+    out.writeUInt32LE(directory + bytes.length, eocd + bytes.length + 16);
+    return out;
+  };
+  const sealed = seal(copyPayload(approved.payload), clone(approved.manifest));
+  const second = headersOf(sealed, openZip(sealed).names[1]).local;
+  for (const [label, bytes, says] of [
+    ['an entry in front', withBytes(sealed, 0, local), /begins at byte \d+, and what is listed before it ends at byte 0: .* would read other entries there than the directory lists/],
+    ['an entry between two', withBytes(sealed, second, local), new RegExp(`and what is listed before it ends at byte ${second}: `)],
+    ['an entry before the directory', withBytes(sealed, sealed.readUInt32LE(sealed.length - 6), local), /the central directory begins at byte \d+, and what is listed before it ends at byte \d+: /],
+    ['bytes behind the end record', Buffer.concat([sealed, Buffer.alloc(5000, 65)]), /the archive's end record ends it at byte \d+, its comment counted, and the file ends at \d+/],
+  ]) {
+    const result = validateArtifact({ file: writeFixture(scratch, `fills-${label.replace(/\W+/g, '-')}`, bytes), tempRoot: scratch });
+    assert.deepEqual([result.status, result.buildAuthorized], ['FAIL', false], label);
+    assert.ok(result.errors.some((e) => e.code === 'ZIP-READ' && says.test(e.message)), `${label}: ${JSON.stringify(result.errors)}`);
+  }
+  // Behind an entry whose sizes follow it in a descriptor, where a descriptor's own bytes are no entry's and another record's are.
+  const followed = rawZip([{ name: 'a.md', data: 'a body', descriptor: true }, { name: 'b.md', data: 'the last' }]);
+  const [behind] = openZip(withBytes(followed, headersOf(followed, 'b.md').local, local)).problems;
+  assert.match(String(behind?.detail), /^entry "b[.]md" begins at byte \d+, and what is listed before it ends at byte \d+, where a data descriptor of 12, 16, 20 or 24 bytes follows: /);
+  // Inside an entry: a stored body with its sizes deferred, which a front-to-back reader ends at the first signature it meets, and
+  // a deflate stream that ends before the size the headers give it.
+  const deferred = openZip(rawZip([{ name: 'a.md', descriptor: true, data: Buffer.concat([text('a'), Buffer.from([0x50, 0x4b, 0x07, 0x08]), local]) }]));
+  assert.deepEqual(deferred.problems.map((p) => p.code), ['ZIP-READ'], JSON.stringify(deferred.problems));
+  const padded = openZip(rawZip([{ name: 'a.md', data: 'a body', deflated: Buffer.concat([zlib.deflateRawSync(text('a body')), local]) }]));
+  assert.deepEqual(padded.problems, []);
+  assert.throws(() => padded.read('a.md'), (err) => err.code === 'ZIP-READ' && /bytes/.test(err.message));
+
+  // A descriptor with the signature and without it, with 4-byte sizes and with ZIP64's; and folder entries among the files.
+  for (const descriptor of [12, 16, 20, 24]) {
+    const opened = openZip(rawZip([{ name: 'project/', data: '' }, { name: 'project/a.md', data: 'a body, a body, a body', deflate: true, descriptor },
+      { name: 'project/b.md', data: 'stored', descriptor }, { name: 'project/docs/', data: '', descriptor }, { name: 'project/c.md', data: 'the last' }]));
+    assert.deepEqual(opened.problems, [], `a descriptor of ${descriptor} bytes`);
+    assert.deepEqual(opened.names.map((name) => opened.read(name).toString('utf8')), ['a body, a body, a body', 'stored', 'the last'], `${descriptor}`);
+  }
+  const comment = Buffer.from('a comment');
+  const commented = Buffer.concat([sealed, comment]);
+  commented.writeUInt16LE(comment.length, sealed.length - 2);
+  assert.equal(validateArtifact({ file: writeFixture(scratch, 'fills-comment', commented), tempRoot: scratch }).status, 'PASS', 'an archive with a comment');
+});
+
 test('the fixtures an independent reader refuses are refused here, and the archives it reads are read (audit F05)', () => {
   const { renamed, unchecked } = auditFixtures();
   const cases = {
@@ -894,6 +954,182 @@ test('an error never carries the secret it found', () => {
   assert.ok(!printed.includes(secret),
     'the report quoted the credential it was refusing - which copies it into every log that prints the report');
   assert.ok(printed.includes('firecrawl-key'), 'the report should name the PATTERN that matched');
+});
+
+// The review from six points of view, 2026-12-24, F-19: a page whose text holds a string shaped like a key - a vendor's
+// documentation prints its example keys - failed every package of its corpus, with "rotate it, then regenerate the artifact
+// without it" for a capture nobody may edit, so the collector lost a corpus it had paid for. In the captures such a match is a
+// warning naming the file and the pattern; elsewhere it fails as before. A key the running machine holds itself is no example:
+// that very value fails a package wherever it stands, in a binary and a large file too (ADR-0301).
+test('text shaped like a key is a warning in a capture and a failure elsewhere, and a key this machine holds fails wherever it stands', async () => {
+  const { credentialsIn } = await import('../lib/artifact-validator.mjs');
+  const shaped = `AKIA${'X'.repeat(16)}`;
+  const held = [{ name: 'FIRECRAWL_API_KEY', value: ['held', 'by', 'this', 'machine', 'alone'].join('-') }];
+  const found = (name, body, keys = held) => credentialsIn([[name, Buffer.isBuffer(body) ? body : text(body)]], keys).map(({ fails, message }) => [fails, message]);
+  assert.deepEqual(found('project/research/raw/a.md', `one\ntwo ${shaped}\n`), [[false, 'project/research/raw/a.md:2 matches the aws-access-key-id credential pattern, in text research/raw/ holds']]);
+  // Every line of it: the reader told of the first alone read an example there, and nothing sent them to the next one.
+  const lines = (n) => Array.from({ length: n }, () => `${shaped} ${shaped}\n\n`).join('');
+  for (const [n, at] of [[3, '1, 3, 5'], [10, '1, 3, 5, 7, 9, 11, 13, 15, 17, 19'], [12, '1, 3, 5, 7, 9, 11, 13, 15, 17, 19 (12 lines in all)']]) {
+    assert.deepEqual(found('project/research/raw/a.md', lines(n)), [[false, `project/research/raw/a.md:${at} match the aws-access-key-id credential pattern, in text research/raw/ holds`]]);
+    assert.deepEqual(found('project/docs/a.md', lines(n)), [[true, `project/docs/a.md:${at} match the aws-access-key-id credential pattern`]]);
+  }
+  for (const name of ['project/research/EVIDENCE.md', 'project/docs/a.md', 'project/research/rawer/a.md', 'reports/problems.json']) {
+    assert.deepEqual(found(name, `one\ntwo ${shaped}\n`), [[true, `${name}:2 matches the aws-access-key-id credential pattern`]]);
+  }
+  for (const [what, body] of [['a capture', `x ${held[0].value}\n`], ['a binary', Buffer.concat([Buffer.alloc(4), text(held[0].value)])], ['a file past the pattern scan', `${'x'.repeat(600 * 1024)}${held[0].value}`]]) {
+    assert.deepEqual(found('project/research/raw/a.md', body), [[true, 'project/research/raw/a.md holds the value of FIRECRAWL_API_KEY, a key this machine holds']], what);
+  }
+  assert.deepEqual(found('project/research/raw/a.md', `x ${held[0].value}\n`, []), [], 'a value no key of this machine\'s has is no finding');
+  const told = JSON.stringify(credentialsIn([['project/research/raw/a.md', text(`${shaped} ${held[0].value}`)]], held));
+  assert.ok(!told.includes(shaped) && !told.includes(held[0].value), 'the value is quoted');
+
+  // A package whose capture prints one validates, and says so; validated by a machine that holds it, it fails.
+  const root = collectedProject();
+  const body = `# Keys\n\nA page of a vendor's documentation, long enough to be a capture of its own.\n\nExample: ${shaped}\n\nMore words follow here.\n`;
+  const capture = capturePage(root, 'https://keys.example/access', body);
+  const { payload, manifest } = basePackage(root);
+  const file = writeFixture(scratch, 'shaped-like-a-key', seal(payload, manifest));
+  const passes = validateArtifact({ file, tempRoot: scratch });
+  assert.equal(passes.status, 'PASS', JSON.stringify(passes.errors));
+  assert.deepEqual(passes.warnings.filter((w) => w.code === 'CREDENTIAL-SHAPED-TEXT').map((w) => w.path), [`project/${capture}`]);
+  const own = validateArtifact({ file, tempRoot: scratch, heldKeys: [{ name: 'SERPAPI_API_KEY', value: shaped }] });
+  assert.deepEqual([own.status, own.errors.map((e) => e.code)], ['FAIL', ['SECRET-DETECTED']]);
+  assert.match(own.errors[0].remedy, /^revoke that key where it was issued and set the new one here/);
+
+  // A hundred of a kind are listed, and one more says how many were found past them (ADR-0263).
+  const prints = Array.from({ length: 102 }, (_, i) => ({ name: `project/research/raw/prints-${i}.md`, data: text(`Example: ${shaped}\n`) }));
+  const many = validateArtifact({ file: writeFixture(scratch, 'many-shaped', seal([...copyPayload(collected.payload), ...prints], clone(collected.manifest))), tempRoot: scratch });
+  const notes = many.warnings.filter((w) => w.code === 'CREDENTIAL-SHAPED-TEXT');
+  assert.deepEqual([many.status, notes.length], ['PASS', 101], JSON.stringify(many.errors.slice(0, 2)));
+  assert.match(notes.at(-1).message, /^2 more CREDENTIAL-SHAPED-TEXT problems /);
+});
+
+// `sk-` and any sixteen characters took ordinary words for a key: a capture is named after its page's title, so EVIDENCE.md failed the
+// package of a page titled "SK Hynix reports its results", as an address with such words in it did (found in the fix of F-19). A key of
+// each form that begins so is one: OpenAI's, Anthropic's, OpenRouter's, and those a run of sixteen letters and figures would miss,
+// LiteLLM's 22 characters, a hyphen anywhere among them, a UUID, as Langfuse's are, and Helicone's four groups of seven.
+test('words joined by hyphens are no key though they begin with sk-, and a key of each form that begins so is one', async () => {
+  const { credentialsIn } = await import('../lib/artifact-validator.mjs');
+  const found = (string) => credentialsIn([['project/docs/notes.md', text(`see ${string} there\n`)]]).map((c) => c.pattern);
+  const digest = (i, form) => createHash('sha512').update(`key ${i}`).digest(form);
+  for (const words of ['research/raw/2026-12-25-sk-hynix-reports-its-results-of-the-year-news-d0ad106e.md', 'https://news.example/sk-hynix-reports-its-results-', 'sk-learn-contrib-examples',
+    'sk-hynix-internationalization-of-memory', 'https://news.example/sk-Hynix-Reports-Its-Results', 'sk-hynix_5g_plans_of_2026', 'sk-what-rfc9110-says-of-it', `sk-${'one-more-word-'.repeat(10)}`,
+    'risk-management-framework-2026', ...['task', 'desk'].map((word) => `${word}-${digest(0, 'hex').slice(0, 32)}`)]) assert.deepEqual(found(words), [], words);
+  assert.deepEqual(found(['sk', 'lf', 'abcdef12', '3456', '4789', 'abcd', '123456abcdef'].join('-')), ['openai-style-key'], 'a UUID that reads like words');
+  for (let i = 0; i < 100; i += 1) {
+    const [url64, hex] = [digest(i, 'base64url'), digest(i, 'hex')];
+    const small = hex.replace(/\d/g, (d) => 'ghijklmnop'[d]);
+    const groups = (from, sizes) => sizes.map((n, at) => from.slice(at * 12, at * 12 + n)).join('-');
+    for (const key of [url64.slice(0, 22), url64.replace(/[-_]/g, '').slice(0, 48), `proj-${url64}`, `ant-api03-${url64}`, `or-v1-${hex.slice(0, 64)}`, hex.slice(0, 32), small.slice(0, 48),
+      groups(hex, [8, 4, 4, 4, 12]), `helicone-${groups(small, [7, 7, 7, 7])}`]) assert.deepEqual(found(`sk-${key}`), ['openai-style-key'], `key ${i}, ${key.length} characters`);
+  }
+});
+
+// F-19, its other half: a page's best sentence is drafted as its Finding, so what the capture was forgiven failed the package
+// one file further. In the files the kit writes from what it captured such a match is the same warning where a captured page
+// prints that text; any other fails, whatever stands beside it - the address a page was asked for at, which may carry the
+// operator's own token, among it - and a file a person writes is no such file.
+test('in the files the kit writes from its captures, text a captured page prints is a warning and any other fails, each match by itself', async () => {
+  const { credentialsIn } = await import('../lib/artifact-validator.mjs');
+  const [page, other] = ['Q', 'Z'].map((c) => `AKIA${c.repeat(16)}`);
+  // What is said of `name` where one captured page prints `raw`: 'warns 2' and 'fails 3, 5', by the lines.
+  const captured = (body, front = 'url: https://keys.example/access') => `---\n${front}\n---\n\n${body}`;
+  const beside = (name, body, [file, held], keys = []) => credentialsIn([[name, text(body)], [`project/${file}`, text(held)]], keys)
+    .filter((c) => c.path === name).map((c) => `${c.fails ? 'fails' : 'warns'} ${c.message.slice(name.length + 1).split(' match')[0]}`);
+  const said = (name, body, raw = `Example: ${page}\n`, keys = []) => beside(name, body, ['research/raw/a.md', captured(raw)], keys);
+  const below = (names) => names.map((name) => `project/research/${name}`);
+  for (const name of ['README-FIRST.md', 'reports/collection-summary.md', 'reports/problems.json', ...below(['EVIDENCE.md', 'SOURCES.md', 'MAP.md', 'BRIEF.md', 'TIMELINE.md',
+    'witnesses.jsonl', 'audits/a-v0.1-2026-12-25.md', 'audits/index.json', 'BRIEF.md.bak-2026-12-25', 'MAP.md.bak-2026-12-25-2'])]) {
+    assert.deepEqual(said(name, `one\n${page}\n`), ['warns 2'], name);
+    assert.deepEqual(said(name, `${page}\n${other}\n${page} ${other}\n`), ['warns 1, 3', 'fails 2, 3'], name);
+    assert.deepEqual(said(name, `${other}\n${page}\n`), ['fails 1', 'warns 2'], name);
+  }
+  for (const name of ['project/AGENTS.md', 'project/START_HERE.md', 'project/docs/a.md', 'project/docs/decisions/x/research/EVIDENCE.md',
+    ...below(['DISCOVERY.md', 'DISCOVERY.md.bak-2026-12-25', 'PRIOR.md', 'plan.json', 'requests/r.json', 'notes.md', 'EVIDENCE.md.txt', 'old/EVIDENCE.md'])]) {
+    assert.deepEqual(said(name, `one\n${page}\n`), ['fails 2'], name);
+  }
+  const evidence = 'project/research/EVIDENCE.md';
+  // A key this machine holds fails there too, and a capture holding one, which no package takes, speaks for nothing.
+  const own = { name: 'SERPAPI_API_KEY', value: ['held', 'by', 'this', 'machine', 'alone'].join('-') };
+  assert.deepEqual(credentialsIn([[evidence, text(`${own.value}\n`)], ['project/research/raw/a.md', text('x\n')]], [own]).map((c) => c.message), [`${evidence} holds the value of SERPAPI_API_KEY, a key this machine holds`]);
+  assert.deepEqual(said(evidence, `${page}\n`, `${page} ${own.value}\n`, [own]), ['fails 1']);
+  // A page's text is what a capture's body holds, and nothing else is.
+  for (const [what, file, held] of [
+    ['its address and command, in its front matter', 'research/raw/a.md', captured('Example.\n', `url: https://keys.example/${page}\ncommand: scrape https://keys.example/${page}`)],
+    ['the ledger', 'research/raw/.fetches.jsonl', captured(page)],
+    ['the source a page was converted from', 'research/raw/a.source.html', captured(page)],
+    ['a file in a folder', 'research/raw/kept/a.md', captured(page)],
+    ['a copy of a capture elsewhere', 'docs/a.md', captured(page)],
+    ['a file no fetch wrote', 'research/raw/notes.md', `${page}\n`],
+    ['one whose front matter names no address', 'research/raw/a.md', captured(page, 'title: Keys')],
+  ]) assert.deepEqual(beside(evidence, `${page}\n`, [file, held]), ['fails 1'], what);
+
+  // Compared as the page shows it: the extractor takes a page's marks out of a sentence and cuts a long one, and whoever rewrites
+  // the row types what the page shows.
+  const google = ['AIza', 'Sy', 'B-', '_', 'd'.repeat(30)].join('');
+  const long = `?token=${'a1b2c3d4'.repeat(40)}`;
+  for (const [what, shaped, cell, drafts] of [
+    ['a mark inside it', `**AKIA**${'Q'.repeat(16)}`, page, true],
+    ['an underscore the extractor takes out', google, google.replace('_', ''), true],
+    ['a long address, cut', `https://keys.example/${long}`, long.slice(0, 100), true],
+    ['a backslash of the page\'s Markdown', google.replace('_', '\\_'), google, false],
+    ['an invisible character', `AKIA\u200B${'Q'.repeat(16)}`, page, false],
+  ]) {
+    const raw = `${shaped} is limited to 100 requests per minute.\n`;
+    if (drafts) assert.ok(firstFinding(raw).includes(cell), `${what}: the extractor drafts ${firstFinding(raw)}`);
+    assert.deepEqual([said(evidence, `| E-01 | ${cell} |\n`, raw), said(evidence, `| E-01 | ${cell} |\n`)], [['warns 1'], cell === page ? ['warns 1'] : ['fails 1']], what);
+  }
+
+  // A PEM header marks a key and is none: what follows it, up to its last line, has to stand in a capture as well.
+  const line = (kind) => `-----${kind} PRIVATE KEY-----`;
+  const [begin, end] = [line('BEGIN'), line('END')];
+  const lines = (c, n = 3) => Array.from({ length: n }, (_, i) => `${c}${i}`.repeat(32));
+  const printed = `The file starts with ${begin} and is Base64.\n\n${begin}\n${lines('M').join('\n')}\n${end}\n`;
+  for (const [what, body, is] of [
+    ['the header in a sentence', `| E-01 | The file starts with ${begin} and is Base64. |\n| E-02 | another page |\n`, 'warns 1'],
+    ['the page\'s own key, on one line', `${begin} ${lines('M').join(' ')} ${end}\n`, 'warns 1'],
+    ['the page\'s own key, and past its last line a commit', `${begin} ${lines('M').join(' ')} ${end}\nfixed in ${'0a1b2c3d'.repeat(5)}\n`, 'warns 1'],
+    ['the page\'s own key, cut', `${begin} ${lines('M').join(' ').slice(0, 180)}…\n`, 'warns 1'],
+    ['another key, on one line', `${begin} ${lines('N').join(' ')} ${end}\n`, 'fails 1'],
+    ['another key, on lines of its own', `x\n${begin}\n${lines('N').join('\n')}\n${end}\n`, 'fails 2'],
+    ['another key without its last line', `${begin}\n${lines('N').join('\n')}\n`, 'fails 1'],
+    ['another key under a header of its own', `${begin}\nProc-Type: 4,ENCRYPTED\n\n${lines('N').join('\n')}\n${end}\n`, 'fails 1'],
+    ['one line of it another\'s', `${begin} ${[...lines('M', 2), ...lines('N', 1)].join(' ')} ${end}\n`, 'fails 1'],
+  ]) assert.deepEqual(said(evidence, body, printed), [is], what);
+  assert.deepEqual(said(evidence, `${begin} ${lines('M').join(' ')} ${end}\n`, 'Another page.\n'), ['fails 1'], 'no page prints the header');
+
+  // Past a bound no corpus comes near - each text looked for in each capture - a text counts as held by none, so a package made
+  // to be slow ends at once.
+  const many = Array.from({ length: 20_000 }, (_, i) => `AKIA${String(i).padStart(16, '0')}`).join('\n');
+  assert.deepEqual(said(evidence, many, `${many}\n${'x'.repeat(200 * 1024)}\n`), ['fails 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 (20000 lines in all)']);
+});
+
+// The same review, F-43: the validator asked only that each file be declared, and the manifest is the package author's, so a
+// package holding `project/.claude/settings.json`, which can name a command for an agent's host to run, or a `CLAUDE.md` of its
+// own, validated PASS and authorized building. What a package holds is one list, which the producer collects by and the
+// validator refuses by (ADR-0301): the kit's own files at a project's root and what is below research/ and docs/.
+test('a declared file no package holds is refused and authorizes nothing, and every file the producer packs is on the list', () => {
+  const judged = (name) => validateArtifact({ file: writeFixture(scratch, 'held', seal([...copyPayload(approved.payload), { name, data: text('placeholder\n') }], clone(approved.manifest))), tempRoot: scratch });
+  for (const name of ['project/.claude/settings.json', 'project/CLAUDE.md', '.claude/settings.json', 'CLAUDE.md', 'project/package.json', 'project/researched/a.md',
+    'research/a.md', 'reports/other.md', 'schemas/other.json', 'project/docs.md']) {
+    const result = judged(name);
+    assert.deepEqual([result.status, result.buildAuthorized], ['FAIL', false], name);
+    assert.ok(result.errors.some((e) => e.code === 'FILE-UNDECLARED' && e.path === name && e.message.startsWith(`${name} is declared, and no Fetchproof package holds such a file: `)), `${name}: ${JSON.stringify(result.errors)}`);
+  }
+  for (const name of ['project/docs/a.md', 'project/docs/deep/er/b.bin', 'project/research/notes.txt']) assert.deepEqual([judged(name).status, judged(name).buildAuthorized], ['PASS', true], name);
+
+  // A project holding every such file at its root: the package leaves them out, and validates.
+  const root = approvedProject();
+  for (const rel of ['.claude/settings.json', 'CLAUDE.md', 'package.json', 'src/a.mjs', '.gitignore', 'docs/figure.bin', 'docs/.hidden', 'research/notes/a.txt']) {
+    fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    fs.writeFileSync(path.join(root, rel), 'placeholder\n');
+  }
+  const made = basePackage(root);
+  const names = made.payload.map((e) => e.name);
+  for (const rel of ['.gitignore', 'docs/figure.bin', 'docs/.hidden', 'research/notes/a.txt']) assert.ok(names.includes(`project/${rel}`), rel);
+  for (const rel of ['.claude/settings.json', 'CLAUDE.md', 'package.json', 'src/a.mjs']) assert.ok(!names.includes(`project/${rel}`), rel);
+  const whole = validateArtifact({ file: writeFixture(scratch, 'held-whole', seal(made.payload, made.manifest)), tempRoot: scratch });
+  assert.deepEqual([whole.status, whole.buildAuthorized], ['PASS', true], JSON.stringify(whole.errors));
 });
 
 test('the topic may be in the manifest and is never in the package name', () => {
@@ -991,14 +1227,18 @@ test('entry-name rules refuse a name another platform reads as a different name'
     'project/docs/CON', 'project/docs/con.txt', 'project/docs/Nul.tar.gz', 'project/AUX/a.md', 'project/docs/prn',
     'project/docs/COM1', 'project/docs/lpt9.md', 'project/docs/COM\u00b9', 'project/docs/COM0',
     'project/research/EVIDEN~1.MD', 'project/docs/PROGRA~1', 'project/docs/di8a3f~12.md',
+    // Info-ZIP's unzip drops a DEL and the version VMS ends a file's name with (F-18, below).
+    `project/docs/a${String.fromCharCode(0x7f)}b.md`, 'project/research/GATE_OFF;1', 'project/docs/a.md;', 'project/docs/a;b;12',
   ];
   for (const name of bad) {
     assert.equal(checkEntryName(name).ok, false, `${JSON.stringify(name)} should be refused`);
   }
+  assert.equal(checkEntryName('project/docs/a;1', { folder: true }).ok, true, 'unzip strips no version from a folder\'s name');
   const good = [
     'project/docs/console.md', 'project/docs/com10.md', 'project/docs/auxiliary/a.md', 'project/docs/a.b.c.md',
     'project/research/raw/2026-11-04-rate-limits-firecrawl-552467ff.md', 'project/research/raw/.fetches.jsonl',
     'project/docs/notes.md.~1~', 'project/docs/~$draft.docx', 'project/docs/v1~draft.md', 'project/docs/ caf\u00e9.md',
+    'project/docs/a;1/b.md', 'project/docs/a;1.md', 'project/docs/a;b',
   ];
   for (const name of good) {
     assert.equal(checkEntryName(name).ok, true, `${JSON.stringify(name)} should be accepted: ${checkEntryName(name).detail}`);
@@ -1115,9 +1355,8 @@ test('an approved package carrying a folder git takes for a repository is refuse
     const said = result.errors.map((e) => `${e.code} ${e.path}: ${e.message}`).join('\n');
     assert.equal(result.status, 'FAIL', `${label}: expected FAIL, got ${result.status}\n${said}`);
     assert.equal(result.buildAuthorized, false, `${label}: must not authorize a build`);
-    const refusal = result.errors.find((e) => e.code === 'FILE-UNDECLARED' && e.path === at);
-    assert.ok(refusal, `${label}: expected FILE-UNDECLARED at ${at}\n${said}`);
-    assert.match(refusal.message, expected, `${label}: refused for the wrong reason\n${said}`);
+    const refusal = result.errors.find((e) => e.code === 'FILE-UNDECLARED' && e.path === at && expected.test(e.message));
+    assert.ok(refusal, `${label}: expected FILE-UNDECLARED at ${at}, for ${expected}\n${said}`);
     assert.match(refusal.message, /must never be packaged/, `${label}: refused for the wrong reason\n${said}`);
   }
 
@@ -1134,8 +1373,8 @@ test('an approved package carrying a folder git takes for a repository is refuse
 
   // The near misses: nothing here is a repository to git, so each package still PASSes and authorizes.
   const travels = [
-    ['a config at the root of project/', [{ name: 'project/config', data: config }]],
-    ['HEAD and a config at the root of project/', [{ name: 'project/HEAD', data: head }, { name: 'project/config', data: config }]],
+    ['a config in docs/', [{ name: 'project/docs/config', data: config }]],
+    ['HEAD and a config in one folder', [{ name: 'project/docs/HEAD', data: head }, { name: 'project/docs/config', data: config }]],
     ['research files named config and HEAD', [
       { name: 'project/research/config', data: text('notes\n') },
       { name: 'project/docs/HEAD', data: text('Notes on the HEAD request.\n') },
@@ -1457,7 +1696,7 @@ test('a .git, a HEAD or a second brief spelled with a code point HFS+ ignores is
     const said = result.errors.map((e) => `${e.code} ${e.path}: ${e.message}`).join('\n');
     assert.equal(result.status, 'FAIL', `${label}: expected FAIL, got ${result.status}\n${said}`);
     assert.equal(result.buildAuthorized, false, `${label}: must not authorize a build`);
-    const refusal = result.errors.find((e) => e.code === code && e.path === at);
+    const refusal = result.errors.find((e) => e.code === code && e.path === at && expected.test(e.message));
     assert.ok(refusal, `${label}: expected ${code} at ${at}\n${said}`);
     assert.match(refusal.message, expected, `${label}: refused for the wrong reason\n${said}`);
   }
@@ -1523,7 +1762,7 @@ test('a .git, a HEAD or a second brief spelled with any default-ignorable code p
       const said = result.errors.map((e) => `${e.code} ${e.path}: ${e.message}`).join('\n');
       assert.equal(result.status, 'FAIL', `${label}: expected FAIL, got ${result.status}\n${said}`);
       assert.equal(result.buildAuthorized, false, `${label}: must not authorize a build`);
-      const refusal = result.errors.find((e) => e.code === code && e.path === at);
+      const refusal = result.errors.find((e) => e.code === code && e.path === at && expected.test(e.message));
       assert.ok(refusal, `${label}: expected ${code} at ${at}\n${said}`);
       assert.match(refusal.message, expected, `${label}: refused for the wrong reason\n${said}`);
     }
@@ -1851,7 +2090,7 @@ test('a validation lists the first 100 problems of each kind, so a hundred of on
   const notes = Array.from({ length: 150 }, (_, i) => ({ name: `project/docs/notes/n${padded(i)}.md`, data: text(`note ${i}${NL}`) }));
   const closing = (code, kind) => `50 more ${code} problems (${kind}) were found and are not listed: a validation lists the first 100 problems of each kind`;
   const cases = [
-    ['a .git beside 150 undeclared notes', [{ name: 'project/.git/config', data: config }], notes,
+    ['a .git beside 150 undeclared notes', [{ name: 'project/docs/.git/config', data: config }], notes,
       'FILE-UNDECLARED', /carries a [.]git segment/, 'a file the manifest does not declare'],
     ['a bare repository beside 150 undeclared notes', [
       { name: 'project/docs/repo/HEAD', data: text(`ref: refs/heads/main${NL}`) },
@@ -2173,6 +2412,42 @@ test('a hundred names of one rule hide no name Windows writes as .git or GATE_OF
     assert.equal(result.status, 'FAIL', label);
     assert.ok(result.errors.some((e) => says.test(e.message)), `${label}: ${result.errors.at(-1)?.message}`);
   }
+});
+
+// The review from six points of view, 2026-12-24, F-18, and a third road found fixing it: Info-ZIP's unzip, which Git for
+// Windows and most Linux systems carry, writes a name otherwise in three ways no rule read - it drops a DEL, strips a version
+// `;1` from the end of a file's name, and, in the build Git for Windows ships, reads the UTF-8 bytes of a name in an entry marked
+// FAT-made, as the kit marks its own, through its OEM table, which writes a few characters past ASCII in ASCII: U+0558 as
+// `i`, U+0718 as `_`, U+0118 as `-`. Each package validated PASS and authorized building, and that unzip wrote `.git/config`,
+// `GATE_OFF` and a note over the kit's own summary (run 2026-12-25, UnZip 6.00). A name the third road writes in ASCII is
+// refused only where what is written is one of those: names past ASCII are ordinary and still travel (ADR-0271, amended).
+test('a name Info-ZIP\'s unzip writes as .git, GATE_OFF, a repository\'s HEAD or another entry of the package is refused, and ordinary names past ASCII travel', () => {
+  const at = (code) => String.fromCodePoint(code);
+  const config = text('[core]\n\tfsmonitor = ./fsmonitor.sh\n');
+  const judged = (label, names) => {
+    const payload = [...copyPayload(approved.payload), ...names.map((name) => ({ name, data: config }))];
+    return validateArtifact({ file: writeFixture(scratch, `unzip-${label.replace(/\W+/g, '-')}`, seal(payload, clone(approved.manifest))), tempRoot: scratch });
+  };
+  const writes = (name, as) => new RegExp(`${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}, which Info-ZIP's unzip writes as ${as.replaceAll('.', '[.]')}, `);
+  for (const [label, names, code, says] of [
+    ['a DEL in .git', [`project/docs/.g${at(0x7f)}it/config`], 'FILE-UNDECLARED', writes(`project/docs/.g${at(0x7f)}it/config`, 'project/docs/.git/config')],
+    ['GATE_OFF with a version', ['project/research/GATE_OFF;1'], 'FILE-UNDECLARED', writes('project/research/GATE_OFF;1', 'project/research/GATE_OFF')],
+    ['a HEAD with a version', ['HEAD;1', 'objects/info/packs', 'refs/heads/main'].map((rel) => `project/docs/r/${rel}`), 'FILE-UNDECLARED',
+      /^project\/docs\/r\/ holds HEAD, objects and refs, which git takes for a repository though nothing there is named \.git \(as Info-ZIP's unzip writes project\/docs\/r\/HEAD;1\): /],
+    ['.git past ASCII', [`project/docs/.g${at(0x558)}t/config`], 'FILE-UNDECLARED', writes(`project/docs/.g${at(0x558)}t/config`, 'project/docs/.git/config')],
+    ['GATE_OFF past ASCII', [`project/research/GATE${at(0x718)}OFF`], 'FILE-UNDECLARED', writes(`project/research/GATE${at(0x718)}OFF`, 'project/research/GATE_OFF')],
+    ['the summary past ASCII', [`reports/collection${at(0x118)}summary.md`], 'ZIP-CASE-COLLISION', /reports\/collection-summary\.md/],
+  ]) {
+    const result = judged(label, names);
+    const said = result.errors.map((e) => `${e.code}: ${e.message}`).join('\n');
+    assert.deepEqual([result.status, result.buildAuthorized], ['FAIL', false], label);
+    assert.ok(result.errors.some((e) => e.code === code && says.test(e.message)), `${label}: ${says}\n${said}`);
+  }
+  // Czech, Polish, Persian, Romanian, Russian, Syriac, Armenian, Japanese and an emoji, holding those characters among them.
+  const ordinary = [[0x158, 0x65, 0x6b, 0x61], [0x540, 0x561, 0x575], [0x118, 0x63, 0x6b, 0x69], [0x698, 0x627, 0x644, 0x647], [0x218, 0x61, 0x70, 0x74, 0x65], [0x418, 0x432, 0x430, 0x43d],
+    [0x71d, 0x718, 0x71a], [0x65e5, 0x672c, 0x8a9e], [0x1f600]].map((codes) => `project/docs/${String.fromCodePoint(...codes)}.md`);
+  const travels = judged('ordinary', ordinary);
+  assert.deepEqual([travels.status, travels.buildAuthorized], ['PASS', true], JSON.stringify(travels.errors));
 });
 
 // The phase-2 review of the remote route, round 4, 2026-11-13, R4-F8: every rule of the chain check was one kind under the

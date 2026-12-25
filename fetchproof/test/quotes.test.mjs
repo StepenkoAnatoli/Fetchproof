@@ -42,6 +42,38 @@ test('matching survives what a capture does to text, and nothing looser', () => 
   assert.equal(anchorFound(['the second plan'], body), false, 'an invented word is not drift');
 });
 
+// Fable's review, 2026-12-24, F-33: the search was of characters, so a quote that dropped a prefix or a digit was found, and the
+// gate counted as checked a passage that says the opposite of its page.
+test('a quote is found in whole words and numbers only, and beside whatever ends a word on the page', () => {
+  const found = (quote, body) => anchorFound(quoteAnchors(`[quote: ${quote}]`)[0].fragments, body);
+  const page = 'Streaming is unsupported on Windows 11 and macOS at this time. The Pro plan costs $100 per month and the limit is 1000. '
+    + 'Refunds are unavailable in all regions after thirty days. It takes 1,000 credits and 3.14 seconds, or 2_500 in a batch. '
+    + 'Keep to non-commercial use only: customers can’t share accounts, and uploads of 10GB are read-only.';
+  for (const quote of ['supported on Windows 11 and macOS at this time', 'The Pro plan costs $10', 'the limit is 100', 'available in all regions after thirty days',
+    'Streaming is ... supported on Windows 11', 'Streaming is unsupp ... on Windows 11', 'It takes 1', 'It takes 1,', '000 credits and 3.14 seconds',
+    '1,000 credits and 3', '500 in a batch', 'commercial use only', 'customers can', 'customers can ... share accounts', 'uploads of 10', 'uploads of 10GB are read']) {
+    assert.equal(found(quote, page), false, `"${quote}" was found in a page that says otherwise`);
+  }
+  for (const quote of ['Streaming is unsupported on Windows 11 and macOS', 'Streaming is ... on Windows 11', 'The Pro plan costs $100', 'the limit is 1000',
+    '1,000 credits and 3.14 seconds', 'non-commercial use only', 'uploads of 10GB', 'per month and the limit is 1000. Refunds are unavailable']) {
+    assert.equal(found(quote, page), true, `"${quote}", which the page holds, was not found`);
+  }
+  // Nothing stands between the two words in the compared text, and a word ends there on the page.
+  for (const [name, body, quote] of [
+    ['bold', '**Free**10 requests per minute', '10 requests per minute'], ['italics', '_Free_10 requests per minute', '10 requests per minute'],
+    ['code', 'Set `max`10 requests per minute', '10 requests per minute'], ['a footnote link', '[1](#n)a source directly supports it', 'a source directly supports it'],
+    ['an image', '![icon](i.svg)CC BY 4.0 applies', 'CC BY 4.0 applies'], ['a link after', 'one or more software artifacts[1](#n)', 'more software artifacts'],
+    ['a zero-width space', `Limits${String.fromCharCode(0x200b)}The free plan`, 'The free plan'], ['a superscript', 'It includes 1,000 credits¹ a month', 'It includes 1,000 credits'],
+    ['a circled number', '①Open the settings page', 'Open the settings page'], ['a trademark', 'It runs on Windows™ and macOS', 'It runs on Windows'],
+    ['a long dash', 'The Pro plan—supported on Windows 11', 'supported on Windows 11'], ['an elision', 'L’offre gratuite est limitée', 'offre gratuite est limitée'],
+    ['Japanese', '無料プランは毎分10リクエストまで利用できます', '10リクエストまで利用'], ['Thai', 'แผนฟรีอนุญาต10คำขอต่อนาที', '10คำขอต่อนาที'],
+    ['a name in code', 'Set max_tokens to 100 at most', 'tokens to 100 at most'], ['a whole word further on', 'unsupported on Windows 11, then supported on Windows 11', 'then supported on Windows'],
+  ]) assert.equal(found(quote, body), true, `${name}: "${quote}" was not found in "${body}"`);
+  assert.equal(found('supported on Windows 11', 'unsupported on Windows 10, and supported on Windows 11'), true, 'the occurrence in a whole word was not tried');
+  // The second search, for a chain the first one leaves past the bound, takes no part of a word either.
+  assert.equal(anchorFound(['free plan', 'ten requests'], `free plan ${'x '.repeat(200)} unfree plan ten requests`), false);
+});
+
 function quoted(finding) {
   const dir = makePassingProject();
   corrupt(dir, PATHS.evidence, (t) => t.replace(
@@ -132,8 +164,6 @@ test('a long quote of few words is specific: the short-quote warning is about le
 test('a row citing an error-status capture is flagged', async () => {
   const dir = makePassingProject();
   corrupt(dir, (await import('../lib/corpus.mjs')).readCorpus(dir).captures.entries[0].file, (t) => t.replace('statusCode: 200', 'statusCode: 404'));
-  const { rebuildLedger } = await import('../lib/provenance.mjs');
-  rebuildLedger?.(dir);
   const findings = runCheck('citations', readCorpus(dir));
   assert.equal(findings.find((f) => f.rule === 'raw-error-status')?.severity, 'warn', JSON.stringify(findings));
 
@@ -198,8 +228,6 @@ test('invisible formatting characters are not part of the passage either', async
   const dir = makePassingProject();
   const capture = readCorpus(dir).captures.entries[0].file;
   corrupt(dir, capture, (t) => t.replace('The free plan allows', 'The free\u200B plan allows'));
-  const { rebuildLedger } = await import('../lib/provenance.mjs');
-  rebuildLedger?.(dir);
   const judged = quoted('Free tier limits. [quote: The free plan allows 10 requests per minute]');
   assert.deepEqual(judged.filter((f) => f.rule === 'quote-not-found').map((f) => f.detail), [],
     'a passage the capture holds word for word was refused over a character nobody can see');
@@ -786,6 +814,26 @@ test('ADR-0192: the citations check finds a quote whose capture came through the
     assert.equal(judged.find((f) => f.rule === 'quote-not-found'), undefined, `${name}: ${JSON.stringify(judged)}`);
     assert.ok(judged.some((f) => f.severity === 'pass' && /1 quote/.test(f.detail)), `${name}: counted as found`);
   }
+});
+
+// Fable's review, 2026-12-24, F-33 and F-60: what a quote that is not in its page's words is told.
+test('citations say of a quote inside a longer word that it is there, and fail one the page strikes through by a rule of its own', () => {
+  const said = 'Large operators must comply from 30 December 2025.';
+  const page = `## Application\n\n~~${said}~~ (postponed)\n\nLarge operators must comply from 30 December 2026, which is unavoidable.\n`;
+  const rules = (body, quote) => quotedToken(body, `A date. [quote: ${quote}]`).filter((f) => f.severity === 'fail');
+  const [cut] = rules(page, 'which is un ... avoidable');
+  assert.equal(cut?.rule, 'quote-not-found');
+  assert.match(cut.detail, /which is only inside a longer word or number in research\/raw\/.* - copy the passage from the capture/);
+  for (const quote of [said, 'operators must comply ... December 2025.', 'comply from 30 December 2025']) {
+    const [struck, ...more] = rules(page, quote);
+    assert.deepEqual([struck?.rule, more.length], ['quote-struck-through', 0], quote);
+    assert.match(struck.detail, /which is only in struck-through text in research\/raw\/.* - the page took those words back/);
+  }
+  for (const [name, body, quote] of [
+    ['the mark copied', page, `~~${said}~~ (postponed)`], ['the words stand elsewhere too', `${page}\n${said}\n`, said], ['what the page says now', page, 'comply from 30 December 2026'],
+    ['words between two struck spans', `~~Old.~~ ${said} ~~Older.~~\n`, said], ['a mark left open in another paragraph', `about ~~5 of them\n\n${said}\n\nand 6~~ more\n`, said],
+    ['ranges and an about', `10~20 of them, ~5 in all. ${said} And 30~40.\n`, said], ['a fence of tildes', `~~~\n${said}\n~~~\n`, said],
+  ]) assert.deepEqual(rules(body, quote), [], name);
 });
 
 // The floor reads the ruled text (ADR-0192 decision 1, ADR-0191). `quoteTooShort` measures

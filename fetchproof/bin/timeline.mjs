@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // bin/timeline.mjs - regenerate research/TIMELINE.md.
 
+import '../lib/require-node.mjs';
 import { parseFlags, refuseUnknownFlags, checkFlagValues, kitCommand, writeFailure } from '../lib/core.mjs';
 import { renderTimeline } from '../lib/timeline.mjs';
 import { isGatedOrRefuse } from '../lib/gate.mjs';

@@ -1,7 +1,7 @@
 # ADR-0224 — A map is judged by the rows the reader reads; the text still decides where the reader stops, and for the backup
 
 - **Date:** 2026-11-09
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-25, below (which rows need `--force`, what is kept, and which row holds a dimension)
 - **Area:** `fetchproof/lib/decompose.mjs` (`judgedRows`, and `decompose`'s refusal and backup)
 - **Prompted by:** the review of #441 (2026-11-06), "F01: other readers of the tables": decompose
   judged whether `MAP.md` "already holds judged rows" from the whole text; and, found while fixing it,
@@ -67,3 +67,32 @@ COVERED to `subtopic-coverage`. Measured on 2fe548f with a probe:
   the fenced rows in the CLI's output instead.
 - The reader learns to read whole a table it now names a `table-split` in: decision 2 narrows with
   it, by construction, and needs no change.
+
+## Amendment, 2026-12-25 - any row that is not as the kit seeds it needs `--force`, and whatever is written over is kept
+
+Judged was a Status of exactly COVERED, DISMISSED or GAP. A row added by hand, which the map asks for, was not, nor was a
+status with its citation in the cell, `COVERED (U-1)`, which the map's words invite. The second run the map suggests
+wrote over both and kept no copy (Fable's review, 2026-12-24, F-15).
+
+1. **A redraft needs `--force` over any row the reader reads that is not, whole, one a seed writes**: the checklist's, or
+   one of a recipe, the kit's or the run's, with Status and Covered by blank. So do rows below a place where the reader
+   stops. The refusal names them and comes before the first search. This takes the place of decisions 1 and 2.
+2. **Whatever a redraft writes over is kept** as `MAP.md.bak-<date>`: notes, the pages a run found, a judged table in a
+   fence. Only the scaffold's own map, as it was written, is not. This takes the place of decision 3. A draft nobody
+   touched is still redrawn without `--force`, whichever of the kit's recipes seeded it.
+3. **A universal dimension is held by the row with its ID, else by a row that names it in whole words of its own**
+   (F-69 of that review). `tos` was found in "photos" and `auth` in "author", and once D-4 was deleted a recipe's
+   "License and its obligations" held it. `access`, `cost`, `pricing`, `legal`, `stability`, `runtime` and `output` are any
+   topic's words, and hold none.
+
+The 45 corpora hold every dimension by its ID. A map written by hand, with no such ID, that named a dimension by one of
+those words alone now fails `dimension-omitted`; a row with the ID ends that.
+
+The freeze (ADR-0117) is lifted for the wider refusal by the owner's decision of 2026-12-24: everything the review found is
+fixed (`fetchproof-audit-rest-owner-decisions.md`).
+
+Rejected:
+
+- **More spellings of a status.** The next one would be written over again, and so would a row.
+- **A copy of a judged map alone.** What a run found, and paid for, stands in the others.
+- **Word limits round the old words.** "Cost" in a topic's own row would still hold a dimension.

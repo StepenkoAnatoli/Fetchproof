@@ -137,6 +137,18 @@ test('a row with more cells than its header is refused where GitHub shows its ID
   assert.match(inUnknown.problems[0].detail, /its Status is `the matrix drops them` on GitHub and `CLOSED` as the kit reads it/, inUnknown.problems[0].detail);
   const map = parseTable(text(HEADERS.subtopics, '| D-1 | Access | public | or not | COVERED | U-1 |'), HEADERS.subtopics);
   assert.deepEqual([map.rows[0].Status, map.problems.map((p) => p.kind)], ['COVERED', ['table-split']]);
+  // So too where GitHub shows the contract's Evidence, or the map's Covered by, without what a check takes from it: a word at
+  // all, the ids it cites, a reviewer's note. `| CLOSED | | E-01 |` passed, cited, over a cell GitHub shows empty (Fable's
+  // review, 2026-12-24, F-103).
+  for (const [row, shown] of [['| CLOSED | | E-01 |', 'empty on GitHub and ` | E-01`'], ['| CLOSED | E-01 | E-02 |', '`E-01` on GitHub and `E-01 | E-02`'],
+    ['| CLOSED | E-01 | [single-witness: x] |', '`E-01` on GitHub and `E-01 | [single-witness: x]`']]) {
+    const [problem, ...rest] = unknowns(`| U-1 | q | why ${row}`).problems;
+    assert.deepEqual([problem.kind, rest], ['table-split', []], row);
+    assert.ok(problem.detail.endsWith(`, so its Evidence is ${shown} as the kit reads it - write the | as \\|, or remove it if it is one too many`), problem.detail);
+  }
+  const covered = parseTable(text(HEADERS.subtopics, '| D-1 | Access | why | COVERED | U-1 | U-2 |'), HEADERS.subtopics);
+  assert.match(covered.problems[0]?.detail ?? '', /its Covered by is `U-1` on GitHub and `U-1 \| U-2` as the kit reads it/, JSON.stringify(covered.problems));
+  assert.deepEqual(unknowns('| U-1 | q | why | CLOSED | E-19 (pricing page | the free tier) |').problems.map((p) => p.kind), ['table-arity']);
   const moved = parseTable(text(['Unknown', 'ID', 'Why it blocks the build', 'Status', 'Evidence'], '| q | a | U-1 | why | CLOSED | E-01 |'), HEADERS.unknowns);
   assert.match(moved.problems[0]?.detail ?? '', /its ID is `a` on GitHub and `U-1` as the kit reads it/, JSON.stringify(moved.problems));
   // The evidence table has no Status and its ID stands left of Finding: the fold keeps Raw, as since 2026-09-27.
@@ -381,6 +393,21 @@ test('cacheDecision: a capture a row or an entry names in another spelling is on
   captures.byFile.set(twin.file, twin);
   assert.equal(ask([{ op: 'scrape', url: 'v', raw: twin.file }], [{ id: 'E-02', url: 'v', raw: twin.file }]), 'unrecorded',
     'a name that is another capture as written names that one');
+});
+
+// Fable's review, 2026-12-24, F-48: for each row whose capture is not there under that name, the key of every capture was worked
+// out again, and of every ledger entry: 3,000 rows over 3,000 captures took 22 s, and more passed the commit hook's watchdog.
+test('the captures and the ledger are read once for the spellings of all the rows that name none', () => {
+  const file = (i) => `research/raw/f-${i}.md`;
+  let read = 0;
+  const captures = { byFile: Object.assign(new Map([1, 2, 3].map((i) => [file(i), { file: file(i) }])), { keys() { read += 1; return Map.prototype.keys.call(this); } }) };
+  const entries = Object.assign([1, 2, 3].map((i) => ({ op: 'scrape', seq: i, raw: `Research/Raw/f-${i}.md` })), { flatMap(fn) { read += 1; return Array.prototype.flatMap.call(this, fn); } });
+  const ask = (raw) => corpusLib.misspelledCitation({ captures, ledger: { entries } }, { raw });
+  for (let i = 0; i < 50; i += 1) assert.equal(ask(`research/raw/gone-${i}.md`), null);
+  for (const i of [1, 2, 3]) assert.deepEqual(ask(`research/raw/F-${i}.md`), { cited: `research/raw/F-${i}.md`, file: file(i), named: `Research/Raw/f-${i}.md`, seq: i });
+  assert.equal(read, 2);
+  captures.byFile.set(file(4), { file: file(4) });
+  assert.equal(ask('research/raw/F-4.md')?.file, file(4), 'a capture that came since');
 });
 
 // Found 2026-11-10 by the writer of the fix for the phase-2 review of the remote route, F1: the key two spellings are
@@ -2440,12 +2467,12 @@ test('a second table GitHub shows with the columns of the one read is named, and
   assert.throws(() => appendRow(dir, PATHS.map, HEADERS.subtopics, ['D-10', 'x', 'y', 'GAP', '']), second(PATHS.map));
   for (const [rel, text] of files) assert.equal(readText(resolve(dir, rel)), text, `${rel} was written`);
 
-  // No wider than the harm: an empty second table holds no row no check reads, a table of other columns
-  // led by ID is another table, a copy a comment hides is hidden, and a header straight below the rows is
-  // one more row of the first table on GitHub. The row goes to the table the checks read.
+  // No wider than the harm: an empty second table holds no row no check reads, a table of something else
+  // that only cites ids is another table, a copy a comment hides is hidden, and a header straight below the
+  // rows is one more row of the first table on GitHub. The row goes to the table the checks read.
   for (const [shape, body] of [
     ['an empty second table', `${live}\n\n## Example\n\n${U_TABLE}`],
-    ['a table of other columns', `${live}\n\n## Decisions\n\n| ID | Decision | Status |\n|---|---|---|\n| D-1 | x | OPEN |`],
+    ['a table of something else', `${live}\n\n## Decisions\n\n| Decision | Rests on | Status |\n|---|---|---|\n| D-1 | U-1, E-01 | OPEN |`],
     ['a copy in a comment', `${live}\n\n<!-- the first contract\n${later}\n-->`],
     ['a header straight below the rows', `${live}\n${later}`],
   ]) {
@@ -2463,6 +2490,101 @@ test('a second table GitHub shows with the columns of the one read is named, and
   // 2026-11-10; the test of a footnote definition GitHub drops).
   const dropped = page(`${live}\n\n[^old]: Superseded.\n\n${padBy(4, later)}`);
   assert.deepEqual([tableHidden(dropped, HEADERS.unknowns)?.kind, tableHidden(dropped, HEADERS.unknowns)?.line], ['end', 9]);
+});
+
+// Fable's review, 2026-12-24, F-21: a second table was named only where it had the read one's columns to a name, so one with a
+// column more, or with the map's `Why it matters`, parked its OPEN rows where no check read them, and preflight passed.
+test('another table led by ID, with an id the table read lacks, or with a Status for one it holds, is named, and the writers refuse beside it', () => {
+  const table = (names, row) => [names, names.map(() => '---'), row].map((cells) => `| ${cells.join(' | ')} |`).join('\n');
+  const under = (header, id) => table(header, header.map((name, i) => (i ? 'x' : id)));
+  const needs = new Map([
+    [HEADERS.unknowns, 'holds no U-<number> that table lacks, and no Status column beside one it holds'],
+    [HEADERS.evidence, 'holds no E-<number> that table lacks'],
+    [HEADERS.subtopics, 'holds no D-<number> that table lacks, and no Status column beside one it holds'],
+  ]);
+  const named = (shape, header, body, line, read, why) => {
+    const text = page(body);
+    const found = parseTable(text, header);
+    assert.equal(found.line, read, shape);
+    assert.deepEqual(splits(found).map((p) => p.line), [line], `${shape}: ${JSON.stringify(found.problems)}`);
+    assert.ok(splits(found)[0].detail.endsWith(` heads another table beside the table at line ${read} that the checks read, ${why}, and GitHub shows `
+      + `both, but no check reads this one - move the rows meant for the table at line ${read} into it; a table of something else needs a first column `
+      + `that is not named ID and ${needs.get(header)}; a copy kept for the record goes in an HTML comment`), splits(found)[0].detail);
+    assert.equal(tableHidden(text, header)?.kind, 'second', shape);
+    return text;
+  };
+  const live = under(HEADERS.unknowns, 'U-1');
+  const lacks = (id) => `with the id ${id} in its first column, which that table lacks`;
+  const again = (id) => `with the id ${id} in its first column and a Status of its own`;
+  const text = named('a column more', HEADERS.unknowns, `${live}\n\n${under([...HEADERS.unknowns, 'Owner'], 'U-2')}`, 9, 5, lacks('U-2'));
+  assert.ok(refusal(text).startsWith('refusing to write to research/DISCOVERY.md: the table at line 9 is another table beside the table at line 5 that '
+    + `the checks read, ${lacks('U-2')}, and GitHub shows both, but no check reads it. A row written now would go to the table at line 5, and could `
+    + 'repeat an id the second one holds. Move the rows meant for the table at line 5 into it; '), refusal(text));
+  named('a copy under a name of the map', HEADERS.unknowns, `${live}\n\n${under(['ID', 'Unknown', 'Why it matters', 'Status', 'Evidence'], 'U-1')}`, 9, 5, again('U-1'));
+  for (const [lead, id] of [['ID', 'D-1'], ['**ID**', 'D-1'], ['ID', 'U-1']]) {
+    named(`led by ${lead}, of ${id}`, HEADERS.unknowns, `${live}\n\n${under([lead, 'Decision'], id)}`, 9, 5, 'its first column named ID as well');
+  }
+  // By its first column alone, however a cell or the column writes it, and above the table read as well as below it.
+  for (const id of ['U-2', '**U-2**', '`u-2`', '[U-2](#u-2)', 'U\u20112']) {
+    named(`by the id ${id}, below`, HEADERS.unknowns, `${live}\n\n${under(['Ref', 'Question'], id)}`, 9, 5, lacks('U-2'));
+    named(`by the id ${id}, above`, HEADERS.unknowns, `${under(['Ref', 'Question'], id)}\n\n${live}`, 5, 9, lacks('U-2'));
+  }
+  for (const status of ['Status', '**status**']) {
+    named(`by its ${status}, below`, HEADERS.unknowns, `${live}\n\n${under(['Ref', 'Question', status], 'U-1')}`, 9, 5, again('U-1'));
+    named(`by its ${status}, above`, HEADERS.unknowns, `${under(['Ref', 'Question', status], 'U-1')}\n\n${live}`, 5, 9, again('U-1'));
+  }
+  named('decisions, the second on a row the contract lacks', HEADERS.unknowns, `${live}\n\n${under(['Unknown', 'Decision'], 'U-1')}\n| U-2 | x |`, 9, 5, lacks('U-2'));
+  named('evidence', HEADERS.evidence, `${under(HEADERS.evidence, 'E-01')}\n\n${under(['Ref', 'Page'], 'E-02')}`, 9, 5, lacks('E-02'));
+  named('a map, a row more', HEADERS.subtopics, `${under(HEADERS.subtopics, 'D-1')}\n\n${under(['Ref', 'Dimension'], 'D-4')}`, 9, 5, lacks('D-4'));
+  named('a map, a row again', HEADERS.subtopics, `${under(HEADERS.subtopics, 'D-1')}\n\n${under(['Ref', 'Dimension', 'Status'], 'D-1')}`, 9, 5, again('D-1'));
+  // A table keyed by the ids the table read holds hides no row, and gives none a second Status. Ids another table owns, in the
+  // first column or a later one, are citations; a map's own are of the letters its rows use, so a standard's number is none; and
+  // a source list holds no ids of its own.
+  for (const [shape, header, body] of [
+    ...['U-1', '**U-1**', '`u-1`', '[U-1](#u-1)'].map((id) => [`decisions on ${id}`, HEADERS.unknowns, `${live}\n\n${under(['Unknown', 'Decision'], id)}`]),
+    ['decisions above the contract', HEADERS.unknowns, `${under(['Unknown', 'Decision'], 'U-1')}\n\n${live}`],
+    ['decisions on a row the contract writes in lower case', HEADERS.unknowns, `${under(HEADERS.unknowns, 'u-1')}\n\n${under(['Unknown', 'Decision'], 'U-1')}`],
+    ['evidence, which has no Status, beside one for its rows', HEADERS.evidence, `${under(HEADERS.evidence, 'E-01')}\n\n${under(['Row', 'Status'], 'E-01')}`],
+    ['a map beside notes on its rows', HEADERS.subtopics, `${under(HEADERS.subtopics, 'D-1')}\n\n${under(['Dimension', 'Note'], 'D-1')}`],
+    ['a contract beside evidence notes', HEADERS.unknowns, `${live}\n\n${under(['Row', 'Note', 'Status'], 'E-01')}`],
+    ['evidence beside an index of unknowns', HEADERS.evidence, `${under(HEADERS.evidence, 'E-01')}\n\n${under(['Unknown', 'Rows'], 'U-1')}`],
+    ['a map beside both', HEADERS.subtopics, `${under(HEADERS.subtopics, 'S-1')}\n\n${under(['Unknown', 'Rows'], 'U-1')}\n\n${under(['Row', 'Rows'], 'E-01')}`],
+    ['a map beside a table of standards', HEADERS.subtopics, `${under(HEADERS.subtopics, 'D-1')}\n\n${under(['Standard', 'What'], 'RFC-9110')}`],
+    ['words that hold an id', HEADERS.unknowns, `${live}\n\n${under(['Step', 'What'], 'Settle U-2 first')}`],
+    ['a source list', HEADERS.sources, `${under(HEADERS.sources, 'https://a.invalid/')}\n\n${under(['ID', 'Note'], 'U-1')}`],
+  ]) assert.deepEqual([splits(parseTable(page(body), header)), tableHidden(page(body), header)], [[], null], shape);
+});
+
+// Fable's review, 2026-12-24, F-46: a row's cells are kept by its column's name, so of two columns named Status the last was
+// judged: CLOSED, beside the OPEN a reader of the page meets first.
+test('a header that names twice a column the checks read is refused, and one that repeats another name is read', () => {
+  const twice = (name) => page(`| ID | Unknown | Why it blocks the build | Status | Evidence | ${name} | Notes |\n|---|---|---|---|---|---|---|\n| U-1 | q | w | OPEN | E-01 | CLOSED | x |`);
+  for (const name of ['Status', '**status**', 'Evidence']) {
+    const table = parseTable(twice(name), HEADERS.unknowns);
+    assert.deepEqual(splits(table).map((p) => p.line), [5], name);
+    assert.match(splits(table)[0].detail, /` names the column (Status|Evidence) twice, and GitHub shows both while a check reads one - keep one$/);
+    assert.match(refusal(twice(name)), /shown on GitHub with a header other than the one the kit reads - at line 5, .* names the column (Status|Evidence) twice/);
+  }
+  assert.deepEqual(parseTable(twice('Notes'), HEADERS.unknowns).problems, []);
+});
+
+// Fable's review, 2026-12-24, F-47: GitHub's file view takes the lines between a `---` on the first line and the next out of
+// the Markdown and shows their data (GitHub's blog, "Viewing YAML Metadata in your Documents"), so a CLOSED table there is no
+// contract a reader sees.
+test('a table in the front matter of a file is in doubt, and one below it is judged and written', () => {
+  const body = page(liveTable('CLOSED'));
+  const doubted = (text, last) => {
+    const [doubt, ...rest] = splits(parseTable(text, HEADERS.unknowns));
+    assert.deepEqual(rest, []);
+    assert.match(doubt.detail, new RegExp(`it stands between the \`---\` at line 1 and line ${last}, which GitHub's file view reads as front matter`));
+    assert.match(refusal(text), /Write a line above that first `---`, or take the table out of the block, then run again\.$/);
+  };
+  doubted(`---\ntitle: x\n\n${liveTable('CLOSED')}\n---\n\nshown\n`, 7);
+  doubted(`\uFEFF--- \ntitle: x\n...\n\n${liveTable('CLOSED')}\n---\n\nshown\n`, 8);
+  for (const front of ['---\ntitle: x\n---\n\n', '\uFEFF---\ntitle: x\n...\n\n', '---\n\n', 'A line.\n\n---\n']) {
+    const text = `${front}${body}`;
+    assert.deepEqual([statuses(text), splits(parseTable(text, HEADERS.unknowns)), tableHidden(text, HEADERS.unknowns)], [[['U-1', 'CLOSED']], [], null], JSON.stringify(front));
+  }
 });
 
 // F01's second-table residual with ADR-0203, decision 8: a second table a tag left open hides, which GitHub may show - the
@@ -5344,6 +5466,27 @@ test('sectionOf reads one heading\'s body and stops at the next heading of its l
   assert.doesNotMatch(sectionOf(text, 'Build intent'), /not this/);
 });
 
+// Fable's review, 2026-12-24, F-102: a Build intent inside a comment, which GitHub shows nobody, satisfied the gate.
+test('sectionOf reads a section as GitHub shows it: hidden, it is empty, and a heading in a code block ends none', () => {
+  const read = (text) => sectionOf(text, 'Build intent');
+  for (const [shape, text] of [
+    ['in a comment', '<!--\n## Build intent\n\nthe intent\n-->\n\nshown\n'],
+    ['its text in a comment', '## Build intent\n\n<!-- the intent -->\n\n## Unknowns\n'],
+    ['its text in a link definition', '## Build intent\n\n[//]: # (the intent)\n\n## Unknowns\n'],
+    ['its text in a footnote nothing refers to', '## Build intent\n\n[^1]: the intent\n\n## Unknowns\n'],
+    ['its heading in a code block', `${FENCE}\n## Build intent\n\nthe intent\n${FENCE}\n`],
+    ['its heading in an HTML block', '<details>\n## Build intent\nthe intent\n</details>\n'],
+  ]) {
+    assert.equal(read(text), '', shape);
+    assert.notEqual(sectionOf(text, 'Build intent', { shown: false }), '', shape);
+  }
+  assert.equal(read(`## Build intent\n\n${FENCE}sh\n# not a heading\n${FENCE}\n\nthe intent\n\n## Unknowns\n`), `${FENCE}sh\n# not a heading\n${FENCE}\n\nthe intent`);
+  for (const shown of ['<!-- a prompt -->\n\nthe intent', '<!-- a prompt --> the intent', 'the intent <!-- a note -->']) assert.equal(read(`## Build intent\n\n${shown}\n`), shown);
+  assert.equal(read('<details>\n\n## Build intent\n\nthe intent\n\n</details>\n'), 'the intent\n\n</details>');
+  // Between two thematic breaks, the first on the file's first line: what GitHub shows of it is not on record.
+  assert.equal(read('---\n\n## Build intent\n\nthe intent\n\n---\n'), 'the intent\n\n---');
+});
+
 test('citedIds finds every id in a free-text cell', () => {
   assert.deepEqual(citedIds('E-01: proven, see also U-2 and D-9'), ['E-01', 'U-2', 'D-9']);
 });
@@ -5377,6 +5520,9 @@ test('upsertRow replaces by first cell rather than growing a duplicate', () => {
   const rows = parseTable(readText(resolve(dir, PATHS.sources)), HEADERS.sources).rows;
   assert.equal(rows.length, 1);
   assert.equal(rows[0].Title, 'Better title');
+  // Two pages one letter case apart are two rows (Fable's review, 2026-12-24, F-104).
+  for (const url of ['https://x.invalid/Docs/A', 'https://x.invalid/docs/a']) upsertRow(dir, PATHS.sources, HEADERS.sources, [url, 'P', url, '2026-02-01', 'U-1']);
+  assert.deepEqual(parseTable(readText(resolve(dir, PATHS.sources)), HEADERS.sources).rows.map((row) => row.URL), ['https://x.invalid', 'https://x.invalid/Docs/A', 'https://x.invalid/docs/a']);
 });
 
 test('nextId continues the sequence it is shown', () => {
@@ -6327,6 +6473,71 @@ test('the kit\'s one rule for a file of the project: inside, out through a link,
   }
 });
 
+// Fable's review, 2026-12-24, F-20 and F-45: every file was decoded as UTF-8 whatever its bytes. An evidence table PowerShell had
+// saved as UTF-16 was written back by the next collection with a second table, its letters past ASCII gone for good; and a
+// contract that is CLOSED as UTF-8 and OPEN as UTF-16, which every editor shows, passed (ADR-0302).
+test('a document that is not UTF-8 text fails the gate by name, and every writer refuses it with its bytes left', async () => {
+  const [{ applyRequest }, { renderBrief }, { decompose, resolveTopic }, { scaffoldProject }, { runResearch }, { runCheck }] = await Promise.all(
+    ['requests', 'brief', 'decompose', 'scaffold', 'research-run', 'checks'].map((name) => import(`../lib/${name}.mjs`)));
+  const request = (dir) => applyRequest(dir, 'r-1', { fact: 'The rate limit', blocks: 'The design', urls: ['https://docs.example.com/limits'] }, 1);
+  const tables = (dir) => assertTablesWritable(dir);
+  // Refused before a search or a page is paid for.
+  const paid = () => assert.fail('a provider was asked');
+  const run = (dir) => runResearch(dir, { adapter: { name: 'stub', search: paid, runScrape: paid }, sleep: () => {} });
+  const writers = {
+    [PATHS.discovery]: [request, run],
+    [PATHS.plan]: [request, (dir) => { const { error, unreadable } = resolveTopic(dir); if (error) throw Object.assign(new Error(error), { code: unreadable && 'FILE_UNREADABLE' }); }],
+    [PATHS.evidence]: [tables, run, (dir) => appendRow(dir, PATHS.evidence, HEADERS.evidence, eCells('E-02'))],
+    [PATHS.sources]: [tables, (dir) => upsertRow(dir, PATHS.sources, HEADERS.sources, ['https://a.invalid/', 'P', 'T', '2026-11-08', 'U-1'])],
+    [PATHS.map]: [(dir) => decompose(dir, { topic: 'Fixture topic', adapter: {}, dryRun: true })],
+    [PATHS.brief]: [(dir) => renderBrief(dir, { force: true, corpus: readCorpus(dir) })],
+    '.gitignore': [(dir) => scaffoldProject(dir, { topic: 'Fixture topic' })],
+  };
+  const utf16 = (text) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')]);
+  // The last holds, past its mark, the table as UTF-8: what the old reading judged.
+  const damages = [[utf16, 0], [(text) => utf16(text).swap16(), 0], [(text) => Buffer.concat([utf16('<!--'), Buffer.from(text)]), 0],
+    [(text) => Buffer.from(`caf\u00e9\n${text}`, 'latin1'), 1], [(text) => Buffer.from(`${text.trimEnd()}\n\u0000`), 'last']];
+  const tree = (dir) => fs.readdirSync(dir, { recursive: true }).sort().filter((rel) => fs.statSync(path.join(dir, rel)).isFile())
+    .map((rel) => [rel, fs.readFileSync(path.join(dir, rel), 'latin1')]);
+  const dir = makePassingProject();
+  writeText(resolve(dir, '.gitignore'), 'node_modules/\n');
+  if (!readText(resolve(dir, PATHS.brief))) writeText(resolve(dir, PATHS.brief), '# Brief\n');
+  for (const [rel, writes] of Object.entries(writers)) {
+    const file = resolve(dir, rel);
+    const text = readText(file);
+    for (const [damage, at] of damages) {
+      fs.writeFileSync(file, damage(text));
+      const line = at === 'last' ? text.trimEnd().split('\n').length + 1 : at;
+      const what = line ? `is not UTF-8 text at line ${line}` : 'is saved as UTF-16';
+      const before = tree(dir);
+      for (const write of writes) {
+        assert.throws(() => write(dir), (err) => err.code === 'FILE_UNREADABLE' && err.message.endsWith(
+          ` ${what}, and the kit reads and writes UTF-8. Nothing was written to it; save it as UTF-8, then run again.`), `${rel}, ${what}`);
+      }
+      assert.deepEqual(tree(dir), before, `${rel}, ${what}: a file was written`);
+      if (rel === '.gitignore') continue;
+      const shape = runCheck('corpus-shape', readCorpus(dir, { sketches: false }));
+      assert.deepEqual(shape.filter((f) => f.severity === 'fail').map((f) => [f.rule, f.detail]),
+        [['file-encoding', `${rel}${line ? `:${line}` : ''} ${what}, and the kit reads UTF-8, so it was not read; save it as UTF-8`]]);
+      assert.throws(() => readCorpus(dir, { strict: true }), { code: 'FILE_UNREADABLE' });
+    }
+    writeText(file, text);
+  }
+  const plan = resolve(dir, PATHS.plan);
+  const written = readText(plan);
+  fs.writeFileSync(plan, utf16(written));
+  const ran = spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'research.mjs'), '--dry-run', '--transport', 'http-keyless', '--search-transport', 'http-keyless'],
+    { cwd: dir, env: { ...process.env, FETCHPROOF_CONFIG: path.join(dir, 'absent.json') }, encoding: 'utf8', windowsHide: true });
+  assert.deepEqual([ran.status, ran.stderr], [2, 'research/plan.json is saved as UTF-16, and the kit reads UTF-8 - nothing was collected. Save it as UTF-8, then run this again.\n']);
+  writeText(plan, written);
+  // UTF-8 with its mark, and a replacement character somebody wrote, are text: read, and written back as they stand.
+  const file = resolve(dir, PATHS.evidence);
+  writeText(file, `\uFEFF${readText(file).trimEnd()}\n\ncaf\u00e9 \uFFFD \u{1F600}\n`);
+  appendRow(dir, PATHS.evidence, HEADERS.evidence, eCells('E-02'));
+  assert.equal(readCorpus(dir).evidence.length, 2);
+  assert.ok(readText(file).startsWith('\uFEFF') && readText(file).endsWith('caf\u00e9 \uFFFD \u{1F600}\n'));
+});
+
 // Round 7 of the phase-2 review of the locks (2026-11-13), F3: a clone's link at the ledger, plan.json, kit.json or a
 // table, to a file outside the project, was read by every reader - preflight, the gate, handoff, doctor, research - and a
 // file that was no JSON had JSON.parse's reading of its first characters printed. A file of the corpus that is not the
@@ -6646,6 +6857,7 @@ test('every call that writes or removes a file is pinned, and each that can reac
   // name is refused outright (the corpus package collect-remote saves).
   const PINNED = {
     'bin/artifact.mjs (top) writeArtifact': [1, judged('leadsOut')],
+    'bin/artifact.mjs (top) writePartial': [1, judged('leadsOut')],
     'bin/collect-remote.mjs (top) usableOutDir': [1, OPERATOR],
     'bin/export-warc.mjs (top) writeBytes': [1, judged('leadsOut')],
     'bin/researcher-release.mjs main writeText': [1, OPERATOR],
@@ -6660,6 +6872,7 @@ test('every call that writes or removes a file is pinned, and each that can reac
     'lib/artifact-validator.mjs validateArtifact mkdtempSync': [1, TEMPORARY],
     'lib/artifact-validator.mjs validateArtifact removeTree': [1, TEMPORARY],
     'lib/artifact.mjs writeArtifact writeBytes': [1, HANDS],
+    'lib/artifact.mjs writePartial writeBytes': [1, HANDS],
     'lib/audit.mjs writeAudit writeJson': [1, judged('auditTarget')],
     'lib/audit.mjs writeAudit writeText': [1, judged('auditTarget')],
     'lib/audit.mjs zipAudit writeZip': [1, judged('auditTarget')],
@@ -6698,7 +6911,7 @@ test('every call that writes or removes a file is pinned, and each that can reac
     'lib/corpus.mjs appendRow appendChecked': [1, judged('ownPath')],
     'lib/corpus.mjs upsertRow appendChecked': [1, judged('ownPath')],
     'lib/corpus.mjs upsertRow writeText': [1, judged('ownPath')],
-    'lib/decompose.mjs decompose writeText': [1, judged('ownPath')],
+    'lib/decompose.mjs draftMap writeText': [1, judged('ownPath')],
     'lib/dispatch.mjs fetchCorpus mkdtempSync': [1, TEMPORARY],
     'lib/dispatch.mjs fetchCorpus usableOutDir': [3, OPERATOR],
     'lib/dispatch.mjs fetchCorpus writeBytes': [1, judged('isSymbolicLink')],
@@ -6752,7 +6965,6 @@ test('every call that writes or removes a file is pinned, and each that can reac
     'lib/provenance.mjs exclusive release': [1, HANDS],
     'lib/provenance.mjs leave leave': [1, HANDS],
     'lib/provenance.mjs leave removeLeftover': [1, HANDS],
-    'lib/provenance.mjs rebuildLedger writeText': [1, judged('ownPath')],
     'lib/provenance.mjs recordOverride appendLine': [1, judged('ownPath')],
     'lib/provenance.mjs recoverStaleLock createExclusive': [1, HANDS],
     'lib/provenance.mjs recoverStaleLock removeQuietly': [2, HANDS],

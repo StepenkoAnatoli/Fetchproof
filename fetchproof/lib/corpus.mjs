@@ -10,11 +10,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  PATHS, HEADERS, resolve, relative, exists, isDirectory, readText, readJson, readTextOrAbsent,
+  PATHS, HEADERS, resolve, relative, exists, isDirectory, readText, readJson, readTextOrAbsent, readDocument, readDocumentState,
   writeText, appendLine, listFiles, sha256File, ageInDays, hostOf, parseJson, urlKey, projectFile,
   leadsOut, leadsOutWords, leadsOutRefusal, ownPath, realPath, readFileState, fileUnreadable,
 } from './core.mjs';
 import { sketch } from './similarity.mjs';
+import { unlink } from './finding.mjs';
 import { parseJsonNoDuplicates } from './release/json.mjs';
 import { today } from './core.mjs';
 import { pathKey } from './artifact-zip.mjs';
@@ -2646,8 +2647,9 @@ function feedMarkdown(md, text, line, filter, from = 0, whole = [text, 0]) {
  * - `tables` every table GitHub makes, in file order: `line`, the 0-based line of its header;
  *   `gline`, the 1-based line of it as GitHub counts them, a carriage return alone ending one too;
  *   `text`, the header as GitHub read it, past the markers of the blocks holding it; `cr`,
- *   whether a carriage return alone ends a line in its header or delimiter row; and `rows`, how
- *   many lines GitHub reads as its rows below the delimiter row (F01's second-table residual).
+ *   whether a carriage return alone ends a line in its header or delimiter row; `rows`, how
+ *   many lines GitHub reads as its rows below the delimiter row (F01's second-table residual); and
+ *   `leads`, the text of the first cell of each.
  * - `uncertain` the first footnote reference whose label holds an entity name the kit cannot decode
  *   (`ENTITY`) - its 1-based `line`, the `ref` as written and the entity's `name` - or null.
  * - `doubtOf(i)` for a line i that a tag or a comment hides, `{ record, closer }` if GitHub may show
@@ -2693,6 +2695,7 @@ function feedMarkdown(md, text, line, filter, from = 0, whole = [text, 0]) {
  *   first batch of random pages).
  * - `endUnsure` the first of those that leaves the body in doubt, `{ record, line, why }`, so the end
  *   of the file and a table written there too - or null.
+ * - `defs` the 0-based lines of the link reference definitions, which GitHub writes as nothing.
  */
 export function hiddenLines(lines) {
   const n = lines.length;
@@ -2720,6 +2723,7 @@ export function hiddenLines(lines) {
   // the texts it reads then, each with the line every one of its lines stands at (`closePara`).
   const refs = new Set();
   const refmap = new Set();
+  const defs = new Set();
   const pending = [];
   let tip = null;
   let open = null;
@@ -3002,6 +3006,7 @@ export function hiddenLines(lines) {
   const closePara = (heading = false) => {
     const { labels, used } = parseRefDefs(tip.texts);
     for (const label of labels) refmap.add(label);
+    for (const k of tip.lines.slice(0, used)) defs.add(k);
     if (used < tip.texts.length) {
       pending.push({ text: tip.texts.slice(used).join('\n'), lines: tip.lines.slice(used), ...heldNow() });
       // Its `</svg>` closes what an earlier HTML block left open, past what the paragraph opened itself, in either
@@ -3114,7 +3119,7 @@ export function hiddenLines(lines) {
     rowCellTexts(tip.last, delimiter, heads).forEach((text, k) => pending.push({ text, lines: [tip.lastLine], cell: 'head',
       place: [tip.lastAt + heads[k][0], tip.lastAt + heads[k][1]], ...heldNow() }));
     const crIn = crInOf(tip.lastLine, line);
-    const made = { line: tip.lastLine, gline: tip.lastSeg + 1, text: tip.last, cr: Boolean(crIn), crIn, rows: 0 };
+    const made = { line: tip.lastLine, gline: tip.lastSeg + 1, text: tip.last, cr: Boolean(crIn), crIn, rows: 0, leads: [] };
     tables.push(made);
     tip = { type: 'table', line: tip.lastLine, cols: delimiter, rows: 1, nonEmpty: delimiter, made };
     return true;
@@ -3329,8 +3334,11 @@ export function hiddenLines(lines) {
         // A cell past the header's is dropped, and what it holds with it. The header's last column is the row's last
         // cell (`last`), past which GitHub writes no cell of its own.
         const bounds = [];
-        rowCellTexts(s.slice(fns, -1), tip.cols, bounds).forEach((text, k) => pending.push({ text, lines: [line], cell: 'row',
-          place: [segAt + fns + bounds[k][0], segAt + fns + bounds[k][1]], ...(k === tip.cols - 1 ? { last: true } : {}), ...heldNow() }));
+        rowCellTexts(s.slice(fns, -1), tip.cols, bounds).forEach((text, k) => {
+          if (k === 0) tip.made.leads.push(text);
+          pending.push({ text, lines: [line], cell: 'row',
+            place: [segAt + fns + bounds[k][0], segAt + fns + bounds[k][1]], ...(k === tip.cols - 1 ? { last: true } : {}), ...heldNow() });
+        });
         textSeg = true;
         return;
       } else {
@@ -3754,7 +3762,17 @@ export function hiddenLines(lines) {
     const after = first && (note[k].order > first.owner.order || (note[k] === first.owner && k > first.from));
     if (after && (firstCloser < 0 || sooner(k, firstCloser))) firstCloser = k;
   }
+  // The last line of the front matter, or -1: the lines from a `---` on the file's first to the next `---`, or, with none, the next
+  // `...`. GitHub's file view takes that block out of the Markdown and shows its data, so a table in it is one no check can
+  // judge (a record of kind 'front'; Fable's review, 2026-12-24, F-47). GitHub's Markdown API, which the frozen renders come
+  // from, reads none, and what GitHub shows of a block that is no YAML is not on record, so a table alone is judged by this.
+  let front = -1;
+  if (/^\uFEFF?---[ \t]*$/.test(lines[0] ?? '')) {
+    front = lines.findIndex((l, i) => i > 0 && /^---[ \t]*$/.test(l));
+    if (front < 0) front = lines.findIndex((l) => /^\.\.\.[ \t]*$/.test(l));
+  }
   const doubtOf = (i) => {
+    if (i < front) return { record: { kind: 'front', line: 1, end: front + 1 }, closer: -1 };
     const record = at[i];
     const u = unsure[i];
     if (u && (!record || record.kind === 'tag' || record.kind === 'comment')) return { record: u.record, closer: -1, after: u.line, why: u.why };
@@ -3778,7 +3796,7 @@ export function hiddenLines(lines) {
     if (wasRowOf[i] >= 0) return { why: 'row', table: wasRowOf[i] + 1 };
     return result ?? { why: 'paragraph' };
   });
-  return { at, open, tail, heads, rowOf, wasRowOf, firstRowOf, segs, endWhy, note, tables, uncertain, doubtOf, endUnsure: body.unsure ?? null, noteEnd };
+  return { at, open, tail, heads, rowOf, wasRowOf, firstRowOf, segs, endWhy, note, tables, uncertain, doubtOf, endUnsure: body.unsure ?? null, noteEnd, defs };
 }
 
 /**
@@ -3842,7 +3860,9 @@ function foldColumn(header, cells) {
  * `| U-01 | a | b | w | OPEN |  |` was judged OPEN, a Status GitHub shows as w. A row is judged by its
  * ID and its Status, so the reader refuses such a row, as a `table-split` hygiene fails, rather than
  * judge either by a cell GitHub does not show there. The fold's other cells, and the text past the
- * header's cells that it keeps, are read as before: a | in a Finding keeps its Raw cell (ADR-0244).
+ * header's cells that it keeps, are read as before: a | in a Finding keeps its Raw cell (ADR-0244). So is one that reads into
+ * the contract's Evidence or the map's Covered by what a check takes from it (`judgedIn`) and GitHub does not show there:
+ * `| CLOSED | | E-01 |` passed, cited, over an Evidence cell GitHub shows empty (Fable's review, 2026-12-24, F-103).
  */
 // The first code point GitHub shows otherwise than the kit reads it (`replacedChar`) in a row's ID or Status cell as the
 // kit reads it, `{ char, name }`, or null.
@@ -3855,10 +3875,16 @@ function oddCell(header, raw) {
   return null;
 }
 
+// What a check takes from the contract's Evidence and the map's Covered by: whether it holds a word, the ids it cites, and the
+// reviewer's notes in it.
+const judgedIn = (cell) => JSON.stringify([/[^\s|]/.test(cell), citedIds(stripReviewNotes(cell)), cell.match(REVIEW_NOTE)]);
+
 function unshownCell(header, raw, cells) {
   for (const [at, name] of header.entries()) {
     const key = name.trim().toLowerCase();
-    if ((key === 'id' || key === 'status') && cells[at] !== raw[at]) return { name: name.trim(), shown: raw[at], read: cells[at] };
+    const differs = key === 'id' || key === 'status' ? cells[at] !== raw[at]
+      : (key === 'evidence' || key === 'covered by') && judgedIn(cells[at]) !== judgedIn(raw[at]);
+    if (differs) return { name: name.trim(), shown: raw[at], read: cells[at] };
   }
   return null;
 }
@@ -4118,6 +4144,18 @@ function blockText(by, line, first) {
   return left !== '' && !left.startsWith('|');
 }
 
+// A cell's text as a person reads it, to compare a name or an id by: its emphasis, code and link syntax and what GitHub shows
+// as nothing dropped, any dash a hyphen.
+const plainCell = (text) => shownText(unlink(text)).replace(/[*_`~\p{Cf}]/gu, '').replace(/\p{Pd}/gu, '-').replace(/\s+/g, ' ').trim();
+
+// The letters of a table's ids: `U` in a contract, `E` in an evidence file, and in a map those its rows (`ids`) use, as a map's
+// may be any: a table of `RFC-9110` beside a map of `D-1` holds none of the map's.
+function idLetters(header, ids) {
+  if (header[1] === 'Unknown') return ['U'];
+  if (header[1] === 'Retrieved') return ['E'];
+  return [...new Set(ids.flatMap((id) => /^([A-Z]+)-\d+$/.exec(id)?.[1] ?? []))];
+}
+
 function readTable(text, header) {
   const out = { header: [...header], rows: [], problems: [], found: false, line: 0 };
   if (!text) return { out, lines: null, read: null };
@@ -4243,6 +4281,18 @@ function readTable(text, header) {
         text: lines[start].trim(),
       });
     }
+    // A column of this table's named twice: GitHub shows both, and a row's cells are kept by name, so the last was read alone,
+    // CLOSED beside an OPEN the first shows (Fable's review, 2026-12-24, F-46). A name no check reads may repeat.
+    const twice = header.find((name) => out.header.filter((held) => plainCell(held).toLowerCase() === name.toLowerCase()).length > 1);
+    if (twice) {
+      out.problems.push({
+        kind: 'table-split',
+        line: start + 1,
+        off: true,
+        detail: `\`${crFree(lines[start].trim()).slice(0, 40)}\` names the column ${twice} twice, and GitHub shows both while a check reads one - keep one`,
+        text: lines[start].trim(),
+      });
+    }
     // A table with this header that GitHub shows before this one - the body by line, then the
     // footnotes in their order - and that the header search passes over holds rows no check reads,
     // and a row written to this one could repeat an id it holds; one whose lines a carriage return
@@ -4273,9 +4323,12 @@ function readTable(text, header) {
     }
     // A second table with this one's columns that GitHub shows after it - the body by line, then the
     // footnotes in their order - holds rows no check reads: the gate judged the first only, and a row
-    // written to it could repeat an id the second holds (F01's second-table residual). The columns are
-    // compared, not the first one: the header search takes any table led by `ID`, and a contract or an
-    // evidence file may hold others. One with no row holds nothing unread; one a tag or a comment hides
+    // written to it could repeat an id the second holds (F01's second-table residual). So may one with a column renamed or
+    // added (`whyNamed`): led by `ID` as this one is, or, before it or after it, with an id in its first column that this one
+    // lacks, a row no check reads, or with one it holds and a Status of its own, a second state of that row. Only the same
+    // columns were asked for, and a second table of OPEN unknowns with one more column passed (Fable's review, 2026-12-24,
+    // F-21; ADR-0206, amended). Decisions keyed by this one's ids are another table, and so is one that cites them later on.
+    // One with no row holds nothing unread; one a tag or a comment hides
     // that GitHub may show cannot be judged, unless a table before it is named so already: decision 8
     // names the first in doubt, and its remedy settles the rest (ADR-0203; ADR-0206).
     const columns = new Set(out.header.map((name) => name.trim().toLowerCase()));
@@ -4283,27 +4336,51 @@ function readTable(text, header) {
       const names = cells.map((name) => name.trim().toLowerCase());
       return names.length === out.header.length && new Set(names).size === names.length && names.every((name) => columns.has(name));
     };
+    const byId = header[0] === 'ID';
+    const idOf = (lead) => plainCell(lead).toUpperCase();
+    const rowIds = new Set((made?.leads ?? []).map(idOf));
+    const letters = byId ? idLetters(header, [...rowIds]) : [];
+    const states = header.includes('Status');
+    // Why a table of other columns is named beside this one, or '' for one about something else.
+    const whyNamed = (names, leads) => {
+      const ids = leads.map(idOf).filter((id) => letters.includes(/^(.+)-\d+$/.exec(id)?.[1]));
+      const lacked = ids.find((id) => !rowIds.has(id));
+      if (lacked) return `with the id ${lacked} in its first column, which that table lacks`;
+      if (ids.length && states && names.includes('status')) return `with the id ${ids[0]} in its first column and a Status of its own`;
+      return byId && names[0] === 'id' ? 'its first column named ID as well' : '';
+    };
     let second = null;
     for (const t of read.tables) {
-      if (t.cr || !t.rows || t.line === start || earlier(place(t.line), place(start)) <= 0) continue;
+      if (t.cr || !t.rows || t.line === start) continue;
       if (second && earlier(place(t.line), place(second.line)) > 0) continue;
       const maybe = read.doubtOf(t.line);
       if (maybe ? done.doubt : hidden[t.line]) continue;
-      if (sameColumns(splitRow(t.text.trim()))) second = { line: t.line, maybe };
+      const names = splitRow(t.text.trim());
+      const after = earlier(place(t.line), place(start)) > 0;
+      // One led by `ID` before the table read is `unread` or `doubt`, above.
+      if (after ? sameColumns(names) : namesHeader(names, header)) { if (after) second = { line: t.line, maybe }; continue; }
+      const why = whyNamed(names.map((name) => plainCell(name).toLowerCase()), t.leads);
+      if (why) second = { line: t.line, maybe, why };
     }
     if (second) {
       const at = second.line + 1;
-      const head = `\`${lines[second.line].trim().slice(0, 40)}\` heads a second table with the columns of the table at line `
-        + `${start + 1} that the checks read`;
+      const { why } = second;
+      const head = `\`${lines[second.line].trim().slice(0, 40)}\` heads ${why ? 'another table beside' : 'a second table with the columns of'} the table at line `
+        + `${start + 1} that the checks read${why ? `, ${why}` : ''}`;
+      const other = why ? { why } : {};
+      const forms = letters.map((l) => `${l}-<number>`).join(' or ');
+      const move = why ? `move the rows meant for the table at line ${start + 1} into it; a table of something else needs a first column that is not named ID`
+        + `${forms && ` and holds no ${forms} that table lacks`}${forms && states ? ', and no Status column beside one it holds' : ''}; a copy kept for the `
+        + 'record goes in an HTML comment' : '';
       let detail;
       if (second.maybe) {
         const [reason, remedy] = doubtWords(second.maybe);
         detail = `${head}, and cannot be judged: ${reason}, so no check can tell whether GitHub shows it - ${remedy}`;
-        done.second = { line: at, table: start + 1, reason, remedy };
+        done.second = { line: at, table: start + 1, reason, remedy, ...other };
       } else {
-        detail = `${head}, and GitHub shows both, but no check reads this one - move its rows into the table at line `
-          + `${start + 1} and remove this header, or put the table in an HTML comment if it is a copy kept for the record`;
-        done.second = { line: at, table: start + 1 };
+        detail = `${head}, and GitHub shows both, but no check reads this one - ${move || `move its rows into the table at line `
+          + `${start + 1} and remove this header, or put the table in an HTML comment if it is a copy kept for the record`}`;
+        done.second = { line: at, table: start + 1, ...other, ...(why ? { move } : {}) };
       }
       out.problems.push({ kind: 'table-split', line: at, detail, text: lines[second.line].trim() });
     }
@@ -4641,7 +4718,8 @@ function readTable(text, header) {
         unshown: unshown.name,
         detail: `row ${codeSpan((raw[0] || line.trim()).slice(0, 40))} has ${raw.length} cells and its header ${out.header.length}: a | `
           + `inside a cell splits it, and GitHub shows the first ${out.header.length} and drops the rest, so its ${unshown.name} is `
-          + `${said(unshown.shown)} on GitHub and ${said(unshown.read)} as the kit reads it - write the | as \\|`,
+          + `${said(unshown.shown)} on GitHub and ${said(unshown.read)} as the kit reads it - write the | as \\|`
+          + (/^(id|status)$/i.test(unshown.name) ? '' : ', or remove it if it is one too many'),
         text: line.trim(),
       });
     } else if (repaired) {
@@ -5173,6 +5251,9 @@ export function rememberCapture(captures, entry, { rank = null, latest = false }
  * remedy (restore the ledger, or re-collect with --force), and the cache neither spends to
  * second-guess that remedy nor fetches a lost ledger's pages again once one new fetch starts a
  * ledger (ADR-0240). Without both arrays nothing is known of the record: the date decides.
+ *
+ * `uncited` on a hit is the other half: a fetch on record whose capture no row cites - a collector stopped between the two -
+ * for `collectOne` to write the row from the capture (ADR-0240, amended 2026-12-25).
  */
 export function cacheDecision(captures, url, { refreshDays = 30, force = false, now = new Date(), ledger = null, rows = null } = {}) {
   // The exact spelling first; failing that, the page under any spelling (`urlKey`).
@@ -5182,28 +5263,32 @@ export function cacheDecision(captures, url, { refreshDays = 30, force = false, 
   const age = ageInDays(entry.retrieved, now);
   if (age === null) return { hit: false, reason: 'undated', entry, age: null };
   if (refreshDays >= 0 && age > refreshDays) return { hit: false, reason: 'stale', entry, age };
-  if (Array.isArray(ledger) && Array.isArray(rows) && strayCapture(captures, entry.file, ledger, rows)) {
-    return { hit: false, reason: 'unrecorded', entry, age };
+  if (Array.isArray(ledger) && Array.isArray(rows) && !citedCapture(captures, entry.file, rows)) {
+    const fetched = ledger.filter((e) => e?.op === 'scrape').map((e) => e.raw);
+    return namesCapture(captures, entry.file, fetched) ? { hit: true, reason: 'fresh', entry, age, uncited: true }
+      : { hit: false, reason: 'unrecorded', entry, age };
   }
   return { hit: true, reason: 'fresh', entry, age };
 }
 
+/** Whether an evidence row cites the capture `file`: by its Raw cell, or an empty one by URL, as hygiene reads a row. */
+export function citedCapture(captures, file, rows) {
+  return namesCapture(captures, file, rows.map((row) => row?.raw || captures?.byUrl?.get(row?.url)?.file));
+}
+
 /**
- * No `scrape` entry names `file`, and no row cites it - by its Raw cell, or an empty one by URL, as
- * hygiene reads a row - in any spelling of it (ADR-0248). A name one `pathKey` apart is the file's
+ * Whether one of the paths `names` is the capture `file`, in any spelling of it (ADR-0248). A name one `pathKey` apart is the file's
  * on a machine that folds case, and preflight names the two spellings (`raw-spelling`); taken for a
  * stray, the capture's page was fetched again (ADR-0240's Consequences) for a record that was there.
  * As written first: that is how the collector names every capture, and it costs no key.
  */
-function strayCapture(captures, file, ledger, rows) {
-  if (ledger.some((e) => e?.op === 'scrape' && e.raw === file)) return false;
-  if (rows.some((row) => (row?.raw || captures?.byUrl?.get(row?.url)?.file) === file)) return false;
+function namesCapture(captures, file, names) {
+  if (names.includes(file)) return true;
   const key = spellingKey(file);
   // A name that is another capture as written names that one: a filesystem that keeps case apart
   // can hold both.
   const other = (name) => rawPath(name) !== file && Boolean(captures?.byFile?.has(rawPath(name)));
-  const names = (name) => Boolean(name) && spellingKey(name) === key && !other(name);
-  return !ledger.some((e) => e?.op === 'scrape' && names(e.raw)) && !rows.some((row) => names(row?.raw));
+  return names.some((name) => Boolean(name) && spellingKey(name) === key && !other(name));
 }
 
 // ---------------------------------------------------------------- ledger and logs
@@ -5255,7 +5340,7 @@ export function ledgerOf(text) {
 // An ISO 8601 UTC time as `nowIso` writes it - a date, `T`, hours, minutes and seconds, a fraction or
 // none, `Z` - on a day that exists: Date.parse reads 2026-02-30 as 2 March.
 const ISO_UTC_TIME = /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
-function isIsoTime(text) {
+export function isIsoTime(text) {
   const day = ISO_UTC_TIME.exec(text)?.[1];
   const time = day ? Date.parse(text) : NaN;
   return !Number.isNaN(time) && new Date(time).toISOString().slice(0, 10) === day;
@@ -5338,7 +5423,7 @@ function jsonKind(value) {
  * `corroboration` alone, and a reader that runs no check need not pay for one per capture -
  * handoff sketched every capture of the corpus for nothing (ADR-0220's Consequences).
  * `strict` is for a writer that renders the corpus into a file of its own - the audit: the contract, the tables, the map,
- * the brief, the plan, kit.json and the ledger are read through `readTextOrAbsent` (ADR-0252), and one that is there and
+ * the brief, the plan, kit.json and the ledger are read as a writer reads them (ADR-0252), and one that is there and
  * cannot be read refuses, FILE_UNREADABLE, where a reading another program refused was an empty table, judged and
  * written into an immutable audit (round 6 of the phase-2 review of the locks, 2026-11-13, F3). The captures are read as
  * `readCaptures` reads them, strict or not.
@@ -5356,13 +5441,16 @@ function jsonKind(value) {
  * outside (ADR-0076). Read through a clone's link, a file outside the project was the plan, the ledger or kit.json, and
  * the problems quoting JSON.parse's words printed its first characters (the phase-2 review of the locks, round 7,
  * 2026-11-13, F3); a loop at research/BRIEF.md was told to wait (C64-F2).
+ *
+ * And each but the two logs is a document (`readDocumentState`, ADR-0302): one that is not UTF-8 text is not read either,
+ * one problem, `file-encoding`, which corpus-shape blocks on, and `strict` refuses it.
  */
 export function readCorpus(root, { sketches = true, strict = false } = {}) {
   const at = (rel) => resolve(root, rel);
   const problems = [];
   let realRoot = null;
   try { realRoot = realPath(root); } catch { /* left to each judgement */ }
-  const outside = new Map();   // rel -> leadsOut's words, for a file never read
+  const outside = new Map();   // rel -> leadsOut's words, for a file never read, or a document's that is not UTF-8
   // For the snapshot's flags: the words of a file never read for leading out, and whether one that was not read is
   // something there that could not be read - which a file never read for leading out is not (round 8, F10).
   const outsideAt = (rel) => outside.get(rel) ?? null;
@@ -5377,11 +5465,16 @@ export function readCorpus(root, { sketches = true, strict = false } = {}) {
         detail: `${what} - the kit reads only the project's own files, so it was not read; ${fix}` });
       return null;
     }
-    if (!strict) return readText(at(rel));
-    const state = readFileState(at(rel), { retry: true });
+    const state = (rel === PATHS.ledger || rel === PATHS.overrides ? readFileState : readDocumentState)(at(rel), { retry: strict });
     if (state.text !== undefined) return state.text;
-    if (state.absent || state.notFile) return null;
-    throw fileUnreadable(at(rel), state);
+    if (strict && !state.absent && !state.notFile) throw fileUnreadable(at(rel), state);
+    if (state.encoding) {
+      const what = `${state.unreadable}, and the kit reads UTF-8`;
+      const fix = 'save it as UTF-8';
+      outside.set(rel, { what, fix, encoding: true });
+      problems.push({ kind: 'file-encoding', artifact: rel, file: rel, ...(state.line ? { line: state.line } : {}), detail: `${what}, so it was not read; ${fix}` });
+    }
+    return null;
   };
 
   const discoveryText = read(PATHS.discovery);
@@ -5508,10 +5601,7 @@ export function readCorpus(root, { sketches = true, strict = false } = {}) {
 
   const evidence = evidenceTable.rows
     .filter((r) => /^E-\d+$/i.test(r.ID ?? ''))
-    .map((r) => ({
-      id: r.ID, retrieved: r.Retrieved ?? '', type: (r.Type ?? '').trim().toUpperCase(),
-      url: r.URL ?? '', finding: r.Finding ?? '', raw: normalizeRawCell(r.Raw ?? ''), line: r.line,
-    }));
+    .map(evidenceRow);
 
   const subtopics = subtopicTable.rows
     .filter((r) => /^[A-Z]+-\d+$/i.test(r.ID ?? ''))
@@ -5547,10 +5637,14 @@ export function readCorpus(root, { sketches = true, strict = false } = {}) {
   // The override log, read once, as the rest of the corpus is (`read`): its records, and the lines that are none
   // (ADR-0236).
   const overrideLines = overrideLog(root, { text: read(PATHS.overrides) });
+  const intent = sectionOf(discoveryText, 'Build intent');
   return {
     root,
-    intent: sectionOf(discoveryText, 'Build intent'),
+    intent,
     intentHeading: /^#{1,6}\s+Build intent\s*$/mi.test(discoveryText ?? ''),
+    // The line of a Build intent the text holds and GitHub does not show (`sectionOf`), or 0.
+    intentHidden: !intent && sectionOf(discoveryText, 'Build intent', { shown: false })
+      ? discoveryText.split(/\r?\n/).findIndex((line) => /^#{1,6}\s+[*_`\s]*Build intent[*_`\s]*$/i.test(line)) + 1 : 0,
     discovery: { present: discoveryText !== null, text: discoveryText ?? '', table: unknownsTable },
     // Whether the evidence table travelled at all: the file, and a header row naming its columns.
     // `unreadable`: something stands at the path that could not be read as a file - a directory
@@ -5716,6 +5810,12 @@ export function spellingKey(text) {
   return pathKey(rawPath(text));
 }
 
+/** A row of the evidence table as every reader takes it, from the table `parseTable` read. */
+export const evidenceRow = (r) => ({
+  id: r.ID, retrieved: r.Retrieved ?? '', type: (r.Type ?? '').trim().toUpperCase(),
+  url: r.URL ?? '', finding: r.Finding ?? '', raw: normalizeRawCell(r.Raw ?? ''), line: r.line,
+});
+
 function normalizeRawCell(cell) {
   const text = String(cell ?? '').trim();
   if (!text || text === '-') return '';
@@ -5766,22 +5866,35 @@ export function nearMissIds(text) {
     .filter((m) => m.text !== m.id);
 }
 
-export function sectionOf(text, heading) {
+/**
+ * The body of the section `heading` heads: the lines below it to the next heading of its level or above, trimmed. Read as
+ * GitHub shows the text: a line in a code block, a comment, a tag left open or a dropped footnote heads and
+ * ends no section, and one with no line GitHub shows is empty - a Build intent inside a comment passed the gate (Fable's
+ * review, 2026-12-24, F-102). `shown: false` reads every line as text, for a caller that asks what a write would lose.
+ */
+export function sectionOf(text, heading, { shown = true } = {}) {
   if (!text) return '';
   const lines = String(text).split(/\r?\n/);
   const want = heading.trim().toLowerCase();
+  const { at, defs } = shown ? hiddenLines(lines) : { at: [], defs: new Set() };
+  // Whether GitHub shows anything of a line. What follows a comment's `-->` on its line is shown.
+  const shows = (line, i) => !defs.has(i) && Boolean(line.trim()) && !['tag', 'footnote'].includes(at[i]?.kind)
+    && (at[i]?.kind !== 'comment' || line.split('-->').slice(1).some((part) => part.split('<!--')[0].trim()));
   let depth = 0;
+  let some = false;
   const out = [];
-  for (const line of lines) {
-    const head = line.match(/^(#{1,6})\s+(.*)$/);
+  for (const [i, line] of lines.entries()) {
+    const head = at[i] ? null : line.match(/^(#{1,6})\s+(.*)$/);
     if (head) {
       const title = head[2].replace(/[*_`]/g, '').trim().toLowerCase();
       if (!depth && title === want) { depth = head[1].length; continue; }
       if (depth && head[1].length <= depth) break;
     }
-    if (depth) out.push(line);
+    if (!depth) continue;
+    out.push(line);
+    some ||= shows(line, i);
   }
-  return out.join('\n').trim();
+  return some ? out.join('\n').trim() : '';
 }
 
 /** The capture behind an evidence row. An empty Raw cell matches on the URL alone. */
@@ -5799,7 +5912,7 @@ export function captureOf(corpus, row) {
 export function traceOf(corpus, row) {
   const capture = captureOf(corpus, row);
   const wanted = row?.raw || capture?.file || '';
-  const named = recordedPaths(corpus.ledger.entries);
+  const named = recordedPaths(corpus.ledger.entries).paths;
   const entries = corpus.ledger.entries.filter((e, i) => {
     if (e.op === 'fail') return false;
     if (wanted && named[i] === wanted) return true;
@@ -5812,13 +5925,17 @@ export function traceOf(corpus, row) {
 
 const RECORDED_PATHS = new WeakMap();
 
-/** Each ledger entry's `raw` as `rawPath` reads it, by position: worked out once for a ledger read, not once a row. */
+/**
+ * Each ledger entry's `raw` as `rawPath` reads it, by position (`paths`), and the position of the last fetch recorded under
+ * each name, a failure's left out (`last`): worked out once for a ledger read, not once a row.
+ */
 function recordedPaths(entries) {
   const held = RECORDED_PATHS.get(entries);
-  if (held && held.length === entries.length) return held;
+  if (held?.paths.length === entries.length) return held;
   const paths = entries.map((e) => rawPath(e?.raw));
-  RECORDED_PATHS.set(entries, paths);
-  return paths;
+  const made = { paths, last: new Map(entries.flatMap((e, i) => (e?.op !== 'fail' && paths[i] ? [[paths[i], i]] : []))) };
+  RECORDED_PATHS.set(entries, made);
+  return made;
 }
 
 /** Why two paths one `spellingKey` apart are not one name, in the words every finding about them uses (ADR-0248). */
@@ -5839,9 +5956,22 @@ export const TWO_SPELLINGS = 'a filesystem that folds letter case (Windows, macO
  */
 export function misspelledCapture(captures, raw) {
   if (!raw || !captures?.byFile || captures.byFile.has(raw)) return null;
-  const key = spellingKey(raw);
-  for (const file of captures.byFile.keys()) if (spellingKey(file) === key) return file;
-  return null;
+  return bySpelling(captures.byFile, captures.byFile.size, () => [...captures.byFile.keys()].reverse()).get(spellingKey(raw)) ?? null;
+}
+
+const SPELLINGS = new WeakMap();
+
+/**
+ * Names by their `spellingKey`, the last of a key's winning, worked out once for what holds them (`owner`, while it holds
+ * `size`): worked out again for every row that names a capture that is not there, 3,000 rows over 3,000 captures took 22 s,
+ * and a few times as many the gate's whole time (Fable's review, 2026-12-24, F-48).
+ */
+function bySpelling(owner, size, names) {
+  const held = SPELLINGS.get(owner);
+  if (held?.size === size) return held.map;
+  const map = new Map(names().map((name) => [spellingKey(name), name]));
+  SPELLINGS.set(owner, { size, map });
+  return map;
 }
 
 /**
@@ -5857,12 +5987,10 @@ export function misspelledCitation(corpus, row) {
   const file = misspelledCapture(corpus.captures, row.raw);
   if (!file) return null;
   const entries = corpus.ledger?.entries ?? [];
-  const named = recordedPaths(entries);
-  const key = spellingKey(file);
-  const scrapes = entries.flatMap((e, i) => (e?.op !== 'fail' && named[i] ? [i] : []));
-  const at = scrapes.findLast((i) => named[i] === file) ?? scrapes.findLast((i) => named[i] === row.raw)
-    ?? scrapes.findLast((i) => spellingKey(named[i]) === key);
-  return { cited: row.raw, file, named: at === undefined ? file : named[at], seq: at === undefined ? null : (entries[at].seq ?? null) };
+  const { paths, last } = recordedPaths(entries);
+  const byPlace = () => [...last].sort(([, a], [, b]) => a - b).map(([name]) => name);
+  const at = last.get(file) ?? last.get(row.raw) ?? last.get(bySpelling(last, last.size, byPlace).get(spellingKey(file)));
+  return { cited: row.raw, file, named: at === undefined ? file : paths[at], seq: at === undefined ? null : (entries[at].seq ?? null) };
 }
 
 /**
@@ -6098,6 +6226,10 @@ const UNGLUE = {
   both: "write a backslash before the `:` after the `http`, `https` or `ftp` of each such address, or before the dot after its `www` where it has none",
 };
 function doubtWords({ record, closer, after, why }) {
+  if (record.kind === 'front') {
+    return [`it stands between the \`---\` at line 1 and line ${record.end}, which GitHub's file view reads as front matter and shows as data, not as Markdown`,
+      'write a line above that first `---`, or take the table out of the block'];
+  }
   const reader = record.markdown ? "GitHub's markdown rendering" : 'the browser';
   // Where a bare link runs into the raw HTML (`glued`), a backslash or a backtick written before its `<` is the link's,
   // and the escape or the code span left the table in doubt, and hidden on GitHub: the link is undone first, as the
@@ -6273,6 +6405,8 @@ function doubtWords({ record, closer, after, why }) {
  *   may - one a tag or a comment hides that GitHub may close earlier, with the `reason` and `remedy`
  *   of `doubtWords` - as no check reads its rows and a row written to the first could repeat an id it
  *   holds (`kind` 'second', with its `line` and the `table` read; F01's second-table residual, ADR-0206).
+ *   Also one of other columns, before the one read or after it, that `readTable` names (`why` and
+ *   `move`; ADR-0206, amended 2026-12-24).
  * - a later table the header search would take, which GitHub hides with a block never closed or inside
  *   an HTML block, or may hide, as the file may mean that one (`kind` 'later', with its `line`, the
  *   `table` read, the `reason` and `remedy`, and `maybe`; the reader gate's batch 2, ADR-0203);
@@ -6375,10 +6509,15 @@ function tableHiddenError(rel, hidden) {
   } else if (hidden.kind === 'second') {
     // A second table with the columns of the one read, which GitHub shows after it, or may (F01's second-table residual).
     const then = `A row written now would go to the table at line ${hidden.table}, and could repeat an id the second one holds. `;
+    const kind = hidden.why ? 'another table beside' : 'a second table with the columns of';
+    const why = hidden.why ? `, ${hidden.why},` : '';
     detail = hidden.reason
-      ? `the table at line ${hidden.line}, a second table with the columns of the table at line ${hidden.table} that the checks `
-        + `read, cannot be judged: ${hidden.reason}, so no check can tell whether GitHub shows it. ${then}`
+      ? `the table at line ${hidden.line}, ${kind} the table at line ${hidden.table} that the checks `
+        + `read${why || ','} cannot be judged: ${hidden.reason}, so no check can tell whether GitHub shows it. ${then}`
         + `${hidden.remedy[0].toUpperCase()}${hidden.remedy.slice(1)}, then run again.`
+      : hidden.why
+        ? `the table at line ${hidden.line} is ${kind} the table at line ${hidden.table} that the checks read${why} and GitHub shows both, but no `
+          + `check reads it. ${then}${hidden.move[0].toUpperCase()}${hidden.move.slice(1)}. Then run again.`
       : `the table at line ${hidden.line} is a second table with the columns of the table at line ${hidden.table} that the `
         + `checks read, and GitHub shows both, but no check reads the second one. ${then}Move its rows into the table at `
         + `line ${hidden.table} and remove its header, or put it in an HTML comment if it is a copy kept for the record, then `
@@ -6484,17 +6623,17 @@ function tableHiddenError(rel, hidden) {
 /**
  * Refuses, before a collection spends anything, when a row it records would be written where no
  * reader reads it (`tableHidden`, ADR-0204): by default its evidence and sources tables, else the
- * `[path, header]` pairs given. The writer refuses too, but only after the fetch, and the capture
- * it leaves with no row is a cache hit the next run never writes a row for.
+ * `[path, header]` pairs given. The writer refuses too, but only after the fetch, and leaves the
+ * page with no row until a later run writes it from the capture.
  */
 export function assertTablesWritable(root, tables = [[PATHS.evidence, HEADERS.evidence], [PATHS.sources, HEADERS.sources]]) {
-  // A table another program will not let this check read is refused too (`readTextOrAbsent`, ADR-0252):
+  // A table another program will not let this check read is refused too (`readDocument`, ADR-0252):
   // read as the empty text it passed, and the writer then wrote the file over with its one row. A caller
   // that has read the file already gives its text as a third element, so the check judges what it writes.
   // And a table that is not the project's own file is refused before it is read, `LINK_OUT` (`ownPath`, ADR-0270): read
   // through a clone's link, it passed, and the row was written to the file the link named once the page was paid for
   // (the phase-2 review of the locks, round 7, 2026-11-13, F1).
-  for (const [rel, header, text = readTextOrAbsent(ownPath(root, resolve(root, rel)), '')] of tables) {
+  for (const [rel, header, text = readDocument(ownPath(root, resolve(root, rel)), '')] of tables) {
     const hidden = tableHidden(text, header);
     if (hidden) throw tableHiddenError(rel, hidden);
   }
@@ -6523,7 +6662,8 @@ function escapedCells(header, cells) {
  * is waited on, a permission, a directory in its place - is refused, `FILE_UNREADABLE`, and nothing is
  * written (ADR-0252): read as the empty text, it held no table, and the file was written over with the
  * header and the one new row, the contract's build intent and every other row gone, then committed and
- * pushed by the collector (round 4 of the phase-2 review of the locks, 2026-11-10, F1). `text` is the
+ * pushed by the collector (round 4 of the phase-2 review of the locks, 2026-11-10, F1). So is one that is not UTF-8 text
+ * (`readDocument`, ADR-0302). `text` is the
  * file as the caller read it, so that the ids it numbered from and the row written come from one reading.
  * A table that is not the project's own file is refused, `LINK_OUT`, and nothing is written (`ownPath`, ADR-0270):
  * `writeText` writes through a link, and a clone's link at research/EVIDENCE.md had the row written to a file outside
@@ -6531,7 +6671,7 @@ function escapedCells(header, cells) {
  */
 export function appendRow(root, rel, header, cells, { text: given = null } = {}) {
   const file = ownPath(root, resolve(root, rel));
-  const text = given ?? readTextOrAbsent(file, '');
+  const text = given ?? readDocument(file, '');
   // Started below a fence or a comment never closed, the table was written inside it, read by
   // nothing, and its row numbered from the first id again on every run - E-01 cited by the
   // builder, then resolved to another page once the block was closed (review of #441).
@@ -6571,13 +6711,14 @@ function appendChecked(file, text, header, cells, table) {
 /**
  * Replace the row whose first cell matches, or append it when there is none. Its cells carry no
  * raw HTML (`escapedCells`); the key, a URL or an id, is matched as the writers write it, or as
- * given, as a row written before they escaped it holds it. A file that is there and cannot be read
+ * given, as a row written before they escaped it holds it, and in its own letter case: `/Docs/Page-A` and
+ * `/docs/page-a` are two pages, and one took the other's row (Fable's review, 2026-12-24, F-104). A file that is there and cannot be read
  * is refused, and nothing written, as `appendRow` refuses it (ADR-0252), and so is one that is not the project's own
  * file (`ownPath`, ADR-0270).
  */
 export function upsertRow(root, rel, header, cells) {
   const file = ownPath(root, resolve(root, rel));
-  const text = readTextOrAbsent(file, '');
+  const text = readDocument(file, '');
   const { table, hidden } = writeCheck(text, header);
   if (hidden) throw tableHiddenError(rel, hidden);
   const onDisk = table.found ? table.header : null;
@@ -6586,8 +6727,8 @@ export function upsertRow(root, rel, header, cells) {
   // The key is the canonical first column's value, matched in whichever position that
   // column occupies on disk.
   const keyAt = onDisk ? onDisk.findIndex((name) => name.trim().toLowerCase() === header[0].trim().toLowerCase()) : 0;
-  const keys = new Set([escaped[0], cells[0]].map((key) => String(key).trim().toLowerCase()));
-  const found = table.rows.find((r) => keys.has(String(r.cells[keyAt < 0 ? 0 : keyAt]).trim().toLowerCase()));
+  const keys = new Set([escaped[0], cells[0]].map((key) => String(key).trim()));
+  const found = table.rows.find((r) => keys.has(String(r.cells[keyAt < 0 ? 0 : keyAt]).trim()));
   if (!found) return appendChecked(file, text, header, cells, table);
   const lines = text.split(/\r?\n/);
   const row = tableRow(aligned);

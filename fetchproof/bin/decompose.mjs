@@ -4,10 +4,12 @@
 // Gathers material with the transport, so a BUILDER machine refuses it (exit 2).
 // It writes a checklist with statuses BLANK: the tool contains no judgment.
 
+import '../lib/require-node.mjs';
 import { parseFlags, refuseUnknownFlags, checkFlagValues, listFiles, writeFailure, NAMED_RUN_REFUSALS } from '../lib/core.mjs';
 import { collectionPolicy, collectionRefusal } from '../lib/machine.mjs';
 import { selectTransport, TRANSPORT_NAMES, SEARCH_PROVIDER_NAMES, unusedKeyNote } from '../lib/transport.mjs';
 import { decompose, searchSummary, resolveTopic, RECIPE_DIR } from '../lib/decompose.mjs';
+import { MOST_RESULTS } from '../lib/research-run.mjs';
 import { UNIVERSAL_DIMENSIONS } from '../lib/dimensions.mjs';
 import { internalRedirectsSetting, sendAccounting } from '../lib/runtime.mjs';
 import { printable, printableLine, printableLines, printsAsTyped } from '../lib/render.mjs';
@@ -20,7 +22,7 @@ refuseUnknownFlags(flags, ['help', 'topic', 'dry-run', 'force', 'limit', 'max-sc
 // made 1, so `--max-scrapes` with no value quietly paid for one page.
 checkFlagValues(flags, {
   topic: { line: true }, recipe: 'value', transport: 'value', 'search-transport': 'value',
-  limit: { int: true, min: 1 }, 'max-scrapes': { int: true, min: 0 },
+  limit: { int: true, min: 1, max: MOST_RESULTS }, 'max-scrapes': { int: true, min: 0 },
 });
 const root = process.cwd();
 // Auto-collect maps a new topic with this command, and is told how many searches that asked of a provider that may charge for one, as
@@ -57,15 +59,16 @@ if (flags.help || resolved?.error) {
 
   --topic <text>     the topic to decompose. Default: research/plan.json's topic;
                      a different one is refused (a different topic is a new project)
-  --recipe <name>    ADD domain dimensions on top of the universal set
+  --recipe <name>    ADD domain dimensions on top of the universal set: a recipe of the
+                     kit by its name, or a file of your own by its path (./mine.md)
   --recipes          list the recipes this kit ships
   --max-scrapes <n>  gather up to n pages while mapping (default 0 - search only);
                      the map shows the section headings of every captured page
-  --limit <n>        search results per query (default 8)
+  --limit <n>        search results per query (default 8, at most ${MOST_RESULTS})
   --dry-run          write the seeded map with no gathering; spend nothing.
                      A map already drafted is kept, never written over
-  --force            redraft over a map that already holds judged rows (the judged
-                     map is kept as MAP.md.bak-<date>)
+  --force            redraft over a map whose rows were added to, changed or judged.
+                     Whatever a redraft writes over is kept as MAP.md.bak-<date>
   --transport <name> ${TRANSPORT_NAMES.join(' | ')}
   --search-transport <name>
                      ${SEARCH_PROVIDER_NAMES.join(' | ')} - the SEARCH side only.
@@ -205,7 +208,7 @@ if (!result.written) {
 // same after an outage as after a good run - which is the defect this line exists for.
 const searched = searchSummary(result);
 if (searched) process.stderr.write(`${searched}\n`);
-if (result.backup) process.stdout.write(`the judged map it replaced is kept as ${result.backup}\n`);
+if (result.backup) process.stdout.write(`the map it replaced is kept as ${result.backup}\n`);
 
 process.stdout.write(`
 wrote ${result.file}: ${result.rows} rows (${result.universal} universal${result.added ? ` + ${result.added} from recipe ${printableLine(result.recipe)}` : ''}), ${result.material} candidate pages${result.outlines ? `, ${result.outlines} page outline${result.outlines === 1 ? '' : 's'} shown` : ''}.

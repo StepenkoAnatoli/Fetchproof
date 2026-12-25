@@ -246,12 +246,13 @@ export function createAutoCollect({
    * link at a file of a builder's request (`refuseRequestLinks`) - waits the same way: it is the collector's corpus, and
    * refused for good, every queued request was refused on it. Its row names the step that ends it (`waitingOn`), and ends
    * "until then" (`untilOf`): it ended "until a check can read it", which no wait brings, under a step that a run is no
-   * part of - the kit's "then run again" (the phase-2 review of the locks, round 8, 2026-11-15, F9; round 9, F8).
+   * part of - the kit's "then run again" (the phase-2 review of the locks, round 8, 2026-11-15, F9; round 9, F8). So does
+   * a document that is not UTF-8 text (`readDocument`, ADR-0302): each refusal that names its step (`fix`).
    */
   const unreadableOf = (top, err) => `${relTo(top, err.file)} ${err.unreadable}`;
-  const waitingOn = (top, err) => (err?.code === 'LINK_OUT' && err.fix
+  const waitingOn = (top, err) => (err?.fix
     ? `${unreadableOf(top, err)} - ${String(err.fix).replace(/, then run again$/, '')}` : unreadableOf(top, err));
-  const untilOf = (err) => (err?.code === 'LINK_OUT' && err.fix ? 'until then' : undefined);
+  const untilOf = (err) => (err?.fix ? 'until then' : undefined);
   const waits = (err) => err?.code === 'FILE_UNREADABLE' || err?.code === 'LINK_OUT';
   const firstLine = (err) => String(err?.message ?? err).split('\n')[0];
   // What the cycle under way gives its git and the kit's commands (`repositoryOf`).
@@ -1145,7 +1146,9 @@ export function createAutoCollect({
   }
 
   /**
-   * One pass. `force` runs it while the mode is off (the panel's "Check now").
+   * One pass. While the mode is off none runs but for `force` (the panel's "Check now"), and that one pulls, so that the list
+   * is the builders' present one, and stops there: it pulled, collected, committed and pushed, with collecting switched off
+   * (Fable's review, 2026-12-24, F-35; ADR-0148, amended).
    *
    * A meter the kit cannot read starts nothing, and the note says why (the phase-2 review of the
    * locks, 2026-11-09, F2): read as the defaults, it made every result this collector had written
@@ -1155,7 +1158,8 @@ export function createAutoCollect({
     if (busy) return status();
     const state = readAutoCollect(env);
     if (state.problem) { note(state.problem); return status(); }
-    if (state.settings.mode === 'off' && !force) return status();
+    const off = state.settings.mode === 'off';
+    if (off && !force) return status();
     const why = blocked();
     if (why) { note(why); return status(); }
     if (!mutex.take('auto-collect')) { note('another run holds the project; this check waits for the next one'); return status(); }
@@ -1174,6 +1178,7 @@ export function createAutoCollect({
       const heldTopic = repository.names.length ? NAMED_REPOSITORY(repository.names) : '';
       const pulled = await git(['pull', '--ff-only'], top);
       if (pulled.code !== 0) note(`git pull did not run cleanly (${gitReason(pulled.output)}); collection blocked until synchronization succeeds`);
+      if (off) return status();
       const requests = pulled.code === 0 ? listRequests(dir) : [];
       const searchers = paidSearchers(cycleEnv);
 

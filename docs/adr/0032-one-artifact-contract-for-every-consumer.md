@@ -1,7 +1,7 @@
 # ADR-0032 — One artifact contract, and authorization is derived rather than asserted
 
 - **Date:** 2026-09-21
-- **Status:** accepted; amended by ADR-0074 (who reviewed is declared, format 1.1.0), ADR-0208
+- **Status:** accepted; amended by ADR-0301 (which files a package holds, and a page that prints a key's shape), by ADR-0074 (who reviewed is declared, format 1.1.0), ADR-0208
   (2026-11-08: unrewritten means the same letters and digits, not the same bytes) and ADR-0221
   (2026-11-08: the empty `env` keeps out the packaging shell's overrides, not the machine's policy)
 - **Area:** delivery, packaging, authorization, provenance

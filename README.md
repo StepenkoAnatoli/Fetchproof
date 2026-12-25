@@ -170,7 +170,7 @@ bound or more, and names the value to set (ADR-0220).
 
 | | Needed for | Notes |
 |---|---|---|
-| Node 22.22.1+ or 24.13.1+ | everything | Node 22, 24 and 26 are each tested on every commit; 22.13.0 to 22.22.0 and 24.0.0 to 24.13.0 decode windows-1252 pages as Latin-1 (ADR-0159), and `doctor` says so |
+| Node 22.22.1+ or 24.13.1+ | everything | Node 22, 24 and 26 are each tested on every commit; 22.13.0 to 22.22.0 and 24.0.0 to 24.13.0 decode windows-1252 pages as Latin-1 (ADR-0159), and `doctor` says so. On Node 16 to 20.11 every command stops and names the one it needs |
 | Git | everything | projects are git repositories; the commit gate is a git hook |
 | Python 3.11+ | the test suite only | the cross-language conformance runners; without it the suite blocks rather than passing |
 | Firecrawl CLI 1.25.3 and a Firecrawl account | metered collection | `npm install -g firecrawl-cli@1.25.3`, then `firecrawl login`. Free tier: 1,000 credits a month, no card |
@@ -377,16 +377,19 @@ one is fetched and paid for again where the plan names its page in `urls` or a s
 again, and gets a new evidence row: preflight then fails a `CLOSED` unknown that still rests on an
 old row with no quote the new capture holds. A search is not cached: it runs on every run, unless
 every unknown its `why` names is `CLOSED`, and where Firecrawl answers it, each run pays for it.
-Once a search is skipped, a run no longer reaches the pages it alone found: to re-collect one, put
-its URL into `urls`, with the `type` its row has. A run that leaves pages over its budget, or a
-search with no answer, names the command for them; a search it cannot ask as written it names apart,
-to be reworded in the plan. `--status` shows how many pages a run may take and what the corpus
-holds; `doctor` shows the Firecrawl balance.
+A run asks 20 searches at most, or as many as the plan's `maxSearches` says, up to 50. Once a search
+is skipped, a run no longer reaches the pages it alone found: to re-collect one, put its URL into
+`urls`, with the `type` its row has. A run that leaves pages over its budget, searches over that cap
+or a search with no answer, names the command for them; a search it cannot ask as written it names apart,
+to be reworded in the plan. `--status` shows how many pages and searches a run may take and what the
+corpus holds; `doctor` shows the Firecrawl balance.
 
 **5. Review the findings.** Rewrite each auto-extracted `Finding` cell in
 `research/EVIDENCE.md` into the claim the page supports. Where a claim rests on one
 sentence, add `[quote: the sentence]`, copied word for word; the gate checks the sentence
-is really in the capture. A fact that is genuinely unreachable gets the status
+is really in the capture. That proves the words are there, not that they support the claim or
+still hold: a heading above them can say "Removed in 5.0", and an ellipsis in the quote can skip
+the condition. Read what stands around them. A fact that is genuinely unreachable gets the status
 `KNOWN-UNKNOWN` and a day-one verification step, never silence.
 
 **6. Ask the gate.**
@@ -602,7 +605,7 @@ still holds - re-read it anyway. A reopen says why, and for a lost quote it name
 from the ledger (a transport change, a partial capture, a conversion change); that drift
 attribution is a heuristic whose accuracy is unmeasured, since no real refresh has yet lost a
 quote. A re-check that finds a cited page gone (HTTP 404 or 410) fails with `cites-gone-page`
-until the claim is re-researched or its row's Finding records the status.
+until the page is fetched again, the claim is re-researched, or its row's Finding records the status.
 
 A builder who finds a fact missing reports which one and lets the collector fetch it. A
 page fetched by hand is not evidence in this kit.
@@ -689,8 +692,10 @@ website. To collect, nothing is installed; the review in step 5 needs the kit.
 
 1. **Fork** this repository, open the fork's **Actions** tab, and enable workflows.
 2. **Get a Firecrawl key** at [firecrawl.dev](https://www.firecrawl.dev).
-3. **Put the key where only the collector can read it.** In the fork: **Settings** →
-   **Environments** → **New environment** named `research-collection`. Add the secret
+3. **Put the key in an environment of its own.** In the fork: **Settings** →
+   **Environments** → **New environment** named `research-collection`. Under **Deployment
+   branches and tags** choose **Selected branches and tags** and add `main`: any workflow file
+   on a branch the environment admits can name it and read the key. Add the secret
    `FIRECRAWL_API_KEY` and the variable `FETCHPROOF_COLLECTION_ENV` with the value
    `research-collection`. Both are needed: the variable proves the environment exists,
    because GitHub silently creates an empty one when a workflow names a missing name.
@@ -699,7 +704,8 @@ website. To collect, nothing is installed; the review in step 5 needs the kit.
 4. **Run a collection.** **Actions** → **collect** → **Run workflow**. Type the topic and
    start small: `max_pages: 1` and `depth: probe` costs about three credits, and one more for
    each page of a PDF if the page is one. Download the ZIP under **Artifacts** when it finishes:
-   the collector keeps it 7 days.
+   the collector keeps it 7 days. A run that stopped after it had collected pages offers them as
+   `fetchproof-partial-<id>` instead: files to look at, not a package.
 5. **Read `README-FIRST.md`** in the ZIP inside it. It says the corpus is collected and the review
    is required. That is the correct result: the three review steps remain, and the agent does
    them, on a machine with the kit installed ([Install](#install), step 1), then packages the
@@ -730,6 +736,10 @@ In PowerShell the line is `$env:FETCHPROOF_GITHUB_TOKEN = Read-Host`, and in `cm
 node "$HOME/.agents/fetchproof/bin/collect-remote.mjs" --repository OWNER/REPO --topic "<topic>" --max-pages 5 --json
 ```
 
+It waits up to 50 minutes, more than the collector's jobs are given. The run's number is on
+stderr before that: if your shell stops the command sooner, `--run-id <n>` picks that run up
+instead of dispatching another.
+
 | Exit | Meaning |
 |---|---|
 | 0 | collected and valid; still does not authorize building |
@@ -739,7 +749,8 @@ node "$HOME/.agents/fetchproof/bin/collect-remote.mjs" --repository OWNER/REPO -
 | 4 | still running when the wait ran out; `--run-id <n>` picks it up again |
 
 **Privacy.** The topic never appears in a run name or an artifact name. It does appear in
-the job log, which anyone signed in to GitHub can read on a public repository. To research
+the job log, which anyone signed in to GitHub can read on a public repository, and the summary on
+the run's page names the host of each page collected. To research
 something you would not publish, collect locally, or use a private repository on GitHub Pro, Team
 or Enterprise: on GitHub Free a private repository has no environments, which the collector takes
 its key from, and a fork of a public repository stays public. The details,
@@ -756,7 +767,7 @@ Every command runs from inside the project folder. The main ones:
 | `new-project.mjs <dir> --topic "..."` | scaffold a project (`--kit` to spell the kit path portably) |
 | `decompose.mjs` | draft the subtopic map, seeded with the universal checklist (`--dry-run` spends nothing) |
 | `research.mjs` | collect the plan (`--dry-run`, `--status`, `--depth`, `--refresh-days`, `--force`, `--transport`, `--search-transport`, `--fallback`, `--witness`) |
-| `preflight.mjs` | the gate (`--checks`, `--check <name>`, `--strict`, `--json`) |
+| `preflight.mjs` | the gate (`--checks`, `--strict`, `--json`; `--check <name>` runs one part of it and says `PARTIAL`, never `PASS`) |
 | `brief.mjs` | write the handoff brief |
 | `handoff.mjs` | on a builder: did the corpus arrive whole? |
 | `audit.mjs` | one pasteable snapshot of a passing corpus (`--zip`) |
@@ -774,7 +785,9 @@ The full table, including the release-evidence validators and the artifact forma
 
 **Reading a verdict.** `preflight` exits 0 on `PASS` and 1 on `FAIL`, with or without
 `--json`, and 2 when it is called wrongly, such as with an option or a check name it does not
-know. A folder holding none of the four gate markers is not gated, and preflight exits 0 there
+know. A run of some of the checks (`--check`) is not a verdict: it says `PARTIAL`, with
+`"pass": false` and `"partial": true` in the JSON, and exits 0 when none of those checks failed
+(ADR-0153). A folder holding none of the four gate markers is not gated, and preflight exits 0 there
 too; with `--json` it says `"pass": false`, because nothing was judged and no permission to
 build was established. A gate marker it cannot look at - a `research/` this user may not search,
 an I/O error - is not "none": preflight names the folder, the marker and the error on stderr,

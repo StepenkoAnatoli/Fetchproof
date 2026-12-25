@@ -183,6 +183,24 @@ test('a daily page meter the kit cannot read is never written over: every writer
   }
 });
 
+// The review from six points of view (2026-12-24), F-9's class, left over by its fix: with a file named ~/.agents, Linux and macOS answer ENOTDIR
+// for the meter in it and Windows ENOENT, and only the second was no meter; the first was a meter another program holds.
+test('a daily page meter whose path runs through a file is no meter yet: it reads as the defaults on every system', () => {
+  const home = tempDir('fp-meter-through-');
+  writeText(path.join(home, 'agents'), 'a file\n');
+  const env = { HOME: home, USERPROFILE: home, APPDATA: home, FETCHPROOF_CONFIG: path.join(home, 'agents', 'config.json') };
+  const defaults = readAutoCollect(env);
+  assertEqual(defaults.problem, '', 'as this platform answers it');
+  const real = fs.statSync;
+  fs.statSync = function notAFolder(p, ...rest) {
+    if (path.resolve(String(p)) === path.resolve(autoCollectPath(env))) throw Object.assign(new Error('ENOTDIR: not a directory'), { code: 'ENOTDIR' });
+    return real.call(this, p, ...rest);
+  };
+  let read;
+  try { read = readAutoCollect(env); } finally { fs.statSync = real; }
+  assertEqual(JSON.stringify(read), JSON.stringify(defaults), 'as Linux and macOS answer it');
+});
+
 // Round 3 of the phase-2 review of the locks and the daily page meter (2026-11-10), F2: the fix above refused a
 // meter that is not one JSON object, and a field of one that the kit never writes was still read as that
 // field's default and saved by the next write. A cap the operator lowered by hand and typed as text came back

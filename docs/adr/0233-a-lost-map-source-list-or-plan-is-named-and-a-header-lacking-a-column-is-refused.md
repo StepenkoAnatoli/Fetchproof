@@ -1,6 +1,6 @@
 # ADR-0233 — A map or a source list that is there and unread is named, a lost plan fails, and a writer refuses a header that lacks a column
 
-- **Date:** 2026-11-09
+- **Date:** 2026-11-09 (amended 2026-12-24, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/checks.mjs` (`subtopic-coverage` and `corpus-shape`, through
   `unreadTable`), `fetchproof/lib/corpus.mjs` (`readCorpus`: the snapshot's `map.unreadable`,
@@ -143,3 +143,19 @@ Measured on `04f91ef` with a probe (2026-11-09), from the passing fixture:
 - A check, the handoff or the derived state comes to read the source list: its loss then blocks.
 - A row whose header lacks `Raw` is found judged by a capture it was not read from: name the header
   in the reader.
+
+## Amendment, 2026-12-24 - a header that names one of its columns twice
+
+A contract whose header named Status twice was shown by GitHub with both columns, and the kit read the last alone, as a
+row's cells are kept by name: CLOSED beside an OPEN the page shows first (Fable's review, 2026-12-24, F-46). A name of the
+read table's own columns that stands twice in its header is now a `table-split` at the header's line, "names the column
+Status twice, and GitHub shows both while a check reads one - keep one", and the writers refuse the table. A column no
+check reads may stand twice.
+
+A header that lacks a column needs no new rule. Without Status the contract fails already, each row with a blank status, and
+the map each row as a GAP.
+
+The freeze (ADR-0117) is lifted for it by the owner's decision of 2026-12-24: everything the review found is fixed
+(`fetchproof-audit-rest-owner-decisions.md`).
+
+Rejected: reading the first of the two. The other is shown as well, and only the author knows which one is meant.

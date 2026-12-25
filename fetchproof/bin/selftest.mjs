@@ -6,6 +6,7 @@
 // is a stop-the-line event, and the cwd is printed with it because some tests are
 // cwd-sensitive and a red without a cwd is a failure that cannot be localised.
 
+import '../lib/require-node.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseFlags, listFiles, readText, refuseUnknownFlags, checkFlagValues, exists, kitCommand, tolerateClosedStdout, tempFreeSpace, exitAfterFlush, removeTree, PATHSPEC_SWITCHES } from '../lib/core.mjs';
@@ -40,7 +41,7 @@ Every test runs offline: no key, no credits, no network. The run has a scratch h
 // The README states Node 22.22.1+ or 24.13.1+ (ADR-0159). Below major 22 (`checkNode`) these
 // commands refuse by name, exit 3 (`requireRuntime`): artifact, collect-remote, disclosure and
 // mcp-server; doctor fails any Node below the stated floor (`nodeLine`), and the other commands
-// do not check. This comment said every command refused (independent audit 2026-11-04,
+// refuse one that cannot run the kit at all (`require-node.mjs`). This comment said every command refused (independent audit 2026-11-04,
 // section 14, item 30; ADR-0230). Nor did the suite refuse, until this check: on Node 20 it
 // ran, and 28 tests went red, each carrying the same "this kit needs 22 or newer" where one
 // refusal up front would do (break-test 2026-10-02). Exit 2: misuse, not a red suite, as for a

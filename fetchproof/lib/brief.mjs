@@ -4,8 +4,9 @@
 // the judged sections' prompts, FROM this definition and lib/audit.mjs reads the judged
 // sections through it, so the writer and its readers cannot drift.
 
-import { PATHS, resolve, readTextOrAbsent, writeText, today, documentCommand, sha256, foldLineEndings, keepBackup, ownPath } from './core.mjs';
+import { PATHS, resolve, readDocument, writeText, today, documentCommand, sha256, foldLineEndings, keepBackup, ownPath } from './core.mjs';
 import { readCorpus, sectionOf, claimOf, captureOf, escapeAnywhere, escapeAroundCode, escapeLine } from './corpus.mjs';
+import { unlink } from './finding.mjs';
 import { readPrior, onDiskOf, unrecordedDetail } from './prior.mjs';
 import { renderGateWarnings, printsInCommand } from './render.mjs';
 
@@ -93,7 +94,8 @@ export function briefState(text) {
   if (body.includes('_Auto-drafted')) {
     return JUDGED_SECTIONS.every((key) => judgedSection(body, key).answered) ? 'authored' : 'draft';
   }
-  const hasHeadings = BRIEF_SECTIONS.some((s) => sectionOf(body, s.heading));
+  // Hidden or not: what this answers is whether a draft may go over the text.
+  const hasHeadings = BRIEF_SECTIONS.some((s) => sectionOf(body, s.heading, { shown: false }));
   return hasHeadings ? 'legacy' : 'template';
 }
 
@@ -198,10 +200,9 @@ export function sameAsDrafted(text, drafted) {
 
 /** A text as the review signals compare it: its letters, marks and digits in order, lower case. */
 function letters(text) {
-  return String(text ?? '')
+  return unlink(String(text ?? '')
     .normalize('NFKC')
-    .replace(/[[(]\s*quote\s*:/gi, ' ')
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/[[(]\s*quote\s*:/gi, ' '))
     .toLowerCase()
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
 }
@@ -350,10 +351,10 @@ export function renderBrief(root, { force = false, date = today(), corpus = null
   // link, it was written to the file the link named (the phase-2 review of the locks, round 7, 2026-11-13, F1's class).
   const file = ownPath(root, resolve(root, PATHS.brief));
   // The brief this would replace, read once: one that is there and cannot be read is refused, FILE_UNREADABLE, with
-  // nothing written (`readTextOrAbsent`, ADR-0252). Read as the empty text, a reading another program refused for a
+  // nothing written (`readDocument`, ADR-0252). Read as the empty text, a reading another program refused for a
   // moment was a `template`, and an authored brief was drafted over without --force, its answers gone and no backup
   // kept (named not covered by ADR-0252, the sweep of its class, 2026-11-10).
-  const existing = readTextOrAbsent(file, '');
+  const existing = readDocument(file, '');
   const state = briefState(existing);
 
   // An untouched draft is the drafter's own output: nothing in it is anybody's judgement.

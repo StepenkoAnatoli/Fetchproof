@@ -42,7 +42,7 @@ function render(s) {
   $('brief').disabled = !s.brief;
   $('builder-note').textContent = s.role === 'builder'
     ? 'This machine is declared a builder: it builds from the brief and never collects. The steps below are the ones it follows.'
-    : (s.brief ? 'Preflight must print PASS before the hand-off.' : 'research/BRIEF.md does not exist yet: finish phase 1 before handing off.');
+    : (s.brief ? 'Preflight must print PASS before the hand-off.' : 'research/BRIEF.md is not written yet: finish phase 1 before handing off.');
   $('builder-text').textContent = s.builderInstructions;
   $('update-note').textContent = s.update.sameCopy
     ? `This panel runs from the installed copy (${s.update.to}). To update, get the new kit (git pull or a download), start the panel from it, and press Update.`
@@ -65,7 +65,7 @@ function renderRequests(r) {
   }
   const parts = [`${r.spent.pages} of ${r.settings.dailyPages} page(s) used or reserved today`];
   if (r.settings.dailySearches !== undefined) parts.push(`${r.spent.searches} of ${r.settings.dailySearches} paid search(es)`);
-  if (r.busy) parts.push('collecting now');
+  if (r.busy) parts.push('a check is running');
   if (r.lastCheck) parts.push(`last check ${r.lastCheck}`);
   if (r.blocked) parts.push(`BLOCKED: ${r.blocked}`);
   if (r.paused) parts.push(`PAUSED: ${r.paused}`);

@@ -31,16 +31,16 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   PATHS, resolve, relative, exists, isDirectory, isRegularFile, readText, sha256, canonicalJson, nowIso, listFiles, homeCommand, realInside, realPath, writeBytes,
-  projectFile,
+  projectFile, isInside, realPair,
 } from './core.mjs';
 import { buildZip } from './archive.mjs';
 import { checkEntryName, pathKey, forbiddenSegment, gitDirectoryNames, gitDirectories, filesBelowFiles } from './artifact-zip.mjs';
 import { readCorpus, unescapeMarkdown, misspellingFix, TWO_SPELLINGS } from './corpus.mjs';
-import { recoveryClaimPrefix } from './provenance.mjs';
 import { deriveState, findingsReviewState } from './artifact-state.mjs';
 export { deriveState, findingsReviewState };
+import { validateJsonSchema } from './release/schema.mjs';
 import {
-  validateArtifact, spelledAnotherWay, ledgerNamesSpelledAnotherWay, MANIFEST_PATH, MANIFEST_DIGEST_PATH, README_PATH,
+  validateArtifact, credentialsIn, spelledAnotherWay, ledgerNamesSpelledAnotherWay, PACKAGE_HOLDS, MANIFEST_PATH, MANIFEST_DIGEST_PATH, README_PATH,
 } from './artifact-validator.mjs';
 import { renderGateWarnings, printsInCommand, printableLine } from './render.mjs';
 
@@ -119,10 +119,8 @@ export function mediaTypeOf(zipPath) {
 
 // ---------------------------------------------------------------- what travels
 
-/** Never packaged: machine-local state, overrides, credentials, vendor caches. */
-export const EXCLUDED = Object.freeze([
-  PATHS.usage, PATHS.diagnostics, PATHS.failures, PATHS.lock, PATHS.overrides, PATHS.gateOff,
-]);
+/** Never packaged: machine-local state and overrides, by the one list the validator reads too (`PACKAGE_HOLDS`). */
+export const EXCLUDED = PACKAGE_HOLDS.machineLocal;
 // Matched by `pathKey`, as the validator matches them (independent audit 2026-11-04, F03;
 // ADR-0215). The walk lists names as they are stored, so `research/gate_off` - the gate
 // override itself where case folds - was packaged, and refused by the package's own
@@ -131,12 +129,11 @@ const EXCLUDED_KEYS = new Set(EXCLUDED.map(pathKey));
 // Named by a prefix: a recovery claim a process killed inside a stale-lock recovery leaves beside
 // the lock, its writer's nonce after it - machine-local as the lock is (ADR-0226), and packaged
 // until 2026-11-09. Matched by `pathKey` too, as a file and as a folder.
-const EXCLUDED_PREFIXES = Object.freeze([recoveryClaimPrefix(PATHS.lock)]);
-const EXCLUDED_PREFIX_KEYS = EXCLUDED_PREFIXES.map(pathKey);
+const EXCLUDED_PREFIX_KEYS = PACKAGE_HOLDS.prefixes.map(pathKey);
 
-// Credential files by name; the repository, dependency and vendor-cache segments a package
-// must never carry are `forbiddenSegment`'s one list, shared with the validator (ADR-0205).
-const EXCLUDED_NAME = /(^|\/)\.env(\..*)?(\/|$)|\.pem$|\.key$/i;
+// Credential files are left out by name (`PACKAGE_HOLDS.credential`); the repository, dependency and
+// vendor-cache segments a package must never carry are `forbiddenSegment`'s one list, shared with
+// the validator (ADR-0205).
 
 /** The project files that travel, as POSIX-relative paths, deterministically ordered. */
 export function collectProjectFiles(root) {
@@ -178,10 +175,10 @@ export function collectProjectFiles(root) {
       const childRel = rel ? `${rel}/${name}` : name;
       const abs = path.join(dir, name);
       if (EXCLUDED_KEYS.has(pathKey(childRel)) || EXCLUDED_PREFIX_KEYS.some((prefix) => pathKey(childRel).startsWith(prefix))) continue;
-      if (EXCLUDED_NAME.test(childRel)) continue;
+      if (PACKAGE_HOLDS.credential.test(childRel)) continue;
       if (forbiddenSegment(childRel)) continue;
       if (name === '.gitkeep') continue;
-      const verdict = checkEntryName(`project/${childRel}`);
+      const verdict = checkEntryName(`project/${childRel}`, { folder: isDirectory(abs) });
       if (!verdict.ok) { refused.push({ rel: childRel, detail: verdict.detail }); continue; }
       // A path the kit reads by name, spelled another way - `research/brief.md`, a
       // `research/RAW/` folder - is that path where case folds and a file of its own where it
@@ -203,14 +200,14 @@ export function collectProjectFiles(root) {
     }
     above.delete(real);
   };
-  for (const rel of ['AGENTS.md', 'START_HERE.md', '.gitattributes', '.gitignore']) {
+  for (const rel of PACKAGE_HOLDS.files) {
     const abs = resolve(root, rel);
     if (!exists(abs) || isDirectory(abs)) continue;
     if (!realInside(root, abs)) { outside.push(rel); continue; }
     if (!isRegularFile(abs)) { unreadable.push({ rel, detail: 'not a regular file - a FIFO, socket or device has no end to read to' }); continue; }
     out.push(rel);
   }
-  for (const top of ['research', 'docs']) {
+  for (const top of PACKAGE_HOLDS.folders) {
     const abs = resolve(root, top);
     if (!isDirectory(abs)) continue;
     if (!realInside(root, abs)) { outside.push(top); continue; }
@@ -269,6 +266,20 @@ export function collectProjectFiles(root) {
   // identically. `listFiles().sort()` already orders each directory; this makes the
   // whole inventory's order a property of the names rather than of the walk.
   return [...new Set(out)].sort();
+}
+
+/**
+ * The folder a package takes whole of the project at `root` that a file written at `file` would lie in, links followed, or
+ * null. A package written into one was a file of the next: re-created at docs/pkg.zip four times it held each before it,
+ * 20 KB grown to 113 (the review from six points of view, 2026-12-24, F-99).
+ */
+export function packedFolder(root, file) {
+  const at = path.resolve(file);
+  let folder = path.dirname(at);
+  while (!exists(folder) && path.dirname(folder) !== folder) folder = path.dirname(folder);
+  const real = realPair(root, folder);
+  return PACKAGE_HOLDS.folders.find((name) => isInside(path.resolve(root, name), at)
+    || (real !== null && (path.relative(path.join(real.root, name), real.file) === '' || isInside(path.join(real.root, name), real.file)))) ?? null;
 }
 
 // ---------------------------------------------------------------- derived state
@@ -538,6 +549,29 @@ function renderProblems(derived) {
 // ---------------------------------------------------------------- producing
 
 /**
+ * The project's files as a package holds them, `[{ name, data }]`, each by its ZIP path: `collectProjectFiles`' and the
+ * ledger, a dotfile inside research/raw/ that every hand-rolled copy in this project's history has lost, added explicitly
+ * rather than trusted to the walk.
+ */
+function projectEntries(root) {
+  const entries = collectProjectFiles(root).map((rel) => ({ name: `project/${rel}`, data: fs.readFileSync(resolve(root, rel)) }));
+  const ledger = projectFile(root, PATHS.ledger);
+  if (ledger.problem === 'outside') {
+    const err = new Error(`${PATHS.ledger} is a link to somewhere outside the project; packaging would copy what is there into the archive.`);
+    err.code = 'OUTSIDE_PROJECT';
+    throw err;
+  }
+  if (ledger.problem === 'not-file') {
+    const err = new Error(`${PATHS.ledger} is not a regular file and cannot travel as a provenance ledger.`);
+    err.code = 'UNPACKAGEABLE_FILE';
+    throw err;
+  }
+  const name = `project/${PATHS.ledger}`;
+  if (!ledger.problem && !entries.some((e) => e.name === name)) entries.push({ name, data: fs.readFileSync(ledger.abs) });
+  return entries;
+}
+
+/**
  * `createArtifact({ root, ... })` -> `{ bytes, name, manifest, validation }`.
  *
  * Returns the archive rather than writing it, so the CLI owns where bytes land and the
@@ -591,31 +625,8 @@ export function createArtifact({
   const resolvedHtmlUrl = htmlUrl ?? `https://github.com/${owner}/${repoName}/actions/runs/${workflowRunId}`;
 
   // ---- payload ------------------------------------------------------------------
-  const entries = [];
+  const entries = projectEntries(root);
   const add = (zipPath, data) => entries.push({ name: zipPath, data: Buffer.isBuffer(data) ? data : Buffer.from(String(data), 'utf8') });
-
-  for (const rel of collectProjectFiles(root)) {
-    add(`project/${rel}`, fs.readFileSync(resolve(root, rel)));
-  }
-
-  const ledger = projectFile(root, PATHS.ledger);
-  const ledgerAbs = ledger.abs;
-  if (ledger.problem === 'outside') {
-    const err = new Error(`${PATHS.ledger} is a link to somewhere outside the project; packaging would copy what is there into the archive.`);
-    err.code = 'OUTSIDE_PROJECT';
-    throw err;
-  }
-  if (ledger.problem === 'not-file') {
-    const err = new Error(`${PATHS.ledger} is not a regular file and cannot travel as a provenance ledger.`);
-    err.code = 'UNPACKAGEABLE_FILE';
-    throw err;
-  }
-  if (!ledger.problem && !entries.some((e) => e.name === `project/${PATHS.ledger}`)) {
-    // The ledger is a dotfile inside research/raw/ and every hand-rolled copy in this
-    // project's history has lost exactly this file. Added explicitly rather than trusted
-    // to the walk.
-    add(`project/${PATHS.ledger}`, fs.readFileSync(ledgerAbs));
-  }
   // A capture the ledger names under one spelling and the project holds under another reads
   // where case folds and is missing where it does not; the reader refuses that package
   // (ADR-0215), so it is refused here, before a byte is written. In the words every finding about two spellings shares
@@ -675,7 +686,7 @@ export function createArtifact({
     privacy: {
       containsResearchTopic: true,
       containsCollectedPages: captures > 0,
-      containsSecrets: false,       // asserted, then PROVEN by the validation pass below
+      containsSecrets: false,       // asserted, then checked by the validation pass below (`credentialsIn`)
       safeForPublicDistribution: false,
     },
     files: [],
@@ -707,21 +718,17 @@ export function createArtifact({
   return { bytes, name, manifest: shell, entries, derived };
 }
 
-/** The first `source` field the manifest schema would reject, as a sentence - or null. */
+/**
+ * What the manifest schema refuses of `source`, as a sentence, or null: the schema's own check of the object. Copied here
+ * by hand, it asked of the two URLs that they begin with https:// alone, so one holding a space was written into a
+ * package that then did not validate (the review from six points of view, 2026-12-24, F-98).
+ */
 function sourceProblem(kitRoot, source) {
   const schema = JSON.parse(fs.readFileSync(path.join(kitRoot, 'schemas', 'artifact-manifest.schema.json'), 'utf8'));
-  for (const [key, rule] of Object.entries(schema.properties.source.properties)) {
-    const value = source[key];
-    const r = rule.$ref ? { type: 'string', pattern: '^https://' } : rule;
-    if (r.type === 'integer' && !(Number.isInteger(value) && value >= (r.minimum ?? -Infinity))) {
-      return `source.${key} must be a whole number${r.minimum !== undefined ? ` of at least ${r.minimum}` : ''}, not ${JSON.stringify(value)}`;
-    }
-    if (r.type === 'string') {
-      if (typeof value !== 'string' || value.length < (r.minLength ?? 0)) return `source.${key} must be a non-empty string, not ${JSON.stringify(value)}`;
-      if (r.pattern && !new RegExp(r.pattern).test(value)) return `source.${key} must match ${r.pattern}, not ${JSON.stringify(value)}`;
-    }
-  }
-  return null;
+  const [first] = validateJsonSchema(source, { ...schema.properties.source, $defs: schema.$defs });
+  if (!first) return null;
+  const field = first.path.replace(/^\$\.?/, '');
+  return `source${field && `.${field}`} ${first.message}, and is ${JSON.stringify(field ? source[field] : source)}`;
 }
 
 function transportOf(corpus) {
@@ -753,7 +760,7 @@ function nextActionsFor(derived) {
  * will run - so a package this repository calls good is good by the consumer's standard,
  * not by the producer's.
  */
-export function writeArtifact(outFile, options) {
+export function writeArtifact(outFile, { heldKeys = [], ...options }) {
   const built = createArtifact(options);
   // Whole or not at all (ADR-0079), and it matters more here than anywhere: this is the
   // package a workflow uploads and a builder consumes, and re-creating it at a name that
@@ -762,6 +769,25 @@ export function writeArtifact(outFile, options) {
   // the folder made here first was left behind, empty, by every such refusal (the phase-2 review
   // of the tests and harness, round 3, 2026-11-14, finding 5; ADR-0267, amended 2026-11-14).
   writeBytes(outFile, built.bytes);
-  const validation = validateArtifact({ file: outFile, expectedClientRef: built.manifest.clientRef ?? null });
+  const validation = validateArtifact({ file: outFile, expectedClientRef: built.manifest.clientRef ?? null, heldKeys });
   return { ...built, file: outFile, validation };
+}
+
+/**
+ * What a run that stopped before it had a package had collected, written into `outDir` as files:
+ * `{ kept, left }` - the ZIP paths written, and for each file left out the sentence that says why
+ * (the review from six points of view, 2026-12-24, F-59; ADR-0301).
+ *
+ * A collection that has paid for its pages and then fails, or runs out of time, ends on a runner that is thrown away. This
+ * is what a package would hold of its project, by the same walk, but for each file a package fails for
+ * (`credentialsIn`), so nothing leaves the runner here that a package would not take. It is no package: no manifest, no
+ * verdict. `kept` is empty, and nothing is written, where no page was captured.
+ */
+export function writePartial(outDir, { root, heldKeys = [] }) {
+  const entries = projectEntries(root);
+  const left = credentialsIn(entries.map((e) => [e.name, e.data]), heldKeys).filter((c) => c.fails);
+  const kept = entries.filter((e) => !left.some((c) => c.path === e.name));
+  const captured = kept.some((e) => roleOf(e.name) === 'RAW_CAPTURE');
+  if (captured) for (const { name, data } of kept) writeBytes(path.join(outDir, ...name.split('/')), data);
+  return { kept: captured ? kept.map((e) => e.name) : [], left: left.map((c) => c.message) };
 }

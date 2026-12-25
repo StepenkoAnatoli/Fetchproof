@@ -32,9 +32,12 @@ function cannotStart(why) {
 // load - an install cut short, a file missing or broken - made node exit 1 itself, which the hook
 // reads as a block, in every repository on the machine, gated or not: the hook runs in all of
 // them. Nothing has been looked at yet, so it is a gate that cannot start, as a missing kit is,
-// and exit 2 hands it to the posture (ADR-0214, ADR-0002).
+// and exit 2 hands it to the posture (ADR-0214, ADR-0002). So is a Node too old to run them, which
+// is told which one the kit needs (`nodeCannotRun`, ADR-0230).
 let modules;
 try {
+  const old = (await import('../lib/node-floor.mjs')).nodeCannotRun();
+  if (old) cannotStart(`${old.detail}, so nothing was judged: ${old.fix}`);
   modules = await Promise.all(['../lib/core.mjs', '../lib/gate.mjs', '../lib/machine.mjs', '../lib/timeline.mjs', '../lib/render.mjs']
     .map((name) => import(name)));
 } catch (err) {

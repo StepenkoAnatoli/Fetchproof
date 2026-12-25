@@ -434,16 +434,19 @@ test('the metadata names the block\'s own hash beside the capture file\'s', () =
 
 // WARC 1.1 makes WARC-Date mandatory (C:E-08). An entry the export cannot date must be left
 // out and named, never written as a record with an empty WARC-Date.
-test('a ledger entry with no date is left out, so no record carries an empty WARC-Date', () => {
-  const dir = makePassingProject();
-  const entry = readLedger(dir).entries.find((e) => e.op === 'scrape' && e.raw);
-  fs.appendFileSync(path.join(dir, PATHS.ledger),
-    `${JSON.stringify({ seq: 99, op: 'scrape', url: 'https://x.invalid/undated', raw: entry.raw })}\n`);
-  const out = exportWarc(dir);
-  const named = out.skipped.filter((s) => s.file === entry.raw);
-  assert.equal(named.length, 1, JSON.stringify(out.skipped));
-  assert.match(named[0].reason, /date/);
-  for (const r of readWarc(out.bytes)) assert.ok(r.headers['WARC-Date'], `${r.headers['WARC-Type']} carries an empty WARC-Date`);
+// Fable's review, 2026-12-24, F-70: one whose time is no time was written with it as its WARC-Date, on the warcinfo record too, and one with no
+// hash of its capture was exported unchecked, under the words that a changed capture is left out.
+test('a ledger entry with no date that is a UTC time, or no hash of its capture, is left out and named', () => {
+  const entry = readLedger(makePassingProject()).entries.find((e) => e.op === 'scrape' && e.raw);
+  const { at, bodySha256, raw } = entry;
+  for (const [odd, reason] of [[{ bodySha256 }, /no date/], [{ at: `not a date\r\nX-Injected: 1`, bodySha256 }, /no date/], [{ at: '2026-02-30T00:00:00Z', bodySha256 }, /no date/], [{ at }, /no hash/], [{ at, bodySha256: '' }, /no hash/]]) {
+    const dir = makePassingProject();
+    const whole = readWarc(exportWarc(dir).bytes);
+    fs.appendFileSync(path.join(dir, PATHS.ledger), `${JSON.stringify({ seq: 99, op: 'scrape', url: 'https://x.invalid/odd', raw, ...odd })}\n`);
+    const out = exportWarc(dir);
+    assert.deepEqual(out.skipped.map((s) => [s.seq, s.file, reason.test(s.reason)]), [[99, raw, true]], JSON.stringify([odd, out.skipped]));
+    assert.deepEqual(readWarc(out.bytes).map((r) => r.headers['WARC-Date']), whole.map((r) => r.headers['WARC-Date']), JSON.stringify(odd));
+  }
 });
 
 // Rank 7 of the 2026-10-03 gap audit, restated as rank 15 of the 2026-10-04 gap audit: a

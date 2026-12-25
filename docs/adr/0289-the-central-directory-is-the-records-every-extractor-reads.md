@@ -143,3 +143,34 @@ Each is decided from the directory and the end record, before a byte is inflated
 - A real package is refused for a count, a layout, a disk number or a comment its writer wrote: read that writer's, with
   the case in hand.
 - The owner decides the tiling of local headers above: decide the pipe's road there.
+
+## Amendment, 2026-12-25 - the entries fill the file
+
+Prompted by the review from six points of view, 2026-12-24, F-44. Closing what this record's Consequences named "not
+covered" was left to the owner. The freeze (ADR-0117) is lifted for this refusal by the owner's decision of 2026-12-24 to
+fix everything this review found.
+
+An approved package with another entry in front of its first, with 5,000 bytes behind its end record, or with a record
+inside a body, validated PASS with building authorized. A reader that takes an archive front to back meets that entry:
+Perl's own `IO::Uncompress::Unzip` listed it first (run 2026-12-25). Windows' tar.exe reads no archive from a pipe.
+
+Decided:
+
+1. **The entries fill the file from its first byte to the directory** (`inspectLayout`): each local header, name, extra
+   block, body and data descriptor, in the order they stand, with nothing between and no two over one another. A
+   descriptor may have its signature or not, and 4-byte or ZIP64 sizes.
+2. **The end record ends the file**, its comment counted.
+3. **A body holds what its headers say.** A deflate stream that ends before its declared size is refused when it is read.
+   So is a stored body whose sizes are deferred to a descriptor and that holds a descriptor's signature: a front-to-back
+   reader ends it there.
+
+Each is a `ZIP-READ`. This reverses the alternative rejected above, and with it ADR-0271's of 2026-11-26: records
+whose local entries overlap are refused now. No writer makes them.
+
+Healthy, by run: archives by Python's zipfile (deflated, stored, to a pipe, with ZIP64 forced, appended to), Windows'
+tar.exe, yazl, fflate, adm-zip, the kit's own writer, and a wrapper as GitHub's action makes one. And for the workbooks
+the FI validator opens with this reader: 57 files Office ships, and files .NET and openpyxl wrote. Not run, for want of
+them here: Info-ZIP's zip, macOS' Archive Utility, 7-Zip and a wrapper GitHub itself sent.
+
+Consequence: a ZIP with a stub in front, as a self-extracting one has, is refused. Trigger to revisit: a wrapper GitHub
+sends is refused by this.

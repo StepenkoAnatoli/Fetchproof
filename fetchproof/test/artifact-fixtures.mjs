@@ -17,13 +17,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { sha256, canonicalJson, resolve, today } from '../lib/core.mjs';
+import { sha256, canonicalJson, resolve, today, readText, writeText, PATHS } from '../lib/core.mjs';
 import { crc32 } from '../lib/archive.mjs';
 import { createArtifact } from '../lib/artifact.mjs';
 import { renderBrief } from '../lib/brief.mjs';
 import { readCorpus } from '../lib/corpus.mjs';
+import { writeRaw, bodyHashOf } from '../lib/collect.mjs';
+import { appendFetch } from '../lib/provenance.mjs';
+import { runResearch } from '../lib/research-run.mjs';
 import { MANIFEST_PATH, MANIFEST_DIGEST_PATH } from '../lib/artifact-validator.mjs';
-import { tempDir, makePassingProject } from './harness.mjs';
+import { tempDir, makePassingProject, makeProject } from './harness.mjs';
 
 // ---------------------------------------------------------------- a writer with no opinions
 
@@ -38,7 +41,8 @@ import { tempDir, makePassingProject } from './harness.mjs';
  *                  in the test to be built (pair it with `declareSize`)
  *   `descriptor`   write the CRC-32 and sizes in a data descriptor after the body, with
  *                  bit 3 set in both headers and zeros in the local one, as a streaming
- *                  writer does
+ *                  writer does: `true` or 16 with the signature, 12 without it, 24 and 20 the
+ *                  same with ZIP64's 8-byte sizes
  *   `zip64Local`   give the local header's sizes as ZIP64 does - 0xFFFFFFFF in both size
  *                  fields, the real ones in a ZIP64 extra field (0x0001) - with 32-bit sizes
  *                  in the directory, as Python's zipfile writes with `force_zip64` (a
@@ -68,7 +72,7 @@ export function rawZip(entries) {
     const uncompressed = entry.declareSize ?? data.length;
     const crc = crc32(data);
     const utf8 = entry.utf8Flag ?? /\P{ASCII}/u.test(String(entry.name ?? ''));
-    const descriptor = entry.descriptor === true;
+    const descriptor = entry.descriptor === true ? 16 : entry.descriptor ?? 0;
     const flags = (descriptor ? 0x8 : 0) | (utf8 ? 0x800 : 0);
     const zip64 = entry.zip64Local === true;
     const zip64Extra = Buffer.alloc(zip64 ? 20 : 0);
@@ -80,12 +84,15 @@ export function rawZip(entries) {
     }
     const extra = Buffer.concat([zip64Extra, entry.localExtra ?? Buffer.alloc(0)]);
     const centralExtra = entry.centralExtra ?? Buffer.alloc(0);
-    const trailer = Buffer.alloc(descriptor ? 16 : 0);
+    const trailer = Buffer.alloc(descriptor);
     if (descriptor) {
-      trailer.writeUInt32LE(0x08074b50, 0);
-      trailer.writeUInt32LE(crc, 4);
-      trailer.writeUInt32LE(stored.length, 8);
-      trailer.writeUInt32LE(uncompressed, 12);
+      const at = descriptor === 16 || descriptor === 24 ? 4 : 0;
+      if (at) trailer.writeUInt32LE(0x08074b50, 0);
+      trailer.writeUInt32LE(crc, at);
+      for (const [i, size] of [stored.length, uncompressed].entries()) {
+        if (descriptor >= 20) trailer.writeBigUInt64LE(BigInt(size), at + 4 + i * 8);
+        else trailer.writeUInt32LE(size, at + 4 + i * 4);
+      }
     }
 
     const local = Buffer.alloc(30);
@@ -202,6 +209,35 @@ function answerSection(text, heading, body) {
   let end = start + 1;
   while (end < lines.length && !/^## /.test(lines[end])) end += 1;
   return [...lines.slice(0, start + 1), '', body, '', ...lines.slice(end)].join('\n');
+}
+
+/** A page captured into `root` as the collector writes one, the capture and its ledger entry; its path. */
+export function capturePage(root, url, markdown) {
+  const page = { url, transport: 'stub-transport', completeness: 'full' };
+  const { file } = writeRaw(root, { ...page, title: 'A page', markdown });
+  appendFetch(root, { ...page, type: 'S', raw: file, bodySha256: bodyHashOf(root, file), omitted: '', cmd: 'stub' });
+  return file;
+}
+
+/**
+ * A project the collector filled, by its own run over a stand-in transport, from one page a search found, `at` that address,
+ * that prints an example key and an address with a token, both in its title and its best sentence: `{ root, key, token, adapter }`.
+ */
+export function printsAKey({ at = 'https://keys.example/access', ...options } = {}) {
+  const key = `AKIA${'Q'.repeat(16)}`;
+  const token = `?token=${'a1b2c3d4'.repeat(3)}`;
+  const page = { title: `Keys such as ${key} and /v1${token}`, transport: 'stub-transport', statusCode: 200, completeness: 'full', omitted: '', cmd: 'stub',
+    markdown: `# Access keys\n\n## Limits\n\nEvery key such as ${key}, sent as /v1${token}, is limited to 100 requests per minute and team.\n\nMore words follow here, enough for a page of its own.\n` };
+  const adapter = {
+    name: page.transport,
+    search: (query) => ({ ok: true, query, cmd: 'stub', results: [{ url: at, title: page.title }] }),
+    runScrape: (url) => ({ ok: true, url, ...page }),
+  };
+  const root = makeProject(tempDir('fp-prints-a-key-'), { content: true });
+  const plan = resolve(root, PATHS.plan);
+  writeText(plan, `${JSON.stringify({ ...JSON.parse(readText(plan)), topic: 'Access keys', queries: [{ q: 'access keys', why: 'U-1' }] }, null, 2)}\n`);
+  runResearch(root, { adapter, ...options });
+  return { root, key, token, adapter };
 }
 
 // ---------------------------------------------------------------- the producing machine

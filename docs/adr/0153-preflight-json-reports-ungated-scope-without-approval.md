@@ -1,6 +1,6 @@
 # ADR-0153 — Preflight JSON reports ungated scope without approval
 
-- **Date:** 2026-10-08
+- **Date:** 2026-10-08 (amended 2026-12-24, below)
 - **Status:** accepted
 - **Area:** `fetchproof/bin/preflight.mjs`; ungated CLI output only
 
@@ -82,3 +82,26 @@ unknown-check refusal in both formats plus passing/missing-contract gated contro
 The scope pair and selected-check case were red before the adapter change. Fresh
 integration gate and CI remain required; this record does not certify a wrong cwd as
 the operator's intended project.
+
+## Amendment, 2026-12-24 - a run of some of the checks is not a verdict
+
+`preflight --check hygiene` printed a line that began `PASS`, and `"pass": true`, for a project whose capture had been
+edited, because the check that sees it was not run. An agent told to wait for PASS could show that line (Fable's review,
+2026-12-24, F-34).
+
+Where fewer than all the checks are asked for, `runPreflight` answers `partial: true`, the names of the `checks` it ran and
+`pass: false`. The CLI says `PARTIAL` in the place of `PASS`, with those names and the command for the verdict, and `FAIL`
+where one of them failed. Its JSON has `partial` and `checks` beside `"pass": false`. The exit code stays 0 when none of the
+checks asked for failed: the two collection workflows ask one check at a time and read only that. A run of all the checks
+is as it was, in words, keys and codes, and it is the only run the gate makes.
+
+So `pass` is not `counts.fail === 0` for a partial run. Only `bin/preflight.mjs` asks for one.
+
+The freeze (ADR-0117) is lifted for it by the owner's decision of 2026-12-24: everything the review found is fixed
+(`fetchproof-audit-rest-owner-decisions.md`).
+
+Rejected:
+
+- **`PASS (1 of 13 checks)`.** The line still begins with the word that means the project may be built from.
+- **Exit 1.** Nothing failed, and the workflows would stop.
+- **Take `--check` out.** It answers one question quickly, and the workflows use it.

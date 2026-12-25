@@ -7,6 +7,7 @@
 
 import zlib from 'node:zlib';
 import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { test, describe, assert, makePassingProject, corrupt, fs, path, tempDir, KIT_ROOT, requireSymlink, requireGit, requireCapability, fixtureInitArgs, fixtureCommitArgs } from './harness.mjs';
 import { PATHS, resolve, readText, readJson, writeText, makeSlug } from '../lib/core.mjs';
 import { writeAudit, listVersions, resolveVersion, nextVersion, zipAudit, fingerprintOf, readManifest, TOPIC_SLUG, SUBTOPIC_SLUG } from '../lib/audit.mjs';
@@ -246,6 +247,26 @@ test('an unchanged corpus keeps its version; a changed one earns the next', () =
   corrupt(dir, PATHS.evidence, (text) => text.replace('The free plan allows', 'Rewritten: the free plan allows'));
   const bumped = writeAudit(dir);
   assert.equal(bumped.version, '0.2');
+});
+
+// The review from six points of view, 2026-12-24, F-122: rendered with --force on a later day, an unchanged corpus kept its
+// version and took that day's name, so v0.1 had two files, the manifest named the second, and the first - an audit is
+// immutable - was recorded nowhere. A version keeps its date, and its files with it.
+test('--force on a later day renders an unchanged version again under its own date: one file for each audit, and a lost one is written back', () => {
+  const dir = makePassingProject();
+  const first = writeAudit(dir, { date: '2026-12-20', env: {} });
+  const names = () => fs.readdirSync(resolve(dir, PATHS.audits)).sort();
+  const [before, bytes, manifest] = [names(), readText(resolve(dir, first.main)), readText(resolve(dir, `${PATHS.audits}/index.json`))];
+  const again = writeAudit(dir, { date: '2026-12-24', force: true, env: {} });
+  assert.deepEqual([again.written, again.version, again.date, again.main, again.subtopics], [true, '0.1', '2026-12-20', first.main, first.subtopics]);
+  assert.deepEqual([names(), readText(resolve(dir, `${PATHS.audits}/index.json`))], [before, manifest]);
+  fs.rmSync(resolve(dir, first.main));
+  assert.equal(writeAudit(dir, { date: '2026-12-25', force: true, env: {} }).main, first.main);
+  assert.deepEqual([names(), readText(resolve(dir, first.main))], [before, bytes]);
+  // A changed corpus earns the next version, dated the day it is rendered.
+  corrupt(dir, PATHS.discovery, (text) => text.replace(/deserves it[^.]*\./, 'deserves it, again.'));
+  const next = writeAudit(dir, { date: '2026-12-26', force: true, env: {} });
+  assert.deepEqual([next.version, next.date], ['0.2', '2026-12-26']);
 });
 
 test('the fingerprint tracks what an audit says, not when it was written', () => {
@@ -722,7 +743,11 @@ test('the audit prints a gate warning carrying raw HTML from outside with its th
   const text = readText(resolve(dir, out.main));
   for (const header of [['ID', 'Unknown', 'Status', 'Claim it rests on'], ['ID', 'Retrieved', 'Type', 'URL', 'Finding', 'Transport', 'Completeness'],
     ['ID', 'Subtopic', 'Status', 'Covered by']]) {
-    assert.equal(tableHidden(text, header), null, `the audit's table of ${header[1]} is in doubt`);
+    // Each in its turn: three tables led by `ID` are three tables of an audit, and of a contract one too many (ADR-0206).
+    const [, name] = header;
+    const alone = text.replace(/^\| ID \| (?=(\w+))/gm, (lead, next) => (next === name ? lead : '| No | '));
+    assert.equal(alone.split('\n| ID | ').length, 2, `the audit holds no table of ${name}`);
+    assert.equal(tableHidden(alone, header), null, `the audit's table of ${name} is in doubt`);
   }
   assert.ok(text.includes(`charset "${BS}<?x > ${BS}<!-- ?>"`), text.slice(0, 1500));
 });
@@ -1873,6 +1898,41 @@ test('a loop at the main audit an untitled record names is refused as a loop by 
 // The peer's re-review of 5e8af0b (2026-11-13), C64-F3: the render's refusal of a manifest that does not parse carried
 // no `refused` mark, so `audit` printed its reason on stdout, exited 0 - success to a script - and never showed its fix.
 // It is a refusal as the outside one beside it is: `audit` prints it and the fix on stderr, exit 1.
+// The review from six points of view, 2026-12-24, F-122: over an index.json that does not parse, --list said "no audits yet",
+// exit 0, --show "no audits for ... Known topics: (none)", and --zip "no audits exist yet" with the render, which refuses it,
+// as the remedy. Each says what is wrong with the file, as the render does; one another program holds, too, and a link out.
+test('--list, --show and --zip over a manifest that cannot be read say so, and not that there are no audits', () => {
+  const dir = makePassingProject();
+  const { slug } = writeAudit(dir, { env: {} });
+  const manifest = resolve(dir, `${PATHS.audits}/index.json`);
+  const good = readText(manifest);
+  const commands = [['--list'], ['--show', slug], ['--zip']];
+  const run = (args, preload = []) => spawnSync(process.execPath, [...preload, path.join(KIT_ROOT, 'bin', 'audit.mjs'), ...args], { cwd: dir, encoding: 'utf8', windowsHide: true });
+  const all = (says, exit, preload) => {
+    for (const args of commands) {
+      const r = run(args, preload);
+      assert.deepEqual([r.status, r.stdout], [exit, ''], `${args[0]}: ${r.stdout}${r.stderr}`);
+      assert.match(r.stderr, says, args[0]);
+      assert.doesNotMatch(r.stderr, /no audits|Known topics/, args[0]);
+    }
+  };
+  writeText(manifest, good.replace(/\}\s*$/, ',}'));
+  all(/index\.json does not parse as JSON \(at line \d+, column \d+\)\nrepair .*index\.json, then run again\n$/, 1);
+  writeText(manifest, JSON.stringify({ version: 1, topics: { old: null } }));
+  all(/index\.json does not parse \(its record of "old" is JSON null, not an object\)\n/, 1);
+  writeText(manifest, good);
+  const preload = path.join(tempDir('fp-audit-held-'), 'held.mjs');
+  fs.writeFileSync(preload, [
+    "import fs from 'node:fs';", "import { syncBuiltinESMExports } from 'node:module';", 'const read = fs.readFileSync;',
+    "fs.readFileSync = (p, ...rest) => { if (/audits[\\\\/]index\\.json$/.test(String(p))) throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); return read(p, ...rest); };",
+    'syncBuiltinESMExports();'].join('\n'));
+  all(/index\.json cannot be read \(EACCES\) - another program may be holding it/, 2, ['--import', pathToFileURL(preload).href]);
+  // And a manifest that is not there is no audits, as before.
+  fs.rmSync(manifest);
+  assert.deepEqual([run(['--list']).stdout, run(['--list']).status], ['no audits yet\n', 0]);
+  assert.match(run(['--zip']).stderr, /^no audits exist yet\n/);
+});
+
 test('a manifest that does not parse is a refusal: marked refused, with its fix', () => {
   const dir = makePassingProject();
   const manifest = resolve(dir, `${PATHS.audits}/index.json`);

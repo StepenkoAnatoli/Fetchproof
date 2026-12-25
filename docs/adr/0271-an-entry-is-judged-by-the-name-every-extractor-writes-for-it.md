@@ -504,3 +504,34 @@ Consequences:
   three times each - and the reading of every local header.
 
 Trigger to revisit: a real package refused by the bound, as above. The rest of this record stands.
+
+## Amendment, 2026-12-25 - three more ways Info-ZIP's unzip writes a name otherwise
+
+Prompted by the review from six points of view, 2026-12-24, F-18, and by a third road found while fixing it. The freeze
+(ADR-0117) is lifted for the refusals below by the owner's decision of 2026-12-24 to fix everything this review found.
+
+Read in UnZip 6.0's sources (`mapname` and `Ext_ASCII_TO_Native`) and run with Git for Windows' UnZip 6.00, 2026-12-25:
+
+- it drops a DEL, so `.g`, DEL, `it/config` is written `.git/config`;
+- it strips a VMS version from the end of a file's name, so `GATE_OFF;1` is written `GATE_OFF`; a folder keeps its own;
+- in a build without Unicode support, as that one is, it reads a flagged name's UTF-8 bytes through the OEM table where
+  FAT, HPFS or NTFS made the entry, as the kit marks its own, and drops the byte 0xFF, which 0x98 becomes. So U+0558 is
+  written `i`, U+0718 `_` and U+0118 `-`, and `GATE`, U+0718, `OFF` is written `GATE_OFF`. **Decision 1 said that no
+  such name spells one of the kit's. It missed that drop.**
+
+Each package validated PASS with building authorized, and that UnZip wrote the other name.
+
+Decided:
+
+1. **A name holding a DEL is refused, and a file's name ending in `;` and digits**, each a `ZIP-PATH` of a kind of its
+   own. No name the kit makes holds either.
+2. **A name past ASCII that this UnZip writes in ASCII is judged as that name too**, as decision 3 judges what Windows
+   writes: `namesWritten` gives each name another extractor writes, and by which. It is refused where that is a path no
+   package may hold, a repository's, a path the kit reads, or another entry of the package.
+3. **The name itself is not refused**: Polish and Syriac names hold such characters. Of 1,934 names tried against the real
+   UnZip, 67 were written in ASCII alone, and the reading agreed with it on every one.
+
+Rejected: **refusing such a name outright**, which would keep those projects from travelling; **refusing C1 controls**, the
+review's precaution, as no extractor read here writes one otherwise.
+
+Consequence: a package whose name past ASCII collides so is FAIL on every machine. Trigger to revisit: unchanged.

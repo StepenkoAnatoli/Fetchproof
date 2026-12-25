@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PATHS, resolve, exists, isDirectory, readText, readTextOrAbsent, writeText, ensureDir, listFiles, today, keepBackup, ownPath } from './core.mjs';
+import { PATHS, resolve, exists, isDirectory, readText, readTextOrAbsent, readDocument, writeText, ensureDir, listFiles, today, keepBackup, ownPath } from './core.mjs';
 import { readCorpus, escapeLine } from './corpus.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -65,7 +65,7 @@ const BACKUP_DIR = 'research/backups';
  * topic, date or kit spelling it was written with. Forcing a new topic over one has nothing
  * to keep (#301), as `brief --force` keeps nothing of an unedited draft.
  */
-function isUneditedTemplate(source, text) {
+export function isUneditedTemplate(source, text) {
   const fold = (value) => String(value).replace(/\r\n/g, '\n');
   const literal = fold(source).split(/\{\{[A-Z_]+\}\}/).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   return new RegExp(`^${literal.join('[^\\n]*')}$`).test(fold(text));
@@ -171,7 +171,7 @@ export function scaffoldProject(dir, { topic = UNTITLED_TOPIC, kit = '$HOME/.age
     const there = exists(target);
     if (there && !force && !MERGED_FILES.includes(rel)) return { rel, keep: true };
     ownPath(dir, target);
-    const own = there ? readTextOrAbsent(target, null) : null;
+    const own = there ? readDocument(target, null) : null;
     const source = readTextOrAbsent(path.join(templateDir, ...rel.split('/')), '');
     return { rel, target, own, source, merge: own !== null && !force };
   });

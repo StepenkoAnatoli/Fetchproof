@@ -101,3 +101,10 @@ read as carefully as the first three were.
 - ADR-0022 keeps its actual decision, which was right and is unaffected: the
   release-evidence validator layer stays deferred, with nothing stubbed in to pretend it
   exists. Only its documentation consequence is superseded.
+
+## Amendment, 2026-12-25 - a row naming a file outside the project is not read
+
+Prompted by the review from six points of view, 2026-12-24, F-100. Each row's path was joined onto the project's folder as
+it stood. `../outside.txt` was read and called unchanged, and `doctor` asks this of any project that holds such a file.
+Such a row, or one that leaves the project through a link, is listed as outside it and not read. A name is printed
+escaped. `--json` has `outside` beside its other lists. The rest of this record stands.

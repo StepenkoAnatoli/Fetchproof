@@ -4,6 +4,7 @@
 // With no arguments it prints the prior on record, or says there is none. Registering is
 // the only thing it refuses to do twice, and the only thing it refuses to do late.
 
+import '../lib/require-node.mjs';
 import { parseFlags, refuseUnknownFlags, checkFlagValues, operatorPath, kitCommand, writeFailure } from '../lib/core.mjs';
 import { readLedger } from '../lib/corpus.mjs';
 import { readPrior, readPriorSource, registerPrior, unrecordedDetail, MIN_PRIOR, PRIOR_PATH } from '../lib/prior.mjs';

@@ -122,8 +122,9 @@ What makes every shell the kit names read the value as written, by file (the seg
   in `fetchproof/lib/gate.mjs`.
 - **Sentences that name a program, no command:** in `fetchproof/lib/artifact-validator.mjs`,
   `fetchproof/lib/auto-collect.mjs`, `fetchproof/lib/corpus.mjs`, `fetchproof/lib/doctor.mjs`, `fetchproof/lib/gate.mjs`,
-  `fetchproof/lib/handoff.mjs`, `fetchproof/lib/installer.mjs`, `fetchproof/lib/machine.mjs`, `fetchproof/lib/runtime.mjs`
-  and `fetchproof/bin/new-project.mjs` (the operator's `--topic "<text>"`, named back).
+  `fetchproof/lib/handoff.mjs`, `fetchproof/lib/installer.mjs`, `fetchproof/lib/machine.mjs`, `fetchproof/lib/runtime.mjs`,
+  `fetchproof/lib/node-floor.mjs` [since 2026-12-24, for the words runtime.mjs handed it] and
+  `fetchproof/bin/new-project.mjs` (the operator's `--topic "<text>"`, named back).
 
 ## Rejected alternatives
 

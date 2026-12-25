@@ -1,6 +1,6 @@
 # ADR-0025 — One writer boundary for a collection, and liveness rather than age
 
-- **Date:** 2026-09-17
+- **Date:** 2026-09-17 (amended 2026-12-24, below)
 - **Status:** accepted
 - **Area:** the collector, the exclusive section
 - **Refines:** [ADR-0020](0020-five-trusted-boundaries-that-did-not-hold.md)'s "one lock, one flag" — the `O_EXCL` acquisition stands; its SCOPE and its staleness rule do not
@@ -105,3 +105,25 @@ that the result can be recorded.
   here), and `O_EXCL` on a named file is already the kernel's answer.
 - **Keep age-based staleness with a longer timeout.** The review's own words: age cannot be
   made correct by tuning, because the race is in the shape and not the number.
+
+## Amendment, 2026-12-24 - a pid is asked about in the system that gave it
+
+The first two rows of the table took one host name for one system. WSL takes the name of the Windows computer it runs on,
+and a container can be given its host's. A live collector's pid is no process there, so its lock was taken as a dead one's
+while it held the section (Fable's review, 2026-12-24, F-95).
+
+A lock's token now says whose process ids it counts in: `space`, the pid namespace on Linux (`/proc/self/ns/pid`) and the
+platform's name elsewhere. A holder under this host's name with another `space` is judged as another host's: waited for, up
+to 15 minutes. A token without the field, an older kit's, is judged by its host alone, as before, and an older kit reads
+past the field. A recovery claim (ADR-0226) carries it too. No other rule of the locks changes.
+
+The cost: a lock left by a container that was killed, or by WSL before a restart, waits up to 15 minutes, where it was
+taken at once. The refusal says whose it is, and prints no command to look its pid up on this side.
+
+The freeze (ADR-0117) is lifted for it by the owner's decision of 2026-12-24: everything the review found is fixed
+(`fetchproof-audit-rest-owner-decisions.md`).
+
+Rejected:
+
+- **The computer's boot id.** Two containers of one host share it, and a pid means another process in each.
+- **Refuse such a lock at once.** Its holder may be done in a second, as any other's.

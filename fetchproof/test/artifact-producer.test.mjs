@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { test, describe, assert, fs, path, os, cleanup, tempDir, requireSymlink, requirePython, requireCapability, makeProject, Unsupported, KIT_ROOT } from './harness.mjs';
 import { sha256, canonicalJson, resolve, readText, writeText, today, PATHS, HEADERS } from '../lib/core.mjs';
 import {
-  createArtifact, deriveState, collectProjectFiles, packageName, checkClientRef,
+  createArtifact, writeArtifact, deriveState, collectProjectFiles, packageName, checkClientRef,
   findingsReviewState, roleOf, mediaTypeOf, EXCLUDED, GITHUB_API_VERSION,
 } from '../lib/artifact.mjs';
 import { validateArtifact, MANIFEST_PATH, MANIFEST_DIGEST_PATH } from '../lib/artifact-validator.mjs';
@@ -17,8 +17,11 @@ import { openZip } from '../lib/artifact-zip.mjs';
 import { readCorpus, appendRow, parseCapture, TWO_SPELLINGS } from '../lib/corpus.mjs';
 import { writeRaw } from '../lib/collect.mjs';
 import { firstFinding } from '../lib/finding.mjs';
-import { collectedProject, approvedProject, IDENTITY, withMachineConfig } from './artifact-fixtures.mjs';
+import { collectedProject, approvedProject, printsAKey, IDENTITY, withMachineConfig } from './artifact-fixtures.mjs';
 import { reviewedBy, renderBrief, TODO_MARK } from '../lib/brief.mjs';
+import { decompose } from '../lib/decompose.mjs';
+import { renderTimeline } from '../lib/timeline.mjs';
+import { writeAudit } from '../lib/audit.mjs';
 import { runPreflight } from '../lib/preflight.mjs';
 
 describe('artifact-producer');
@@ -541,6 +544,49 @@ test('machine-local state and credentials never travel', () => {
   const packed = built.manifest.files.map((f) => f.path);
   assert.ok(!packed.some((p) => p.includes('.usage.jsonl') || p.includes('GATE_OFF') || p.includes('.fetches.lock') || p.endsWith('.env') || p.endsWith('.pem')),
     `excluded file reached the package: ${packed.join(', ')}`);
+});
+
+// The review from six points of view, 2026-12-24, F-19, its other half: a page's best sentence is drafted as its Finding, so a
+// page that prints an example key had it in the files the kit writes, and the package failed for those. Every writer of the kit
+// runs here over one such page: its text is in these files of the package and in no other, and the package passes and names
+// each. The address the page was asked for at is not its text: where that carries a token, which may be the operator's own, the
+// package fails for each file that holds it but the captures' (ADR-0301).
+test('whatever the kit writes from a page that prints a key is packaged, and the package names each such file', () => {
+  const secret = 'e5f6a7b8'.repeat(3);
+  const written = (at) => {
+    const page = printsAKey({ at, date: '2026-01-05', now: new Date('2026-01-05T10:00:00Z'), witness: true, witnessLookup: () => ({ witnessed: true, snapshot: `https://web.archive.org/web/2026/${at}` }) });
+    const { root } = page;
+    decompose(root, { topic: 'Access keys', adapter: page.adapter, force: true });
+    writeText(resolve(root, PATHS.discovery), `# Discovery Contract - Access keys\n\n## Build intent\n\nA tool that asks for a key of its own and keeps to the limit it has.\n\n## Unknowns\n\n| ${HEADERS.unknowns.join(' | ')} |\n|---|---|---|---|---|\n| U-1 | What is a key limited to? | Sets the budget | CLOSED | E-01 |\n`);
+    renderTimeline(root);
+    // An answered brief, then a new draft: the first is kept beside it.
+    renderBrief(root, { force: true });
+    writeText(resolve(root, PATHS.brief), readText(resolve(root, PATHS.brief)).replaceAll(TODO_MARK, 'Nothing.'));
+    renderBrief(root, { force: true });
+    writeAudit(root, { force: true, env: {} });
+    return page;
+  };
+  // What a package of it is, which files fail it and which are noted, and which hold one of `texts`: by their names below research/, no date in them.
+  const packed = (root, texts) => {
+    const { entries, validation } = writeArtifact(path.join(scratch, 'prints-a-key.zip'), { root, ...IDENTITY });
+    const short = (names) => [...new Set(names)].map((name) => name.replace(/20\d\d-\d\d-\d\d/, '<date>').replace(/^project\/research\//, '')).sort();
+    const by = (list, code) => short(list.filter((p) => p.code === code).map((p) => p.path));
+    return { status: validation.status, failed: by(validation.errors, 'SECRET-DETECTED'), noted: by(validation.warnings, 'CREDENTIAL-SHAPED-TEXT'),
+      holding: short(entries.filter((e) => e.name !== MANIFEST_PATH && texts.some((text) => e.data.includes(text))).map((e) => e.name)) };
+  };
+  const ordinary = written('https://keys.example/access');
+  const printed = packed(ordinary.root, [ordinary.key, ordinary.token]);
+  assert.deepEqual([printed.status, printed.failed, printed.noted], ['PASS', [], printed.holding]);
+  assert.deepEqual(printed.holding.filter((name) => !name.startsWith('raw/')), ['BRIEF.md', 'BRIEF.md.bak-<date>', 'EVIDENCE.md', 'MAP.md', 'SOURCES.md', 'audits/access-keys-v0.1-<date>.md']);
+
+  const asked = packed(written(`https://keys.example/access?token=${secret}`).root, [secret]);
+  assert.deepEqual([asked.status, asked.failed], ['FAIL', asked.holding.filter((name) => !name.startsWith('raw/'))]);
+  assert.deepEqual(asked.failed, ['EVIDENCE.md', 'MAP.md', 'README-FIRST.md', 'SOURCES.md', 'TIMELINE.md', 'audits/access-keys-v0.1-<date>.md', 'reports/collection-summary.md', 'witnesses.jsonl']);
+
+  // Typed by hand into a file a person writes, the same text fails the package there, and there alone.
+  fs.mkdirSync(resolve(ordinary.root, 'docs'), { recursive: true });
+  writeText(resolve(ordinary.root, 'docs/notes.md'), `${ordinary.key}\n`);
+  assert.deepEqual(packed(ordinary.root, []).failed, ['project/docs/notes.md']);
 });
 
 // A candidate finding recorded while #441 fixed the independent audit's F03 (ADR-0205):

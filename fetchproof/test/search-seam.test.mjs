@@ -595,6 +595,36 @@ test('a provider that throws mid-run ends neither coordinator, and the searches 
   assert.match(out.failures[0].error, /threw: unguarded vendor payload$/);
 });
 
+// Fable's review, 2026-12-24, F-71 (ADR-0304): the row was written at the end alone, so a run that a refusal ended - here a table damaged while its page was
+// fetched - left none, and `--status` counted none of the searches and pages it had paid for.
+test('a run that a refusal ends, of either coordinator, leaves its one row in the usage log, marked as cut short', () => {
+  const both = {
+    research: (root, options) => runResearch(root, { ...options, plan: plan() }),
+    decompose: (root, options) => decompose(root, { ...options, topic: 'seam probe', maxScrapes: 1 }),
+  };
+  for (const [name, go] of Object.entries(both)) {
+    for (const held of [false, true]) {
+      const root = project();
+      const usage = path.join(root, 'research', 'raw', '.usage.jsonl');
+      const searchAdapter = searchStub({ results: ['https://searchside.example/seam-probe-query'] });
+      const adapter = { ...fetchStub(), runScrape(url) {
+        fs.appendFileSync(path.join(root, 'research', 'EVIDENCE.md'), '\n```\n');
+        if (held) fs.mkdirSync(usage);
+        return fetchStub().runScrape(url);
+      } };
+      assert.throws(() => go(root, { adapter, searchAdapter }), (err) => err.code === 'TABLE_HIDDEN', name);
+      // A log that cannot be written then does not hide the refusal.
+      if (held) continue;
+      const rows = jsonLines(root, '.usage.jsonl');
+      assert.deepEqual(rows.map((row) => [row.searchesUsed, row.spent, row.interrupted]), [[searchAdapter.calls.search, 1, 'TABLE_HIDDEN']], name);
+      assert.equal(searchUsage(root).thisMonth, searchAdapter.calls.search, name);
+    }
+    const whole = project();
+    go(whole, { adapter: fetchStub(), searchAdapter: searchStub() });
+    assert.deepEqual(jsonLines(whole, '.usage.jsonl').map((row) => 'interrupted' in row), [false], name);
+  }
+});
+
 test('RR-1: decompose degrades too, and records which provider was down', () => {
   const root = project();
   const fetcher = fetchStub({ results: ['https://fallback.example/a'] });

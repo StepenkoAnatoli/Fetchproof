@@ -8,9 +8,9 @@
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { test, describe, assert, fs, path, cleanup, KIT_ROOT } from './harness.mjs';
-import { sha256 } from '../lib/core.mjs';
+import { sha256, PATHS } from '../lib/core.mjs';
 import { createArtifact } from '../lib/artifact.mjs';
-import { collectedProject, approvedProject, seal, basePackage, IDENTITY, withMachineConfig } from './artifact-fixtures.mjs';
+import { collectedProject, approvedProject, capturePage, printsAKey, seal, basePackage, IDENTITY, withMachineConfig } from './artifact-fixtures.mjs';
 import { tempDir, requireCapability, makePassingProject, makeProject } from './harness.mjs';
 import { openZip } from '../lib/artifact-zip.mjs';
 import { whatRemains } from '../lib/dispatch.mjs';
@@ -33,6 +33,9 @@ function packageTo(name, root, overrides = {}) {
   fs.writeFileSync(file, built.bytes);
   return { file, built };
 }
+
+const CREATE_FLAGS = ['--repository', 'example-org/example-project', '--ref', 'main',
+  '--commit', '0123456789abcdef0123456789abcdef01234567', '--workflow', 'start-research.yml', '--run-id', '35548135379'];
 
 // ---------------------------------------------------------------- exit codes
 
@@ -488,6 +491,102 @@ test('create prints the problems of a package it wrote that does not validate, e
   assert.match(r.err, /^  SECRET-DETECTED  \S*notes\.md:1 matches the .+ credential pattern\n      fix: treat the credential as compromised and rotate it, then regenerate the artifact without it$/m, r.err);
 });
 
+// The review from six points of view, 2026-12-24, F-19: a capture is never edited, so a page that prints text shaped like a key
+// failed every package of its corpus, under "regenerate the artifact without it", and the collector lost a corpus it had paid
+// for. create and validate pass it now, the Finding drafted from it too, and say so in their text; a machine that holds that
+// very value refuses it, naming the variable and never the value (ADR-0301).
+test('create and validate say that a captured page prints text shaped like a key, and refuse one this machine holds', () => {
+  const { root, key: shaped } = printsAKey();
+  const [capture] = fs.readdirSync(path.join(root, 'research', 'raw')).filter((name) => name.endsWith('.md')).map((name) => `research/raw/${name}`);
+  const out = path.join(scratch, 'prints-a-key.zip');
+  const create = (env = {}) => run(['create', '--root', root, '--output', out, ...CREATE_FLAGS], { env: { ...process.env, ...env } });
+  const said = (name, pattern) => `note: project/${name.replaceAll('.', '[.]')}:[\\d, ]+ match(?:es)? the ${pattern} credential pattern, in text research/raw/ holds\\n`;
+  const note = new RegExp(`^${[['research/EVIDENCE.md', 'aws-access-key-id'], ['research/EVIDENCE.md', 'bearer-in-url'], ['research/SOURCES.md', 'aws-access-key-id'], ['research/SOURCES.md', 'bearer-in-url'],
+    [capture, 'aws-access-key-id'], [capture, 'bearer-in-url']].map((one) => said(...one)).join('')}      read that text before it goes to anybody else: .*\\n$`, 'm');
+  const made = create();
+  assert.equal(made.code, 0, `${made.out}${made.err}`);
+  assert.match(made.out, note);
+  const judged = run(['validate', '--file', out]);
+  assert.equal(judged.code, 0, `${judged.out}${judged.err}`);
+  assert.match(judged.out, note);
+  // A stand-in like "vendor" is a word of the page, and no key of this machine's.
+  assert.equal(create({ SERPAPI_API_KEY: 'vendor' }).code, 0, 'a short value was taken for a key');
+  const config = path.join(scratch, 'holds-a-key.json');
+  fs.writeFileSync(config, JSON.stringify({ serpapiKey: shaped }));
+  for (const [r, by] of [[create({ SERPAPI_API_KEY: shaped }), 'SERPAPI_API_KEY'], [run(['validate', '--file', out], { env: { ...process.env, SERPAPI_API_KEY: shaped } }), 'SERPAPI_API_KEY'],
+    [create({ FETCHPROOF_CONFIG: config }), "the machine config's serpapiKey"]]) {
+    assert.equal(r.code, 1, `${r.out}${r.err}`);
+    const said = `${r.out}${r.err}`;
+    assert.match(said, new RegExp(`SECRET-DETECTED  project/${capture.replaceAll('.', '[.]')} holds the value of ${by}, a key this machine holds`));
+    assert.ok(!said.includes(shaped), 'the value is printed');
+  }
+});
+
+// The same review, F-99: a package written into docs/ or research/, which a package holds whole, was a file of the next:
+// re-created there four times it held each before it, 20 KB grown to 113.
+test('create refuses an --output in a folder a package holds whole, reached through a link too, and writes nothing', () => {
+  const root = collectedProject();
+  fs.mkdirSync(path.join(root, 'docs'), { recursive: true });
+  fs.symlinkSync(path.join(root, 'docs'), path.join(root, 'into-docs'), 'junction');
+  for (const [output, folder] of [['docs/pkg.zip', 'docs'], ['docs/new/deeper/pkg.zip', 'docs'], ['research/pkg.zip', 'research'], ['into-docs/new/pkg.zip', 'docs']]) {
+    const r = run(['create', '--root', root, '--output', path.join(root, output), ...CREATE_FLAGS]);
+    assert.equal(r.code, 3, `${output}: ${r.out}${r.err}`);
+    assert.ok(r.err.endsWith(` is in the project's ${folder}/, which a package holds whole, so the next package would hold this one. Name a path outside research/ and docs/.\n`), r.err);
+    assert.equal(fs.existsSync(path.join(root, output)), false, output);
+  }
+  assert.equal(fs.existsSync(path.join(root, 'docs', 'new')), false, 'a folder was made for a refused package');
+  // Beside them, where the README's own command writes, it is written.
+  for (const output of ['pkg.zip', 'docs2/pkg.zip']) assert.equal(run(['create', '--root', root, '--output', path.join(root, output), ...CREATE_FLAGS]).code, 0, output);
+});
+
+// The same review, F-59: a run that failed or ran out of time after it had collected ended with nothing uploaded, the captures
+// and the ledger that says what was bought gone with the runner. `partial` keeps what a package would hold of the project,
+// but any file a package fails for: no lock, no usage log, no key (ADR-0301).
+test('partial keeps what a stopped run had collected - what a package would hold, but a file it fails for - and exits 1 where no page was captured', () => {
+  const root = collectedProject();
+  const shaped = `AKIA${'X'.repeat(16)}`;
+  const address = `https://keys.example/access?token=${'a1b2c3d4'.repeat(3)}`;
+  const capture = capturePage(root, address, `# Keys\n\nA vendor's page, long enough to be a capture.\n\nExample: ${shaped}\n`);
+  const own = capturePage(root, 'https://keys.example/mine', `# Mine\n\nA page that answers with the caller's own key, long enough.\n\n${['held', 'by', 'this', 'runner', 'alone'].join('-')}\n`);
+  fs.mkdirSync(path.join(root, 'docs'), { recursive: true });
+  for (const [rel, body] of [['docs/kept.md', 'kept\n'], ['docs/notes.md', `${shaped}\n`], ['CLAUDE.md', 'x\n'], ['docs/server.key', 'x\n'], [PATHS.lock, '{}'], [PATHS.usage, '{}\n'], [PATHS.diagnostics, '{}\n']]) fs.writeFileSync(path.join(root, rel), body);
+  // The page's text in the kit's own tables is kept with them; beside it, one no page printed is not, nor the address it was
+  // asked for at, which its capture and the ledger hold.
+  fs.appendFileSync(path.join(root, PATHS.evidence), `\n${shaped}\n`);
+  fs.appendFileSync(path.join(root, PATHS.sources), `\n${shaped}\nAKIA${'Z'.repeat(16)}\n${address}\n`);
+  const partial = (from, to, env = {}) => run(['partial', '--root', from, '--output', to], { env: { ...process.env, ...env } });
+  const out = path.join(scratch, 'partial');
+  const kept = partial(root, out, { FIRECRAWL_API_KEY: ['held', 'by', 'this', 'runner', 'alone'].join('-') });
+  assert.equal(kept.code, 0, `${kept.out}${kept.err}`);
+  const names = fs.readdirSync(out, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.relative(out, path.join(e.parentPath ?? e.path, e.name)).split(path.sep).join('/')).sort();
+  const packed = createArtifact({ root, ...IDENTITY }).entries.map((e) => e.name).filter((name) => name.startsWith('project/'));
+  assert.deepEqual(names, packed.filter((name) => ![`project/${own}`, 'project/docs/notes.md', `project/${PATHS.sources}`].includes(name)).sort());
+  for (const name of [`project/${PATHS.ledger}`, `project/${capture}`, `project/${PATHS.evidence}`, 'project/docs/kept.md']) {
+    assert.deepEqual(fs.readFileSync(path.join(out, name)), fs.readFileSync(path.join(root, name.slice('project/'.length))), name);
+  }
+  assert.deepEqual(kept.out.split('\n').slice(0, 5), ['left out: project/docs/notes.md:1 matches the aws-access-key-id credential pattern',
+    `left out: project/${PATHS.sources}:8 matches the aws-access-key-id credential pattern`,
+    `left out: project/${PATHS.sources}:9 matches the bearer-in-url credential pattern`,
+    `left out: project/${own} holds the value of FIRECRAWL_API_KEY, a key this machine holds`,
+    `wrote ${names.length} files to ${out}: what the run had collected, and no package - nothing has judged it`]);
+
+  // Nothing captured, a folder that is not empty, one a package would hold, one a link leads out of the project, none at all:
+  // each by its own exit, nothing written.
+  const bare = path.join(scratch, 'bare');
+  const none = partial(makeProject(), bare);
+  assert.deepEqual([none.code, none.out, fs.existsSync(bare)], [1, 'no page was captured, so there is nothing to keep\n', false]);
+  const away = tempDir('fp-partial-away-');
+  fs.symlinkSync(away, path.join(root, 'linked'), 'junction');
+  for (const [to, why] of [[out, /is there and is not an empty folder/], [path.join(root, 'docs', 'partial'), /is in a folder of the project a package holds whole/],
+    [path.join(root, 'linked'), /refused - linked is a link that leads out of the project[.]/], [path.join(root, 'linked', 'new'), /linked\/new leads out of the project through the link linked/]]) {
+    const refused = partial(root, to);
+    assert.equal(refused.code, 3, `${refused.out}${refused.err}`);
+    assert.match(refused.err, why);
+  }
+  assert.deepEqual(fs.readdirSync(away), [], 'written through the link');
+  assert.equal(run(['partial', '--root', root]).code, 3, 'no --output');
+});
+
 // ADR-0215: a path the kit reads by name, spelled another way, is that path where case folds and
 // a path of its own where it does not. The producer refuses it before it writes, so `create` exits
 // BLOCKED naming the path it stands for, and no package is left on disk to be refused later.
@@ -523,9 +622,6 @@ test('create names a write the environment refuses by its cause, not by the scra
   assert.doesNotMatch(r.err, /^\s+at /m, r.err);
   assert.deepEqual(fs.readdirSync(dir), [], 'the refused write left a file');
 });
-
-const CREATE_FLAGS = ['--repository', 'example-org/example-project', '--ref', 'main',
-  '--commit', '0123456789abcdef0123456789abcdef01234567', '--workflow', 'start-research.yml', '--run-id', '35548135379'];
 
 // The phase-2 review of the tests and harness, round 3 (2026-11-14), finding 4, a regression of the test above's change:
 // the catch asked writeFailure about every error, and the packaging before the write refuses a link out of the project
@@ -742,7 +838,9 @@ test('README-FIRST says where to take the re-package step for a value Git Bash r
 // written did not validate, and left it on disk. A bad identity field is refused first.
 test('create refuses an identity the manifest schema would reject, and writes nothing', () => {
   const out = path.join(scratch, 'bad-identity.zip');
-  for (const [flag, value, want] of [['--commit', 'abc', /commit/], ['--repository', 'not-a-repo', /repository/], ['--run-attempt', '0', /runAttempt|run-attempt/]]) {
+  for (const [flag, value, want] of [['--commit', 'abc', /commit/], ['--repository', 'not-a-repo', /repository/], ['--run-attempt', '0', /runAttempt|run-attempt/],
+    // The review from six points of view, 2026-12-24, F-98: of the two URLs only "https://" was asked, so one holding a space was written.
+    ['--run-url', 'https://api.github.com/x y', /source\.runUrl .* "https:\/\/api\.github\.com\/x y"/], ['--html-url', 'http://github.com/o/r', /source\.htmlUrl /]]) {
     const args = { '--repository': 'o/r', '--ref': 'main', '--commit': '0123456789abcdef0123456789abcdef01234567', '--workflow': 'collect.yml', '--run-id': '5' };
     args[flag] = value;
     const r = run(['create', '--root', approvedProject(), '--output', out, ...Object.entries(args).flat()]);

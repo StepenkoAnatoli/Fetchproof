@@ -670,7 +670,7 @@ function subtopicAudit(corpus, row, { version, date, verdict }) {
  * as no audits, the bundle said "no audits exist yet" of a folder leading out, where it named the link (the peer's
  * re-review of 364f88c, 2026-11-13, C61-F5).
  */
-function outsideRefusal(root, { what, writesManifest = false }) {
+function outsideRefusal(root, { what = null, writesManifest = false } = {}) {
   // A loop, or a link above index.json that names nothing, on the manifest's path: the rule's own words, naming the link
   // (`leadsOut`, ADR-0270). A loop at research/audits was said to lead out of the project, or to be held by another
   // program (F10). A link at index.json itself that names nothing keeps the words below: it holds no history, and is
@@ -680,15 +680,29 @@ function outsideRefusal(root, { what, writesManifest = false }) {
   const atName = Boolean(judged?.link) && plainPath(path.resolve(judged.link)) === plainPath(path.resolve(manifestPath(root)));
   if (judged?.problem === 'loop' || judged?.problem === 'unresolved' || (judged?.problem === 'dangling' && !atName)) {
     const words = leadsOutWords(root, manifestPath(root), judged);
-    return { reason: `${PATHS.audits}/${MANIFEST} ${words.what} - refusing to read it or to write the ${what}`, fix: words.fix };
+    return { reason: `${PATHS.audits}/${MANIFEST} ${words.what} - refusing to read it${what ? ` or to write the ${what}` : ''}`, fix: words.fix };
   }
   const target = auditTarget(root, MANIFEST);
-  if (target.problem === 'folder') return targetRefusal(root, target, { file: MANIFEST, made: '', what });
+  if (what && target.problem === 'folder') return targetRefusal(root, target, { file: MANIFEST, made: '', what });
   if (target.problem === 'link' && writesManifest) return targetRefusal(root, target, { file: MANIFEST, made: '', what: 'manifest' });
   return {
     reason: `${PATHS.audits}/${MANIFEST} is not a file of this project by its real path - refusing to read it`,
     fix: `make ${PATHS.audits}/${MANIFEST} a file of the project, then run again`,
   };
+}
+
+/**
+ * Why no reader can tell which audits there are, `{ ok: false, exit, reason, fix }`, or null: a manifest that is there and
+ * does not parse, cannot be read or is no file of the project. `--list`, `--show` and `--zip` read it as none, "no audits
+ * yet", exit 0, over the audits beside it, and the bundle named the render, which refuses it, as the remedy (the review from
+ * six points of view, 2026-12-24, F-122). `what` is the file the command would write, for the words of a folder that leads out.
+ */
+export function manifestRefusal(root, { what = null } = {}) {
+  const held = readManifestState(root);
+  if (held.state === 'outside') return { ok: false, exit: 1, ...outsideRefusal(root, { what }) };
+  if (held.state === 'corrupt') return { ok: false, exit: 1, reason: `${held.file} does not parse ${held.error}`, fix: `repair ${held.file}, then run again` };
+  if (held.state === 'unreadable') return { ok: false, exit: 2, reason: fileUnreadable(held.file, held.unreadable).message };
+  return null;
 }
 
 /**
@@ -724,7 +738,7 @@ function renderableManifest(root) {
  * Render a pass. Refuses while the gate fails - an audit of an unproven corpus is a
  * snapshot of a claim nobody checked.
  */
-export function writeAudit(root, { date = today(), force = false, env = process.env } = {}) {
+export function writeAudit(root, { date: day = today(), force = false, env = process.env } = {}) {
   const held = renderableManifest(root);
   if (held.refusal) return held.refusal;
 
@@ -764,11 +778,15 @@ export function writeAudit(root, { date = today(), force = false, env = process.
     const { manifest } = read;
     const slug = continuedSlug(root, manifest, topic, made);
     const { version, fresh } = nextVersionIn(manifest, slug, fingerprint);
-    if (!fresh && !force) {
-      const held = versionIn(manifest, slug, version);
+    const held = fresh ? null : versionIn(manifest, slug, version);
+    if (held && !force) {
       return { written: false, reason: `the corpus is unchanged since v${version} - nothing to snapshot`, version, held };
     }
 
+    // A version recorded before is rendered again under its own date, which its files are named by: rendered by --force on a
+    // later day under that day's, v0.1 had a second file, the manifest named that one, and the first was recorded nowhere,
+    // though an audit is immutable (the review from six points of view, 2026-12-24, F-122).
+    const date = held?.date ?? day;
     const dir = `${PATHS.audits}`;
     const mainFile = `${dir}/${slug}-v${version}-${date}.md`;
     // The subtopic segment is capped for the same reason the slug is (SUBTOPIC_SLUG).
@@ -785,7 +803,7 @@ export function writeAudit(root, { date = today(), force = false, env = process.
       const named = file.slice(dir.length + 1);
       const target = auditTarget(root, named);
       if (!target.problem) continue;
-      const made = `the manifest's key "${slug}" this topic's audits are held under`;
+      const made = `the manifest's key "${slug}" this topic's audits are held under${held ? `, its version "${version}" and the date "${date}"` : ''}`;
       return { written: false, refused: true, ...targetRefusal(root, target, { file: named, made, what }), version };
     }
     // Two subtopic rows whose IDs make one name - a row pasted twice, or IDs that differ only in case, punctuation or past
@@ -966,8 +984,10 @@ export function readAuditFile(root, file, { strict = false } = {}) {
 export function zipAudit(root, { topic = '', date = today() } = {}) {
   // An index.json that is not a file of this project by its real path is read by no command of the family
   // (`readManifestState`), and the bundle refuses it as the render does (`outsideRefusal`): research/audits leading out
-  // of the project names its link, where "no audits exist yet" named nothing (C61-F5).
-  if (!projectsOwn(root, manifestPath(root))) return { ok: false, exit: 1, ...outsideRefusal(root, { what: 'bundle' }) };
+  // of the project names its link, where "no audits exist yet" named nothing (C61-F5) - and one that does not parse or
+  // cannot be read as that (`manifestRefusal`).
+  const refusal = manifestRefusal(root, { what: 'bundle' });
+  if (refusal) return refusal;
   const { known, topics } = listVersions(root);
   if (!known.length) {
     return { ok: false, exit: 1, reason: 'no audits exist yet', fix: kitCommand('audit.mjs') };

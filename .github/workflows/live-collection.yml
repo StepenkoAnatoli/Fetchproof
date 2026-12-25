@@ -123,7 +123,8 @@ jobs:
           MAX_PAGES: ${{ inputs.max_pages }}
         run: |
           pages="$MAX_PAGES"
-          case "$pages" in (''|*[!0-9]*) echo "max_pages must be a whole number"; exit 1;; esac
+          # Two digits at most: past the range of the test below, it is an error and not true, and the run went on.
+          case "$pages" in (''|*[!0-9]*|???*) echo "max_pages must be a whole number from 1 to 4"; exit 1;; esac
           # 4 is what --depth quick, the depth this workflow runs at, collects at most: 10 was accepted, and collected 4.
           if [ "$pages" -lt 1 ] || [ "$pages" -gt 4 ]; then
             echo "max_pages=$pages is outside 1..4."
@@ -145,7 +146,7 @@ jobs:
       # because the new, empty environment had no key. A key added later at REPOSITORY
       # scope would have been read straight through it.
       #
-      # Only the metered route needs it: the keyless route reads no credential and spends
+      # Only the metered route needs it: the other two are given no credential below, and spend
       # nothing. The same honest limit as collect.yml applies - a repository-level variable
       # of this name would defeat the check, which makes doing so a deliberate act.
       - name: the environment is the one this workflow names, not an auto-created one
@@ -208,17 +209,17 @@ jobs:
           '
 
       - name: the key is present, and is never printed
+        if: inputs.transport == 'firecrawl-cli'
         env:
           FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
-          TRANSPORT: ${{ inputs.transport }}
         run: |
-          if [ -z "${FIRECRAWL_API_KEY:-}" ] && [ "$TRANSPORT" = 'firecrawl-cli' ]; then
+          # Tested, never expanded: `${KEY:-no}` is the key itself whenever it is set.
+          if [ -z "${FIRECRAWL_API_KEY:-}" ]; then
             echo "::error::FIRECRAWL_API_KEY is not set for the live-collection environment."
             echo "Add it under Settings > Environments > live-collection, or run with transport=http-keyless."
             exit 1
           fi
-          # Tested, never expanded: `${KEY:-no}` is the key itself whenever it is set.
-          if [ -n "${FIRECRAWL_API_KEY:-}" ]; then echo "credential present: yes"; else echo "credential present: no (keyless route)"; fi
+          echo "credential present: yes"
 
       # The browser transport renders with a local Chromium (ADR-0088); GitHub's Ubuntu image
       # ships Google Chrome. Named before collecting, so a missing browser fails here in
@@ -236,11 +237,13 @@ jobs:
       # From here every step is REQUIRED. `set -e` is on and nothing is swallowed.
       - name: collect into a scratch project, never the repository's corpus
         env:
-          FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
+          # Both keys go to the metered transport alone, whose environment was checked above: a keyless dispatch read
+          # them too, unchecked, and spent a SerpAPI search (the review from six points of view, 2026-12-24, F-120).
+          FIRECRAWL_API_KEY: ${{ inputs.transport == 'firecrawl-cli' && secrets.FIRECRAWL_API_KEY || '' }}
           # Optional. Present, the search side merges SerpAPI with the fetch provider
           # (ADR-0027) - the only way this workflow exercises lib/serpapi.mjs, which its
           # header says to run it after changing. Absent, the search is the fetch provider.
-          SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
+          SERPAPI_API_KEY: ${{ inputs.transport == 'firecrawl-cli' && secrets.SERPAPI_API_KEY || '' }}
           FETCHPROOF_TRANSPORT: ${{ inputs.transport }}
           MAX_PAGES: ${{ inputs.max_pages }}
         run: |

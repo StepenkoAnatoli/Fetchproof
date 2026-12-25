@@ -3,14 +3,14 @@
 // tests (ADR-0004).
 
 import path from 'node:path';
-import { test, describe, assert, makeProject, makePassingProject, corrupt, fs, tempDir } from './harness.mjs';
+import { test, describe, assert, makeProject, makePassingProject, corrupt, rechained, fs, tempDir } from './harness.mjs';
 import { PATHS, HEADERS, resolve, writeText, readText, today, sha256File, ageInDays } from '../lib/core.mjs';
 import { KIT_ROOT } from '../lib/scaffold.mjs';
 import { writeRaw, collectOne } from '../lib/collect.mjs';
 import { runResearch, planProblems } from '../lib/research-run.mjs';
 import { readCorpus, captureOf, appendRow } from '../lib/corpus.mjs';
 import { CHECKS, CHECK_NAMES, runCheck, runChecks, supersededRows } from '../lib/checks.mjs';
-import { verifyLedger, rebuildLedger, appendFetch } from '../lib/provenance.mjs';
+import { verifyLedger, appendFetch } from '../lib/provenance.mjs';
 import { renderBrief } from '../lib/brief.mjs';
 import { runPreflight } from '../lib/preflight.mjs';
 import { UNIVERSAL_DIMENSIONS, coverageOfUniversals } from '../lib/dimensions.mjs';
@@ -286,11 +286,19 @@ test('subtopic-coverage: a contract with no map warns "no coverage claim" and do
 test('coverageOfUniversals matches on id or on the dimension\'s own words', () => {
   const { missing } = coverageOfUniversals([{ id: 'D-1', text: 'anything' }, { id: 'X-9', text: 'Terms of service and licensing' }]);
   assert.equal(missing.length, UNIVERSAL_DIMENSIONS.length - 2);
+
+  // Whole words, and none that a topic's own row uses (Fable's review, 2026-12-24, F-69): these four rows stood for eight dimensions, so
+  // a map with those deleted passed.
+  const held = (...texts) => coverageOfUniversals(texts.map((text, i) => ({ id: `S-${i + 1}`, text }))).present.map(({ dimension }) => dimension.id);
+  assert.deepEqual(held('Photos by author', 'Accessibility of the costume platform limit', 'Fresh data shape', 'Throttle legal output runtime'), ['D-5']);
+  for (const dimension of UNIVERSAL_DIMENSIONS) assert.deepEqual(held(dimension.name), [dimension.id]);
+  // Its ID decides first: a row that names another dimension's words does not take its place.
+  assert.equal(coverageOfUniversals([{ id: 'S-1', text: 'The schema' }, { id: 'D-5', text: 'Shape' }]).present[0].row.id, 'D-5');
 });
 
 test('transport-provenance: a non-Firecrawl transport is named, per row', () => {
   const dir = makePassingProject();
-  rebuildLedger(dir, () => ({ transport: 'agent page fetch' }), { note: 'restate the transport' });
+  rechained(dir, () => ({ transport: 'agent page fetch' }));
   const findings = runCheck('transport-provenance', snapshot(dir));
   assert.ok(findings.some((f) => f.rule === 'transport-not-metered' && f.transport === 'agent page fetch'));
 });
@@ -1127,8 +1135,7 @@ test('corroboration: two identical pages too short to compare are unjudged, neve
   const env = { ...process.env, HOME: home, USERPROFILE: home, APPDATA: home, FETCHPROOF_CONFIG: config };
   const verdict = runPreflight(pair(20), { env, only: ['corroboration'] });
   assert.equal(verdict.evidencePolicy, 'strict', 'the config did not select the policy, so this proves nothing');
-  assert.equal(verdict.pass, false, 'evidencePolicy=strict passed a pair nothing compared');
-  assert.deepEqual(verdict.failures.map((f) => [f.rule, f.promoted]), [['unjudged', 'evidencePolicy=strict']]);
+  assert.deepEqual(verdict.failures.map((f) => [f.rule, f.promoted]), [['unjudged', 'evidencePolicy=strict']], 'evidencePolicy=strict passed a pair nothing compared');
 });
 
 // Independent audit 2026-11-04, FP-010 (B-1), the other half. Two different pages on two sites
@@ -2050,7 +2057,9 @@ test('cites-gone-page: a blank Raw cell still finds the row\'s own scrape, by th
   assert.equal(goneFindings(dir).length, 1, 'a blank Raw cell hid the gone page');
 });
 
-test('cites-gone-page: a busy server, a standing refusal, a rate limit or the kit\'s own refusal is not gone', () => {
+// Nor does such an answer bring a gone page back (Fable's review, 2026-12-24, F-41): only the URL's last entry was read, so
+// one more run of the collector on a bad day, its answer a 503 or a timeout, turned the gate green over a page found gone.
+test('cites-gone-page: a busy server, a standing refusal, a rate limit or the kit\'s own refusal is not gone, and brings no gone page back', () => {
   const answers = {
     'a 500': errorPage(500, 'Internal Server Error'),
     'a 503 from the keyless route': transportError('HTTP 503 - the server said: "try later"'),
@@ -2070,6 +2079,9 @@ test('cites-gone-page: a busy server, a standing refusal, a rate limit or the ki
     const dir = makePassingProject();
     assert.equal(refreshAnswered(dir, answer).status, 'failed', `${what}: the collector did not record a failure`);
     assert.deepEqual(goneFindings(dir), [], `${what} was read as a page that is gone`);
+    refreshAnswered(dir, errorPage(404));
+    refreshAnswered(dir, answer);
+    assert.equal(goneFindings(dir).length, 1, `${what} after a 404 ended the gone state with no page fetched`);
   }
 });
 

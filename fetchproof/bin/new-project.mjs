@@ -4,6 +4,7 @@
 // Structure is always repaired; content is never clobbered without --force, because
 // evidence is irreplaceable.
 
+import '../lib/require-node.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseFlags, kitCommand, refuseUnknownFlags, checkFlagValues, writeFailure, NAMED_RUN_REFUSALS } from '../lib/core.mjs';

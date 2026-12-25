@@ -9,9 +9,10 @@
 //   0  nothing beyond the SHAPE is public - names, sizes, timings, if even those
 //   1  CONTENT is public - artifacts or logs can be read by a stranger
 //   2  the SUBJECT is public - the topic you passed was found in a public response
-//   3  could not measure - including any probe that never reached GitHub, unless an
-//      exposure was measured anyway
+//   3  could not measure - including any probe that never reached GitHub or that its
+//      anonymous rate limit answered, unless an exposure was measured anyway
 
+import '../lib/require-node.mjs';
 import { parseFlags, refuseUnknownFlags, checkFlagValues } from '../lib/core.mjs';
 import { requireRuntime, honourEnvProxy } from '../lib/runtime.mjs';
 import { probeRun, render, exitCode } from '../lib/disclosure.mjs';

@@ -66,7 +66,9 @@ function promote(finding, policy, strict) {
 
 /**
  * Run the registry over one snapshot and decide what it means.
- * `{ pass, findings, failures, warnings, counts, context }`.
+ * `{ pass, findings, failures, warnings, counts, context }`. Where `only` names fewer than all the checks the result is
+ * `partial`, with the `checks` that ran, and no `pass`, whatever they found: `--check hygiene` printed PASS for a project whose
+ * capture was edited (Fable's review, 2026-12-24, F-34; ADR-0153, amended).
  */
 export function runPreflight(root, { corpus = null, env = process.env, only = [], strict = false, context = null } = {}) {
   const ctx = context ?? verdictContext(root, { corpus, env });
@@ -79,9 +81,12 @@ export function runPreflight(root, { corpus = null, env = process.env, only = []
 
   const failures = findings.filter((f) => f.severity === 'fail');
   const warnings = findings.filter((f) => f.severity === 'warn');
+  const checks = CHECK_NAMES.filter((name) => !only.length || only.includes(name));
+  const partial = checks.length < CHECK_NAMES.length;
   return {
     root: ctx.root,
-    pass: failures.length === 0,
+    pass: !partial && failures.length === 0,
+    ...(partial ? { partial, checks } : {}),
     findings,
     failures,
     warnings,

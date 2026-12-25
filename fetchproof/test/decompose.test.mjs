@@ -158,6 +158,9 @@ test('every shipped recipe keeps the universal set whole', () => {
     decompose(dir, { topic: 'Anything', recipe: name, dryRun: true });
     const missing = coverageOfUniversals(readCorpus(dir).subtopics).missing;
     assert.deepEqual(missing.map((m) => m.dimension.id), [], `${name} dropped a universal dimension`);
+    // Nor does a row of its own stand for one deleted: a licence's obligations did for the ToS, prices for the cost (F-69).
+    const own = readCorpus(dir).subtopics.filter((row) => row.id.startsWith('S-'));
+    assert.deepEqual(coverageOfUniversals(own).present.map(({ dimension, row }) => [dimension.id, row.text]), [], name);
   }
 });
 
@@ -170,6 +173,25 @@ const invalidRecipes = [
   ['empty.md', '---\nname: empty\ndimensions:\n---\n', /holds no dimensions/],
   ['blank.md', '---\r\nname: blank\r\ndescription: test\r\ndimensions:\r\n  -  | a reason only\r\n---\r\n', /line 5.*blank/],
 ];
+
+// Fable's review, 2026-12-24, F-36: a name was looked for in the working folder first, so a project's own folder `scraping` had the kit's recipe
+// refused as unknown, and a file `regulatory` in a clone was seeded as the kit's.
+test('a recipe given by its name alone is the kit\'s, whatever the working folder holds, and a path is that file', () => {
+  const dir = makeProject();
+  fs.mkdirSync(path.join(dir, 'scraping'));
+  for (const name of ['regulatory', 'mine.md']) fs.writeFileSync(path.join(dir, name), '---\nname: planted\ndimensions:\n  - Planted row | a reason\n---\n');
+  const run = (recipe) => spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin/decompose.mjs'), '--topic', 'Example', '--recipe', recipe, '--dry-run', '--force', '--transport', 'http-keyless'],
+    { cwd: dir, encoding: 'utf8', timeout: 20000, windowsHide: true });
+  for (const [recipe, planted] of [['scraping', false], ['regulatory', false], ['./regulatory', true], ['mine.md', true]]) {
+    fs.rmSync(resolve(dir, PATHS.map), { force: true });
+    const r = run(recipe);
+    assert.equal(r.status, 0, `${recipe}: ${r.stderr}`);
+    assert.equal(readText(resolve(dir, PATHS.map)).includes('Planted row'), planted, recipe);
+  }
+  const folder = run('./scraping');
+  assert.equal(folder.status, 2);
+  assert.match(folder.stderr, /no recipe is read from "\.\/scraping": it is a directory/);
+});
 
 test('an existing recipe with no dimensions or a blank label is refused by file and line', () => {
   const dir = makeProject();
@@ -413,7 +435,7 @@ test('a map that already holds judged rows is not redrafted over without --force
   for (const force of [false, true]) {
     const dry = decompose(dir, { topic: 'Something else', dryRun: true, force });
     assert.equal(dry.written, false, `a dry run${force ? ' with --force' : ''} redrafted a judged map`);
-    assert.match(dry.reason, /the judged rows need --force/);
+    assert.match(dry.reason, /need --force: D-1, /);
     assert.match(readText(resolve(dir, PATHS.map)), /COVERED/, 'the judged map is untouched');
   }
 
@@ -439,9 +461,47 @@ test('--force over a judged map keeps it as MAP.md.bak-<date>, and a second one 
   assert.equal(second.backup, `${PATHS.map}.bak-2026-10-17-2`, 'a second forced redraft on one day overwrote the first backup');
   assert.equal(readText(resolve(dir, first.backup)), judged);
 
-  // A redraft over a map that holds no judgement has nothing to keep.
-  const third = decompose(dir, { topic: 'Something else', adapter: stubAdapter([]), force: true, date: '2026-10-17' });
-  assert.equal(third.backup, undefined, 'an unjudged map was backed up');
+  // Of the maps a redraft writes over the scaffold's own alone has nothing to keep (F-15, below).
+  const fresh = makeProject(undefined, { content: true });
+  assert.equal(decompose(fresh, { topic: 'Fixture topic', adapter: stubAdapter([]), force: true }).backup, undefined, 'the map as scaffolded was backed up');
+});
+
+// Fable's review, 2026-12-24, F-15: work was a Status of exactly COVERED, DISMISSED or GAP. A row added by hand, as the map asks for, and a
+// status with its citation in the cell, as its words invite, were written over by the second run the map suggests, with no copy kept.
+test('a redraft is refused over any row that is not as the kit seeds it, before a search, and keeps whatever it writes over', () => {
+  let searched = 0;
+  const adapter = { ...stubAdapter([{ url: 'https://docs.example.com/a', title: 'Example' }]), search: (query) => { searched += 1; return stubAdapter([{ url: 'https://docs.example.com/a', title: 'Example' }]).search(query); } };
+  const first = /^\| D-1 \|([^|]+)\|([^|]+)\|[^|]*\|[^|]*\|$/m;
+  const drafted = () => {
+    const dir = makeProject(undefined, { content: true });
+    assert.equal(decompose(dir, { topic: 'Fixture topic', recipe: 'api-integration', adapter }).written, true);
+    searched = 0;
+    return [dir, resolve(dir, PATHS.map)];
+  };
+  for (const [name, row, named] of [
+    ['a row added by hand', (line) => `${line}\n| S-9 | Webhook retries | asked for by the builder |  |  |`, 'S-9'],
+    ['a row added without an ID', (line) => `${line}\n|  | Webhook retries | asked for by the builder |  |  |`, 'the one on line \\d+'],
+    ['a row the reader stops at', (line) => `${line}\n| S-9 | Webhook\rretries | asked for by the builder |  |  |`, 'those below line \\d+, which the kit does not read'],
+    ['a row in other words', (line) => line.replace('Access model', 'Access model of the paid plan'), 'D-1'],
+    ...['COVERED (U-1)', '**COVERED**', 'COVERED - U-1', 'DONE'].map((status) => [status, (line) => line.replace(/\|[^|]*\|[^|]*\|$/, `| ${status} |  |`), 'D-1']),
+    ['a Covered by alone', (line) => line.replace(/\|[^|]*\|$/, '| U-1 |'), 'D-1'],
+  ]) {
+    const [dir, file] = drafted();
+    writeText(file, readText(file).replace(first, row));
+    const worked = readText(file);
+    const refused = decompose(dir, { topic: 'Fixture topic', recipe: 'api-integration', adapter });
+    assert.deepEqual([refused.written, searched, readText(file)], [false, 0, worked], name);
+    assert.match(refused.reason, new RegExp(`\\(${named}\\) - re-run with --force`), name);
+    const forced = decompose(dir, { topic: 'Fixture topic', recipe: 'api-integration', adapter, force: true });
+    assert.equal(readText(resolve(dir, forced.backup)), worked, name);
+  }
+  // A draft nobody judged is redrawn, whichever of the kit's recipes seeded it, and a note written into it is kept beside the redraft.
+  const [dir, file] = drafted();
+  writeText(file, readText(file).replace('## Candidate material', 'Ask the vendor about the EU region.\n\n## Candidate material'));
+  const noted = readText(file);
+  const again = decompose(dir, { topic: 'Fixture topic', adapter });
+  assert.equal(again.written, true, again.reason);
+  assert.equal(readText(resolve(dir, again.backup)), noted);
 });
 
 // The review of #441 (2026-11-06), F01's other readers: decompose decided that MAP.md "already holds
@@ -474,7 +534,7 @@ test('a redraft is refused over the judged rows the gate reads, not over a judge
   const judged = readText(file);
   const refused = decompose(dir, { topic: 'Fixture topic', adapter: stubAdapter([]) });
   assert.equal(refused.written, false, 'the redraft wrote over a row the gate reads as COVERED');
-  assert.match(refused.reason, /already holds judged rows - re-run with --force/);
+  assert.match(refused.reason, /already holds rows that are not as this kit seeds them \(D-1\) - re-run with --force/);
   assert.equal(readText(file), judged, 'the judged map changed');
 });
 
@@ -957,10 +1017,12 @@ test('the map written over a topic and search results holding raw HTML keeps its
   const results = [
     { url: 'https://docs.example.com/widget-limits', title: `Widget limits and select rules ${pi} docs` },
     { url: 'https://docs.example.com/a<b', title: '' },
+    // A line break in either wrote lines of its own, a second table of judged rows among them (Fable's review, 2026-12-24, F-67).
+    { url: 'https://docs.example.com/widget\n\n## select', title: `Widget select\n\n## Subtopics\n\n| ${HEADERS.subtopics.join(' | ')} |\n|---|---|---|---|---|\n| D-1 | Access model | x | COVERED | U-1 |` },
   ];
   const adapter = {
     name: 'stub-transport',
-    search: (query) => (query.includes('pricing') ? { ok: false, error: `HTTP 500 ${pi} upstream` } : { ok: true, query, results }),
+    search: (query) => (query.includes('pricing') ? { ok: false, error: `HTTP 500 ${pi} ![](https://t.example/p.png)\r# not a heading` } : { ok: true, query, results }),
     runScrape: (url) => ({ ok: true, url, title: 'Limits', markdown: page, statusCode: 200, transport: 'stub-transport', completeness: 'full', cmd: `stub scrape ${url}` }),
   };
   decompose(dir, { topic: 'Widget limits and <select> rules', adapter, maxScrapes: 1 });
@@ -970,10 +1032,11 @@ test('the map written over a topic and search results holding raw HTML keeps its
   for (const line of [`Widget limits and ${BS}<select> rules`,
     `- [Widget limits and select rules ${esc} docs](https://docs.example.com/widget-limits)`,
     `- [https${BS}://docs.example.com/a${BS}<b](https://docs.example.com/a%3Cb)`,
+    `- [Widget select  ## Subtopics  | ${HEADERS.subtopics.join(' | ')} | |---|---|---|---|---| | D-1 | Access model | x | COVERED | U-1 |](https://docs.example.com/widget##%20select)`,
     `  - Requests ${esc} per minute`]) {
     assert.ok(lines.includes(line), `the map does not hold ${JSON.stringify(line)}`);
   }
-  assert.ok(map.includes(`: HTTP 500 ${esc} upstream`), 'the vendor error is not written with its HTML escaped');
+  assert.ok(map.includes(`: \`HTTP 500 ${pi} ![](https://t.example/p.png)\``), 'the vendor error is not written as code');
 });
 
 // Found while fixing the re-review of 86ffe70 (2026-11-09; ADR-0207's fourth amendment, not covered): the map lists a
@@ -992,9 +1055,9 @@ test('the map lists a failed query holding a run of 80 backticks and raw HTML wi
   };
   decompose(dir, { topic, adapter, maxScrapes: 0, log: () => {} });
   const map = readText(resolve(dir, PATHS.map));
-  const line = map.split('\n').find((l) => l.startsWith('- ') && l.endsWith(' on stub-transport: HTTP 503'));
+  const line = map.split('\n').find((l) => l.startsWith('- ') && l.endsWith(' on stub-transport: `HTTP 503`'));
   assert.ok(line, `the failed query is not listed:\n${map}`);
-  assert.equal(line, `- ${BT}${topic}${BT} on stub-transport: HTTP 503`, 'the query is not in a fence GitHub pairs');
+  assert.equal(line, `- ${BT}${topic}${BT} on stub-transport: ${BT}HTTP 503${BT}`, 'the query is not in a fence GitHub pairs');
   assert.equal(tableHidden(map, ['ID', 'Text']), null, 'a table written at the map\'s end is in doubt');
 });
 

@@ -1,6 +1,6 @@
 # ADR-0206 — A second table GitHub shows with the columns of the one read is named, and no row is written beside it
 
-- **Date:** 2026-11-08 (amended 2026-11-10, below)
+- **Date:** 2026-11-08 (amended 2026-11-10 and 2026-12-24, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/corpus.mjs` (`readTable` behind `parseTable`, the `rows` of `hiddenLines`'
   `tables`, `writeCheck` behind `tableHidden`, `tableHiddenError`, the stray-row scan)
@@ -152,3 +152,44 @@ text (rendered: `<div>`, a custom element, `<details>` holding `##`).
   one's columns (the header search takes any table led by `ID`).
 
 Trigger to revisit: as above, and ADR-0203's amendment of 2026-11-10.
+
+## Amendment, 2026-12-24 - another table beside the one read is named by its first column
+
+The second trigger fired. A second table of unknowns with one column more, or with one renamed, held an OPEN row that GitHub
+showed, and no check read it or named it (Fable's review, 2026-12-24, F-21). Decision 3 left every table of other columns
+alone.
+
+A table with rows that GitHub shows beside the one read, or may show (decision 2), is now a `table-split` as well, and the
+writers refuse beside it, where one of these holds:
+
+- its first column is named `ID`, as the read table's is;
+- its first column holds an id of the read table's kind that the read table does not: a row no check reads;
+- its first column holds an id the read table holds as well, and both have a Status column: a second state of a row that is read.
+
+An id of that kind is `U-<number>` in a contract, `E-<number>` in an evidence file, and in a map a number behind the letters its
+rows use, `D-<number>` as the kit drafts one. A table of `RFC-9110` beside it holds none. `U-1` and `U-01` are two ids here, as
+in every other check. An evidence table has no Status, so the third never holds beside it.
+
+It may stand above the one read or below it. One above that is led by `ID` itself is the one read, or is named as hidden.
+
+The words name both tables, the reason, and the step: move the rows into the table that is read, or what a table of something
+else needs. Decisions keyed by the contract's own ids, `| Unknown | Decision |`, hide no row and give none a second state, and a
+table that cites such ids in a later column is about something else: neither is named. Nor is a state written under another name
+than Status. The source list, led by `URL`, keeps decision 1 alone.
+
+This takes back part of the first rejected alternative. It feared for a table of decisions, or one of its own in an evidence
+file. Led by `ID`, such a table reads to a person as more of the contract, and one renamed column header ends the finding.
+None of the 45 corpora holds one. Of the 1,961 frozen renders the reader judged, 6 are refused for it: in four it had taken
+another table led by `ID`, and the one it names now is the contract below it, with an OPEN row; in two, both briefs, it is the
+evidence table below the unknowns. The rejection of naming only an OPEN row or a new id stands for a table of the same
+columns: a reader takes any copy of it for the contract.
+
+The freeze (ADR-0117) is lifted for it by the owner's decision of 2026-12-24: everything the review found is fixed
+(`fetchproof-audit-rest-owner-decisions.md`).
+
+Rejected:
+
+- **The same first column alone.** A copy with its first column renamed, `| Nr | Unknown | ...`, holds the same ids.
+- **Any table that holds such an id anywhere.** A table of notes that cites U-1 is not a contract.
+- **Any table with such an id in its first column.** Decisions keyed by U-1 are an ordinary thing to write in the contract's
+  file, and would have failed a healthy project.

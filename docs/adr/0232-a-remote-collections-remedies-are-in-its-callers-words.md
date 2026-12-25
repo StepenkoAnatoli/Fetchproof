@@ -291,3 +291,22 @@ collect-remote say; and a typed number's 404 names the run's page and a way on f
 ADR-0243 also carries decisions 8 and 9 further: a payload file's ZIP-READ names the way on if another
 download reads the same, and a package whose collection stopped is not called a COLLECTED CORPUS.
 fetchproof/README.md's section for a package's consumer is as it was. The rest of this record stands.
+
+## Amendment, 2026-12-25 - the way back to a run is printed before the wait, a value that is no token is passed over, and nothing dispatched begins like an option
+
+Prompted by the review from six points of view, 2026-12-24, F-55, F-57, F-58 and F-116.
+
+1. **With `--json` collect-remote writes the run's line to stderr before it waits.** It printed nothing until the wait was
+   over. An agent whose shell stopped it earlier held a paid run it could not name, and the next step was to pay for
+   another. Stdout stays one JSON value. With `--no-wait` that value comes at once, and stderr is left alone. The wait is
+   50 minutes by default (ADR-0301).
+2. **A token variable whose value holds a line break, a space or a character past ASCII is passed over by name**, as one
+   that holds the text of a reference is. A token pasted in two lines went into the request's header. Node's refusal
+   quotes the header, and `redact` knows a token by its shape, so the second line was shown under "check connectivity".
+3. **A topic or a prior that begins with `--` is refused before a dispatch.** The collector handed each to a command as a
+   word of its own: `--file=<path>` as the prior registered a file of the runner's. collect.yml ends the options before
+   it now too.
+4. **Decision 4 is amended**: the entry in GitHub's wrapper names no file, so its length is not judged (ADR-0301).
+
+Rejected: **a refusal of a broken token in place of the next variable**, as a good one may stand there; **the run's line in
+the JSON**, which is one value at the end. The rest of this record stands.

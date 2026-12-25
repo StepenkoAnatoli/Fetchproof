@@ -18,6 +18,7 @@ import { sleepSync } from './core.mjs';
 import * as firecrawl from './firecrawl.mjs';
 import { canSearch } from './transport.mjs';
 import { fallbackCost, FREE_SEARCH_PROVIDERS } from './runtime.mjs';
+import { printableLine } from './render.mjs';
 
 /**
  * Interleave several providers' results by RANK, not by concatenation.
@@ -151,9 +152,16 @@ export function searchPatiently(provider, text, { limit, maxRateLimitRetries = 2
  * was not an array ended research's `noteOutcome` on `.some` (found 2026-10-03, probing).
  * Whether a row's URL is usable stays the coordinator's question (`isWebUrl`,
  * `selectCandidates`); this only keeps the shape every reader of a row assumes.
+ *
+ * And a URL on one line: one holding white space or another character `printableLine` would not print as it stands is taken
+ * as the URL parser writes it, the same page. A line break in one wrote a line of its own into MAP.md, and into the run's
+ * log (Fable's review, 2026-12-24, F-67).
  */
 export function resultRows(results) {
-  return Array.isArray(results) ? results.filter((row) => row !== null && typeof row === 'object') : [];
+  return Array.isArray(results) ? results.filter((row) => row !== null && typeof row === 'object').map((row) => {
+    if (typeof row.url !== 'string' || (!/\s/.test(row.url) && printableLine(row.url) === row.url)) return row;
+    try { return { ...row, url: new URL(row.url).href }; } catch { return row; }
+  }) : [];
 }
 
 /**

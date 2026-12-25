@@ -10,14 +10,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  PATHS, HEADERS, resolve, today, nowIso, sha256, titleFromUrl, hostOf, urlDigest, writeText, readText, readTextOrAbsent, exists,
+  PATHS, HEADERS, resolve, today, nowIso, sha256, titleFromUrl, hostOf, urlDigest, writeText, readText, readTextOrAbsent, readDocument, exists,
   sleepSync, urlKey, ageInDays, realInside, foldLineEndings, projectFile, NAMED_RUN_REFUSALS, readFileState, fileUnreadable,
   writeFailure, shownPath, ownPath, leadsOut, leadsOutWords, removeFile, RENAME_RETRIES,
 } from './core.mjs';
 import { retryWaitMs } from './firecrawl.mjs';
 import { standingFailure } from './fetch-failure.mjs';
 import {
-  captureEntry, cacheDecision, rememberCapture, appendRow, upsertRow, nextId, parseCapture, requestedUrl, rawPath,
+  captureEntry, cacheDecision, citedCapture, evidenceRow, rememberCapture, appendRow, upsertRow, nextId, parseCapture, requestedUrl, rawPath,
   readCaptures, parseTable, readLedger, ledgerRank, CAPTURE_MAX_BYTES, assertTablesWritable, escapeUrl, alignToHeader,
 } from './corpus.mjs';
 import { appendFetch, assertAppendable, withLock, LOCK_WAIT_MS } from './provenance.mjs';
@@ -235,13 +235,6 @@ function whyFetched(decision) {
 }
 
 /**
- * Collect one URL: consult the cache, run the adapter through the `runScrape` seam,
- * write the capture, append the ledger entry, and add the evidence and source rows.
- *
- * Returns `{ status, entry, row, reason }` where `status` is
- * `cached` | `collected` | `failed` | `skipped`.
- */
-/**
  * The source type a capture is BORN with.
  *
  * Not `P`. `P` is the only kind that carries a design, and "the fetcher reached it"
@@ -294,12 +287,12 @@ export function recentlyGone(root, url, { refreshDays = 30, force = false, now =
  * that is asked before a collection (ADR-0204, decision 3), and judged by `alignToHeader` itself,
  * so the two refuse the same headers; the refusal names the file, and is a named run refusal
  * (core.mjs). A table another program will not let this check read is refused too, as
- * `assertTablesWritable` refuses it (`readTextOrAbsent`, ADR-0252), and so is one that is not the project's own file,
+ * `assertTablesWritable` refuses it (`readDocument`, ADR-0252), and so is one that is not the project's own file,
  * before it is read (`ownPath`, ADR-0270).
  */
 export function assertHeadersWritable(root, tables = [[PATHS.evidence, HEADERS.evidence], [PATHS.sources, HEADERS.sources]]) {
   for (const [rel, header] of tables) {
-    const table = parseTable(readTextOrAbsent(ownPath(root, resolve(root, rel)), ''), header);
+    const table = parseTable(readDocument(ownPath(root, resolve(root, rel)), ''), header);
     // No table: the writer starts one with this header, which holds nothing to refuse.
     if (!table.found) continue;
     try {
@@ -313,8 +306,56 @@ export function assertHeadersWritable(root, tables = [[PATHS.evidence, HEADERS.e
   }
 }
 
+/**
+ * The evidence row of `entry` added to the table read as `text`, its ID numbered from that reading: `{ id, finding }`. An ID the
+ * contract cites and no row holds is passed over: it was a row's that the table lost, and given to another page's row it made
+ * the citation rest on that page, with nothing to say so.
+ */
+function addRow(root, corpus, entry, { text, table, retrieved, type, finding }) {
+  const cited = new Set((corpus.unknowns ?? []).flatMap((unknown) => unknown.cites));
+  const taken = [...table.rows.map((r) => ({ id: r.ID })), ...corpus.evidence];
+  let id = nextId('E', taken);
+  for (; cited.has(id); id = nextId('E', taken)) taken.push({ id });
+  appendRow(root, PATHS.evidence, HEADERS.evidence, [id, retrieved, type, entry.url, finding, entry.file], { text });
+  corpus.evidence.push({ id, retrieved, type, url: entry.url, finding, raw: entry.file, line: 0 });
+  return { id, finding };
+}
 
+/** Whether a table's URL cell holds `url`: as the writers write it (`escapeUrl`), or as given in a row written before they did. */
+const holdsUrl = (cell, url) => cell === url || cell === escapeUrl(url);
 
+/**
+ * The evidence row of a capture the ledger records and no row cites (`cacheDecision`'s `uncited`), written from the capture, with
+ * its sources row where there is none: `{ id, finding }`, or null where the table holds one after all. A collector stopped
+ * between a page's ledger entry and its rows left the page paid for, and every later run said "cached" and wrote nothing
+ * (Fable's review, 2026-12-24, F-68; ADR-0240, amended). It is the row the collection was to write: the capture's day, the
+ * ledger's source type, and a Finding drafted from the page, for an agent to rewrite.
+ */
+function missingRow(root, corpus, entry, { ledger, usedFor }) {
+  const recorded = ledger.findLast((e) => e?.op === 'scrape' && rawPath(e.raw) === entry.file);
+  const page = parseCapture(readText(resolve(root, entry.file), ''));
+  if (!recorded || !page.body) return null;
+  assertTablesWritable(root);
+  assertHeadersWritable(root);
+  // The table as it stands, under the lock: another collector may have written the row since this run read it.
+  const text = readDocument(ownPath(root, resolve(root, PATHS.evidence)), '');
+  const table = parseTable(text, HEADERS.evidence);
+  if (citedCapture(corpus.captures, entry.file, table.rows.map((row) => evidenceRow(row)))) return null;
+  const type = recorded.type || DEFAULT_SOURCE_TYPE;
+  const sources = parseTable(readDocument(ownPath(root, resolve(root, PATHS.sources)), ''), HEADERS.sources);
+  if (!sources.rows.some((row) => holdsUrl(row.URL, entry.url))) {
+    appendRow(root, PATHS.sources, HEADERS.sources, [entry.url, type, page.front.title || titleFromUrl(entry.url), entry.retrieved, usedFor]);
+  }
+  return addRow(root, corpus, entry, { text, table, retrieved: entry.retrieved, type, finding: firstFinding(page.body, page.front.title || entry.url) });
+}
+
+/**
+ * Collect one URL: consult the cache, run the adapter through the `runScrape` seam,
+ * write the capture, append the ledger entry, and add the evidence and source rows.
+ *
+ * Returns `{ status, entry, row, reason }` where `status` is
+ * `cached` | `collected` | `failed` | `skipped`; `restored` on a cached page whose missing row was written.
+ */
 export function collectOne(root, url, {
   runScrape,
   corpus,
@@ -322,8 +363,11 @@ export function collectOne(root, url, {
   usedFor = '',
   refreshDays = 30,
   force = false,
-  date = today(),
-  now = new Date(),
+  // `now` is the run's own time, which the cache is judged by. The page is timed by `clock` as it is fetched; a caller that
+  // fixes `now` alone fixes that too, and `date` fixes the day of its capture and rows.
+  now: fixed = null,
+  clock = fixed ? () => fixed : () => new Date(),
+  date = '',
   transportName = '',
   // Which search provider ranked this URL, when a search is why it is being fetched.
   discoveredBy = '',
@@ -335,11 +379,13 @@ export function collectOne(root, url, {
   rateLimited = null,
   log = () => {},
 } = {}) {
+  const now = fixed ?? clock();
   // A dry run decides and writes nothing, so it needs no exclusive section.
   if (dryRun) {
     const preview = cacheDecision(corpus.captures, url, { refreshDays, force, now, ledger: corpus.ledger?.entries, rows: corpus.evidence });
     if (preview.hit) {
-      return { status: 'cached', url, entry: preview.entry, reason: `fresh capture from ${preview.entry.retrieved}`, spent: 0 };
+      return { status: 'cached', url, entry: preview.entry, spent: 0,
+        reason: `fresh capture from ${preview.entry.retrieved}${preview.uncited ? '; no evidence row cites it, so a run writes one from it' : ''}` };
     }
     return { status: 'skipped', url, entry: null, reason: `would collect (${whyFetched(preview)})`, spent: 0 };
   }
@@ -383,14 +429,15 @@ export function collectOne(root, url, {
       if (indexed) decision = cacheDecision(fresh, url, { refreshDays, force, now, ledger, rows: corpus.evidence });
     }
     if (decision.hit) {
-      return { status: 'cached', url, entry: decision.entry, reason: `fresh capture from ${decision.entry.retrieved}`, spent: 0 };
+      const row = decision.uncited ? missingRow(root, corpus, decision.entry, { ledger, usedFor }) : null;
+      return { status: 'cached', url, entry: decision.entry, spent: 0, ...(row ? { row, restored: true } : {}),
+        reason: `fresh capture from ${decision.entry.retrieved}${row ? `; no evidence row cited it, so ${row.id} was written from it` : ''}` };
     }
     const gone = recentlyGone(root, url, { refreshDays, force, now, transport: transportName, entries: ledger });
     if (gone) return gone;
     // A row this fetch would record where no reader reads it is refused before the money: the
-    // writer refuses too, but after the fetch, and the capture it leaves with no row is a cache
-    // hit the next run never writes a row for (ADR-0204). Asked here, under the lock, a file
-    // changed during a run is caught.
+    // writer refuses too, but after the fetch, and leaves the page with no row (ADR-0204). Asked
+    // here, under the lock, a file changed during a run is caught.
     assertTablesWritable(root);
     // And a header the writer would refuse only once the page is paid for (a residual of #442).
     assertHeadersWritable(root);
@@ -440,6 +487,12 @@ export function collectOne(root, url, {
     }
     if (result?.ok) rateLimited?.delete(host);
     else if (waits && retryWaitMs(result) !== null) rateLimited?.add(host);
+    // The page's time is the moment its fetch returned, for its ledger entry, its capture and its rows alike, so the capture's
+    // day is its entry's across midnight too. Every page of a run carried the run's start and a failure its own time, so a
+    // page fetched after a failure was stamped before it (Fable's review, 2026-12-24, F-66).
+    const fetchedAt = clock();
+    const at = nowIso(fetchedAt);
+    const day = date || today(fetchedAt);
 
     // An error page is not a capture (found 2026-09-28): Firecrawl answers ok with the page
     // a server sent, and Google's "Error 503 (Service Unavailable)" arrived with statusCode
@@ -471,7 +524,7 @@ export function collectOne(root, url, {
         op: 'fail', url, raw: '', bodySha256: '',
         transport: result?.transport || transportName,
         discoveredBy,
-        cmd: result?.cmd ?? '', error: result?.error ?? 'unknown failure',
+        cmd: result?.cmd ?? '', error: result?.error ?? 'unknown failure', at,
       }, chain));
       return { status: 'failed', url, entry: null, reason: result?.error ?? 'unknown failure', spent: 1, waits, ...(statusRefused ? { statusRefused } : {}) };
     }
@@ -487,12 +540,12 @@ export function collectOne(root, url, {
         op: 'fail', url, raw: '', bodySha256: '',
         transport: result.transport || transportName,
         discoveredBy,
-        cmd: result.cmd ?? '', error,
+        cmd: result.cmd ?? '', error, at,
       }, chain));
       return { status: 'failed', url, entry: null, reason: error, spent: 1, waits };
     }
 
-    entry = recording(() => writeRaw(root, result, { date }));
+    entry = recording(() => writeRaw(root, result, { date: day }));
     // The capture just written is read back for its hash as a writer reads, a held reading waited out as the append's is
     // (`bodyHashOf`): one reading, refused for a moment, left the paid page unrecorded (round 6 of the phase-2 review of
     // the locks, 2026-11-13, F1).
@@ -512,10 +565,9 @@ export function collectOne(root, url, {
       completeness: entry.completeness,
       omitted: entry.omitted,
       cmd: entry.command,
-      // The moment the fetch happened, not midnight of its day (rank 9, 2026-10-04 gap audit):
-      // a failed fetch already recorded the real time, so the two sorted against each other
-      // wrongly. The day stays in `retrieved` on the capture and in the evidence row.
-      at: nowIso(now),
+      // The moment, not midnight of its day (rank 9, 2026-10-04 gap audit). The day stays in
+      // `retrieved` on the capture and in the evidence row.
+      at,
       cacheState: result.cacheState,
       cachedAt: result.cachedAt,
     }, chain));
@@ -526,22 +578,20 @@ export function collectOne(root, url, {
     // what every citation to it means. Read once, and the row is written from that reading: a
     // reading refused for a moment held no rows, so the id came from the run's memory alone
     // and the row went in beside the one that stands for an unchanged page, or the file was
-    // written over with it (`readTextOrAbsent`, ADR-0252). A refusal from here on comes after the fetch, and says what
+    // written over with it (`readDocument`, ADR-0252). A refusal from here on comes after the fetch, and says what
     // it leaves (`afterFetch`).
-    const kept = (write, unwritten) => { try { return write(); } catch (err) { throw afterFetch(err, entry.file, unwritten); } };
-    const evidenceText = kept(() => readTextOrAbsent(ownPath(root, resolve(root, PATHS.evidence)), ''), [PATHS.evidence, PATHS.sources]);
-    const onDisk = parseTable(evidenceText, HEADERS.evidence);
-    kept(() => upsertRow(root, PATHS.sources, HEADERS.sources, [entry.url, type, result.title || titleFromUrl(entry.url), date, usedFor]),
-      [PATHS.evidence, PATHS.sources]);
+    const kept = (write) => { try { return write(); } catch (err) { throw afterFetch(err, entry.file); } };
+    const text = kept(() => readDocument(ownPath(root, resolve(root, PATHS.evidence)), ''));
+    const table = parseTable(text, HEADERS.evidence);
+    kept(() => upsertRow(root, PATHS.sources, HEADERS.sources, [entry.url, type, result.title || titleFromUrl(entry.url), day, usedFor]));
 
     // A forced re-fetch that came back byte-identical reused the capture (writeRaw never
     // overwrites), so a row on disk may already cite this very file for this URL. Then the
     // row stands: the fetch is in the ledger - the attempt is evidence, and it was paid for -
     // but a second row would supersede the first and make every citation of unchanged content
     // move for nothing (found 2026-10-02, break-test pass 3: rows=2, ledger=2, captures=1).
-    // The URL cell holds the URL as the writers write it (`escapeUrl`), or as given in a row written
-    // before they escaped it (the fresh-eyes re-review of ab08129, F3).
-    const standing = onDisk.rows.find((r) => r.Raw === entry.file && (r.URL === entry.url || r.URL === escapeUrl(entry.url)));
+    // The URL cell is read as `holdsUrl` says (the fresh-eyes re-review of ab08129, F3).
+    const standing = table.rows.find((r) => r.Raw === entry.file && holdsUrl(r.URL, entry.url));
     if (standing) {
       return {
         status: 'collected', url: entry.url, entry, row: { id: standing.ID, finding: standing.Finding },
@@ -549,33 +599,24 @@ export function collectOne(root, url, {
       };
     }
 
-    const id = nextId('E', [...onDisk.rows.map((r) => ({ id: r.ID })), ...corpus.evidence]);
     const finding = firstFinding(result.markdown, result.title || url);
-    kept(() => appendRow(root, PATHS.evidence, HEADERS.evidence, [id, date, type, entry.url, finding, entry.file], { text: evidenceText }),
-      [PATHS.evidence]);
-    corpus.evidence.push({ id, retrieved: date, type, url: entry.url, finding, raw: entry.file, line: 0 });
-
-    return { status: 'collected', url: entry.url, entry, row: { id, finding }, reason: whyFetched(decision), spent: 1, waits };
+    const row = kept(() => addRow(root, corpus, entry, { text, table, retrieved: day, type, finding }));
+    return { status: 'collected', url: entry.url, entry, row, reason: whyFetched(decision), spent: 1, waits };
   });
 }
 
 /**
  * A refusal of the kit's own - a table that cannot be read (`FILE_UNREADABLE`), hidden from its readers, or headed
  * otherwise than the writer writes - met once the page was fetched, its capture written and its ledger entry appended,
- * told what it leaves and what recovers it. Its words said "run again", and the next run takes the capture for a cache
- * hit and writes no row for it: the capture stood uncited, which preflight then warns of (round 5 of the phase-2 review
- * of the locks, 2026-11-13, F6; ADR-0252's Consequences named the window). `unwritten` names the tables the page's row
- * did not reach - the evidence table, which cites the capture, first. A write the system refused - the rename onto a
- * table another program reads without sharing its writes, EPERM - is told the same, after `writeFailure`'s words: it
- * said "could not write research/EVIDENCE.md" alone, and the run again wrote no row (round 6 of the phase-2 review of
- * the locks, 2026-11-13, F5). Any other error is passed on as it is.
+ * told what it leaves and what recovers it: the capture and its entry, which a later run writes the page's rows from
+ * (`missingRow`). Until ADR-0240's amendment of 2026-12-25 no run did, and the row was to be added by hand (round 5 of the
+ * phase-2 review of the locks, 2026-11-13, F6; ADR-0252's Consequences named the window). A write the system refused - the
+ * rename onto a table another program reads without sharing its writes, EPERM - is told the same, after `writeFailure`'s
+ * words (round 6 of the phase-2 review of the locks, 2026-11-13, F5). Any other error is passed on as it is.
  */
-function afterFetch(err, capture, unwritten = [PATHS.evidence]) {
-  const others = unwritten.filter((rel) => rel !== PATHS.evidence);
+function afterFetch(err, capture) {
   return leaving(err, `The page was fetched before this refusal: its capture ${capture} and its ledger entry are kept, `
-    + `and the next run takes the capture for a cache hit and writes no row for it - add its row to ${PATHS.evidence} by hand, `
-    + `with the page's URL, the capture's date and ${capture} in the Raw cell`
-    + `${others.length ? `, and the page's row to ${others.join(' and ')}` : ''}.`);
+    + 'and a later run that asks for the page writes its rows from them, for nothing, while the capture is fresh.');
 }
 
 /**

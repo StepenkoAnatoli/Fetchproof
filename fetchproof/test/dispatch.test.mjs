@@ -14,6 +14,7 @@ import {
 } from '../lib/dispatch.mjs';
 // The deadlines' defaults, read from the module itself so that a missing one fails its own test.
 import * as dispatchModule from '../lib/dispatch.mjs';
+const { savedNote, noteLines } = dispatchModule;
 import { rawZip } from './artifact-fixtures.mjs';
 import { openZip as importedOpenZip } from '../lib/artifact-zip.mjs';
 
@@ -113,6 +114,11 @@ function jsonResponse(status, body, extra = {}) {
   };
 }
 
+/** A download's answer, `bytes` as its body. */
+function bytesResponse(bytes) {
+  return { ok: true, status: 200, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length) };
+}
+
 // ---------------------------------------------------------------- the token
 
 test('the token comes from the environment, in a declared order', () => {
@@ -145,6 +151,30 @@ test('a reference nothing filled in is not a token: the next variable is read, a
 
   await assert.rejects(() => dispatchCollection({ repository: REPO, token: TOKEN, fetch: stubFetch([jsonResponse(401, { message: 'Bad credentials' })]) }),
     (err) => { assert.match(err.remedy ?? '', /^the token was refused/); return true; });
+});
+
+// The review from six points of view, 2026-12-24, F-58: a token pasted in two lines went into the request's header, which Node
+// refuses by a TypeError that quotes it, and the error reached the agent as "NETWORK ... fetch failed: ... <the second line>",
+// under "check connectivity, then retry": `redact` knows a token by its shape, and the second half has none. No token holds a
+// line break, a space or a character past ASCII, so such a value is passed over by name, as an unfilled reference is. On the
+// code before, each was taken as the token.
+test('a value no token can be - broken over two lines, two words, a letter past ASCII - is passed over by its variable\'s name, and no part of it is shown', () => {
+  const [head, tail] = [TOKEN.slice(0, 24), TOKEN.slice(24)];
+  for (const [what, value] of [
+    ['two lines', `${head}\n${tail}`], ['two lines, CR LF', `${head}\r\n${tail}`], ['two words', `${head} ${tail}`],
+    ['a zero-width space', `${head}${String.fromCharCode(0x200b)}${tail}`], ['a letter past ASCII', `${head}${String.fromCharCode(0xe9)}${tail}`],
+  ]) {
+    const next = tokenFromEnv({ FETCHPROOF_GITHUB_TOKEN: value, GITHUB_TOKEN: TOKEN });
+    assert.deepEqual([next.token, next.from], [TOKEN, 'GITHUB_TOKEN'], what);
+    const none = tokenFromEnv({ FETCHPROOF_GITHUB_TOKEN: value });
+    assert.deepEqual([none.token, none.from], [null, null], what);
+    for (const { detail } of [next, none]) {
+      assert.match(detail, /FETCHPROOF_GITHUB_TOKEN holds a line break, a space or another character no token holds: set it again, the token alone/, what);
+      assert.ok(!detail.includes(head) && !detail.includes(tail), `${what}: part of the token is shown`);
+    }
+  }
+  // White space at either end is no part of the value, as before.
+  assert.deepEqual(tokenFromEnv({ GITHUB_TOKEN: ` ${TOKEN}\r\n` }), { token: TOKEN, from: 'GITHUB_TOKEN', detail: '' });
 });
 
 // The phase-2 review of the docs, round 4, 2026-12-24, finding 6: the artifact's list and its download, answered 401, had no remedy. The download
@@ -1241,6 +1271,33 @@ test('a URL carrying credentials is refused before dispatch, naming the host and
   assert.equal(queriesInput({ queries: ['how @ works', 'https://example.com/@user'] }).error, '', 'an @ in a search or a path is not a credential');
 });
 
+// The review from six points of view, 2026-12-24, F-19: each text a dispatch sends stands in a file of the run's project that a
+// package fails for a key's shape, an address with a token in it in plan.json, so such a run paid for its pages and then ended
+// without a package. It is refused before the dispatch, by its place, and an address by its host and path where those hold none.
+test('text of a key\'s shape is refused before a dispatch, by its place and never quoted', () => {
+  const { keyShapedInput } = dispatchModule;
+  const key = `AKIA${'Q'.repeat(16)}`;
+  const token = `?token=${'a1b2c3d4'.repeat(3)}`;
+  assert.equal(keyShapedInput([['--topic', 'Access keys, their tokens and their limits'], ['--prior', undefined], ['--url 1', 'https://keys.example/access?page=2&sort=token'],
+    ['--url 2', 'https://news.example/sk-hynix-reports-its-results'], ['--client-ref', 'sk-learn-contrib-examples']]), null);
+  for (const [text, where, pattern] of [
+    [`limits of ${key}`, '', 'aws-access-key-id'],
+    [`https://keys.example/access${token}`, ' (keys.example/access)', 'bearer-in-url'],
+    [` HTTPS:\\\\keys.example${token}#top`, ' (keys.example)', 'bearer-in-url'],
+    [`https://user:hunter2@keys.example/access${token}`, ' (keys.example/access)', 'bearer-in-url'],
+    [`https://keys.example/access says so,\nand ${key} is its example`, ' (keys.example/access)', 'aws-access-key-id'],
+    [`https://keys.example/${key}/x`, '', 'aws-access-key-id'],
+    [`https://${key}.example/x`, '', 'aws-access-key-id'],
+    [`https://keys.example/${key}${token}`, '', 'aws-access-key-id, bearer-in-url'],
+  ]) {
+    const { error, remedy } = keyShapedInput([['--topic', 'Access keys'], ['--url 2', text]]);
+    assert.ok(error.startsWith(`--url 2${where} holds text shaped like a key (${pattern}): a run given it would pay for its pages and then end without a package`), error);
+    assert.ok(/address without it/.test(remedy) && !/akiaq|a1b2c3d4|hunter2/i.test(error + remedy), `${error} ${remedy}`);
+  }
+  assert.ok(keyShapedInput([['topic', key], ['prior', 'I expect a limit.'], ['urls[0]', `https://a.example/x${token}`]]).error
+    .startsWith('topic holds text shaped like a key (aws-access-key-id); urls[0] (a.example/x) holds text shaped like a key (bearer-in-url): '), 'each is named');
+});
+
 test('fetchCorpus refuses an out_dir it cannot write BEFORE it downloads anything', async () => {
   // The download is the slow, rate-limited part; learning afterwards that the folder was
   // unusable wasted it, and the raw ENOTDIR that surfaced carried no code a caller could
@@ -1329,14 +1386,116 @@ test('a downloaded package cannot be written outside the directory asked for', a
     }
     // A nested entry is not GitHub's wrapper (#329: its one zip sits at the root), and an entry
     // naming a parent is refused by openZip already, so either download is kept whole under the
-    // artifact's own name - inside --out either way.
-    for (const [entry, expected] of [['nested/package.zip', 'fetchproof-corpus-v1-ok.zip'], ['../../evil.zip', 'fetchproof-corpus-v1-ok.zip']]) {
+    // artifact's own name - inside --out either way, and the second beside the first, which it is not.
+    for (const [entry, expected] of [['nested/package.zip', 'fetchproof-corpus-v1-ok.zip'], ['../../evil.zip', 'fetchproof-corpus-v1-ok-2.zip']]) {
       const r = await fetchCorpus({ repository: REPO, runId: 1, token: TOKEN, outDir: dir, fetch: download('fetchproof-corpus-v1-ok', rawZip([{ name: entry, data: 'inner' }])) });
-      assert.equal(r.file, path.join(dir, expected), `the wrapper entry ${entry} was not flattened`);
+      assert.equal(r.file, path.join(dir, expected), `the wrapper entry ${entry} named the file`);
     }
     assert.deepEqual(fs.readdirSync(parent).sort(), ['sub'], 'something was written outside --out');
     assert.deepEqual(fs.readdirSync(path.join(parent, 'sub')), ['out'], 'something was written outside --out');
   } finally { cleanup(parent); }
+});
+
+// The review from six points of view, 2026-12-24, F-57: the package was saved under the name of the entry inside GitHub's
+// wrapper, over whatever stood there, so an artifact whose entry is `release.zip` replaced the folder's own; an MCP client
+// names the folder, and a run's artifacts are its workflow's. The artifact's own name, which is checked, is the only one a
+// package is saved under, and nothing there is replaced: the same bytes are the same package, fetched before, and beside any
+// other file the package takes the next name. On the code before, `release.zip` was replaced, and so was the first package.
+test('a package is saved under the artifact\'s own name and replaces no file: the same package again is found there, another takes the next name', async () => {
+  const dir = tempDir('fp-saved-name-');
+  const name = 'fetchproof-corpus-v1-job';
+  const download = (inner, data) => fetchCorpus({ repository: REPO, runId: 1, token: TOKEN, outDir: dir, fetch: stubFetch([
+    jsonResponse(200, { artifacts: [{ id: 1, name, expired: false }] }), bytesResponse(rawZip([{ name: inner, data }]))]) });
+  fs.writeFileSync(path.join(dir, 'release.zip'), 'a release of the operator\'s own');
+  const first = await download('release.zip', 'the package');
+  assert.deepEqual([path.basename(first.file), first.already, first.left], [`${name}.zip`, false, null]);
+  assert.equal(savedNote(first), '');
+  const again = await download(`${name}.zip`, 'the package');
+  assert.deepEqual([path.basename(again.file), again.already, again.left], [`${name}.zip`, true, null]);
+  assert.equal(savedNote(again), 'it was there already, byte for byte');
+  for (const [data, saved, already] of [['another one', `${name}-2.zip`, false], ['a third one', `${name}-3.zip`, false], ['another one', `${name}-2.zip`, true]]) {
+    const other = await download('x.zip', data);
+    assert.deepEqual([path.basename(other.file), other.already, fs.readFileSync(other.file, 'utf8')], [saved, already, data]);
+    if (!already) assert.equal(savedNote(other), `${name}.zip is there already and is not this package, so it was left as it is`);
+  }
+  assert.equal(fs.readFileSync(path.join(dir, 'release.zip'), 'utf8'), 'a release of the operator\'s own', 'the operator\'s file was replaced');
+  assert.equal(fs.readFileSync(first.file, 'utf8'), 'the package');
+  assert.deepEqual(fs.readdirSync(dir).sort(), [`${name}-2.zip`, `${name}-3.zip`, `${name}.zip`, 'release.zip']);
+});
+
+// The same review, F-118: GitHub lists the artifacts of every attempt of a run, so a run started again after it had uploaded
+// held two of one name, and fetchCorpus refused them for good as "a shape this format defines" no way of, a run paid for twice
+// that nothing brought home. The newest is the last attempt's. Two of different names are still refused.
+test('of a run\'s artifacts of one name the newest is fetched, in whatever order GitHub lists them, and two names are still refused', async () => {
+  const at = (id, created_at, over = {}) => ({ id, name: 'fetchproof-corpus-v1-job', expired: false, created_at, ...over });
+  const fetched = async (artifacts) => {
+    const doFetch = stubFetch([jsonResponse(200, { artifacts }), bytesResponse(rawZip([{ name: 'x.zip', data: 'the package' }]))]);
+    const dir = tempDir('fp-newest-');
+    try { return (await fetchCorpus({ repository: REPO, runId: 1, token: TOKEN, outDir: dir, fetch: doFetch })).artifact.id; } finally { cleanup(dir); }
+  };
+  const [older, newer] = [at(11, '2026-12-20T10:00:00Z'), at(12, '2026-12-21T09:00:00Z')];
+  assert.equal(await fetched([older, newer]), 12);
+  assert.equal(await fetched([newer, older]), 12);
+  assert.equal(await fetched([older, { ...newer, expired: true }]), 11, 'one that has expired is not there to fetch');
+  assert.equal(await fetched([at(12), at(11)]), 12, 'with no date, the higher number is the newer');
+  assert.equal(await fetched([at(15, '2026-12-19T10:00:00Z'), older]), 11, 'the date is asked before the number');
+  assert.equal(await fetched([older, at(12, older.created_at)]), 12, 'of two of one second, the higher number');
+  await assert.rejects(() => fetched([older, at(13, '2026-12-22T10:00:00Z', { name: 'fetchproof-corpus-v1-other' })]), (err) => err.code === 'NO_ARTIFACT' && /found 2/.test(err.message));
+  // What a stopped run kept is no package, whatever it is beside.
+  assert.equal(await fetched([older, at(14, '2026-12-23T10:00:00Z', { name: 'fetchproof-partial-job' })]), 11);
+  await assert.rejects(() => fetched([at(14, '2026-12-23T10:00:00Z', { name: 'fetchproof-partial-job' })]), (err) => err.code === 'NO_ARTIFACT' && /found 0/.test(err.message));
+});
+
+// The same review, F-56: a package made of another repository or of another run validated PASS on this route, and both callers
+// wrote the run asked for over the package's own, so the one field to compare always agreed. It fails now, SOURCE-MISMATCH,
+// naming both. Two names GitHub holds for one repository are not two: letter case, and a former name, which is asked of
+// GitHub only where the names differ; where it cannot be asked the package stands, with a warning that says so.
+test('a package naming another run or repository as its source fails, and one naming the same repository by another name does not', async () => {
+  const { basePackage, collectedProject, approvedProject, seal, IDENTITY } = await import('./artifact-fixtures.mjs');
+  const { payload, manifest } = basePackage(collectedProject());
+  const collected = rawZip([{ name: 'x.zip', data: seal(payload, manifest) }]);
+  const approved = basePackage(approvedProject());
+  const run = IDENTITY.workflowRunId;
+  const fetched = async (asked, answers = [], bytes = collected) => {
+    const doFetch = stubFetch([jsonResponse(200, { artifacts: [{ id: 1, name: 'fetchproof-corpus-v1-job', expired: false }] }), bytesResponse(bytes),
+      ...answers, () => assert.fail('GitHub was asked again')]);
+    const dir = tempDir('fp-source-');
+    try { return { ...(await fetchCorpus({ repository: REPO, runId: run, token: TOKEN, outDir: dir, fetch: doFetch, ...asked })).validation, calls: doFetch.calls.length }; } finally { cleanup(dir); }
+  };
+  const failed = (result, said) => {
+    assert.deepEqual([result.status, result.buildAuthorized, result.errors.map((e) => e.code)], ['FAIL', false, ['SOURCE-MISMATCH']], JSON.stringify(result.errors));
+    assert.equal(result.errors[0].message, said);
+    assert.match(result.errors[0].remedy, /^do not use it: /);
+  };
+  const same = await fetched({});
+  assert.deepEqual([same.status, same.repository, same.workflowRunId, same.calls], ['PASS', REPO, run, 2]);
+  const shouted = await fetched({ repository: REPO.toUpperCase() });
+  assert.deepEqual([shouted.status, shouted.calls], ['PASS', 2], 'letter case is no other repository, and nothing to ask GitHub');
+  // F-19: a key the caller holds is asked for in the package (`credentialsIn`); this one's value is in its README-FIRST.
+  const own = await fetched({ heldKeys: [{ name: 'GITHUB_TOKEN', value: REPO }] });
+  assert.deepEqual([own.status, own.errors.every((e) => e.code === 'SECRET-DETECTED' && / holds the value of GITHUB_TOKEN, /.test(e.message))], ['FAIL', true], JSON.stringify(own.errors));
+
+  // Another run, an approved package's too, which must not authorize a build.
+  for (const bytes of [collected, rawZip([{ name: 'x.zip', data: seal(approved.payload, approved.manifest) }])]) {
+    failed(await fetched({ runId: 5 }, [], bytes), `the package names run ${run} of ${REPO} as its source, and it was fetched from run 5 of ${REPO}`);
+  }
+  const id = (n) => jsonResponse(200, { id: n });
+  const elsewhere = { repository: 'example-org/renamed' };
+  const said = `the package names run ${run} of ${REPO} as its source, and it was fetched from run ${run} of example-org/renamed`;
+  failed(await fetched(elsewhere, [id(1), id(2)]), said);
+  failed(await fetched(elsewhere, [jsonResponse(404, {}), id(2)]), said);
+  failed(await fetched(elsewhere, [jsonResponse(404, {}), jsonResponse(404, {})]), said);
+  // A former name, which GitHub answers with the repository itself.
+  const renamed = await fetched(elsewhere, [id(7), id(7)]);
+  assert.deepEqual([renamed.status, renamed.warnings.filter((w) => w.code === 'SOURCE-NOT-COMPARED'), renamed.calls], ['PASS', [], 4]);
+  for (const [what, answer, why] of [['a limit reached', jsonResponse(403, {}), /HTTP 403/], ['no connection', dropped, /fetch failed|could not reach/]]) {
+    const unasked = await fetched(elsewhere, [answer, answer]);
+    assert.equal(unasked.status, 'PASS', what);
+    const [warning] = unasked.warnings.filter((w) => w.code === 'SOURCE-NOT-COMPARED');
+    assert.ok(warning?.message.startsWith(`the package names ${REPO} as its repository, and GitHub could not be asked whether that is a former name of example-org/renamed (`), what);
+    assert.match(warning.message, why, what);
+    assert.deepEqual(noteLines([warning]), [`note: ${warning.message}`]);
+  }
 });
 
 // A residual of #442: an artifact name too long to be a file name was not refused, so its write failed -
@@ -1365,12 +1524,10 @@ test('an artifact name longer than a file name may be is refused by name before 
       assert.equal(downloadRemedy(error, 'pick it up again: --run-id 3'), error.remedy, `${what}: another download meets the same name`);
       assert.deepEqual(fs.readdirSync(dir), [], `${what}: something was written`);
     }
-    // So is the one package in GitHub's wrapper, whose name the file takes; and a name of 255 bytes is written.
+    // The package's own entry in GitHub's wrapper names no file, however long it is (F-57, above); and a name of 255 bytes is written.
     const inner = `${prefix}${'y'.repeat(300)}.zip`;
-    const wrapped = await fetchCorpus({ repository: REPO, runId: 3, token: TOKEN, outDir: dir, fetch: download(`${prefix}ok`, rawZip([{ name: inner, data: 'the package' }])) })
-      .then(() => null, (err) => err);
-    assert.equal(wrapped?.code, 'ARTIFACT_NAME', wrapped?.message);
-    assert.deepEqual(fs.readdirSync(dir), []);
+    const wrapped = await fetchCorpus({ repository: REPO, runId: 3, token: TOKEN, outDir: dir, fetch: download(`${prefix}ok`, rawZip([{ name: inner, data: 'the package' }])) });
+    assert.deepEqual([path.basename(wrapped.file), fs.readFileSync(wrapped.file, 'utf8')], [`${prefix}ok.zip`, 'the package']);
     const fits = `${prefix}${'z'.repeat(230)}`;
     const written = await fetchCorpus({ repository: REPO, runId: 3, token: TOKEN, outDir: dir, fetch: download(fits) });
     assert.equal(written.file, path.join(dir, `${fits}.zip`));

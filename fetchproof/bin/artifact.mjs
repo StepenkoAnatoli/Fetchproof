@@ -14,20 +14,23 @@
 // so the CLI refuses to imply otherwise: a valid collected corpus exits 0 and says
 // "building is NOT authorized" in the same breath.
 
+import '../lib/require-node.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseFlags, canonicalJson, checkFlagValues, repeatedFlags, exitAfterFlush, writeFailure, isInside, leadsOut, leadsOutRefusal } from '../lib/core.mjs';
+import { parseFlags, canonicalJson, checkFlagValues, repeatedFlags, exitAfterFlush, writeFailure, isInside, leadsOut, leadsOutRefusal, exists, isDirectory, listFiles } from '../lib/core.mjs';
 import { requireRuntime } from '../lib/runtime.mjs';
 import { validateArtifact } from '../lib/artifact-validator.mjs';
-import { writeArtifact, packageName, checkClientRef, GITHUB_API_VERSION } from '../lib/artifact.mjs';
+import { writeArtifact, writePartial, packedFolder, packageName, checkClientRef, GITHUB_API_VERSION } from '../lib/artifact.mjs';
+import { heldKeys } from '../lib/machine.mjs';
 import { evidenceAt } from '../lib/corpus.mjs';
 import { printable, printableLine, printableJson, printsAsTyped, renderProblems } from '../lib/render.mjs';
-import { whatRemains } from '../lib/artifact-state.mjs';
+import { whatRemains, noteLines } from '../lib/artifact-state.mjs';
 
 const HELP = `artifact - the portable Fetchproof package.
 
   node fetchproof/bin/artifact.mjs validate --file <package.zip> [options]
   node fetchproof/bin/artifact.mjs create   --root <project> [options]
+  node fetchproof/bin/artifact.mjs partial  --root <project> --output <folder>
 
 validate
   --file <zip>              the package to judge          (required)
@@ -48,6 +51,12 @@ create
   --run-url <url>           default derived from repository and run id
   --html-url <url>          default derived from repository and run id
   --api-version <date>      default ${GITHUB_API_VERSION}
+
+partial                     keep what a stopped run had collected: the files a package would
+                            hold of the project, but any a package fails for. It is no
+                            package, and nothing judges it. Exits 1 if no page was captured.
+  --root <dir>              the project                   (default .)
+  --output <dir>            a folder that is new or empty (required)
 
 There is no --build-authorized. Authorization is DERIVED from the project's own gate and
 review state; a caller supplies identity, never permission.
@@ -81,6 +90,7 @@ const KNOWN_FLAGS = Object.freeze({
     'root', 'output', 'client-ref', 'repository', 'ref', 'commit', 'workflow',
     'run-id', 'run-attempt', 'run-url', 'html-url', 'api-version', 'help',
   ],
+  partial: ['root', 'output', 'help'],
 });
 
 /**
@@ -126,6 +136,11 @@ async function refuseUnknownFlags(name) {
   await exitAfterFlush(EXIT.BLOCKED);
 }
 
+function printNotes(warnings) {
+  const notes = noteLines(warnings);
+  if (notes.length) process.stdout.write(`\n${notes.map((line) => printable(line)).join('\n')}\n`);
+}
+
 function printResult(result, { json = false, quiet = false } = {}) {
   if (json) {
     // Canonical, so two runs over the same package produce byte-identical output and a
@@ -149,11 +164,10 @@ function printResult(result, { json = false, quiet = false } = {}) {
       const what = result.state === 'COLLECTION_FAILED' ? 'It holds no usable corpus.' : 'A collected corpus is evidence, not an approved brief.';
       process.stdout.write(`\nThis package is VALID and does NOT authorize building.\n${what} ${whatRemains(result.state)}\n`);
     }
-    // The one warning printed here (ADR-0221): the others say how an approval was re-derived and
-    // stay in --json; this one says the package's verdict is its producer's, which a reader of
-    // this text could not otherwise tell (independent audit 2026-11-04, FP-085 (H-3)).
-    const below = result.warnings.find((w) => w.code === 'BELOW-PORTABLE-BASELINE');
-    if (below) process.stdout.write(`\nnote: ${printable(below.message)}\n`);
+    // The warnings printed here (`noteLines`; ADR-0221, ADR-0301): that the package's verdict is its
+    // producer's, which a reader of this text could not otherwise tell (independent audit 2026-11-04,
+    // FP-085 (H-3)), and that a page it holds prints text shaped like a credential.
+    printNotes(result.warnings);
     // A consumer can read PASS as authenticity, and it is integrity: an EVIDENCE.md rewritten with
     // a manifest rewritten to match validates PASS (independent audit 2026-11-04, FP-084).
     if (result.status === 'PASS') {
@@ -176,6 +190,7 @@ const VALUE_FLAGS = Object.freeze({
     'run-id': { int: true, min: 1 }, 'run-attempt': { int: true, min: 1 },
     'run-url': {}, 'html-url': {}, 'api-version': {},
   },
+  partial: { root: {}, output: {} },
 });
 
 if (command === 'validate') {
@@ -185,6 +200,7 @@ if (command === 'validate') {
   const result = validateArtifact({
     file: String(flags.file),
     expectedClientRef: flags['expect-client-ref'] === undefined ? null : String(flags['expect-client-ref']),
+    heldKeys: heldKeys(),
   });
   printResult(result, { json: Boolean(flags.json), quiet: Boolean(flags.quiet) });
   await exitAfterFlush(EXIT[result.status] ?? EXIT.BLOCKED);
@@ -219,6 +235,11 @@ if (command === 'create') {
   // One named outside the project is the operator's, written where it is.
   const linked = isInside(root, path.resolve(output)) ? leadsOut(root, path.resolve(output)) : null;
   if (linked) { process.stderr.write(`artifact create: refused - ${leadsOutRefusal(root, path.resolve(output), linked).message}\n`); await exitAfterFlush(EXIT.BLOCKED); }
+  const packed = packedFolder(root, output);
+  if (packed) {
+    process.stderr.write(`artifact create: refused - ${output} is in the project's ${packed}/, which a package holds whole, so the next package would hold this one. Name a path outside research/ and docs/.\n`);
+    await exitAfterFlush(EXIT.BLOCKED);
+  }
 
   let written;
   try {
@@ -234,6 +255,7 @@ if (command === 'create') {
       runUrl: flags['run-url'] === undefined ? null : String(flags['run-url']),
       htmlUrl: flags['html-url'] === undefined ? null : String(flags['html-url']),
       apiVersion: String(flags['api-version'] ?? GITHUB_API_VERSION),
+      heldKeys: heldKeys(),
     });
   } catch (err) {
     // A write the environment refused is named as the other writers name one (`writeFailure`): Node's words named the
@@ -261,6 +283,38 @@ if (command === 'create') {
     await exitAfterFlush(EXIT[written.validation.status] ?? EXIT.BLOCKED);
   }
   process.stdout.write('re-validated after writing: PASS\n');
+  printNotes(written.validation.warnings);
+  await exitAfterFlush(EXIT.PASS);
+}
+
+if (command === 'partial') {
+  await refuseUnknownFlags('partial');
+  checkFlagValues(flags, VALUE_FLAGS.partial, { exit: EXIT.BLOCKED });
+  if (!flags.output) { process.stderr.write('partial needs --output <folder>\n\n'); process.stdout.write(HELP); await exitAfterFlush(EXIT.BLOCKED); }
+  const root = path.resolve(String(flags.root ?? '.'));
+  const output = path.resolve(String(flags.output));
+  if (exists(output) && !(isDirectory(output) && listFiles(output).length === 0)) {
+    process.stderr.write(`artifact partial: refused - ${output} is there and is not an empty folder. Name a new one.\n`);
+    await exitAfterFlush(EXIT.BLOCKED);
+  }
+  // As `create` judges its file: one inside the project that a link leads out of it is refused, one outside is the operator's.
+  const linked = isInside(root, output) ? leadsOut(root, output) : null;
+  if (linked) { process.stderr.write(`artifact partial: refused - ${leadsOutRefusal(root, output, linked).message}\n`); await exitAfterFlush(EXIT.BLOCKED); }
+  if (packedFolder(root, path.join(output, 'project'))) {
+    process.stderr.write(`artifact partial: refused - ${output} is in a folder of the project a package holds whole. Name a path outside research/ and docs/.\n`);
+    await exitAfterFlush(EXIT.BLOCKED);
+  }
+  let result;
+  try { result = writePartial(output, { root, heldKeys: heldKeys() }); } catch (err) {
+    process.stderr.write(`could not keep what ${root} holds: ${printableLine(err.message)}\n`);
+    await exitAfterFlush(EXIT.BLOCKED);
+  }
+  for (const why of result.left) process.stdout.write(`left out: ${printableLine(why)}\n`);
+  if (!result.kept.length) {
+    process.stdout.write('no page was captured, so there is nothing to keep\n');
+    await exitAfterFlush(EXIT.FAIL);
+  }
+  process.stdout.write(`wrote ${result.kept.length} files to ${output}: what the run had collected, and no package - nothing has judged it\n`);
   await exitAfterFlush(EXIT.PASS);
 }
 

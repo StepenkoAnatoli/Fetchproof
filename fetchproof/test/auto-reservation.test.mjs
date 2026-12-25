@@ -1189,9 +1189,10 @@ test('a research child refused once it paid for a page pauses the queue in its w
 // the step that ends it, and nothing is written or read through the link; once it is replaced, the next check collects
 // them. requireSymlink names a host that refuses a file link, UNSUP. Round 9 of that review (2026-11-15), F8: the step
 // for a link that names nothing said to replace it "with the file it names", and every such row ended "until a check
-// can read it", which no wait brings. The step is worded by what the link is, and the row ends "until then".
-test('a link at the contract leaves every queued request waiting, named, and once it is replaced the next check collects them', async () => {
-  for (const how of ['out', 'nothing']) {
+// can read it", which no wait brings. The step is worded by what the link is, and the row ends "until then". So does a
+// contract that is not UTF-8 text (Fable's review, 2026-12-24, F-20; ADR-0302).
+test('a link at the contract, or one saved as UTF-16, leaves every queued request waiting, named, and once it is replaced the next check collects them', async () => {
+  for (const how of ['out', 'nothing', 'UTF-16']) {
     const { env, projects } = fixture();
     const dir = projects[0];
     saveAutoCollect({ perRequestPages: 1, dailyPages: 10 }, env);
@@ -1203,7 +1204,8 @@ test('a link at the contract leaves every queued request waiting, named, and onc
     const away = path.join(tempDir('fp-linked-contract-'), 'DISCOVERY.md');
     if (how === 'out') fs.writeFileSync(away, text);
     fs.rmSync(contract);
-    requireSymlink(away, contract, 'a link at research/DISCOVERY.md');
+    if (how === 'UTF-16') fs.writeFileSync(contract, `\uFEFF${text}`, 'utf16le');
+    else requireSymlink(away, contract, 'a link at research/DISCOVERY.md');
     if (how === 'out') {
       let resumed = null;
       try { contractUnknownStatus(dir, 'U-1'); } catch (err) { resumed = err; }
@@ -1216,7 +1218,7 @@ test('a link at the contract leaves every queued request waiting, named, and onc
     for (const id of ['attempt', 'next']) {
       const row = status.requests.find((r) => r.id === id);
       assertEqual(row?.status, 'waiting', `${how}: ${id}: ${JSON.stringify(row)}`);
-      const step = how === 'out'
+      const step = how === 'UTF-16' ? 'is saved as UTF-16 - save it as UTF-8' : how === 'out'
         ? 'is a symbolic link - the collector does not read or write through links - replace the link research/DISCOVERY.md with the file it names'
         : 'is a symbolic link that names nothing - the collector does not read or write through links - remove the link research/DISCOVERY.md, '
           + 'or put the file of the project in its place';

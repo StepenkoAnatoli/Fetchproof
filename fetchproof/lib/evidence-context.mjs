@@ -13,7 +13,7 @@
 import { PATHS, resolve, relative, readText, projectFile, isDirectory } from './core.mjs';
 import { captureOf, traceOf, parseCapture, escapeRawHtml } from './corpus.mjs';
 import { supersededRows } from './checks.mjs';
-import { findingWithContext } from './finding.mjs';
+import { findingWithContext, wholeWords } from './finding.mjs';
 import { printable } from './render.mjs';
 
 /** Sentences worth showing first: the ones carrying a number, a limit, or an obligation. */
@@ -46,8 +46,8 @@ export function excerptFor(body, finding, { limit = 420 } = {}) {
   if (chosen.length <= limit) return chosen;
   const start = focusOf(chosen, finding, limit);
   const lead = start > 0 ? '…' : '';
-  const window = chosen.slice(start, start + limit - lead.length);
-  return `${lead}${window.trimEnd()}${start + limit - lead.length < chosen.length ? '…' : ''}`;
+  const { from, to } = wholeWords(chosen, start, start + limit - lead.length);
+  return `${lead}${chosen.slice(from, to).trimEnd()}${to < chosen.length ? '…' : ''}`;
 }
 
 /**

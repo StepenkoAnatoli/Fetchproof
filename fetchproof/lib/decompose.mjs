@@ -9,19 +9,20 @@
 
 import path from 'node:path';
 import {
-  PATHS, HEADERS, resolve, exists, readText, readTextOrAbsent, readFileState, fileUnreadable, parseJson, writeText, today, hostOf,
+  PATHS, HEADERS, resolve, readText, readDocument, readDocumentState, fileUnreadable, parseJson, writeText, today, hostOf,
   uniq, listFiles, keepBackup, ownPath, leadsOut, leadsOutRefusal,
 } from './core.mjs';
 import {
-  readCorpus, cacheDecision, tableRow, appendJsonLine, parseCapture, parseTable, sectionOf, assertTablesWritable,
+  readCorpus, cacheDecision, tableRow, parseCapture, parseTable, sectionOf, assertTablesWritable,
   escapeRawHtml, escapeUrl, escapeLine, codeSpan, duplicateKey,
 } from './corpus.mjs';
 import { seedRows, UNIVERSAL_DIMENSIONS } from './dimensions.mjs';
+import { unlink } from './finding.mjs';
 import { collectOne, assertHeadersWritable, DEFAULT_SOURCE_TYPE } from './collect.mjs';
 import { assertAppendable } from './provenance.mjs';
-import { urlKey, matchesQuery, isWebUrl, foundPageRule, passedOver } from './research-run.mjs';
+import { urlKey, matchesQuery, isWebUrl, foundPageRule, passedOver, withUsage, searchesAhead, MOST_RESULTS } from './research-run.mjs';
 import { searchSession } from './search-session.mjs';
-import { KIT_ROOT, UNTITLED_TOPIC } from './scaffold.mjs';
+import { KIT_ROOT, TEMPLATE_DIR, UNTITLED_TOPIC, renderTemplate, isUneditedTemplate } from './scaffold.mjs';
 import { printableLine } from './render.mjs';
 
 export const RECIPE_DIR = path.join(KIT_ROOT, 'recipes');
@@ -53,19 +54,28 @@ export function parseRecipe(text) {
   return { name, dimensions };
 }
 
+/**
+ * The recipe `--recipe` names. A name alone is one of the kit's own; one with a separator in it, or ending in .md, is the
+ * path of a file. A name alone was looked for in the working folder first: a project with a folder `scraping` was refused the
+ * recipe of that name, in words that then listed it, and a file `regulatory` in a clone was taken for the kit's (Fable's review,
+ * 2026-12-24, F-36).
+ */
 export function loadRecipe(nameOrPath) {
   if (!nameOrPath) return { name: '', dimensions: [] };
-  const direct = exists(nameOrPath) ? nameOrPath : path.join(RECIPE_DIR, `${nameOrPath}.md`);
-  const text = readText(direct);
-  if (text === null) {
+  const isPath = path.basename(nameOrPath) !== nameOrPath || /\.md$/i.test(nameOrPath);
+  const direct = isPath ? nameOrPath : path.join(RECIPE_DIR, `${nameOrPath}.md`);
+  const read = readDocumentState(direct);
+  if (read.text === undefined) {
     // Named, so a near miss ("api" for api-integration) is one glance away (found 2026-09-27).
     const known = listFiles(RECIPE_DIR).filter((n) => n.endsWith('.md')).map((n) => n.replace(/\.md$/, ''));
-    const err = new Error(`no recipe "${nameOrPath}" - the recipes are: ${known.join(', ') || `none (looked in ${RECIPE_DIR})`}`);
+    const err = new Error(read.absent
+      ? `no recipe "${nameOrPath}" - the recipes are: ${known.join(', ') || `none (looked in ${RECIPE_DIR})`}${isPath ? '; and no file is at that path' : ''}`
+      : `no recipe is read from "${nameOrPath}": it ${read.unreadable}`);
     err.code = 'UNKNOWN_RECIPE';
     throw err;
   }
   let parsed;
-  try { parsed = parseRecipe(text); } catch (err) {
+  try { parsed = parseRecipe(read.text); } catch (err) {
     if (err.code === 'INVALID_RECIPE') err.message = `recipe "${direct}" ${err.message}`;
     throw err;
   }
@@ -122,7 +132,7 @@ export function docsHosts(results, { limit = 6 } = {}) {
  * Pattern-based on purpose: the string may carry a credential this process never held.
  */
 function scrubError(text) {
-  const line = String(text ?? '').split(/\r?\n/).find((l) => l.trim()) ?? '';
+  const line = String(text ?? '').split(/\r\n?|\n/).find((l) => l.trim()) ?? '';
   const clean = line
     .replace(/((?:api[_-]?key|key|token|secret)=)[^&\s]+/gi, '$1<redacted>')
     .replace(/[A-Za-z0-9_-]{32,}/g, '<redacted>')
@@ -139,7 +149,7 @@ function scrubError(text) {
  * and case are not a difference. A project still called "Untitled topic" has none, so
  * any `--topic` is accepted there.
  *
- * plan.json is read once, as the map is (`readFileState`, tried again as a held rename is, ADR-0252): one that is there
+ * plan.json is read once, as the map is (`readDocumentState`, tried again as a held rename is, ADR-0252): one that is there
  * and cannot be read is `{ error, unreadable: true }` in `FILE_UNREADABLE`'s words, with or without `--topic`. Read
  * with the corpus's reader, such a reading was no plan: "this project has no topic yet", which an auto-collect topic
  * request recorded as failed for good, under the help's last line, and another project's `--topic` was accepted and
@@ -150,7 +160,7 @@ export function resolveTopic(root, asked) {
   // A plan that is not the project's own file is not read (`leadsOut`, ADR-0270), and named.
   const judged = leadsOut(root, planFile);
   if (judged) return { error: leadsOutRefusal(root, planFile, judged).message, unreadable: true };
-  const read = readFileState(planFile, { retry: true });
+  const read = readDocumentState(planFile, { retry: true });
   if (read.text === undefined && !read.absent) return { error: fileUnreadable(planFile, read).message, unreadable: true };
   // A duplicate object key keeps only the LAST value in JSON.parse, and the topic is what
   // every search below is built from - so the run would spend on the second value while the
@@ -217,11 +227,13 @@ export function outlineOf(body, { max = 12 } = {}) {
     const marker = line.match(/^\s*(```|~~~)/);
     if (marker) { fence = fence ? (fence === marker[1] ? '' : fence) : marker[1]; continue; }
     if (fence) continue;
-    const m = line.match(/^(#{2,3})\s+(.*?)\s*#*\s*$/);
+    // The closing #s are taken off first: matched with the text, a heading of 2,000 spaces took 4.7 s (F-42).
+    const bare = line.trimEnd();
+    let end = bare.length;
+    while (bare[end - 1] === '#') end -= 1;
+    const m = bare.slice(0, end).match(/^(#{2,3})\s+(\S.*)$/);
     if (!m) continue;
-    const text = m[2]
-      .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-      .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    const text = unlink(unlink(m[2], () => '', '!['))
       .replace(/[*_`\u200B-\u200D\u2060\uFEFF]/g, '')
       .replace(/\s+/g, ' ')
       .trim();
@@ -284,38 +296,45 @@ function mapHoldsContent(text) {
   const table = parseTable(text, HEADERS.subtopics);
   if (!table.found) return true;
   return table.rows.length > 0 || table.problems.some((problem) => problem.kind === 'table-split')
-    || /^\s*-\s+\S/m.test(sectionOf(text, 'Candidate material'));
+    || /^\s*-\s+\S/m.test(sectionOf(text, 'Candidate material', { shown: false }));
 }
 
-/** The statuses `subtopic-coverage` reads as a row's judgement. */
-const JUDGED_STATUSES = new Set(['COVERED', 'DISMISSED', 'GAP']);
+/** The map's table holding `rows`, a line each. */
+const mapTable = (rows) => [
+  tableRow(HEADERS.subtopics),
+  `|${HEADERS.subtopics.map(() => '---').join('|')}|`,
+  ...rows.map((row) => tableRow([row.id, row.text, row.why, row.status, row.coveredBy].map((cell) => escapeRawHtml(cell)))),
+];
 
 /**
- * Whether a map holds judged rows: `{ judged, keep }`. `judged`, which a redraft needs --force
- * over, is a row the reader reads - the subtopic table, parsed as `readCorpus` parses it - whose
- * Status cell is COVERED, DISMISSED or GAP in any case, as the gate reads a status. It was the
- * text: `| ID |` and such a cell anywhere. So a judged row in a fence or a comment, which GitHub
- * shows as code or hides and no check reads, refused the redraft without --force, and a status
- * written `Covered`, which the gate reads as COVERED, let the redraft write over the judged rows
- * and keep nothing (the review of #441, 2026-11-06, F01's other readers). Where the reader does
- * not read the table whole (a `table-split`), the rows it leaves unread may be judged, so the
- * text decides there, as before. `keep` is either test: a redraft keeps the map it replaces
- * whenever the text looks judged, so a judged table someone commented out, which refused the
- * redraft until now, is kept beside it as a judged one is (ADR-0224).
+ * The rows of a map that a redraft needs --force to write over, each by its ID: every row the reader reads that is not, whole,
+ * one a seed writes - the checklist's, a shipped recipe's or `recipe`'s, with Status and Covered by blank - and those below a
+ * place where the reader stops in the table, which may be such. A status of COVERED, DISMISSED or GAP alone was asked for: a row
+ * added by hand, and a status written `COVERED (U-1)`, as the map's own words invite, were written over and nothing was kept
+ * (Fable's review, 2026-12-24, F-15; ADR-0224, amended).
  */
-function judgedRows(text) {
+function workedRows(text, recipe) {
+  const whole = (row) => JSON.stringify(row.cells.map((cell) => String(cell).trim()));
+  const shipped = listFiles(RECIPE_DIR).filter((name) => name.endsWith('.md')).map((name) => parseRecipe(readText(path.join(RECIPE_DIR, name), '')).dimensions);
+  const seeds = new Set([recipe, ...shipped].flatMap((dimensions) => parseTable(mapTable(seedRows(dimensions)).join('\n'), HEADERS.subtopics).rows).map(whole));
   const table = parseTable(text, HEADERS.subtopics);
-  const statusAt = table.header.findIndex((name) => name.trim().toLowerCase() === HEADERS.subtopics[3].toLowerCase());
-  const read = statusAt >= 0 && table.rows.some((row) => JUDGED_STATUSES.has(String(row.cells[statusAt] ?? '').trim().toUpperCase()));
-  const looks = text.includes('| ID |') && /\|\s*(COVERED|DISMISSED|GAP)\s*\|/.test(text);
-  const unsure = table.problems.some((problem) => problem.kind === 'table-split');
-  return { judged: read || (unsure && looks), keep: read || looks };
+  return [
+    ...table.rows.filter((row) => !seeds.has(whole(row))).map((row) => String(row.cells[0]).trim() || `the one on line ${row.line}`),
+    ...table.problems.filter((problem) => problem.kind === 'table-split').map((problem) => `those below line ${problem.line}, which the kit does not read`),
+  ];
+}
+
+/** Whether `text` is the scaffold's map for `topic`, or for none, as it was written: nobody's work, so a redraft keeps no copy of it. */
+function asScaffolded(text, topic) {
+  const template = readText(path.join(TEMPLATE_DIR, PATHS.map), '');
+  return [topic, UNTITLED_TOPIC].some((one) => isUneditedTemplate(renderTemplate(template, { TOPIC: escapeLine(one) }), text));
 }
 
 /**
  * The map. What it holds from outside - the topic, a search's titles and URLs, a vendor's error, the
  * headings of a captured page - is written as Markdown that shows it, as the row writers write a
- * cell: the topic as one line (`escapeLine`), a URL with its `<` as `%3C` (`escapeUrl`), a query in a
+ * cell: the topic as one line (`escapeLine`), a URL with its `<` as `%3C` (`escapeUrl`), a query and
+ * its failure, which may quote a page's title (Fable's review, 2026-12-24, F-97), each in a
  * code span that holds it whole (`codeSpan`), the rest with no raw HTML (`escapeRawHtml`). Written as
  * it stood, a topic holding `<select>` or opening with a code fence put the subtopic table in doubt
  * (the fresh-eyes re-review of ab08129, F1), and a title, a heading or an error holding `<?x > <!-- ?>`
@@ -323,7 +342,9 @@ function judgedRows(text) {
  * (ADR-0207's trigger: a topic seen to put the map in doubt).
  */
 function mapBody({ topic, rows, hosts, material, date, recipe, failures = [], reword = false, dryRun = false, outlines = null, ownerSkipped = [] }) {
-  const link = (text, url) => `[${escapeRawHtml(text)}](${escapeUrl(url)})`;
+  // One line each, as everything else a search or a page gives: a title holding a line break wrote lines of its own into the map, a
+  // table of judged rows among them (Fable's review, 2026-12-24, F-67).
+  const link = (text, url) => `[${escapeLine(text)}](${escapeUrl(url)})`;
   const lines = [
     '# MAP - topic decomposition',
     '',
@@ -338,9 +359,7 @@ function mapBody({ topic, rows, hosts, material, date, recipe, failures = [], re
     'is fine, omitting is not), or GAP, and add topic-specific subtopics where the checklist',
     'is not enough.',
     '',
-    tableRow(HEADERS.subtopics),
-    `|${HEADERS.subtopics.map(() => '---').join('|')}|`,
-    ...rows.map((row) => tableRow([row.id, row.text, row.why, row.status, row.coveredBy].map((cell) => escapeRawHtml(cell)))),
+    ...mapTable(rows),
     '',
     '## Coverage notes (per dimension)',
     '',
@@ -349,7 +368,7 @@ function mapBody({ topic, rows, hosts, material, date, recipe, failures = [], re
     '',
     '## Candidate material',
     '',
-    `Gathered ${date}${recipe ? ` with recipe \`${recipe}\`` : ''}.`,
+    `Gathered ${date}${recipe ? ` with recipe ${codeSpan(recipe)}` : ''}.`,
     '',
   ];
   if (hosts.length) {
@@ -385,7 +404,7 @@ function mapBody({ topic, rows, hosts, material, date, recipe, failures = [], re
     lines.push('Search failures - a map drafted from failed searches looks like a map of a quiet topic, so they are listed:', '');
     for (const f of failures) {
       const fell = f.degraded && f.fellBackTo ? ` - fell back to ${f.fellBackTo}` : (f.covered ? ' - answered by the other provider' : '');
-      lines.push(`- ${codeSpan(scrubError(f.query))} on ${f.provider}: ${escapeRawHtml(scrubError(f.error))}${fell}`);
+      lines.push(`- ${codeSpan(scrubError(f.query))} on ${f.provider}: ${codeSpan(scrubError(f.error))}${fell}`);
     }
     lines.push('');
   }
@@ -397,7 +416,7 @@ function mapBody({ topic, rows, hosts, material, date, recipe, failures = [], re
         'Not a verdict: a heading worth a subtopic becomes a row by your hand.', '');
       for (const page of outlines.outlines) {
         lines.push(`- ${link(page.title, page.url)}`);
-        for (const heading of page.headings) lines.push(`  - ${escapeRawHtml(heading)}`);
+        for (const heading of page.headings) lines.push(`  - ${escapeLine(heading)}`);
         if (page.more) lines.push(`  - _and ${page.more} more_`);
       }
       lines.push('');
@@ -410,12 +429,6 @@ function mapBody({ topic, rows, hosts, material, date, recipe, failures = [], re
   return `${lines.join('\n')}\n`;
 }
 
-/**
- * Draft `research/MAP.md`.
- *
- * Scrape-budget accounting goes through the corpus's own `cacheDecision`, so a cache hit
- * is not an attempt and never spends a credit.
- */
 /** At most this many parts of a compound topic are searched, so one topic cannot spend without bound. */
 export const MAX_TOPIC_PARTS = 6;
 
@@ -467,7 +480,17 @@ export function interleaveByQuery(material, queries) {
   return [...out, ...material.filter((row) => !queries.includes(row.foundBy))];
 }
 
-export function decompose(root, {
+/**
+ * Draft `research/MAP.md`.
+ *
+ * Scrape-budget accounting goes through the corpus's own `cacheDecision`, so a cache hit
+ * is not an attempt and never spends a credit. Its row of the usage log is written however it ends (`withUsage`).
+ */
+export function decompose(root, options) {
+  return withUsage(root, (usage) => draftMap(root, options, usage));
+}
+
+function draftMap(root, {
   topic,
   adapter,
   searchAdapter = null,
@@ -483,12 +506,16 @@ export function decompose(root, {
   refreshDays = 30,
   dryRun = false,
   force = false,
-  date = today(),
-  now = new Date(),
+  // As `runResearch` takes them: the clock each fetch is timed by, and the day its captures are dated for a caller that fixes it.
+  now: fixed = null,
+  clock = fixed ? () => fixed : () => new Date(),
+  date = '',
   log = () => {},
   // Given the search session as it is made, as `runResearch` gives its own.
   onSession = () => {},
-} = {}) {
+} = {}, usage) {
+  const now = fixed ?? clock();
+  const day = date || today(now);
   // A budget that is not a number is a refusal, not a cap of NaN: every comparison
   // against NaN is false, so an unvalidated flag silently removes the cap it looks like
   // it is setting.
@@ -497,8 +524,8 @@ export function decompose(root, {
     err.code = 'INVALID_BUDGET';
     throw err;
   }
-  if (!Number.isInteger(limit) || limit <= 0) {
-    const err = new Error(`--limit must be a positive whole number, not "${limit}"`);
+  if (!Number.isInteger(limit) || limit < 1 || limit > MOST_RESULTS) {
+    const err = new Error(`--limit must be a whole number from 1 to ${MOST_RESULTS}, the most results a search gives, not "${limit}"`);
     err.code = 'INVALID_BUDGET';
     throw err;
   }
@@ -506,14 +533,16 @@ export function decompose(root, {
   // The map is the project's own file, or nothing is read or written (`ownPath`, ADR-0270): redrafted through a clone's
   // link, it was written to the file the link named (the phase-2 review of the locks, round 7, 2026-11-13, F1's class).
   const file = ownPath(root, resolve(root, PATHS.map));
-  // A map that is there and cannot be read is refused before anything is spent (`readTextOrAbsent`,
+  // A map that is there and cannot be read is refused before anything is spent (`readDocument`,
   // ADR-0252): read as the empty text it held no judged rows, so the redraft went over them without --force
   // and kept no backup - a dry run too, which writes where there is no map (round 4 of the phase-2 review
   // of the locks, 2026-11-10, F1's class).
-  const existing = readTextOrAbsent(file, '');
-  const { judged, keep } = judgedRows(existing);
-  if (judged && !force && !dryRun) {
-    return { written: false, reason: `${PATHS.map} already holds judged rows - re-run with --force to redraft over them (the judged map is kept as ${PATHS.map}.bak-<date>)` };
+  const existing = readDocument(file, '');
+  const loaded = recipe ? loadRecipe(recipe) : { name: '', dimensions: [] };
+  const worked = workedRows(existing, loaded.dimensions);
+  const named = `${worked.slice(0, 5).map((id) => printableLine(id)).join(', ')}${worked.length > 5 ? ` and ${worked.length - 5} more` : ''}`;
+  if (worked.length && !force && !dryRun) {
+    return { written: false, reason: `${PATHS.map} already holds rows that are not as this kit seeds them (${named}) - re-run with --force to redraft over them (the map is kept as ${PATHS.map}.bak-<date>)` };
   }
   // A dry run writes the seeded map only where there is no map yet (#305). Over a drafted one -
   // rows the reviewer has not judged yet, material a real run paid for - it wrote "No material
@@ -521,10 +550,9 @@ export function decompose(root, {
   // refuses the real run. It still previews below; it just keeps the map. A `.bak` was the
   // alternative, set aside: a dry run that writes a backup is still a dry run that wrote.
   const kept = dryRun && mapHoldsContent(existing)
-    ? `${PATHS.map} is already drafted - a dry run does not write over it; run without --dry-run to redraft${judged ? ' (the judged rows need --force)' : ''}`
+    ? `${PATHS.map} is already drafted - a dry run does not write over it; run without --dry-run to redraft${worked.length ? ` (its rows that are not as this kit seeds them need --force: ${named})` : ''}`
     : '';
 
-  const loaded = recipe ? loadRecipe(recipe) : { name: '', dimensions: [] };
   const rows = seedRows(loaded.dimensions);
   // A failed search is kept, not just printed: a map written after every search failed
   // looks exactly like a map written from a quiet topic. The session hands one row per
@@ -586,7 +614,27 @@ export function decompose(root, {
     };
   }
   if (!dryRun && adapter) {
+    // Phase 0 is mostly searching, and a search spends on its provider's meter. Found
+    // 2026-09-27: two runs made 8 SerpAPI searches - the vendor counted them - and
+    // `research.mjs --status` counted 0, because only research-run wrote a usage row. The
+    // same row, for the same reason research-run writes one for a search-only run (DR-1).
+    usage.row = (cut) => {
+      const { searchesUsed, searchesOn, searchCreditsEstimate, searchFailures, degraded } = session.meters();
+      const paid = spent + (cut?.spent === 1 ? 1 : 0);
+      return paid || searchesUsed ? {
+        command: 'decompose', budget: maxScrapes,
+        attempts: paid, spent: paid, cached, failed: failedScrapes,
+        transport: adapter.name,
+        searchTransport: session.name,
+        searchesUsed,
+        searchesOn,
+        ...(searchCreditsEstimate ? { searchCreditsEstimate } : {}),
+        searchFailures,
+        degraded,
+      } : null;
+    };
     searches = queries.length;
+    log(searchesAhead(searches, session.meter, limit));
     const seen = new Set();
     for (const query of queries) {
       const found = session.ask(query);
@@ -631,9 +679,8 @@ export function decompose(root, {
         log(`  skipped   ${row.url} - it does not carry "${row.foundBy}"${topOwners.has(owner) ? ` (on the likely owner ${owner} - named in the map)` : ''}`);
         continue;
       }
-      const decision = cacheDecision(corpus.captures, row.url, { refreshDays, now, ledger: corpus.ledger.entries, rows: corpus.evidence });
-      if (decision.hit) { cached += 1; log(`  cached    ${row.url}`); continue; }
-      const inside = foundPage.refuses(row.url);
+      const { hit } = cacheDecision(corpus.captures, row.url, { refreshDays, now, ledger: corpus.ledger.entries, rows: corpus.evidence });
+      const inside = hit ? '' : foundPage.refuses(row.url);
       if (inside) { log(`  passed over ${row.url} - ${passedOver(inside)}`); continue; }
       const outcome = collectOne(root, row.url, {
         runScrape: (url) => adapter.runScrape(url, foundPage.options),
@@ -643,45 +690,28 @@ export function decompose(root, {
         refreshDays,
         date,
         now,
+        clock,
         transportName: adapter.name,
         // Every URL here came from a ranking - decompose has no plan file to read from -
         // so unlike `runResearch` this is never empty (DR-2).
         discoveredBy: row.rankedBy ?? '',
       });
+      if (outcome.status === 'cached') cached += 1;
       if (outcome.status === 'collected' || outcome.status === 'failed') spent += 1;
       if (outcome.status === 'failed') failedScrapes += 1;
-      log(`  ${outcome.status.padEnd(9)} ${row.url}`);
-    }
-
-    // Phase 0 is mostly searching, and a search spends on its provider's meter. Found
-    // 2026-09-27: two runs made 8 SerpAPI searches - the vendor counted them - and
-    // `research.mjs --status` counted 0, because only research-run wrote a usage row. The
-    // same row, for the same reason research-run writes one for a search-only run (DR-1).
-    const { searchesUsed, searchesOn, searchCreditsEstimate, searchFailures, degraded } = session.meters();
-    if (spent || searchesUsed) {
-      appendJsonLine(root, PATHS.usage, {
-        at: new Date().toISOString(), command: 'decompose', budget: maxScrapes,
-        attempts: spent, spent, cached, failed: failedScrapes,
-        transport: adapter.name,
-        searchTransport: session.name,
-        searchesUsed,
-        searchesOn,
-        ...(searchCreditsEstimate ? { searchCreditsEstimate } : {}),
-        searchFailures,
-        degraded,
-      });
+      log(`  ${outcome.status.padEnd(9)} ${row.url}${outcome.restored ? ` - ${outcome.reason}` : ''}`);
     }
   }
 
   // Read after the scrapes, so the pages this run captured are outlined too. No fetch: only
   // what is already on disk.
   const outlines = material.length ? outlinesOf(root, corpus.captures, material) : null;
-  // --force over judged rows keeps them beside the redraft, as `brief --force` keeps a brief:
-  // the redraft wrote blank statuses over every COVERED / DISMISSED / GAP and kept nothing (#301).
-  // So does a redraft over rows that only look judged (`judgedRows`).
-  const backup = keep ? keepBackup(root, PATHS.map, existing, date) : undefined;
+  // What is written over is kept beside the redraft, as `brief --force` keeps a brief: notes a person wrote into the map,
+  // the pages an earlier run paid for, and the rows --force goes over (#301; F-15). As it stands now, after the searches.
+  const over = readDocument(file, '');
+  const backup = over.trim() && !asScaffolded(over, topic) ? keepBackup(root, PATHS.map, over, day) : undefined;
   const reword = refused > 0 && refused === queries.length;
-  writeText(file, mapBody({ topic, rows, hosts, material: material.slice(0, 20), date, recipe: loaded.name || recipe, failures, reword, dryRun: dryRun || !adapter, outlines, ownerSkipped }));
+  writeText(file, mapBody({ topic, rows, hosts, material: material.slice(0, 20), date: day, recipe: loaded.name || recipe, failures, reword, dryRun: dryRun || !adapter, outlines, ownerSkipped }));
   return {
     written: true,
     outlines: outlines?.outlines.length ?? 0,
