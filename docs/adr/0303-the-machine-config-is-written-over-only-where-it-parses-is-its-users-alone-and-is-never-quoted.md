@@ -65,3 +65,41 @@ Pinned in `test/machine.test.mjs`, `test/doctor.test.mjs`, `test/panel.test.mjs`
 ## Trigger to revisit
 
 An operator who cannot edit the file where the kit runs, and needs a command that starts the config anew.
+
+## Amendment, 2026-12-25 - the three files are read by one rule before anything is written, and keep their group
+
+The phase-2 review of the gates, the config and the install, round 6 (2026-12-25): findings 3, 6, 7, 9, 12, 17, 21 and 27.
+The freeze (ADR-0117) is lifted for the refusals of item 1 by the owner's decision of 2026-12-24 that everything the review found is
+fixed (`fetchproof-audit-rest-owner-decisions.md`).
+
+Three files are read and written back whole: this config, the install record, and the settings file the edit hook is registered in.
+Decision 1 covered one way in which that loses what was there.
+
+1. **One rule for the three, `readMachineFile`.** Whoever writes one of them refuses it, `FILE_UNREADABLE`, where it cannot be read, where
+   its bytes are not UTF-8 text, where it is a link into a folder that is not there, or where this account may not write it or its
+   folder. A preview refuses the same, and `install-hooks` asks for each file it will write before it writes any. The refusal names the
+   file, the reason and the step that ends it.
+   - A file saved in a Windows code page was written back with each letter past ASCII lost, in the backup too. One saved as UTF-16 was
+     said not to parse at line 1, column 1, where an editor shows sound JSON. Doctor and the readers name the encoding now.
+   - A config that is a link into a dotfiles folder that was away was replaced by a file holding the one setting saved, and the snapshot
+     with it: a strict builder that fails closed was a collector that fails open. A settings file so linked ended the install in Node's
+     stack on Windows, after the commit gate was set.
+   - A read-only file was met halfway: the role saved, `core.hooksPath` set, and the run over, where its preview had promised both gates.
+   - A link to a file that is only not made yet, in a folder that is there, is written through as before.
+2. **A save keeps the file's group.** Where this account may not give that group, the group's rights fall to what everyone has. The
+   scratch is its writer's alone until it has them. A config of mode 0640 that its operator had given to another group was, after any
+   save, readable by the account's own.
+3. **Each backup beside the settings file is as closed as the file,** those an older kit made too, when an install next writes the file.
+4. **The snapshot is best effort.** One that cannot be written stops no save.
+5. **An uninstall that leaves nothing in a linked settings file writes `{}` through the link.** It had removed the link, and the file it
+   names kept the hook. It asks for the file only where that holds a hook of the kit's, takes out what it can, and names the rest.
+
+Consequences:
+
+- A settings file that something else owns, read-only or a link into a store, stops `install-hooks` before it does anything. The refusal
+  names `--git-only`, which installs the commit gate alone.
+- What a config that is a link to nothing means to a reader is ADR-0234's, and does not change: no config on Linux and macOS. Only a
+  save refuses it.
+
+Rejected: **write the file back in the encoding it has.** Its bytes do not say which code page that is. **Write a new file in place of the
+link.** It is the finding.

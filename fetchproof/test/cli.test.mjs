@@ -2065,12 +2065,13 @@ test('new-project prints next steps that run from the project it just made', () 
 test('install\'s next steps name the kit it installed, not the download it ran from', () => {
   const home = tempDir('fp-install-home-');
   const kit = path.join(home, '.agents', 'fetchproof');
-  // A config under the kit's old name, which nothing reads (Fable's review, 2026-12-24, F-24).
+  // A config under the kit's old name, which nothing reads (Fable's review, 2026-12-24, F-24). The remedy is the rename alone (the phase-2
+  // review of the machine config, 2026-12-25, finding 22).
   const old = path.join(home, 'research-kit.config.json');
   fs.writeFileSync(old, JSON.stringify({ role: 'builder', failOpen: false }));
   const r = run('install.mjs', [], { root: home, env: { HOME: home, USERPROFILE: home, FETCHPROOF_HOME: kit, FETCHPROOF_CONFIG: path.join(home, 'absent.json') } });
   assert.equal(r.status, 0, r.all);
-  assert.ok(r.out.includes(`${old} is this kit's configuration under its old name.`) && /install-hooks\.mjs"? --role builder --fail-closed$/m.test(r.out), r.out);
+  assert.ok(r.out.includes(`${old} is this kit's configuration under its old name.`) && r.out.includes('Rename it to absent.json;') && !r.out.includes('--role builder'), r.out);
   const commands = [...r.out.matchAll(/node ("[^"]+\.mjs"|\S+\.mjs)/g)].map((m) => m[1].replace(/^"|"$/g, ''));
   assert.ok(commands.length >= 2, `no next steps printed:\n${r.out}`);
   for (const file of commands) {
@@ -3572,6 +3573,66 @@ test('install-hooks --dry-run writes nothing on any path: role, posture, uninsta
   }
 });
 
+// The phase-2 review of the gates, the config and the install, round 6 (2026-12-25), findings 21 and 27: a settings file the kit could not write
+// stopped the run once the role was saved and core.hooksPath set, where its preview had promised both gates. What the run writes back
+// whole is asked for first, by the preview too, and one refusal leaves everything as it was; the commit gate alone asks for none of it.
+test('install-hooks asks for each file it writes back whole before it writes any, and its dry run refuses alike', () => {
+  const home = tempDir('fp-before-writes-home-');
+  const settings = path.join(home, 'settings.json');
+  const env = { HOME: home, USERPROFILE: home, FETCHPROOF_HOME: KIT_ROOT, FETCHPROOF_CONFIG: path.join(home, 'c.json'), FETCHPROOF_INSTALL_STATE: path.join(home, 'install.json'),
+    FETCHPROOF_EDIT_GATE_SETTINGS: settings, GIT_CONFIG_GLOBAL: path.join(home, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
+  fs.writeFileSync(settings, Buffer.from('{"note":"caf\u00e9"}', 'latin1'));
+  const files = () => fs.readdirSync(home, { recursive: true }).map(String).sort();
+  const before = files();
+  for (const args of [['--dry-run'], []]) {
+    const refused = run('install-hooks.mjs', [...args, '--role', 'builder'], { root: home, env });
+    assert.deepEqual([refused.status, refused.out], [2, ''], refused.all);
+    assert.match(refused.err, /^.*settings\.json is not UTF-8 text at line 1, and the kit reads and writes UTF-8\. Nothing was written to it; save it as UTF-8, then run again\. The commit gate alone: --git-only\.\n$/, refused.err);
+    assert.deepEqual(files(), before, 'a file was written');
+  }
+  assert.doesNotMatch(run('install-hooks.mjs', ['--edit-only', '--dry-run'], { root: home, env }).err, /--git-only/);
+  // Nor is an uninstall refused whole: it takes out what it can, and here finds nothing of the kit's to write out of the file.
+  for (const args of [['--dry-run', '--git-only'], ['--dry-run', '--uninstall']]) {
+    const goes = run('install-hooks.mjs', args, { root: home, env });
+    assert.equal(goes.status, 0, goes.all);
+  }
+});
+
+// The same review, finding 16: the home a kit had before its folder was moved stands in the install record alone, here as its hooks folder, and
+// the commit gate's half of a run writes that over before the edit gate's looks for the old registration (ADR-0063, amended).
+test('install-hooks takes out the registration of the home its record names, an install and an uninstall alike', () => {
+  const home = tempDir('fp-moved-kit-home-');
+  const [settings, record, before] = ['settings.json', 'install.json', 'evidence-kit'].map((name) => path.join(home, name));
+  const env = { HOME: home, USERPROFILE: home, FETCHPROOF_HOME: KIT_ROOT, FETCHPROOF_CONFIG: path.join(home, 'c.json'), FETCHPROOF_INSTALL_STATE: record,
+    FETCHPROOF_EDIT_GATE_SETTINGS: settings, GIT_CONFIG_GLOBAL: path.join(home, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
+  for (const args of [[], ['--uninstall']]) {
+    fs.writeFileSync(settings, JSON.stringify({ model: 'kept', hooks: { PreToolUse: [{ matcher: 'Edit', hooks: [{ type: 'command', command: `node "${path.join(before, 'hooks', 'edit-gate.mjs')}"` }] }] } }));
+    fs.writeFileSync(record, JSON.stringify({ hooksPath: path.join(before, 'githooks') }));
+    const done = run('install-hooks.mjs', args, { root: home, env });
+    const left = JSON.parse(fs.readFileSync(settings, 'utf8'));
+    assert.deepEqual([done.status, left.model, JSON.stringify(left).includes('evidence-kit'), left.hooks?.PreToolUse?.length], [0, 'kept', false, args.length ? undefined : 1], done.all);
+  }
+});
+
+// The same review, finding 31: where CLAUDE_CONFIG_DIR has Claude Code read another folder, what an install left in ~/.claude is named by doctor,
+// and nothing there is taken out: a Claude Code started without the variable still reads it (ADR-0063, amended). Asked of a doctor of its own,
+// whose home is this test's folder.
+test('doctor names a kit left in ~/.claude where CLAUDE_CONFIG_DIR names another folder', () => {
+  const home = tempDir('fp-left-behind-home-');
+  const [settings, skill, moved] = [['.claude', 'settings.json'], ['.claude', 'skills', 'research-first'], ['elsewhere']].map((names) => path.join(home, ...names));
+  const env = { HOME: home, USERPROFILE: home, GIT_CONFIG_GLOBAL: path.join(home, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
+  const said = (more) => {
+    const r = run('doctor.mjs', ['--json'], { root: home, env: { ...env, ...more } });
+    return JSON.parse(r.out).findings.filter((finding) => finding.name === 'claude-config-dir').map((finding) => [finding.severity, finding.detail]);
+  };
+  assert.deepEqual(said({ CLAUDE_CONFIG_DIR: moved }), []);
+  fs.mkdirSync(skill, { recursive: true });
+  const text = JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Edit', hooks: [{ type: 'command', command: `node "${path.join(home, '.agents', 'fetchproof', 'hooks', 'edit-gate.mjs')}"` }] }] } });
+  fs.writeFileSync(settings, text);
+  assert.deepEqual(said({ CLAUDE_CONFIG_DIR: moved }), [['info', `CLAUDE_CONFIG_DIR is set, so Claude Code reads ${moved}. The kit's own in ${settings} and ${skill} counts only for one started without it, and is left as it is`]]);
+  assert.deepEqual([said({}), said({ CLAUDE_CONFIG_DIR: path.dirname(settings) }), fs.readFileSync(settings, 'utf8')], [[], [], text]);
+}, { periods: 2 });
+
 test('install-hooks --dry-run answers what the real run answers, deployed or not', () => {
   const home = tempDir('fp-dryrun-home-');
   const kit = path.join(home, '.agents', 'fetchproof');
@@ -3654,7 +3715,13 @@ test('install-hooks --approve saves the edit gate\'s approval whatever the run i
   assert.equal(held(), null, 'a dry run wrote the machine config');
   const on = told('--approve', 'on', '--git-only');
   assert.match(on.out, /^editGate\.approve: on$/m, on.all);
-  assert.match(on.out, /^approve {9}on - Claude Code does not ask before an edit the gate has no objection to, below the folder it works in or in a git repository$/m, on.all);
+  // It counts once the gate that gives it is registered, and it said Claude Code did not ask before that too (the phase-2 review of the
+  // gates, the config and the install, round 6, 2026-12-25, finding 39).
+  assert.match(on.out, /^approve {9}on, but no edit gate of this kit is registered$/m, on.all);
+  const settings = path.join(home, 'settings.json');
+  fs.writeFileSync(settings, JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Edit', hooks: [{ type: 'command', command: `node "${path.join(env.FETCHPROOF_HOME, 'hooks', 'edit-gate.mjs')}"` }] }] } }));
+  const registered = run('install-hooks.mjs', ['--approve', 'on', '--git-only'], { root, env: { ...env, FETCHPROOF_EDIT_GATE_SETTINGS: settings } });
+  assert.match(registered.out, /^approve {9}on - Claude Code does not ask before an edit the gate has no objection to, below the folder it works in or in a git repository$/m, registered.all);
   assert.deepEqual(held(), { approve: true });
   told('--mode', 'hard-block', '--edit-only');
   assert.deepEqual(held(), { approve: true, mode: 'hard-block' }, 'a run that names the mode alone changed the approval');

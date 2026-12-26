@@ -1,6 +1,6 @@
 # ADR-0305 — An install writes over and removes only what the kit wrote
 
-- **Date:** 2026-12-25
+- **Date:** 2026-12-25 (amended that day, below)
 - **Status:** accepted
 - **Area:** `lib/shipped.mjs`, `lib/shipped-files.json`, `lib/installer.mjs` (`deploy`, `deployedDrift`, `boundDrift`),
   `bin/install.mjs`, `lib/doctor.mjs`
@@ -76,3 +76,41 @@ a SKILL.md for a bound copy. What fell between them was lost, and nothing said s
 ## Trigger to revisit
 
 A file that nobody changed and an install leaves, or one that somebody changed and an install takes.
+
+## Amendment, 2026-12-25 - what a link leads to is left, and a deployed kit vouches by its record alone
+
+The phase-2 review of the install, 2026-12-25, findings 1, 8, 13, 20, 24 to 26, 33 and 36. The freeze is lifted for what is
+new here by the owner's decision of 2026-12-24 to fix everything that review found.
+
+1. **A skill that is a link is left and named** (finding 1). `--skill-set off` removed every file behind a skill folder
+   linked to the checkout the skill is written in, work not committed among them, and said that skills had been taken out of
+   the personal folder. Claude Code's documentation of skills names such links as supported ("Symlinked folders", read
+   2026-12-25). An install writes and removes nothing now where a skill's folder is a link, and nothing of the set where the
+   folder of skills is by its real path a kit's own `skills/`: a clone's, or the deployed kit's.
+2. **A deployed kit vouches by its record alone** (finding 8), in place of decision 4's "if the kit deployed until now holds
+   them". One change made both there and in a skill had the skill's written over by the next install, and one file put in both
+   removed. A clone has no record, and its files are what the install writes.
+3. **No file is the kit's by its name alone** (finding 13). This amends decision 7 of ADR-0012, by which an install deleted
+   three old names whatever they held. No commit of the repository ever held a file at one of them.
+4. **The revision in a skill's record is that of the kit which wrote the files** (finding 25). An older kit that wrote a
+   removed skill again kept the newer kit's number, and each release between the two then left it.
+5. **A skill's SKILL.md is written first, and a skill of which nothing could be written leaves no folder** (finding 33). By
+   decision 6 what an install left there read as a skill somebody had turned off.
+6. **On a disk that ignores letter case the spellings of a name are one file** (finding 20). A file whose name differed in
+   that alone was removed and not written again, and the install ended in a stack.
+7. **What is said is what was done.** `--skill-set off` names the skills that are gone, and says of a project it could not
+   finish that only the same flag does (finding 24). An install names every project it writes into, one whose research-first
+   it leaves too, in the preview as well (finding 36), and a record that is new there, to be committed (finding 26).
+
+Rejected:
+
+- **Leaving every skill below a personal folder that is itself a link.** A folder kept in a dotfiles repository would get no
+  update again. What an install finds there is the kit's by its bytes, as anywhere.
+- **Leaving research-first too in a kit's own folder of skills.** It is no file of that kit's there, and the runtime would
+  lose it. The kit does not count it as one of its set, nor ship it from there.
+- **Asking the deployed kit's plan which of its files were changed** (the reviewer's fix for finding 8). An install run from
+  the deployed kit itself makes no such plan.
+- **A later install that takes the set out wherever it finds it.** It would remove a skill the operator had put back by hand.
+
+Consequence: a single skill that links to a folder of the operator's own, a dotfiles folder say, is no longer brought up to
+date through the link. Each install names it.

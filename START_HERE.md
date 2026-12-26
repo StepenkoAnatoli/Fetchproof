@@ -2,8 +2,8 @@
 
 For me, the operator. Not for the AI.
 
-New to the kit? The five-minute first run, with no account, is "Try it in five minutes" on
-the front page: https://github.com/StepenkoAnatoli/Fetchproof#try-it-in-five-minutes
+New to the kit? Install it first: https://github.com/StepenkoAnatoli/Fetchproof#install
+Then "Try it in five minutes", on the same page, is a first run with no account.
 
 ---
 

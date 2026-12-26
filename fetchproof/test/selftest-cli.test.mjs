@@ -184,7 +184,8 @@ const ONE_TEST = ["import { test, describe } from './harness.mjs';", "describe('
 // every pathspec (git(1)), which a hook's git hands on - `git --literal-pathspecs commit`, as Magit commits: under them
 // tests that name a pattern to git were red, and the commit gate refused a kit commit that is green by hand (round 6,
 // 2026-12-23, finding 5; ADR-0123, amended 2026-12-23). And the names by which Git for Windows sends its output elsewhere:
-// under GIT_REDIRECT_STDERR=2>&1 the tests that read git's errors were red (round 7, 2026-12-23, finding 8).
+// under GIT_REDIRECT_STDERR=2>&1 the tests that read git's errors were red (round 7, 2026-12-23, finding 8). And CLAUDE_CONFIG_DIR, where
+// the kit registers its edit gate now, which a test that installs would have written the operator's own in (2026-12-25).
 test("the runner removes a vendor key, a kit variable or a name that changes how git reads or answers, spelled in any letter case, and keeps what describes the run", () => {
   const listing = ["import { test, describe } from './harness.mjs';", "describe('env');",
     "test('lists the names it was given', () => { console.log(JSON.stringify({ names: Object.keys(process.env) })); });", ''].join(LF);
@@ -194,7 +195,7 @@ test("the runner removes a vendor key, a kit variable or a name that changes how
     fetchproof_config: path.join(tempDir('fp-scrub-cfg-'), 'none.json'), Fetchproof_Home: tempDir('fp-scrub-home-'),
     fetchproof_live: '1', fetchproof_test_standin: 'kept',
     GIT_LITERAL_PATHSPECS: '1', git_glob_pathspecs: '1', Git_NoGlob_Pathspecs: '1', GIT_ICASE_PATHSPECS: '1',
-    GIT_REDIRECT_STDERR: '2>&1', git_redirect_stdin: 'off',
+    GIT_REDIRECT_STDERR: '2>&1', git_redirect_stdin: 'off', Claude_Config_Dir: tempDir('fp-scrub-claude-'),
   };
   const result = runWhole(repo, { ...withoutKeysOrKitVariables(process.env), ...given });
   assert.equal(result.status, 0, output(result));
@@ -202,7 +203,7 @@ test("the runner removes a vendor key, a kit variable or a name that changes how
   assert.ok(line, `the scratch run listed no names:${LF}${output(result)}`);
   const left = JSON.parse(line).names.map((name) => name.toUpperCase());
   for (const name of ['SERPAPI_API_KEY', 'FIRECRAWL_API_KEY', 'TAVILY_API_KEY', 'FETCHPROOF_CONFIG', 'FETCHPROOF_HOME',
-    'GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS', 'GIT_REDIRECT_STDERR', 'GIT_REDIRECT_STDIN']) {
+    'GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS', 'GIT_REDIRECT_STDERR', 'GIT_REDIRECT_STDIN', 'CLAUDE_CONFIG_DIR']) {
     assert.ok(!left.includes(name), `${name}, in some letter case, reached the run`);
   }
   for (const name of ['FETCHPROOF_LIVE', 'FETCHPROOF_TEST_STANDIN']) assert.ok(left.includes(name), `${name}, which describes the run, was removed`);

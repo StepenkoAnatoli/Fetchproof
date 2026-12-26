@@ -484,3 +484,9 @@ Rejected:
 - **Make the five tests of item 1 independent of a repository around them.** They hold what the kit does with a folder in no
   repository, and below such a temp folder there is none: the panel asks git without the ceiling that would hide the
   repository (ADR-0296).
+
+## Amendment, 2026-12-25 - `CLAUDE_CONFIG_DIR` goes too
+
+The kit looks for Claude Code's settings and the personal skill root where that variable says (ADR-0063, amended). It names a folder of
+the operator's own whatever the run's home is, so with it kept a test that installs would write there. The run removes it with the names
+above, in any letter case.

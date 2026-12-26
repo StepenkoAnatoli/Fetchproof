@@ -105,3 +105,22 @@ Pinned in `test/hook.test.mjs`, `test/machine.test.mjs`, `test/doctor.test.mjs` 
 - The hooks reference changes what no output or an `allow` does, or the list of protected paths changes. The kit holds a copy
   of the list, which nothing compares with the page.
 - An operator whose config is not beside the kit wants the key.
+
+## Amendment, 2026-12-25 - an approval needs the file's own project to have been judged, and a Windows profile is a home under WSL
+
+The phase-2 review of the gates, the config and the install, round 6 (2026-12-25), findings 5, 28 and 37.
+
+1. **Decision 2: a file is judged where a write to it lands.** The project that judged it is asked for again, by that place, and the gate
+   approves only where it is the same one. It had approved four files whose project was never asked: one in a project `new-project` made,
+   before `git init`, from a session in its `src/`; one a link leads to in another repository, as `npm link` makes; one of the code by a
+   link in `research/`; and one in a repository git took too long to name the first time. No ask and no deny changes. Where
+   `research/` is itself a link, its files are asked about again, as without the key. A file in a project costs one question to git
+   more: up to five with the key on, where the Consequences say four.
+2. **Decision 3: under WSL a mounted Windows drive, its `Users` folder and each profile in that are homes too.** `wsl` typed at a Windows
+   prompt starts in the Windows profile, which is no home of the Linux account, so an approval covered its `.ssh` and its Startup folder,
+   and from `/mnt/c` the whole drive. Such a mount is known by the machine's mount table: its source begins with a drive letter, or its
+   options hold `aname=drvfs`. A folder or a repository below them counts as before. The root of any other mounted filesystem, a disk at
+   `/data` or a container's volume, is a folder like another, and "the root of a drive or filesystem" in decision 3 is `/` or a
+   drive's.
+3. **Decision 4: `research/kit.json` is protected by name,** beside `research/GATE_OFF`. It says which code the map rule guards, and an
+   edit of it was approved as phase-1 work.

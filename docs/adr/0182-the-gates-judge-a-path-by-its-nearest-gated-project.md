@@ -138,3 +138,10 @@ Consequences:
 
 Rejected: **judge such a project whole**, the alternative deferred above. Its unfinished research would refuse commits that the top
 level allows. **Judge every project of the repository.** This one has 44, and a commit that touches none of them would pay for all.
+
+## Amendment, 2026-12-25 - the edit gate's two refusals hold in any letter case
+
+The phase-2 review of the gates, the config and the install, round 6 (2026-12-25), finding 30. The refusals for
+`research/raw/` and `research/GATE_OFF` compared names without letter case on Windows and macOS alone. On a Windows drive under WSL
+`research/gate_off` is `research/GATE_OFF` too, and a Write of it turned both gates off. They compare without letter case everywhere now.
+On a disk that tells `research/RAW/` from `research/raw/`, the first is refused as well: a file there is no capture, and its name says it is.

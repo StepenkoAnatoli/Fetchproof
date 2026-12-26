@@ -189,3 +189,13 @@ Consequences:
   holds it. A project moved below the top without its own `.gitattributes` has its captures
   checked out with CRLF under `core.autocrlf=true`, and is blocked there for `body-unmodified`,
   which names the line endings (unchanged by this amendment).
+
+## Amendment, 2026-12-25 - what another project inside the folder keeps is that project's
+
+The phase-2 review of the gates, the config and the install, round 6 (2026-12-25), finding 15. A project counts as gone
+whole when its folder keeps no tracked path. One moved a level down, `pricing` to `pricing/2025`, keeps every path of its new place inside the old
+folder, so it was refused as a ledger deleted, and each restore undid the move. So was one deleted beside a project that stays inside its
+folder. A path of another project inside the folder, as ADR-0182 knows one, is not counted now. A file of the first project's own still is.
+
+A move downwards answers as a move beside itself does: the project is judged where it went, and a capture left out on the way is not asked
+about.

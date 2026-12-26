@@ -2738,7 +2738,8 @@ test('a decoy research/research/ does not lift the research/raw/ and GATE_OFF re
 
 // Fable's review (2026-12-24), F-81: the two refusals compared the path as it was spelled, so a write through a link in the project, which
 // a clone can carry, or by a name Windows reads as another, reached research/raw/ and GATE_OFF: phase-1 work, or an ask that did not say
-// where it goes. Where a write lands is judged beside its spelling, for every project above either (ADR-0182, amended).
+// where it goes. Where a write lands is judged beside its spelling, for every project above either (ADR-0182, amended). And in any letter
+// case, on every platform: a Windows drive takes one for the other under Linux too (the phase-2 review of the gates, the config and the install, round 6 (2026-12-25), finding 30).
 test('a write that lands in research/raw/ or at research/GATE_OFF is refused, whatever link or spelling leads there', () => {
   const { top, project } = nestedRepo();
   const elsewhere = tempDir('fp-hook-landing-');
@@ -2759,6 +2760,8 @@ test('a write that lands in research/raw/ or at research/GATE_OFF is refused, wh
     [elsewhere, path.join(away, 'research', 'raw', 'x.md'), 'deny'],
     [top, path.join(second, 'research', 'raw', 'x.md'), 'deny'],
     [second, path.join(captures, 'x.md'), 'deny', 'lands there.'],
+    [project, path.join(project, 'research', 'RAW', 'x.md'), 'deny'],
+    [project, path.join(project, 'research', 'gate_off'), 'deny'],
     [project, `${project}/research/GATE_OFF.`, windows ? 'deny' : 'none'],
     [project, `${project}/research/GATE_OFF::$DATA`, windows ? 'deny' : 'none'],
     [project, `${project}/research/raw./x.md`, windows ? 'deny' : 'none'],
@@ -2874,7 +2877,9 @@ test('where the edit gate has no objection it prints nothing on stdout and exits
 // The same finding, by the owner's decision of 2026-12-24: `editGate.approve: true` in the machine config has the gate answer `allow` - and
 // Claude Code not ask - where it judged every file of a call and has no objection, and nowhere else: not where it could not judge or is
 // off, not for a file outside every project or one that decides permissions or the gates, not by a config the environment names in place
-// of the one beside the kit, as a project's settings can. An ask and a deny are the same bytes (ADR-0298).
+// of the one beside the kit, as a project's settings can. An ask and a deny are the same bytes (ADR-0298). Nor for a file whose own project
+// was never asked: one in a project of no repository from a session in its src/, and one a link leads to, into another project or from
+// research/ into the code (the phase-2 review of the gates, the config and the install, round 6 (2026-12-25), finding 28; ADR-0298, amended).
 test('editGate.approve answers allow where the gate judged every file of a call and has no objection, and nowhere else', () => {
   const { failing, passing, outside } = threeFolders();
   const { run: runEditGate, kit, file: config } = deployedEditGate();
@@ -2896,6 +2901,12 @@ test('editGate.approve answers allow where the gate judged every file of a call 
   const linked = path.join(outside, 'linked');
   fs.symlinkSync(path.join(passing, '.git'), linked, 'junction');
   const off = path.join(passing, 'research', 'GATE_OFF');
+  const shop = threeFolders().failing;
+  writeText(path.join(shop, 'src', 'app.js'), 'x');
+  git(shop, fixtureInitArgs());
+  for (const at of [path.join(outside, 'ui'), path.join(shop, 'research', 'code')]) fs.symlinkSync(path.join(shop, 'src'), at, 'junction');
+  fs.mkdirSync(path.join(failing, 'src'), { recursive: true });
+  assert.equal(reasonOf({ cwd: shop, input: { file_path: 'research/MAP.md' } }).permissionDecision, 'allow', 'the research of the project the links lead into');
   for (const env of [{}, { FETCHPROOF_CONFIG: config }]) assert.equal(reasonOf({ cwd: passing, input: { file_path: 'src/app.js' }, env }).permissionDecision, 'allow', 'the control of the rows below');
   for (const [what, run] of [
     ['a payload that does not parse', { cwd: outside, payload: '{not json' }],
@@ -2913,6 +2924,9 @@ test('editGate.approve answers allow where the gate judged every file of a call 
     ['a config the project holds, named from it', { cwd: passing, input: { file_path: 'src/app.js' }, env: { FETCHPROOF_CONFIG: 'fp.json' } }],
     ['the same config, named in full', { cwd: passing, input: { file_path: 'src/app.js' }, env: { FETCHPROOF_CONFIG: path.join(passing, 'fp.json') } }],
     ['a config of no project the environment names', { cwd: passing, input: { file_path: 'src/app.js' }, env: { FETCHPROOF_CONFIG: isolatedConfig(approve) } }],
+    ['a file of a project in no repository, from a session in a folder of it', { cwd: path.join(failing, 'src'), input: { file_path: 'app.js' } }],
+    ['a file of another project, by a link beside the session', { cwd: outside, input: { file_path: 'ui/app.js' } }],
+    ['a file of the code, by a link in research/', { cwd: shop, input: { file_path: 'research/code/app.js' } }],
     ['a project whose GATE_OFF is there', { cwd: passing, input: { file_path: 'src/app.js' }, before: () => writeText(off, '') }],
   ]) {
     run.before?.();

@@ -1,6 +1,6 @@
 # ADR-0111 — A deploy mirrors only into a folder that holds a kit
 
-- **Date:** 2026-10-01 (amended 2026-12-25, below)
+- **Date:** 2026-10-01 (amended 2026-12-25, twice, below)
 - **Status:** accepted
 - **Area:** `lib/installer.mjs` (`deploy`, `mirrorRefusal`), `bin/install.mjs`
 
@@ -54,3 +54,12 @@ whatever else it held.
 
 A marker file written by every deploy stays rejected as what lets a folder through. The record that ADR-0305 has a deploy
 write says which files are the kit's, and a home without one is judged by a frozen list.
+
+## Amendment, 2026-12-25, the second - the file an install was stopped in
+
+The phase-2 review of the install, 2026-12-25, finding 19. A first install killed in the middle of a file was refused the
+second time still, for that file, though the record in the folder names it (7 of 24 kills in the review's run).
+
+A folder with one file that is not the kit's by its bytes is let through where its own record names that file. It is kept
+beside the home and replaced, as a changed one is. Two such files refuse it, and so does one the record does not name. What a
+kill leaves of the record itself is no file of anybody's.

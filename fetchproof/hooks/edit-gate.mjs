@@ -327,9 +327,10 @@ const targets = [input.file_path, input.notebook_path].filter((t) => typeof t ==
 // not there yet, was phase-1 work (Fable's review, 2026-12-24, F-81; ADR-0182, amended). So they hold for both paths, and for
 // every project above either; git is asked of the second only where it is such a place's.
 const lands = (p) => landsAt(p, { unsure: true })?.at ?? p;
-// macOS, as Windows, opens a name in any letter case; `path.relative` compares without it on Windows alone.
-const folded = process.platform === 'darwin' ? (p) => p.toLowerCase() : (p) => p;
-const holds = (place, file) => within(folded(place), folded(file));
+// In any letter case, on every platform: Windows and macOS open a name in any, and so does Linux on a Windows drive (WSL), where a
+// Write of research/gate_off turned both gates off (the phase-2 review of the gates, the config and the install, round 6,
+// 2026-12-25, finding 30).
+const holds = (place, file) => within(place.toLowerCase(), file.toLowerCase());
 const placed = targets.map((file) => {
   const at = lands(file);
   const refusedAt = at !== file && ancestorsOf(at).some((d) => [PATHS.raw, PATHS.gateOff].some((rel) => holds(path.resolve(d, rel), at)));
@@ -374,8 +375,18 @@ function cannotName() {
 function approves() {
   try {
     return targets.length > 0 && editApproval(path.resolve(process.argv[1], '..', '..')) === '' && !placed.some((t) => t.guards.some(offSwitched))
-      && targets.every((file) => approvalCovers(file, { cwd }));
+      && targets.every((file) => approvalCovers(file, { cwd })) && placed.every(judgedWhereItLands);
   } catch { return false; }
+}
+// Judged by the project it is in where the write lands, asked again: not one below a project that judged nothing (a folder new-project made,
+// before `git init`, from its src/), one a link leads to in another project, one that is phase-1 work by a link's name alone, nor one git named
+// a repository for only the second time it was asked (the phase-2 review of the gates, the config and the install, round 6, 2026-12-25,
+// finding 28; ADR-0298, amended). It is asked for an approval alone: without one the verdict stands as it was.
+function judgedWhereItLands(t) {
+  if (!t.root && t.guards.length) return false;
+  if (t.root && isPhaseOneEdit(t.root, t.file) && !isPhaseOneEdit(lands(t.root), t.at)) return false;
+  const there = projectsOf(t.at);
+  return !there?.unsure && (there?.root ? lands(there.root) : '') === (t.root ? lands(t.root) : '');
 }
 const allow = (reason) => {
   if (unsure) cannotTell(unsure.dir, unsure.state, unsure.why);

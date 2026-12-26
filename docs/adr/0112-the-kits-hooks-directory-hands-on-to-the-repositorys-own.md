@@ -94,3 +94,43 @@ record, which the next install wrote back.
    to correct the record, or to unset it once those hooks are gone for good, as the hook does (ADR-0225).
 
 Rejected: **git's record alone, and none in the state.** The state's brings the hand-on back where a global config was replaced.
+
+## Amendment, 2026-12-25 - the machine's hooks folder is read once, from whichever of git's files names it
+
+The phase-2 review of the gates, the config and the install, round 6 (2026-12-25), findings 2, 4, 11 and 18.
+The freeze (ADR-0117) is lifted for the refusal of item 3 by the owner's decision of
+2026-12-24 that everything the review found is fixed (`fetchproof-audit-rest-owner-decisions.md`).
+
+A machine-wide `core.hooksPath` can stand in the system's file, in `~/.config/git/config`, in `~/.gitconfig`, and in every file one
+of those includes. git reads them in that order, each include where it stands, and the last line wins. The install asked
+`git config --global`, which reads one of these files, in the repository the install was run in. So:
+
+- a folder the system's file named, or `~/.config/git/config` beside a `~/.gitconfig`, was replaced and recorded nowhere. The
+  install said "was unset", and that folder's hooks ran in no repository;
+- an install run again in a repository that a conditional include (`includeIf`) covers recorded that repository's folder over the
+  machine's;
+- under an `[include]` that stands below the `[core]` section, the folder its file names is read after the gate's line. The install said
+  it was installed, git ran the other folder, and doctor's fix was the same install;
+- `core.hooksPath` was written before the record of what it replaced, and nobody looked whether git had taken the record.
+
+1. **One reading, `machineHooks`,** answers the install, the uninstall and doctor: each `core.hooksPath` line of the machine's files, in
+   git's order, asked from outside any repository. The last is the folder git runs in a repository that sets none. Where the machine
+   names none, what git reads in place counts, as before.
+2. **The folder recorded as replaced** is the one git runs, then git's record, then the state's while its folder is there, as the
+   amendment above has it, and last a folder that a line under the gate's still names: what an older kit left unrecorded. Doctor warns
+   of such a folder, and the next install records it. An empty value, which turns a hooks folder off, is recorded and put back as it is.
+3. **An install refuses where git would read another folder after its line,** and so does its preview. The refusal names both files and
+   the step, to move the `[include]` above `[core]`. Doctor gives that step where git runs such a folder already.
+4. **The record is written first, then `core.hooksPath`,** and each is checked. Where git refuses one, the record is as it was.
+5. **An uninstall takes out each line of the gate's** in the user's own files, in the file that holds it, read last or not. It writes the
+   folder back only where no line that is left names it.
+
+Consequences:
+
+- The hooks hand on to one folder. In a repository that a conditional include covers, git runs the gate where that include stands above
+  the gate's line, and the gate hands on to the machine's folder and not to that repository's own. Where the include stands below, git
+  runs its folder there and no gate; the install says so when it is run in that repository, and so does doctor.
+- A git older than 2.26 does not say which scope a line is of. It is asked for the system's file and the user's one after the other.
+
+Rejected: **asking git with `GIT_DIR` set to a folder that is not there.** git holds that path against the conditions of `includeIf`, and
+dies on one it cannot resolve. **A record for each conditional include.** The hooks would have to judge git's conditions themselves.

@@ -10,17 +10,19 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  exists, readText, writeText, ensureDir, readJson, today, parseJson, jsonFault, isDirectory, readFileState, fileUnreadable,
-  leadsOut, leadsOutRefusal, relative, removeFile,
+  exists, readText, writeText, ensureDir, readJson, today, parseJson, jsonProblem, isDirectory, readMachineFile, linkedTo,
+  leadsOut, leadsOutRefusal, relative, removeFile, homeDir, ungrouped,
 } from './core.mjs';
 import {
   KIT_HOME, EDIT_GATE_HOOK, RETIRED_EDIT_GATE_HOOKS, SKILL_NAME,
-  hooksPath, setHooksPath, setPreviousHooksPath, PREVIOUS_HOOKS_KEY, repositoryHooksPath, runtimePaths, skillRoots, readInstallState, writeInstallState,
-  loadConfig, ROLES, namesHook, repoTopLevel, runGit, gitFailure, INSTALL_STATE_PATH, askedOf, configPath, readMachineConfig,
+  RUNTIME_ANCHORS, movedRuntimeFolder, machineHooks, hooksReadAfter, setHooksPath, setPreviousHooksPath, PREVIOUS_HOOKS_KEY, repositoryHooksPath, sameHooksFolder, shownHooksPath, runtimePaths, skillRoots, readInstallState, writeInstallState,
+  loadConfig, ROLES, namesHook, repoTopLevel, runGit, gitFailure, INSTALL_STATE_PATH, askedOf, configPath,
 } from './machine.mjs';
 import { KIT_ROOT, HOOK_MODE, hookExecutability } from './scaffold.mjs';
 import { GATE_REST_S } from './gate.mjs';
-import { RECORD, SKILL_SET_DIR, judging, keepChanged, keptIn, listTree, planSkill, planTree, writeRecord, writeTree } from './shipped.mjs';
+import {
+  KIT_MARKERS, RECORD, SKILL_SET_DIR, acts, judging, keepChanged, keptIn, listTree, planSkill, planTree, writeRecord, writeTree,
+} from './shipped.mjs';
 
 export const MATCHER = 'Edit|Write|MultiEdit|NotebookEdit';
 
@@ -70,7 +72,8 @@ export const JUDGING_HOOKS = Object.freeze(['pre-commit', 'pre-merge-commit', 'p
 
 export function installCommitGate({ kitHome = KIT_HOME, env = process.env, dryRun = false, gitPaths = {}, cwd = process.cwd() } = {}) {
   const dir = path.join(kitHome, 'githooks');
-  const previous = hooksPath('global', gitPaths);
+  const machine = machineHooks({ cwd, ...gitPaths });
+  const previous = machine.lines.at(-1)?.value ?? null;
   const hook = path.join(dir, 'pre-commit');
   // The repository the operator stands in, if it is one, may set its own `core.hooksPath` -
   // husky does - and git runs that folder, not the machine-wide one, so the gate installed
@@ -83,8 +86,11 @@ export function installCommitGate({ kitHome = KIT_HOME, env = process.env, dryRu
   // With the scope git holds it in, so the unset install-hooks prints is the one that removes it: a value set for one
   // worktree is not the local scope's (the phase-2 review of the gates and hooks, round 3, 2026-11-15, finding 10). Only
   // the value git runs, and not where it names the folder this install sets, which is the gate (round 4, finding 7).
+  // A folder a conditional include names for this repository displaces it too, where git reads it after the install's line.
   const own = repositoryHooksPath(cwd, { ...gitPaths, machineWide: dir });
-  const displaced = own ? { cwd, local: own.value, scope: own.scope } : null;
+  const covered = own ? null : hooksReadAfter({ ...gitPaths, cwd }, { here: true });
+  const displaced = own ? { cwd, local: own.value, scope: own.scope }
+    : covered && !ownGate(covered.value, dir, gitPaths) ? { cwd, local: covered.value, scope: covered.scope, file: covered.file } : null;
   // The precondition is checked BEFORE the dry run answers. A dry run is the answer an
   // operator trusts INSTEAD of running the thing, so it has to report the refusal the real
   // run would give rather than preview a hooksPath that would never be set (found
@@ -95,8 +101,12 @@ export function installCommitGate({ kitHome = KIT_HOME, env = process.env, dryRu
   // into "unset", so with a global gitconfig git cannot parse the install read nothing, set
   // nothing, and said "installed" with exit 0 - the dry run promising the same. Asked of the dry
   // run too, for the reason above.
-  const refusal = globalConfigRefusal(gitPaths);
+  const refusal = globalConfigRefusal(gitPaths) || (machine.ok ? '' : gitFailure(machine));
   if (refusal) return { ok: false, dryRun, reason: `${refusal} - the commit gate cannot install` };
+  // And git has to read the line this install writes last: a folder a file included below it names is the one git runs, and the install
+  // said "installed" over it (the phase-2 review of the gates, the config and the install, round 6, 2026-12-25, finding 18).
+  const outranked = hooksOutranked({ dir, gitPaths: { cwd, ...gitPaths } });
+  if (outranked) return { ok: false, dryRun, reason: `${outranked} - the commit gate was not installed` };
   // The install state is read before anything is written, and one that is there and cannot be read - or does not
   // parse - refuses the install (ADR-0252, amended): read as no state, the hooks folder the install replaced was
   // recorded as none, in the state and in git, and the operator's own hooks no longer ran. Refused for the dry run
@@ -110,12 +120,21 @@ export function installCommitGate({ kitHome = KIT_HOME, env = process.env, dryRu
     for (const name of JUDGING_HOOKS) { try { fs.chmodSync(path.join(dir, name), HOOK_MODE); } catch { /* best effort */ } }
   }
 
-  // Checked before the install state is touched: a state recording a gate git never set made a
-  // later `--uninstall` say the kit had not set it.
-  const set = setHooksPath(dir, { scope: 'global', ...gitPaths });
-  if (!set.ok) return { ok: false, reason: set.missing ? gitFailure(set) : `git config --global failed: ${set.message}` };
-  const replaced = replacedFolder(previous, state, { own: dir, gitPaths, cwd });
-  setPreviousHooksPath(replaced, gitPaths);
+  // git's record of the replaced folder first, then core.hooksPath: a stop between the two leaves the operator's folder running and
+  // recorded. Written the other way round, it left the folder named nowhere, and a record git refused was not seen, so the install said
+  // done and the folder's hooks no longer ran (the same review, finding 11). Both checked before the install state is touched: a state
+  // recording a gate git never set made a later `--uninstall` say the kit had not set it.
+  const replaced = replacedFolder(machine.lines, state, { own: dir, gitPaths, cwd });
+  const recorded = runGit(['config', '--global', '--get', PREVIOUS_HOOKS_KEY], gitPaths);
+  const noted = setPreviousHooksPath(replaced, gitPaths);
+  const set = noted.ok ? setHooksPath(dir, { scope: 'global', ...gitPaths }) : noted;
+  // Asked again now the line is there: in a [core] section that holds nothing else, which git does not list, it stands higher than foreseen.
+  const still = set.ok ? hooksOutranked({ dir, gitPaths: { cwd, ...gitPaths } }) : '';
+  if (!set.ok || still) {
+    if (still) setHooksPath(null, { scope: 'global', ...gitPaths });
+    if (noted.ok) setPreviousHooksPath(recorded.ok ? recorded.out : null, gitPaths);
+    return { ok: false, reason: still ? `${still} - the commit gate was not installed` : set.missing ? gitFailure(set) : `git config --global failed: ${set.message}` };
+  }
   writeInstallState({ ...state, kitHome, hooksPath: dir, previousHooksPath: replaced }, env);
   return { ok: true, hooksPath: dir, previous, executable: hookExecutability(hook), displaced };
 }
@@ -167,26 +186,44 @@ function installState(env) {
  * its outdated checks blocked commits again (the operator's machine, 2026-10-04; ADR-0141). Then it is the folder that gate hands on
  * to: git's record, which the hooks read (`hand-on.sh`), there or not, as its drive may be away; else the state's, while its folder is
  * there. The state's came first, so a folder set since the last install was forgotten, and a record the operator had corrected in
- * git, or unset as doctor says of a folder that is gone, came back (Fable's review, 2026-12-24, F-27 and F-87). Where git runs no
- * folder and the state names no gate, git's record is a leftover. A record is kept as typed, and judged as git reads it, `~` its home.
+ * git, or unset as doctor says of a folder that is gone, came back (Fable's review, 2026-12-24, F-27 and F-87). Last, the folder a
+ * line under the gate's names, in a file the install does not write over: an older kit recorded none for it (`machineHooks`, whose
+ * `lines` these are). An empty value, with which an operator turns such a folder off, is recorded as it is. Where git runs no folder and
+ * the state names no gate, git's record is a leftover. A record is kept as typed.
  */
-function replacedFolder(running, state, { own, gitPaths, cwd = gitPaths.cwd ?? process.cwd() }) {
-  if (!running && !state.hooksPath) return null;
+export function replacedFolder(lines, state, { own, gitPaths, cwd = gitPaths.cwd ?? process.cwd() }) {
+  const running = lines.at(-1)?.value;
+  if (!running && !state.hooksPath) return running ?? null;
   const base = repoTopLevel({ ...gitPaths, cwd }) ?? cwd;
-  // `other` or `missing`; null for no folder, and for a gate of the kit's.
-  const theirs = (folder) => {
-    if (!folder) return null;
-    const read = runGit(['-c', `${PREVIOUS_HOOKS_KEY}=${folder}`, 'config', '--type=path', '--get', PREVIOUS_HOOKS_KEY], gitPaths).out;
-    const at = handOnState({ previous: read || folder, base });
-    return at.state === 'kit' || [own, state.hooksPath].some((gate) => ownGate(at.previous, gate)) ? null : at.state;
+  const whose = (folder) => {
+    const at = handOnState({ previous: folder && asGitReads(folder, gitPaths), base });
+    return [own, state.hooksPath].some((gate) => ownGate(at.previous, gate, gitPaths)) ? 'kit' : at.state;
   };
+  const theirs = (folder) => ['other', 'missing'].includes(whose(folder));
   const inGit = runGit(['config', '--global', '--get', PREVIOUS_HOOKS_KEY], gitPaths).out;
-  return [running, inGit].find(theirs) ?? (theirs(state.previousHooksPath) === 'other' ? state.previousHooksPath : null);
+  return [running, inGit].find(theirs) ?? [state.previousHooksPath].find((folder) => whose(folder) === 'other')
+    ?? (running === '' || inGit === '' ? '' : [lines.findLast(({ value }) => whose(value) !== 'kit')?.value].find(theirs) ?? null);
 }
 
-/** Is git's `core.hooksPath` value this kit's own gate folder, `own`? */
-function ownGate(hooks, own) {
-  return typeof hooks === 'string' && hooks !== '' && Boolean(own) && path.resolve(hooks) === path.resolve(own);
+/** A hooks folder as git reads the value typed for it, `~` its home. */
+function asGitReads(folder, gitPaths) {
+  return /^[~%]/.test(folder) ? runGit(['-c', `${PREVIOUS_HOOKS_KEY}=${folder}`, 'config', '--type=path', '--get', PREVIOUS_HOOKS_KEY], gitPaths).out || folder : folder;
+}
+
+/** Is git's `core.hooksPath` value this kit's own gate folder, `own`, however it is spelled? */
+function ownGate(hooks, own, gitPaths = {}) {
+  return typeof hooks === 'string' && hooks !== '' && Boolean(own) && sameHooksFolder(asGitReads(hooks, gitPaths), own, gitPaths);
+}
+
+/**
+ * Why git does not run the gate at `dir` whatever an install sets, or '': another file's folder is read after the install's line
+ * (`hooksReadAfter`). The install's refusal, its preview's, and doctor's fix.
+ */
+export function hooksOutranked({ dir, gitPaths = {} }) {
+  const later = hooksReadAfter(gitPaths);
+  if (!later || ownGate(later.value, dir, gitPaths)) return '';
+  return `${later.file} sets core.hooksPath to ${shownHooksPath(later.value)}, and ${later.into} includes that file below its [core] section, so git runs that folder whatever is set there: `
+    + `move the [include] above [core] and run the install again, which records the folder and hands on to it`;
 }
 
 /**
@@ -232,15 +269,17 @@ export function removeCommitGate({ kitHome = KIT_HOME, env = process.env, gitPat
   // core.hooksPath still named the kit's gate, and from then on the kit could not remove it.
   const refusal = globalConfigRefusal(gitPaths);
   if (refusal) return { ok: false, dryRun, reason: `${refusal} - the commit gate was not removed, and the install state is unchanged` };
-  const read = runGit(['config', '--global', '--includes', '--get', 'core.hooksPath'], gitPaths);
-  if (!read.ok && read.status !== 1) return { ok: false, dryRun, reason: `${gitFailure(read)} - the commit gate was not removed, and the install state is unchanged` };
-  const current = read.ok ? read.out : null;
+  const read = machineHooks(gitPaths);
+  if (!read.ok) return { ok: false, dryRun, reason: `${gitFailure(read)} - the commit gate was not removed, and the install state is unchanged` };
+  const current = read.lines.at(-1)?.value;
   // With no record of the kit's gate in the state - moved aside, or deleted - the gate is still known by its path: this
   // kit's own githooks. Read as "not the kit's", the gate was left in place, exit 0 (round 6 of the phase-2 review of the
-  // locks, 2026-11-13, F2).
+  // locks, 2026-11-13, F2). And by its line in any of the operator's own files, read last or not: a folder named in a file included
+  // below it hid it, and it stayed there for good (the phase-2 review of the gates, the config and the install, round 6, finding 18).
   const own = path.join(kitHome, 'githooks');
-  const ours = state.hooksPath ? current === state.hooksPath : ownGate(current, own);
-  if (!ours) {
+  const ours = ({ scope, value }) => scope === 'global' && ownGate(value, state.hooksPath ?? own, gitPaths);
+  const gates = read.lines.filter(ours);
+  if (!gates.length) {
     // The preview answers before anything is written, on this branch as on the next: a dry
     // run that UNSET the installed gate was found on 2026-10-03 (outside audit) - `--dry-run`
     // was read after the uninstall had run.
@@ -248,11 +287,15 @@ export function removeCommitGate({ kitHome = KIT_HOME, env = process.env, gitPat
     writeInstallState({ ...state, hooksPath: null, previousHooksPath: null }, env);
     return { ok: true, restored: undefined, left: current ?? null };
   }
-  const previous = replacedFolder(current, state, { own, gitPaths });
+  const previous = replacedFolder(read.lines, state, { own, gitPaths });
   if (dryRun) return { ok: true, dryRun: true, restored: previous };
-  const set = setHooksPath(previous, { scope: 'global', ...gitPaths });
-  if (!set.ok) {
-    return { ok: false, reason: `git config --global failed: ${set.message} - core.hooksPath still names the kit's gate, and the install state is unchanged` };
+  // The folder takes the gate's place where git does not run it once the gate's line is gone, and is not written over again where the
+  // file that names it still does.
+  const then = machineHooks(gitPaths, ours).lines.at(-1)?.value;
+  const back = previous === null || (then && ownGate(then, asGitReads(previous, gitPaths), gitPaths)) ? null : previous;
+  for (const { file } of gates) {
+    const set = setHooksPath(file === gates.at(-1).file ? back : null, { file, ...gitPaths });
+    if (!set.ok) return { ok: false, reason: `git config --global failed: ${set.message} - core.hooksPath still names the kit's gate, and the install state is unchanged` };
   }
   setPreviousHooksPath(null, gitPaths);
   writeInstallState({ ...state, hooksPath: null, previousHooksPath: null }, env);
@@ -262,18 +305,20 @@ export function removeCommitGate({ kitHome = KIT_HOME, env = process.env, gitPat
 // ---------------------------------------------------------------- the edit-time gate
 
 /**
- * The runtime's settings file, read once: `absent`, `readable`, `repairable`, `unfamiliar`, or `unreadable` - a
- * file that is there and cannot be read (`readFileState`, tried again as a held rename is, ADR-0252), with the
- * refusal's words in `reason`. Read as the empty text, a reading another program refused for a moment was `{}`
+ * The runtime's settings file, read once: `absent`, `readable`, `repairable`, `unfamiliar` - `error` says why - or `unreadable`, a file that
+ * is there and cannot be read (ADR-0252). Read as the empty text, a reading another program refused for a moment was `{}`
  * and `readable`: the install wrote the file back holding the kit's hook alone, the operator's other settings and
  * hooks gone and the dated backup written empty, and the uninstall, finding nothing left, deleted it (named not
- * covered by ADR-0252, the sweep of its class, 2026-11-10).
+ * covered by ADR-0252, the sweep of its class, 2026-11-10). `refusal` says, in any state, why the installer may not write it back
+ * whole, or '' (`readMachineFile`): a report reads the file all the same.
  */
 function readSettings(file) {
-  const read = readFileState(file, { retry: true });
-  if (read.absent) return { state: 'absent', settings: {}, text: '' };
-  if (read.text === undefined) return { state: 'unreadable', settings: {}, text: '', reason: fileUnreadable(file, read).message };
-  const { text } = read;
+  const read = readMachineFile(file);
+  return { refusal: read.refusal?.message ?? '', ...settingsIn(file, read) };
+}
+
+function settingsIn(file, { text, refusal }) {
+  if (text === null) return { state: refusal ? 'unreadable' : 'absent', settings: {}, text: '' };
   try {
     const parsed = parseJson(text || '{}');
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
@@ -281,10 +326,10 @@ function readSettings(file) {
         ? { state: 'readable', settings: parsed, text }
         : { state: 'unfamiliar', settings: {}, text, error: UNFAMILIAR_SHAPE };
     }
-    return { state: 'unfamiliar', settings: {}, text };
+    return { state: 'unfamiliar', settings: {}, text, error: 'it holds no JSON object' };
   } catch {
-    // By its place alone: the file's `env` can hold a key, and JSON.parse's words quote what stands there (`jsonFault`).
-    const error = `it does not parse (${jsonFault(text)})`;
+    // By its place alone: the file's `env` can hold a key, and JSON.parse's words quote what stands there (`jsonProblem`).
+    const error = `it ${jsonProblem(file, text)}`;
     // One known corruption is repairable: a stray line of prose. Anything else is refused.
     const repaired = text.split(/\r?\n/).filter((line) => !/^[A-Za-z][^"{}[\]:,]*;?-?\s*$/.test(line.trim()) || !line.trim()).join('\n');
     try {
@@ -299,6 +344,28 @@ function readSettings(file) {
   }
 }
 
+/** Why the installer leaves a settings file it does not walk, by `readSettings`' `error`. */
+const unwalked = (file, error) => `${file} is in a state the installer does not recognise (${error}) - refusing to rewrite it`;
+
+/** What a settings file that turns every hook off says of the gate (the hooks reference, "Disable or remove hooks"; ADR-0245's capture). */
+export const hooksOff = (file) => `${file} sets "disableAllHooks": true, which turns every hook in it off, the gate's too`;
+
+/**
+ * Takes from each backup beside the settings file the rights the file does not give: its `env` can hold a key, and an older kit's backups were
+ * open to every account (the phase-2 review of the gates, the config and the install, round 6, 2026-12-25, finding 7).
+ */
+function closeBackups(file, { mode, gid }) {
+  if (process.platform === 'win32') return;
+  const folder = path.dirname(file);
+  for (const name of fs.readdirSync(folder).filter((each) => each.startsWith(`${path.basename(file)}.bak-`))) {
+    try {
+      const had = fs.lstatSync(path.join(folder, name));
+      const may = had.mode & 0o777 & (had.gid === gid ? mode : ungrouped(mode));
+      if (had.isFile() && may !== (had.mode & 0o777)) fs.chmodSync(path.join(folder, name), may);
+    } catch { /* another account's: left */ }
+  }
+}
+
 function hookCommand(kitHome) {
   return `node "${path.join(kitHome, ...EDIT_GATE_HOOK.split('/'))}"`;
 }
@@ -307,6 +374,8 @@ function entriesOf(settings) {
   const pre = settings?.hooks?.PreToolUse;
   return Array.isArray(pre) ? pre : [];
 }
+
+const hooksOf = (settings) => entriesOf(settings).flatMap((entry) => entry.hooks ?? []);
 
 /**
  * Is `hooks.PreToolUse` the shape the installer walks, entry by entry?
@@ -347,41 +416,93 @@ function knownHookShape(settings) {
 /** What the installer replaced beside its own registration, so a rename that changes nothing does not stay silent. */
 export function retiredRepairNote(removed) {
   if (!removed.length) return '';
-  return `replaced ${removed.length} registration(s) of the kit's hook at another path, or at a name it no longer has: ${removed.join(', ')}`;
+  return `replaced ${removed.length} registration(s) of the kit's hook at another path, at a name it no longer has, or run otherwise than the kit runs it: ${removed.join(', ')}`;
 }
 
-/** What the installer left: a hook with the gate's name that it does not know for the kit's. */
+/** What the installer left: a hook that has the gate's name, or is given it, and that it does not know for the kit's. */
 const leftNote = (left, file) => (!left.length ? ''
-  : `left ${left.length} registration(s) of a hook that has the gate's name and is not known for the kit's: ${left.join(', ')} - if an older kit wrote ${left.length === 1 ? 'it' : 'one'}, take it out of ${file}`);
+  : `left ${left.length} registration(s) that name the gate's hook and are not known for the kit's: ${left.join(', ')} - if an older kit wrote ${left.length === 1 ? 'it' : 'one'}, take it out of ${file}`);
 
 /** What the edit hook's second line has said in every version, by which a kit in a folder of any name is known. */
 const HOOK_MARK = 'the edit-time adapter (ADR-0012';
 
 /**
- * The hook a registered command runs, where it has the name of one the kit ships or shipped: `{ name, file, kits }`; else null.
- * `kits` says it is the kit's: at the deployed kit's path, whatever version stands there, in a folder named `fetchproof`, or by
- * what the file says it is. Any other is somebody's own hook of that name. By its name alone `~/.claude/hooks/edit-gate.mjs`, a
- * user's own, was the kit's, and an install and an uninstall each took it out without a word (Fable's review, 2026-12-24, F-90;
- * ADR-0063, amended).
+ * The homes a registration of the kit's can name: `kitHome`, and those the install record names, the hooks folder's among them. Asked
+ * before a run writes that record over: a kit whose folder was renamed left its old registration behind as somebody's own, and on a
+ * fail-closed machine that one blocked every edit (the phase-2 review of the gates, the config and the install, round 6, 2026-12-25, finding 16).
  */
-function namedHook(command, kitHome) {
-  const name = [EDIT_GATE_HOOK, ...RETIRED_EDIT_GATE_HOOKS].find((hook) => namesHook(command, hook));
-  if (!name) return null;
+export function kitHomes(env = process.env, kitHome = KIT_HOME) {
+  const state = readInstallState(env) ?? {};
+  return [kitHome, state.kitHome, state.hooksPath && path.dirname(state.hooksPath)].filter(Boolean);
+}
+
+/** The folders the kit's own has been called: `research-kit` before it was Fetchproof (ADR-0186). */
+const KIT_FOLDERS = ['fetchproof', 'research-kit'];
+
+/** A path as two spellings of it compare: its separators one, and its letter case on Windows. */
+const spelled = (p) => { const full = path.resolve(p).split(path.sep).join('/'); return process.platform === 'win32' ? full.toLowerCase() : full; };
+
+/** The names the gate's hook has, and had. */
+const GATE_HOOKS = Object.freeze([EDIT_GATE_HOOK, ...RETIRED_EDIT_GATE_HOOKS]);
+const namesGate = (text) => GATE_HOOKS.find((hook) => namesHook(text, hook));
+
+/** The words of a registered command, their quotes taken off, and a `~` at a word's start read as the home. */
+const wordsOf = (command) => (String(command).match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) ?? [])
+  .map((word) => word.replace(/"([^"]*)"|'([^']*)'/g, '$1$2').replace(/^~(?=[\\/])/, () => homeDir()));
+
+/** What runs the script it is given: an interpreter, a shell, or what ends the command before. */
+const RUNS = /^(?:(?:node(?:js)?[-.\d]*|bun|deno|run|tsx|(?:ba|da|z)?sh|cmd|powershell|pwsh|env|exec)(?:[.](?:exe|cmd))?|[/]c|\w+=.*|.*[;&|(])$/i;
+/** node's options that take the next word: what it loads before the script. */
+const LOADS = /^(?:-r|--(?:require|import|loader|experimental-loader|env-file(?:-if-exists)?))$/;
+
+/**
+ * The gate's hook, under its name or a retired one, where a registered command runs it, quoted or not; else the program that is given its
+ * path, or '' where the command does not name it. A guard of the operator's own, `node ~/hooks/guard.mjs --protect <the hook>`, was taken for the
+ * gate's registration: the install put its own in its place, the uninstall removed it, and doctor passed it (the phase-2 review of the
+ * gates, the config and the install, round 6, 2026-12-25, finding 10).
+ */
+export function registeredPath(command) {
+  const words = wordsOf(command);
+  let program = '';
+  for (const [at, word] of words.entries()) {
+    if (!namesGate(word)) continue;
+    // A shell's `-c` is given a whole command.
+    if (/^(?:-[a-z]*c|-command|[/]c)$/i.test(words[at - 1] ?? '') && /\s/.test(word) && !path.isAbsolute(word)) return registeredPath(word);
+    let by = at - 1;
+    while (by >= 0 && (words[by].startsWith('-') || LOADS.test(words[by - 1] ?? ''))) by -= 1;
+    if (by < 0 || RUNS.test(words[by].split(/[\\/](?=[^\\/]+$)/).at(-1))) return word;
+    program ||= words[by];
+  }
+  return program;
+}
+
+/**
+ * A registered command that names the gate's hook, by what it runs (`registeredPath`): `{ name, file, kits }`; else null.
+ * `kits` says it is the kit's: at the deployed kit's path or that of one of the `homes` it had, whatever version stands there, in a folder of
+ * the kit's name, or by what the file says it is. Any other is somebody's own. By its name alone `~/.claude/hooks/edit-gate.mjs`, a
+ * user's own, was the kit's, and an install and an uninstall each took it out without a word (Fable's review, 2026-12-24, F-90;
+ * ADR-0063, amended). `plain` is the command the kit writes, and `gone` a file that is not there.
+ */
+function namedHook(command, homes) {
+  if (!namesGate(command)) return null;
   const file = registeredPath(command);
-  const deployed = namesHook(command, path.join(kitHome, ...name.split('/')));
-  const inKitFolder = `/${file.split('\\').join('/')}`.toLowerCase().endsWith(`/fetchproof/${name}`);
-  const kits = deployed || inKitFolder || readText(file, '').split('\n').slice(0, 3).join('\n').includes(HOOK_MARK);
-  return { name, file, kits, current: deployed && name === EDIT_GATE_HOOK };
+  const name = namesGate(file);
+  const at = (home) => Boolean(name) && spelled(file) === spelled(path.join(home, ...name.split('/')));
+  const kits = Boolean(name) && (homes.some(at) || KIT_FOLDERS.some((folder) => `/${spelled(file)}`.toLowerCase().endsWith(`/${folder}/${name}`))
+    || readText(file, '').split('\n').slice(0, 3).join('\n').includes(HOOK_MARK));
+  const current = at(homes[0]) && name === EDIT_GATE_HOOK;
+  const [first, ...rest] = wordsOf(command);
+  return { name, file, kits, current, plain: current && first === 'node' && rest.length === 1, gone: path.isAbsolute(file) && !/[$%]/.test(file) && !exists(file) };
 }
 
 /** The entries of `PreToolUse` without the kit's hooks, and the hooks taken out and left. An entry goes only where the kit's was all it held. */
-function withoutKitHooks(settings, kitHome) {
+function withoutKitHooks(settings, homes) {
   const removed = [];
   const left = [];
   const kept = entriesOf(settings).flatMap((entry) => {
     if (!entry.hooks?.length) return [entry];
     const hooks = entry.hooks.filter((hook) => {
-      const named = namedHook(String(hook.command ?? ''), kitHome);
+      const named = namedHook(String(hook.command ?? ''), homes);
       if (named) (named.kits ? removed : left).push(named);
       return !named?.kits;
     });
@@ -401,14 +522,12 @@ function withoutKitHooks(settings, kitHome) {
  * rewritten with the new mode's registration, the config keeping the old mode, and "Nothing was written to it" said
  * (round 5 of the phase-2 review of the locks, 2026-11-13, F3; ADR-0252, amended).
  */
-export function installEditGate({ kitHome = KIT_HOME, env = process.env, dryRun = false, mode = '', failOpen = undefined } = {}) {
+export function installEditGate({ kitHome = KIT_HOME, env = process.env, dryRun = false, mode = '', failOpen = undefined, homes = kitHomes(env, kitHome) } = {}) {
   const file = runtimePaths(env).settingsPath;
   const read = readSettings(file);
-  if (read.state === 'unfamiliar') {
-    return { ok: false, reason: `${file} is in a state the installer does not recognise${read.error ? ` (${read.error})` : ''} - refusing to rewrite it`, error: read.error };
-  }
   // Refused before the dry run answers, as the real run refuses it: nothing is written, no backup either (ADR-0252).
-  if (read.state === 'unreadable') return { ok: false, dryRun, reason: read.reason };
+  if (read.refusal) return { ok: false, dryRun, reason: read.refusal };
+  if (read.state === 'unfamiliar') return { ok: false, dryRun, reason: unwalked(file, read.error), error: read.error };
 
   // The hook must exist before anything names it: a registration pointing at a missing
   // file makes every Edit run a hook that crashes (found 2026-09-27, kit not deployed). The
@@ -421,9 +540,9 @@ export function installEditGate({ kitHome = KIT_HOME, env = process.env, dryRun 
   if (!exists(hook)) return { ok: false, dryRun, reason: `${hook} is not deployed - run bin/install.mjs first` };
 
   const command = hookCommand(kitHome);
-  const { kept, removed: kits, left } = withoutKitHooks(read.settings, kitHome);
-  const removed = [...new Set(kits.filter((hook) => !hook.current).map((hook) => hook.file))];
-  const notes = { removed, note: retiredRepairNote(removed), left: leftNote(left, file) };
+  const { kept, removed: kits, left } = withoutKitHooks(read.settings, homes);
+  const removed = [...new Set(kits.filter((hook) => !hook.plain).map((hook) => hook.file))];
+  const notes = { removed, note: retiredRepairNote(removed), left: leftNote(left, file), off: read.settings.disableAllHooks === true ? hooksOff(file) : '' };
   // A fail-closed machine's registration carries `onFailure` and `timeout`; any other keeps the
   // two keys it always had (ADR-0245). Rewritten whole on every install, so a re-install after
   // the posture changed leaves the registration the new posture asks for, and doctor names one
@@ -439,10 +558,11 @@ export function installEditGate({ kitHome = KIT_HOME, env = process.env, dryRun 
   const next = { ...read.settings, hooks: { ...(read.settings.hooks ?? {}), PreToolUse: kept } };
   if (dryRun) return { ok: true, dryRun: true, file, would: command, registration, ...notes, repaired: read.state === 'repairable' };
 
-  if (exists(file)) {
+  if (read.state !== 'absent') {
+    const was = fs.statSync(file);
     const backup = `${file}.bak-${today()}`;
-    // Open to nobody the file it copies is not: its `env` can hold a key.
-    if (!exists(backup)) writeText(backup, read.text, { mode: fs.statSync(file).mode & 0o777 });
+    if (!exists(backup)) writeText(backup, read.text, { like: was });
+    closeBackups(file, was);
   }
   ensureDir(path.dirname(file));
   writeText(file, `${JSON.stringify(next, null, 2)}\n`);
@@ -457,26 +577,28 @@ export function installEditGate({ kitHome = KIT_HOME, env = process.env, dryRun 
   };
 }
 
-export function removeEditGate({ kitHome = KIT_HOME, env = process.env, dryRun = false } = {}) {
+export function removeEditGate({ kitHome = KIT_HOME, env = process.env, dryRun = false, homes = kitHomes(env, kitHome) } = {}) {
   const file = runtimePaths(env).settingsPath;
   const read = readSettings(file);
   if (read.state === 'absent') return { ok: true, file, removed: 0 };
-  if (read.state === 'unfamiliar') return { ok: false, reason: `${file} does not parse - refusing to rewrite it` };
-  // Neither rewritten nor removed: read as `{}`, it held nothing, and the file was deleted (ADR-0252).
-  if (read.state === 'unreadable') return { ok: false, dryRun, reason: read.reason };
+  if (read.state === 'unfamiliar') return { ok: false, dryRun, reason: read.refusal || unwalked(file, read.error) };
 
-  const { kept, removed: kits, left: others } = withoutKitHooks(read.settings, kitHome);
+  const { kept, removed: kits, left: others } = withoutKitHooks(read.settings, homes);
   const removed = kits.length;
   const left = leftNote(others, file);
+  // Neither rewritten nor removed: read as `{}`, it held nothing, and the file was deleted (ADR-0252). One that holds no hook of the kit's
+  // is not written at all, so one that may not be is no refusal.
+  if (read.refusal && (removed || read.state === 'unreadable')) return { ok: false, dryRun, reason: read.refusal };
   // Containers the kit's entry leaves empty go too, and a file with nothing left is removed:
   // --uninstall on a machine that had no settings file left {"hooks": {"PreToolUse": []}}
   // behind (found 2026-09-27). An empty settings file and none behave the same.
-  if (dryRun) return { ok: true, dryRun: true, file, removed, left };
+  if (dryRun || !removed) return { ok: true, dryRun, file, removed, left };
   const hooks = { ...(read.settings.hooks ?? {}), PreToolUse: kept };
   if (!kept.length) delete hooks.PreToolUse;
   const next = { ...read.settings, hooks };
   if (!Object.keys(hooks).length) delete next.hooks;
-  if (!Object.keys(next).length) {
+  // Through a link it is written instead: removed, the link went and the file it names kept the registration.
+  if (!Object.keys(next).length && linkedTo(file) === path.resolve(file)) {
     removeFile(file);
     return { ok: true, file, removed, left, deleted: true };
   }
@@ -502,19 +624,35 @@ export function removeEditGate({ kitHome = KIT_HOME, env = process.env, dryRun =
  *
  * The kit's, as the installer knows it (`namedHook`): a user's own hook of the same name is no registration of this gate.
  */
-export function settingsState({ env = process.env, kitHome = KIT_HOME } = {}) {
-  const file = runtimePaths(env).settingsPath;
-  const read = readSettings(file);
-  // A report: a settings file it cannot read is answered as before, no registration, and the installer the
-  // remedy names refuses it in words that name the file and why (ADR-0252).
-  if (read.state === 'absent' || read.state === 'unreadable') return 'none';
-  if (read.state === 'unfamiliar') return 'unfamiliar';
+export function settingsState(given) {
+  return settingsReport(given).state;
+}
 
-  const kits = entriesOf(read.settings).flatMap((e) => (e.hooks ?? []).map((h) => namedHook(String(h.command ?? ''), kitHome))).filter((hook) => hook?.kits);
+/**
+ * What doctor says of the settings file: `state` (`settingsState`), `error`, why the installer does not walk an `unfamiliar` one, `off`, whether it
+ * turns every hook off, and `gone`, each hook registered under the gate's name whose file is not there, but for the deployed kit's own and
+ * the one a `dangling` state says.
+ */
+export function settingsReport({ env = process.env, kitHome = KIT_HOME } = {}) {
+  const read = readSettings(runtimePaths(env).settingsPath);
+  const named = hooksOf(read.settings).map((hook) => namedHook(String(hook.command ?? ''), kitHomes(env, kitHome))).filter(Boolean);
+  const kits = named.filter((hook) => hook.kits);
   const ours = kits.filter((hook) => hook.name === EDIT_GATE_HOOK);
-  if (ours.some((hook) => hook.current)) return 'current';
-  if (ours.length) return exists(ours[0].file) ? 'foreign' : 'dangling';
-  return kits.length ? 'retired' : 'none';
+  // A settings file it cannot read is answered as before, no registration, and the installer the remedy names refuses it in words
+  // that name the file and why (ADR-0252).
+  const state = read.state === 'unfamiliar' ? 'unfamiliar' : ours.some((hook) => hook.current) ? 'current'
+    : ours.length ? (exists(ours[0].file) ? 'foreign' : 'dangling') : kits.length ? 'retired' : 'none';
+  return { state, error: read.error ?? '', off: read.settings.disableAllHooks === true, gone: state === 'dangling' ? [] : named.filter((hook) => hook.gone && !hook.current).map((hook) => hook.file) };
+}
+
+/** What of the kit's stands in ~/.claude while CLAUDE_CONFIG_DIR has Claude Code read another folder. */
+export function leftInOldFolder({ env = process.env, kitHome = KIT_HOME } = {}) {
+  if (!movedRuntimeFolder(env)) return [];
+  const { settingsPath, skillRoots: roots } = RUNTIME_ANCHORS;
+  const same = (a, b) => spelled(a) === spelled(b);
+  const hooks = same(settingsPath, runtimePaths(env).settingsPath) ? [] : hooksOf(readSettings(settingsPath).settings).filter((hook) => namedHook(String(hook.command ?? ''), kitHomes(env, kitHome))?.kits);
+  const skills = roots.map((root) => path.join(root, SKILL_NAME)).filter((skill) => isDirectory(skill) && !skillRoots(env).some((root) => same(root, path.dirname(skill))));
+  return [...(hooks.length ? [settingsPath] : []), ...skills];
 }
 
 /**
@@ -524,21 +662,7 @@ export function settingsState({ env = process.env, kitHome = KIT_HOME } = {}) {
  * registration the installer would not write now, and nothing else would say so.
  */
 export function editGateRegistration({ env = process.env, kitHome = KIT_HOME } = {}) {
-  const read = readSettings(runtimePaths(env).settingsPath);
-  if (read.state === 'absent' || read.state === 'unfamiliar') return null;
-  const expected = path.join(kitHome, ...EDIT_GATE_HOOK.split('/'));
-  for (const entry of entriesOf(read.settings)) {
-    const hook = (entry.hooks ?? []).find((h) => namesHook(String(h.command ?? ''), expected));
-    if (hook) return hook;
-  }
-  return null;
-}
-
-/** The path of the gate's hook, under its name or a retired one, inside a registered command, whether or not it is quoted. */
-export function registeredPath(command) {
-  const words = String(command).match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) ?? [];
-  const word = words.find((text) => [EDIT_GATE_HOOK, ...RETIRED_EDIT_GATE_HOOKS].some((name) => namesHook(text, name)));
-  return (word ?? '').replace(/"([^"]*)"|'([^']*)'/g, '$1$2');
+  return hooksOf(readSettings(runtimePaths(env).settingsPath).settings).find((hook) => namedHook(String(hook.command ?? ''), [kitHome])?.current) ?? null;
 }
 
 // ---------------------------------------------------------------- deploy
@@ -600,13 +724,14 @@ function treeRefusal(to, rels, { project = null } = {}) {
 
 /**
  * The skill set's names: each directory under `skills/` that holds a SKILL.md, sorted. A
- * directory without one is not a skill, and a runtime would not discover it either.
+ * directory without one is not a skill, and a runtime would not discover it either. Not
+ * research-first: an install puts it there where the personal folder is a link to a kit's.
  */
 export function shippedSkills(from = KIT_ROOT) {
   const dir = path.join(from, SKILL_SET_DIR);
   if (!isDirectory(dir)) return [];
   return fs.readdirSync(dir)
-    .filter((name) => isDirectory(path.join(dir, name)) && exists(path.join(dir, name, 'SKILL.md')))
+    .filter((name) => name !== SKILL_NAME && isDirectory(path.join(dir, name)) && exists(path.join(dir, name, 'SKILL.md')))
     .sort();
 }
 
@@ -658,13 +783,10 @@ function boundProjects({ env, into, state }) {
  */
 function planSkills(dir, { from, kitHome, state, skillSet = state?.skillSet, takeOut = false }) {
   if (!exists(path.join(from, 'skill'))) return [];
-  const folder = { from, state, atHand: [kitHome, state?.kitHome].filter(Boolean) };
+  const folder = { from, state, atHand: [...new Set([kitHome, state?.kitHome].filter(Boolean))] };
   const set = skillSet === 'off' && !takeOut ? [] : shippedSkills(from);
   return [planSkill(dir, SKILL_NAME, folder), ...set.map((name) => planSkill(dir, name, { ...folder, ships: !takeOut }))];
 }
-
-/** Whether an install writes or removes anything by a skill's plan. */
-const acts = (plan) => plan.does === 'write' || plan.does === 'take out';
 
 /** Why a file the plans need cannot be read, or ''. What was changed in it is not known then, so nothing is written there. */
 function unreadBy(plans) {
@@ -672,11 +794,15 @@ function unreadBy(plans) {
   return file ? `${file} cannot be read (${why.notFile ? 'not a file' : why.code ?? why.unreadable})` : '';
 }
 
-/** The first refusal of a name an install would write, or may remove, in a folder of skills, its record's included, or null. */
+/**
+ * The first refusal of a name an install would write, or may remove, in a folder of skills, its record's included, or null. Of a skill left
+ * as `linked` nothing is written, so there only a link that leads out of the project is refused.
+ */
 function linkedOut({ dir, plans, own = false, project = null }) {
   const judged = (to, rels) => (project === null ? treeRefusal(to, rels) : projectTreeRefusal(project, to, rels));
-  const refusals = plans.filter((plan) => acts(plan) || (own && plan.name === SKILL_NAME))
-    .map((plan) => judged(plan.to, [...listTree(plan.source), ...(plan.name === SKILL_NAME ? [] : listTree(plan.to))]));
+  const linked = (plan) => plan.does === 'linked';
+  const refusals = plans.filter((plan) => acts(plan) || (linked(plan) ? project !== null : own && plan.name === SKILL_NAME))
+    .map((plan) => judged(plan.to, linked(plan) ? [] : [...listTree(plan.source), ...(plan.name === SKILL_NAME ? [] : listTree(plan.to))]));
   return [...refusals, plans.some(acts) ? judged(dir, [RECORD]) : null].find(Boolean) ?? null;
 }
 
@@ -696,7 +822,7 @@ function linkedOut({ dir, plans, own = false, project = null }) {
  * here the shipped path is the deployment itself.
  *
  * It is what an install would do, by the plan the install goes by (`planTree`): files `missing`, `changed`, and `extra`, the kit's that it
- * ships no more. A file an install leaves is no drift, and nor is a skill it leaves whole, `left` or `newer`. Reported, never
+ * ships no more. A file an install leaves is no drift, and nor is a skill it leaves whole, `left`, `newer` or `linked`. Reported, never
  * repaired - `doctor` diagnoses and `install.mjs` acts, and a health check that quietly rewrote the thing it was measuring would destroy
  * the evidence of the problem it found.
  */
@@ -713,13 +839,14 @@ export function deployedDrift({ from = KIT_ROOT, kitHome = KIT_HOME, env = proce
   const skills = skillRoots(env).filter((root) => isDirectory(path.join(root, SKILL_NAME)))
     .flatMap((root) => planSkills(root, { from, kitHome, state })).filter((plan) => plan.name === SKILL_NAME || plan.does !== 'theirs').map(drifted);
   const total = (d) => d.missing.length + d.changed.length + d.extra.length;
-  return { kitHome, kit, skills, drifted: [kit, ...skills.filter((s) => !s.left && !s.newer)].reduce((n, d) => n + total(d), 0) };
+  return { kitHome, kit, skills, drifted: [kit, ...skills.filter((s) => s.writes)].reduce((n, d) => n + total(d), 0) };
 }
 
 /** A plan as drift. A file that cannot be read counts as changed: an install refuses over it. */
 function drifted(plan) {
   return {
-    location: plan.to, set: Boolean(plan.name) && plan.name !== SKILL_NAME, left: plan.does === 'theirs', newer: plan.does === 'newer',
+    location: plan.to, set: Boolean(plan.name) && plan.name !== SKILL_NAME,
+    writes: plan.does === 'write', left: plan.does === 'theirs', newer: plan.does === 'newer', linked: plan.does === 'linked',
     missing: plan.missing, changed: [...plan.changed, ...plan.unread.map(({ file }) => relative(plan.to, file))], extra: plan.retired, edited: plan.edited,
   };
 }
@@ -729,7 +856,7 @@ export function driftNote(drift) {
   if (!drift.drifted) return '';
   const say = (d) => [[d.missing, 'missing'], [d.changed, 'stale'], [d.extra, 'orphaned']]
     .filter(([files]) => files.length).map(([files, word]) => `${files.length} ${word}`).join(', ');
-  const parts = [['kit', drift.kit], ...drift.skills.filter((s) => !s.left && !s.newer).map((s) => [`skill ${s.location}`, s])]
+  const parts = [['kit', drift.kit], ...drift.skills.filter((s) => s.writes).map((s) => [`skill ${s.location}`, s])]
     .filter(([, d]) => say(d)).map(([what, d]) => `${what}: ${say(d)}`);
   const sample = [...drift.kit.missing, ...drift.kit.changed].slice(0, 3);
   return `${parts.join('; ')}${sample.length ? ` (e.g. ${sample.join(', ')})` : ''}`;
@@ -750,13 +877,6 @@ export function boundDrift({ from = KIT_ROOT, root = process.cwd(), env = proces
 }
 
 /**
- * Files every kit version has shipped, since the repository's first commit: a folder holding all
- * three is a deployment of some kit. One was not enough - a project of somebody's own with a
- * `lib/core.mjs` was taken for a kit, and its other files were pruned (found 2026-10-01).
- */
-const KIT_MARKERS = Object.freeze(['lib/core.mjs', 'bin/gate.mjs', 'bin/preflight.mjs']);
-
-/**
  * Why the kit may not be written into `kitHome`, or null when it may (ADR-0111).
  *
  * FETCHPROOF_HOME naming a folder of somebody's own files - a typo, a parent folder, a shared
@@ -765,7 +885,9 @@ const KIT_MARKERS = Object.freeze(['lib/core.mjs', 'bin/gate.mjs', 'bin/prefligh
  * says the kit was deployed there and which still holds some of it; and into one that holds the
  * kit's files alone, a first install that stopped part-way. That one was refused, for files "the
  * kit does not ship" that it did, and running the install again was the remedy it had been given
- * (Fable's review, 2026-12-24, F-28).
+ * (Fable's review, 2026-12-24, F-28). The file it stopped in, cut short, is as the kit never wrote
+ * it: one such, which the folder's own record names, is let through, and is kept and replaced as a
+ * changed one is (the phase-2 review of the install, 2026-12-25, finding 19).
  *
  * The record vouches for a deployment that lost a marker, never for a folder that lost all of the
  * kit (#327): the state file is per machine and outlives anything done to the folder, so a kit
@@ -780,10 +902,10 @@ function mirrorRefusal(from, kitHome, env, state) {
   if (recorded && KIT_MARKERS.some(isFile)) return null;
   // A few files are all the refusal names. Listing every one to count them took 1.6 s for /usr
   // (77,000 files), and a home directory holds millions (found 2026-10-01).
-  const { judge } = judging({ from, to: kitHome });
+  const { judge, entry } = judging({ from, to: kitHome });
   const kits = (rel) => ['same', 'changed', 'retired'].includes(judge(rel, exists(path.join(from, ...rel.split('/')))));
   const theirs = listTree(kitHome, { limit: 4, only: (rel) => !kits(rel) });
-  if (theirs.length === 0) return null;
+  if (theirs.length === 0 || (theirs.length === 1 && Object.hasOwn(entry.files, theirs[0]))) return null;
   const sample = theirs.slice(0, 3).join(', ');
   const stale = recorded
     // Not "remove the record": deleting the state file does not make the folder a kit's, and it
@@ -851,8 +973,8 @@ export function deploy({ from = KIT_ROOT, kitHome = KIT_HOME, env = process.env,
   const notKits = mirrorRefusal(from, kitHome, env, state);
   if (notKits) return refuse(notKits);
 
-  // Every folder is planned before anything is written, against the kit deployed until now, whose files a copy without a record can be
-  // told by. Run from the deployed kit itself, an install has nothing to write in its home.
+  // Every folder is planned before anything is written, against the kit deployed until now, by whose record a copy without one can be told.
+  // Run from the deployed kit itself, an install has nothing to write in its home.
   const home = sameFolder(from, kitHome) ? null : planTree({ from, to: kitHome });
   const off = (skillSet || state.skillSet) === 'off';
   const planned = (dir) => ({ dir, plans: planSkills(dir, { from, kitHome, state, skillSet: off ? 'off' : 'on', takeOut: skillSet === 'off' }) });
@@ -880,18 +1002,29 @@ export function deploy({ from = KIT_ROOT, kitHome = KIT_HOME, env = process.env,
 
   // What the preview says is what the deploy does, by the same plans; once of a folder planned twice, as a home folder that is bound is.
   const everywhere = [...new Map([...roots, ...projects].flatMap(({ plans }) => plans.map((plan) => [plan.to, plan]))).values()];
+  const leftAs = (word) => {
+    const dirs = {};
+    for (const plan of everywhere) if (plan.does === word) (dirs[path.dirname(plan.to)] ??= []).push(plan.name);
+    return Object.entries(dirs).map(([dir, names]) => ({ dir, names }));
+  };
+  // A project something is written into is named by its research-first, or by its folder of skills where that one is left and skills of the
+  // set alone are written, of which nothing was said (the phase-2 review of the install, 2026-12-25, finding 36).
+  const names = ({ plans }) => plans.filter((plan) => plan.does === 'write').map((plan) => plan.name);
+  const written = (folder) => (names(folder).includes(SKILL_NAME) ? path.join(folder.dir, SKILL_NAME) : names(folder).length ? folder.dir : '');
+  const mine = projects.filter(({ own }) => own);
   const says = {
     from, to: kitHome, failed, dropped: binding.dropped, skipped: binding.skipped, skillSetOff: off,
     kept: home?.edited.length ? { dir: keptIn(kitHome), files: [...home.edited] } : null,
     left: [home, ...everywhere.filter((plan) => plan.does === 'write')].filter(Boolean)
       .map((plan) => ({ dir: plan.to, files: [...(plan.name ? plan.edited : []), ...plan.others] })).filter(({ files }) => files.length),
-    newer: [...roots, ...projects].map(({ dir, plans }) => ({ dir, names: plans.filter((plan) => plan.does === 'newer').map((plan) => plan.name) }))
-      .filter(({ names }) => names.length),
+    newer: leftAs('newer'), linked: leftAs('linked'),
     skillConflicts: everywhere.filter((plan) => plan.does === 'theirs').map((plan) => plan.to),
     takenOut: everywhere.filter((plan) => plan.does === 'take out').map((plan) => plan.to),
+    // This run's --into project and the skills of the set written there; and each project whose record is new, to be committed with the skills.
+    bound: mine.map(written).join(''), boundSet: mine.flatMap(names).filter((name) => name !== SKILL_NAME),
+    newRecords: projects.filter((folder) => written(folder) && !exists(path.join(folder.dir, RECORD))).map(written),
   };
-  const bindsNow = ({ own, plans }) => !own && plans.some((plan) => plan.name === SKILL_NAME && plan.does === 'write');
-  if (dryRun) return { dryRun: true, prune: home?.retired ?? [], refresh: projects.filter(bindsNow).map(({ dir }) => path.join(dir, SKILL_NAME)), ...says };
+  if (dryRun) return { dryRun: true, prune: home?.retired ?? [], refresh: projects.filter(({ own }) => !own).map(written).filter(Boolean), ...says };
 
   if (home) {
     if (says.kept) keepChanged(home, says.kept.dir);
@@ -901,13 +1034,13 @@ export function deploy({ from = KIT_ROOT, kitHome = KIT_HOME, env = process.env,
   const skills = [];
   const boundSet = [];
   const refreshed = [];
-  let bound = '';
+  const takenOut = new Set();
   let ownBound = false;
   const carryOut = ({ dir, plans }, wrote) => {
     if (plans.some((plan) => plan.does === 'write')) writeRecord(dir, plans);
     for (const plan of plans.filter(acts)) {
       writeTree(plan);
-      if (plan.does === 'write') wrote(plan);
+      if (plan.does === 'write') wrote(plan); else takenOut.add(plan.to);
     }
     if (plans.some((plan) => plan.does === 'take out')) writeRecord(dir, []);
   };
@@ -920,14 +1053,13 @@ export function deploy({ from = KIT_ROOT, kitHome = KIT_HOME, env = process.env,
     // a locked file - had thrown out of every later install, `--into` another project included.
     // It is reported, kept in the record, and the deploy goes on. An explicit `--into` still throws.
     for (const folder of [...projects.filter(({ own }) => own), ...projects.filter(({ own }) => !own)]) {
-      const wrote = (plan) => { if (plan.name !== SKILL_NAME) boundSet.push(plan.to); else if (folder.own) bound = plan.to; };
+      const wrote = (plan) => { if (plan.name !== SKILL_NAME) boundSet.push(plan.to); };
       if (folder.own) { carryOut(folder, wrote); ownBound = true; continue; }
-      const dir = path.join(folder.dir, SKILL_NAME);
       try {
         carryOut(folder, wrote);
-        if (bindsNow(folder)) refreshed.push(dir);
+        if (written(folder)) refreshed.push(written(folder));
       } catch (err) {
-        failed.push({ dir, why: err.code ?? err.message });
+        failed.push({ dir: path.join(folder.dir, SKILL_NAME), why: err.code ?? err.message });
       }
     }
   } finally {
@@ -954,35 +1086,30 @@ export function deploy({ from = KIT_ROOT, kitHome = KIT_HOME, env = process.env,
     }
     writeInstallState(next, env);
   }
-  // `boundSet` in the result is this run's --into project's, for the line install.mjs prints.
+  // What was taken out is what is gone: a file another program holds stops one project part-way, and the preview's list said it was done.
   return {
-    ok: true, files: home ? home.missing.length + home.same.length + home.changed.length : 0, pruned: home?.retired ?? [], skills, bound, refreshed,
-    boundSet: boundSet.filter((target) => binding.own && path.dirname(target) === binding.own), skillSet: shippedSkills(from), ...says,
+    ok: true, files: home ? home.missing.length + home.same.length + home.changed.length : 0, pruned: home?.retired ?? [], skills, refreshed,
+    skillSet: shippedSkills(from), ...says, takenOut: [...takenOut],
   };
 }
 
 /**
- * The machine config of the kit under its old name, where nothing has taken its place, or null: `{ file, again }`, the file and the flags of
- * install-hooks.mjs that set again what it says of the role, the posture and the edit gate. An upgrade over the rename that skipped the
+ * The machine config of the kit under its old name, where nothing has taken its place, or ''. An upgrade over the rename that skipped the
  * CHANGELOG's steps ran on the defaults without a word: a builder that would collect, and both gates softer than the operator had set them
- * (Fable's review, 2026-12-24, F-24).
+ * (Fable's review, 2026-12-24, F-24). To rename it is the one remedy: a command that set role, posture and mode again was printed too, and
+ * the new config it made held nothing of the evidence policy, the transport and the addresses, and ended this warning for good (the phase-2
+ * review of the machine config, 2026-12-25, finding 22).
  */
 export function oldNameConfig(env = process.env) {
   const now = configPath(env);
   const file = path.join(path.dirname(now), 'research-kit.config.json');
-  if (exists(now) || !exists(file)) return null;
-  const { settings } = readMachineConfig({ ...env, FETCHPROOF_CONFIG: file }, { refreshLastGood: false });
-  const again = [
-    ...(settings.role === 'builder' ? ['--role builder'] : []),
-    ...(settings.failOpen ? [] : ['--fail-closed']),
-    ...(settings.editGate.mode === 'ask' ? [] : [`--mode ${settings.editGate.mode}`]),
-  ].join(' ');
-  return { file, again };
+  return !exists(now) && exists(file) ? file : '';
 }
 
 export function uninstall({ kitHome = KIT_HOME, env = process.env, gitPaths = {}, dryRun = false } = {}) {
+  const homes = kitHomes(env, kitHome);   // before the commit gate's half writes the record over
   const commit = removeCommitGate({ kitHome, env, gitPaths, dryRun });
-  const edit = removeEditGate({ kitHome, env, dryRun });
+  const edit = removeEditGate({ kitHome, env, dryRun, homes });
   return { commit, edit, dryRun };
 }
 

@@ -6,15 +6,17 @@
 // among new ones can stop both gates.
 //
 // A file is the kit's where its bytes are ones the kit wrote at that place. The folder's own record says which (`RECORD`), so that any
-// machine can tell. A folder an older kit wrote has none: there a version shipped before there were records (`shipped-files.json`), the
-// hash the install state kept of a SKILL.md, and the same file of a kit at hand tell it.
+// machine can tell, and so does the record of the deployed kit. A folder an older kit wrote has none: there a version shipped before there
+// were records (`shipped-files.json`) and the hash the install state kept of a SKILL.md tell it. The deployed kit's files themselves tell
+// nothing: the operator may have made one change in both places.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  compareText, ensureDir, exists, isDirectory, parseJson, readFileState, readJson, removeFile, sha256, today, writeJson,
+  compareText, ensureDir, exists, isDirectory, isRegularFile, nearestLink, parseJson, readFileState, readJson, realPath, removeFile, sha256, today,
+  writeJson,
 } from './core.mjs';
-import { RETIRED_KIT_FILES, SKILL_NAME } from './machine.mjs';
+import { SKILL_NAME } from './machine.mjs';
 import { HOOK_MODE, KIT_ROOT } from './scaffold.mjs';
 
 /** What the kit wrote: one such file in the kit's home, and one in each folder of skills, beside the skills. */
@@ -30,6 +32,13 @@ export const SKILLS_REVISION = 2;
 /** Where the kit keeps its skill set (ADR-0146): one directory per skill, beside `skill/`. */
 export const SKILL_SET_DIR = 'skills';
 
+/**
+ * Files every kit version has shipped, since the repository's first commit: a folder holding all
+ * three is a deployment of some kit. One was not enough - a project of somebody's own with a
+ * `lib/core.mjs` was taken for a kit, and its other files were pruned (found 2026-10-01).
+ */
+export const KIT_MARKERS = Object.freeze(['lib/core.mjs', 'bin/gate.mjs', 'bin/preflight.mjs']);
+
 /** The kit's folder that the skill `name` is a copy of; the kit itself for no name. */
 const placeOf = (name) => (!name ? '' : name === SKILL_NAME ? 'skill' : `${SKILL_SET_DIR}/${name}`);
 
@@ -40,7 +49,7 @@ const under = (dir, rel) => path.join(dir, ...rel.split('/'));
 const markOf = (bytes) => sha256(Buffer.from(bytes.toString('latin1').replaceAll('\r\n', '\n'), 'latin1')).slice(0, 12);
 
 /**
- * Every file under `root`, relative and POSIX-spelled, but for the kit's record.
+ * Every file under `root`, relative and POSIX-spelled, but for the kit's record, and what a killed write of one leaves.
  *
  * Both reads are guarded, and both guards are for a shape that exists on real machines:
  * `readdirSync` on a path that is a FILE (ENOTDIR - a leftover `fetchproof` tarball, an
@@ -67,7 +76,7 @@ export function listTree(root, { limit = Infinity, only = () => true } = {}) {
       if (out.length >= limit) return;                            // the caller asked for a few
       // `__pycache__` is CPython's byproduct of the conformance runners the suite spawns: not the kit, and until 2026-10-04 deployed
       // anyway, after which `deployedDrift` counted it as a stale file on every machine that ran the suite (break-test pass 4, F1).
-      if (name === 'node_modules' || name === '.git' || name === '__pycache__' || name === RECORD) continue;
+      if (name === 'node_modules' || name === '.git' || name === '__pycache__' || name === RECORD || name.startsWith(`.${RECORD}.tmp-`)) continue;
       const abs = path.join(dir, name);
       let stat;
       try { stat = fs.statSync(abs); } catch { continue; }        // a dangling symlink, or a race
@@ -95,7 +104,11 @@ let shippedBefore = null;
 /**
  * How a file of the folder `to` stands to the kit `from`: `judge(rel, ships)`, a word of `planTree`'s, `ships` saying that the kit ships a
  * file at that name. `to` is the kit's home, or with `name` the folder of that skill; `hash` is the install state's of its SKILL.md, and
- * `atHand` other kits whose files are the kit's too. No file is read where the kit never had one: a home folder can hold millions.
+ * `atHand` the kits deployed on this machine. No file is read where the kit never had one: a home folder can hold millions.
+ *
+ * What a deployed kit wrote is what its record says, not what lies in it: a change the operator had made there and in a skill was written over,
+ * and a file he had put in both was removed, with no word of either (the phase-2 review of the install, 2026-12-25, finding 8). A clone has
+ * no record, and holds what this install writes. Of a name on a disk that ignores letter case, `named` is the one spelling asked by.
  */
 export function judging({ from, to, name = '', hash = '', atHand = [] }) {
   const record = recordIn(name ? path.dirname(to) : to);
@@ -103,28 +116,39 @@ export function judging({ from, to, name = '', hash = '', atHand = [] }) {
   const files = { ...object(entry.files) };
   if (hash) files['SKILL.md'] = `${files['SKILL.md'] ?? ''} ${hash.slice(0, 12)}`.trim();
   shippedBefore ??= object(readJson(path.join(KIT_ROOT, 'lib', 'shipped-files.json'), {}));
+  const base = path.basename(to);
+  const other = base === base.toUpperCase() ? base.toLowerCase() : base.toUpperCase();
+  const named = other !== base && exists(path.join(path.dirname(to), other)) ? (rel) => rel.toLowerCase() : (rel) => rel;
+  const known = new Map();
+  const place = name ? `${placeOf(name)}/` : '';
+  for (const [said, within] of [[files, ''], ...[shippedBefore, ...[from, ...atHand].map((kit) => recordIn(kit).files)].map((list) => [list, place])]) {
+    for (const [at, marks] of Object.entries(said)) {
+      if (typeof marks !== 'string' || !at.startsWith(within)) continue;
+      const rel = named(at.slice(within.length));
+      known.set(rel, [...(known.get(rel) ?? []), ...marks.split(' ')]);
+    }
+  }
+  const clone = !exists(path.join(from, RECORD));
   const marks = {};
   const unread = record.unread ? [{ file: path.join(name ? path.dirname(to) : to, RECORD), why: record.unread }] : [];
   const judge = (rel, ships) => {
-    const at = path.posix.join(placeOf(name), rel);
-    const known = [shippedBefore[at], files[rel]].filter((said) => typeof said === 'string').join(' ').split(' ').filter(Boolean);
-    const twins = [from, ...atHand].map((kit) => under(kit, at)).filter(exists);
-    const retired = !name && RETIRED_KIT_FILES.includes(rel);
-    if (!ships && !known.length && !twins.length && !retired) return 'others';
+    const source = under(from, `${place}${rel}`);
+    const kits = known.get(named(rel)) ?? [];
+    if (!ships && !kits.length && !(clone && exists(source))) return 'others';
     const file = under(to, rel);
     const read = readFileState(file, { bytes: true, retry: true });
     if (read.absent) return ships ? 'missing' : '';
     if (!read.bytes) { if (ships) unread.push({ file, why: read }); return ships ? 'unread' : 'others'; }
     const mark = markOf(read.bytes);
-    const mine = ships ? fs.readFileSync(under(from, at)) : null;
+    const mine = ships ? fs.readFileSync(source) : readFileState(source, { bytes: true }).bytes;
+    const wrote = kits.includes(mark) || (clone && Boolean(mine) && markOf(mine) === mark);
+    if (wrote) marks[rel] = mark;
+    if (!ships) return wrote && reachedPlainly(to, rel) ? 'retired' : 'others';
+    if (!wrote) return 'edited';
     // Line for line in a skill; byte for byte in the kit's home, where a hook with CR LF does not run.
-    if (mine && (name ? markOf(mine) === mark : mine.equals(read.bytes))) return 'same';
-    const kits = retired || known.includes(mark) || twins.some((twin) => mark === markOf(readFileState(twin, { bytes: true }).bytes ?? read.bytes.subarray(0, 0)));
-    if (kits) marks[rel] = mark;
-    if (mine) return kits ? 'changed' : 'edited';
-    return kits && reachedPlainly(to, rel) ? 'retired' : 'others';
+    return (name ? markOf(mine) === mark : mine.equals(read.bytes)) ? 'same' : 'changed';
   };
-  return { judge, marks, unread, entry: { ...entry, files } };
+  return { judge, named, marks, unread, entry: { ...entry, files } };
 }
 
 /**
@@ -151,38 +175,61 @@ function reachedPlainly(to, rel) {
  */
 export function planTree({ ships = true, ...folder }) {
   const { to, name = '' } = folder;
-  const { judge, ...known } = judging(folder);
+  const { judge, named, ...known } = judging(folder);
   const source = under(folder.from, placeOf(name));
-  const shipped = new Set(ships ? listTree(source) : []);
+  // The kit keeps research-first in skill/ alone. One beside the set is a copy an install put there, where the personal folder links to it.
+  const only = (rel) => Boolean(name) || !rel.startsWith(`${SKILL_SET_DIR}/${SKILL_NAME}/`);
+  const shipped = new Set(ships ? listTree(source, { only }) : []);
+  const names = new Set([...shipped].map(named));
   const plan = { to, name, source, missing: [], same: [], changed: [], retired: [], edited: [], others: [], ...known };
-  for (const rel of new Set([...shipped, ...listTree(to)])) {
+  for (const rel of new Set([...shipped, ...listTree(to, { only })])) {
     const word = judge(rel, shipped.has(rel));
-    if (word && word !== 'unread') plan[word].push(rel);
+    // A second spelling of a name the kit ships is that file, which is said once.
+    if (word && word !== 'unread' && !(word === 'others' && names.has(named(rel)))) plan[word].push(rel);
   }
   return plan;
 }
 
+/** Whether the folder of skills `dir` is by its real path a kit's own: a clone's `skills/`, or the deployed kit's. */
+function kitsOwn(dir) {
+  try {
+    const real = realPath(dir);
+    return path.basename(real) === SKILL_SET_DIR && KIT_MARKERS.every((rel) => isRegularFile(under(path.dirname(real), rel)));
+  } catch {
+    return false;
+  }
+}
+
+/** Whether an install writes or removes anything by a skill's plan. */
+export const acts = ({ does }) => does === 'write' || does === 'take out';
+
 /**
  * The plan of the skill `name` in the folder of skills `dir`, with what the install `does`: `write` it; or leave all of it, as `theirs` -
- * a skill of that name that is not the kit's, or whose SKILL.md was changed since, or taken away to turn the skill off - or as `newer`,
- * a newer kit's copy. With `ships: false`: `take out`, where every file is the kit's; else `theirs`; '' where there is none.
+ * a skill of that name that is not the kit's, or whose SKILL.md was changed since, or taken away to turn the skill off - as `newer`,
+ * a newer kit's copy, or as `linked`. With `ships: false`: `take out`, where every file is the kit's; else `theirs`; '' where there is none.
  *
  * The content decides, never the path: `brainstorming` is a common name, and a user who replaced the kit's copy had his own written over
  * (found 2026-10-06, review). research-first alone is written again where its SKILL.md is gone, and a folder that holds no file, and of
  * which nothing is recorded, is none: a program that stands in a skill's folder keeps the folder there when the set is taken out.
+ *
+ * But where the skill's folder is a link, or the folder of skills is a kit's own, `linked`, the files are not a copy of the kit's to write
+ * or take out: they may be the ones it is made from. `--skill-set off` removed those of a checkout, work not committed among them, and said
+ * that skills were taken out of ~/.claude/skills (the phase-2 review of the install, 2026-12-25, finding 1).
  */
 export function planSkill(dir, name, { state, ...folder }) {
   const to = path.join(dir, name);
   const plan = planTree({ ...folder, to, name, hash: object(state?.skillSetHashes)[path.resolve(to)] });
+  const differs = plan.missing.length + plan.changed.length + plan.retired.length > 0;
   const does = () => {
     if (!exists(to)) return folder.ships === false ? '' : 'write';
     if (!isDirectory(to) || plan.edited.includes('SKILL.md')) return 'theirs';
     if (folder.ships === false) return plan.others.length ? 'theirs' : plan.retired.length ? 'take out' : '';
     if (name !== SKILL_NAME && plan.missing.includes('SKILL.md') && (holdsFile(to) || Object.keys(plan.entry.files).length)) return 'theirs';
-    const differs = plan.missing.length + plan.changed.length + plan.retired.length;
     return differs && plan.entry.revision > SKILLS_REVISION ? 'newer' : 'write';
   };
-  return { ...plan, does: does() };
+  const word = does();
+  const linked = (acts({ does: word }) && nearestLink(path.resolve(dir), path.resolve(to))) || (word && name !== SKILL_NAME && kitsOwn(dir));
+  return { ...plan, differs, does: linked ? 'linked' : word };
 }
 
 /** Where the changed files of the kit's home `dir` are kept: a folder of its own beside it, dated, numbered from the second of a day on. */
@@ -200,15 +247,18 @@ export function keepChanged(plan, kept) {
   plan.changed.push(...plan.edited.splice(0));
 }
 
-/** The files a plan writes, those at the folder's top first: a skill has its SKILL.md before the files that one names. */
-const toWrite = (plan) => [...plan.missing, ...plan.same, ...plan.changed].sort((a, b) => a.split('/').length - b.split('/').length);
+/** The files a plan writes: a skill's SKILL.md first, by which the next install knows whose the skill is, then those at the folder's top. */
+const toWrite = (plan) => {
+  const place = (rel) => (rel === 'SKILL.md' ? 0 : rel.split('/').length);
+  return [...plan.missing, ...plan.same, ...plan.changed].sort((a, b) => place(a) - place(b));
+};
 
 /**
  * Carry out a plan. What the kit ships no more goes first, with each folder that leaves empty, so that a file whose name changed in letter
- * case alone is not removed by its old name once it is written. What the plan leaves is not touched.
+ * case alone is not removed by its old name once it is written: it is gone by its new one too then, and is written. What the plan leaves is
+ * not touched. A skill whose first file cannot be written leaves no empty folder, which would read as a skill somebody turned off.
  *
- * A deploy MIRRORS what the kit wrote; it does not merge. `RETIRED_KIT_FILES` was a hand-maintained list of paths the kit used to ship,
- * and it only ever names what somebody remembered to add. Deploying a 26-module kit over a 34-module one left 27 files from the previous
+ * A deploy MIRRORS what the kit wrote; it does not merge. Deploying a 26-module kit over a 34-module one left 27 files from the previous
  * implementation sitting in the deployed tree, and `decompose --recipes` listed ten recipes, half of them from a kit that was replaced.
  */
 export function writeTree(plan) {
@@ -224,7 +274,7 @@ export function writeTree(plan) {
   for (const rel of toWrite(plan)) {
     const from = under(plan.source, rel);
     const target = under(plan.to, rel);
-    if (!same.has(rel)) {
+    if (!same.has(rel) || !exists(target)) {
       ensureDir(path.dirname(target));
       // The deployer's copy must stay writable. Earlier output can be read-only even when
       // the incoming source is writable; restore write access before copyFileSync opens it.
@@ -233,7 +283,12 @@ export function writeTree(plan) {
         const dest = fs.statSync(target);
         if (dest.isFile() && (dest.mode & 0o200) === 0) fs.chmodSync(target, (dest.mode & 0o777) | 0o200);
       }
-      fs.copyFileSync(from, target);
+      try {
+        fs.copyFileSync(from, target);
+      } catch (err) {
+        if (plan.name) try { fs.rmdirSync(plan.to); } catch { /* it holds a file */ }
+        throw err;
+      }
     }
     // Normalize explicitly: source-mode propagation is measured, not an API guarantee.
     // Preserve ordinary POSIX permission/execute bits and make Windows output writable.
@@ -245,7 +300,8 @@ export function writeTree(plan) {
 /**
  * Say in the record of `dir` what `plans` write there: before the first file, so that an install that stops part-way leaves none the next
  * one does not know. Each file's mark stands after the mark of the version it replaces, and either is the kit's. What a plan leaves keeps
- * what the record said of it, and so do the skills beside, while their folder holds a file. An unchanged record is not written again.
+ * what the record said of it, and so do the skills beside, while their folder holds a file. An unchanged record is not written again. Of a
+ * skill this install changes the revision is this kit's: with a newer one's kept, the next kit took these files for newer than its own.
  */
 export function writeRecord(dir, plans) {
   const old = recordIn(dir);
@@ -263,8 +319,9 @@ export function writeRecord(dir, plans) {
   const skills = Object.fromEntries(Object.entries(old.skills).filter(([name]) => holdsFile(path.join(dir, name))));
   let next = { about, skills };
   for (const plan of plans) {
+    const revision = Math.max(SKILLS_REVISION, plan.differs ? 0 : Number(plan.entry.revision) || 0);
     if (!plan.name) next = { about, files: filesOf(plan) };
-    else if (plan.does === 'write') skills[plan.name] = { revision: Math.max(SKILLS_REVISION, Number(plan.entry.revision) || 0), files: filesOf(plan) };
+    else if (plan.does === 'write') skills[plan.name] = { revision, files: filesOf(plan) };
     else if (Object.keys(plan.entry.files).length) skills[plan.name] = plan.entry;
   }
   const said = next.files ? { about: old.about, files: old.files } : { about: old.about, skills: old.skills };

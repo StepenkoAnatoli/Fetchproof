@@ -2,7 +2,8 @@
 
 - **Date:** 2026-09-27
 - **Status:** accepted; amended 2026-12-25 (the installer takes out the kit's own edit hook alone, and `install-hooks` refuses two
-  flags of which one would not be done); which recorded folder it restores is ADR-0112's rule, amended the same day
+  flags of which one would not be done), and again that day (a registration is known by the program it runs, and stands where Claude
+  Code reads its settings); which recorded folder it restores is ADR-0112's rule, amended the same day
 - **Area:** `lib/installer.mjs` (`removeCommitGate`, `installEditGate`, `removeEditGate`), `bin/install-hooks.mjs`
 
 ## Context
@@ -53,3 +54,30 @@ uninstall with nothing said, and so was an entry that lists no hook.
 
 Rejected: **the file's own words alone.** A registration whose file is gone would never be taken out. **The folder's name alone.** A
 checkout can have any name.
+
+## Amendment, 2026-12-25 - a registration is known by the program it runs, and stands where Claude Code reads its settings
+
+The phase-2 review of the gates, the config and the install, round 6 (2026-12-25), findings 10, 16, 31, 32 and 39.
+The freeze (ADR-0117) is lifted for doctor's new findings and for item 3 by the owner's decision of
+2026-12-24 that everything the review found is fixed (`fetchproof-audit-rest-owner-decisions.md`).
+
+1. **A registration is the kit's by the program its command runs,** and not by a path the command names. A guard of the operator's own,
+   `node guard.mjs --protect <the gate's hook>`, was replaced by an install, taken out by an uninstall and passed by doctor. The hook
+   counts where an interpreter, its options, or nothing stands before it. Any other command that names it is left, and a line names the
+   program.
+2. **The kit's homes are the deployed one and those the install record names,** and a folder named `research-kit`, what the kit was called
+   before ADR-0186, counts as one named `fetchproof` does. A kit whose folder was moved had left its registration beside the new one,
+   which on a fail-closed machine blocked every edit while doctor said pass. One whose file is gone and that no record knows is left,
+   as it may be somebody's own, and doctor fails it by its path.
+3. **Where `CLAUDE_CONFIG_DIR` is a full path, the settings file and the personal skill root are looked for there by default.** Claude Code
+   stores "all settings, session history, and plugins" under it in place of `~/.claude` (`https://code.claude.com/docs/en/env-vars`,
+   read 2026-12-25), so a gate registered in `~/.claude/settings.json` was registered where nothing read it, and doctor passed it. The page
+   does not name skills. That they move too is read from its first words, "Override the configuration directory", and was not run. A
+   setting of the kit's own comes first, as before. What an older install left in `~/.claude` is named by doctor and stays: a Claude Code
+   started without the variable reads it.
+4. **`"disableAllHooks": true` in that settings file turns every hook in it off,** by the hooks reference as captured in
+   `docs/decisions/2026-11-09-edit-hook-on-failure`. Doctor warns there in place of a pass, and an install says so in a line of its own.
+5. **`editGate.approve` approves nothing where no edit gate of this kit is registered,** and doctor and `install-hooks` say that.
+
+Rejected: **take out every registration whose file is gone.** A drive may be away, and the hook may be the operator's. **Remove what stands
+in `~/.claude` when the variable is set.** Two accounts of Claude Code on one machine are what the variable is for.

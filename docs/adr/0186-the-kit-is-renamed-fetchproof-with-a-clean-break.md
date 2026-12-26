@@ -1,6 +1,6 @@
 # ADR-0186 - The kit is renamed Fetchproof, with a clean break
 
-- **Date:** 2026-10-20 (amended 2026-12-25, twice, below)
+- **Date:** 2026-10-20 (amended 2026-12-25, three times, below)
 - **Status:** superseded in part by ADR-0189 (item 3's bullet on the received archive's planning documents: they are renamed too, and their `BUNDLE_INDEX.md` digests rewritten once)
 - **Area:** the whole repository: the `fetchproof/` folder (was `research-kit/`), every
   command path, the deployed kit's location, the machine configuration file, the environment
@@ -150,3 +150,10 @@ backup and that the judgements in it are to be carried over. What somebody wrote
 had been drafted over.
 
 Rejected: reading the old word, a fallback for a file that one edit brings over.
+
+## Amendment, 2026-12-25, the third - the rename is the one remedy for that config
+
+The phase-2 review of the machine config, 2026-12-25, finding 22, amends the first amendment of that day. The command that set
+role, posture and edit gate mode again made a new config that held nothing else of the old one: the evidence policy went from
+strict to pluralist, the transport, the addresses and the page age were unset, and nothing named the old file again. The
+install and doctor name the file and the rename, and give no command.

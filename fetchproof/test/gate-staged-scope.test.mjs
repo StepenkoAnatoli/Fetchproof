@@ -351,13 +351,22 @@ function belowAGatedTop() {
 const edited = (text) => `${text}an edit after the fetch\n`;
 const opened = (text) => text.replace('| CLOSED |', '| OPEN |');
 
+// A capture swapped for a link to an altered copy was "the gate passes": git's list of deletions holds no change of type, and that a capture
+// leads outside the project is no integrity finding (the phase-2 review of the gates, the config and the install, round 6, 2026-12-25,
+// finding 29; ADR-0093, amended). In the index alone, so no host has to make the link.
+const swap = (run, file, mode) => {
+  const link = path.join(tempDir('fp-swap-'), 'link');
+  writeText(link, '../altered.md');
+  run(['update-index', '--cacheinfo', `${mode},${mode === '160000' ? '1'.repeat(40) : run(['hash-object', '-w', link]).trim()},${file}`]);
+};
 test('at a gated top level, altered or removed evidence of a project below it blocks the commit, and the project is named', () => {
   const { top, run, at, change, capture, one, two } = belowAGatedTop();
   const altered = (rule) => new RegExp(`^research gate: BLOCKED in ${one} - the evidence was altered after it was fetched \\(provenance/${rule}\\)`, 'm');
   for (const [state, make, want] of [
     ['a capture altered', () => change(capture(one), edited), altered('body-unmodified')],
     ['a ledger line that does not parse', () => change(`${one}/${PATHS.ledger}`, (text) => `${text}<<<<<<< HEAD\n`), altered('ledger-unparsed')],
-    ['a capture deleted', () => run(['rm', '-q', capture(one)]), new RegExp(`BLOCKED in ${one} - .* is recorded in the ledger and being deleted`)],
+    ['a capture deleted', () => run(['rm', '-q', capture(one)]), new RegExp(`BLOCKED in ${one} - .* is recorded in the ledger and being deleted - `)],
+    ['a capture swapped for a link', () => swap(run, capture(one), '120000'), new RegExp(`BLOCKED in ${one} - .* is recorded in the ledger and being deleted, or swapped for what is no file - `)],
     ['altered in two, and gone from the disk', () => { for (const project of [one, two]) { change(capture(project), edited); fs.rmSync(at(project), { recursive: true }); } }, altered('body-unmodified')],
     ['altered below a top level that fails', () => { change(PATHS.discovery, opened); change(capture(one), edited); }, altered('body-unmodified')],
   ]) {
@@ -371,6 +380,31 @@ test('at a gated top level, altered or removed evidence of a project below it bl
   }
   const json = JSON.parse(gateCli(top, ['--json']).stdout);
   assert.deepEqual([json.project, json.allow], [one, false]);
+}, { periods: 2 });
+
+// The same finding, of git's own list: whatever a capture is swapped for is a capture removed. A new file mode is none, nor is the fetched file
+// put back where HEAD holds such a link, which a count of every change of type would block.
+test('a capture swapped for a link or another repository is a staged removal, and a new file mode, or the file put back, is none', () => {
+  requireGit("git's own list of what the index holds in a file's place");
+  const top = tempDir('fp-swapped-');
+  const run = gitIn(top);
+  const file = (name) => `one/${PATHS.raw}/${name}.md`;
+  run(fixtureInitArgs());
+  run(['config', 'user.email', 'fixture@example.invalid']);
+  run(['config', 'user.name', 'Fixture']);
+  for (const name of ['deleted', 'linked', 'nested', 'executable', 'kept']) writeText(path.join(top, ...file(name).split('/')), `${name}\n`);
+  run(['add', '-A', '-f']);
+  run(fixtureCommitArgs('five captures'));
+  const [executable, fetched] = ['executable', 'linked'].map((name) => run(['rev-parse', `HEAD:${file(name)}`]).trim());
+  const removed = () => gate.stagedRawDeletions(path.join(top, 'one'), { top }).map(({ rel, swapped }) => `${rel} ${swapped ? 'swapped' : 'deleted'}`).sort();
+  run(['rm', '-q', file('deleted')]);
+  swap(run, file('linked'), '120000');
+  swap(run, file('nested'), '160000');
+  run(['update-index', '--cacheinfo', `100755,${executable},${file('executable')}`]);
+  assert.deepEqual(removed(), [`${PATHS.raw}/deleted.md deleted`, `${PATHS.raw}/linked.md swapped`, `${PATHS.raw}/nested.md swapped`]);
+  run(fixtureCommitArgs('the link is in'));
+  run(['update-index', '--cacheinfo', `100644,${fetched},${file('linked')}`]);
+  assert.deepEqual(removed(), []);
 });
 
 test('at a gated top level, a project below is asked for whole evidence alone, and only where a staged path is in it', () => {
@@ -662,15 +696,27 @@ test('ADR-0184: below the top, a project deleted whole is not judged, with or wi
   }
 });
 
+// One level down too: what the project keeps there is another project's, and it was refused as a ledger deleted (the phase-2 review of the
+// gates, the config and the install, round 6, 2026-12-25, finding 15; ADR-0184, amended). With a file of its own left it is no move.
 test('ADR-0184: below the top, a project moved whole is judged where it went, not where it was', () => {
-  const { top, run } = monorepoWithCode();
-  run(['mv', 'packages/a', 'packages/b']);
-  const r = gateCli(top, []);
-  assert.equal(r.status, 0, `moving a whole project was refused:\n${r.stdout}${r.stderr}`);
-  assert.match(r.stdout, /research gate: allow in packages\/a - /);
-  assert.match(r.stdout, /research gate: allow in packages\/b - the gate passes/);
-  assert.doesNotMatch(r.stdout + r.stderr, /being deleted|BLOCKED/);
-});
+  // A template nobody rendered is a file of the folder like another, and no project (ADR-0182).
+  for (const [to, left] of [['packages/b', 'left.js'], ['packages/a/2025', 'vendor/research/DISCOVERY.md']]) {
+    const { top, project, run } = monorepoWithCode();
+    run(['mv', 'packages/a', 'packages/moving']);
+    fs.mkdirSync(path.dirname(path.join(top, to)), { recursive: true });
+    run(['mv', 'packages/moving', to]);
+    const r = gateCli(top, []);
+    assert.equal(r.status, 0, `moving a whole project to ${to} was refused:\n${r.stdout}${r.stderr}`);
+    assert.match(r.stdout, /research gate: allow in packages\/a - /);
+    assert.match(r.stdout, new RegExp(`research gate: allow in ${to} - the gate passes`));
+    assert.doesNotMatch(r.stdout + r.stderr, /being deleted|BLOCKED/);
+    writeText(path.join(project, ...left.split('/')), 'x\n');
+    run(['add', `packages/a/${left}`]);
+    const kept = gateCli(top, []);
+    assert.equal(kept.status, 1, `${to}, ${left} left behind: ${kept.stdout}${kept.stderr}`);
+    assert.match(kept.stderr, /BLOCKED in packages\/a - research\/raw\/\.fetches\.jsonl is in HEAD and is being deleted/);
+  }
+}, { periods: 2 });
 
 // Check (c) of the 2026-10-19 review, F2: the top level always counted as kept, so turning a
 // one-project repository into the ADR-0182 layout - `git mv research packages/x/research` - was

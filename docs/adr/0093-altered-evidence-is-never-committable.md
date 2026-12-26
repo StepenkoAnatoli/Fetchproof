@@ -147,3 +147,11 @@ Rejected:
 
 - **Fail it.** An old project would be locked out for a rewrite its history explains.
 - **Keep the function for a later migration.** Git keeps it. The next one can be written for the entries it changes.
+
+## Amendment, 2026-12-25 - a capture swapped for what is no file is a capture removed
+
+The phase-2 review of the gates, the config and the install, round 6 (2026-12-25), finding 29. Below a gated top level a
+capture whose entry in the index became a link to an altered copy was committed as "the gate passes", where the same change made in place
+blocks. git lists such a change as one of type and not as a deletion, and the finding that a capture leads outside the project is not one of
+the integrity rules. `stagedRawDeletions` counts it now, and another repository in the capture's place too, with the words "deleted, or swapped for what is no file". Putting the fetched file
+back over such a link passes, and so does a changed file mode.

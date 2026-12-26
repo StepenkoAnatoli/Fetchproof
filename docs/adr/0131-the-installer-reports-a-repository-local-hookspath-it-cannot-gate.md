@@ -1,6 +1,6 @@
 # ADR-0131: The installer reports a repository-local hooksPath it cannot gate
 
-Date: 2026-10-03 (amended 2026-11-09, 2026-11-15, 2026-11-26 and 2026-12-25, below)
+Date: 2026-10-03 (amended 2026-11-09, 2026-11-15, 2026-11-26 and 2026-12-25, twice, below)
 Status: accepted. Lifts the freeze (ADR-0117) for this one check. Refines the override rule (ADR-0081).
 
 ## Context
@@ -123,3 +123,10 @@ Found with F-89 of Fable's review (2026-12-24). `install-hooks.mjs` printed that
 folder of its own, and it turns the repository's own hooks off. In a folder that is no project of the kit's nothing asks for that.
 The line that the gate does not run there stays; the command is printed in a project's folder only, as doctor's is (`isProject`;
 ADR-0235, amended that day).
+
+## Amendment, 2026-12-25, the second - and in every folder below the project's
+
+The phase-2 review of the machine config, 2026-12-25, finding 34. git runs one hooks folder in all of a repository. In a
+gated project's `src/` neither `install-hooks.mjs` nor doctor gave the command any more, and doctor said that the folder is no
+project of the kit's. Both ask now whether the folder they run in, or one above it up to the repository's top level, is a
+project (`inProject`). Doctor writes its record in the project's own folder alone, as before.

@@ -2,10 +2,10 @@
 // bin/install-hooks.mjs - install, repair, or remove the two gates; declare the role.
 
 import '../lib/require-node.mjs';
-import { parseFlags, refuseUnknownFlags, checkFlagValues, writeFailure, NAMED_RUN_REFUSALS } from '../lib/core.mjs';
-import { isProject } from '../lib/gate.mjs';
-import { installCommitGate, installEditGate, uninstall, settingsState, ON_FAILURE_SINCE } from '../lib/installer.mjs';
-import { saveConfig, loadConfig, machineRole, ROLES, EDIT_GATE_MODES, editApproval, kitHome, posture, shownHooksPath } from '../lib/machine.mjs';
+import { parseFlags, refuseUnknownFlags, checkFlagValues, readMachineFile, writeFailure, NAMED_RUN_REFUSALS } from '../lib/core.mjs';
+import { inProject } from '../lib/gate.mjs';
+import { installCommitGate, installEditGate, uninstall, settingsState, kitHomes, ON_FAILURE_SINCE } from '../lib/installer.mjs';
+import { saveConfig, loadConfig, machineRole, ROLES, EDIT_GATE_MODES, editApproval, kitHome, posture, repoTopLevel, runtimePaths, shownHooksPath, INSTALL_STATE_PATH } from '../lib/machine.mjs';
 import { printableLine } from '../lib/render.mjs';
 
 const { flags } = parseFlags(process.argv.slice(2));
@@ -84,6 +84,14 @@ try {
     ...(failOpen === undefined ? {} : { failOpen }),
     ...(Object.keys(editGate).length ? { editGate } : {}),
   };
+  // The other two files an install writes back whole are asked for first, by the same rule (`readMachineFile`): a settings file that could
+  // not be written stopped the run once core.hooksPath was set, where its preview had promised both gates (the phase-2 review of the gates,
+  // the config and the install, round 6, 2026-12-25, findings 21 and 27). An uninstall takes out what it can, and names what it cannot.
+  const record = readMachineFile(process.env.FETCHPROOF_INSTALL_STATE || INSTALL_STATE_PATH).refusal;
+  const settings = readMachineFile(runtimePaths().settingsPath).refusal;
+  if (settings && wantCommit) settings.message += ' The commit gate alone: --git-only.';
+  const refusal = flags.uninstall ? null : (wantCommit && record) || (wantEdit && settings);
+  if (refusal) throw refusal;
   if (Object.keys(patch).length) saveConfig(patch, process.env, { dryRun });
   if (role !== undefined) {
     process.stdout.write(`${would}${dryRun ? 'set ' : ''}role: ${role}${role === 'builder' ? ' - this machine will refuse to collect' : ' - this machine may collect'}\n`);
@@ -102,7 +110,7 @@ try {
     } else if (result.commit.restored === undefined) {
       process.stdout.write(`commit gate: ${would}leave core.hooksPath as ${printableLine(result.commit.left ?? '(unset)')} - the kit did not set it, or it was changed since\n`);
     } else {
-      process.stdout.write(`commit gate: ${would}restore${dryRun ? '' : 'd'} core.hooksPath to ${printableLine(result.commit.restored ?? '(unset)')}\n`);
+      process.stdout.write(`commit gate: ${would}restore${dryRun ? '' : 'd'} core.hooksPath to ${printableLine(shownHooksPath(result.commit.restored ?? '(unset)'))}\n`);
     }
     process.stdout.write(`edit gate: ${would}remove${dryRun ? '' : 'd'} ${result.edit.removed ?? 0} registration(s)${result.edit.ok ? '' : ` - ${printableLine(result.edit.reason)}`}\n`);
     if (result.edit.left) process.stdout.write(`  ${printableLine(result.edit.left)}\n`);
@@ -110,6 +118,7 @@ try {
   }
 
   let failed = false;
+  const homes = kitHomes();   // before the commit gate writes the record over
 
   // `!ok` is tested before `dryRun`: a dry run that cannot do what it was asked reports the
   // refusal, in the same words and with the same exit code as the real run, rather than
@@ -117,15 +126,17 @@ try {
   if (wantCommit) {
     const result = installCommitGate({ dryRun });
     if (!result.ok) { process.stderr.write(`commit gate: ${printableLine(result.reason)}\n`); failed = true; }
-    else if (result.dryRun) process.stdout.write(`would set core.hooksPath=${result.would} (was ${printableLine(result.previous ?? 'unset')})\n`);
-    else process.stdout.write(`commit gate: core.hooksPath=${result.hooksPath} (was ${printableLine(result.previous ?? 'unset')})\n`);
+    else if (result.dryRun) process.stdout.write(`would set core.hooksPath=${result.would} (was ${printableLine(shownHooksPath(result.previous ?? 'unset'))})\n`);
+    else process.stdout.write(`commit gate: core.hooksPath=${result.hooksPath} (was ${printableLine(shownHooksPath(result.previous ?? 'unset'))})\n`);
     // Said on stderr, after the install line, and the exit code stays 0: the machine-wide gate
     // IS installed, and this one repository is where it will not run (ADR-0131).
-    if (result.ok && result.displaced) {
+    if (result.ok && result.displaced?.file) {
+      process.stderr.write(`commit gate: the hooks folder of this repository is ${printableLine(shownHooksPath(result.displaced.local))}, which ${printableLine(result.displaced.file)} sets for it, so the gate does not run here\n`);
+    } else if (result.ok && result.displaced) {
       const worktree = result.displaced.scope === 'worktree';
       process.stderr.write(`commit gate: this repository sets core.hooksPath=${printableLine(shownHooksPath(result.displaced.local))}${worktree ? ' for this worktree' : ''}, which displaces the gate here `
         + '(husky does this) - the gate runs in every other repository on this machine'
-        + (!isProject(result.displaced.cwd) ? '\n' : worktree ? '. To gate this one too: git config --worktree --unset core.hooksPath\n'
+        + (!inProject(result.displaced.cwd, repoTopLevel({ cwd: result.displaced.cwd })) ? '\n' : worktree ? '. To gate this one too: git config --worktree --unset core.hooksPath\n'
           : '. To gate this one too: git config --local --unset core.hooksPath\n'));
     }
   }
@@ -135,7 +146,7 @@ try {
     // The posture this run leaves, which a dry run does not save: its preview names the registration
     // the real run writes - on a fail-closed machine, with onFailure "block" and a timeout (ADR-0245).
     // The real run saved it above, before anything was written; the installer writes the settings file alone.
-    const result = installEditGate({ dryRun, mode, failOpen });
+    const result = installEditGate({ dryRun, mode, failOpen, homes });
     const blocks = result.registration?.onFailure === 'block'
       ? ` - onFailure "block", timeout ${result.registration.timeout} s: a hook that fails or runs past it blocks the edit (Claude Code ${ON_FAILURE_SINCE} or later)`
       : '';
@@ -145,7 +156,7 @@ try {
     } else {
       process.stdout.write(result.dryRun ? `would register in ${result.file}: ${result.would}${blocks}\n`
         : `edit gate: registered in ${result.file}${before === 'retired' ? ' (repaired)' : ''}${blocks}\n`);
-      for (const note of [result.note, result.left].filter(Boolean)) process.stdout.write(`  ${printableLine(note)}\n`);
+      for (const note of [result.note, result.left, result.off].filter(Boolean)) process.stdout.write(`  ${printableLine(note)}\n`);
       if (result.repairedSettings) process.stdout.write('  repaired one known corruption in the settings file; a backup was written beside it\n');
     }
   }
@@ -157,7 +168,7 @@ try {
 role            ${machineRole()}
 posture         ${state.failOpen ? 'fail-open' : 'fail-closed'} (config ${state.configState})
 edit gate mode  ${config.editGate.mode}
-approve         ${held === null ? 'off' : held ? `on, but approves nothing: ${printableLine(held)}` : 'on - Claude Code does not ask before an edit the gate has no objection to, below the folder it works in or in a git repository'}
+approve         ${held === null ? 'off' : held ? `on, but approves nothing: ${printableLine(held)}` : settingsState() !== 'current' ? 'on, but no edit gate of this kit is registered' : 'on - Claude Code does not ask before an edit the gate has no objection to, below the folder it works in or in a git repository'}
 evidencePolicy  ${config.evidencePolicy}
 `);
   process.exit(failed ? 1 : 0);

@@ -7,6 +7,7 @@ import { parseFlags, refuseUnknownFlags, checkFlagValues, writeFailure, spellCom
 import { deploy, oldNameConfig } from '../lib/installer.mjs';
 import { machineRole, configPath, skillLocations, KIT_HOME } from '../lib/machine.mjs';
 import { KIT_ROOT } from '../lib/scaffold.mjs';
+import { RECORD } from '../lib/shipped.mjs';
 import { heading, printableLine } from '../lib/render.mjs';
 
 // Before the first write: a reader that leaves early - `| head`, a pager quit - made the next
@@ -30,10 +31,10 @@ if (flags.help) {
 
 What the kit wrote is brought up to date: a stale deployed copy silently defeats an update, and
 a file a past version shipped is removed. A file the kit did not write, or that was changed
-since, is left as it is and named. One changed in the kit's own home is first copied to a dated
-folder beside it, then replaced. To get the kit's copy of a skill or a file that was left,
-rename or remove yours and run this again. A folder that holds other files and no kit is
-refused, and nothing in it is touched (ADR-0111, ADR-0305).
+since, is left as it is and named; so is a skill whose folder is a link. One changed in the
+kit's own home is first copied to a dated folder beside it, then replaced. To get the kit's copy
+of a skill or a file that was left, rename or remove yours and run this again. A folder that
+holds other files and no kit is refused, and nothing in it is touched (ADR-0111, ADR-0305).
 `);
   process.exit(0);
 }
@@ -54,7 +55,9 @@ try {
 }
 
 const UNBOUND = 'its project is there and the skill folder is not';
-const KEPT = 'kept in the bound projects, in case it is a drive or share that comes back';
+// A later install takes no skill out, so a run told to that could not do it in a project says what does.
+const finish = flags['skill-set'] === 'off' ? '; only install.mjs --skill-set off, run again, takes the set out there' : '';
+const KEPT = `kept in the bound projects, in case it is a drive or share that comes back${finish}`;
 
 if (result.refused) {
   process.stderr.write(`install: refused - ${printableLine(result.refused)}\n`);
@@ -90,6 +93,15 @@ const sayLeft = () => {
   for (const { dir, names } of result.newer) {
     tell(`${did('leave', 'left')} ${some(names)} in ${dir} as they are: a newer kit wrote them, as the record there says. Update the kit on this machine; or remove them, then ${again(path.join(dir, names[0]))}, to get this kit's.`);
   }
+  for (const { dir, names } of result.linked) {
+    tell(`${did('leave', 'left')} ${some(names)} in ${dir} as they are: an install writes and removes nothing through a link, nor in a kit's own folder. Remove the link to be without them; to get the kit's copy, ${again(path.join(dir, names[0]))} after that.`);
+  }
+};
+// A project is named by its research-first, or by its folder of skills where that one was left. A record that is new there is said: a commit of
+// what git tracks leaves it out, and another machine's install then takes skills nobody edited for edited ones.
+const project = (at, set = 0) => {
+  const skills = path.basename(at) === 'research-first' ? (set ? ` (+ ${set} set skills beside it)` : '') : ` (${set || 'its'} set skills; research-first was left)`;
+  return `${at}${skills}${result.newRecords.includes(at) ? `; commit its new ${RECORD} with the skills` : ''}\n`;
 };
 
 if (result.dryRun) {
@@ -97,10 +109,11 @@ if (result.dryRun) {
   sayKept();
   sayTakenOut();
   sayLeft();
-  for (const dir of result.refresh) process.stdout.write(`would refresh bound project -> ${dir}\n`);
+  if (result.bound) process.stdout.write(`would bind into project -> ${project(result.bound, result.boundSet.length)}`);
+  for (const at of result.refresh) process.stdout.write(`would refresh bound project -> ${project(at)}`);
   for (const dir of result.dropped) process.stdout.write(`would drop ${dir} from the bound projects: ${UNBOUND}\n`);
   for (const s of result.skipped) process.stderr.write(`would skip bound project ${s.dir}: ${s.why} - ${KEPT}\n`);
-  for (const f of result.failed) process.stderr.write(`could not refresh bound project ${f.dir}: ${f.why} - it stays bound\n`);
+  for (const f of result.failed) process.stderr.write(`could not refresh bound project ${f.dir}: ${f.why} - it stays bound${finish}\n`);
   process.exit(0);
 }
 
@@ -115,13 +128,13 @@ for (const [root, n] of perRoot) process.stdout.write(`skill set (${n} of ${resu
 sayTakenOut();
 if (result.skillSetOff) process.stdout.write('skill set: off, as install.mjs --skill-set off said; --skill-set on installs it\n');
 sayLeft();
-if (result.bound) process.stdout.write(`bound into project -> ${result.bound}${result.boundSet.length ? ` (+ ${result.boundSet.length} set skills beside it)` : ''}\n`);
+if (result.bound) process.stdout.write(`bound into project -> ${project(result.bound, result.boundSet.length)}`);
 // Every project bound earlier is refreshed too (ADR-0006, #328); one unbound by hand is forgotten,
 // one that cannot be seen or written is kept, and each is said.
-for (const dir of result.refreshed) process.stdout.write(`refreshed bound project -> ${dir}\n`);
+for (const at of result.refreshed) process.stdout.write(`refreshed bound project -> ${project(at)}`);
 for (const dir of result.dropped) process.stdout.write(`dropped ${dir} from the bound projects: ${UNBOUND}\n`);
 for (const s of result.skipped) process.stderr.write(`skipped bound project ${s.dir}: ${s.why} - ${KEPT}\n`);
-for (const f of result.failed) process.stderr.write(`could not refresh bound project ${f.dir}: ${f.why} - it stays bound, and the next install tries again\n`);
+for (const f of result.failed) process.stderr.write(`could not refresh bound project ${f.dir}: ${f.why} - it stays bound${finish || ', and the next install tries again'}\n`);
 
 // The next steps name the copy just installed, never the download this ran from: the operator
 // may delete that as soon as this returns (found 2026-09-27).
@@ -157,9 +170,8 @@ A per-run research --transport flag does not configure doctor's chosen route.
 const old = oldNameConfig();
 if (old) {
   process.stdout.write(`
-${old.file} is this kit's configuration under its old name. Nothing reads it, so this machine
+${old} is this kit's configuration under its old name. Nothing reads it, so this machine
 runs on the defaults. Rename it to ${path.basename(configPath())}; the steps under "the kit is renamed Fetchproof" in the
-repository's CHANGELOG.md say what else to move.${old.again ? ` Or set its role, posture and edit gate mode again:
-  ${installed('install-hooks.mjs', old.again)}` : ''}
+repository's CHANGELOG.md say what else to move.
 `);
 }

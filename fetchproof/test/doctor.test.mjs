@@ -1,8 +1,9 @@
 // Diagnostics and install/repair. Both run against disposable fixtures: explicit
 // config and settings paths, an injected probe, and no host state consulted.
 
-import { spawnSync } from 'node:child_process';
-import { test, describe, assert, makePassingProject, makeProject, corrupt, tempDir, fs, path, KIT_ROOT, requireCapability, requireGit, fixtureInitArgs } from './harness.mjs';
+import childProcess, { spawnSync } from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+import { test, describe, assert, makePassingProject, makeProject, corrupt, tempDir, fs, path, KIT_ROOT, requireCapability, requireGit, requireSymlink, fixtureInitArgs } from './harness.mjs';
 import { TESTED_CLI_VERSION, resolveProgramPath } from '../lib/firecrawl.mjs';
 import * as firecrawlLib from '../lib/firecrawl.mjs';
 import { probeFirecrawl } from '../lib/transport.mjs';
@@ -67,6 +68,116 @@ test('included global hooks are recorded, preserved and restored by the commit-g
     const removed = removeCommitGate({ env, gitPaths });
     assert.equal(removed.restored, old.replace(/\\/g, '/'));
     assert.equal(hooksPath('global', gitPaths), old.replace(/\\/g, '/'));
+  }
+});
+
+// The phase-2 review of the gates, the config and the install, round 6 (2026-12-25), findings 2 and 4: an install asked `git config --global`, in
+// place, which reads one of the four files a machine names its hooks folder in. A folder the system's file named, or ~/.config/git/config
+// beside a ~/.gitconfig, was replaced and recorded nowhere, so its hooks ran in no repository; and run again in a repository a conditional
+// include covers, the install recorded that one's folder over the machine's. One reading answers the install, the uninstall and doctor now:
+// the folder git runs in a repository that sets none (ADR-0112, amended). A file ~/.gitconfig includes is the test before this one.
+test('the hooks folder git runs is the one an install records and an uninstall gives back, whichever of the machine\'s files names it', () => {
+  requireGit('the files a machine names its hooks folder in');
+  const project = makeProject();
+  const gate = path.join(KIT_ROOT, 'githooks');
+  for (const named of ['home', 'xdg', 'system']) {
+    const { dir, env } = machine({ settings: {} });
+    const at = (...names) => path.join(dir, ...names).split(path.sep).join('/');
+    const [theirs, works] = ['theirs', 'works'].map((name) => { writeText(path.join(dir, name, 'pre-commit'), '#!/bin/sh\n# husky\n'); return at(name); });
+    const files = { system: at('system.gitconfig'), xdg: at('home', '.config', 'git', 'config'), home: at('home', '.gitconfig') };
+    const work = path.join(dir, 'work');
+    fs.mkdirSync(work);
+    const folder = (value) => `[core]\n\thooksPath = ${value}\n`;
+    writeText(at('works.gitconfig'), folder(works));
+    writeText(files.system, '');
+    writeText(files.home, `${named === 'home' ? folder(theirs) : ''}[includeIf "gitdir:${fs.realpathSync.native(work).split(path.sep).join('/')}/"]\n\tpath = ${at('works.gitconfig')}\n[user]\n\tname = a\n`);
+    if (named !== 'home') writeText(files[named], folder(theirs));
+    const gitPaths = { cwd: dir, env: { ...process.env, HOME: at('home'), GIT_CONFIG_SYSTEM: files.system, GIT_CONFIG_NOSYSTEM: '0' } };
+    const git = (cwd, ...args) => spawnSync('git', args, { cwd, env: gitPaths.env, encoding: 'utf8', windowsHide: true }).stdout.trim();
+    git(work, ...fixtureInitArgs());
+    const runs = git(dir, 'config', 'core.hooksPath');
+    requireCapability(named !== 'system' || runs === theirs, 'GIT-CONFIG-SYSTEM', 'this git is older than 2.32 and does not read GIT_CONFIG_SYSTEM, so no system file can be made for it');
+    assert.deepEqual([runs, git(work, 'config', 'core.hooksPath')], [theirs, works], `${named}: the premise: git runs the folder, and in the repository the conditional include covers that one's`);
+    const recorded = () => [git(dir, 'config', '--global', '--get', 'fetchproof.previousHooksPath'), readJson(env.FETCHPROOF_INSTALL_STATE).previousHooksPath];
+    const doctor = (root, name) => find(gateHealth(root, { env, gitPaths, record: false }), name)?.detail;
+    assert.equal(installCommitGate({ kitHome: KIT_ROOT, env, gitPaths, cwd: work, dryRun: true }).previous, theirs, named);
+    for (const cwd of [dir, work]) {
+      const done = installCommitGate({ kitHome: KIT_ROOT, env, gitPaths, cwd });
+      assert.equal(done.ok, true, done.reason);
+      assert.deepEqual(recorded(), [theirs, theirs], `${named}, installed in ${path.basename(cwd)}`);
+      // Below the gate's line the conditional include still wins in its own repository, and the install says which file does it.
+      assert.equal(done.displaced?.file, named === 'home' && cwd === work ? at('works.gitconfig') : undefined, `${named}, installed in ${path.basename(cwd)}`);
+    }
+    if (named === 'home') {
+      assert.equal(doctor(work, 'gate-hooks-path'), `effective core.hooksPath here is ${works}, not the machine-wide ${gate} - ${at('works.gitconfig')} sets it for this repository, where the gate does not run, and an install does not change that`);
+    }
+    assert.equal(git(dir, 'config', 'core.hooksPath'), gate);
+    // As an older kit left it: the gate installed, and the folder recorded nowhere. Doctor says so, and the next install mends it.
+    if (named === 'xdg') {
+      assert.equal(doctor(project, 'gate-hand-on'), undefined);
+      git(dir, 'config', '--global', '--unset', 'fetchproof.previousHooksPath');
+      writeText(env.FETCHPROOF_INSTALL_STATE, JSON.stringify({ kitHome: KIT_ROOT, hooksPath: gate, previousHooksPath: null }));
+      assert.equal(doctor(project, 'gate-hand-on'), `git's config names ${theirs} beside the gate, and no install recorded it - its hooks run in no repository`);
+      assert.equal(installCommitGate({ kitHome: KIT_ROOT, env, gitPaths, cwd: work }).ok, true);
+      assert.deepEqual(recorded(), [theirs, theirs], "over an older kit's install");
+    }
+    assert.equal(removeCommitGate({ kitHome: KIT_ROOT, env, gitPaths: { ...gitPaths, cwd: work } }).restored, theirs, named);
+    assert.deepEqual([git(dir, 'config', 'core.hooksPath'), git(dir, 'config', '--file', files.home, '--get', 'core.hooksPath')], [theirs, named === 'home' ? theirs : ''],
+      `${named}: git runs the folder again, and the file that names it is the one that did`);
+  }
+}, { periods: 3 });
+
+// The same review, finding 18: a file included below the [core] section an install writes in is read after its line, so git ran the folder that
+// file names; the install said "installed", doctor's fix was that install, and an uninstall left the gate's line there for good. The install and
+// its preview refuse, in words that name both files and the one step, which doctor gives as its fix, and the uninstall finds the line wherever it
+// stands (ADR-0112, amended).
+test('an install refuses where a file included below its own line names another hooks folder, and the step it names ends that', () => {
+  requireGit("the order of git's include and [core] sections");
+  const { dir, env } = machine({ settings: {} });
+  const at = (...names) => path.join(dir, ...names).split(path.sep).join('/');
+  const file = at('gitconfig');
+  const gitPaths = { cwd: dir, env: { ...process.env, GIT_CONFIG_GLOBAL: file, GIT_CONFIG_NOSYSTEM: '1' } };
+  writeText(path.join(dir, 'theirs', 'pre-commit'), '#!/bin/sh\n# husky\n');
+  writeText(at('included'), `[core]\n\thooksPath = ${at('theirs')}\n`);
+  const [core, include] = ['[core]\n\tautocrlf = false\n', `[include]\n\tpath = ${at('included')}\n`];
+  const own = () => spawnSync('git', ['config', '--file', file, '--get', 'core.hooksPath'], { env: gitPaths.env, encoding: 'utf8' }).stdout.trim();
+  writeText(file, core + include);
+  const step = `${at('included')} sets core.hooksPath to ${at('theirs')}, and ${file} includes that file below its [core] section, so git runs that folder whatever is set there: `
+    + 'move the [include] above [core] and run the install again, which records the folder and hands on to it';
+  for (const dryRun of [true, false]) {
+    const refused = installCommitGate({ kitHome: KIT_ROOT, env, gitPaths, cwd: dir, dryRun });
+    assert.deepEqual([refused.ok, refused.reason], [false, `${step} - the commit gate was not installed`], `dryRun=${dryRun}`);
+    assert.deepEqual([readText(file), fs.existsSync(env.FETCHPROOF_INSTALL_STATE)], [core + include, false]);
+  }
+  assert.equal(find(gateHealth(makeProject(), { env, gitPaths, record: false }), 'gate-commit').fix, step);
+  writeText(file, include + core);
+  assert.equal(installCommitGate({ kitHome: KIT_ROOT, env, gitPaths, cwd: dir }).ok, true);
+  assert.equal(previousHooksPath(gitPaths), at('theirs'));
+  // An older kit's gate under such a folder.
+  writeText(file, `[core]\n\thooksPath = ${path.join(KIT_ROOT, 'githooks').split(path.sep).join('/')}\n${include}`);
+  const removed = removeCommitGate({ kitHome: KIT_ROOT, env, gitPaths });
+  assert.deepEqual([removed.ok, removed.restored, own()], [true, at('theirs'), '']);
+});
+
+// The same review, finding 11: core.hooksPath was written before the kit's record of the folder it replaces, and a record git refused was not
+// seen, so a run that stopped between the two left the operator's folder named nowhere. The record goes first, and what git refuses leaves
+// both as they were (ADR-0112, amended).
+test('an install git stops halfway leaves the operator\'s hooks folder running, and says so', () => {
+  requireGit("git's own refusal of a write");
+  for (const key of ['fetchproof.previousHooksPath', 'core.hooksPath']) {
+    const { dir, env } = machine();
+    const gitPaths = { cwd: dir, env: { ...process.env, GIT_CONFIG_GLOBAL: path.join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' } };
+    writeText(gitPaths.env.GIT_CONFIG_GLOBAL, '[core]\n\thooksPath = /opt/myhooks\n');
+    const { execFileSync } = childProcess;
+    childProcess.execFileSync = (exe, args, options) => {
+      if (args.includes('--global') && args.at(-2) === key) throw Object.assign(new Error('refused'), { status: 4, stderr: 'error: could not write config file' });
+      return execFileSync(exe, args, options);
+    };
+    syncBuiltinESMExports();
+    let result;
+    try { result = installCommitGate({ kitHome: KIT_ROOT, env, gitPaths, cwd: dir }); } finally { childProcess.execFileSync = execFileSync; syncBuiltinESMExports(); }
+    assert.deepEqual([result.ok, result.reason], [false, 'git config --global failed: error: could not write config file'], key);
+    assert.deepEqual([hooksPath('global', gitPaths), previousHooksPath(gitPaths), fs.existsSync(env.FETCHPROOF_INSTALL_STATE)], ['/opt/myhooks', null, false], key);
   }
 });
 
@@ -686,6 +797,14 @@ test('in a folder that is no project doctor names no blocker of a project\'s, wr
   assert.equal(find(project, 'gate-local-override').fix, 'git config --local --unset core.hooksPath');
   assert.equal(find(project, 'handoff-ledger-missing').severity, 'fail');
   assert.match(readText(resolve(root, PATHS.overrides)) ?? '', /local-hooks-path/);
+  // One with an AGENTS.md of its own keeps it, and is known by the .gitignore new-project wrote: READY was said of such a clone with no
+  // corpus (the phase-2 review of the install, 2026-12-25, finding 23). One of its own alone makes no project.
+  fs.rmSync(path.join(root, 'research'), { recursive: true });
+  writeText(path.join(root, 'AGENTS.md'), '# Rules of ours\n');
+  writeText(path.join(root, '.gitignore'), 'node_modules/\n');
+  assert.deepEqual(ask().map((f) => f.severity), ['info', 'info']);
+  fs.appendFileSync(path.join(root, '.gitignore'), fs.readFileSync(path.join(KIT_ROOT, 'template', '.gitignore'), 'utf8').replaceAll('\n', '\r\n'));
+  assert.equal(find(ask(), 'handoff-ledger-missing').severity, 'fail');
 });
 
 // The phase-2 review of the tests and harness, round 8, 2026-12-24, finding 3: doctor asked git about the project with the
@@ -1075,8 +1194,8 @@ test("the installer takes out the kit's own edit hook alone, wherever it is regi
   for (const [label, act] of [['a dry run', () => installEditGate({ kitHome: KIT_ROOT, env, dryRun: true })], ['the install', () => installEditGate({ kitHome: KIT_ROOT, env })]]) {
     const result = act();
     assert.equal(result.ok, true, result.reason);
-    assert.equal(result.note, `replaced 2 registration(s) of the kit's hook at another path, or at a name it no longer has: ${elsewhere}, ${gone}`, label);
-    assert.ok(result.left.startsWith(`left 1 registration(s) of a hook that has the gate's name and is not known for the kit's: ${own} - `) && result.left.endsWith(`take it out of ${settingsFile}`), `${label}: ${result.left}`);
+    assert.equal(result.note, `replaced 2 registration(s) of the kit's hook at another path, at a name it no longer has, or run otherwise than the kit runs it: ${elsewhere}, ${gone}`, label);
+    assert.ok(result.left.startsWith(`left 1 registration(s) that name the gate's hook and are not known for the kit's: ${own} - `) && result.left.endsWith(`take it out of ${settingsFile}`), `${label}: ${result.left}`);
   }
   assert.deepEqual(entries().slice(0, 2), theirs);
   assert.equal(entries().length, 3);
@@ -1090,7 +1209,7 @@ test("the installer takes out the kit's own edit hook alone, wherever it is regi
   assert.deepEqual([removed.removed, removed.left.includes(own), entries()], [1, true, theirs]);
   // And the command prints both, installing and uninstalling.
   only([...theirs, { matcher: MATCHER, hooks: [run(`node "${elsewhere}"`)] }]);
-  const left = "\\n {2}left 1 registration\\(s\\) of a hook that has the gate's name";
+  const left = "\\n {2}left 1 registration\\(s\\) that name the gate's hook";
   for (const [flag, before] of [['--edit-only', "\\n {2}replaced 1 registration\\(s\\) of the kit's hook at another path.*"], ['--uninstall', 'edit gate: would remove 1 registration\\(s\\)']]) {
     const cli = spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'install-hooks.mjs'), flag, '--dry-run'], {
       cwd: dir, env: { ...env, HOME: dir, USERPROFILE: dir, FETCHPROOF_HOME: KIT_ROOT, GIT_CONFIG_GLOBAL: path.join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' }, encoding: 'utf8', timeout: 60_000, windowsHide: true,
@@ -1169,12 +1288,121 @@ test('the shapes the installer does walk still install, and the operator keeps t
   assert.equal(settingsState({ env, kitHome: KIT_ROOT }), 'current');
 });
 
+// And each backup beside it, an older kit's too, is no more open than the file: those kits made them readable by every account, and the
+// file's `env` can hold a key (the phase-2 review of the gates, the config and the install, round 6, 2026-12-25, finding 7; ADR-0303, amended).
 test('a backup is written before the settings file is changed', () => {
   const { env, settingsFile } = machine({ settings: { model: 'keep-me' } });
+  const older = `${settingsFile}.bak-2026-01-01`;
+  writeText(older, '{"model":"older"}');
+  fs.chmodSync(older, 0o644);
+  fs.chmodSync(settingsFile, 0o600);
   installEditGate({ kitHome: KIT_ROOT, env });
-  const backups = fs.readdirSync(path.dirname(settingsFile)).filter((n) => n.includes('settings.json.bak-'));
-  assert.equal(backups.length, 1);
-  assert.match(readText(path.join(path.dirname(settingsFile), backups[0])), /keep-me/);
+  const backups = fs.readdirSync(path.dirname(settingsFile)).filter((n) => n.includes('settings.json.bak-')).map((n) => path.join(path.dirname(settingsFile), n));
+  assert.deepEqual([backups.length, backups.includes(older), readText(older)], [2, true, '{"model":"older"}']);
+  assert.match(readText(backups.find((n) => n !== older)), /keep-me/);
+  if (process.platform !== 'win32') assert.deepEqual(backups.map((n) => fs.statSync(n).mode & 0o777), [0o600, 0o600]);
+});
+
+// The same review, findings 9, 17 and 27: a settings file or an install record saved in a Windows code page was written back with its letters
+// lost, in the backup too; one saved as UTF-16 was called broken JSON; and one this account may not write was found out halfway, its preview
+// having promised the install. Each is refused by one rule now, before anything is written, by the preview as by the run (ADR-0303, amended).
+test('a settings file or install record the kit could not write back whole is refused before anything is written, a dry run too', () => {
+  requireGit('the commit gate, whose install writes the record');
+  const hook = { type: 'command', command: `node "${path.join(KIT_ROOT, 'hooks', 'edit-gate.mjs')}"` };
+  const text = JSON.stringify({ note: 'caf\u00e9', hooks: { PreToolUse: [{ matcher: MATCHER, hooks: [hook] }] } });
+  for (const [what, put, words] of [
+    ['UTF-16', (file) => fs.writeFileSync(file, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')])), / is saved as UTF-16, and the kit reads and writes UTF-8\. Nothing was written to it; save it as UTF-8, then run again\./],
+    ['a Windows code page', (file) => fs.writeFileSync(file, Buffer.from(text, 'latin1')), / is not UTF-8 text at line 1, and the kit reads and writes UTF-8\. Nothing was written to it; save it as UTF-8, then run again\./],
+    ['read-only', (file) => { fs.writeFileSync(file, text); fs.chmodSync(file, 0o444); }, / cannot be written \((?:EPERM|EACCES)\)\. Nothing was written to it; let this account write it and its folder, then run again\./],
+  ]) {
+    const { dir, env, settingsFile } = machine();
+    const record = env.FETCHPROOF_INSTALL_STATE;
+    const gitPaths = { cwd: dir, env: { ...process.env, GIT_CONFIG_GLOBAL: path.join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' } };
+    writeText(gitPaths.env.GIT_CONFIG_GLOBAL, `[core]\n\thooksPath = ${path.join(KIT_ROOT, 'githooks').split(path.sep).join('/')}\n`);
+    // Not the config's own snapshot, which each reading of it brings up to date (#370).
+    const shown = () => fs.readdirSync(dir).filter((name) => !name.endsWith('.last-good')).sort().map((name) => [name, fs.readFileSync(path.join(dir, name), 'latin1')]);
+    try {
+      for (const file of [settingsFile, record]) put(file);
+      let writable = what !== 'read-only';
+      if (!writable) try { fs.closeSync(fs.openSync(record, 'r+')); writable = true; } catch { /* as it should be */ }
+      requireCapability(writable === (what !== 'read-only'), 'READ-ONLY-WRITTEN', 'this account writes a read-only file (root on POSIX), so a file it may not write cannot be made');
+      const before = shown();
+      for (const [act, run] of [['install the edit gate', installEditGate], ['remove the edit gate', removeEditGate], ['install the commit gate', installCommitGate], ['remove the commit gate', removeCommitGate]]) {
+        for (const dryRun of [true, false]) {
+          const refused = run({ kitHome: KIT_ROOT, env, gitPaths, cwd: dir, dryRun });
+          assert.equal(refused.ok, false, `${what}, ${act}, dry run ${dryRun}: ${JSON.stringify(refused)}`);
+          assert.match(refused.reason, words, `${what}, ${act}, dry run ${dryRun}`);
+          assert.deepEqual(shown(), before, `${what}, ${act}, dry run ${dryRun}: a file was written`);
+        }
+      }
+    } finally { for (const file of [settingsFile, record]) fs.chmodSync(file, 0o644); }
+  }
+  // An uninstall that finds no hook of the kit's in the file has nothing to write there, so it asks for nothing.
+  const { env, settingsFile } = machine();
+  const theirs = Buffer.from('{"note":"caf\u00e9"}', 'latin1');
+  fs.writeFileSync(settingsFile, theirs);
+  assert.deepEqual([removeEditGate({ kitHome: KIT_ROOT, env }).ok, fs.readFileSync(settingsFile)], [true, theirs]);
+});
+
+// The same review, findings 3, 12 and 21: where the settings file is a link, a folder it leads into that is away ended the install in Node's stack
+// after the commit gate was set, and an uninstall that left nothing in the file removed the link, and the file it names kept the hook. A link to a
+// file that is only not made yet is written through, as before (ADR-0303, amended).
+test('a linked settings file is refused where the folder it leads into is away, written through where only the file is, and an uninstall keeps the link', () => {
+  const { dir, env, settingsFile } = machine();
+  const there = path.join(dir, 'dotfiles', 'settings.json');
+  requireSymlink(there, settingsFile, 'a settings file that is a link');
+  const words = `${settingsFile} is a link to ${there}, whose folder is not there. Nothing was written to it; bring that folder back, or point the link at the file, then run again.`;
+  for (const run of [installEditGate, removeEditGate]) {
+    for (const dryRun of [true, false]) {
+      const refused = run({ kitHome: KIT_ROOT, env, dryRun });
+      assert.deepEqual([refused.ok, refused.reason], [false, words], `${run.name}, dry run ${dryRun}`);
+    }
+  }
+  fs.mkdirSync(path.dirname(there));
+  assert.equal(installEditGate({ kitHome: KIT_ROOT, env, dryRun: true }).ok, true);
+  const installed = installEditGate({ kitHome: KIT_ROOT, env });
+  assert.equal(installed.ok, true, installed.reason);
+  assert.equal(readJson(there).hooks.PreToolUse.length, 1);
+  assert.equal(removeEditGate({ kitHome: KIT_ROOT, env }).removed, 1);
+  assert.deepEqual([fs.lstatSync(settingsFile).isSymbolicLink(), readJson(there)], [true, {}]);
+});
+
+// The same review, findings 10 and 16. A guard of the operator's own that is given the gate's hook was taken for the gate's registration: the
+// install put its own in its place, the uninstall took it out, and doctor passed it. And a kit whose folder was moved left its registration
+// behind: a second one beside the new kit's, which on a fail-closed machine blocked every edit while doctor said pass. The record names the
+// home the kit had, and a folder of the kit's name before it was Fetchproof counts too; one no record knows is left, and doctor names it
+// (ADR-0063, amended).
+test('an install leaves a guard that is given the gate\'s hook, and replaces the registration of a kit whose folder was moved', () => {
+  const { dir, env, settingsFile } = machine();
+  const run = (command) => ({ type: 'command', command });
+  const own = `node "${path.join(KIT_ROOT, EDIT_GATE_HOOK)}"`;
+  const guard = run(`node "${path.join(dir, 'guard.mjs')}" --protect "${path.join(KIT_ROOT, EDIT_GATE_HOOK)}"`);
+  const only = (...hooks) => writeText(settingsFile, JSON.stringify({ hooks: { PreToolUse: [{ matcher: MATCHER, hooks }] } }));
+  const commands = () => readJson(settingsFile).hooks.PreToolUse.flatMap((entry) => entry.hooks.map((hook) => hook.command));
+  const project = makeProject();
+  const edits = () => gateHealth(project, { env, gitPaths: { env: { ...process.env, GIT_CONFIG_GLOBAL: path.join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' } }, record: false })
+    .filter((finding) => finding.name === 'gate-edit').map((finding) => [finding.severity, finding.detail]);
+  only(guard);
+  assert.equal(settingsState({ env, kitHome: KIT_ROOT }), 'none');
+  const installed = installEditGate({ kitHome: KIT_ROOT, env });
+  assert.deepEqual([commands(), installed.note], [[guard.command, own], '']);
+  assert.ok(installed.left.includes(path.join(dir, 'guard.mjs')), installed.left);
+  removeEditGate({ kitHome: KIT_ROOT, env });
+  assert.deepEqual(commands(), [guard.command], "the uninstall took out the operator's own");
+
+  const before = path.join(dir, 'before', 'evidence-kit');
+  for (const [record, left, home = before] of [[{ kitHome: before }, false], [{ hooksPath: path.join(before, 'githooks') }, false], [{}, false, path.join(dir, 'before', 'research-kit')], [{}, true]]) {
+    writeText(env.FETCHPROOF_INSTALL_STATE, JSON.stringify(record));
+    const old = run(`node "${path.join(home, EDIT_GATE_HOOK)}"`);
+    only(old);
+    const result = installEditGate({ kitHome: KIT_ROOT, env });
+    assert.deepEqual(commands(), left ? [old.command, own] : [own], `${home}, ${JSON.stringify(record)}`);
+    assert.equal(result.note.includes(home), !left, result.note);
+  }
+  const [, gone] = edits();
+  assert.deepEqual(gone, ['fail', `${settingsFile} registers ${path.join(before, EDIT_GATE_HOOK)}, which is not there: it fails at every edit, and with onFailure "block" it blocks each one`]);
+  only(run(own));
+  assert.equal(edits().length, 1);
 });
 
 test('--dry-run writes nothing and says what it would do', () => {
@@ -1309,6 +1537,22 @@ test('a settings file another program will not let the installer read is neither
   assert.deepEqual(readJson(settingsFile).hooks.PreToolUse.map((entry) => entry.matcher), ['Bash', MATCHER]);
 });
 
+// The same review, finding 32: `"disableAllHooks": true` in the settings file turns every hook in it off, and doctor passed the gate's
+// registration there. It warns, and an install says so in its own line (ADR-0063, amended).
+test('a settings file that turns every hook off is said by the install, and is no pass in doctor', () => {
+  const { dir, env, settingsFile } = machine({ settings: { disableAllHooks: true } });
+  const off = `${settingsFile} sets "disableAllHooks": true, which turns every hook in it off, the gate's too`;
+  const doctor = () => find(gateHealth(makeProject(), { env, gitPaths: { env: { ...process.env, GIT_CONFIG_GLOBAL: path.join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' } }, record: false }), 'gate-edit');
+  assert.deepEqual([true, false].map((dryRun) => installEditGate({ kitHome: KIT_ROOT, env, dryRun }).off), [off, off]);
+  const hooks = { PreToolUse: [{ matcher: MATCHER, hooks: [{ type: 'command', command: `node "${path.join(KIT_HOME, EDIT_GATE_HOOK)}"` }] }] };
+  writeText(settingsFile, JSON.stringify({ disableAllHooks: true, hooks }));
+  const { severity, detail, fix } = doctor();
+  assert.deepEqual([severity, detail, fix], ['warn', `${off}: no edit is judged`, `take "disableAllHooks" out of ${settingsFile}`]);
+  writeText(settingsFile, JSON.stringify({ disableAllHooks: false, hooks }));
+  assert.equal(doctor().severity, 'pass');
+  assert.equal(installEditGate({ kitHome: KIT_ROOT, env, dryRun: true }).off, '');
+});
+
 test('gateHealth reports the edit gate in three states', () => {
   assert.equal(editGateState(null), 'none');
   assert.equal(editGateState({}), 'none');
@@ -1427,11 +1671,13 @@ test('doctor shows the edit hook\'s failure fields, and warns when they are not 
 });
 
 // The review from six points of view (2026-12-24), F-1 (ADR-0298): where editGate.approve is on, Claude Code does not ask before an edit
-// the gate has no objection to, so doctor says that it is, or why it approves nothing.
+// the gate has no objection to, so doctor says that it is, or why it approves nothing. With no gate registered it approves nothing, and
+// doctor said it did beside "not registered" (the phase-2 review of the gates, the config and the install, round 6, 2026-12-25, finding 39).
 test('doctor says when the edit gate approves edits, and when a config that says so approves nothing', () => {
   const root = makeProject();
-  const line = (config, change = () => ({})) => {
-    const m = machine({ config });
+  const registered = { hooks: { PreToolUse: [{ matcher: MATCHER, hooks: [{ type: 'command', command: `node "${path.join(KIT_HOME, EDIT_GATE_HOOK)}"` }] }] } };
+  const line = (config, change = () => ({}), settings = registered) => {
+    const m = machine({ config, settings });
     const env = { ...m.env, FETCHPROOF_HOME: path.join(m.dir, 'fetchproof'), GIT_CONFIG_GLOBAL: path.join(m.dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1', ...change(m) };
     return find(gateHealth(root, { env, gitPaths: { env, cwd: root }, record: false }), 'gate-edit-approve') ?? null;
   };
@@ -1440,6 +1686,7 @@ test('doctor says when the edit gate approves edits, and when a config that says
   assert.match(on.detail, /^editGate\.approve is on: Claude Code does not ask before an edit the gate has no objection to, below the folder it works in or in a git repository, but for a file that decides permissions or the gates/);
   assert.deepEqual([line({}), line({ editGate: { approve: false } }), line({ editGate: { approve: 'true' } })], [null, null, null]);
   const nothing = 'editGate.approve is on and approves nothing: ';
+  assert.equal(line({ editGate: { approve: true } }, undefined, {}).detail, `${nothing}no edit gate of this kit is registered`);
   assert.equal(line({ editGate: { approve: true, mode: 'off' } }).detail, `${nothing}editGate.mode is off`);
   // The config beside the kit alone: a project's settings can set the environment, which names any other.
   const own = path.join(root, 'fp.json');
@@ -1824,10 +2071,12 @@ test('deploy MIRRORS: a file the source no longer ships is removed from the depl
 
 // Found 2026-09-29 (Arena break test): `install --dry-run` on a machine with no prior install
 // said "would prune" three retired files that were not there, and never named a stale file a
-// real deploy's mirror would remove. A preview names what the deploy would actually do.
+// real deploy's mirror would remove. A preview names what the deploy would actually do. The three
+// went whatever they held, though no version of the kit was ever committed with a file at those
+// names: one of the operator's own there was removed as a file the kit wrote (the phase-2 review
+// of the install, 2026-12-25, finding 13).
 test('deploy --dry-run names exactly what a real deploy would prune, and nothing else', async () => {
   const { deploy } = await import('../lib/installer.mjs');
-  const { RETIRED_KIT_FILES } = await import('../lib/machine.mjs');
   const source = tempDir('fetchproof-src-');
   writeText(path.join(source, 'lib', 'core.mjs'), 'export const a = 1;\n');
   const env = { ...process.env, FETCHPROOF_INSTALL_STATE: path.join(tempDir(), 'install.json') };
@@ -1838,12 +2087,14 @@ test('deploy --dry-run names exactly what a real deploy would prune, and nothing
 
   const stale = tempDir('fetchproof-dst-');
   await installEarlier(stale, { 'lib/gone.mjs': 'old\n' }, env);
-  writeText(path.join(stale, ...RETIRED_KIT_FILES[0].split('/')), 'retired\n');
+  const mine = path.join(stale, 'lib', 'cli.mjs');
+  writeText(mine, 'my own\n');
   const preview = deploy({ from: source, kitHome: stale, env, dryRun: true }).prune.sort();
   assert.ok(fs.existsSync(path.join(stale, 'lib', 'gone.mjs')), 'a dry run removes nothing');
   const real = deploy({ from: source, kitHome: stale, env }).pruned.sort();
   assert.deepEqual(preview, real, 'the preview and the deploy disagree about what is pruned');
-  assert.ok(real.includes('lib/gone.mjs') && real.includes(RETIRED_KIT_FILES[0]), `${real}`);
+  assert.ok(real.includes('lib/gone.mjs') && !real.includes('lib/cli.mjs'), `${real}`);
+  assert.equal(fs.readFileSync(mine, 'utf8'), 'my own\n');
 });
 
 // Found 2026-10-01 (break-test, PR #182): the mirror removes whatever the kit does not ship, and
@@ -2123,12 +2374,31 @@ test('doctor inside a bound project compares the project\'s copy and names it wh
     assert.match(found.fix, fix);
   }
 
+  // One reached through a link, where an install writes nothing, is no stale one either (the phase-2 review of the install, 2026-12-25,
+  // finding 1); with this tree's text there is nothing to say of it.
+  const elsewhere = path.join(project, '.agents', 'research-first');
+  const linkIn = (folder) => fs.symlinkSync(elsewhere, path.join(folder, 'research-first'), process.platform === 'win32' ? 'junction' : 'dir');
+  fs.rmSync(path.join(skills, 'research-first'), { recursive: true });
+  writeText(path.join(elsewhere, 'SKILL.md'), 'another version\n');
+  linkIn(skills);
+  const other = ask();
+  assert.equal(other.severity, 'warn');
+  assert.match(other.detail, /is reached through a link, where an install writes nothing, and differs from this tree/);
+  assert.match(other.fix, /^to take the kit's, remove the link, then .+install\.mjs.* --into \.$/);
+  writeText(path.join(elsewhere, 'SKILL.md'), readText(path.join(KIT_ROOT, 'skill', 'SKILL.md')));
+  const skillsWith = (root) => {
+    writeText(path.join(dir, 'fetchproof.config.json'), JSON.stringify({ skillRoots: [root] }));
+    return runDoctor(project, { env: gitEnv, gitPaths: { env: gitEnv }, probe: READY, record: false }).findings.filter((x) => x.name === 'skill');
+  };
+  const linked = path.join(dir, 'linked');
+  fs.mkdirSync(linked);
+  linkIn(linked);
+  assert.deepEqual(skillsWith(linked).map((x) => [x.severity, x.detail.startsWith(path.join(linked, 'research-first'))]), [['pass', true], ['pass', false]]);
+
   // An edited personal copy is one an install leaves, not a stale one it would refresh (the review from six points of view, 2026-12-24, F-13).
   const personal = path.join(dir, 'personal');
-  writeText(path.join(dir, 'fetchproof.config.json'), JSON.stringify({ skillRoots: [personal] }));
   writeText(path.join(personal, 'research-first', 'SKILL.md'), '# mine\n');
-  const mine = runDoctor(project, { env: gitEnv, gitPaths: { env: gitEnv }, probe: READY, record: false }).findings
-    .find((x) => x.name === 'skill' && x.detail.startsWith(path.join(personal, 'research-first')));
+  const mine = skillsWith(personal).find((x) => x.detail.startsWith(path.join(personal, 'research-first')));
   assert.equal(mine.severity, 'warn');
   assert.match(mine.detail, /was edited since the kit wrote it, or is not the kit's: an install leaves it as it is/);
   assert.match(mine.fix, /rename or remove .+install\.mjs/);
@@ -2192,6 +2462,12 @@ test('registeredPath reads the path out of a command, quoted or bare', async () 
   // The hook's own path, whatever stands before it, and under a retired name too.
   assert.equal(registeredPath('"C:/Program Files/nodejs/node.exe" "C:/a b/fetchproof/hooks/edit-gate.mjs" --x'), 'C:/a b/fetchproof/hooks/edit-gate.mjs');
   assert.equal(registeredPath(`node '/opt/kit/${RETIRED_EDIT_GATE_HOOKS[0]}'`), `/opt/kit/${RETIRED_EDIT_GATE_HOOKS[0]}`);
+  // Where the command runs it, whatever it is run by, and else the program it is given to (the phase-2 review of the gates, the config and
+  // the install, round 6, 2026-12-25, finding 10; ADR-0063, amended).
+  const hook = '/opt/kit/hooks/edit-gate.mjs';
+  for (const command of [hook, `FOO=1 node ${hook}`, `env FOO=1 /usr/bin/node --no-warnings ${hook}`, `node --import /opt/pre.mjs ${hook}`, `cd /opt && node ${hook}`, `sh -c 'node ${hook}'`, `cmd /c node ${hook}`,
+    `bun run ${hook}`, `exec node ${hook} --x`, `/usr/bin/node-22 ${hook}`]) assert.equal(registeredPath(command), hook, command);
+  for (const command of [`node /opt/guard.mjs --protect ${hook}`, `/opt/guard.mjs ${hook}`, `node --require /opt/pre.cjs /opt/guard.mjs ${hook}`]) assert.match(registeredPath(command), /^\/opt\/guard\.mjs$/, command);
 });
 
 // ---------------------------------------------------------------- the Node this machine runs
@@ -2479,25 +2755,24 @@ test('a Firecrawl status check stopped at its deadline is named so, never "not a
 });
 
 // Fable's review, 2026-12-24, F-24: the kit's config was renamed with the kit, and an upgrade that skipped the CHANGELOG's steps made a
-// builder a collector, and both gates softer than their operator had set them, without a word.
-test('a machine config under the kit\'s old name is named, with the command that sets what it said again', () => {
+// builder a collector, and both gates softer than their operator had set them, without a word. The fix is the rename: a command that set
+// role, posture and mode again was given here, and what it made held none of the other settings and ended this warning (the phase-2 review
+// of the machine config, 2026-12-25, finding 22).
+test('a machine config under the kit\'s old name is named, and the fix is to rename it, whatever it says', () => {
   const { dir, env: given } = machine();
   const env = { ...given, FETCHPROOF_CONFIG: path.join(dir, 'config', 'fetchproof.config.json') };
   const old = path.join(dir, 'config', 'research-kit.config.json');
   const said = () => machineHealth({ env, probe: READY }).filter((f) => f.name === 'machine-config' && f.severity !== 'pass');
   assert.deepEqual(said(), []);
-  for (const [config, again] of [
-    [{ role: 'builder', failOpen: false, editGate: { mode: 'hard-block' } }, /install-hooks\.mjs"? --role builder --fail-closed --mode hard-block$/],
-    [{ role: 'collector' }, /^rename it to /],
-  ]) {
+  for (const config of [{ role: 'builder', failOpen: false, editGate: { mode: 'hard-block' }, evidencePolicy: 'strict' }, { role: 'collector' }]) {
     writeText(old, JSON.stringify(config));
     const [found, ...more] = said();
-    assert.deepEqual([found?.severity, more], ['warn', []]);
+    assert.deepEqual([found?.severity, found?.fix, more], ['warn', `rename it to ${env.FETCHPROOF_CONFIG}`, []]);
     assert.ok(found.detail.startsWith(`${old} is this kit's configuration under its old name, and nothing reads it`), found.detail);
-    assert.match(found.fix, again);
+    assert.doesNotMatch(found.detail, /set its role/);
   }
-  // Renamed, or set again, there is nothing to say.
-  writeText(env.FETCHPROOF_CONFIG, '{}');
+  // Renamed, there is nothing to say.
+  fs.renameSync(old, env.FETCHPROOF_CONFIG);
   assert.deepEqual(said(), []);
 });
 
@@ -2805,7 +3080,8 @@ test('an install state another program will not let the installer read is never 
 // state and in git, and the uninstall left the kit's gate in place. Install, uninstall and deploy refuse it now, dry
 // runs too, naming the file and what it records; nothing is written (ADR-0252, amended 2026-11-13). On the code
 // before, each went through. Round 6 of the phase-2 review of the locks (2026-11-13), F2: the words say what moving the
-// state aside forgets and what it keeps, git's own record of the hooks folder (the test after this one).
+// state aside forgets and what it keeps, git's own record of the hooks folder (the test after this one). It forgets that the skill set was
+// turned off too, which was not said, and the next install wrote all of it (the phase-2 review of the machine config, 2026-12-25, finding 35).
 test('an install state that does not parse is never written back: install, uninstall and deploy refuse it, naming the file', async () => {
   requireGit('the recorded previous hooks folder');
   const { deploy } = await import('../lib/installer.mjs');
@@ -2850,8 +3126,8 @@ test('an install state that does not parse is never written back: install, unins
       const words = result.reason ?? result.refused;
       assert.match(words, problem, `${kind}, ${label}`);
       assert.match(words, /It is the installer's record - the hooks folder the commit gate replaced and hands on to, the projects bound, the skill hashes - /, `${kind}, ${label}`);
-      assert.ok(words.includes('Nothing was written to it; repair it - or move it aside, which forgets the projects bound and the skill hashes it records '
-        + 'and keeps the hooks folder git records itself (git config --global fetchproof.previousHooksPath) - then run again.'), `${kind}, ${label}: ${words}`);
+      assert.ok(words.includes('Nothing was written to it; repair it - or move it aside, which forgets the projects bound and the skill hashes it records, '
+        + 'and a skill set that was turned off (install.mjs --skill-set off turns it off again), and keeps the hooks folder git records itself (git config --global fetchproof.previousHooksPath) - then run again.'), `${kind}, ${label}: ${words}`);
     }
   }
 });
@@ -2887,8 +3163,10 @@ test("an install state moved aside as its refusal offers keeps git's record of t
     assert.equal(removed.ok, true, `${next}: ${removed.reason}`);
     assert.equal(get('core.hooksPath'), '/opt/myhooks', `${next}: the uninstall did not restore the operator's hooks folder`);
     // And the refusal's words say what moving the state aside forgets, and what it keeps.
-    assert.ok((refused.reason ?? '').includes('move it aside, which forgets the projects bound and the skill hashes it records and keeps the hooks '
-      + 'folder git records itself (git config --global fetchproof.previousHooksPath) - then run again.'), `${next}: ${refused.reason}`);
+    for (const words of ['move it aside, which forgets the projects bound and the skill hashes it records, and a skill set that was turned off',
+      'and keeps the hooks folder git records itself (git config --global fetchproof.previousHooksPath) - then run again.']) {
+      assert.ok((refused.reason ?? '').includes(words), `${next}: ${refused.reason}`);
+    }
   }
 });
 
@@ -3008,8 +3286,8 @@ test('install-hooks reports a repository-local core.hooksPath that displaces the
   const home = path.join(tempDir('fp-home-'), 'home');
   fs.mkdirSync(path.join(home, '.agents'), { recursive: true });
   fs.symlinkSync(KIT_ROOT, path.join(home, '.agents', 'fetchproof'), 'junction');
-  const inRepo = () => spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'install-hooks.mjs'), '--git-only', '--dry-run'], {
-    cwd: repo, encoding: 'utf8', timeout: 60_000,
+  const inRepo = (cwd = repo) => spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'install-hooks.mjs'), '--git-only', '--dry-run'], {
+    cwd, encoding: 'utf8', timeout: 60_000,
     env: { ...gitPaths.env, HOME: home, USERPROFILE: home, FETCHPROOF_CONFIG: env.FETCHPROOF_CONFIG, FETCHPROOF_INSTALL_STATE: env.FETCHPROOF_INSTALL_STATE },
   });
   // Where the folder is no project of the kit's there is nothing to gate, and that command turns the repository's own hooks off (with F-89, 2026-12-25).
@@ -3023,6 +3301,11 @@ test('install-hooks reports a repository-local core.hooksPath that displaces the
   assert.match(cli.stderr, /this repository sets core\.hooksPath=\.husky/, `the CLI did not say it: ${cli.stderr}`);
   assert.match(cli.stderr, /displaces/);
   assert.match(cli.stderr, /git config --local --unset core\.hooksPath/, 'the remedy was not named');
+  // Below the project's top too, where git runs the same hooks: neither said there how to gate the project, and doctor said the folder was
+  // none's (the phase-2 review of the machine config, 2026-12-25, finding 34). A record is written in a project's own folder alone.
+  assert.match(inRepo(nested).stderr, /git config --local --unset core\.hooksPath/, 'the remedy was not named below the project\'s top');
+  const below = gateHealth(nested, { env, gitPaths: { ...gitPaths, cwd: nested }, record: true }).find((f) => f.name === 'gate-local-override');
+  assert.deepEqual([below.severity, below.fix, fs.readdirSync(nested)], ['warn', 'git config --local --unset core.hooksPath', []]);
 }, { periods: 2 });
 
 // Found 2026-09-27: with the kit not deployed, install-hooks refused the commit gate but

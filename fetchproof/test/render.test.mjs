@@ -468,8 +468,6 @@ const PRINTED = {
     ["git would read part of the name: ${files.map(printableLine).join(', ')}", WORDS],
   ],
   'lib/installer.mjs': [
-    // Read from a config under the kit's old name as the config is read: a mode the kit has, or the default.
-    ["--mode ${settings.editGate.mode}", KIT],
     ["git cannot read its global config: ${list.message}", WORDS],
     ["git config --global failed: ${set.message}", WORDS, 2],
     ["node \"${path.join(kitHome, ...EDIT_GATE_HOOK.split('/'))}\"", KIT],

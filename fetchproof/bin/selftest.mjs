@@ -185,6 +185,8 @@ const givesGitAConfig = (name) => GIT_CONFIG_NAMES.has(name) || name.startsWith(
 // Git for Windows sends its output where GIT_REDIRECT_STDOUT and GIT_REDIRECT_STDERR say (git(1)): under a shell that sets
 // the second to `2>&1`, against PowerShell's red text for git's stderr, the tests that read git's errors were red (round 7,
 // 2026-12-23, finding 8).
+// CLAUDE_CONFIG_DIR names the folder the kit registers the edit gate in, and a skill root, in place of the home's (ADR-0063, amended):
+// kept, a test wrote the operator's own.
 // A name is judged as Windows reads it - in any letter case - on every platform. There `serpapi_api_key` IS
 // SERPAPI_API_KEY, which `process.env.SERPAPI_API_KEY` reads, and the comparison by exact name kept it: the key reached
 // every test, and the one test that asks for the live collect turned it on, a false red or, with the Firecrawl key
@@ -193,7 +195,7 @@ const givesGitAConfig = (name) => GIT_CONFIG_NAMES.has(name) || name.startsWith(
 // nothing, so the rule is one rule everywhere (ADR-0123, amended 2026-11-13).
 for (const name of Object.keys(process.env)) {
   const asRead = name.toUpperCase();
-  if ((asRead.startsWith('FETCHPROOF_') && !describesTheRun(asRead)) || VENDOR_KEYS.has(asRead) || givesGitAConfig(asRead) || PATHSPEC_SWITCHES.includes(asRead) || asRead.startsWith('GIT_REDIRECT_')) delete process.env[name];
+  if ((asRead.startsWith('FETCHPROOF_') && !describesTheRun(asRead)) || VENDOR_KEYS.has(asRead) || givesGitAConfig(asRead) || PATHSPEC_SWITCHES.includes(asRead) || asRead.startsWith('GIT_REDIRECT_') || asRead === 'CLAUDE_CONFIG_DIR') delete process.env[name];
 }
 // Python is found before the home moves, once, and the tests are given the interpreter's own path (`findPython`).
 // python.org's install manager, what its download page gives Windows, finds the Pythons it installed under

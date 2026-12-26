@@ -107,3 +107,11 @@ a commit (ADR-0214). The edit gate judges the working tree and says `'working-tr
 injects a corpus gets that corpus judged, under the same word. A `not-gated` or `override` verdict
 carries no `judged`. The field is part of the library's verdict object; `bin/gate.mjs --json` prints
 neither it nor `indexNote`. The rest of this record stands.
+
+## Amendment, 2026-12-25 - the index is written out in parts by their length, and to long paths
+
+The phase-2 review of the gates, the config and the install, round 6 (2026-12-25), finding 14. On Windows a healthy
+commit was blocked as "could not materialise the index", oftener since the projects below a gated top level are asked too (ADR-0182).
+`git checkout-index` was given 250 names at a time, which for a project deep below the top passes the 32,767 characters a Windows
+command line holds. And Git for Windows writes no file whose path passes 260 characters unless it is told to, as a copy in the temp folder's
+can. The names go in parts of 8,000 characters now, as the restore commands do, and git is told `core.longpaths=true` for this call.

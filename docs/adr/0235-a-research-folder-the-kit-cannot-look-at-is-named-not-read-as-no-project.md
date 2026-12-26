@@ -1,6 +1,6 @@
 # ADR-0235 — A research/ the kit cannot look at is named, not read as no project: below the top level, in doctor, and in the commands that need a project
 
-- **Date:** 2026-11-09 (amended 2026-12-25, below)
+- **Date:** 2026-11-09 (amended 2026-12-25, twice, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/gate.mjs` (`isProjectBelowTop`, `projectBelowTopState`,
   `stagedProjects`, `isGatedOrRefuse`), `fetchproof/bin/gate.mjs` (`projectsToJudge`, and what
@@ -156,3 +156,10 @@ A folder is a project for doctor (`isProject`) where a gate marker is there or c
 is the one new-project writes: a clone whose `research/` did not travel has no marker, and that is what the handoff check
 is for. Elsewhere each of the two is one line of information, with no record and no command. This narrows ADR-0236's
 decision 1. Rejected: any `research/` folder as the sign, since the name is common.
+
+## Amendment, 2026-12-25, the second - a project with an AGENTS.md of its own is one too
+
+The phase-2 review of the install, 2026-12-25, finding 23. new-project leaves an AGENTS.md that is there, so a clone of such
+a project whose `research/` did not travel had no sign left, and doctor said READY to a builder with no corpus. `isProject`
+also asks for the line that new-project puts in every project's `.gitignore`, `!research/raw/.fetches.jsonl`. The command that
+changes git is given below a project's folder too (ADR-0131, amended that day).

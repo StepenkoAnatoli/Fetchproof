@@ -564,3 +564,10 @@ Consequences:
 Trigger to revisit, added: the system seen naming a link by its own name under a root that is no share - then the look
 is made under every root; a junction to the volume-GUID form of a folder outside the project, on the share's own volume,
 seen in a corpus read from a share - then the folder's listing is asked too.
+
+## Amendment, 2026-12-25 - a skill folder that is itself a link inside the project is not written
+
+The phase-2 review of the install, 2026-12-25, finding 1; the trigger the second amendment of 2026-11-15 added has fired.
+`install.mjs --skill-set off` emptied a project's own skill folder, which its `.claude/skills` linked to and which held the
+kit's text. An install writes and removes nothing through such a link now, and names the skill (ADR-0305, amended that day).
+One that leads out of the project is refused as before.

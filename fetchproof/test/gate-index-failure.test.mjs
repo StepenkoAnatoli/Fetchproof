@@ -95,7 +95,7 @@ test('index materialisation does not put every tracked path in one argv', () => 
     const batches = [];
     const run = (args) => {
       if (args[0] === 'ls-files') return many.join('\0');
-      if (args[0] === 'checkout-index') {
+      if (args.includes('checkout-index')) {
         batches.push(args.filter((a) => a.startsWith('research/')).length);
         return '';
       }

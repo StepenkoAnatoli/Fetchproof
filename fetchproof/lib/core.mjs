@@ -503,7 +503,7 @@ export function leadsOut(root, abs, { realRoot = null } = {}) {
  * reads as a folder that the system resolves elsewhere among them: a junction whose target is spelled in the volume-GUID
  * form, which Node takes for a mount point and reads as a plain folder (C70-F1).
  */
-function nearestLink(top, at) {
+export function nearestLink(top, at) {
   for (let probe = at; probe !== top && isInside(top, probe); probe = path.dirname(probe)) {
     try { if (fs.lstatSync(probe).isSymbolicLink() || resolvedElsewhere(probe)) return probe; } catch { /* not on disk, or not to be looked at */ }
   }
@@ -682,7 +682,8 @@ export function looksBinary(data) {
  * `line` the first such, 0 for a mark. Decoded as UTF-8 whatever it held, a table saved by PowerShell's `Out-File` was written
  * back with the next row, every letter past ASCII replaced for good; and a file that was one contract as UTF-8 and another to
  * every editor passed the gate (Fable's review, 2026-12-24, F-20 and F-45; ADR-0302). A UTF-8 mark is read, as before. Not for
- * a log the kit appends to: a power loss leaves NULs at a ledger's end, which `doctor --fix-arity` has to read.
+ * a log the kit appends to: a power loss leaves NULs at a ledger's end, which `doctor --fix-arity` has to read. `lossy` is such bytes
+ * read as UTF-8 all the same, for a reader that writes nothing (`readMachineFile`).
  */
 export function readDocumentState(p, options = {}) {
   const state = readFileState(p, { ...options, bytes: true });
@@ -692,11 +693,12 @@ export function readDocumentState(p, options = {}) {
   const text = (part) => { const read = part.toString('utf8'); return part.includes(0) || !Buffer.from(read, 'utf8').equals(part) ? null : read; };
   const whole = text(bytes);
   if (whole !== null) return { text: whole, size };
-  if ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff)) return { unreadable: 'is saved as UTF-16', encoding: true, line: 0 };
+  const lossy = bytes.toString('utf8');
+  if ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff)) return { unreadable: 'is saved as UTF-16', encoding: true, line: 0, lossy };
   let line = 1;
   for (let from = 0; ; line += 1) {
     const end = bytes.indexOf(0x0a, from);
-    if (end < 0 || text(bytes.subarray(from, end)) === null) return { unreadable: `is not UTF-8 text at line ${line}`, encoding: true, line };
+    if (end < 0 || text(bytes.subarray(from, end)) === null) return { unreadable: `is not UTF-8 text at line ${line}`, encoding: true, line, lossy };
     from = end + 1;
   }
 }
@@ -707,6 +709,50 @@ export function readDocument(p, absent = null) {
   if (state.text !== undefined) return state.text;
   if (state.absent) return absent;
   throw fileUnreadable(p, state);
+}
+
+/** The file a write at `p` makes or changes: what a link there names, there or not, through every further link; else `p` itself. */
+export function linkedTo(p) {
+  let at = path.resolve(p);
+  for (let links = 0; links < 40; links += 1) {
+    try { at = path.resolve(fs.realpathSync(path.dirname(at)), fs.readlinkSync(at)); } catch { break; }
+  }
+  return at;
+}
+
+/**
+ * A JSON file of this machine's own that the kit reads and writes back whole - its config, the install record, the runtime's
+ * settings - read once: `text`, null for none, and `refusal`, the `FILE_UNREADABLE` that a writer of it gives before a run writes
+ * anything, its preview too, or null. One rule for the three (the phase-2 review of the gates, the config and the install, round 6,
+ * 2026-12-25, findings 3, 9, 17, 21 and 27; ADR-0303, amended). Refused is a file that cannot be read, or whose bytes are not UTF-8 text, as a
+ * document's are (`readDocumentState`): written back, each other byte was lost, in the backup too. A link to a file whose folder
+ * is not there: read as no config, the save laid a new one over the link, and a strict, fail-closed builder was a fail-open collector. And
+ * a file, or a folder, this account may not write: a run met it halfway. A link whose folder is there and whose file is not made
+ * yet is written through. A reader that writes nothing takes the text, as every program that reads the file does.
+ */
+export function readMachineFile(p) {
+  const state = readDocumentState(p, { retry: true });
+  const text = state.text ?? state.lossy ?? null;
+  const read = (refused) => ({ text, refusal: refused ? fileUnreadable(p, refused) : null });
+  if (state.unreadable) return read(state);
+  const lands = linkedTo(p);
+  const folder = path.dirname(lands);
+  if (text === null && !isDirectory(folder)) {
+    return read(lands === path.resolve(p) ? null : { unreadable: `is a link to ${lands}, whose folder is not there`, fix: 'bring that folder back, or point the link at the file, then run again' });
+  }
+  try {
+    if (text !== null) assertWritable(p);
+    fs.accessSync(folder, fs.constants.W_OK);
+  } catch (err) {
+    return read({ unreadable: `cannot be written (${err.code})`, fix: 'let this account write it and its folder, then run again' });
+  }
+  return read(null);
+}
+
+/** What is wrong with a file at `p` whose `text` is no JSON: the encoding it is saved in, else where it stops parsing. */
+export function jsonProblem(p, text) {
+  const { encoding, unreadable, line } = readDocumentState(p);
+  return encoding ? `${unreadable}${line ? '' : ', where the kit reads UTF-8'}` : `does not parse (${jsonFault(text)})`;
 }
 
 /**
@@ -961,8 +1007,9 @@ export function shownPath(p, cwd = process.cwd()) {
 export function fileUnreadable(p, state) {
   const abs = path.resolve(String(p));
   const shown = shownPath(abs);
-  const err = new Error(state.encoding
-    ? `${shown} ${state.unreadable}, and the kit reads and writes UTF-8. Nothing was written to it; save it as UTF-8, then run again.`
+  const fix = state.fix ?? (state.encoding ? 'save it as UTF-8, then run again' : '');   // the step, where no wait ends it
+  const err = new Error(fix
+    ? `${shown} ${state.unreadable}${state.encoding ? ', and the kit reads and writes UTF-8' : ''}. Nothing was written to it; ${fix}.`
     : state.notFile
     ? `${shown} ${state.unreadable}, where the kit reads and writes a file. Nothing was written to it; move it out of the way - `
       + 'putting back the file it replaced, if it replaced one - then run again.'
@@ -971,7 +1018,7 @@ export function fileUnreadable(p, state) {
   err.code = 'FILE_UNREADABLE';
   err.file = abs;
   err.unreadable = state.unreadable;
-  if (state.encoding) err.fix = 'save it as UTF-8, then run again';   // the step, where no wait ends it
+  if (fix) err.fix = fix;
   return err;
 }
 
@@ -1148,8 +1195,24 @@ function nameWindowsReadsAsAnother(p, platform) {
   return null;
 }
 
-/** `platform` is the tests' seam: Windows's refusal of a name it reads as another is checked on every platform. */
-export function writeBytes(p, data, encoding = null, { platform = process.platform, mode = null } = {}) {
+/** The rights of `mode` for a file of another group: that group's fall to what everyone has. */
+export const ungrouped = (mode) => mode & (~0o070 | (mode & 0o007) << 3);
+
+/**
+ * Gives the file the group `gid` and answers its rights: `mode`, or `mode` `ungrouped` where that group is not this account's to give. A
+ * config given to another group was, after any save, in the account's own, which could then read the key in it (the phase-2 review of the
+ * gates, the config and the install, round 6, 2026-12-25, finding 6). On Windows a mode names no group.
+ */
+function inGroup(file, mode, gid) {
+  if (process.platform === 'win32' || fs.statSync(file).gid === gid) return mode;
+  try { fs.chownSync(file, -1, gid); return mode; } catch { return ungrouped(mode); }
+}
+
+/**
+ * The file keeps its mode and its group. `mode` gives it another; `like`, what `fs.statSync` says of a file, that one's group, and its mode
+ * where none is given. `platform` is the tests' seam: Windows's refusal of a name it reads as another is checked on every platform.
+ */
+export function writeBytes(p, data, encoding = null, { platform = process.platform, mode = null, like = null } = {}) {
   const readAsAnother = nameWindowsReadsAsAnother(p, platform);
   if (readAsAnother) throw Object.assign(new Error(`${readAsAnother}: ${p}`), { code: readAsAnother, target: p });
   ensureDir(path.dirname(p));
@@ -1157,7 +1220,7 @@ export function writeBytes(p, data, encoding = null, { platform = process.platfo
   let there = null;
   try {
     target = fs.realpathSync(p);
-    there = fs.statSync(target).mode & 0o7777;
+    there = fs.statSync(target);
   } catch {
     try {
       if (fs.lstatSync(p).isSymbolicLink()) {                       // dangling link
@@ -1167,12 +1230,13 @@ export function writeBytes(p, data, encoding = null, { platform = process.platfo
     } catch { /* p does not exist yet: a new file */ }
     target = p;
   }
-  const last = mode ?? there;
+  const as = like ?? there;
+  const last = mode ?? (as && as.mode & 0o7777);
   const scratch = path.join(path.dirname(target), `.${scratchStem(path.basename(target))}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`);
   try {
     if (there !== null) fs.accessSync(target, fs.constants.W_OK);
-    fs.writeFileSync(scratch, data, { encoding, mode: last ?? 0o666, flush: true });
-    if (last !== null) fs.chmodSync(scratch, last);
+    fs.writeFileSync(scratch, data, { encoding, mode: last === null ? 0o666 : last & 0o700, flush: true });
+    if (last !== null) fs.chmodSync(scratch, as ? inGroup(scratch, last, as.gid) : last);
     renameRetrying(scratch, target);
   } catch (err) {
     try { removeFile(scratch); } catch { /* left: the refusal below is the one to say */ }

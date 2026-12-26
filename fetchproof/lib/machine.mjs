@@ -16,7 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { PATHS, exists, presence, readText, readFileState, readTextOrAbsent, writeText, ensureDir, readJson, nowIso, parseJson, jsonFault, homeDir, shownPath, isInside, askingGit, envWithout, ownIndex, PATHSPEC_SWITCHES, REPOSITORY_NAMES, repositoryChosenBy } from './core.mjs';
+import { PATHS, exists, presence, readText, readFileState, readMachineFile, jsonProblem, writeText, ensureDir, readJson, nowIso, parseJson, homeDir, shownPath, isInside, askingGit, envWithout, ownIndex, PATHSPEC_SWITCHES, REPOSITORY_NAMES, repositoryChosenBy } from './core.mjs';
 
 // ---------------------------------------------------------------- anchors (ADR-0012)
 
@@ -57,7 +57,6 @@ export const EDIT_GATE_HOOK = 'hooks/edit-gate.mjs';
 export const RETIRED_EDIT_GATE_HOOKS = Object.freeze(['hooks/claude-pretooluse.mjs', 'hooks/claude-gate.mjs']);
 export const RETIRED_FLAGS = Object.freeze({ '--claude-only': '--edit-only', '--no-claude': '--no-edit-gate' });
 export const RETIRED_PROJECT_SKILL_DIRS = Object.freeze(['.agents/skills']);
-export const RETIRED_KIT_FILES = Object.freeze(['hooks/claude-pretooluse.mjs', 'hooks/claude-gate.mjs', 'lib/cli.mjs']);
 export const RETIRED_CONFIG_KEYS = Object.freeze({ claudeGate: 'editGate.mode' });
 export const RETIRED_ENV_VARS = Object.freeze({ CLAUDE_SETTINGS_PATH: 'FETCHPROOF_EDIT_GATE_SETTINGS' });
 
@@ -343,7 +342,13 @@ function refreshSnapshot(file, text, versionBeforeRead) {
   const snapshot = lastGoodPath(file);
   if (readText(snapshot) === text && (process.platform === 'win32' || privateMode(snapshot, file) === modeOf(snapshot))) return;
   if (versionBeforeRead === null || fileVersion(file) !== versionBeforeRead) return;
-  try { writeText(snapshot, text, { mode: privateMode(snapshot, file) }); } catch { /* snapshot is best-effort */ }
+  writeSnapshot(file, text);
+}
+
+/** Best effort: a snapshot this account may not write stays as it is, and the config is saved. In the config's group, whose rights it has. */
+function writeSnapshot(file, text) {
+  const snapshot = lastGoodPath(file);
+  try { writeText(snapshot, text, { mode: privateMode(snapshot, file), like: fs.statSync(file) }); } catch { /* left */ }
 }
 
 /**
@@ -358,12 +363,12 @@ function privateMode(file, beside = null) {
 const modeOf = (file) => { try { return fs.statSync(file).mode & 0o777; } catch { return 0o600; } };
 
 /**
- * The object a machine file's text holds, `{ raw }`, or `{ problem }`, what is wrong with it: where it stops parsing, or what it
- * parses to. None of the text is repeated, as the config can hold a key (`jsonFault`).
+ * The object the machine file `file` holds, by its `text`: `{ raw }`, or `{ problem }`, what is wrong with it: its encoding, where it stops
+ * parsing, or what it parses to. None of the text is repeated, as the config can hold a key (`jsonProblem`).
  */
-function objectIn(text) {
+function objectIn(text, file) {
   let raw;
-  try { raw = parseJson(text); } catch { return { problem: `does not parse (${jsonFault(text)})` }; }
+  try { raw = parseJson(text); } catch { return { problem: jsonProblem(file, text) }; }
   return raw && typeof raw === 'object' && !Array.isArray(raw) ? { raw } : { problem: `is ${jsonKind(raw)}, not an object` };
 }
 
@@ -425,7 +430,7 @@ export function readMachineConfig(env = process.env, { refreshLastGood = true } 
     // JSON that parses to something other than an object is no config the kit can read
     // (#310). It was shaped as `{}` and reported readable - `[1,2]` or `"hello"` was a
     // fail-open collector - while the hook's reader, which wants a `{`, failed it closed.
-    const { raw, problem } = objectIn(text ?? '');
+    const { raw, problem } = objectIn(text ?? '', file);
     if (problem) throw new Error(problem);
     const { settings, retired, illTyped, unknown } = shape(raw);
     if (refreshLastGood) refreshSnapshot(file, text, versionBeforeRead);
@@ -474,8 +479,8 @@ export function loadConfig(env = process.env, { refreshLastGood = true } = {}) {
 /**
  * Writing drops retired keys, so the migration happens through normal use.
  *
- * The config is read once, and one that is there and cannot be read is refused, `FILE_UNREADABLE`, with nothing written
- * (`readTextOrAbsent`, ADR-0252). Read as the empty text, a reading another program refused for a moment did not parse, and
+ * The config is read once, and one the save could not write back whole is refused, `FILE_UNREADABLE`, with nothing written
+ * (`readMachineFile`, ADR-0252). Read as the empty text, a reading another program refused for a moment did not parse, and
  * the save wrote over settings it had not seen (found sweeping ADR-0252's class again, 2026-11-10). And one that is read and
  * does not parse, or is no object, is refused too, `CONFIG-UNREADABLE`, whatever is saved: the save was written from the
  * last-good snapshot, or with none `--role` alone, over what the operator had typed - a builder that was strict and
@@ -488,7 +493,9 @@ export function loadConfig(env = process.env, { refreshLastGood = true } = {}) {
 export function saveConfig(patch, env = process.env, { dryRun = false } = {}) {
   const file = configPath(env);
   const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-  const { raw, problem } = objectIn(readTextOrAbsent(file, '{}'));
+  const { text: held, refusal } = readMachineFile(file);
+  if (refusal) throw refusal;
+  const { raw, problem } = objectIn(held ?? '{}', file);
   if (problem) {
     const kept = exists(lastGoodPath(file)) ? `; ${path.basename(lastGoodPath(file))} beside it holds the last one that parsed` : '';
     throw Object.assign(new Error(`the machine config ${file} ${problem}, and a save would write over what it holds. Nothing was saved: repair it, then run again${kept}.`), { code: 'CONFIG-UNREADABLE' });
@@ -515,7 +522,7 @@ export function saveConfig(patch, env = process.env, { dryRun = false } = {}) {
   ensureDir(path.dirname(file));
   const text = `${JSON.stringify(next, null, 2)}\n`;
   writeText(file, text, { mode: privateMode(file) });
-  writeText(lastGoodPath(file), text, { mode: privateMode(lastGoodPath(file), file) });
+  writeSnapshot(file, text);
   return next;
 }
 
@@ -542,10 +549,21 @@ export function posture(env = process.env) {
 
 // ---------------------------------------------------------------- runtime paths
 
+/**
+ * The folder CLAUDE_CONFIG_DIR has Claude Code read in place of ~/.claude, or null: "All settings, session history, and plugins are
+ * stored under this path" (https://code.claude.com/docs/en/env-vars, read 2026-12-25), so the edit gate's registration in ~/.claude was one
+ * nothing read, and doctor passed it (the phase-2 review of the gates, the config and the install, round 6, 2026-12-25, finding 31; ADR-0063,
+ * amended). A setting of the kit's own still comes first. Not a value that is no full path, which names another folder in every folder.
+ */
+export function movedRuntimeFolder(env = process.env) {
+  return path.isAbsolute(env.CLAUDE_CONFIG_DIR ?? '') ? path.resolve(env.CLAUDE_CONFIG_DIR) : null;
+}
+
 export function runtimePaths(env = process.env) {
   const cfg = loadConfig(env);
+  const moved = movedRuntimeFolder(env);
   return {
-    settingsPath: env.FETCHPROOF_EDIT_GATE_SETTINGS || cfg.editGate.settingsPath || RUNTIME_ANCHORS.settingsPath,
+    settingsPath: env.FETCHPROOF_EDIT_GATE_SETTINGS || cfg.editGate.settingsPath || (moved ? path.join(moved, 'settings.json') : RUNTIME_ANCHORS.settingsPath),
     projectSkillDir: cfg.projectSkillDir || RUNTIME_ANCHORS.projectSkillDir,
   };
 }
@@ -553,7 +571,8 @@ export function runtimePaths(env = process.env) {
 /** The personal skill roots: the machine config's `skillRoots`, else the anchored default. */
 export function skillRoots(env = process.env) {
   const cfg = loadConfig(env);
-  return cfg.skillRoots.length ? [...cfg.skillRoots] : [...RUNTIME_ANCHORS.skillRoots];
+  const moved = movedRuntimeFolder(env);
+  return cfg.skillRoots.length ? [...cfg.skillRoots] : moved ? [path.join(moved, 'skills')] : [...RUNTIME_ANCHORS.skillRoots];
 }
 
 export function skillLocations(env = process.env) {
@@ -670,11 +689,71 @@ export function hooksPathEffective(opts = {}) {
   return git(['config', '--get', 'core.hooksPath'], opts);
 }
 
-/** Sets or unsets `core.hooksPath`; the `runGit` result, so a caller can see that git refused. */
-export function setHooksPath(value, { scope = 'global', ...opts } = {}) {
-  const flag = { global: '--global', local: '--local', system: '--system' }[scope] ?? '--global';
-  if (value === null) return runGit(['config', flag, '--unset', 'core.hooksPath'], opts);
-  return runGit(['config', flag, 'core.hooksPath', value], opts);
+/** A folder in no repository: the root of the drive node is on. The temp folder can lie in one. */
+const IN_NO_REPOSITORY = path.parse(process.execPath).root;
+const CORE_LINES = ['--show-origin', '-z', '--get-regexp', '^core[.][^.]*$'];
+const HOOKS_KEY = 'core.hookspath';   // as git lists it
+
+/**
+ * The [core] lines of git's machine-wide files, in the order git reads them: `runGit`'s result with `lines`, each
+ * `{ scope, file, key, value }`, the value as typed. A line can stand in the system's file, in ~/.config/git/config, in ~/.gitconfig, or in a
+ * file one of these includes, and `git config --global` reads one of the four. Asked in no repository, so that what a conditional
+ * include (`includeIf`) says of the one the kit is run in is not taken for the machine's; `here` asks in place. Not by a GIT_DIR that names
+ * none: git holds that path against the conditions, and dies where its folder is not there. A git older than 2.26 has no
+ * `--show-scope` (129), and gives the one file of each scope.
+ */
+function machineLines({ env = process.env, ...opts } = {}, { here = false } = {}) {
+  const at = here ? { ...opts, env } : { ...opts, cwd: IN_NO_REPOSITORY, env: envWithout(REPOSITORY_NAMES, env) };
+  const read = (said, scope) => {
+    const lines = [];
+    const parts = said.ok ? said.out.split('\0') : [];
+    const each = scope ? 2 : 3;
+    for (let i = 0; i + each < parts.length; i += each) {
+      const [from, origin, text] = [...(scope ? [scope] : []), ...parts.slice(i, i + each)];
+      const [key, ...value] = text.split('\n');
+      if (from === 'system' || from === 'global') lines.push({ scope: from, file: origin.replace(/^file:/, ''), key, value: value.join('\n') });
+    }
+    return lines;
+  };
+  const shown = runGit(['config', '--show-scope', ...CORE_LINES], at);
+  if (shown.status !== 129) return { ...shown, ok: shown.ok || shown.status === 1, lines: read(shown) };
+  return { ok: true, lines: ['system', 'global'].flatMap((scope) => read(runGit(['config', `--${scope}`, '--includes', ...CORE_LINES], at), scope)) };
+}
+
+/**
+ * Every core.hooksPath line of the machine's own, in `machineLines`' order and shape: the last is the folder git runs in each repository that
+ * sets none. The one reading of the install, the uninstall and doctor. Each read `git config --global` in place: a folder the system's file
+ * named, or ~/.config/git/config beside a ~/.gitconfig, was replaced and recorded nowhere, and an install run again in a repository
+ * a conditional include covers recorded that repository's folder over the machine's (the phase-2 review of the gates, the config and the
+ * install, round 6, 2026-12-25, findings 2 and 4; ADR-0112, amended). Where the machine names none, what git reads in place. `but` picks
+ * lines to leave out: what git runs once they are gone.
+ */
+export function machineHooks(opts = {}, but = () => false) {
+  const hooks = (how) => { const { lines, ...said } = machineLines(opts, how); return { ...said, lines: lines.filter((line) => line.key === HOOKS_KEY && !but(line)) }; };
+  const machine = hooks();
+  return !machine.ok || machine.lines.length ? machine : hooks({ here: true });
+}
+
+/**
+ * The core.hooksPath line git reads after the one an install writes, and so runs in its place, or null. `git config --global` writes over its
+ * file's own line, else at the end of its last [core] section, else at its end, and a file included below that is read later. With
+ * `here`, for the repository of `opts.cwd`, which a conditional include may cover. `into` is the file the install writes.
+ */
+export function hooksReadAfter(opts = {}, how = {}) {
+  const into = runGit(['config', '--global', ...CORE_LINES], opts).out?.split('\0')[0].replace(/^file:/, '');
+  if (!into) return null;
+  const { lines } = machineLines(opts, how);
+  const own = lines.findLastIndex(({ file, key }) => file === into && key === HOOKS_KEY);
+  const from = own < 0 ? lines.findLastIndex(({ file }) => file === into) : own;
+  const later = lines.slice(from + 1).findLast(({ key }) => key === HOOKS_KEY);
+  return later ? { ...later, into } : null;
+}
+
+/** Sets or unsets `core.hooksPath`, in `file` where one is given; the `runGit` result, so a caller can see that git refused. */
+export function setHooksPath(value, { scope = 'global', file, ...opts } = {}) {
+  const where = file ? ['--file', file] : [{ global: '--global', local: '--local', system: '--system' }[scope] ?? '--global'];
+  if (value === null) return runGit(['config', ...where, '--unset', 'core.hooksPath'], opts);
+  return runGit(['config', ...where, 'core.hooksPath', value], opts);
 }
 
 /**
@@ -750,9 +829,11 @@ export function repoTopLevel(opts = {}) {
   return git(['rev-parse', '--show-toplevel'], { ...opts, env: askedOf(opts) }) || null;
 }
 
+/** Sets git's record of the hooks folder, or takes it out; the `runGit` result, where a record that was not there (5) is taken out. */
 export function setPreviousHooksPath(value, opts = {}) {
-  if (value === null) return git(['config', '--global', '--unset', PREVIOUS_HOOKS_KEY], opts);
-  return git(['config', '--global', PREVIOUS_HOOKS_KEY, value], opts);
+  if (value !== null) return runGit(['config', '--global', PREVIOUS_HOOKS_KEY, value], opts);
+  const gone = runGit(['config', '--global', '--unset-all', PREVIOUS_HOOKS_KEY], opts);
+  return gone.status === 5 ? { ok: true, out: '' } : gone;
 }
 
 export function isGitRepo(dir) {
@@ -846,8 +927,8 @@ export function shownHooksPath(value) {
 /**
  * The install state, shaped, or null for none - no file, or one that does not parse to an object.
  *
- * `strict` is for the installer, which writes the state back: one that is there and cannot be read is
- * refused, `FILE_UNREADABLE` (`readTextOrAbsent`, ADR-0252). Read as no state, a reading another program
+ * `strict` is for the installer, which writes the state back: one it could not write back whole is
+ * refused, `FILE_UNREADABLE` (`readMachineFile`, ADR-0252). Read as no state, a reading another program
  * refused for a moment - deploy writes the state, and install-hooks runs next - was written back without the
  * hooks folder the install replaced, git's record of it unset with it, so the operator's own hooks no longer
  * ran and the uninstall left core.hooksPath unset (found sweeping ADR-0252's class again, 2026-11-10). And one that
@@ -858,7 +939,7 @@ export function shownHooksPath(value) {
  */
 export function readInstallState(env = process.env, { strict = false } = {}) {
   const file = env.FETCHPROOF_INSTALL_STATE || INSTALL_STATE_PATH;
-  const raw = strict ? installStateValue(file, readTextOrAbsent(file, null)) : readJson(file, null);
+  const raw = strict ? installStateValue(file) : readJson(file, null);
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const state = { ...raw };
   const isPath = (value) => typeof value === 'string' && value.trim().length > 0;
@@ -884,13 +965,15 @@ export function readInstallState(env = process.env, { strict = false } = {}) {
 }
 
 /**
- * The installer's reading of the state's text: the object it holds, or null for no file; a text that does not parse to
+ * The installer's reading of the state: the object it holds, or null for no file; a text that does not parse to
  * an object - an empty one included - is refused, `INSTALL_STATE_UNPARSED`, naming the file and what it records,
  * nothing written to it (`readInstallState`'s `strict`).
  */
-function installStateValue(file, text) {
+function installStateValue(file) {
+  const { text, refusal } = readMachineFile(file);
+  if (refusal) throw refusal;
   if (text === null) return null;
-  const { raw, problem } = objectIn(text);
+  const { raw, problem } = objectIn(text, file);
   if (!problem) return raw;
   // Moved aside, the state's projects and skill hashes are forgotten; the hooks folder is not, since git records it too
   // and the installer takes git's record where the state holds none over the kit's own gate. "Which forgets what it
@@ -898,7 +981,8 @@ function installStateValue(file, text) {
   // the locks, 2026-11-13, F2).
   const err = new Error(`${shownPath(file)} ${problem}. It is the installer's record - the hooks folder the commit gate replaced and `
     + 'hands on to, the projects bound, the skill hashes - and each install writes it back: read as no record, they would be lost. '
-    + 'Nothing was written to it; repair it - or move it aside, which forgets the projects bound and the skill hashes it records '
+    + 'Nothing was written to it; repair it - or move it aside, which forgets the projects bound and the skill hashes it records, and a '
+    + 'skill set that was turned off (install.mjs --skill-set off turns it off again), '
     + `and keeps the hooks folder git records itself (git config --global ${PREVIOUS_HOOKS_KEY}) - then run again.`);
   err.code = 'INSTALL_STATE_UNPARSED';
   err.file = path.resolve(file);
@@ -933,12 +1017,12 @@ export function editApproval(kit, env = process.env) {
  * The names an approval never covers, in any folder and any letter case, with all that is below one. Claude Code's own list: it asks
  * before a write to one even where it accepts edits, and a hook's `allow` skips that question
  * (https://code.claude.com/docs/en/permission-modes, "Protected paths", read 2026-12-24); a worktree below `.claude/worktrees` is a
- * project, by that page and here. Beside them the settings an organisation manages, which the page does not list, and the file that
- * turns both gates off.
+ * project, by that page and here. Beside them the settings an organisation manages, which the page does not list, and the files that
+ * turn both gates off or say what they guard.
  */
 const PROTECTED_NAMES = new RegExp(`/(?:${[
   '.claude(?!/worktrees/[^/]+/[^/])', '.claude.json', '.mcp.json', 'remote-settings.json', 'managed-settings.json', 'managed-settings.d', 'managed-mcp.json',
-  'research/gate_off', '.git', '.gitconfig', '.config/git', '.gitmodules', '.husky', '.pre-commit-config.yaml', 'lefthook.yml', 'lefthook.yaml',
+  'research/gate_off', 'research/kit.json', '.git', '.gitconfig', '.config/git', '.gitmodules', '.husky', '.pre-commit-config.yaml', 'lefthook.yml', 'lefthook.yaml',
   '.lefthook.yml', '.lefthook.yaml', '.vscode', '.idea', '.devcontainer', '.devcontainer.json', '.cargo', '.yarn', '.mvn',
   '.bashrc', '.bash_profile', '.bash_login', '.bash_aliases', '.bash_logout', '.profile', '.zshrc', '.zprofile', '.zshenv', '.zlogin', '.zlogout', '.envrc',
   '.npmrc', '.yarnrc', '.yarnrc.yml', '.pnp.cjs', '.pnp.loader.mjs', '.pnpmfile.cjs', 'bunfig.toml', '.bunfig.toml',
@@ -1017,14 +1101,28 @@ function gitReads(dir, env) {
 }
 
 /**
+ * The homes of a Windows drive that Linux has mounted, as WSL mounts each: the drive itself, its Users folder, and every profile in that. A
+ * session started by typing `wsl` in a Windows prompt stands in one, and an approval covered the profile's `.ssh` and Startup folder, or the
+ * whole drive (the phase-2 review of the gates, the config and the install, round 6, 2026-12-25, finding 5; ADR-0298, amended).
+ */
+function windowsHomes() {
+  let mounts = '';
+  try { mounts = fs.readFileSync('/proc/self/mounts', 'utf8'); } catch { /* not Linux */ }
+  const inside = (folder) => { try { return fs.readdirSync(folder).map((name) => path.join(folder, name)); } catch { return []; } };
+  return mounts.split('\n').map((line) => line.split(' ')).filter(([source, , , options]) => /^[a-z]:/i.test(source) || /\baname=drvfs\b/.test(options))
+    .map(([, at]) => at.replace(/\\([0-7]{3})/g, (_, code) => String.fromCharCode(Number.parseInt(code, 8))))
+    .flatMap((drive) => [drive, path.join(drive, 'Users'), ...inside(path.join(drive, 'Users'))]);
+}
+
+/**
  * The folders that are no project's: this user's home and every folder above it, as it is spelled and where it leads. Both the home the
- * environment names and the account's own, as a project's settings can set the first.
+ * environment names and the account's own, as a project's settings can set the first; and under WSL the Windows ones (`windowsHomes`).
  */
 function homesAndAbove(env) {
   const account = () => { try { return os.userInfo().homedir; } catch { return ''; } };   // this user has no entry
   const upTo = (p) => (path.dirname(p) === p ? [p] : [p, ...upTo(path.dirname(p))]);
   const real = (p) => landsAt(p)?.at ?? p;
-  const homes = [env.HOME, homeDir(), account()].filter((home) => home && path.isAbsolute(home)).map((home) => path.resolve(home));
+  const homes = [env.HOME, homeDir(), account(), ...windowsHomes()].filter((home) => home && path.isAbsolute(home)).map((home) => path.resolve(home));
   return new Set(homes.flatMap((home) => [...upTo(home).map(real), ...upTo(real(home))]).map(compared));
 }
 

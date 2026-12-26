@@ -5,6 +5,50 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: an install finds the hooks folder it replaces wherever git's config names it, and stops before it changes anything
+  where it could not write a file back whole; a hook of your own beside the edit gate is left; `editGate.approve` covers a file
+  only where its own project was judged; and a capture swapped for a link is blocked** (the phase-2 review of the gates, the
+  config and the install, round 6, 2026-12-25; ADR-0024, ADR-0063, ADR-0093, ADR-0112, ADR-0123, ADR-0182, ADR-0184, ADR-0298 and
+  ADR-0303 amended).
+  - A `core.hooksPath` of yours in git's system file, in `~/.config/git/config` or in an included file is recorded, its hooks go
+    on running, and `--uninstall` leaves it as it was. The install had said "was unset", and those hooks ran in no repository. If an
+    older install did that, `doctor` names the folder: run `install-hooks.mjs` again.
+  - Where an `[include]` below the `[core]` section of `~/.gitconfig` sets `core.hooksPath` too, git runs that folder and not the
+    gate. The install had said that the gate was installed. It stops now, and says to move the `[include]` above `[core]`.
+  - `install-hooks.mjs` asks for the machine config, the install record and Claude Code's settings file before it writes any of them,
+    `--dry-run` too. One that is not UTF-8, is a link into a folder that is not there, or may not be written stops it. Before, letters
+    past ASCII were lost, a link into a dotfiles folder that was away was replaced, and a run ended halfway.
+  - On Linux and macOS a save keeps the group your config belongs to, and each `settings.json.bak-<date>` is as closed as the file.
+  - A hook of your own that is only given the gate's path, such as `node guard.mjs --protect <path>`, is left and named. It had been
+    replaced, and `--uninstall` removed it. The registration of a kit whose folder you moved is replaced, and `doctor` fails one
+    whose file is gone: on a fail-closed machine it blocked every edit.
+  - Where `CLAUDE_CONFIG_DIR` is set, the edit gate and the skills go where Claude Code reads them. Run `install.mjs` and
+    `install-hooks.mjs` again with it set; `doctor` names what stays in `~/.claude`.
+  - The install and `doctor` say so where `"disableAllHooks": true` turns the edit gate off.
+  - With `editGate.approve`, Claude Code asks you again about a file in another project than the one that was judged, about
+    `research/kit.json`, and under WSL about files of your Windows profile.
+  - A project moved one folder down, or deleted while a project inside its folder stays, is committed like any other move or removal.
+    On Windows a commit is no longer blocked for long paths. On a Windows drive under WSL, `research/gate_off` is refused as
+    `research/GATE_OFF` is. Seventeen tests more, offline.
+- **Fixed: an install writes and removes nothing through a skill that is a link; what you changed in a skill stays though the
+  deployed kit has the same change; and an install that was stopped goes on** (the phase-2 review of the install and the
+  machine config, 2026-12-25; ADR-0111, ADR-0131, ADR-0186, ADR-0235, ADR-0270 and ADR-0305 amended, and ADR-0012's decision 7).
+  - With a skill's folder, or all of `~/.claude/skills`, linked to a checkout of the kit, `--skill-set off` deleted the files
+    there, work not committed among them. An install leaves such a skill now and names it. **A skill you linked to a folder of
+    your own is no longer updated through the link:** to get the kit's copy, remove the link and install again.
+  - What you had changed or added both in `~/.agents/fetchproof` and in a skill folder, the next install wrote over or removed
+    in the skill folder, without a word. It stays and is named. So does a file of your own in the kit's folder at a name the
+    kit once used, such as `lib/cli.mjs`.
+  - A first install killed in the middle of a file can be run again too. A skill of the set that an install was stopped at is
+    written by the next one; it had been taken for one you had edited. A file whose name differs from the kit's in letter case
+    alone is no longer removed, with a crash.
+  - `--skill-set off` names what it did take out, and what to run for a project it could not reach. An install names each
+    project it writes into, and the `.written-by-fetchproof.json` that is new there and is to be committed. An install record
+    that is moved aside takes `--skill-set off` with it, and the message that has you do so says it.
+  - `doctor` on a builder reports the missing corpus in a clone whose `AGENTS.md` is your own, and in a folder below a gated
+    project it and `install-hooks.mjs` say how to gate a repository that uses husky.
+  - README's Update names the one command more that a fail-closed machine needs, and START_HERE and the five-minute trial name
+    the install first. Five tests more, offline.
 - **Fixed: a Build intent that is still the scaffold's own words no longer passes; a brief drafted by 0.9.5 is known as one,
   and no message has you throw its review away; what the kit installs and writes names its licence; and the skills agree with
   the kit's rules** (Fable's review, 2026-12-24, F-25, F-38, F-74 to F-79, F-127 and F-128; ADR-0130, ADR-0131, ADR-0186,
@@ -45,8 +89,8 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
     writes them until `--skill-set on`.
   - A first install that stopped part-way can be run again. It had been refused for files "the kit does not ship", and the
     kit did ship them.
-  - If you upgraded from the kit under its old name and did not rename its configuration, the install and `doctor` say so,
-    with the command that sets your role, posture and edit gate mode again. They had been dropped without a word.
+  - If you upgraded from the kit under its old name and did not rename its configuration, the install and `doctor` say so.
+    Your role, posture and edit gate mode had been dropped without a word.
   - `new-project --force` adds its rules to your `.gitignore` and `.gitattributes` and keeps every line. It had replaced
     them, so files you ignored were in the next `git add -A`.
   - A new project spells the kit's place `$HOME/.agents/fetchproof`. Its files had named your home folder, and gave the

@@ -97,13 +97,29 @@ export function gatedState(root) {
 
 /**
  * Whether the folder is a project of the kit's: a gate marker says so, or one that cannot be looked at, or the AGENTS.md new-project writes -
- * a clone whose research/ did not travel has no marker, and that is its finding. Only there does doctor report a blocker, write a
- * record or print a command that changes git, and install-hooks print that command. On a builder an empty folder had two blockers, and a
- * repository that uses husky got a research/overrides.log of the kit's and the command that turns its own hooks off (Fable's review,
- * 2026-12-24, F-88 and F-89).
+ * a clone whose research/ did not travel has no marker, and that is its finding - or the line new-project puts in every project's
+ * .gitignore, since a project with an AGENTS.md of its own keeps it: there doctor said READY to a builder with no corpus (the phase-2
+ * review of the install, 2026-12-25, finding 23). Only there does doctor report a blocker or write a record. On a builder an empty folder
+ * had two blockers, and a repository that uses husky got a research/overrides.log of the kit's and the command that turns its own hooks
+ * off (Fable's review, 2026-12-24, F-88 and F-89).
  */
 export function isProject(root) {
-  return gatedState(root).gated !== false || readText(resolve(root, PATHS.agents), '').includes(AGENTS_MARK);
+  return gatedState(root).gated !== false || readText(resolve(root, PATHS.agents), '').includes(AGENTS_MARK)
+    || readText(resolve(root, '.gitignore'), '').split(/\r?\n/).includes(`!${PATHS.ledger}`);
+}
+
+/**
+ * Whether `cwd`, or a folder above it up to `top`, the top level of its repository, is a project of the kit's: only there do doctor and
+ * install-hooks print the command that changes git. git runs one hooks folder for the whole repository, and in a project's src/ neither
+ * said how to gate it (the phase-2 review of the machine config, 2026-12-25, finding 34).
+ */
+export function inProject(cwd, top) {
+  const real = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
+  const last = real(top ?? cwd);
+  for (let dir = real(cwd); ; dir = path.dirname(dir)) {
+    if (isProject(dir)) return true;
+    if (path.relative(last, dir) === '' || dir === path.dirname(dir)) return false;
+  }
 }
 
 /** The marker a gate could not look at, and why, in words: "research/DISCOVERY.md: EACCES: ...". */
@@ -943,7 +959,7 @@ export function materializeIndex(root, { run = gitCapture, tmp = tempBase(), top
     return { ok: true, dir, root: dir, files: 0, empty: true };
   }
 
-  // Chunked, because the whole path list used to go into one argv.
+  // In parts (`parts`), because the whole path list used to go into one argv.
   //
   // The commit HOOK already moved its staged list to stdin when argv construction proved
   // quadratic (ADR-0020), but this call kept spreading every tracked research path as an
@@ -953,21 +969,23 @@ export function materializeIndex(root, { run = gitCapture, tmp = tempBase(), top
   // fallback above, that turned a big corpus into a blocked commit.
   //
   // `--stdin` would be tidier, but it is not available in every git that ships on a
-  // supported platform, and a gate is the wrong place to discover that. Chunking works
-  // everywhere and the arithmetic is visible.
+  // supported platform, and a gate is the wrong place to discover that. Parts by their length
+  // work everywhere: 250 names of a project deep below the top passed that limit, and there and
+  // where the scratch folder makes a path longer than Windows' 260 characters a healthy commit was
+  // an index git could not read (the phase-2 review of the gates, the config and the install, round 6,
+  // 2026-12-25, finding 14), so git is told to take long paths, as the suite's checkout is.
   const prefix = `${dir.split(path.sep).join('/')}/`;
-  const CHUNK = 250;
+  const checkout = ['-c', 'core.longpaths=true', 'checkout-index'];
   let written = '';
-  for (let at = 0; at < paths.length; at += CHUNK) {
-    const batch = paths.slice(at, at + CHUNK);
-    let result = run(['checkout-index', '--prefix', prefix, '-f', '--', ...batch], { cwd });
+  for (const batch of parts(paths)) {
+    let result = run([...checkout, '--prefix', prefix, '-f', '--', ...batch], { cwd });
     // git refuses an entry named on the command line whose skip-worktree bit is set - a sparse checkout that keeps a
     // marker on disk, a hand-set `git update-index --skip-worktree` - and the gate blocked every commit there as an index
     // it could not read (the phase-2 review of the gates and hooks, round 3, 2026-11-15, finding 11). The refusal names
     // --ignore-skip-worktree-bits, which checks such an entry out too (git-checkout-index(1)). So a batch that fails is
     // asked once more with it, and one that fails again - a git too old to know the flag among them - is the block it was.
     // In a partial clone git fetches a blob it does not hold, as any read of one does.
-    if (result === null) result = run(['checkout-index', '--ignore-skip-worktree-bits', '--prefix', prefix, '-f', '--', ...batch], { cwd });
+    if (result === null) result = run([...checkout, '--ignore-skip-worktree-bits', '--prefix', prefix, '-f', '--', ...batch], { cwd });
     if (result === null) { written = null; break; }
     written += result;
   }
@@ -1374,13 +1392,17 @@ function unstagedLedgerLines(snapshot, altered, diskLedger) {
 /**
  * The staged deletions under a project's research/raw/ - in HEAD, gone from the index -
  * relative to the project, or null when git could not list them (#312). `top` as for
- * `materializeIndex`.
+ * `materializeIndex`. A file the index holds as something else - a link, another repository - is gone from it too, `swapped`: a
+ * capture swapped for a link to an altered copy was committed as "the gate passes", where the same change in place
+ * blocks (the phase-2 review of the gates, the config and the install, round 6, 2026-12-25, finding 29). Not a link put back as the file.
  */
 export function stagedRawDeletions(root, { top = null, run = gitCapture } = {}) {
   const inRepo = projectPrefix(top, root);
-  const text = run(['diff', '--cached', '--name-only', '--no-renames', '--diff-filter=D', '-z', '--', `${inRepo}${PATHS.raw}`], { cwd: top ?? root });
+  const text = run(['diff', '--cached', '--raw', '--no-renames', '--diff-filter=DT', '-z', '--', `${inRepo}${PATHS.raw}`], { cwd: top ?? root });
   if (typeof text !== 'string') return null;
-  return text.split('\0').filter(Boolean).map((name) => ({ gitPath: name, rel: name.slice(inRepo.length) }));
+  // `:<mode in HEAD> <mode in the index> <id> <id> <status>`, then the name; a file's mode begins with 100.
+  return [...text.matchAll(/:\d+ (\d+) \S+ \S+ ([DT])\0([^\0]+)\0/g)].filter(([, mode, status]) => status === 'D' || !mode.startsWith('100'))
+    .map(([, , status, name]) => ({ gitPath: name, rel: name.slice(inRepo.length), swapped: status === 'T' }));
 }
 
 /** HEAD's ledger text for a project, or null when HEAD has none (or there is no HEAD yet). */
@@ -1577,11 +1599,11 @@ function evidenceRemoval(snapshot, stagedPaths, { listDeleted, headLedger, diskL
       fix: 'check that git works here (git diff --cached --name-only --diff-filter=D), then commit again; '
         + 'git commit --no-verify overrides, and records nothing - say so in your reply' };
   }
-  const deleted = deletions.filter((d) => named.has(d.rel)).map((d) => ({ file: d.rel, seq: named.get(d.rel) }));
+  const deleted = deletions.filter((d) => named.has(d.rel)).map((d) => ({ file: d.rel, seq: named.get(d.rel), swapped: d.swapped }));
   if (!deleted.length) return null;
   const one = deleted.length === 1;
   return {
-    reason: `${deleted.slice(0, 3).map((d) => `${d.file} (seq ${d.seq})`).join(', ')}${deleted.length > 3 ? ` and ${deleted.length - 3} more` : ''} ${one ? 'is' : 'are'} recorded in the ledger and being deleted - ${integrity}`,
+    reason: `${deleted.slice(0, 3).map((d) => `${d.file} (seq ${d.seq})`).join(', ')}${deleted.length > 3 ? ` and ${deleted.length - 3} more` : ''} ${one ? 'is' : 'are'} recorded in the ledger and being ${deleted.some((d) => d.swapped) ? 'deleted, or swapped for what is no file' : 'deleted'} - ${integrity}`,
     fix: restore(deleted.map((d) => d.file), { deleting: true }),
   };
 }
@@ -1731,13 +1753,19 @@ function researchRemains(root, { run = gitCapture } = {}) {
 /**
  * Whether a project below `top` keeps a tracked path after the commit: one `git ls-files` of its
  * folder in the index, asked only once a removal was found, with literal pathspecs. A git that
- * cannot answer counts as kept - the blocking direction. The top level is always kept.
+ * cannot answer counts as kept - the blocking direction. The top level is always kept. A path of another project
+ * inside the folder is that one's (`stagedProjects`, by the contracts among these names): a project moved one level down was refused as
+ * a ledger deleted (the phase-2 review of the gates, the config and the install, round 6, 2026-12-25, finding 15; ADR-0184).
  */
 function projectRemains(root, { top = null, run = gitCapture } = {}) {
   const prefix = projectPrefix(top, root);
   if (!prefix) return true;
   const text = run(['ls-files', '-z', '--', prefix], { cwd: top, env: literalPathspecs() });
-  return typeof text !== 'string' || text.length > 0;
+  if (typeof text !== 'string') return true;
+  const names = text.split('\0').filter(Boolean);
+  const inner = stagedProjects(top, names, { contracts: [], readContract: (rel) => contractText(top, rel, { run }) })
+    .filter(({ project, unreadable }) => !unreadable && project.startsWith(prefix));
+  return names.length > inner.reduce((all, { stagedPaths }) => all + stagedPaths.length, 0);
 }
 
 export { GATE_MARKERS, fixCommand };

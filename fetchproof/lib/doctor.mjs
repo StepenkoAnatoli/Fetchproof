@@ -12,10 +12,10 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { PATHS, resolve, exists, isDirectory, readText, tempBase, looksBinary, ownIndex } from './core.mjs';
 import { verdictContext, runPreflight } from './preflight.mjs';
-import { isGated, gatedState, isProject, unreadableMarker, isProjectBelowTop, gateTimeoutSeconds, GATE_REST_S, SUITE_TIMEOUT_MS } from './gate.mjs';
+import { isGated, gatedState, isProject, inProject, unreadableMarker, isProjectBelowTop, gateTimeoutSeconds, GATE_REST_S, SUITE_TIMEOUT_MS } from './gate.mjs';
 import { verifyHandoff, handoffRemedy } from './handoff.mjs';
 import { validateProject, hookExecutability, GATE_MARKERS, KIT_ROOT } from './scaffold.mjs';
-import { settingsState, deployedDrift, driftNote, handOnState, boundDrift, editGateRegistration, failureFields, ON_FAILURE_SINCE, JUDGING_HOOKS, oldNameConfig } from './installer.mjs';
+import { settingsReport, hooksOff, leftInOldFolder, deployedDrift, driftNote, handOnState, replacedFolder, hooksOutranked, boundDrift, editGateRegistration, failureFields, ON_FAILURE_SINCE, JUDGING_HOOKS, oldNameConfig } from './installer.mjs';
 import { recordOverride } from './provenance.mjs';
 import { readOverrides, malformedOverridesDetail } from './corpus.mjs';
 import { probeFirecrawl, selectTransport, TRANSPORT_NAMES, SEARCH_PROVIDER_NAMES } from './transport.mjs';
@@ -27,7 +27,7 @@ import { verifyBundle, bundleSummary } from './bundle.mjs';
 import { SECRET_PATTERNS, credentialsIn } from './artifact-validator.mjs';
 import {
   posture, machineRole, collectionPolicy, readMachineConfig, retiredEnvNotes,
-  askedOf, hooksPath, hooksPathEffective, runtimePaths, skillLocations,
+  askedOf, machineHooks, hooksReadAfter, hooksPathEffective, runtimePaths, skillLocations,
   readInstallState, runGit, gitFailure, isGitRepo, repositoryHooksPath, previousHooksPath, repoTopLevel, RETIRED_CONFIG_KEYS, nearestConfigKey, editApproval, RETIRED_EDIT_GATE_HOOKS,
   EDIT_GATE_HOOK, KIT_HOME, kitHome, INSTALL_STATE_PATH, namesHook, UNSEEN_CONFIG_FIX, UNREAD_CONFIG_FIX, NOT_A_FILE_CONFIG_FIX, shownHooksPath, sameHooksFolder,
   heldKeys,
@@ -93,8 +93,8 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
   const old = oldNameConfig(env);
   if (old) {
     out.push(f('warn', 'machine-config',
-      `${old.file} is this kit's configuration under its old name, and nothing reads it, so this machine runs on the defaults: rename it to ${path.basename(read.source)} (the steps under "the kit is renamed Fetchproof" in CHANGELOG.md)${old.again ? ', or set its role, posture and edit gate mode again' : ''}`,
-      old.again ? kitCommand('install-hooks.mjs', old.again) : `rename it to ${read.source}`));
+      `${old} is this kit's configuration under its old name, and nothing reads it, so this machine runs on the defaults (the steps under "the kit is renamed Fetchproof" in CHANGELOG.md say what else to move)`,
+      `rename it to ${read.source}`));
   }
   // A relative value is read against the repository's top level, where git runs the commit
   // hook, or the working directory outside one (#367): every folder of one repository names the
@@ -478,14 +478,15 @@ export function gateHealth(root, { env = process.env, gitPaths: given = {}, reco
   const out = [];
   // Every question here is about this project's repository, whichever one the shell's git names choose (`askedOf`, ADR-0296).
   const gitPaths = { ...given, env: askedOf({ ...given, cwd: root }), asked: true };
-  const global = hooksPath('global', gitPaths);
+  const { lines } = machineHooks({ ...gitPaths, cwd: root });
+  const global = lines.at(-1)?.value ?? null;
   const effective = hooksPathEffective({ ...gitPaths, cwd: root });
+  const state = global ? commitGateState({ hooksPath: global, kitHome: readInstallState(env)?.kitHome ?? KIT_HOME }) : null;
 
   if (!global) {
     out.push(f('warn', 'gate-commit', 'no machine-wide core.hooksPath is set - the commit gate is not installed',
       kitCommand('install-hooks.mjs')));
   } else {
-    const state = commitGateState({ hooksPath: global, kitHome: readInstallState(env)?.kitHome ?? KIT_HOME });
     const repair = kitCommand('install-hooks.mjs');
     if (state.state === 'current') {
       // "Installed" is true of the machine; whether the gate judges THIS project depends on where
@@ -524,7 +525,7 @@ export function gateHealth(root, { env = process.env, gitPaths: given = {}, reco
     } else if (state.state === 'foreign') {
       out.push(f('fail', 'gate-commit',
         `core.hooksPath is ${global}, which is NOT the deployed kit's ${state.expected} - the commit gate that runs belongs to another tree and blocks, or passes, on its own rules`,
-        repair));
+        hooksOutranked({ dir: state.expected, gitPaths: { ...gitPaths, cwd: root } }) || repair));
     } else {
       // Each hook git would skip, and each one's chmod (round 4 of the gates and hooks review, finding 10).
       out.push(f('fail', 'gate-commit',
@@ -541,9 +542,9 @@ export function gateHealth(root, { env = process.env, gitPaths: given = {}, reco
     // names a folder other than the machine-wide one, and an empty one too (round 4, findings 7 and 9).
     const own = repositoryHooksPath(root, gitPaths);
     const local = own?.value ?? null;
-    if (local !== null && !isProject(root)) {
+    if (local !== null && !inProject(root, topLevelAbove(root, gitPaths))) {
       out.push(f('info', 'gate-local-override',
-        `this repository sets core.hooksPath=${shownHooksPath(local)}${own.scope === 'worktree' ? ' for this worktree' : ''}, so the machine-wide gate does not run here (husky does this) - and this folder is no project of the kit's`));
+        `this repository sets core.hooksPath=${shownHooksPath(local)}${own.scope === 'worktree' ? ' for this worktree' : ''}, so the machine-wide gate does not run here (husky does this) - and this folder is in no project of the kit's`));
     } else if (local !== null) {
       out.push(f('warn', 'gate-local-override',
         `this repository sets core.hooksPath=${shownHooksPath(local)}${own.scope === 'worktree' ? ' for this worktree' : ''}, which displaces the machine-wide gate (husky does this)`,
@@ -551,15 +552,18 @@ export function gateHealth(root, { env = process.env, gitPaths: given = {}, reco
       // Recorded when the log's last local-hooks-path line names another value, or there is none: a
       // standing configuration once, and each change of it. Every run appended a line, so preflight's
       // count of overrides grew with each run of doctor (independent audit 2026-11-04, FP-018 (E-4);
-      // ADR-0236). Lines already in the log stay as they are: it is the operator's record (ADR-0081).
-      if (record) {
+      // ADR-0236). Lines already in the log stay as they are: it is the operator's record (ADR-0081). Asked in a folder below
+      // the project, doctor records nothing: a research/ of its own would be made there.
+      if (record && isProject(root)) {
         const last = readOverrides(root).filter((entry) => entry.kind === 'local-hooks-path').at(-1);
         if (last?.detail !== local) { try { recordOverride(root, 'local-hooks-path', local); } catch { /* read-only checkout */ } }
       }
     }
   }
   if (effective !== null && global && !sameHooksFolder(effective, global, { ...gitPaths, cwd: root })) {
-    out.push(f('warn', 'gate-hooks-path', `effective core.hooksPath here is ${shownHooksPath(effective)}, not the machine-wide ${global}`));
+    const covered = hooksReadAfter({ ...gitPaths, cwd: root }, { here: true });
+    out.push(f('warn', 'gate-hooks-path', `effective core.hooksPath here is ${shownHooksPath(effective)}, not the machine-wide ${global}`
+      + (covered?.value === effective ? ` - ${covered.file} sets it for this repository, where the gate does not run, and an install does not change that` : '')));
   }
   // What the hooks hand on to (ADR-0134). Quiet when nothing is recorded or the folder holds
   // somebody else's hooks: that hand-on is the point of ADR-0112.
@@ -572,17 +576,20 @@ export function gateHealth(root, { env = process.env, gitPaths: given = {}, reco
     out.push(f('warn', 'gate-hand-on',
       `the hooks folder the install replaced, ${handOn.previous}, is not there - the hooks hand on to nothing until it is`,
       'correct fetchproof.previousHooksPath in git\'s global config, or if those hooks are gone for good: git config --global --unset fetchproof.previousHooksPath'));
+  } else if (handOn.state === 'none' && state && state.state !== 'foreign') {
+    // A folder the system's file or ~/.config/git/config names, which an older kit's install recorded nowhere (`machineHooks`).
+    const unrecorded = replacedFolder(lines, {}, { own: state.expected, gitPaths, cwd: root });
+    if (unrecorded) {
+      out.push(f('warn', 'gate-hand-on', `git's config names ${unrecorded} beside the gate, and no install recorded it - its hooks run in no repository`,
+        kitCommand('install-hooks.mjs', '--git-only')));
+    }
   }
 
   const runtime = runtimePaths(env);
-  let registered = 'none';
-  try {
-    registered = settingsState({ env });
-  } catch {
-    registered = 'unparseable';
-  }
+  const { state: registered, error, off, gone } = settingsReport({ env });
   const repair = kitCommand('install-hooks.mjs', '--edit-only');
-  if (registered === 'current') out.push(editRegistrationFinding(runtime.settingsPath, { env, repair }));
+  if (registered === 'current' && off) out.push(f('warn', 'gate-edit', `${hooksOff(runtime.settingsPath)}: no edit is judged`, `take "disableAllHooks" out of ${runtime.settingsPath}`));
+  else if (registered === 'current') out.push(editRegistrationFinding(runtime.settingsPath, { env, repair }));
   else if (registered === 'foreign') {
     out.push(f('fail', 'gate-edit',
       `registered in ${runtime.settingsPath}, but pointing at a hook OUTSIDE the deployed kit - the gate that runs is not the kit that is installed`,
@@ -594,14 +601,25 @@ export function gateHealth(root, { env = process.env, gitPaths: given = {}, reco
   } else if (registered === 'retired') {
     out.push(f('warn', 'gate-edit',
       `registered at a RETIRED hook name in ${runtime.settingsPath}`, repair));
-  } else if (registered === 'unfamiliar' || registered === 'unparseable') {
-    out.push(f('fail', 'gate-edit', `${runtime.settingsPath} does not parse - the edit-time gate cannot load`));
+  } else if (registered === 'unfamiliar') {
+    out.push(f('fail', 'gate-edit', `${runtime.settingsPath} cannot be used: ${error} - the edit-time gate cannot load`));
   } else {
     out.push(f('warn', 'gate-edit', `not registered in ${runtime.settingsPath}`, repair));
+  }
+  // A kit whose folder was moved, or taken away, leaves its registration, which fails at every edit (the phase-2 review of the gates, the
+  // config and the install, round 6, 2026-12-25, finding 16).
+  if (gone.length) {
+    out.push(f('fail', 'gate-edit', `${runtime.settingsPath} registers ${gone.join(', ')}, which is not there: it fails at every edit, and with onFailure "block" it blocks each one`,
+      `take that registration out of ${runtime.settingsPath}`));
+  }
+  const old = leftInOldFolder({ env });
+  if (old.length) {
+    out.push(f('info', 'claude-config-dir', `CLAUDE_CONFIG_DIR is set, so Claude Code reads ${env.CLAUDE_CONFIG_DIR}. The kit's own in ${old.join(' and ')} counts only for one started without it, and is left as it is`));
   }
   const held = editApproval(kitHome(env), env);
   if (held !== null) {
     out.push(f('info', 'gate-edit-approve', held ? `editGate.approve is on and approves nothing: ${held}`
+      : registered !== 'current' ? 'editGate.approve is on and approves nothing: no edit gate of this kit is registered'
       : 'editGate.approve is on: Claude Code does not ask before an edit the gate has no objection to, below the folder it works in or in a git repository, but for a file that decides permissions or the gates (ADR-0298)'));
   }
 
@@ -779,11 +797,18 @@ export function gateWatchdog(verdictMs, env = process.env) {
 
 // ---------------------------------------------------------------- the report
 
+/** How many files of a skill are not as this tree has them, those an install would leave apart. */
+const differing = (skill) => skill.missing.length + skill.changed.length + skill.extra.length;
+
 /** What doctor says of a skill an install leaves as it is, named `what`, or null for one it writes. `again` is the install that would write it. */
 function leftSkill(skill, what, again) {
   if (skill?.left) {
     return f('warn', 'skill', `${what} was edited since the kit wrote it, or is not the kit's: an install leaves it as it is, so the protocol an agent reads is not the one here`,
       `to take the kit's, rename or remove ${skill.location}, then ${again}`);
+  }
+  if (skill?.linked && differing(skill)) {
+    return f('warn', 'skill', `${what} is reached through a link, where an install writes nothing, and differs from this tree, so the protocol an agent reads is not the one here`,
+      `to take the kit's, remove the link, then ${again}`);
   }
   return skill?.newer ? f('warn', 'skill', `${what} was written by a newer kit than this one, as the record beside it says: an install of this one leaves it as it is`, 'update the kit on this machine') : null;
 }
@@ -974,9 +999,9 @@ export function runDoctor(root, { env = process.env, gitPaths = {}, probe = prob
     const again = kitCommand('install.mjs', '--into .');
     const some = (list) => list.slice(0, 3).map((s) => s.location).join(', ') + (list.length > 3 ? ` and ${list.length - 3} more` : '');
     // research-first alone is `left` here: a set skill that is somebody else's is no copy of the kit's (`boundDrift`).
-    const left = [bound.filter((s) => s.left), bound.filter((s) => s.newer)].filter((list) => list.length)
+    const left = [bound.filter((s) => s.left), bound.filter((s) => s.newer), bound.filter((s) => s.linked && differing(s))].filter((list) => list.length)
       .map((list) => leftSkill(list[0], `${some(list)} - bound into this project -`, again));
-    const stale = bound.filter((s) => !s.left && !s.newer && s.missing.length + s.changed.length + s.extra.length);
+    const stale = bound.filter((s) => s.writes && differing(s));
     findings.push(...left);
     if (stale.length) {
       findings.push(f('warn', 'skill', `${some(stale)} - bound into this project, and STALE: it differs from this tree, so the protocol a session here reads is not the one here`, again));
